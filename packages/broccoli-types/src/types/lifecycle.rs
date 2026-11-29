@@ -126,6 +126,16 @@ impl SubmissionLifecycle {
         matches!(self, Self::CompilationError | Self::SystemError)
     }
 
+    /// Whether a unit at this status, with a `SystemError` verdict or not
+    /// (`system_error_verdict`), ended as a system error: the host's
+    /// `SystemError` status, or a terminal status with a `SystemError`
+    /// verdict (a plugin's, which writes no `SystemError` status). The one
+    /// rule: the host's judging scans read a finished row by its SQL form,
+    /// built from this, and read a plugin's write by it.
+    pub fn ends_in_system_error(&self, system_error_verdict: bool) -> bool {
+        matches!(self, Self::SystemError) || (self.is_terminal() && system_error_verdict)
+    }
+
     pub const ALL: &'static [SubmissionLifecycle] = &[
         Self::Queued,
         Self::Pending,
