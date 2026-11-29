@@ -33,6 +33,7 @@ import {
   isClearMarker,
   isNewItem,
   isSecretRef,
+  showsDefault,
   storedRef,
   valueText,
 } from './utils';
@@ -172,7 +173,7 @@ export function SchemaField({
     if (isFieldExplicit || isFieldDirty) return null;
     if (inheritedResult)
       return <InheritedBadge source={inheritedResult.source} />;
-    return <DefaultBadge />;
+    return showsDefault(prop) ? <DefaultBadge /> : null;
   })();
 
   const annotation = (() => {
@@ -556,6 +557,10 @@ export function SchemaField({
             <div className="flex gap-1.5">
               <Input
                 id={fieldId}
+                // A secret its object requires with none stored to keep is
+                // entered before the form saves; the form's own validation
+                // says so, so the browser's is not asked.
+                aria-required={secret && required === true && !keeps}
                 value={
                   showAsPlaceholder
                     ? ''

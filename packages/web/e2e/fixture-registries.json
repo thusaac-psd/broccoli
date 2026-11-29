@@ -10,6 +10,7 @@
     "tokens-float"
   ],
   "contest_types": ["codelink-bracket", "codelink-qualifier", "icpc", "ioi"],
+  "practice_contest_types": ["codelink-bracket", "codelink-qualifier", "icpc"],
   "languages": [
     {
       "id": "c",

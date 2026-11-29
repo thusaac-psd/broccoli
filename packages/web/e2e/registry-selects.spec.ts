@@ -39,6 +39,7 @@ test('a problem whose types this server does not offer shows them as unavailable
         problem_types: ['communication'],
         checker_formats: ['lines'],
         contest_types: ['ioi'],
+        practice_contest_types: [],
       },
     }),
   );
