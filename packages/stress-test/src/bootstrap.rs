@@ -33,9 +33,11 @@ pub async fn bootstrap(
     let registries = client.list_registries().await?;
     let contest_type = resolve_contest_type(&registries, config.contest_type.as_deref())?;
     let problem_type = resolve_problem_type(&registries, config.problem_type.as_deref())?;
+    let practice_type = resolve_practice_type(&registries, &contest_type)?;
 
     info!(
         contest_type = %contest_type,
+        practice_type = %practice_type,
         problem_type = %problem_type,
         "stress-test bootstrap resolved registry types",
     );
@@ -46,7 +48,7 @@ pub async fn bootstrap(
     let mut problem_ids_by_scenario = HashMap::with_capacity(scenarios.len());
 
     for (idx, scenario) in scenarios.iter().enumerate() {
-        let req = build_create_problem_request(scenario, &contest_type, &problem_type);
+        let req = build_create_problem_request(scenario, &practice_type, &problem_type);
         let problem = client.create_problem(&req).await?;
 
         let tc_req = CreateTestCaseRequest {
@@ -218,6 +220,28 @@ fn resolve_contest_type(
     )
 }
 
+/// The problem's default contest type: the contest's own when it judges
+/// practice, else a type that does, since the server accepts only those.
+pub(crate) fn resolve_practice_type(
+    registries: &RegistriesResponse,
+    contest_type: &str,
+) -> StressResult<String> {
+    if registries
+        .practice_contest_types
+        .iter()
+        .any(|t| t == contest_type)
+    {
+        return Ok(contest_type.to_string());
+    }
+    resolve_type(
+        "practice_contest_type",
+        &registries.practice_contest_types,
+        None,
+        "icpc",
+        empty_contest_types_hint,
+    )
+}
+
 pub(crate) fn resolve_problem_type(
     registries: &RegistriesResponse,
     override_value: Option<&str>,
@@ -360,12 +384,30 @@ mod tests {
     }
 
     #[test]
+    fn a_problem_defaults_to_a_contest_type_that_judges_practice() {
+        let registries = RegistriesResponse {
+            problem_types: vec![],
+            checker_formats: vec![],
+            default_checker_format: None,
+            contest_types: types(&["icpc", "ioi"]),
+            practice_contest_types: types(&["icpc"]),
+            languages: vec![],
+            evaluators: vec![],
+            contest_type_handlers: vec![],
+            hooks: vec![],
+        };
+        assert_eq!(resolve_practice_type(&registries, "icpc").unwrap(), "icpc");
+        assert_eq!(resolve_practice_type(&registries, "ioi").unwrap(), "icpc");
+    }
+
+    #[test]
     fn problem_type_prefers_batch_over_the_first_registered_type() {
         let registries = RegistriesResponse {
             problem_types: types(&["communication", "batch"]),
             checker_formats: vec![],
             default_checker_format: Some("lines".into()),
             contest_types: vec![],
+            practice_contest_types: vec![],
             languages: vec![],
             evaluators: vec![],
             contest_type_handlers: vec![],
@@ -381,6 +423,7 @@ mod tests {
             checker_formats: vec![],
             default_checker_format: Some("lines".into()),
             contest_types: vec![],
+            practice_contest_types: vec![],
             languages: vec![],
             evaluators: vec![],
             contest_type_handlers: vec![],
@@ -510,6 +553,7 @@ mod tests {
                 "checker_formats": ["exact", "tokens-case-insensitive"],
                 "default_checker_format": "lines",
                 "contest_types": ["icpc"],
+                "practice_contest_types": ["icpc"],
                 "languages": [],
                 "evaluators": [],
                 "contest_type_handlers": [],
@@ -593,6 +637,7 @@ mod tests {
                 "checker_formats": ["exact"],
                 "default_checker_format": "lines",
                 "contest_types": ["icpc", "ioi"],
+                "practice_contest_types": ["icpc"],
                 "languages": [],
                 "evaluators": [],
                 "contest_type_handlers": [],
@@ -627,7 +672,8 @@ mod tests {
         for body in capture.snapshot() {
             assert_eq!(
                 body.get("default_contest_type").unwrap().as_str().unwrap(),
-                "ioi"
+                "icpc",
+                "`ioi` judges no practice, so the problem defaults to one that does"
             );
         }
     }
@@ -644,6 +690,7 @@ mod tests {
                 "checker_formats": ["exact"],
                 "default_checker_format": "lines",
                 "contest_types": ["icpc"],
+                "practice_contest_types": ["icpc"],
                 "languages": [],
                 "evaluators": [],
                 "contest_type_handlers": [],
@@ -748,6 +795,7 @@ mod tests {
                 "checker_formats": [],
                 "default_checker_format": "lines",
                 "contest_types": [],
+                "practice_contest_types": [],
                 "languages": [],
                 "evaluators": [],
                 "contest_type_handlers": [],
