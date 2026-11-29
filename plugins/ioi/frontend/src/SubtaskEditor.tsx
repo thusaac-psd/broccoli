@@ -2,7 +2,7 @@ import { useErrorMessage } from '@broccoli/web-sdk/api';
 /**
  * Visual subtask definition editor for IOI-style contest problems.
  */
-import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { formatList, useTranslation } from '@broccoli/web-sdk/i18n';
 import type { TestCaseSummary } from '@broccoli/web-sdk/problem';
 import type { ConfigFieldSlotProps } from '@broccoli/web-sdk/slot';
 import { InheritedBadge } from '@broccoli/web-sdk/slot';
@@ -868,13 +868,14 @@ function UnifiedSearch({
 
 export function SubtaskEditor({
   value,
-  schema,
+  label,
+  description,
   onChange,
   scope,
   showAsPlaceholder,
   inheritedSource,
 }: ConfigFieldSlotProps) {
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
   const errorMessage = useErrorMessage();
   const subtasks: SubtaskValue[] = Array.isArray(value)
     ? (value as Record<string, unknown>[]).map((raw) => ({
@@ -1317,7 +1318,7 @@ export function SubtaskEditor({
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <div className="flex items-center gap-2">
           <span className="text-[11px] font-bold uppercase tracking-widest opacity-45">
-            {schema.title ?? t('ioi.subtask.title')}
+            {label}
           </span>
           {showAsPlaceholder && inheritedSource && (
             <InheritedBadge source={inheritedSource} />
@@ -1423,10 +1424,8 @@ export function SubtaskEditor({
         </div>
       )}
 
-      {schema.description && (
-        <p className="text-xs opacity-45 m-0 leading-normal">
-          {schema.description}
-        </p>
+      {description && (
+        <p className="text-xs opacity-45 m-0 leading-normal">{description}</p>
       )}
 
       {problemId && tcLoading && (
@@ -1542,13 +1541,14 @@ export function SubtaskEditor({
                             ? tc.label
                             : `#${tc.position + 1}`
                           : label;
-                        const names = indices
-                          .map(
+                        const names = formatList(
+                          indices.map(
                             (i) =>
                               subtasks[i]?.name ||
                               t('ioi.subtask.defaultName', { index: i + 1 }),
-                          )
-                          .join(', ');
+                          ),
+                          locale,
+                        );
                         return (
                           <div
                             key={label}

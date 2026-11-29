@@ -17,9 +17,17 @@ default_checker_format = "lines"
 # page. The host stores them here for every problem whose checker format this
 # plugin provides.
 [config.checker_source]
+title = "Checker source"
 description = "Checker source files of the problem: one .c or .cpp file, plus headers such as testlib.h."
 scopes = ["problem"]
 checker_source = true
+# The language each primary file compiles in, by extension: the host reads a
+# problem's checker language from them, and `checkers::testlib` compiles by
+# the same rule (`broccoli_server_sdk::checker_language`), from a table
+# pinned to this one by `the_manifest_maps_checker_languages_as_the_code_does`.
+checker_languages = { cpp = ["cpp", "cc", "cxx"], c = ["c"] }
+# The formats whose checker compiles this source.
+compiles = ["testlib"]
 
 [config.checker_source.properties.files]
 type = "array"
@@ -40,6 +48,8 @@ type = "string"
 title = "Content"
 
 [config.testlib]
+title = "Testlib"
+judging_input = true
 description = "Testlib checker compiler and resource limit settings."
 scopes = ["plugin"]
 
@@ -114,6 +124,8 @@ step = 1024
 unit = "KB"
 
 [config.checker]
+title = "Checker"
+judging_input = true
 description = "Tolerances of the tokens-float checker format: a token matches when it differs from the answer by at most max(abs_tol, rel_tol * max(|answer|, |output|))."
 scopes = ["problem"]
 

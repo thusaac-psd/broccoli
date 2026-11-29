@@ -2,8 +2,6 @@
 use std::collections::HashMap;
 
 #[cfg(target_arch = "wasm32")]
-use broccoli_server_sdk::permissions as perm;
-#[cfg(target_arch = "wasm32")]
 use broccoli_server_sdk::prelude::*;
 #[cfg(target_arch = "wasm32")]
 use serde::{Deserialize, Serialize};
@@ -16,13 +14,11 @@ use crate::config::{ContestConfig, round_score};
 #[cfg(any(target_arch = "wasm32", test))]
 use crate::config::FeedbackLevel;
 #[cfg(target_arch = "wasm32")]
-use crate::feedback::{
-    can_view_privileged_submission_feedback, viewer_has_token_feedback_for_submission,
-};
+use crate::feedback::viewer_has_token_feedback_for_submission;
+#[cfg(any(target_arch = "wasm32", test))]
+use crate::refusal::Refusal;
 #[cfg(target_arch = "wasm32")]
-use crate::score::score_submission_subtask_details;
-#[cfg(target_arch = "wasm32")]
-use crate::score::{compute_official_task_score, load_current_submission_test_case_results};
+use crate::score::load_current_judged_subtasks;
 #[cfg(target_arch = "wasm32")]
 use crate::scoreboard::load_scoreboard_cells;
 #[cfg(target_arch = "wasm32")]
@@ -31,7 +27,7 @@ use crate::scoreboard::{
     scoreboard_entries_tied,
 };
 #[cfg(target_arch = "wasm32")]
-use crate::subtasks::{member_ids_and_weights, problem_max_score};
+use crate::subtasks::{member_ids_and_weights, problem_max_score, shown_members};
 #[cfg(target_arch = "wasm32")]
 use crate::tokens::{TokenState, available_tokens, next_regen_elapsed_min};
 #[cfg(target_arch = "wasm32")]
@@ -70,40 +66,43 @@ pub(crate) fn handle_use_token(
     #[derive(Deserialize)]
     struct SubmissionInfo {
         user_id: i32,
-        problem_id: i32,
         contest_id: Option<i32>,
         status: SubmissionStatus,
     }
     let mut p = Params::new();
     let sql = format!(
-        "SELECT user_id, problem_id, contest_id, status FROM submission WHERE id = {}",
+        "SELECT user_id, contest_id, status FROM submission WHERE id = {}",
         p.bind(submission_id)
     );
     let sub_info = host
         .db
         .query_one_with_args::<SubmissionInfo>(&sql, &p.into_args())?
-        .ok_or_else(|| PluginHttpResponse::error(404, "Submission not found"))?;
+        .ok_or_else(|| {
+            PluginHttpResponse::refuse(404, Refusal::SubmissionNotFound, "Submission not found")
+        })?;
     if sub_info.user_id != user_id {
-        return Ok(PluginHttpResponse::error(
+        return Ok(PluginHttpResponse::refuse(
             403,
+            Refusal::NotYourSubmission,
             "Submission does not belong to you",
         ));
     }
     if sub_info.contest_id != Some(contest_id) {
-        return Ok(PluginHttpResponse::error(
+        return Ok(PluginHttpResponse::refuse(
             400,
+            Refusal::SubmissionNotInContest,
             "Submission does not belong to this contest",
         ));
     }
     // A token reveals a judged result; spent on anything else it would buy
     // nothing.
     if sub_info.status != SubmissionStatus::Judged {
-        return Ok(PluginHttpResponse::error(
+        return Ok(PluginHttpResponse::refuse(
             409,
+            Refusal::SubmissionNotJudged,
             "Tokens can only be used on a judged submission",
         ));
     }
-    let problem_id = sub_info.problem_id;
 
     // Tokens may only be spent WHILE the contest is running. Without this gate a
     // participant could POST to this endpoint after the contest ends and, under
@@ -111,8 +110,9 @@ pub(crate) fn handle_use_token(
     // after results were published: `elapsed_minutes` keeps growing past the end
     // so the regenerating budget usually still shows tokens available in "after".
     if info.phase != ContestPhase::Running {
-        return Ok(PluginHttpResponse::error(
+        return Ok(PluginHttpResponse::refuse(
             403,
+            Refusal::ContestNotRunning,
             "Tokens can only be used while the contest is running",
         ));
     }
@@ -120,8 +120,9 @@ pub(crate) fn handle_use_token(
     let contest_config: ContestConfig = contest::load_config(host, contest_id)?;
 
     if !tokens_enabled(&contest_config) {
-        return Ok(PluginHttpResponse::error(
+        return Ok(PluginHttpResponse::refuse(
             400,
+            Refusal::TokensDisabled,
             "Tokens are disabled for this contest",
         ));
     }
@@ -155,35 +156,28 @@ pub(crate) fn handle_use_token(
     let token_state = match token_state {
         Ok(state) => state,
         Err(SdkError::Other(ref msg)) if msg == "NO_TOKENS_AVAILABLE" => {
-            return Ok(PluginHttpResponse::error(400, "No tokens available"));
+            return Ok(PluginHttpResponse::refuse(
+                400,
+                Refusal::NoTokensAvailable,
+                "No tokens available",
+            ));
         }
         Err(SdkError::Other(ref msg)) if msg == "ALREADY_TOKENED" => {
-            return Ok(PluginHttpResponse::error(
+            return Ok(PluginHttpResponse::refuse(
                 400,
+                Refusal::AlreadyTokened,
                 "Submission already has a token",
             ));
         }
         Err(e) => return Err(e.into()),
     };
 
-    let task_score = compute_official_task_score(
-        host,
-        &contest_config,
-        contest_id,
-        problem_id,
-        user_id,
-        None,
-        None,
-    )?;
-
     let remaining = available_tokens(&contest_config.tokens, &token_state, elapsed_min);
 
     Ok(PluginHttpResponse {
         status: 200,
-        headers: None,
         body: Some(serde_json::json!({
             "remaining_tokens": remaining,
-            "task_score": round_score(task_score),
         })),
     })
 }
@@ -198,7 +192,6 @@ pub(crate) fn handle_contest_info(
 
     Ok(PluginHttpResponse {
         status: 200,
-        headers: None,
         body: Some(serde_json::json!({
             "scoring_mode": contest_config.scoring_mode,
             "feedback_level": contest_config.feedback_level,
@@ -222,7 +215,8 @@ pub(crate) fn handle_task_config(
     let (test_cases_list, effective_subtasks) =
         load_effective_subtasks(host, problem_id, &task_config)?;
 
-    let expose_full_task_feedback = can_view_privileged_submission_feedback(req)
+    let staff = req.is_staff();
+    let expose_full_task_feedback = staff
         || (tokens_enabled(&contest_config) && req.user_id().is_some())
         || contest_config.feedback_level == FeedbackLevel::Full;
 
@@ -235,7 +229,7 @@ pub(crate) fn handle_task_config(
                         "name": s.name,
                         "scoring_method": s.scoring_method,
                         "max_score": s.max_score,
-                        "test_cases": s.test_cases,
+                        "test_cases": shown_members(s, &test_cases_list, staff),
                     })
                 })
                 .collect::<Vec<_>>(),
@@ -263,9 +257,11 @@ pub(crate) fn handle_task_config(
         (None, None)
     };
 
+    // The problem's maximum is public at every level, as on the scoreboard.
     let mut body = serde_json::json!({
         "scoring_mode": contest_config.scoring_mode,
         "feedback_level": contest_config.feedback_level,
+        "max_score": problem_max_score(&effective_subtasks, &test_cases_list),
     });
 
     if let Some(subtasks) = subtasks {
@@ -280,7 +276,6 @@ pub(crate) fn handle_task_config(
 
     Ok(PluginHttpResponse {
         status: 200,
-        headers: None,
         body: Some(body),
     })
 }
@@ -291,7 +286,9 @@ pub(crate) fn handle_submission_status(
     req: &PluginHttpRequest,
 ) -> Result<PluginHttpResponse, ApiError> {
     let user_id = req.require_user_id()?;
-    let contest_id = req.contest()?.id;
+    let info = req.contest()?;
+    let contest_id = info.id;
+    let phase = info.phase.stage();
     let problem_id = req.problem_id()?;
 
     #[derive(Deserialize)]
@@ -323,28 +320,25 @@ pub(crate) fn handle_submission_status(
 
     let contest_config: ContestConfig = contest::load_config(host, contest_id)?;
 
-    let can_view_full_feedback = can_view_privileged_submission_feedback(req)
-        || match last_submission_id {
-            Some(sid) => {
-                tokens_enabled(&contest_config)
-                    && viewer_has_token_feedback_for_submission(host, req, contest_id, sid)?
-            }
-            None => false,
-        };
-
-    let (visible_verdict, visible_score) = if can_view_full_feedback {
+    let staff = req.is_staff();
+    let tokened = match last_submission_id {
+        Some(sid) if !staff && phase != "after" && tokens_enabled(&contest_config) => {
+            viewer_has_token_feedback_for_submission(host, req, contest_id, sid)?
+        }
+        _ => false,
+    };
+    let (visible_verdict, visible_score) = if contest_config
+        .feedback_level
+        .for_submission_scores(staff, phase, tokened)
+        .shows_total()
+    {
         (last_verdict, last_score)
     } else {
-        match contest_config.feedback_level {
-            FeedbackLevel::Full => (last_verdict, last_score),
-            FeedbackLevel::SubtaskScores | FeedbackLevel::TotalOnly => (last_verdict, last_score),
-            FeedbackLevel::None => (None, None),
-        }
+        (None, None)
     };
 
     Ok(PluginHttpResponse {
         status: 200,
-        headers: None,
         body: Some(serde_json::json!({
             "last_submission_verdict": visible_verdict,
             "last_submission_score": visible_score,
@@ -358,11 +352,18 @@ pub(crate) fn handle_token_status(
     req: &PluginHttpRequest,
 ) -> Result<PluginHttpResponse, ApiError> {
     let user_id = req.require_user_id()?;
-    let contest_id = req.contest()?.id;
+    let info = req.contest()?;
+    let contest_id = info.id;
 
     let contest_config: ContestConfig = contest::load_config(host, contest_id)?;
 
     let token_state = load_token_state(host, contest_id, user_id)?;
+    let usable_submissions =
+        if info.phase == ContestPhase::Running && tokens_enabled(&contest_config) {
+            load_usable_submissions(host, contest_id, user_id, &token_state)?
+        } else {
+            Vec::new()
+        };
 
     // Query elapsed minutes for regenerating mode
     let mut p = Params::new();
@@ -403,7 +404,6 @@ pub(crate) fn handle_token_status(
 
     Ok(PluginHttpResponse {
         status: 200,
-        headers: None,
         body: Some(serde_json::json!({
             "mode": contest_config.tokens.mode,
             "available": if contest_config.tokens.mode == crate::config::TokenMode::None { 0 } else { avail },
@@ -411,8 +411,50 @@ pub(crate) fn handle_token_status(
             "total": total,
             "next_regen_at": next_regen_at,
             "tokened_submission_ids": token_state.tokened_submission_ids,
+            "usable_submissions": usable_submissions,
         })),
     })
+}
+
+/// A submission a token can be spent on now, with its problem.
+#[cfg(target_arch = "wasm32")]
+#[derive(Deserialize, Serialize)]
+struct UsableSubmission {
+    submission_id: i32,
+    problem_id: i32,
+}
+
+/// The viewer's submissions in the contest a token can be spent on, newest
+/// first: judged (the rule `handle_use_token` applies) and not yet tokened.
+/// The panel offers a token from this list, never from the submission's
+/// status, which feedback may withhold from its owner.
+#[cfg(target_arch = "wasm32")]
+fn load_usable_submissions(
+    host: &Host,
+    contest_id: i32,
+    user_id: i32,
+    token_state: &TokenState,
+) -> Result<Vec<UsableSubmission>, ApiError> {
+    let mut p = Params::new();
+    let sql = format!(
+        "SELECT id AS submission_id, problem_id FROM submission \
+         WHERE contest_id = {} AND user_id = {} AND status = {} \
+         ORDER BY id DESC",
+        p.bind(contest_id),
+        p.bind(user_id),
+        p.bind(SubmissionStatus::Judged.as_str()),
+    );
+    let rows = host
+        .db
+        .query_with_args::<UsableSubmission>(&sql, &p.into_args())?;
+    Ok(rows
+        .into_iter()
+        .filter(|row| {
+            !token_state
+                .tokened_submission_ids
+                .contains(&row.submission_id)
+        })
+        .collect())
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -426,23 +468,14 @@ pub(crate) fn handle_scoreboard(
 
     let contest_config: ContestConfig = contest::load_config(host, contest_id)?;
 
-    #[derive(Deserialize)]
-    struct ContestProblem {
-        problem_id: i32,
-    }
-    let mut p = Params::new();
-    let sql = format!(
-        "SELECT problem_id FROM contest_problem WHERE contest_id = {} ORDER BY position",
-        p.bind(contest_id)
-    );
-    let problems: Vec<ContestProblem> = host.db.query_with_args(&sql, &p.into_args())?;
+    let problems = contest::problems(host, contest_id)?;
     let problem_ids: Vec<i32> = problems.iter().map(|p| p.problem_id).collect();
 
     let mut max_scores: HashMap<i32, f64> = HashMap::new();
     for &pid in &problem_ids {
         let task_config = load_task_config(host, contest_id, pid)?;
-        let (_, subtasks) = load_effective_subtasks(host, pid, &task_config)?;
-        max_scores.insert(pid, problem_max_score(&subtasks));
+        let (test_cases, subtasks) = load_effective_subtasks(host, pid, &task_config)?;
+        max_scores.insert(pid, problem_max_score(&subtasks, &test_cases));
     }
 
     let mut p = Params::new();
@@ -456,128 +489,164 @@ pub(crate) fn handle_scoreboard(
     );
     let participants: Vec<UserIdentity> = host.db.query_with_args(&sql, &p.into_args())?;
 
-    // Build rankings
     #[derive(Serialize)]
     struct ProblemScore {
         problem_id: i32,
         score: f64,
+        /// The maximum this cell's score was judged against.
+        max_score: f64,
     }
 
+    /// A row's score. Absent when the viewer's feedback level shows no
+    /// total, which withholds the row's place on the board as well.
     #[derive(Serialize)]
-    struct RankEntry {
-        /// `None` on a board restricted to the viewer's own row, which cannot
-        /// place that row among the others.
-        rank: Option<usize>,
-        user_id: i32,
-        username: String,
-        display_name: String,
+    struct RankScore {
         total_score: f64,
         total_time_seconds: i64,
         #[serde(skip_serializing_if = "Option::is_none")]
         problems: Option<Vec<ProblemScore>>,
     }
 
-    let mut entries: Vec<RankEntry> = Vec::new();
+    #[derive(Serialize)]
+    struct RankEntry {
+        /// `None` on a board restricted to the viewer's own row, which cannot
+        /// place that row among the others, and on a board without scores.
+        rank: Option<usize>,
+        user_id: i32,
+        username: String,
+        display_name: String,
+        #[serde(flatten)]
+        score: Option<RankScore>,
+    }
+
+    let entry = |participant: &UserIdentity, rank, score| RankEntry {
+        rank,
+        user_id: participant.user_id,
+        username: participant.username.clone(),
+        display_name: participant.display_label().to_owned(),
+        score,
+    };
 
     // Before the contest ends, full scoreboard visibility is controlled by
-    // contest config; organizers always retain full visibility for supervision.
-    let can_view_all = req.has_permission(perm::CONTEST_MANAGE);
-    let full_scoreboard_visible = full_scoreboard_visible_for_phase(
-        phase,
-        can_view_all,
-        contest_config.scoreboard_visibility,
-    );
-    let visible_participants: Vec<&UserIdentity> = participants
+    // contest config; staff always retain full visibility for supervision.
+    let staff = req.is_staff();
+    let full_scoreboard_visible =
+        full_scoreboard_visible_for_phase(phase, staff, contest_config.scoreboard_visibility);
+    let mut visible_participants: Vec<&UserIdentity> = participants
         .iter()
         .filter(|p| full_scoreboard_visible || req.user_id() == Some(p.user_id))
         .collect();
-    let visible_user_ids: Vec<i32> = visible_participants.iter().map(|p| p.user_id).collect();
-    let scoreboard_cells = load_scoreboard_cells(
-        host,
-        &contest_config,
-        contest_id,
-        &visible_user_ids,
-        &problem_ids,
-    )?;
+    let level = contest_config.feedback_level.for_scores(staff, phase);
 
-    for participant in &visible_participants {
-        let mut total = 0.0;
-        let mut problem_score_times = Vec::with_capacity(problem_ids.len());
-        let mut prob_scores = Vec::new();
+    let entries: Vec<RankEntry> = if level.shows_total() {
+        let visible_user_ids: Vec<i32> = visible_participants.iter().map(|p| p.user_id).collect();
+        let scoreboard_cells = load_scoreboard_cells(
+            host,
+            &contest_config,
+            contest_id,
+            &visible_user_ids,
+            &problem_ids,
+        )?;
 
-        for &pid in &problem_ids {
-            let cell = scoreboard_cells
-                .get(&(participant.user_id, pid))
-                .copied()
-                .unwrap_or_default();
-            let score = cell.score;
-            let score_time_seconds = cell.score_time_seconds;
-            total += score;
-            problem_score_times.push(score_time_seconds);
-            prob_scores.push(ProblemScore {
-                problem_id: pid,
-                score: round_score(score),
-            });
-        }
-        let total_time_seconds =
-            combined_score_time_seconds(contest_config.scoreboard_tiebreaker, &problem_score_times);
+        let mut scored: Vec<(RankScore, &UserIdentity)> = visible_participants
+            .iter()
+            .map(|participant| {
+                let mut total = 0.0;
+                let mut problem_score_times = Vec::with_capacity(problem_ids.len());
+                let mut prob_scores = Vec::with_capacity(problem_ids.len());
+                for &pid in &problem_ids {
+                    let cell = scoreboard_cells
+                        .get(&(participant.user_id, pid))
+                        .copied()
+                        .unwrap_or_default();
+                    total += cell.score;
+                    problem_score_times.push(cell.score_time_seconds);
+                    prob_scores.push(ProblemScore {
+                        problem_id: pid,
+                        score: round_score(cell.score),
+                        max_score: round_score(
+                            cell.judged_max_score
+                                .unwrap_or_else(|| max_scores.get(&pid).copied().unwrap_or(0.0)),
+                        ),
+                    });
+                }
+                let score = RankScore {
+                    total_score: round_score(total),
+                    total_time_seconds: combined_score_time_seconds(
+                        contest_config.scoreboard_tiebreaker,
+                        &problem_score_times,
+                    ),
+                    problems: level.shows_subtask_scores().then_some(prob_scores),
+                };
+                (score, *participant)
+            })
+            .collect();
 
-        let problems = match contest_config.feedback_level {
-            FeedbackLevel::None | FeedbackLevel::TotalOnly => None,
-            FeedbackLevel::SubtaskScores | FeedbackLevel::Full => Some(prob_scores),
-        };
-
-        entries.push(RankEntry {
-            rank: None,
-            user_id: participant.user_id,
-            username: participant.username.clone(),
-            display_name: participant.display_label().to_owned(),
-            total_score: round_score(total),
-            total_time_seconds,
-            problems,
+        // Sort: total desc, optional configured score-time tiebreaker, then username asc.
+        scored.sort_by(|(a, a_user), (b, b_user)| {
+            compare_scoreboard_entries(
+                a.total_score,
+                a.total_time_seconds,
+                &a_user.username,
+                b.total_score,
+                b.total_time_seconds,
+                &b_user.username,
+                contest_config.scoreboard_tiebreaker,
+            )
         });
-    }
 
-    // Sort: total desc, optional configured score-time tiebreaker, then username asc.
-    entries.sort_by(|a, b| {
-        compare_scoreboard_entries(
-            a.total_score,
-            a.total_time_seconds,
-            &a.username,
-            b.total_score,
-            b.total_time_seconds,
-            &b.username,
-            contest_config.scoreboard_tiebreaker,
-        )
-    });
-
-    if full_scoreboard_visible {
-        for i in 0..entries.len() {
-            entries[i].rank = if i > 0
+        let mut ranks: Vec<Option<usize>> = Vec::with_capacity(scored.len());
+        for i in 0..scored.len() {
+            let rank = if !full_scoreboard_visible {
+                None
+            } else if i > 0
                 && scoreboard_entries_tied(
-                    entries[i].total_score,
-                    entries[i].total_time_seconds,
-                    entries[i - 1].total_score,
-                    entries[i - 1].total_time_seconds,
+                    scored[i].0.total_score,
+                    scored[i].0.total_time_seconds,
+                    scored[i - 1].0.total_score,
+                    scored[i - 1].0.total_time_seconds,
                     contest_config.scoreboard_tiebreaker,
-                ) {
-                entries[i - 1].rank
+                )
+            {
+                ranks[i - 1]
             } else {
                 Some(i + 1)
             };
+            ranks.push(rank);
         }
-    }
+        scored
+            .into_iter()
+            .zip(ranks)
+            .map(|((score, participant), rank)| entry(participant, rank, Some(score)))
+            .collect()
+    } else {
+        // No scores to rank by: list the rows by name, so their order says
+        // nothing about their scores either.
+        visible_participants.sort_by(|a, b| a.username.cmp(&b.username));
+        visible_participants
+            .into_iter()
+            .map(|participant| entry(participant, None, None))
+            .collect()
+    };
 
     Ok(PluginHttpResponse {
         status: 200,
-        headers: None,
         body: Some(serde_json::json!({
             "phase": phase,
+            // Whether the board may still change: the contest runs or a
+            // submission is still being judged. The board polls while it does.
+            "live": contest::results_may_change(host, contest_id, info.phase)?,
             "scoring_mode": contest_config.scoring_mode,
             "feedback_level": contest_config.feedback_level,
             "scoreboard_visibility": contest_config.scoreboard_visibility,
             "scoreboard_tiebreaker": contest_config.scoreboard_tiebreaker,
             "max_scores": max_scores,
+            // The contest's problems in its order, with its labels: the
+            // board's columns.
+            "problems": problems
+                .iter()
+                .map(|p| serde_json::json!({ "problem_id": p.problem_id, "label": p.label }))
+                .collect::<Vec<_>>(),
             // Whether `rankings` holds every participant, rather than only
             // the viewer's own row (or nothing, for a viewer with none).
             "full_board": full_scoreboard_visible,
@@ -593,8 +662,17 @@ pub(crate) fn handle_scoreboard(
 #[cfg(any(target_arch = "wasm32", test))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SubtaskScoresAccess {
-    Denied { status: u16, message: &'static str },
-    Allowed { can_view_subtask_scores: bool },
+    Denied {
+        status: u16,
+        code: Refusal,
+        message: &'static str,
+    },
+    Allowed {
+        can_view_subtask_scores: bool,
+        /// Whether the viewer reads the total, and so the maximum the
+        /// judgement was scored against.
+        can_view_total: bool,
+    },
 }
 
 /// Pure access-control core of `handle_submission_subtask_scores`, kept out
@@ -628,28 +706,26 @@ pub(crate) fn subtask_scores_access_decision(
             Some(_) => {
                 return SubtaskScoresAccess::Denied {
                     status: 403,
+                    code: Refusal::NotYourSubmission,
                     message: "Cannot view another user's subtask scores",
                 };
             }
             None => {
                 return SubtaskScoresAccess::Denied {
-                    status: 401,
-                    message: "Authentication required",
+                    status: 403,
+                    code: Refusal::SignInToSeeScores,
+                    message: "Sign in to see subtask scores",
                 };
             }
         }
     }
 
-    let can_view_full_feedback = can_view_all_submissions || phase == "after" || tokened_feedback;
-
-    let can_view_subtask_scores = can_view_full_feedback
-        || matches!(
-            feedback_level,
-            FeedbackLevel::Full | FeedbackLevel::SubtaskScores
-        );
+    let level =
+        feedback_level.for_submission_scores(can_view_all_submissions, phase, tokened_feedback);
 
     SubtaskScoresAccess::Allowed {
-        can_view_subtask_scores,
+        can_view_subtask_scores: level.shows_subtask_scores(),
+        can_view_total: level.shows_total(),
     }
 }
 
@@ -667,22 +743,22 @@ pub(crate) fn handle_submission_subtask_scores(
 
     #[derive(Deserialize)]
     struct SubInfo {
-        problem_id: i32,
         user_id: i32,
     }
     let mut p = Params::new();
     let sql = format!(
-        "SELECT problem_id, user_id FROM submission WHERE id = {} AND contest_id = {}",
+        "SELECT user_id FROM submission WHERE id = {} AND contest_id = {}",
         p.bind(submission_id),
         p.bind(contest_id)
     );
     let sub_info = host
         .db
         .query_one_with_args::<SubInfo>(&sql, &p.into_args())?
-        .ok_or_else(|| PluginHttpResponse::error(404, "Submission not found"))?;
-    let problem_id = sub_info.problem_id;
+        .ok_or_else(|| {
+            PluginHttpResponse::refuse(404, Refusal::SubmissionNotFound, "Submission not found")
+        })?;
 
-    let can_view_all_submissions = can_view_privileged_submission_feedback(req);
+    let can_view_all_submissions = req.is_staff();
 
     // Only spend the storage read on a token lookup when it could actually
     // change the outcome for `subtask_scores_access_decision` below.
@@ -702,38 +778,38 @@ pub(crate) fn handle_submission_subtask_scores(
         contest_config.feedback_level,
     );
 
-    let can_view_subtask_scores = match access {
-        SubtaskScoresAccess::Denied { status, message } => {
-            return Ok(PluginHttpResponse::error(status, message));
+    let (can_view_subtask_scores, can_view_total) = match access {
+        SubtaskScoresAccess::Denied {
+            status,
+            code,
+            message,
+        } => {
+            return Ok(PluginHttpResponse::refuse(status, code, message));
         }
         SubtaskScoresAccess::Allowed {
             can_view_subtask_scores,
-        } => can_view_subtask_scores,
+            can_view_total,
+        } => (can_view_subtask_scores, can_view_total),
     };
 
-    let subtasks = if can_view_subtask_scores {
-        let task_config = load_task_config(host, contest_id, problem_id)?;
-        let (test_cases, subtask_defs) = load_effective_subtasks(host, problem_id, &task_config)?;
-        let tc_results =
-            load_current_submission_test_case_results(host, contest_id, submission_id)?;
-        if tc_results.is_empty() {
-            serde_json::Value::Null
-        } else {
-            serde_json::to_value(score_submission_subtask_details(
-                &test_cases,
-                &subtask_defs,
-                &tc_results,
-            ))?
-        }
+    // What the judgement was scored with, even when the problem's subtasks
+    // changed since: its subtasks and the maximum they add up to, which every
+    // view shows the judged total against.
+    let judged = if can_view_total {
+        load_current_judged_subtasks(host, contest_id, submission_id)?
     } else {
-        serde_json::Value::Null
+        None
     };
+    let max_score = judged
+        .as_ref()
+        .map(|subtasks| round_score(subtasks.iter().map(|s| s.max_score).sum()));
+    let subtasks = judged.filter(|_| can_view_subtask_scores);
 
     Ok(PluginHttpResponse {
         status: 200,
-        headers: None,
         body: Some(serde_json::json!({
-            "subtasks": subtasks
+            "subtasks": subtasks,
+            "max_score": max_score,
         })),
     })
 }
@@ -757,7 +833,8 @@ mod subtask_scores_access_tests {
         assert_eq!(
             subtask_scores,
             SubtaskScoresAccess::Allowed {
-                can_view_subtask_scores: true
+                can_view_subtask_scores: true,
+                can_view_total: true
             },
             "SubtaskScores level must expose the per-subtask breakdown"
         );
@@ -773,7 +850,8 @@ mod subtask_scores_access_tests {
         assert_eq!(
             total_only,
             SubtaskScoresAccess::Allowed {
-                can_view_subtask_scores: false
+                can_view_subtask_scores: false,
+                can_view_total: true
             },
             "TotalOnly level must NOT expose the per-subtask breakdown"
         );
@@ -786,7 +864,8 @@ mod subtask_scores_access_tests {
         assert_eq!(
             decision,
             SubtaskScoresAccess::Allowed {
-                can_view_subtask_scores: true
+                can_view_subtask_scores: true,
+                can_view_total: true
             }
         );
     }
@@ -798,7 +877,8 @@ mod subtask_scores_access_tests {
         assert_eq!(
             decision,
             SubtaskScoresAccess::Allowed {
-                can_view_subtask_scores: false
+                can_view_subtask_scores: false,
+                can_view_total: false
             }
         );
     }
@@ -819,7 +899,8 @@ mod subtask_scores_access_tests {
         assert_eq!(
             decision,
             SubtaskScoresAccess::Allowed {
-                can_view_subtask_scores: true
+                can_view_subtask_scores: true,
+                can_view_total: true
             }
         );
     }
@@ -837,7 +918,8 @@ mod subtask_scores_access_tests {
         assert_eq!(
             decision,
             SubtaskScoresAccess::Allowed {
-                can_view_subtask_scores: true
+                can_view_subtask_scores: true,
+                can_view_total: true
             }
         );
     }
@@ -857,7 +939,8 @@ mod subtask_scores_access_tests {
         assert_eq!(
             decision,
             SubtaskScoresAccess::Allowed {
-                can_view_subtask_scores: true
+                can_view_subtask_scores: true,
+                can_view_total: true
             }
         );
     }
@@ -876,6 +959,7 @@ mod subtask_scores_access_tests {
             decision,
             SubtaskScoresAccess::Denied {
                 status: 403,
+                code: Refusal::NotYourSubmission,
                 message: "Cannot view another user's subtask scores",
             }
         );
@@ -888,8 +972,9 @@ mod subtask_scores_access_tests {
         assert_eq!(
             decision,
             SubtaskScoresAccess::Denied {
-                status: 401,
-                message: "Authentication required",
+                status: 403,
+                code: Refusal::SignInToSeeScores,
+                message: "Sign in to see subtask scores",
             }
         );
     }

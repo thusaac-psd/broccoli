@@ -4,7 +4,7 @@ use broccoli_server_sdk::prelude::*;
 
 use crate::config::{ContestConfig, SubtaskDef, TaskConfig};
 use crate::evaluate_batch::evaluate_all_detached;
-use crate::subtasks::compute_scoring_test_case_ids;
+use crate::subtasks::{Counting, compute_scoring_test_case_ids};
 
 /// Context gathered from host functions, passed to pure judge logic.
 pub struct JudgeContext {
@@ -17,23 +17,25 @@ pub struct JudgeContext {
     pub subtask_defs: Vec<SubtaskDef>,
 }
 
-/// Judge a submission against `ctx`. A submission with nothing to score is
-/// finished here with score 0; otherwise a detached evaluation starts and its
-/// callbacks finish the submission.
+/// Judge a submission against `ctx`. A problem with nothing to score cannot
+/// be judged: the submission ends as a system error that stands, without
+/// being evaluated. Otherwise a detached evaluation starts and its callbacks
+/// finish the submission.
 pub fn judge_with_context_detached(
     host: &Host,
     req: &OnSubmissionInput,
     ctx: &JudgeContext,
 ) -> Result<OnSubmissionOutput, SdkError> {
-    if ctx.test_cases.is_empty() {
-        let _ = host
-            .log
-            .info("No test cases found, marking as judged with score 0");
-        return finish_with_zero_score(host, req, ctx);
+    if let Some(why) = crate::subtasks::unjudgeable(&ctx.subtask_defs, &ctx.test_cases) {
+        return refuse(host, req, why.code(), why.message());
     }
 
+    // One membership, over all the problem's test cases as scoring resolves
+    // subtask members: which cases run, what each records and what the
+    // short-circuit follows.
+    let counting = Counting::new(&ctx.subtask_defs, &ctx.test_cases);
     let scoring_test_case_ids: HashSet<i32> =
-        compute_scoring_test_case_ids(&ctx.subtask_defs, &ctx.test_cases)
+        compute_scoring_test_case_ids(&counting, &ctx.test_cases)
             .into_iter()
             .collect();
     let scoring_test_cases: Vec<TestCaseRow> = ctx
@@ -43,13 +45,6 @@ pub fn judge_with_context_detached(
         .cloned()
         .collect();
 
-    if scoring_test_cases.is_empty() {
-        let _ =
-            host.submission
-                .delete_results(ctx.submission_id, req.judgement_id, req.judge_epoch);
-        return finish_with_zero_score(host, req, ctx);
-    }
-
     evaluate_all_detached(
         host,
         req,
@@ -57,29 +52,30 @@ pub fn judge_with_context_detached(
         &scoring_test_cases,
         ctx.submission_id,
         &ctx.subtask_defs,
+        &counting,
     )
 }
 
-/// Mark the submission judged with score 0 without evaluating anything.
-fn finish_with_zero_score(
+/// Finish the submission as a system error that stands: every attempt would
+/// fail the same way until the problem changes.
+fn refuse(
     host: &Host,
     req: &OnSubmissionInput,
-    ctx: &JudgeContext,
+    code: &str,
+    message: &str,
 ) -> Result<OnSubmissionOutput, SdkError> {
-    let affected = host.submission.update(&SubmissionUpdate {
-        submission_id: ctx.submission_id,
-        judgement_id: req.judgement_id,
-        judge_epoch: req.judge_epoch,
-        status: Some(SubmissionStatus::Judged),
-        verdict: Some(Some(Verdict::Accepted)),
-        score: Some(0.0),
-        time_used: Some(None),
-        memory_used: Some(None),
-        compile_output: None,
-        error_code: None,
-        error_message: None,
-    })?;
-    if affected == 0 {
+    let _ = host.log.info(&format!(
+        "Submission {} cannot be judged: {message}",
+        req.submission_id
+    ));
+    let update = SubmissionUpdate::standing_system_error(
+        req.submission_id,
+        req.judgement_id,
+        req.judge_epoch,
+        code,
+        message,
+    );
+    if host.submission.update(&update)? == 0 {
         return Err(SdkError::StaleEpoch);
     }
     Ok(OnSubmissionOutput::ok())
@@ -258,6 +254,145 @@ mod tests {
 
         assert_eq!(host.submission.last_update().score, Some(0.0));
         assert_eq!(host.submission.last_update().score, Some(0.0));
+    }
+
+    #[test]
+    fn a_case_that_counts_toward_no_subtask_records_no_score() {
+        // A sample carrying a weight still counts toward nothing: its row
+        // shows 0, as the total does, not its weight.
+        let host = Host::mock();
+        host.submission.add_test_case(1, 50.0);
+        host.submission.add_test_case(2, 100.0);
+        let tcs = vec![
+            TestCaseRow {
+                id: 1,
+                score: 50.0,
+                is_sample: true,
+                position: 0,
+                description: None,
+                label: Some("sample_01".into()),
+                input: TestCaseBodyRef::Missing,
+                expected_output: TestCaseBodyRef::Missing,
+                is_custom: false,
+            },
+            TestCaseRow {
+                id: 2,
+                score: 100.0,
+                is_sample: false,
+                position: 1,
+                description: None,
+                label: Some("tc_01".into()),
+                input: TestCaseBodyRef::Missing,
+                expected_output: TestCaseBodyRef::Missing,
+                is_custom: false,
+            },
+        ];
+        judge(
+            &host,
+            &default_ctx(tcs),
+            vec![TestCaseVerdict::accepted(1), TestCaseVerdict::accepted(2)],
+        );
+
+        let recorded: Vec<(Option<i32>, f64)> = host
+            .submission
+            .results()
+            .iter()
+            .map(|row| (row.test_case_id, row.score))
+            .collect();
+        assert_eq!(recorded, vec![(Some(1), 0.0), (Some(2), 100.0)]);
+        assert_eq!(host.submission.last_update().score, Some(100.0));
+    }
+
+    /// A label a judged sample shares with a case that is not judged names
+    /// neither, over all the problem's test cases as scoring resolves it: the
+    /// sample counts toward no subtask, so its row records nothing and its
+    /// failure cuts short no subtask.
+    #[test]
+    fn a_label_a_judged_case_shares_with_one_not_judged_names_neither_in_judging_either() {
+        let host = Host::mock();
+        host.submission.add_test_case(1, 50.0);
+        host.submission.add_test_case(2, 0.0);
+        host.submission.add_test_case(3, 100.0);
+        let row = |id: i32, score: f64, is_sample: bool, label: &str| TestCaseRow {
+            id,
+            score,
+            is_sample,
+            position: id,
+            description: None,
+            label: Some(label.into()),
+            input: TestCaseBodyRef::Missing,
+            expected_output: TestCaseBodyRef::Missing,
+            is_custom: false,
+        };
+        let ctx = explicit_subtask_ctx(
+            vec![
+                row(1, 50.0, true, "x"),
+                row(2, 0.0, false, "x"),
+                row(3, 100.0, false, "t"),
+            ],
+            vec![SubtaskDef {
+                name: "S".into(),
+                scoring_method: SubtaskScoringMethod::GroupMin,
+                max_score: 100.0,
+                test_cases: vec!["x".into(), "t".into()],
+            }],
+        );
+
+        judge(
+            &host,
+            &ctx,
+            vec![
+                TestCaseVerdict::wrong_answer(1),
+                TestCaseVerdict::accepted(3),
+            ],
+        );
+
+        let judged: Vec<i32> = host.eval.detached_windowed_requests()[0]
+            .batch
+            .test_cases
+            .iter()
+            .map(|tc| tc.test_case_id)
+            .collect();
+        assert_eq!(
+            judged,
+            vec![1, 3],
+            "case 2 counts toward nothing and is no sample"
+        );
+        let recorded: Vec<(Option<i32>, f64)> = host
+            .submission
+            .results()
+            .iter()
+            .map(|row| (row.test_case_id, row.score))
+            .collect();
+        assert_eq!(recorded, vec![(Some(1), 0.0), (Some(3), 100.0)]);
+        // The broken member fails the `group_min` subtask, as scoring reads it.
+        assert_eq!(host.submission.last_update().score, Some(0.0));
+
+        // Accepted, the sample still records nothing the total leaves out.
+        let host = Host::mock();
+        for (id, score) in [(1, 50.0), (2, 0.0), (3, 100.0)] {
+            host.submission.add_test_case(id, score);
+        }
+        let sum = explicit_subtask_ctx(
+            ctx.test_cases.clone(),
+            vec![SubtaskDef {
+                scoring_method: SubtaskScoringMethod::Sum,
+                ..ctx.subtask_defs[0].clone()
+            }],
+        );
+        judge(
+            &host,
+            &sum,
+            vec![TestCaseVerdict::accepted(1), TestCaseVerdict::accepted(3)],
+        );
+        let recorded: Vec<(Option<i32>, f64)> = host
+            .submission
+            .results()
+            .iter()
+            .map(|row| (row.test_case_id, row.score))
+            .collect();
+        assert_eq!(recorded, vec![(Some(1), 0.0), (Some(3), 100.0)]);
+        assert_eq!(host.submission.last_update().score, Some(100.0));
     }
 
     #[test]
@@ -596,6 +731,7 @@ mod tests {
                 message: Some("bad message".into()),
                 stdout: Some("out put".into()),
                 stderr: Some("err or".into()),
+                problem_failure: None,
             }],
         );
 
@@ -606,18 +742,36 @@ mod tests {
         assert_eq!(rows[0].stderr.as_deref(), Some("err\u{FFFD}or"));
     }
 
+    /// A problem with nothing to score cannot be judged: the submission is
+    /// never compiled or run and never reads as Accepted. It ends as a
+    /// system error that stands, under the plugin's own code.
     #[test]
-    fn empty_test_cases() {
-        let host = Host::mock();
-        let ctx = default_ctx(vec![]);
-        judge(&host, &ctx, vec![]);
+    fn a_problem_with_nothing_to_score_refuses_every_submission() {
+        let unscored = TestCaseRow {
+            id: 1,
+            score: 0.0,
+            is_sample: false,
+            position: 0,
+            description: None,
+            label: Some("tc_01".into()),
+            input: TestCaseBodyRef::Missing,
+            expected_output: TestCaseBodyRef::Missing,
+            is_custom: false,
+        };
+        for (test_cases, code) in [
+            (vec![], "NO_TEST_CASES"),
+            (vec![unscored], "NOTHING_TO_SCORE"),
+        ] {
+            let host = Host::mock();
+            judge(&host, &default_ctx(test_cases), vec![]);
 
-        assert_eq!(host.submission.last_update().score, Some(0.0));
-        // No evaluation -> only 1 update (terminal), no Running
-        assert_eq!(host.submission.updates().len(), 1);
-        let sub = host.submission.last_update();
-        assert_eq!(sub.verdict, Some(Some(Verdict::Accepted)));
-        assert_eq!(sub.score, Some(0.0));
+            assert_eq!(host.submission.updates().len(), 1, "{code}: nothing ran");
+            let sub = host.submission.last_update();
+            assert_eq!(sub.status, Some(SubmissionStatus::Judged), "{code}");
+            assert_eq!(sub.verdict, Some(Some(Verdict::SystemError)), "{code}");
+            assert_eq!(sub.error_code, Some(Some(code.to_string())));
+            assert!(sub.stands, "{code}: every attempt repeats it");
+        }
     }
 
     #[test]
@@ -674,6 +828,7 @@ mod tests {
                     message: None,
                     stdout: None,
                     stderr: None,
+                    problem_failure: None,
                 },
             ],
         );
@@ -734,6 +889,7 @@ mod tests {
                     message: None,
                     stdout: None,
                     stderr: None,
+                    problem_failure: None,
                 },
                 TestCaseVerdict {
                     test_case_id: 2,
@@ -744,6 +900,7 @@ mod tests {
                     message: None,
                     stdout: None,
                     stderr: None,
+                    problem_failure: None,
                 },
             ],
         );
@@ -856,6 +1013,7 @@ mod tests {
                     message: None,
                     stdout: None,
                     stderr: None,
+                    problem_failure: None,
                 },
                 TestCaseVerdict::accepted(2),
             ],

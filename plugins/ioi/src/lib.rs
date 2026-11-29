@@ -1,9 +1,11 @@
 pub mod api;
+pub mod case_ratios;
 pub mod config;
 pub mod evaluate_batch;
 pub mod feedback;
 pub mod judge;
 pub mod persist;
+pub mod refusal;
 pub mod score;
 pub mod scoreboard;
 pub mod scoring;
@@ -69,6 +71,7 @@ pub(crate) fn load_token_state(
 #[plugin_fn]
 pub fn init() -> FnResult<String> {
     let host = Host::new();
+    case_ratios::create_tables(&host)?;
     host.registry
         .register_contest_type("ioi", "handle_ioi_submission", "handle_ioi_code_run")?;
     host.log.info("IOI contest plugin registered")?;
@@ -192,8 +195,9 @@ pub fn api_submission_subtask_scores(input: String) -> FnResult<String> {
     run_api_handler(&input, api::handle_submission_subtask_scores)
 }
 
-/// The `task` namespace's validate function: refuses subtasks the problem's
-/// current test cases cannot score as written.
+/// The `task` namespace's validate function: refuses subtasks that are wrong
+/// by themselves, and reports what the problem's current test cases leave
+/// them unable to score, as issues ([`validate::check_task`]).
 #[cfg(target_arch = "wasm32")]
 #[plugin_fn]
 pub fn validate_task_config(input: String) -> FnResult<String> {
@@ -204,6 +208,8 @@ pub fn validate_task_config(input: String) -> FnResult<String> {
         .problem_id
         .ok_or_else(|| SdkError::Other("a task config belongs to a problem".into()))?;
     let test_cases = host.submission.query_test_cases(problem_id)?;
-    let errors = validate::task_violations(&task.subtasks, &test_cases);
-    Ok(serde_json::to_string(&ConfigValidateOutput { errors })?)
+    Ok(serde_json::to_string(&validate::check_task(
+        &task.subtasks,
+        &test_cases,
+    ))?)
 }

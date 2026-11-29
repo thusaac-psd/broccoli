@@ -12,7 +12,6 @@
 //! Kept off the WASM ABI, like `setup::handle_setup` and
 //! `ordering::handle_order` -- the `api_*` wrappers in `lib.rs` adapt these.
 
-use broccoli_server_sdk::permissions as perm;
 use broccoli_server_sdk::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -20,18 +19,25 @@ use crate::bracket;
 use crate::executor::{self, DriveError};
 use crate::machine::{Event, Rejection};
 use crate::model::{AdjudicationReason, MatchState, Phase, PhaseName, RoundDef, Setup};
+use crate::refusal::Refusal;
 use crate::storage;
 use crate::visibility::{self, VisibilityCtx};
 
 /// Map a failed [`executor::drive`] to its HTTP response.
 fn drive_error(error: DriveError) -> ApiError {
     match error {
-        DriveError::NotFound => PluginHttpResponse::error(404, "Match not found").into(),
-        DriveError::Rejected(rejection @ Rejection::AlreadyDecided) => {
-            PluginHttpResponse::error(409, rejection.to_string()).into()
+        DriveError::NotFound => {
+            PluginHttpResponse::refuse(404, Refusal::MatchNotFound, "Match not found").into()
         }
         DriveError::Rejected(rejection) => {
-            PluginHttpResponse::error(400, rejection.to_string()).into()
+            let (status, code) = match rejection {
+                Rejection::AlreadyDecided => (409, Refusal::MatchDecided),
+                Rejection::NotParticipant(_) => (400, Refusal::NotAPlayer),
+                Rejection::NotAwaitingStart => (400, Refusal::NotAwaitingStart),
+                Rejection::TooManyGames => (400, Refusal::NoGameLeft),
+                Rejection::TimeOverflow(_) => (400, Refusal::TimeOutOfRange),
+            };
+            PluginHttpResponse::refuse(status, code, rejection.to_string()).into()
         }
         DriveError::Sdk(error) => error.into(),
     }
@@ -43,15 +49,31 @@ pub fn handle_start(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
     let contest_id = info.id;
     let match_id: u8 = req.param("match_id")?;
 
-    let setup = storage::load_setup(host, contest_id)?
-        .ok_or_else(|| PluginHttpResponse::error(400, "The bracket has not been set up yet"))?;
-    let current = storage::load_match(host, contest_id, match_id)?
-        .ok_or_else(|| PluginHttpResponse::error(404, "Match not found"))?;
+    let setup = storage::load_setup(host, contest_id)?.ok_or_else(|| {
+        PluginHttpResponse::refuse(
+            400,
+            Refusal::BracketNotSetUp,
+            "The bracket has not been set up yet",
+        )
+    })?;
+    let current = storage::load_match(host, contest_id, match_id)?.ok_or_else(|| {
+        PluginHttpResponse::refuse(404, Refusal::MatchNotFound, "Match not found")
+    })?;
     if info.phase.stage() == "before" {
-        return Err(PluginHttpResponse::error(400, "The contest has not started yet").into());
+        return Err(PluginHttpResponse::refuse(
+            400,
+            Refusal::ContestNotStarted,
+            "The contest has not started yet",
+        )
+        .into());
     }
     if info.phase.stage() == "after" {
-        return Err(PluginHttpResponse::error(400, "The contest has ended").into());
+        return Err(PluginHttpResponse::refuse(
+            400,
+            Refusal::ContestEnded,
+            "The contest has ended",
+        )
+        .into());
     }
     let event = if setup.is_scheduled(current.round) {
         let now = crate::clock::now_ms(host)?;
@@ -60,7 +82,7 @@ pub fn handle_start(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
             .get(&current.round)
             .is_some_and(|clock| !clock.awaiting_reschedule && now >= clock.starts_at_ms);
         if !ready {
-            return Err(PluginHttpResponse::error(409, "This match follows its shared stage schedule; reschedule the unopened stage instead").into());
+            return Err(PluginHttpResponse::refuse(409, Refusal::FollowsStageSchedule, "This match follows its shared stage schedule; reschedule the unopened stage instead").into());
         }
         Event::Tick
     } else {
@@ -68,10 +90,20 @@ pub fn handle_start(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
             let matches = storage::load_all_matches(host, contest_id)?;
             let Some(stage_at) = bracket::stage_open_at_ms(&setup, &matches, current.round, 0)
             else {
-                return Err(PluginHttpResponse::error(409, "This stage has not opened yet").into());
+                return Err(PluginHttpResponse::refuse(
+                    409,
+                    Refusal::StageNotOpen,
+                    "This stage has not opened yet",
+                )
+                .into());
             };
             if crate::clock::now_ms(host)? < stage_at {
-                return Err(PluginHttpResponse::error(409, "This stage has not opened yet").into());
+                return Err(PluginHttpResponse::refuse(
+                    409,
+                    Refusal::StageNotOpen,
+                    "This stage has not opened yet",
+                )
+                .into());
             }
         }
         Event::Start
@@ -79,7 +111,6 @@ pub fn handle_start(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
     let updated = executor::drive(host, contest_id, match_id, event).map_err(drive_error)?;
     Ok(PluginHttpResponse {
         status: 200,
-        headers: None,
         body: Some(serde_json::json!({ "state": updated.phase_name() })),
     })
 }
@@ -104,8 +135,13 @@ pub fn handle_force_decide(
     let match_id: u8 = req.param("match_id")?;
 
     let body: ForceDecideRequest = match req.body.clone() {
-        Some(v) => serde_json::from_value(v)
-            .map_err(|e| PluginHttpResponse::error(400, format!("Invalid request body: {e}")))?,
+        Some(v) => serde_json::from_value(v).map_err(|e| {
+            PluginHttpResponse::refuse(
+                400,
+                Refusal::InvalidRequestBody,
+                format!("Invalid request body: {e}"),
+            )
+        })?,
         None => ForceDecideRequest::default(),
     };
     let event = match body.winner {
@@ -115,7 +151,6 @@ pub fn handle_force_decide(
     let updated = executor::drive(host, contest_id, match_id, event).map_err(drive_error)?;
     Ok(PluginHttpResponse {
         status: 200,
-        headers: None,
         body: Some(serde_json::json!({
             "state": updated.phase_name(),
             "winner": updated.winner(),
@@ -278,7 +313,7 @@ fn match_view(
     m: &MatchState,
     round_def: &RoundDef,
     viewer: Option<i32>,
-    can_view_all: bool,
+    staff: bool,
     setup: &Setup,
 ) -> MatchView {
     // The latest 小局, if any. Read once here so the timing fields below
@@ -317,19 +352,19 @@ fn match_view(
         player_b: m.player_b,
         player_a_name: None,
         player_b_name: None,
-        group_a: mask_group(&ctx, &m.group_a, viewer, can_view_all),
-        group_b: mask_group(&ctx, &m.group_b, viewer, can_view_all),
+        group_a: mask_group(&ctx, &m.group_a, viewer, staff),
+        group_b: mask_group(&ctx, &m.group_b, viewer, staff),
         order_a: m
             .order_a
             .as_ref()
-            .map(|o| mask_group(&ctx, o, viewer, can_view_all)),
+            .map(|o| mask_group(&ctx, o, viewer, staff)),
         order_b: m
             .order_b
             .as_ref()
-            .map(|o| mask_group(&ctx, o, viewer, can_view_all)),
+            .map(|o| mask_group(&ctx, o, viewer, staff)),
         tiebreak_problem: ctx
             .tiebreak_problem
-            .and_then(|pid| mask_problem(&ctx, pid, viewer, can_view_all)),
+            .and_then(|pid| mask_problem(&ctx, pid, viewer, staff)),
         wins_to_advance: round_def.win_target(),
         score_a: m.score_a,
         score_b: m.score_b,
@@ -352,9 +387,8 @@ fn match_view(
             .iter()
             .map(|x| {
                 let (a, b) = game_problems(m, round_def, x.index);
-                let mask = |pid: Option<i32>| {
-                    pid.and_then(|pid| mask_problem(&ctx, pid, viewer, can_view_all))
-                };
+                let mask =
+                    |pid: Option<i32>| pid.and_then(|pid| mask_problem(&ctx, pid, viewer, staff));
                 GameView {
                     index: x.index,
                     tiebreak: !m.is_regular_game(x.index),
@@ -465,19 +499,18 @@ pub fn handle_get_bracket(
         // configured the contest should see "nothing yet", not a 404.
         return Ok(PluginHttpResponse {
             status: 200,
-            headers: None,
             body: Some(serde_json::json!({ "matches": [], "player_count": 0 })),
         });
     };
     let matches = storage::load_all_matches(host, contest_id)?;
 
     let viewer = req.user_id();
-    let can_view_all = req.has_permission(perm::SUBMISSION_VIEW_ALL);
+    let staff = req.is_staff();
     let mut views: Vec<MatchView> = matches
         .iter()
         .filter_map(|(id, m)| {
             let round_def = setup.round_for_match(m.round, m.pos)?;
-            Some(match_view(*id, m, &round_def, viewer, can_view_all, &setup))
+            Some(match_view(*id, m, &round_def, viewer, staff, &setup))
         })
         .collect();
     attach_player_names(host, &mut views);
@@ -488,7 +521,6 @@ pub fn handle_get_bracket(
 
     Ok(PluginHttpResponse {
         status: 200,
-        headers: None,
         body: Some(
             serde_json::json!({ "matches": views, "contest_end_ms": contest_end_ms, "player_count": setup.player_count(), "third_place_enabled": setup.third_place.is_some(), "total_matches": setup.total_matches(), "stages": stages }),
         ),
@@ -505,24 +537,23 @@ pub fn handle_get_match(
     let contest_id = req.contest()?.id;
     let match_id: u8 = req.param("match_id")?;
 
-    let setup = storage::load_setup(host, contest_id)?
-        .ok_or_else(|| PluginHttpResponse::error(404, "The bracket has not been set up yet"))?;
-    let m = storage::load_match(host, contest_id, match_id)?
-        .ok_or_else(|| PluginHttpResponse::error(404, "Match not found"))?;
+    let setup = storage::load_setup(host, contest_id)?.ok_or_else(|| {
+        PluginHttpResponse::refuse(
+            404,
+            Refusal::BracketNotSetUp,
+            "The bracket has not been set up yet",
+        )
+    })?;
+    let m = storage::load_match(host, contest_id, match_id)?.ok_or_else(|| {
+        PluginHttpResponse::refuse(404, Refusal::MatchNotFound, "Match not found")
+    })?;
     let round_def = setup
         .round_for_match(m.round, m.pos)
-        .ok_or_else(|| PluginHttpResponse::error(500, "Match references an undefined round"))?;
+        .ok_or_else(|| ApiError::internal("Match references an undefined round"))?;
 
     let viewer = req.user_id();
-    let can_view_all = req.has_permission(perm::SUBMISSION_VIEW_ALL);
-    let mut view = [match_view(
-        match_id,
-        &m,
-        &round_def,
-        viewer,
-        can_view_all,
-        &setup,
-    )];
+    let staff = req.is_staff();
+    let mut view = [match_view(match_id, &m, &round_def, viewer, staff, &setup)];
     attach_player_names(host, &mut view);
     attach_own_feedback(
         host,
@@ -540,7 +571,6 @@ pub fn handle_get_match(
 
     Ok(PluginHttpResponse {
         status: 200,
-        headers: None,
         body: Some(serde_json::to_value(view)?),
     })
 }
@@ -588,6 +618,7 @@ mod tests {
 
     use super::*;
     use crate::model::XiaojuState;
+    use broccoli_server_sdk::permissions as perm;
 
     fn match_in_ordering() -> MatchState {
         MatchState {
@@ -1051,16 +1082,26 @@ mod tests {
     }
 
     #[test]
-    fn get_match_view_all_sees_everything() {
-        let host = Host::mock();
-        seed_match_in_progress(&host, 7);
+    fn get_match_shows_everything_to_either_staff_permission() {
+        for staff in [perm::SUBMISSION_VIEW_ALL, perm::CONTEST_MANAGE] {
+            let host = Host::mock();
+            seed_match_in_progress(&host, 7);
 
-        let mut auth = player_auth(999);
-        auth.permissions = vec![perm::SUBMISSION_VIEW_ALL.to_string()];
-        let resp = handle_get_match(&host, &get_request(7, 0, Some(auth))).unwrap();
-        let body = resp.body.unwrap();
-        assert_eq!(body["group_a"], serde_json::json!(vec![101, 102, 103]));
-        assert_eq!(body["group_b"], serde_json::json!(vec![201, 202, 203]));
+            let mut auth = player_auth(999);
+            auth.permissions = vec![staff.to_string()];
+            let resp = handle_get_match(&host, &get_request(7, 0, Some(auth))).unwrap();
+            let body = resp.body.unwrap();
+            assert_eq!(
+                body["group_a"],
+                serde_json::json!(vec![101, 102, 103]),
+                "{staff}"
+            );
+            assert_eq!(
+                body["group_b"],
+                serde_json::json!(vec![201, 202, 203]),
+                "{staff}"
+            );
+        }
     }
 
     #[test]

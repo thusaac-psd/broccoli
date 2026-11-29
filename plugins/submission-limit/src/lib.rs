@@ -1,3 +1,4 @@
+pub mod refusal;
 pub mod reservation;
 
 #[cfg(target_arch = "wasm32")]
@@ -98,7 +99,7 @@ mod plugin {
 
         let count = held_count(&host, &key)?;
         let resp = HookResponse::reject(
-            "SUBMISSION_LIMIT_EXCEEDED",
+            crate::refusal::Refusal::SubmissionLimitExceeded,
             format!("Submission limit reached ({}/{})", count, max),
             429,
             Some(serde_json::json!({
@@ -166,7 +167,6 @@ mod plugin {
         if !eff.is_enabled {
             return Ok(PluginHttpResponse {
                 status: 200,
-                headers: None,
                 body: Some(serde_json::to_value(LimitStatusResponse {
                     enabled: false,
                     submissions_made: 0,
@@ -199,7 +199,6 @@ mod plugin {
 
         Ok(PluginHttpResponse {
             status: 200,
-            headers: None,
             body: Some(serde_json::to_value(LimitStatusResponse {
                 enabled: true,
                 submissions_made: count,

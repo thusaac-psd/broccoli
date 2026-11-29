@@ -1,6 +1,10 @@
+import { serverNow } from '@broccoli/web-sdk/api';
+import { liveBoardPace } from '@broccoli/web-sdk/contest';
 import { pollInterval, unsettledMessageKey } from '@broccoli/web-sdk/hooks';
 import { formatRelativeSeconds, useTranslation } from '@broccoli/web-sdk/i18n';
+import { useContestSlotContext } from '@broccoli/web-sdk/slot';
 import {
+  Button,
   Label,
   QueryView,
   Switch,
@@ -126,7 +130,7 @@ function ProblemCellView({ cell }: { cell: ProblemCell | undefined }) {
           className={cn(
             'font-mono text-[13px] leading-tight',
             cell.first_solve
-              ? 'font-bold text-emerald-600 dark:text-emerald-400'
+              ? 'font-bold text-emerald-800 dark:text-emerald-400'
               : 'font-semibold text-emerald-700 dark:text-emerald-400',
           )}
         >
@@ -145,14 +149,12 @@ function ProblemCellView({ cell }: { cell: ProblemCell | undefined }) {
   if (cell.pending && cell.pending > 0) {
     return (
       <td className="py-1.5 px-2 text-center border-b border-border bg-amber-500/10">
-        <div className="font-mono text-[13px] font-bold text-amber-600 dark:text-amber-400 leading-tight">
+        <div className="font-mono text-[13px] font-bold text-amber-800 dark:text-amber-400 leading-tight">
           ?
         </div>
         <div className="font-mono text-[10px] text-muted-foreground leading-tight">
           {cell.attempts > 0 && (
-            <span className="text-red-600 dark:text-red-400">
-              -{cell.attempts}{' '}
-            </span>
+            <span className="text-destructive">-{cell.attempts} </span>
           )}
           ({cell.pending})
         </div>
@@ -163,7 +165,7 @@ function ProblemCellView({ cell }: { cell: ProblemCell | undefined }) {
   // Attempted but unsolved
   return (
     <td className="py-1.5 px-2 text-center border-b border-border bg-red-500/8">
-      <div className="font-mono text-[13px] font-semibold text-red-600 dark:text-red-400 leading-tight">
+      <div className="font-mono text-[13px] font-semibold text-destructive leading-tight">
         -{cell.attempts}
       </div>
     </td>
@@ -173,6 +175,7 @@ function ProblemCellView({ cell }: { cell: ProblemCell | undefined }) {
 // Mounted only on ICPC contests: the slot declares `contest_type = "icpc"`.
 export function IcpcScoreboard({ contestId }: IcpcScoreboardProps) {
   const api = useIcpcApi();
+  const contest = useContestSlotContext()?.contest ?? null;
   const { t, locale } = useTranslation();
   const [autoRefresh, setAutoRefresh] = useState(true);
   // eslint-disable-next-line no-restricted-properties -- see the tick below
@@ -185,10 +188,13 @@ export function IcpcScoreboard({ contestId }: IcpcScoreboardProps) {
     queryFn: () => api.getStandings(contestId!),
     retry: 2,
     refetchInterval: pollInterval<StandingsResponse>((d) => {
-      // Poll during the contest, and also while a frozen board is awaiting reveal
-      // (the 'after' phase) so the reveal reaches viewers who leave the tab open.
-      const live = d?.phase === 'during' || (!!d?.frozen && !d?.revealed);
-      return autoRefresh && live ? 30000 : false;
+      // A board refreshes while the server says it may still change
+      // (`live`: the contest runs, a submission is still being judged, or a
+      // frozen board awaits its reveal, so the reveal reaches viewers who
+      // leave the tab open); every board also turns over when the contest's
+      // phase does (`contestPollPace`).
+      if (!autoRefresh || d === undefined) return false;
+      return liveBoardPace(contest, d.live, serverNow());
     }),
   });
   const { dataUpdatedAt, refetch } = query;
@@ -281,13 +287,14 @@ function Standings({
         <PhaseBar phase={phase} frozen={frozen} />
         <div className="flex items-center gap-3">
           {can_reveal && (
-            <button
+            <Button
               type="button"
+              variant="destructive"
+              size="sm"
               onClick={onReveal}
-              className="rounded-md bg-amber-500 px-3 py-1 text-[12px] font-semibold text-white hover:bg-amber-600 disabled:opacity-50"
             >
               {t('icpc.scoreboard.reveal')}
-            </button>
+            </Button>
           )}
           <span className="text-[11px] text-muted-foreground">
             {t('icpc.scoreboard.lastUpdated', { when: updated })}

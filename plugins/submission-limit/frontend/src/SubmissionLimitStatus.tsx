@@ -2,12 +2,16 @@
  * Shows submission count / limit on the problem detail sidebar.
  * Hidden when no limit is configured (unlimited) or plugin is not enabled.
  */
-import { usePluginApi } from '@broccoli/web-sdk/api';
-import { useAuth } from '@broccoli/web-sdk/auth';
+import { nothingForThisViewer, usePluginApi } from '@broccoli/web-sdk/api';
+import { useAuth, useAuthReady, viewerCacheKey } from '@broccoli/web-sdk/auth';
+import { useQueryState } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { type ConfigSource, configSourceLabel } from '@broccoli/web-sdk/plugin';
 import { useSubmitGate } from '@broccoli/web-sdk/submission';
+import { QueryErrorState, RefreshFailedNotice } from '@broccoli/web-sdk/ui';
 import { cn } from '@broccoli/web-sdk/utils';
-import { useEffect, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useRef } from 'react';
 
 interface Props {
   submission?: { id: number; status: string } | null;
@@ -21,7 +25,7 @@ interface LimitStatus {
   max_submissions: number;
   remaining: number | null;
   unlimited: boolean;
-  source?: string;
+  source: ConfigSource;
 }
 
 const ROUTES = '/api/plugins/submission-limit';
@@ -32,52 +36,76 @@ export function SubmissionLimitStatus({
   problemId,
 }: Props) {
   const api = usePluginApi('submission-limit');
-  const { accessToken } = useAuth();
+  const { user } = useAuth();
+  const authReady = useAuthReady();
   const { t } = useTranslation();
-  const [status, setStatus] = useState<LimitStatus | null>(null);
+  const queryClient = useQueryClient();
 
+  const viewerKey = viewerCacheKey(user);
+  const query = useQuery({
+    queryKey: [
+      'submission-limit-status',
+      contestId ?? null,
+      problemId,
+      viewerKey,
+    ],
+    enabled: authReady && !!user && problemId !== undefined,
+    // A viewer the route refuses (one who does not take part in the
+    // contest) has no limit: nothing to show.
+    queryFn: () =>
+      api
+        .get<LimitStatus>(
+          contestId
+            ? `${ROUTES}/contests/${contestId}/problems/${problemId}/status`
+            : `${ROUTES}/problems/${problemId}/status`,
+        )
+        .catch(nothingForThisViewer),
+  });
+  const view = useQueryState(query);
+  const { data: status } = query;
+
+  // A new submission of this problem uses up one more.
   const submissionId = submission?.id;
-
+  const seenSubmission = useRef(submissionId);
   useEffect(() => {
-    if (!problemId || !accessToken) return;
-
-    let cancelled = false;
-
-    async function load() {
-      const path = contestId
-        ? `${ROUTES}/contests/${contestId}/problems/${problemId}/status`
-        : `${ROUTES}/problems/${problemId}/status`;
-      try {
-        const data = await api.get<LimitStatus>(path);
-        if (!cancelled) setStatus(data);
-      } catch {
-        // silent - status indicator is best-effort
-      }
-    }
-
-    load();
-    return () => {
-      cancelled = true;
-    };
-  }, [api, accessToken, contestId, problemId, submissionId]);
+    if (seenSubmission.current === submissionId) return;
+    seenSubmission.current = submissionId;
+    void queryClient.invalidateQueries({
+      queryKey: [
+        'submission-limit-status',
+        contestId ?? null,
+        problemId,
+        viewerKey,
+      ],
+    });
+  }, [queryClient, submissionId, contestId, problemId, viewerKey]);
 
   useSubmitGate(
     'submission-limit',
     status?.enabled === true && !status.unlimited && status.remaining === 0,
-    t('limit.reached'),
+    t('submission-limit.reached'),
   );
 
-  if (!problemId || !status) return null;
+  if (!problemId) return null;
+  if (view.status === 'error') {
+    return (
+      <div className="rounded-lg border border-border bg-card p-4">
+        <QueryErrorState state={view} />
+      </div>
+    );
+  }
+  if (!status) return null;
 
   if (status.enabled === false || status.unlimited) return null;
 
   const { submissions_made, max_submissions, remaining } = status;
+  const sourceLabel = configSourceLabel(status.source, t);
   const pct = Math.min((submissions_made / max_submissions) * 100, 100);
 
   return (
     <div className="rounded-lg border border-border p-4 bg-card">
       <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-3">
-        {t('limit.submissions')}
+        {t('submission-limit.submissions')}
       </div>
 
       <div className="flex justify-between items-baseline mb-1.5">
@@ -91,12 +119,12 @@ export function SubmissionLimitStatus({
         </span>
         {remaining !== null && remaining > 0 && (
           <span className="text-[11px] text-muted-foreground">
-            {t('limit.remaining', { count: remaining })}
+            {t('submission-limit.remaining', { count: remaining })}
           </span>
         )}
         {remaining === 0 && (
           <span className="text-[11px] text-red-500 font-medium">
-            {t('limit.reached')}
+            {t('submission-limit.reached')}
           </span>
         )}
       </div>
@@ -114,10 +142,13 @@ export function SubmissionLimitStatus({
           style={{ width: `${pct}%` }}
         />
       </div>
-      {status.source && status.source !== 'default' && (
+      {sourceLabel && (
         <div className="mt-1.5 text-[11px] text-muted-foreground opacity-60">
-          ({t(`limit.source.${status.source}`)})
+          ({sourceLabel})
         </div>
+      )}
+      {view.status === 'data' && view.refreshError != null && (
+        <RefreshFailedNotice retry={view.retry} className="mt-2" />
       )}
     </div>
   );

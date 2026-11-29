@@ -4,6 +4,8 @@
 use broccoli_server_sdk::Host;
 use broccoli_server_sdk::prelude::*;
 
+use crate::refusal::Refusal;
+
 use crate::config::{self, StationCredential};
 
 const SCHEME: &str = "PrintStation ";
@@ -47,18 +49,28 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
 fn station_for<'a>(token: &str, stations: &'a [StationCredential]) -> Option<&'a str> {
     let mut found = None;
     for s in stations {
-        if constant_time_eq(s.token.as_bytes(), token.as_bytes()) && found.is_none() {
+        if !s.token.is_empty()
+            && constant_time_eq(s.token.as_bytes(), token.as_bytes())
+            && found.is_none()
+        {
             found = Some(s.name.as_str());
         }
     }
     found
 }
 
-/// A global credential passes outright. Otherwise the request must name a
-/// `contest_id` whose credentials include the presented token.
+/// A global credential passes outright. A contest's credential passes when the
+/// request names that contest in `contest_id`: the station's `[[server]]`
+/// entry says which contest lists its token, and the client sends it with
+/// every request.
 pub fn authenticate_station(host: &Host, req: &PluginHttpRequest) -> Result<StationAuth, ApiError> {
-    let token = extract_token(req)
-        .ok_or_else(|| PluginHttpResponse::error(401, "Missing print-station token"))?;
+    let token = extract_token(req).ok_or_else(|| {
+        PluginHttpResponse::refuse(
+            403,
+            Refusal::StationTokenMissing,
+            "Missing print-station token",
+        )
+    })?;
 
     let global = config::load_global_config(host)?;
     if let Some(name) = station_for(&token, &global.stations) {
@@ -68,21 +80,32 @@ pub fn authenticate_station(host: &Host, req: &PluginHttpRequest) -> Result<Stat
         });
     }
 
-    if let Some(contest_id) = req
+    let Some(contest_id) = req
         .query
         .get("contest_id")
         .and_then(|s| s.parse::<i32>().ok())
-    {
-        let contest = config::load_contest_config(host, contest_id)?;
-        if let Some(name) = station_for(&token, &contest.stations) {
-            return Ok(StationAuth {
-                name: format!("contest-{contest_id}/{name}"),
-                contest_filter: Some(contest_id),
-            });
-        }
+    else {
+        return Err(PluginHttpResponse::refuse(
+            403,
+            Refusal::StationTokenInvalid,
+            "Invalid print-station token: no deployment-wide station has it, \
+             and the request names no contest",
+        )
+        .into());
+    };
+    let contest = config::load_contest_config(host, contest_id)?;
+    match station_for(&token, &contest.stations) {
+        Some(name) => Ok(StationAuth {
+            name: format!("contest-{contest_id}/{name}"),
+            contest_filter: Some(contest_id),
+        }),
+        None => Err(PluginHttpResponse::refuse(
+            403,
+            Refusal::StationTokenInvalid,
+            format!("Invalid print-station token for contest {contest_id}"),
+        )
+        .into()),
     }
-
-    Err(PluginHttpResponse::error(403, "Invalid print-station token").into())
 }
 
 #[cfg(test)]
@@ -111,6 +134,16 @@ mod tests {
             contest: None,
             problem_id: None,
         }
+    }
+
+    #[test]
+    fn a_station_whose_token_is_unset_authenticates_nothing() {
+        let stations = [StationCredential {
+            name: "desk".into(),
+            token: String::new(),
+        }];
+        assert_eq!(station_for("", &stations), None);
+        assert_eq!(station_for("anything", &stations), None);
     }
 
     #[test]
@@ -192,11 +225,11 @@ mod tests {
     }
 
     #[test]
-    fn missing_token_is_unauthorized() {
+    fn missing_token_is_refused() {
         let host = Host::mock();
         let req = req_with_auth(None, None);
         let err = authenticate_station(&host, &req).unwrap_err();
-        assert_eq!(err.into_response().status, 401);
+        assert_eq!(err.into_response().status, 403);
     }
 
     #[test]

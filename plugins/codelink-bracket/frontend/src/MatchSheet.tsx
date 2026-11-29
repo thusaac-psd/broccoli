@@ -9,12 +9,14 @@ import {
   unsettledMessageKey,
   useQueryState,
 } from '@broccoli/web-sdk/hooks';
-import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { useFormat, useTranslation } from '@broccoli/web-sdk/i18n';
 import {
   CONTEST_MANAGE,
-  SUBMISSION_VIEW_ALL,
+  isStaff,
+  SUBMISSION_REJUDGE,
 } from '@broccoli/web-sdk/permissions';
 import { useProblemPresentation } from '@broccoli/web-sdk/problem';
+import { getVerdictBadge } from '@broccoli/web-sdk/submission';
 import {
   Badge,
   Button,
@@ -54,13 +56,7 @@ import { matchNameKey } from './lib/rounds';
 import { gameLabel, sideOf } from './lib/stage';
 import { adjudicationMessage } from './lib/summary';
 import { OrderingPanel } from './OrderingPanel';
-import {
-  ConfirmButton,
-  StatusPill,
-  useGameClock,
-  useStartsIn,
-  VerdictBadge,
-} from './parts';
+import { ConfirmButton, StatusPill, useGameClock, useStartsIn } from './parts';
 import type { GameView, MatchView } from './types';
 
 interface MatchSheetProps {
@@ -138,16 +134,15 @@ function MatchDetail({
   const match = query.data;
 
   const permissions = auth.user?.permissions ?? [];
-  const isStaff = permissions.includes(CONTEST_MANAGE);
-  const canViewAll = permissions.includes(SUBMISSION_VIEW_ALL);
+  const staff = isStaff(permissions);
+  const canManage = permissions.includes(CONTEST_MANAGE);
+  const canRejudge = permissions.includes(SUBMISSION_REJUDGE);
   const orderingLeft = useStartsIn(match?.ordering_deadline_ms ?? null);
 
   if (state.status === 'error') {
     return (
       <QueryErrorState
-        error={state.error}
-        retry={state.retry}
-        retrying={state.retrying}
+        state={state}
         failure={t('codelink-bracket.match.loadFailed')}
         className="p-6"
       />
@@ -221,7 +216,7 @@ function MatchDetail({
         <AttentionBanner
           match={match}
           contestId={contestId}
-          isStaff={isStaff}
+          canRejudge={canRejudge}
           busy={busy}
           onRejudge={(id) =>
             run(
@@ -274,7 +269,7 @@ function MatchDetail({
           </Section>
         )}
 
-        {canViewAll && !presentation && (
+        {staff && !presentation && (
           <Section title={t('codelink-bracket.section.submissions')}>
             <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
               <SubmissionFeed
@@ -293,7 +288,7 @@ function MatchDetail({
           </Section>
         )}
 
-        {isStaff && !presentation && (
+        {canManage && !presentation && (
           <StaffControls
             match={match}
             nameA={nameA}
@@ -409,13 +404,13 @@ function Scoreline({
 function AttentionBanner({
   match,
   contestId,
-  isStaff,
+  canRejudge,
   busy,
   onRejudge,
 }: {
   match: MatchView;
   contestId: number;
-  isStaff: boolean;
+  canRejudge: boolean;
   busy: boolean;
   onRejudge: (submissionId: number) => void;
 }) {
@@ -458,7 +453,7 @@ function AttentionBanner({
                 {t('codelink-bracket.match.openSubmission', { id })}
               </Link>
             </Button>
-            {isStaff && (
+            {canRejudge && (
               <ConfirmButton
                 size="sm"
                 variant="outline"
@@ -681,6 +676,21 @@ function GamesTable({
   );
 }
 
+/** A submission's outcome, named in the UI language as the host names it. */
+function OutcomeBadge({
+  submission,
+}: {
+  submission: Parameters<typeof getVerdictBadge>[0];
+}) {
+  const { t, lookup } = useTranslation();
+  const { label, variant } = getVerdictBadge(submission, { t, lookup });
+  return (
+    <Badge variant={variant} className="text-[11px]">
+      {label}
+    </Badge>
+  );
+}
+
 function SubmissionFeed({
   contestId,
   userId,
@@ -693,6 +703,7 @@ function SubmissionFeed({
   problems: ReadonlyMap<number, ProblemInfo>;
 }) {
   const { t } = useTranslation();
+  const format = useFormat();
   const { data, isLoading, isError } = usePlayerSubmissions(
     contestId,
     userId,
@@ -730,13 +741,9 @@ function SubmissionFeed({
                   <span className="w-12 shrink-0 font-mono font-medium">
                     {problems.get(s.problem_id)?.label ?? `#${s.problem_id}`}
                   </span>
-                  <VerdictBadge
-                    verdict={
-                      s.verdict ?? s.status ?? t('submission.resultHidden')
-                    }
-                  />
+                  <OutcomeBadge submission={s} />
                   <span className="ml-auto font-mono text-xs tabular-nums text-muted-foreground">
-                    {new Date(s.created_at).toLocaleTimeString()}
+                    {format.time(s.created_at)}
                   </span>
                   <span className="font-mono text-xs text-muted-foreground">
                     #{s.id}

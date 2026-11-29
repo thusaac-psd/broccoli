@@ -1,31 +1,28 @@
-import { pollInterval } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { isStaff } from '@broccoli/web-sdk/permissions';
 import { useSlotPermissions } from '@broccoli/web-sdk/slot';
 import {
-  isTerminalStatus,
+  type ShownStatus,
   type Submission,
   TestCaseOutput,
   type TestCaseResult,
   useTestCasePage,
+  verdictStyle,
 } from '@broccoli/web-sdk/submission';
 import { Badge, PaginatedList } from '@broccoli/web-sdk/ui';
 import { cn, formatKibibytes } from '@broccoli/web-sdk/utils';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import {
-  AlertCircle,
-  CheckCircle2,
-  ChevronDown,
-  Clock,
-  Loader2,
-  MinusCircle,
-  XCircle,
-} from 'lucide-react';
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { AlertCircle, ChevronDown } from 'lucide-react';
+import { type ReactNode, useState } from 'react';
 
-import { resolveFeedbackVisibility } from './feedback-visibility';
+import {
+  hostShowsResult,
+  resolveFeedbackVisibility,
+} from './feedback-visibility';
 import { useIoiApi } from './hooks/useIoiApi';
 import { useIoiContestInfo } from './hooks/useIoiContestInfo';
-import { canViewPrivilegedSubmissionFeedback } from './permissions';
+import { ioiKeys } from './query-keys';
+import { type DisplayTestCaseResult, memberCell } from './subtask-members';
 import type {
   SubtaskInfo,
   SubtaskScoreEntry,
@@ -38,11 +35,6 @@ interface IoiSubmissionResultProps {
   testCases?: TestCaseResult[];
   children?: ReactNode;
 }
-
-type DisplayTestCaseResult = TestCaseResult & {
-  isPlaceholder?: boolean;
-  label?: string;
-};
 
 type DisplaySubtaskResult = {
   subtask: SubtaskInfo;
@@ -58,115 +50,66 @@ const TEST_CASE_OUTPUT_FIELDS = [
   'expected_output',
 ] as const;
 
-const METHOD_META: Record<string, { abbrKey: string; color: string }> = {
-  group_min: { abbrKey: 'ioi.submission.method.groupMin', color: '#ef4444' },
-  sum: { abbrKey: 'ioi.submission.method.sum', color: '#10b981' },
-  group_mul: { abbrKey: 'ioi.submission.method.groupMul', color: '#f59e0b' },
-};
-
-const VERDICT_META: Record<string, { color: string; bg: string }> = {
-  Accepted: { color: '#10b981', bg: 'rgba(16,185,129,0.1)' },
-  WrongAnswer: { color: '#ef4444', bg: 'rgba(239,68,68,0.1)' },
-  TimeLimitExceeded: { color: '#f59e0b', bg: 'rgba(245,158,11,0.1)' },
-  MemoryLimitExceeded: { color: '#f97316', bg: 'rgba(249,115,22,0.1)' },
-  RuntimeError: { color: '#a855f7', bg: 'rgba(168,85,247,0.1)' },
-  SystemError: { color: '#6b7280', bg: 'rgba(107,114,128,0.1)' },
-  Skipped: { color: '#9ca3af', bg: 'rgba(156,163,175,0.08)' },
-  Pending: { color: '#94a3b8', bg: 'rgba(148,163,184,0.1)' },
-  Running: { color: '#3b82f6', bg: 'rgba(59,130,246,0.1)' },
-};
-
-const VERDICT_ICONS = {
-  Accepted: CheckCircle2,
-  WrongAnswer: XCircle,
-  TimeLimitExceeded: Clock,
-  MemoryLimitExceeded: Clock,
-  RuntimeError: AlertCircle,
-  SystemError: AlertCircle,
-  Skipped: MinusCircle,
-  Pending: Clock,
-  Running: Loader2,
-} as const;
-
-const UNKNOWN_VERDICT_META = { color: '#6b7280', bg: 'rgba(0,0,0,0.04)' };
-
 /**
- * `TestCaseResultResponse.verdict` is `string | null | undefined` on the
- * wire: a `FieldMask` (e.g. `subtask_scores`'s
- * `result.test_case_results.*.verdict`) can blank it to `null` for a viewer
- * who isn't entitled to the per-test-case breakdown - see that field's doc
- * comment in the generated schema. This component only ever renders
- * test-case rows under `effectiveFeedback === 'full'` (see the comment
- * above `allTestCases` in `IoiSubmissionResult`), and `full` feedback is
- * never masked, so in practice a `null`/`undefined` verdict should never
- * reach these call sites - but the wire type doesn't (and shouldn't)
- * encode that. Render it as an explicit "withheld" state instead of
- * silently guessing a real verdict or crashing.
+ * Each scoring method's label: its text, tuned to read at WCAG AA in both
+ * themes, and the fill behind it.
  */
-function verdictMeta(verdict: string | null | undefined) {
-  if (!verdict) return UNKNOWN_VERDICT_META;
-  return VERDICT_META[verdict] ?? UNKNOWN_VERDICT_META;
-}
+const METHOD_META: Record<
+  string,
+  { abbrKey: string; text: string; fill: string }
+> = {
+  group_min: {
+    abbrKey: 'ioi.submission.method.groupMin',
+    text: 'text-red-700 dark:text-red-300',
+    fill: '#ef4444',
+  },
+  sum: {
+    abbrKey: 'ioi.submission.method.sum',
+    text: 'text-emerald-700 dark:text-emerald-300',
+    fill: '#10b981',
+  },
+  group_mul: {
+    abbrKey: 'ioi.submission.method.groupMul',
+    text: 'text-amber-700 dark:text-amber-300',
+    fill: '#f59e0b',
+  },
+};
 
-function VerdictIcon({
-  verdict,
-  size = 14,
-}: {
-  verdict: string | null | undefined;
-  size?: number;
-}) {
-  if (!verdict) {
-    return (
-      <MinusCircle
-        size={size}
-        color={UNKNOWN_VERDICT_META.color}
-        className="shrink-0"
-      />
-    );
-  }
+/** How much of its maximum a score earned: all, part, or none. */
+type ScoreTone = 'full' | 'partial' | 'none';
 
-  const meta = VERDICT_META[verdict];
-  const c = meta?.color ?? '#6b7280';
-  const Icon =
-    VERDICT_ICONS[verdict as keyof typeof VERDICT_ICONS] ?? AlertCircle;
-
-  return (
-    <Icon
-      size={size}
-      color={c}
-      className={cn('shrink-0', verdict === 'Running' && 'animate-spin')}
-    />
-  );
-}
-
-function scoreColor(score: number, maxScore: number): string {
-  if (maxScore <= 0) return '#6b7280';
+function scoreTone(score: number, maxScore: number): ScoreTone {
+  if (maxScore <= 0) return 'none';
   const frac = score / maxScore;
-  if (frac >= 1) return '#10b981';
-  if (frac > 0) return '#f59e0b';
-  return '#6b7280';
+  if (frac >= 1) return 'full';
+  if (frac > 0) return 'partial';
+  return 'none';
 }
+
+/** A tone's text, tuned to read at WCAG AA in both themes. */
+const TONE_TEXT: Record<ScoreTone, string> = {
+  full: 'text-emerald-700 dark:text-emerald-300',
+  partial: 'text-amber-700 dark:text-amber-300',
+  none: 'text-muted-foreground',
+};
+
+/** A tone's fill, for the bars and edges that carry no text. */
+const TONE_FILL: Record<ScoreTone, string> = {
+  full: '#10b981',
+  partial: '#f59e0b',
+  none: '#6b7280',
+};
 
 function formatMs(ms: number): string {
   return ms < 1000 ? `${ms}ms` : `${(ms / 1000).toFixed(2)}s`;
 }
 
-function createPlaceholderTestCase(
-  label: string,
-  testCaseId: number | undefined,
-  placeholderId: number,
-  verdict: 'Pending' | 'Running',
-): DisplayTestCaseResult {
-  return {
-    id: placeholderId,
-    test_case_id: testCaseId ?? placeholderId,
-    score: 0,
-    verdict,
-    isPlaceholder: true,
-    label,
-  };
-}
-
+/**
+ * The subtasks a result shows: the ones its judgement was scored with
+ * (`subtaskScores`, stored when it was judged), each listing the members of
+ * the problem's current subtask of the same name. Until those arrive, the
+ * problem's current subtasks, unscored.
+ */
 function buildSubtaskResults({
   taskSubtasks,
   subtaskScores,
@@ -174,18 +117,18 @@ function buildSubtaskResults({
   taskSubtasks: SubtaskInfo[];
   subtaskScores: SubtaskScoreEntry[] | null | undefined;
 }): DisplaySubtaskResult[] {
-  const count = Math.max(taskSubtasks.length, subtaskScores?.length ?? 0);
-  return Array.from({ length: count }, (_, index) => {
-    const entry = subtaskScores?.[index];
-    return {
-      subtask: taskSubtasks[index] ?? {
-        name: entry?.name ?? '',
-        scoring_method: entry?.scoring_method ?? 'sum',
-        max_score: entry?.max_score ?? 0,
-      },
-      score: entry?.score ?? 0,
-    };
-  });
+  if (!subtaskScores) {
+    return taskSubtasks.map((subtask) => ({ subtask, score: 0 }));
+  }
+  return subtaskScores.map((entry) => ({
+    subtask: {
+      name: entry.name,
+      scoring_method: entry.scoring_method,
+      max_score: entry.max_score,
+      test_cases: taskSubtasks.find((s) => s.name === entry.name)?.test_cases,
+    },
+    score: entry.score,
+  }));
 }
 
 function tcHasDetails(tc: TestCaseResult): boolean {
@@ -207,26 +150,25 @@ function TestCaseDetailPanel({
   index: number;
   submission: Submission;
 }) {
-  const vm = verdictMeta(tc.verdict);
+  const style = verdictStyle(tc.verdict, submission.status);
+  const Icon = style.icon;
   const { t } = useTranslation();
 
   return (
     <div
-      className="rounded-md px-3 py-2.5"
-      style={{
-        background: vm.bg,
-        border: `1px solid ${vm.color}22`,
-      }}
+      className={cn('rounded-md border px-3 py-2.5', style.surface, style.edge)}
     >
       <div className="mb-2 flex items-center gap-1.5 border-b border-border pb-2">
-        <VerdictIcon verdict={tc.verdict} size={16} />
+        <Icon size={16} className={cn('shrink-0', style.text)} />
         <span className="text-xs font-semibold text-foreground">
           {t('ioi.submission.testCase', { index: index + 1 })}
         </span>
         {tc.score != null && (
           <span
-            className="ml-1 font-mono tabular-nums text-[11px] font-semibold"
-            style={{ color: tc.score > 0 ? '#10b981' : '#6b7280' }}
+            className={cn(
+              'ml-1 font-mono tabular-nums text-[11px] font-semibold',
+              TONE_TEXT[tc.score > 0 ? 'full' : 'none'],
+            )}
           >
             {t('ioi.submission.score', { score: tc.score })}
           </span>
@@ -265,6 +207,108 @@ function TestCaseDetailPanel({
   );
 }
 
+/**
+ * One case of a result's case grid: its verdict, score, time and memory, and
+ * a toggle for its details when it has any.
+ */
+function TestCaseTile({
+  tc,
+  index,
+  status,
+  selected,
+  onToggle,
+}: {
+  tc: DisplayTestCaseResult;
+  index: number;
+  status: ShownStatus;
+  selected: boolean;
+  onToggle: () => void;
+}) {
+  const { t } = useTranslation();
+  const style = verdictStyle(tc.verdict, status);
+  const Icon = tc.isMissing ? AlertCircle : style.icon;
+  const clickable = tcHasDetails(tc);
+  const tcScore = tc.score ?? 0;
+  const tcScoreTone: ScoreTone =
+    tc.verdict === 'Accepted' ? 'full' : tcScore > 0 ? 'partial' : 'none';
+  return (
+    <div
+      role={clickable ? 'button' : undefined}
+      tabIndex={clickable ? 0 : undefined}
+      aria-expanded={clickable ? selected : undefined}
+      onClick={clickable ? onToggle : undefined}
+      onKeyDown={
+        clickable
+          ? (e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                onToggle();
+              }
+            }
+          : undefined
+      }
+      className={cn(
+        'flex items-center gap-1.5 rounded-md px-2 py-1 text-xs transition-all duration-150',
+        selected ? style.surfaceActive : style.surface,
+        clickable
+          ? [
+              'cursor-pointer hover:opacity-80',
+              selected
+                ? ['border-[1.5px]', style.edgeActive]
+                : ['border-b-[1.5px]', style.edge],
+            ]
+          : 'cursor-default',
+      )}
+    >
+      <Icon
+        size={14}
+        className={cn(
+          'shrink-0',
+          tc.isMissing ? 'text-amber-700 dark:text-amber-300' : style.text,
+        )}
+        aria-hidden
+      />
+      <span className="text-[11px] text-muted-foreground">#{index + 1}</span>
+      {tc.isMissing && (
+        <span className="truncate text-[11px] text-amber-700 dark:text-amber-300">
+          {t('ioi.submission.missingTestCase', { label: tc.label ?? '' })}
+        </span>
+      )}
+      {tc.score != null && (
+        <span
+          className={cn(
+            'font-mono tabular-nums text-[10px] font-semibold',
+            TONE_TEXT[tcScoreTone],
+          )}
+        >
+          {tc.score}
+        </span>
+      )}
+      <span className="flex-1" />
+      {tc.time_used != null && (
+        <span className="font-mono tabular-nums text-[10px] text-muted-foreground">
+          {formatMs(tc.time_used)}
+        </span>
+      )}
+      {tc.memory_used != null && (
+        <span className="font-mono tabular-nums text-[10px] text-muted-foreground">
+          {formatKibibytes(tc.memory_used)}
+        </span>
+      )}
+      {clickable && (
+        <ChevronDown
+          size={10}
+          className={cn(
+            'shrink-0 opacity-50 transition-transform duration-200',
+            style.text,
+            selected && 'rotate-180',
+          )}
+        />
+      )}
+    </div>
+  );
+}
+
 function TestCaseResultList({ submission }: { submission: Submission }) {
   const [page, setPage] = useState(1);
   const query = useTestCasePage({
@@ -276,7 +320,6 @@ function TestCaseResultList({ submission }: { submission: Submission }) {
   const testCases = query.data?.test_case_results ?? [];
   const { t } = useTranslation();
   const [selectedTcIndex, setSelectedTcIndex] = useState<number | null>(null);
-  const [hoveredTcIndex, setHoveredTcIndex] = useState<number | null>(null);
   const selectedTc =
     selectedTcIndex != null
       ? testCases[selectedTcIndex - (page - 1) * 20]
@@ -301,101 +344,23 @@ function TestCaseResultList({ submission }: { submission: Submission }) {
         onPageChange={(nextPage) => {
           setPage(nextPage);
           setSelectedTcIndex(null);
-          setHoveredTcIndex(null);
         }}
       >
         {(cases, offset) => (
           <div className="grid grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-0.5 px-2.5 py-2">
             {cases.map((tc, pageIndex) => {
               const i = offset + pageIndex;
-              const vm = verdictMeta(tc.verdict);
-              const clickable = tcHasDetails(tc);
-              const isSelected = selectedTcIndex === i;
-              const tcScore = tc.score ?? 0;
-              const tcScoreColor =
-                tc.verdict === 'Accepted'
-                  ? '#10b981'
-                  : tcScore > 0
-                    ? '#f59e0b'
-                    : '#6b7280';
-
               return (
-                <div
+                <TestCaseTile
                   key={tc.id}
-                  role={clickable ? 'button' : undefined}
-                  tabIndex={clickable ? 0 : undefined}
-                  onClick={
-                    clickable
-                      ? () => setSelectedTcIndex(isSelected ? null : i)
-                      : undefined
+                  tc={tc}
+                  index={i}
+                  status={submission.status}
+                  selected={selectedTcIndex === i}
+                  onToggle={() =>
+                    setSelectedTcIndex(selectedTcIndex === i ? null : i)
                   }
-                  onKeyDown={
-                    clickable
-                      ? (e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault();
-                            setSelectedTcIndex(isSelected ? null : i);
-                          }
-                        }
-                      : undefined
-                  }
-                  onMouseEnter={
-                    clickable ? () => setHoveredTcIndex(i) : undefined
-                  }
-                  onMouseLeave={
-                    clickable ? () => setHoveredTcIndex(null) : undefined
-                  }
-                  className={cn(
-                    'flex items-center gap-1.5 rounded-md px-2 py-1 text-xs transition-all duration-150',
-                    clickable ? 'cursor-pointer' : 'cursor-default',
-                  )}
-                  style={{
-                    background:
-                      isSelected || hoveredTcIndex === i
-                        ? `${vm.color}20`
-                        : vm.bg,
-                    outline: isSelected ? `1.5px solid ${vm.color}66` : 'none',
-                    borderBottom: clickable
-                      ? `1.5px solid ${isSelected ? vm.color + '66' : vm.color + '30'}`
-                      : 'none',
-                  }}
-                >
-                  <VerdictIcon verdict={tc.verdict} size={14} />
-                  <span className="text-[11px] text-muted-foreground">
-                    #{i + 1}
-                  </span>
-                  {tc.score != null && (
-                    <span
-                      className="font-mono tabular-nums text-[10px] font-semibold"
-                      style={{ color: tcScoreColor }}
-                    >
-                      {tc.score}
-                    </span>
-                  )}
-                  <span className="flex-1" />
-                  {tc.time_used != null && (
-                    <span className="font-mono tabular-nums text-[10px] text-muted-foreground">
-                      {formatMs(tc.time_used)}
-                    </span>
-                  )}
-                  {tc.memory_used != null && (
-                    <span className="font-mono tabular-nums text-[10px] text-muted-foreground">
-                      {formatKibibytes(tc.memory_used)}
-                    </span>
-                  )}
-                  {clickable && (
-                    <ChevronDown
-                      size={10}
-                      color={vm.color}
-                      className="shrink-0 opacity-50 transition-transform duration-200"
-                      style={{
-                        transform: isSelected
-                          ? 'rotate(180deg)'
-                          : 'rotate(0deg)',
-                      }}
-                    />
-                  )}
-                </div>
+                />
               );
             })}
           </div>
@@ -421,7 +386,8 @@ function TotalScoreSummary({
   tokened,
 }: {
   totalScore: number;
-  maxScore: number;
+  /** The maximum the total was judged against; unknown until it arrives. */
+  maxScore: number | undefined;
   tokened?: boolean;
 }) {
   const { t } = useTranslation();
@@ -434,13 +400,18 @@ function TotalScoreSummary({
           {tokened && <TokenedBadge />}
         </div>
         <div
-          className="flex items-baseline justify-center font-mono tabular-nums text-2xl font-bold"
-          style={{ color: scoreColor(totalScore, maxScore) }}
+          className={cn(
+            'flex items-baseline justify-center font-mono tabular-nums text-2xl font-bold',
+            maxScore !== undefined &&
+              TONE_TEXT[scoreTone(totalScore, maxScore)],
+          )}
         >
           {totalScore.toFixed(totalScore === Math.floor(totalScore) ? 0 : 2)}
-          <span className="text-base font-normal text-muted-foreground">
-            /{maxScore.toFixed(maxScore === Math.floor(maxScore) ? 0 : 2)}
-          </span>
+          {maxScore !== undefined && (
+            <span className="text-base font-normal text-muted-foreground">
+              /{maxScore.toFixed(maxScore === Math.floor(maxScore) ? 0 : 2)}
+            </span>
+          )}
         </div>
       </div>
     </div>
@@ -466,10 +437,7 @@ function SubtaskCard({
   const labels = subtask.test_cases ?? [];
   const offset = (page - 1) * 20;
   const pageLabels = labels.slice(offset, offset + 20);
-  const ids = pageLabels.flatMap((label) => {
-    const id = labelMap[label] ?? Number(label);
-    return Number.isInteger(id) && id > 0 ? [id] : [];
-  });
+  const ids = pageLabels.flatMap((label) => labelMap[label] ?? []);
   const query = useTestCasePage({
     submissionId: submission.id,
     judgementId: submission.result?.judgement_id,
@@ -480,33 +448,31 @@ function SubtaskCard({
   const results = new Map(
     query.data?.test_case_results.map((tc) => [tc.test_case_id, tc]),
   );
-  const testCases = pageLabels.map((label, i) => {
-    const id = labelMap[label] ?? Number(label);
-    return (
-      results.get(id) ??
-      createPlaceholderTestCase(
-        label,
-        Number.isNaN(id) ? undefined : id,
-        -((index + 1) * 10000 + offset + i + 1),
-        'Pending',
-      )
-    );
-  });
+  const testCases = pageLabels.map((label, i) =>
+    memberCell(
+      label,
+      labelMap,
+      results,
+      -((index + 1) * 10000 + offset + i + 1),
+    ),
+  );
   const [selectedTcIndex, setSelectedTcIndex] = useState<number | null>(null);
-  const [hoveredTcIndex, setHoveredTcIndex] = useState<number | null>(null);
   const maxScore = subtask.max_score;
   const frac = maxScore > 0 ? score / maxScore : 0;
-  const color = scoreColor(score, maxScore);
+  const tone = scoreTone(score, maxScore);
+  const color = TONE_FILL[tone];
   const { t } = useTranslation();
   const methodRaw = METHOD_META[subtask.scoring_method] ?? {
     abbrKey: '?',
-    color: '#6b7280',
+    text: 'text-muted-foreground',
+    fill: '#6b7280',
   };
   const method = {
     abbr: methodRaw.abbrKey.startsWith('ioi.')
       ? t(methodRaw.abbrKey)
       : methodRaw.abbrKey,
-    color: methodRaw.color,
+    text: methodRaw.text,
+    fill: methodRaw.fill,
   };
 
   const selectedTc =
@@ -522,23 +488,26 @@ function SubtaskCard({
         <div className="flex min-w-0 items-center gap-2">
           <div className="min-w-0">
             <div className="text-[13px] font-semibold text-foreground ml-2">
-              {subtask.name ||
-                t('ioi.submission.subtaskFallback', { index: index + 1 })}
+              {/* The default subtask is stored nameless, for each viewer's
+                  language to name. */}
+              {subtask.name || t('ioi.subtask.allTests')}
             </div>
           </div>
           <span
-            className="rounded font-mono tabular-nums px-1.5 py-px text-[9px] font-bold tracking-wide"
-            style={{
-              background: `${method.color}14`,
-              color: method.color,
-            }}
+            className={cn(
+              'rounded font-mono tabular-nums px-1.5 py-px text-[9px] font-bold tracking-wide',
+              method.text,
+            )}
+            style={{ background: `${method.fill}14` }}
           >
             {method.abbr}
           </span>
         </div>
         <span
-          className="whitespace-nowrap font-mono tabular-nums text-sm font-bold mr-2"
-          style={{ color }}
+          className={cn(
+            'whitespace-nowrap font-mono tabular-nums text-sm font-bold mr-2',
+            TONE_TEXT[tone],
+          )}
         >
           {score.toFixed(score === Math.floor(score) ? 0 : 2)}
           <span className="text-xs font-normal text-muted-foreground">
@@ -578,102 +547,23 @@ function SubtaskCard({
             onPageChange={(nextPage) => {
               setPage(nextPage);
               setSelectedTcIndex(null);
-              setHoveredTcIndex(null);
             }}
           >
             {(cases, offset) => (
               <div className="grid grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-0.5">
                 {cases.map((tc, pageIndex) => {
                   const i = offset + pageIndex;
-                  const vm = verdictMeta(tc.verdict);
-                  const clickable = tcHasDetails(tc);
-                  const isSelected = selectedTcIndex === i;
-                  const tcScore = tc.score ?? 0;
-                  const tcScoreColor =
-                    tc.verdict === 'Accepted'
-                      ? '#10b981'
-                      : tcScore > 0
-                        ? '#f59e0b'
-                        : '#6b7280';
                   return (
-                    <div
+                    <TestCaseTile
                       key={tc.id}
-                      role={clickable ? 'button' : undefined}
-                      tabIndex={clickable ? 0 : undefined}
-                      onClick={
-                        clickable
-                          ? () => setSelectedTcIndex(isSelected ? null : i)
-                          : undefined
+                      tc={tc}
+                      index={i}
+                      status={submission.status}
+                      selected={selectedTcIndex === i}
+                      onToggle={() =>
+                        setSelectedTcIndex(selectedTcIndex === i ? null : i)
                       }
-                      onKeyDown={
-                        clickable
-                          ? (e) => {
-                              if (e.key === 'Enter' || e.key === ' ') {
-                                e.preventDefault();
-                                setSelectedTcIndex(isSelected ? null : i);
-                              }
-                            }
-                          : undefined
-                      }
-                      className={cn(
-                        'flex items-center gap-1.5 rounded-md px-2 py-1 text-xs transition-all duration-150',
-                        clickable ? 'cursor-pointer' : 'cursor-default',
-                      )}
-                      style={{
-                        background:
-                          isSelected || hoveredTcIndex === i
-                            ? `${vm.color}20`
-                            : vm.bg,
-                        outline: isSelected
-                          ? `1.5px solid ${vm.color}66`
-                          : 'none',
-                        borderBottom: clickable
-                          ? `1.5px solid ${isSelected ? vm.color + '66' : vm.color + '30'}`
-                          : 'none',
-                      }}
-                      onMouseEnter={
-                        clickable ? () => setHoveredTcIndex(i) : undefined
-                      }
-                      onMouseLeave={
-                        clickable ? () => setHoveredTcIndex(null) : undefined
-                      }
-                    >
-                      <VerdictIcon verdict={tc.verdict} size={14} />
-                      <span className="text-[11px] text-muted-foreground">
-                        #{i + 1}
-                      </span>
-                      {tc.score != null && (
-                        <span
-                          className="font-mono tabular-nums text-[10px] font-semibold"
-                          style={{ color: tcScoreColor }}
-                        >
-                          {tc.score}
-                        </span>
-                      )}
-                      <span className="flex-1" />
-                      {tc.time_used != null && (
-                        <span className="font-mono tabular-nums text-[10px] text-muted-foreground">
-                          {formatMs(tc.time_used)}
-                        </span>
-                      )}
-                      {tc.memory_used != null && (
-                        <span className="font-mono tabular-nums text-[10px] text-muted-foreground">
-                          {formatKibibytes(tc.memory_used)}
-                        </span>
-                      )}
-                      {clickable && (
-                        <ChevronDown
-                          size={10}
-                          color={vm.color}
-                          className="shrink-0 opacity-50 transition-transform duration-200"
-                          style={{
-                            transform: isSelected
-                              ? 'rotate(180deg)'
-                              : 'rotate(0deg)',
-                          }}
-                        />
-                      )}
-                    </div>
+                    />
                   );
                 })}
               </div>
@@ -701,7 +591,7 @@ function TokenedBadge() {
   return (
     <Badge
       variant="secondary"
-      className="rounded-full bg-blue-500/10 px-2 py-0.5 text-[10px] font-semibold normal-case tracking-normal text-blue-500"
+      className="rounded-full bg-blue-500/10 px-2 py-0.5 text-[10px] font-semibold normal-case tracking-normal text-blue-700 dark:text-blue-300"
     >
       {t('ioi.submission.tokened')}
     </Badge>
@@ -730,31 +620,11 @@ export function IoiSubmissionResult({
   const contestId = submission?.contest_id;
   const problemId = submission?.problem_id;
   const api = useIoiApi();
-  const queryClient = useQueryClient();
   const { t } = useTranslation();
   const slotPermissions = useSlotPermissions();
-  const hasPrivilegedSubmissionAccess = canViewPrivilegedSubmissionFeedback(
-    slotPermissions?.permissions,
+  const hasPrivilegedSubmissionAccess = isStaff(
+    slotPermissions?.permissions ?? [],
   );
-
-  // Invalidate submission-status when a submission reaches terminal status.
-  const prevStatusRef = useRef(submission?.status);
-  useEffect(() => {
-    const prev = prevStatusRef.current;
-    const curr = submission?.status;
-    prevStatusRef.current = curr;
-    if (
-      curr &&
-      isTerminalStatus(curr) &&
-      prev !== curr &&
-      contestId &&
-      problemId
-    ) {
-      queryClient.invalidateQueries({
-        queryKey: ['ioi-submission-status', contestId, problemId],
-      });
-    }
-  }, [submission?.status, contestId, problemId, queryClient]);
 
   const taskConfigQuery = useQuery<TaskConfigResponse>({
     queryKey: ['ioi-task-config', contestId, problemId],
@@ -768,7 +638,7 @@ export function IoiSubmissionResult({
   const contestInfo = useIoiContestInfo(contestId ?? undefined).data;
 
   const { data: tokenStatus } = useQuery({
-    queryKey: ['ioi-token-status', contestId],
+    queryKey: ioiKeys.tokenStatus(contestId),
     enabled:
       !!contestId &&
       !!taskConfig &&
@@ -793,21 +663,20 @@ export function IoiSubmissionResult({
         canViewPrivilegedSubmissionFeedback: hasPrivilegedSubmissionAccess,
       })
     : null;
-  const feedbackNeedsSubtasks =
-    visibility?.effectiveFeedback === 'subtask_scores' ||
-    visibility?.effectiveFeedback === 'full';
+  // The judged result (its subtasks, and the maximum it was scored against)
+  // backs every level that shows a total.
+  const feedbackShowsTotal =
+    !!visibility && visibility.effectiveFeedback !== 'none';
+  // The server answers once the judgement stands; the key carries the
+  // submission's status, so the query asks again when it changes.
   const subtaskScoresQuery = useQuery<SubtaskScoresResponse>({
-    queryKey: [
-      'ioi-subtask-scores',
+    queryKey: ioiKeys.subtaskScores(
       contestId,
       submission?.id,
       submission?.judge_epoch,
       submission?.status,
-    ],
-    refetchInterval: pollInterval(() =>
-      submission?.status === 'Running' ? 1000 : false,
     ),
-    enabled: !!contestId && !!submission?.id && feedbackNeedsSubtasks,
+    enabled: !!contestId && !!submission?.id && feedbackShowsTotal,
     queryFn: () => api.getSubmissionSubtaskScores(contestId!, submission!.id),
     retry: 2,
   });
@@ -815,10 +684,7 @@ export function IoiSubmissionResult({
 
   // Mounted only on IOI contests (the slot's `contest_type`); with no
   // submission yet, the host's own view shows.
-  if (!submission) return <>{children}</>;
-
-  // Host handles code viewer + compile output above the slot for these states
-  if (submission.status === 'CompilationError') return <>{children}</>;
+  if (!submission || hostShowsResult(submission)) return <>{children}</>;
 
   // Loading state for task config
   if (!taskConfig && taskConfigQuery.isLoading) {
@@ -847,17 +713,11 @@ export function IoiSubmissionResult({
 
   if (!submission.result || !taskConfig || !visibility) return null;
 
-  // Per-test-case detail (verdict/score/etc.) is only ever rendered below
-  // under `effectiveFeedback === 'full'` (see `buildSubtaskResults` and the
-  // `full`-gated block in `SubtaskCard`), and `full` feedback is never
-  // masked -- IOI's own field masks only ever narrow `subtask_scores`,
-  // `total_only`, and `none`, none of which reach per-test-case rendering
-  // here. A masked (`null`) verdict/score therefore never reaches this
-  // component's own rendering; the `null` -> "Skipped"/0 rendered
-  // equivalence is instead handled once, at the host level, by
-  // `packages/web/src/features/submission/components/TestCaseRow.tsx`'s
-  // `getVerdictKey`, which is also what the IOI fallback slot content
-  // (`children`, below) renders through.
+  // Per-test-case detail (verdict/score/etc.) is rendered only under
+  // `effectiveFeedback === 'full'`, which no IOI field mask narrows. Every
+  // case's verdict is styled by the SDK's `verdictStyle`, which renders a
+  // masked (`null`) verdict of a finished judgement as skipped, as the
+  // host's own test case rows do.
   const allTestCases = testCases ?? submission.result.test_case_results ?? [];
   const { effectiveFeedback } = visibility;
   const taskSubtasks = taskConfig.subtasks ?? [];
@@ -868,27 +728,19 @@ export function IoiSubmissionResult({
     subtaskScores,
   });
 
+  // A system error's message is the host's to show, above this slot.
   if (effectiveFeedback === 'none') {
     return (
-      <div className="flex flex-col gap-2">
-        {submission.status === 'SystemError' &&
-          submission.result?.error_message && (
-            <div className="rounded-md bg-red-500/[0.06] px-3 py-2 text-xs text-red-600">
-              {submission.result.error_message}
-            </div>
-          )}
-        <div className="p-5 text-center text-[13px] italic text-muted-foreground">
-          {t('ioi.submission.noFeedback')}
-        </div>
+      <div className="p-5 text-center text-[13px] italic text-muted-foreground">
+        {t('ioi.submission.noFeedback')}
       </div>
     );
   }
 
-  // Compute max possible score from task config subtasks (fallback to 100 if not available)
-  const configMaxScore =
-    taskSubtasks.length > 0
-      ? taskSubtasks.reduce((sum, s) => sum + s.max_score, 0)
-      : 100;
+  // A judged total reads against the maximum its judgement was scored with,
+  // and shows no maximum until that arrives: the problem's current one may
+  // differ.
+  const configMaxScore = subtaskScoresData?.max_score ?? undefined;
 
   // Feedback: total_only
   if (effectiveFeedback === 'total_only') {
@@ -934,6 +786,12 @@ export function IoiSubmissionResult({
     );
   }
 
+  // The subtasks the judgement was scored with are still on their way: the
+  // problem's current ones may differ, so show neither yet.
+  if (!subtaskScores && subtaskScoresQuery.isPending) {
+    return <LoadingSkeleton />;
+  }
+
   const totalScore = subtaskResults.reduce(
     (sum: number, r: { score: number }) => sum + r.score,
     0,
@@ -954,8 +812,10 @@ export function IoiSubmissionResult({
           </span>
         </div>
         <span
-          className="font-mono tabular-nums text-base font-bold mr-2"
-          style={{ color: scoreColor(totalScore, maxPossible) }}
+          className={cn(
+            'font-mono tabular-nums text-base font-bold mr-2',
+            TONE_TEXT[scoreTone(totalScore, maxPossible)],
+          )}
         >
           {totalScore.toFixed(totalScore === Math.floor(totalScore) ? 0 : 2)}
           <span className="text-[13px] font-normal text-muted-foreground">

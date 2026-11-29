@@ -31,20 +31,6 @@ pub fn estimate_pages_with(source: &str, cols: usize, lines_per_page: usize) -> 
     visual_lines.div_ceil(lines_per_page).max(1) as i32
 }
 
-/// Fallback label (A, B, ... Z, AA) for a problem with no explicit label.
-pub fn problem_letter(position: i32) -> String {
-    let mut n = position.max(0) as u64;
-    let mut out = Vec::new();
-    loop {
-        out.push((b'A' + (n % 26) as u8) as char);
-        if n < 26 {
-            break;
-        }
-        n = n / 26 - 1;
-    }
-    out.iter().rev().collect()
-}
-
 #[derive(Debug, Clone, Deserialize)]
 pub struct ArbitraryJobRequest {
     /// Problem the code was written against, when printed from a contest
@@ -63,18 +49,16 @@ pub struct HeartbeatRequest {
     #[serde(default)]
     pub printers: Vec<String>,
     #[serde(default)]
-    pub location: Option<String>,
-    #[serde(default)]
     pub version: Option<String>,
     #[serde(default)]
     pub queue_seen: Option<i32>,
 }
 
-/// The claiming station comes from its credential.
+/// The printer the job prints on. The claiming station comes from its
+/// credential.
 #[derive(Debug, Clone, Deserialize)]
 pub struct ClaimRequest {
-    #[serde(default)]
-    pub printer: Option<String>,
+    pub printer: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -100,7 +84,6 @@ pub struct JobRow {
     pub filename: String,
     pub pages_est: Option<i32>,
     pub pages: Option<i32>,
-    pub location: Option<String>,
     pub target_printer: Option<String>,
     pub status: JobStatus,
     pub claimed_by: Option<String>,
@@ -122,7 +105,6 @@ pub struct StationJob {
     pub language: String,
     pub filename: String,
     pub source: String,
-    pub location: Option<String>,
     pub target_printer: Option<String>,
     pub created_at: Option<f64>,
 }
@@ -130,7 +112,6 @@ pub struct StationJob {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StationRow {
     pub name: String,
-    pub location: Option<String>,
     #[serde(default)]
     pub printers: serde_json::Value,
     pub version: Option<String>,
@@ -167,13 +148,5 @@ mod tests {
     fn pagination_rounds_up() {
         let src = vec!["line"; 55].join("\n");
         assert_eq!(estimate_pages_with(&src, 90, 54), 2);
-    }
-
-    #[test]
-    fn problem_letters() {
-        assert_eq!(problem_letter(0), "A");
-        assert_eq!(problem_letter(25), "Z");
-        assert_eq!(problem_letter(26), "AA");
-        assert_eq!(problem_letter(27), "AB");
     }
 }

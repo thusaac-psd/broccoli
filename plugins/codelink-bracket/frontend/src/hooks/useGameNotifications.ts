@@ -1,16 +1,16 @@
 import { usePluginApi } from '@broccoli/web-sdk/api';
 import { useAuth, viewerCacheKey } from '@broccoli/web-sdk/auth';
+import { nextPollDelay } from '@broccoli/web-sdk/hooks';
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 
-import { readEventStream } from '../lib/event-stream';
+import { RECONNECT_MS, runGameStream } from '../lib/game-stream';
+import { liveStreamKey, setLiveStream } from '../lib/live-stream';
 import {
   type GameNotification,
-  gameUpdates,
   readStorage,
   writeStorage,
 } from '../lib/notifications';
-import type { BracketResponse } from '../types';
 import { PLUGIN_ID, ROUTES } from './useBracketApi';
 
 export function useGameNotifications(
@@ -34,88 +34,79 @@ export function useGameNotifications(
   useEffect(() => {
     if (!contestId || !viewerId) return;
     const controller = new AbortController();
-    const { signal } = controller;
     const seenKey = `codelink:seen-games:${viewerId}:${contestId}`;
-    let seen: string[] | null = null;
-    try {
-      const saved: unknown = JSON.parse(
-        readStorage('sessionStorage', seenKey) ?? 'null',
-      );
-      if (Array.isArray(saved) && saved.every((key) => typeof key === 'string'))
-        seen = saved;
-    } catch {
-      /* A missing/invalid baseline starts with the current games. */
-    }
-    let retryMs = 1_000;
-
-    const run = async () => {
-      while (!signal.aborted) {
-        const started = performance.now();
-        try {
-          const response = await api.fetch(
-            `${ROUTES}/contests/${contestId}/bracket`,
-            { signal, headers: { Accept: 'text/event-stream' } },
-          );
-          if ([401, 403, 404].includes(response.status)) return;
-          if (
-            !response.ok ||
-            !response.body ||
-            !response.headers
-              .get('content-type')
-              ?.startsWith('text/event-stream')
-          ) {
-            throw new Error('Notification stream unavailable');
-          }
-          setConnected(true);
-          await readEventStream(response.body, async (event) => {
-            if (signal.aborted || event.event !== 'snapshot') return;
-            const snapshot = JSON.parse(event.data) as BracketResponse;
-            queryClient.setQueryData(
-              ['codelink-bracket-bracket', contestId, viewerKey],
-              snapshot,
-            );
-            for (const match of snapshot.matches) {
-              queryClient.setQueryData(
-                ['codelink-bracket-match', contestId, match.id, viewerKey],
-                match,
-              );
-            }
-            const update = gameUpdates(snapshot.matches, viewerId, seen);
-            for (const notification of update.notifications) {
-              if (signal.aborted) return;
-              await callback.current(notification, signal);
-            }
-            seen = update.seen;
-            writeStorage('sessionStorage', seenKey, JSON.stringify(seen));
-          });
-          // The server regularly closes healthy streams for reauthorization.
-          // Reconnect directly: a background setTimeout can be throttled for a minute.
-          if (performance.now() - started >= 1_000) {
-            retryMs = 1_000;
-            continue;
-          }
-        } catch {
-          if (signal.aborted) return;
-        } finally {
-          if (!signal.aborted) setConnected(false);
-        }
-        await new Promise<void>((resolve) => {
+    const streamKey = liveStreamKey(contestId, viewerKey);
+    void runGameStream({
+      open: (signal) =>
+        api.fetch(`${ROUTES}/contests/${contestId}/bracket`, {
+          signal,
+          headers: { Accept: 'text/event-stream' },
+        }),
+      now: () => performance.now(),
+      // A background setTimeout can be throttled for a minute, so a healthy
+      // stream's reconnect never waits on one (`runGameStream`).
+      wait: (ms, wakesOnline, signal) =>
+        new Promise<void>((resolve) => {
           const finish = () => {
             clearTimeout(timer);
             signal.removeEventListener('abort', finish);
             window.removeEventListener('online', finish);
             resolve();
           };
-          const timer = setTimeout(finish, retryMs);
+          const timer = setTimeout(finish, ms);
           signal.addEventListener('abort', finish, { once: true });
-          window.addEventListener('online', finish, { once: true });
+          if (wakesOnline) {
+            window.addEventListener('online', finish, { once: true });
+          }
           if (signal.aborted) finish();
-        });
-        retryMs = Math.min(retryMs * 2, 15_000);
-      }
+        }),
+      // The shared poll backoff from `RECONNECT_MS`, jittered and at least a
+      // `Retry-After`.
+      retryDelay: (failures, error) =>
+        nextPollDelay(RECONNECT_MS, failures, { error }),
+      connected: (on) => {
+        setConnected(on);
+        setLiveStream(streamKey, on);
+      },
+      snapshot: (snapshot) => {
+        queryClient.setQueryData(
+          ['codelink-bracket-bracket', contestId, viewerKey],
+          snapshot,
+        );
+        for (const match of snapshot.matches) {
+          queryClient.setQueryData(
+            ['codelink-bracket-match', contestId, match.id, viewerKey],
+            match,
+          );
+        }
+      },
+      notify: (notification, signal) => callback.current(notification, signal),
+      seen: {
+        read: () => {
+          try {
+            const saved: unknown = JSON.parse(
+              readStorage('sessionStorage', seenKey) ?? 'null',
+            );
+            if (
+              Array.isArray(saved) &&
+              saved.every((key) => typeof key === 'string')
+            )
+              return saved;
+          } catch {
+            /* A missing/invalid baseline starts with the current games. */
+          }
+          return null;
+        },
+        write: (seen) =>
+          writeStorage('sessionStorage', seenKey, JSON.stringify(seen)),
+      },
+      viewerId,
+      signal: controller.signal,
+    });
+    return () => {
+      controller.abort();
+      setLiveStream(streamKey, false);
     };
-    void run();
-    return () => controller.abort();
   }, [api, contestId, queryClient, viewerId, viewerKey]);
 
   return connected;
