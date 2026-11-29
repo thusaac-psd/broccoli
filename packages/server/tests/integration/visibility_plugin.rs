@@ -1136,7 +1136,7 @@ async fn scope_fixture_to(app: &TestApp, governed_type: &str) {
                 "hooks": [],
                 "judging_inputs": [],
                 "checker_languages": [],
-            "config_namespaces": [],
+            "practice_contest_types": [], "config_namespaces": [],
             "outside_contest": [],
             })
             .into()],

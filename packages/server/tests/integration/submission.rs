@@ -1670,7 +1670,7 @@ mod judgement_history {
                                        \"problem_types\": [], \"checker_formats\": [], \
                                        \"languages\": [], \"unchecked_problem_types\": [], \
                                        \"hooks\": [], \"judging_inputs\": [\"limits\"], \
-                                       \"checker_languages\": [], \"config_namespaces\": [], \"outside_contest\": []}') \
+                                       \"checker_languages\": [], \"practice_contest_types\": [], \"config_namespaces\": [], \"outside_contest\": []}') \
                              ON CONFLICT (id) DO NOTHING; \
                              INSERT INTO plugin_config (scope, ref_id, namespace, config, \
                                                         position, updated_at) \
@@ -1694,7 +1694,7 @@ mod judgement_history {
                                          '{{\"visibility\": false, \"contest_types\": [], \
                                            \"problem_types\": [], \"checker_formats\": [], \
                                            \"languages\": [], \"unchecked_problem_types\": [], \
-                                           \"hooks\": [], \"judging_inputs\": [\"checker\"], \"checker_languages\": [], \"config_namespaces\": [], \"outside_contest\": []}}'); \
+                                           \"hooks\": [], \"judging_inputs\": [\"checker\"], \"checker_languages\": [], \"practice_contest_types\": [], \"config_namespaces\": [], \"outside_contest\": []}}'); \
                                  INSERT INTO plugin_config (scope, ref_id, namespace, config, \
                                                             position, updated_at) \
                                  VALUES ('problem', '{problem_id}', 'inputs-plugin:checker', \

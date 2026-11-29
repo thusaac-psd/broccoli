@@ -2093,7 +2093,7 @@ mod unknown_checks {
                  ('zzz-governor', TRUE, 1, NOW(), '{{\"visibility\": false, \
                    \"contest_types\": [\"{contest_type}\"], \"problem_types\": [\"{problem_type}\"], \
                    \"checker_formats\": [], \"languages\": [], \"unchecked_problem_types\": [], \
-                   \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": [], \"config_namespaces\": [], \"outside_contest\": []}}')"
+                   \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": [], \"practice_contest_types\": [], \"config_namespaces\": [], \"outside_contest\": []}}')"
             ))
             .await
             .unwrap();

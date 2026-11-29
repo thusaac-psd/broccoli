@@ -37,6 +37,12 @@ pub struct RegistriesResponse {
     #[schema(example = json!(["my-contest-type"]))]
     pub contest_types: Vec<String>,
 
+    /// The contest types that judge practice, a submission outside any
+    /// contest: what a problem may default to (its provider's manifest
+    /// declares it in `practice_contest_types`).
+    #[schema(example = json!(["icpc"]))]
+    pub practice_contest_types: Vec<String>,
+
     pub languages: Vec<LanguageRegistryItem>,
 
     pub evaluators: Vec<EvaluatorEntry>,

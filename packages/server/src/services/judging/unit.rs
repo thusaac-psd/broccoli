@@ -103,6 +103,13 @@ impl Unit {
         crate::providers::runs_here(&self.needs(), local)
     }
 
+    /// [`Unit::runnable`] as this replica reads it, its own loads (`local`)
+    /// counting as live ([`crate::providers::runnable_here`]): what a scan
+    /// that takes work to run here reads.
+    fn runnable_here(self, local: &str) -> String {
+        crate::providers::runnable_here(&self.needs(), local)
+    }
+
     /// `SET` items, each led by `, `, that claiming a row of this unit adds to
     /// its lease columns: a judgement records whether its problem's stored
     /// configs had issues (`problem.config_issues`) when it was dispatched.
@@ -213,16 +220,30 @@ impl Unit {
     }
 }
 
-/// SQL: the unit row `alias` finished as a system error in any shape: a
-/// `SystemError` status (the host's), or a terminal status with a
-/// `SystemError` verdict (a plugin's, as `plugin_writes::as_recorded` reads
-/// the write that ends it).
-fn system_error(alias: &str) -> String {
+/// SQL: the unit row `alias` finished as a system error: the SQL form of
+/// `SubmissionLifecycle::ends_in_system_error`, built from it (the statuses
+/// that end as one whatever the verdict, and those that do with a
+/// `SystemError` verdict), so the scans and `plugin_writes` read a row by one
+/// rule, pinned by `a_system_error_is_read_by_one_rule_in_sql_and_in_rust`.
+pub(crate) fn system_error(alias: &str) -> String {
+    let list = |pick: fn(&SubmissionStatus) -> bool| {
+        let quoted: Vec<String> = SubmissionStatus::ALL
+            .iter()
+            .filter(|s| pick(s))
+            .map(|s| format!("'{}'", s.as_str()))
+            .collect();
+        if quoted.is_empty() {
+            "(NULL)".to_string()
+        } else {
+            format!("({})", quoted.join(", "))
+        }
+    };
     format!(
-        "({alias}.status = '{system_error}' \
-          OR ({alias}.status IN {terminal} AND {alias}.verdict IS NOT DISTINCT FROM '{verdict}'))",
-        system_error = SubmissionStatus::SystemError,
-        terminal = StatusPhase::Terminal.sql_list(),
+        "({alias}.status IN {always} \
+          OR ({alias}.status IN {with_verdict} \
+              AND {alias}.verdict IS NOT DISTINCT FROM '{verdict}'))",
+        always = list(|s| s.ends_in_system_error(false)),
+        with_verdict = list(|s| s.ends_in_system_error(true) && !s.ends_in_system_error(false)),
         verdict = common::Verdict::SystemError,
     )
 }
@@ -543,7 +564,7 @@ fn claim_statement(unit: Unit, server_id: &str, limit: ClaimLimit, local: &Loade
         checker_language = crate::providers::checker_language_sql("p.id", "p.checker_format"),
         queued = crate::dispatcher::QUEUED_PREDICATE,
         handled = unit.runs_here(&local),
-        open = unit.runnable(),
+        open = unit.runnable_here(&local),
         lock = unit.scan_lock(),
         table = unit.table(),
         pending = SubmissionStatus::Pending,
@@ -1223,7 +1244,7 @@ pub(crate) async fn retry_system_errors(
          AND ({handled} OR ({open} AND s.system_error_retries >= {max}))",
         undecided = awaits_retry_decision("u", "s"),
         handled = Unit::Judgement.runs_here(&local),
-        open = Unit::Judgement.runnable(),
+        open = Unit::Judgement.runnable_here(&local),
     );
     let picked = pick(&txn, Unit::Judgement, b, filter, Some(limit)).await?;
     let decided = |decision: RetryDecision| -> Vec<i32> {
@@ -1340,10 +1361,16 @@ pub(crate) async fn fail_dispatch(
             return hand_back(db, unit, id, judge_epoch, None, outage).await;
         }
         // The unit used its hand-backs for this cause: the failure is the
-        // submission's to spend a retry on.
+        // submission's to spend a retry on, recorded as what the plugin's
+        // SQL kept meeting, not as a host database outage.
         past_cap = DispatchFailure {
+            code: cap.exhausted_code(),
+            message: format!(
+                "{} (after {} hand-backs for it)",
+                failure.message,
+                cap.limit()
+            ),
             class: SystemErrorClass::Judging,
-            ..failure.clone()
         };
         &past_cap
     } else {

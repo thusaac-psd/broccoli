@@ -1129,6 +1129,7 @@ mod tests {
                 "checker_formats": ["exact", "tokens"],
                 "default_checker_format": "lines",
                 "contest_types": ["icpc", "ioi"],
+                "practice_contest_types": ["icpc"],
                 "languages": [],
                 "evaluators": [],
                 "contest_type_handlers": [],

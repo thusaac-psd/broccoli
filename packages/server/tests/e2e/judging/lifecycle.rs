@@ -373,7 +373,7 @@ async fn a_submission_whose_plugin_is_loaded_nowhere_is_refused_until_one_loads_
             "INSERT INTO plugin (id, is_enabled, generation, updated_at, governs) VALUES \
              ('absent-checker', TRUE, 1, NOW(), '{\"visibility\": false, \"contest_types\": [], \
                \"problem_types\": [], \"checker_formats\": [\"absent-format\"], \
-               \"languages\": [], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": [], \"config_namespaces\": [], \"outside_contest\": []}')"
+               \"languages\": [], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": [], \"practice_contest_types\": [], \"config_namespaces\": [], \"outside_contest\": []}')"
                 .to_string(),
         ))
         .await
@@ -436,7 +436,7 @@ async fn a_contest_whose_plugin_is_loaded_nowhere_names_it_wherever_it_is_out() 
             "INSERT INTO plugin (id, is_enabled, generation, updated_at, governs) VALUES \
              ('aaa-judge', TRUE, 1, NOW(), '{\"visibility\": true, \"contest_types\": [\"icpc\"], \
                \"problem_types\": [], \"checker_formats\": [], \
-               \"languages\": [], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": [], \"config_namespaces\": [], \"outside_contest\": []}')"
+               \"languages\": [], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": [], \"practice_contest_types\": [], \"config_namespaces\": [], \"outside_contest\": []}')"
                 .to_string(),
         ))
         .await
@@ -497,7 +497,7 @@ async fn a_practice_type_whose_only_plugin_is_loaded_nowhere_names_it() {
             "INSERT INTO plugin (id, is_enabled, generation, updated_at, governs) VALUES \
              ('elsewhere-judge', TRUE, 1, NOW(), '{\"visibility\": false, \"contest_types\": [\"elsewhere\"], \
                \"problem_types\": [], \"checker_formats\": [], \
-               \"languages\": [], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": [], \"config_namespaces\": [], \"outside_contest\": []}')"
+               \"languages\": [], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": [], \"practice_contest_types\": [\"elsewhere\"], \"config_namespaces\": [], \"outside_contest\": []}')"
                 .to_string(),
         ))
         .await
@@ -527,8 +527,8 @@ async fn a_practice_type_whose_only_plugin_is_loaded_nowhere_names_it() {
     );
 }
 
-/// Records `plugin_id` enabled fleet-wide, providing `contest_type` and
-/// `language`, with files on no replica this test runs.
+/// Records `plugin_id` enabled fleet-wide, providing `contest_type` (which
+/// judges practice) and `language`, with files on no replica this test runs.
 async fn record_plugin_elsewhere(
     app: &E2eTestApp,
     plugin_id: &str,
@@ -547,6 +547,7 @@ async fn record_plugin_elsewhere(
         "hooks": [],
         "judging_inputs": [],
         "checker_languages": [],
+        "practice_contest_types": [contest_type],
         "config_namespaces": [],
         "outside_contest": [],
     });

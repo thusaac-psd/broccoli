@@ -178,6 +178,10 @@ pub async fn create_submission(
         Some(ref ct) => ct.clone(),
         None => problem.default_contest_type.clone(),
     };
+    // Outside any contest the type judges practice, or nothing is queued.
+    if !state.plugin_lifecycle.judges_practice(&contest_type) {
+        return Err(AppError::PracticeNotJudged(contest_type));
+    }
     let checker_language = crate::providers::checker_language_of(&state.db, problem.id).await?;
     crate::plugin_lifecycle::accepting_handler(
         &state,

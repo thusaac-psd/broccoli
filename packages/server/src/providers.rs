@@ -424,10 +424,26 @@ pub(crate) async fn checker_languages_of<C: sea_orm::ConnectionTrait>(
 /// rows it reads (`plugin.is_enabled`, `plugin.governs`,
 /// `plugin_replica.provides`).
 pub(crate) fn runnable(needs: &[(Provided, String)]) -> String {
+    runnable_with(needs, None)
+}
+
+/// [`runnable`] read by a replica that knows what it has loaded itself
+/// (`local`, the placeholder [`Loaded::here`] is bound to): its own loads
+/// count as live whatever its heartbeat row says, so a server whose
+/// heartbeat waited on a saturated pool never parks the work it runs. Every
+/// other replica counts only by its heartbeat.
+pub(crate) fn runnable_here(needs: &[(Provided, String)], local: &str) -> String {
+    runnable_with(needs, Some(local))
+}
+
+fn runnable_with(needs: &[(Provided, String)], local: Option<&str>) -> String {
     bound(needs, |kind, key, provider| {
+        let here = local.map_or(String::new(), |local| {
+            format!(" OR {}", loads(kind, key, provider, local))
+        });
         format!(
             "({key} IS NULL OR CASE \
-               WHEN {provider} IS NOT NULL THEN EXISTS ({live} AND {there}) \
+               WHEN {provider} IS NOT NULL THEN (EXISTS ({live} AND {there}){here}) \
                ELSE NOT EXISTS (SELECT 1 FROM plugin p \
                                  WHERE p.governs->'{field}' @> jsonb_build_array({key})) \
              END)",

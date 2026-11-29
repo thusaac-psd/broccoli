@@ -1,17 +1,20 @@
 use sea_orm_migration::prelude::*;
 
-/// `plugin.governs` also records two declarations of a plugin's manifest, as
-/// `plugin_lifecycle::Governs` reads them: `config_namespaces` (each config
+/// `plugin.governs` also records three declarations of a plugin's manifest,
+/// as `plugin_lifecycle::Governs` reads them: `config_namespaces` (each config
 /// namespace with the scopes it is configured at), so a replica that does not
 /// serve the plugin still lists every namespace it declares at a target,
-/// withheld; and `outside_contest` (the kinds of resource its visibility query
+/// withheld; `outside_contest` (the kinds of resource its visibility query
 /// decides when read outside any contest), so while it cannot answer only
-/// those reads stay withheld. The shape check holds exactly these keys too.
+/// those reads stay withheld; and `practice_contest_types` (the contest types
+/// it declares judge practice, `[server] practice_contest_types`), so a type
+/// judges a problem outside any contest only when its fleet-wide provider
+/// lists it. The shape check holds exactly these keys too.
 ///
-/// A row recorded earlier gains both as empty arrays: until the plugin's
-/// manifest is recorded again (at the next start of a replica with its
-/// bundled copy, or its next publish), it lists no namespace it has no row
-/// for and withholds no read outside its contests.
+/// A row recorded earlier gains all three as empty arrays: until the
+/// plugin's manifest is recorded again (at the next start of a replica with
+/// its bundled copy, or its next publish), it lists no namespace it has no
+/// row for, withholds no read outside its contests and judges no practice.
 ///
 /// Not additive (release/docs/upgrade.md): the rows servers of the previous
 /// release write lack the new keys, so they stop before it runs.
@@ -23,44 +26,77 @@ impl MigrationName for Migration {
     }
 }
 
+/// The keys the shape check holds before this migration.
+const PREVIOUS_KEYS: &str = "ARRAY['visibility', 'contest_types', 'problem_types', \
+                             'checker_formats', 'languages', 'unchecked_problem_types', \
+                             'hooks', 'judging_inputs', 'checker_languages']";
+
 const KEYS: &str = "ARRAY['visibility', 'contest_types', 'problem_types', 'checker_formats', \
                     'languages', 'unchecked_problem_types', 'hooks', 'judging_inputs', \
-                    'checker_languages', 'config_namespaces', 'outside_contest']";
+                    'checker_languages', 'config_namespaces', 'outside_contest', \
+                    'practice_contest_types']";
+
+/// The keys that hold an array; `visibility` holds a boolean.
+const ARRAY_KEYS: [&str; 11] = [
+    "contest_types",
+    "problem_types",
+    "checker_formats",
+    "languages",
+    "unchecked_problem_types",
+    "hooks",
+    "judging_inputs",
+    "checker_languages",
+    "config_namespaces",
+    "outside_contest",
+    "practice_contest_types",
+];
 
 fn up() -> String {
+    let arrays: String = ARRAY_KEYS
+        .iter()
+        .map(|key| format!("\n        AND jsonb_typeof(governs -> '{key}') = 'array'"))
+        .collect();
     format!(
         r#"
 ALTER TABLE public.plugin DROP CONSTRAINT plugin_governs_shape;
 UPDATE public.plugin
-   SET governs = governs || '{{"config_namespaces": [], "outside_contest": []}}'::jsonb
+   SET governs = governs
+       || '{{"config_namespaces": [], "outside_contest": [], "practice_contest_types": []}}'::jsonb
  WHERE governs IS NOT NULL;
 ALTER TABLE public.plugin ADD CONSTRAINT plugin_governs_shape CHECK (
     governs IS NULL OR (
         jsonb_typeof(governs) = 'object'
         AND governs ?& {KEYS}
         AND governs - {KEYS} = '{{}}'::jsonb
-        AND jsonb_typeof(governs -> 'visibility') = 'boolean'
-        AND jsonb_typeof(governs -> 'contest_types') = 'array'
-        AND jsonb_typeof(governs -> 'problem_types') = 'array'
-        AND jsonb_typeof(governs -> 'checker_formats') = 'array'
-        AND jsonb_typeof(governs -> 'languages') = 'array'
-        AND jsonb_typeof(governs -> 'unchecked_problem_types') = 'array'
-        AND jsonb_typeof(governs -> 'hooks') = 'array'
-        AND jsonb_typeof(governs -> 'judging_inputs') = 'array'
-        AND jsonb_typeof(governs -> 'checker_languages') = 'array'
-        AND jsonb_typeof(governs -> 'config_namespaces') = 'array'
-        AND jsonb_typeof(governs -> 'outside_contest') = 'array'
+        AND jsonb_typeof(governs -> 'visibility') = 'boolean'{arrays}
     )
 );
 "#
     )
 }
 
-const DOWN: &str = r#"
+fn down() -> String {
+    let arrays: String = ARRAY_KEYS[..8]
+        .iter()
+        .map(|key| format!("\n        AND jsonb_typeof(governs -> '{key}') = 'array'"))
+        .collect();
+    format!(
+        r#"
 ALTER TABLE public.plugin DROP CONSTRAINT plugin_governs_shape;
-UPDATE public.plugin SET governs = governs - 'config_namespaces' - 'outside_contest'
+UPDATE public.plugin
+   SET governs = governs - 'config_namespaces' - 'outside_contest' - 'practice_contest_types'
  WHERE governs IS NOT NULL;
-"#;
+ALTER TABLE public.plugin ADD CONSTRAINT plugin_governs_shape CHECK (
+    governs IS NULL OR (
+        jsonb_typeof(governs) = 'object'
+        AND governs ?& {PREVIOUS_KEYS}
+        AND governs - {PREVIOUS_KEYS} = '{{}}'::jsonb
+        AND jsonb_typeof(governs -> 'visibility') = 'boolean'{arrays}
+    )
+);
+"#
+    )
+}
 
 #[async_trait::async_trait]
 impl MigrationTrait for Migration {
@@ -70,7 +106,7 @@ impl MigrationTrait for Migration {
     }
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
-        manager.get_connection().execute_unprepared(DOWN).await?;
+        manager.get_connection().execute_unprepared(&down()).await?;
         Ok(())
     }
 }

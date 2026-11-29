@@ -182,6 +182,9 @@ host_codes! {
     RateLimited = "RATE_LIMITED", retryable;
     CheckerSourceUnsupported = "CHECKER_SOURCE_UNSUPPORTED";
     ContestTypeLocked = "CONTEST_TYPE_LOCKED";
+    PracticeNotJudged = "PRACTICE_NOT_JUDGED";
+    PluginSqlContended = "PLUGIN_SQL_CONTENDED";
+    PluginSqlConnectionLost = "PLUGIN_SQL_CONNECTION_LOST";
     ContestTypeUnavailable = "CONTEST_TYPE_UNAVAILABLE", retryable;
     ContestTypeDisabled = "CONTEST_TYPE_DISABLED", names_plugin, retryable;
     QueueOverloaded = "QUEUE_OVERLOADED", retryable;

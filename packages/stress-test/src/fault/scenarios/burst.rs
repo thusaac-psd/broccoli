@@ -443,7 +443,19 @@ impl Burst {
                 }
             };
 
-            let problem_req = build_create_problem_request(scenario, ctype, &problem_type);
+            let practice_type = match crate::bootstrap::resolve_practice_type(&registries, ctype) {
+                Ok(practice_type) => practice_type,
+                Err(error) => {
+                    transcript.record(EventKind::Setup, Severity::Error, error.to_string());
+                    self.cleanup_contests(&client, &contest_ids).await;
+                    transcript.finish(false);
+                    return Ok(ScenarioOutcome {
+                        passed: false,
+                        transcript,
+                    });
+                }
+            };
+            let problem_req = build_create_problem_request(scenario, &practice_type, &problem_type);
             let problem = match client.create_problem(&problem_req).await {
                 Ok(p) => p,
                 Err(e) => {
@@ -1168,6 +1180,7 @@ broccoli_plugin_admission_queued_total_created 123
                 "checker_formats": ["exact"],
                 "default_checker_format": "lines",
                 "contest_types": ["icpc"],
+                "practice_contest_types": ["icpc"],
                 "languages": [],
                 "evaluators": [],
                 "contest_type_handlers": [],

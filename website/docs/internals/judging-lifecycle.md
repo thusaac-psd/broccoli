@@ -122,7 +122,10 @@ where a disabled provider answers `PLUGIN_DISABLED`; both name the plugin in
 replica that loads the provider is live (`providers::runnable`,
 `PluginLifecycle::closed_by`, which reads the live replicas' loads as of the
 last reconcile). An administrator who wants the next provider to take the
-key disables the first. The claim and the system-error retry take a unit
+key disables the first. The claim and the system-error retry count this
+replica's own loads as live whatever its heartbeat row says
+(`providers::runnable_here`), so a server whose heartbeat waited on a
+saturated pool never parks the work it runs. They take a unit
 only when this replica has every key's
 fleet-wide provider loaded (`Loaded::here`, read from its registries, so the
 check costs no round trip; `providers::runs_here`). Only a key no enabled
@@ -381,7 +384,9 @@ a failover or a connection reaper ended its backend): the platform's too, so
 it is handed back (`DispatchFault::ConnectionLost`), but only
 `LOSS_HANDBACKS` (5) times per unit, counted on the unit's row
 (`lost_handbacks`), and after that it is a failure judging the submission,
-within its retry budget. The cap bounds the one route a plugin has to end its
+within its retry budget, recorded as `PLUGIN_SQL_CONNECTION_LOST` (and
+contention past its cap as `PLUGIN_SQL_CONTENDED`), never as a host database
+outage the host database did not have. The cap bounds the one route a plugin has to end its
 own backend: the plugin SQL guard refuses the statements that would
 (`pg_terminate_backend`, `pg_cancel_backend`, `pg_signal_backend`), but
 dynamic SQL escapes a text guard. One rule records it,

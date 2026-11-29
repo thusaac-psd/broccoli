@@ -4518,6 +4518,15 @@ export interface components {
       hooks: components['schemas']['HookEntryInfo'][];
       languages: components['schemas']['LanguageRegistryItem'][];
       /**
+       * @description The contest types that judge practice, a submission outside any
+       *     contest: what a problem may default to (its provider's manifest
+       *     declares it in `practice_contest_types`).
+       * @example [
+       *       "icpc"
+       *     ]
+       */
+      practice_contest_types: string[];
+      /**
        * @example [
        *       "batch",
        *       "interactive"

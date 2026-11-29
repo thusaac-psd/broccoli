@@ -1577,9 +1577,14 @@ async fn work_handed_back_for_an_outage_waits_before_it_is_claimed_again() {
 async fn a_capped_attempt_is_handed_back_only_up_to_its_cap() {
     use super::fault::HandBackCap;
     let (_pg, db) = crate::test_support::postgres().await;
+    // Past its cap the failure names the plugin's own SQL, not a host
+    // database outage: the host database answered throughout.
     for (cap, code) in [
-        (HandBackCap::Contention, HostCode::DatabaseBusy),
-        (HandBackCap::ConnectionLost, HostCode::DatabaseUnavailable),
+        (HandBackCap::Contention, HostCode::PluginSqlContended),
+        (
+            HandBackCap::ConnectionLost,
+            HostCode::PluginSqlConnectionLost,
+        ),
     ] {
         new_submission(&db).await;
         let failure = || {
@@ -1685,7 +1690,7 @@ async fn provider(db: &DatabaseConnection, enabled: bool) {
         db,
         &format!(
             "INSERT INTO plugin (id, is_enabled, governs) \
-             VALUES ('std', {enabled}, '{{\"visibility\": false, \"contest_types\": [\"standard\"], \"problem_types\": [], \"checker_formats\": [], \"languages\": [], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": [], \"config_namespaces\": [], \"outside_contest\": []}}') \
+             VALUES ('std', {enabled}, '{{\"visibility\": false, \"contest_types\": [\"standard\"], \"problem_types\": [], \"checker_formats\": [], \"languages\": [], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": [], \"practice_contest_types\": [], \"config_namespaces\": [], \"outside_contest\": []}}') \
              ON CONFLICT (id) DO UPDATE SET is_enabled = EXCLUDED.is_enabled"
         ),
     )
@@ -1835,7 +1840,7 @@ async fn a_replica_runs_a_key_only_on_its_fleet_wide_provider() {
         format!(
             "INSERT INTO plugin (id, is_enabled, governs) \
              VALUES ('{id}', {enabled}, \
-                     '{{\"visibility\": false, \"contest_types\": [\"standard\"], \"problem_types\": [], \"checker_formats\": [], \"languages\": [], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": [], \"config_namespaces\": [], \"outside_contest\": []}}') \
+                     '{{\"visibility\": false, \"contest_types\": [\"standard\"], \"problem_types\": [], \"checker_formats\": [], \"languages\": [], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": [], \"practice_contest_types\": [], \"config_namespaces\": [], \"outside_contest\": []}}') \
              ON CONFLICT (id) DO UPDATE SET is_enabled = EXCLUDED.is_enabled"
         )
     };
@@ -1879,7 +1884,7 @@ async fn work_needs_its_language_and_a_checker_only_when_its_evaluator_uses_one(
             "INSERT INTO plugin (id, is_enabled, governs) VALUES ('{id}', {enabled}, \
                jsonb_build_object('visibility', false, 'contest_types', '[]'::jsonb, \
                  'problem_types', '[]'::jsonb, 'checker_formats', '[]'::jsonb, \
-                 'languages', '[]'::jsonb, 'unchecked_problem_types', '{unchecked}'::jsonb, 'hooks', '[]'::jsonb, 'judging_inputs', '[]'::jsonb, 'checker_languages', '[]'::jsonb, 'config_namespaces', '[]'::jsonb, 'outside_contest', '[]'::jsonb) \
+                 'languages', '[]'::jsonb, 'unchecked_problem_types', '{unchecked}'::jsonb, 'hooks', '[]'::jsonb, 'judging_inputs', '[]'::jsonb, 'checker_languages', '[]'::jsonb, 'practice_contest_types', '[]'::jsonb, 'config_namespaces', '[]'::jsonb, 'outside_contest', '[]'::jsonb) \
                || jsonb_build_object('{field}', jsonb_build_array('{key}'))) \
              ON CONFLICT (id) DO UPDATE SET is_enabled = EXCLUDED.is_enabled, \
                                             governs = EXCLUDED.governs"
@@ -1961,7 +1966,7 @@ async fn evaluator(db: &DatabaseConnection, enabled: bool) {
         &format!(
             "INSERT INTO plugin (id, is_enabled, governs) \
              VALUES ('eval', {enabled}, \
-                     '{{\"visibility\": false, \"contest_types\": [], \"problem_types\": [\"standard\"], \"checker_formats\": [], \"languages\": [], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": [], \"config_namespaces\": [], \"outside_contest\": []}}') \
+                     '{{\"visibility\": false, \"contest_types\": [], \"problem_types\": [\"standard\"], \"checker_formats\": [], \"languages\": [], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": [], \"practice_contest_types\": [], \"config_namespaces\": [], \"outside_contest\": []}}') \
              ON CONFLICT (id) DO UPDATE SET is_enabled = EXCLUDED.is_enabled"
         ),
     )
@@ -1985,7 +1990,7 @@ async fn work_whose_checker_plugin_is_disabled_is_parked_until_it_is_enabled() {
         format!(
             "INSERT INTO plugin (id, is_enabled, governs) \
              VALUES ('checkers', {enabled}, \
-                     '{{\"visibility\": false, \"contest_types\": [], \"problem_types\": [], \"checker_formats\": [\"{format}\"], \"languages\": [], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": [], \"config_namespaces\": [], \"outside_contest\": []}}') \
+                     '{{\"visibility\": false, \"contest_types\": [], \"problem_types\": [], \"checker_formats\": [\"{format}\"], \"languages\": [], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": [], \"practice_contest_types\": [], \"config_namespaces\": [], \"outside_contest\": []}}') \
              ON CONFLICT (id) DO UPDATE SET is_enabled = EXCLUDED.is_enabled"
         )
     };
@@ -2330,4 +2335,84 @@ async fn work_whose_provider_is_loaded_nowhere_is_parked_until_a_replica_loads_i
         .await
         .unwrap();
     assert_eq!(claimed.units.len(), 1);
+}
+
+/// A unit ends as a system error by one rule
+/// (`SubmissionLifecycle::ends_in_system_error`): the judging scans read a
+/// finished row by its SQL form (`unit::system_error`), and a plugin's write
+/// is read by it too (`plugin_writes`), so the two never disagree on any
+/// status and verdict.
+#[tokio::test]
+async fn a_system_error_is_read_by_one_rule_in_sql_and_in_rust() {
+    let (_pg, db) = crate::test_support::postgres().await;
+    let verdicts = std::iter::once(None).chain(Verdict::ALL.iter().map(|v| Some(v.as_str())));
+    for status in SubmissionStatus::ALL {
+        for verdict in verdicts.clone() {
+            let sql = format!(
+                "SELECT {rule} AS ends FROM (VALUES ('{status}'::text, {verdict}::text)) \
+                 AS u(status, verdict)",
+                rule = super::unit::system_error("u"),
+                status = status.as_str(),
+                verdict = verdict.map_or("NULL".to_string(), |v| format!("'{v}'")),
+            );
+            let ends: bool = db
+                .query_one_raw(Statement::from_string(DbBackend::Postgres, sql))
+                .await
+                .unwrap()
+                .unwrap()
+                .try_get("", "ends")
+                .unwrap();
+            assert_eq!(
+                ends,
+                status.ends_in_system_error(verdict == Some(Verdict::SystemError.as_str())),
+                "{status:?} {verdict:?}"
+            );
+        }
+    }
+    // A plugin's write ends its unit by the same rule.
+    use broccoli_server_sdk::types::SubmissionStatus as Written;
+    for written in [
+        Written::Compiling,
+        Written::Running,
+        Written::Judged,
+        Written::CompilationError,
+    ] {
+        for system_error in [false, true] {
+            assert_eq!(
+                super::plugin_writes::ends_in_system_error(
+                    Some(written),
+                    &Some(system_error.then_some(broccoli_server_sdk::types::Verdict::SystemError)),
+                ),
+                written.lifecycle().ends_in_system_error(system_error),
+                "{written:?} {system_error}"
+            );
+        }
+    }
+}
+
+/// A server whose own heartbeat row aged past the live window (its heartbeat
+/// waited on a saturated pool) still claims the work it has every provider
+/// of loaded: what it has loaded is known locally (`Loaded::here`), so its
+/// own stale row never parks the queue while it admits new work. A peer it
+/// does not know is live still counts only by its heartbeat.
+#[tokio::test]
+async fn a_server_whose_own_heartbeat_is_stale_still_claims_what_it_runs() {
+    let (_pg, db) = crate::test_support::postgres().await;
+    new_submission(&db).await;
+    evaluator(&db, true).await;
+    let loaded = running_everything(&db, "srv").await;
+    exec(
+        &db,
+        "UPDATE plugin_replica SET heartbeat_at = NOW() - INTERVAL '1 minute' \
+          WHERE server_id = 'srv'",
+    )
+    .await;
+    let claimed = claim_judgements(&db, "srv", TEN, &loaded).await.unwrap();
+    assert_eq!(claimed.units.len(), 1, "its own loads count as live");
+
+    // A replica that loads nothing claims nothing however stale the peer.
+    new_submission(&db).await;
+    live(&db, "other", NO_TYPES).await;
+    let nothing = claim_judgements(&db, "other", TEN, NO_TYPES).await.unwrap();
+    assert_eq!(nothing.units.len(), 0);
 }
