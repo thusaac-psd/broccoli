@@ -142,6 +142,15 @@ a connection as long as the call timeout; `PoolSizes` in
 a pool of its own, within that shared budget; see
 [Plugin database access](./plugin-database.md).
 
+## Registered keys
+
+Several loaded plugins may register the same key (a contest type, a problem
+type, a checker format, a language): every registration is kept
+(`registry::Providers`), and the key resolves to the provider whose plugin id
+sorts first. The rule depends only on which plugins are loaded, never on load
+order, so servers that load the same plugins agree, and unloading the
+resolved provider hands the key to the next one instead of dropping it.
+
 ## Nested calls
 
 `checker:resolve`, `checker:interpret` and `language:resolve`
@@ -203,10 +212,93 @@ never cancelled.
 
 The host's long waits end at the call's deadline too:
 `get_next_evaluate_result` and `get_next_operation_result` cut the wait a
-guest asks for at `executor::current_deadline`.
+guest asks for at `executor::current_deadline`, and a plugin's SQL waits for
+a connection permit no longer and has each statement cut there (see
+[Plugin database](plugin-database.md#deadlines)).
 
 A call still queued at its deadline, or cancelled at it, fails with
 `PluginError::Unavailable`.
+
+A call that fails as unavailable logs nothing of its own: the caller answers
+it, and the host function that marked it logs one line for its cause. Any
+other failed call logs one `Plugin call failed` warning with its reason
+(`failure_reason`), every cause of its error without the wasm backtrace.
+extism logs a failed call only at `debug`.
+
+## Plugin log lines
+
+Every line that carries a plugin's text passes one sink,
+`plugin_core::guest_log`: the lines a guest logs through extism's `log_*`
+imports (linked into every instance, whatever its permissions) and the
+`logger` capability's `log_info`, and every host line about a plugin
+(`guest_log::about`): the `Plugin call failed` warning, a route's
+server-error body, a hook's failure, a visibility query's failure and a
+plugin statement's own error (`host_db::refused`). Each line names the plugin
+by its Broccoli id (`plugin_id`, from the call scope, not extism's instance
+id). The plugin's text is written as `guest_log::plugin_text` makes it: every
+character that acts on how a line shows escaped (a control character such as
+`\n`, `\r`, `\t` or `\u{1b}`, a line or paragraph separator such as
+`\u{2028}`, a format character such as the bidirectional override `\u{202e}`
+or a zero-width space), so a plugin cannot draw a line, a colour, reordered
+text or a fake host line in the text and pretty formats,
+then cut to `MAX_LINE_BYTES` (2 KiB) at a character boundary, saying how many
+bytes it left out; a failed call's reason, which every answer and log line
+about the failure carries, is made the same way. Each plugin has a budget of
+`BURST` lines (100), refilled at `PER_SECOND` (20) a second, for its guest's
+lines and another for the host's lines about it, so a plugin that floods its
+own lines never hides the host's warnings about its failures: a line over a
+budget is dropped, the first drop logs one warning that the plugin logs over
+its rate, and the next line admitted is preceded by one that says how many
+were dropped. Every such line goes to the `plugin` target at most at `WARN`:
+a guest's `error` and `warn` are both logged at `WARN` with `guest_level`
+naming what it asked for, and a host line about a plugin is a `WARN`, so no
+plugin writes a line that reads as the host's own error. A plugin that fails
+what a request needed of it answers `AppError::PluginFailed`: the client sees
+the host's internal error, and the plugin's text goes only to the host's line
+about the plugin (`PluginFailure::new` bounds the text when the error is
+built, so its debug print is bounded too), and its response is marked
+(`error::PluginCaused`), so the HTTP trace layer, which logs a host failure
+(`error::is_host_failure`) as the host's `ERROR`, does not log it again: a
+contestant calling a failing plugin route at will writes only lines under that
+plugin's budget. A designed state is not a failure either: an answer whose
+code is marked `retryable` (`HostCode::is_retryable`, every code answered with
+`Retry-After`: an outage, a plugin out, a full queue) and a not-ready
+`/readyz` are marked `error::DesignedState` and logged at `DEBUG`, so a
+gateway probing readiness or a client retrying an outage never fills the log
+with host errors; an internal error stays an `ERROR`. A host
+line about a plugin that carries the host's own error (a database or queue
+failure) logs it as `host_error`. `tests/integration/source_invariants.rs`
+checks that in the server and the plugin runtime no log line at any level
+names a plugin and carries an error's text other than as `host_error`, and
+no internal error
+carries a plugin's answer.
+
+## Unloaded instances
+
+Each loaded plugin's instance pool carries a `pool::Liveness`, live until the
+plugin is unloaded (`unload_plugin` retires it). A reload replaces the pool
+without retiring the old one, so a call made across a reload finishes on the
+version it started on, and the new version takes the old pools over
+(`PluginEntry::succeed`): the unload retires every pool a call of the plugin
+still runs on, whichever version it started on. A version takes over only the
+replaced pools a call still runs on; a pool whose calls have all ended is
+dropped at the next reload. A call holds its pool's liveness from the moment it
+looks the pool up under the registry lock, before its guest thread starts, so
+no reload can drop a pool a call is about to run on. A reload that does not take
+(its load fails, or the fleet refuses it) puts the old version back and
+retires the refused version's pool alone (`PluginEntry::discard`). Every unload, a disable or the fleet forgetting the
+plugin, goes through `plugin_lifecycle::deactivate`, which also cuts the
+plugin's judging sessions and drops its SQL pool.
+
+A call already running when its plugin is unloaded keeps its instance until
+its guest returns, but it can no longer reach the host: the call scope
+carries the instance's liveness, and `host_funcs::host_function`, which
+builds every host function, refuses each host function of a retired
+instance (`executor::instance_retired`) and fails the call as unavailable.
+A call that had looked the pool up but not yet leased an instance fails with
+`PluginError::NotLoaded`. Its plugin SQL is refused the same way, under the
+lock provisioning holds, so a stale call never provisions a role the unload
+retired.
 
 ## Unavailable is never a decision
 
