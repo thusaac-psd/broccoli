@@ -64,6 +64,10 @@ Extism 调用在发起它的线程上一直运行到客体返回，宿主函数�
 
 插件 SQL 同样会挂起，因此等待数据库的调用可以多于令牌数。插件数据库连接池按令牌数确定大小，并且等待连接的时间以调用超时为限；规则见 `packages/server/src/database.rs` 中的 `PoolSizes`。每个插件的 SQL 在共享这一预算的自有连接池上运行，见[插件数据库访问](./plugin-database.md)。
 
+## 注册的键
+
+多个已加载的插件可以注册同一个键（比赛类型、题目类型、检查器格式、语言）：每个注册都会保留（`registry::Providers`），该键解析为插件 ID 排序最靠前的提供者。这一规则只取决于加载了哪些插件，与加载顺序无关，因此加载相同插件的服务器结果一致；卸载当前解析到的提供者时，该键交给下一个提供者，而不是被丢弃。
+
 ## 嵌套调用
 
 `checker:resolve`、`checker:interpret` 和 `language:resolve`（`host_funcs/checker.rs`、`host_funcs/language.rs`）通过 `CallOptions::nested()` 回调插件。
@@ -83,10 +87,22 @@ Extism 调用在发起它的线程上一直运行到客体返回，宿主函数�
 
 在 extism 注册调用之前被处理的取消找不到要停止的调用。`deadline::watch` 在 `Plugin::call` 之前运行，extism 在持有实例并替换上一次调用留下的不可用 store 之后才注册调用；这段窗口内不运行客体代码。因此截止时间线程会持续重复调用的取消，间隔从 `CANCEL_RETRY` 起倍增至 `CANCEL_RETRY_MAX`，直到调用返回。清单超时（调用超时加 `TIMEOUT_BACKSTOP_MARGIN`）会结束截止时间线程从未取消的客体。
 
-宿主的长时间等待同样在调用的截止时间结束：`get_next_evaluate_result` 和 `get_next_operation_result` 把客体请求的等待时间截断到 `executor::current_deadline`。
+宿主的长时间等待同样在调用的截止时间结束：`get_next_evaluate_result` 和 `get_next_operation_result` 把客体请求的等待时间截断到 `executor::current_deadline`；插件 SQL 等待连接许可也不超过该时刻，每条语句都在该时刻被截断（见[插件数据库](plugin-database.md#截止时间)）。
 
 在截止时间仍在排队或在截止时间被取消的调用以 `PluginError::Unavailable` 失败。
 
+以不可用失败的调用自身不记录日志：由调用方作答，标记它的宿主函数为其原因记录一行。其他失败的调用记录一条 `Plugin call failed` 警告及其原因（`failure_reason`），即错误的每一层原因，不含 wasm 回溯。extism 只在 `debug` 级别记录失败的调用。
+
+## 插件日志行
+
+每一行携带插件文本的日志都经过同一个汇聚点 `plugin_core::guest_log`：客体通过 extism 的 `log_*` 导入（无论权限如何，都链接进每个实例）和 `logger` 能力的 `log_info` 记录的行，以及宿主关于某个插件的每一行（`guest_log::about`）：`Plugin call failed` 警告、路由的服务器错误响应体、钩子的失败、可见性查询的失败，以及插件语句自身的错误（`host_db::refused`）。每行以 Broccoli 插件 id 标明插件（`plugin_id`，取自调用作用域，而不是 extism 的实例 id）。插件的文本按 `guest_log::plugin_text` 的方式写出：每个影响行显示方式的字符都被转义（控制字符，如 `\n`、`\r`、`\t`、`\u{1b}`；行或段落分隔符，如 `\u{2028}`；格式字符，如双向覆盖符 `\u{202e}` 或零宽空格），因此插件无法在 text 和 pretty 格式中画出新行、颜色、重排的文本或伪造的宿主日志行；然后在字符边界处截断到 `MAX_LINE_BYTES`（2 KiB），注明省略了多少字节。失败调用的原因会出现在关于该失败的每个答复和日志行中，也按同样方式处理。每个插件有 `BURST` 行（100）的额度，以每秒 `PER_SECOND` 行（20）补充，客体的行一份额度，宿主关于它的行另一份额度，因此刷屏的插件永远无法淹没宿主关于其失败的警告：超出额度的行被丢弃，第一次丢弃时记录一条警告，说明该插件的日志超出速率，下一条被接纳的行之前会有一条说明丢弃了多少行。所有这些行都进入 `plugin` 目标，级别至多为 `WARN`：客体的 `error` 和 `warn` 都以 `WARN` 级别记录，并以 `guest_level` 标明它所请求的级别；宿主关于插件的行是 `WARN`，因此没有插件能写出看起来像宿主自身错误的行。插件未能完成请求所需的工作时，答复为 `AppError::PluginFailed`：客户端看到宿主的内部错误，插件的文本只进入宿主关于该插件的日志行（`PluginFailure::new` 在构造错误时就限定了文本，因此其调试输出也有界），其响应被标记（`error::PluginCaused`），因此把宿主失败（`error::is_host_failure`）记录为宿主 `ERROR` 的 HTTP 追踪层不会再次记录它：参赛者随意调用一个失败的插件路由，也只会写出该插件额度之内的行。设计中的状态也不是失败：代码标记为 `retryable` 的答复（`HostCode::is_retryable`，即每个带 `Retry-After` 的代码：故障、插件不可用、队列已满）以及未就绪的 `/readyz` 都被标记为 `error::DesignedState`，并以 `DEBUG` 级别记录，因此探测就绪的网关或重试故障的客户端不会让日志充满宿主错误；内部错误仍然是 `ERROR`。宿主关于插件、却携带宿主自身错误（数据库或队列故障）的行，以 `host_error` 记录该错误。`tests/integration/source_invariants.rs` 检查在服务器和插件运行时中，没有任何级别的日志行在写明插件的同时携带除 `host_error` 之外的错误文本，也没有内部错误携带插件的答复。
+
+
+## 已卸载的实例
+
+每个已加载插件的实例池都带有一个 `pool::Liveness`，在插件被卸载之前一直有效（`unload_plugin` 使其失效）。重新加载会替换实例池但不让旧池失效，因此跨越重新加载的调用会在它开始时的版本上完成；新版本接管旧的实例池（`PluginEntry::succeed`），因此卸载会让该插件的调用仍在运行的每个实例池失效，无论调用开始于哪个版本。新版本只接管仍有调用在其上运行的被替换实例池；调用都已结束的实例池在下一次重新加载时被丢弃。调用在注册表锁下查到实例池的那一刻起（早于其客体线程启动）就持有该实例池的有效性，因此任何重新加载都不会丢弃一个即将有调用在其上运行的实例池。未生效的重新加载（加载失败，或集群拒绝了它）会放回旧版本，并只让被拒绝版本的实例池失效（`PluginEntry::discard`）。每一次卸载，无论是禁用还是集群遗忘该插件，都经过 `plugin_lifecycle::deactivate`，它同时切断该插件的评测会话并丢弃其 SQL 连接池。
+
+插件被卸载时已在运行的调用会保留其实例直到客体返回，但它再也无法访问宿主：调用作用域携带实例的有效性，构建每个宿主函数的 `host_funcs::host_function` 拒绝已失效实例的每个宿主函数调用（`executor::instance_retired`），并使该调用以不可用失败。已查到实例池但尚未租用实例的调用以 `PluginError::NotLoaded` 失败。它的插件 SQL 也以同样方式被拒绝，而且是在开通所持有的锁之下，因此过期的调用永远不会重新开通被卸载流程停用的角色。
 ## Unavailable 永远不是一个决定
 
 `PluginError::is_unavailable` 对表示插件此刻无法回答、而与请求本身无关的错误为真：`Unavailable`（截止时间）、`ShuttingDown`（服务器正在排空）、`NotLoaded`（插件未在本机加载）和 `InstanceBuild`（无法构建实例）。

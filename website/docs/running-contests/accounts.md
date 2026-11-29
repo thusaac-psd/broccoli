@@ -35,8 +35,16 @@ reports the current state.
 
 ## Sign-in limits
 
-Each client address may try to sign in 10 times a minute, counted across all
-servers, and register or request a CLI device code 30 times a minute. A client
-over a limit gets `429 RATE_LIMITED` with a `Retry-After` header; retrying
-sooner does not extend the wait. Behind a NAT that shows every contestant as
-one address, turn the sign-in limit off with `server.rate_limit_auth = false`.
+One account may fail to sign in 10 times in any minute from one client address
+(`auth.login_failure_limit` and `auth.login_failure_window_secs`), counted
+across all servers. Only that account's own failures count against it, and a
+successful sign-in clears them, so a venue whose contestants all reach the
+server through one NAT address signs every one of them in, however many of them
+mistype a password, with no setting changed. Each address may register 30 times
+a minute. CLI
+device codes have no rate: each address may have at most 1000 device codes that
+a CLI is still waiting on. A code a contestant approves is collected at once,
+and a code whose CLI was stopped or gave up stops counting a minute after its
+last poll, so a whole venue can run `broccoli login` together, and run it again.
+A client over a limit gets `429 RATE_LIMITED` with a `Retry-After` header that
+gives the wait until a place opens; retrying sooner does not extend the wait.

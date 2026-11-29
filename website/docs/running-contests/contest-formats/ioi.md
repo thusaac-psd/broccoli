@@ -46,9 +46,29 @@ there. The problem's config issues list the entry until the config is fixed.
   weak test drags the whole subtask down.
 
 A problem's total is the sum of its subtask scores. A problem with no
-subtask config gets one `sum` subtask named All Tests, covering every test
-case that is not a sample and is worth more than zero points, with a max
-score equal to the sum of those points.
+subtask config gets one `sum` subtask, shown as All Tests in each viewer's
+language, covering every test case that is not a sample and is worth more than
+zero points, with a max score equal to the sum of those points. It has no
+stored name: the plugin's routes give it an empty `name`, which no configured
+subtask can have.
+
+A test case counts only toward the subtasks that name it, and the default
+subtask names no sample. A case that counts toward no subtask scores 0 whatever
+points it carries. A sample is still judged, for its feedback. Any other such
+case is not judged at all, since it would score nothing and appears in no
+subtask's feedback. A test case worth points that no subtask names, sample or
+not, is listed on the problem's config issues, since those points count for
+nothing.
+
+A problem none of whose subtasks can score is not judged: every submission
+to it ends as a system error that stands (`NOTHING_TO_SCORE`), as does every
+submission to a problem with no test cases (`NO_TEST_CASES`). A subtask can
+score when its max score is above zero and one of its labels names a test
+case of the problem, one worth more than zero points for a `sum` subtask.
+Either kind of problem is listed on its config issues and the contest's as
+soon as it joins an IOI contest, whether or not a task config is saved. The
+task config still saves meanwhile, and the issue clears once the test data
+and the subtasks let the problem score.
 
 Partial credit inside a subtask only appears when the checker scores a test
 as a fraction, for example a testlib points checker. The built in
@@ -77,7 +97,7 @@ result a contestant sees before spending a token, and it defaults to `full`.
 | `full`             | the verdict, the total score, and every test case's own verdict, score, time, and memory |
 | `subtask_scores`   | the verdict, the total score, and the score of each subtask, with individual test case results held back |
 | `total_only`       | the verdict and the total score only                                 |
-| `none`             | nothing about the result                                             |
+| `none`             | nothing about the result: the submission reads as withheld, as a frozen one does |
 
 :::note[Where the subtask breakdown shows up]
 
@@ -88,11 +108,43 @@ The submission view itself hides per test case results at every level below
 
 :::
 
+A submission shows the subtasks it was judged with and the score each one
+got, and its total against the maximum it was judged with, so a change to a
+problem's subtasks after judging changes no result a submission already
+shows; judge it again to score it under the new subtasks. A result shows
+no maximum until the one it was judged with is known. The `sum_best_subtask`
+scoreboard combines every submission under the problem's current subtasks,
+so its cells read against the current maximum; under the other scoring modes
+a cell holds one submission's result and reads against the maximum that
+result was judged with.
+
+A subtask that cannot score is worth nothing: it adds nothing to the
+problem's maximum and shows a maximum of 0, so a problem none of whose
+subtasks can score has a maximum of 0 on the scoreboard. The scoreboard names
+its columns by the contest's problem labels and counts only a submission's
+standing result: a submission still being judged, or one whose system error
+may still be judged again, leaves its cell at the last standing score.
+
+The scoreboard follows the same level. At `none` it shows a contestant no
+score at all, their own row included, so it lists names only, without ranks.
+At `total_only` it shows totals without the per problem scores. Staff
+(holders of `contest:manage` or `submission:view_all`) see every score, and
+once the contest ends so does every contestant, on the scoreboard, in a
+submission's subtask scores and in a problem's last submission status. A
+token a contestant spent on a submission shows them that submission's scores
+in both places at any level.
+
 ## Tokens
 
 A token unlocks full feedback on one submission regardless of
 `feedback_level`. A contestant spends a token on their own submission while
-the contest is running, and a submission can only be tokened once.
+the contest is running, on a submission that has been judged, and a
+submission can only be tokened once. The problem page's token panel offers a
+token for the submission it shows when that one can take a token, or else for
+the newest judged submission of that problem not yet tokened (so a submission
+still judging never hides an older one), even when `feedback_level = "none"`
+hides whether it was judged. Once spent, the submission's result shows
+wherever the app shows the submission, in every open tab, with no reload.
 
 `tokens.mode` picks the token model, and it defaults to `none`.
 
@@ -115,12 +167,12 @@ the contest is running, and a submission can only be tokened once.
 
 `scoreboard_visibility` decides who sees the full board while the contest is
 running, and it defaults to `admins_only`. Once the contest ends, every
-contestant sees the full board no matter this setting, and contest managers
-always see it.
+contestant sees the full board no matter this setting, and staff (holders of
+`contest:manage` or `submission:view_all`) always see it.
 
 | Value                 | Meaning                                                        |
 | ----------------------- | ----------------------------------------------------------------- |
-| `admins_only`           | only contest managers see the full board while the contest runs, everyone else sees only their own row, without a rank |
+| `admins_only`           | only staff see the full board while the contest runs, everyone else sees only their own row, without a rank |
 | `all_contest_viewers`   | every contest viewer sees the full board while the contest runs |
 
 Each problem carries a score time, the elapsed time from contest start
