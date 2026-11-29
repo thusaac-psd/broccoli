@@ -135,14 +135,17 @@ does not serve (read, write, delete, the plugin's own list, the config
 issues) answers one retryable 503 that names the plugin:
 
 - `PLUGIN_NOT_LOADED_HERE` while another live server serves it;
+- `PLUGIN_SERVED_UNREADY` while only servers that are not ready serve it;
 - `PLUGIN_NOT_LOADED` while no live server loads it;
 - `PLUGIN_OUTDATED_HERE` while this server runs another version;
 - `PLUGIN_DISABLED` while an administrator has disabled it.
 
-A resource's config list still shows such a plugin's stored configs,
-withheld: `config` is `null`, `config_withheld` is `true`, and `unavailable`
-holds the code its routes answer, so the settings dialog says why in place
-of the plugin's form. A namespace its plugin no longer declares is withheld
+A resource's config list still shows every namespace such a plugin declares
+at its scope, stored or not, as the fleet recorded the manifest at its last
+publish, withheld: `config` is `null`, `config_withheld` is `true`, and
+`unavailable` holds the code its routes answer, so the settings dialog says
+why in place of the plugin's form. Its cascade lists the same namespaces,
+each with `unavailable` set and no scope's row shown. A namespace its plugin no longer declares is withheld
 the same way, without a code, since no one here can say which of its fields
 are secret, and the cascade shows none of its scopes.
 
@@ -394,7 +397,10 @@ example) declares one problem-scoped namespace with `checker_source = true`.
 The host's checker source endpoints store the files an admin uploads there, as
 `{ "files": [{ "filename", "content" }] }`, for every problem whose checker
 format the plugin provides, and the problem editor's checker source page shows
-them. The namespace is not offered as a setting anywhere else.
+them. The endpoints find the namespace through the format's fleet-wide
+provider, as the fleet recorded its manifest, so a server that does not serve
+the plugin answers by the plugin's name (`PLUGIN_NOT_LOADED_HERE` and the rest
+above). The namespace is not offered as a setting anywhere else.
 
 ```toml
 [config.checker_source]

@@ -76,7 +76,20 @@ While a contest-type plugin is disabled or not loaded, the server keeps its
 contests readable and marks them with `plugin_outage`. Problems and submissions
 the plugin governs are listed with their plugin-governed fields `null` and a
 `withheld` field saying why, and a read whose whole answer is the plugin's
-answers one of the `503`s above. A visibility query is never asked about staff
+answers one of the `503`s above. Outside its contests, a problem in one of
+them stays withheld while the plugin cannot answer only for the kinds its
+visibility query declares deciding there; declare them when your plugin hides
+a problem from the problemset until a contest opens it:
+
+```toml
+[[server.queries]]
+topic = "visibility"
+function = "decide_visibility"
+outside_contest = ["problem", "sample", "attachment"]
+```
+
+The kinds are `problem`, `sample`, `attachment` and `submission`. A kind you do
+not declare follows the host's rules there. A visibility query is never asked about staff
 (`contest:manage` or `submission:view_all`); they see what the host rules show.
 A route that shows staff more than a contestant decides staff the same way,
 with `req.is_staff()`, and a plugin frontend with `isStaff` from

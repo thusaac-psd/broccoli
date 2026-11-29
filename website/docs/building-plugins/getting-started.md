@@ -121,6 +121,12 @@ handler = "get_cooldown_status_standalone"
   sends that event in the background, as it answers the request, for an
   attempt that ends without a submission because a later hook rejected it, its
   insert failed or the request was dropped.
+- A contest plugin lists in `[server] practice_contest_types` the contest
+  types it registers that also judge practice, a submission to a problem
+  outside any contest, for example `practice_contest_types = ["icpc"]`. Only
+  such a type can be a problem's default contest type, and the host refuses a
+  practice submission under any other (`PRACTICE_NOT_JUDGED`) before queuing
+  it, so leave out a type whose judging needs a contest.
 - A route maps an HTTP method and path to an exported function. `problem`
   names the path parameter that addresses a problem: the server checks the
   caller may read that problem before the handler runs and hands the handler

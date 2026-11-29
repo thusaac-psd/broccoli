@@ -101,9 +101,9 @@ with the `PluginOutage` that says why
 - An enabled plugin that is not loaded here (it failed to load, its files are
   missing, the replica has not converged): `unavailable`, for the contest types
   its last load recorded in `Governs`, or for everything when it recorded none.
-  This also covers problems and submissions read outside a contest whose
-  problem sits in one of those contests, since every other replica enforces the
-  plugin there.
+  Read outside a contest, it covers only the kinds of resource its
+  visibility query declares deciding there (`outside_contest`, recorded in
+  `Governs`) for a problem that sits in one of those contests.
 - A disabled plugin that last loaded as the visibility plugin of some contest
   types: `disabled`, for what is read through those contests only, and only
   for the types it keeps closed. A type another enabled plugin provides is
@@ -124,17 +124,21 @@ Degrading is per resource and per field, never per batch:
   keeps the row. A shape with no host-decided fields (a problem statement, its
   samples, its attachments) fails the request with the outage, and so does
   every action other than reading.
-- An outage is one of four (`PluginLifecycle::outage`, the one place they
+- An outage is one of five (`PluginLifecycle::outage`, the one place they
   are told apart), decided by the one fleet decision readiness reads
   (`fleet_decision::Decision`): the plugin is disabled (`disabled`); a ready
   replica serves its published version but this one does not
-  (`not_loaded_here`), so the gateway sends the retry there; this replica is
-  still applying its newest publish (`unavailable`), so a retry here may
-  serve; or no ready replica serves it (`not_loaded`), the fleet's state
-  rather than this replica's. They answer `503 PLUGIN_DISABLED`,
-  `503 PLUGIN_NOT_LOADED_HERE`, `503 PLUGIN_UNAVAILABLE` and
+  (`not_loaded_here`), so the gateway sends the retry there; a replica, this
+  one or a peer, is still applying its newest publish (`unavailable`), so a
+  retry soon may serve, even while the fleet read predates an enable; only
+  replicas that are not ready serve it (`served_unready`), a misconfigured
+  fleet whose gateway sends no browser there; or no replica serves it
+  (`not_loaded`), the fleet's state rather than this replica's. They answer
+  `503 PLUGIN_DISABLED`, `503 PLUGIN_NOT_LOADED_HERE`,
+  `503 PLUGIN_UNAVAILABLE`, `503 PLUGIN_SERVED_UNREADY` and
   `503 PLUGIN_NOT_LOADED`, each with `Retry-After`: every 503 is retryable. A
-  disabled plugin's or a loaded-nowhere plugin's answer asks again after 30
+  disabled plugin's, an unready-served plugin's or a loaded-nowhere plugin's
+  answer asks again after 30
   seconds (`DISABLED_RETRY_AFTER_SECS`), since what needs it is parked and
   serves once an administrator enables it or a replica loads it; a plugin
   missing here asks again after 10 seconds
@@ -144,7 +148,7 @@ Degrading is per resource and per field, never per batch:
   its published version and only once the replica has applied its newest
   publish; when that leaves none ready, the one serving the most plugins,
   then the least server id, stays ready, and the admin overview shows the
-  fleet as misconfigured. All three
+  fleet as misconfigured. All four
   name the plugin in `details.plugin_id`. A plugin's own routes answer the
   same, on a replica that lacks the plugin's files too (only a plugin no
   replica knows is `404`); a submission to a contest whose type its disabled
@@ -154,14 +158,27 @@ Degrading is per resource and per field, never per batch:
   (`AppState::known_keys`), never this replica's registries alone: a key
   whose plugin is out is refused by why, as above, never as unknown, and a
   refusal of an unknown key lists closed keys apart from the supported ones.
-- Outside a contest, a problem part or a submission is blind to every
-  enabled plugin that cannot answer (loaded nowhere, missing here, loading)
-  that governs one of its problem's contests: such a plugin may hide the
-  problem there, and its failing never shows it, so the read fails closed,
-  naming the plugin. Only a plugin an administrator disabled governs no more
-  than what is read through its own contests. A practice submission, judged
-  under its problem's own default contest type, is never blind to another
-  contest's type.
+- Outside a contest, a problem part or a submission is blind to an enabled
+  plugin that cannot answer (loaded nowhere, missing here, loading) and
+  governs one of its problem's contests only when the plugin's visibility
+  query declares deciding that kind there:
+
+  ```toml
+  [[server.queries]]
+  topic = "visibility"
+  function = "decide_visibility"
+  outside_contest = ["problem", "sample", "attachment"]
+  ```
+
+  The kinds are `problem`, `sample`, `attachment` and `submission`, recorded
+  in `Governs::outside_contest` at every publish. A declared kind fails
+  closed, naming the plugin: such a plugin may hide the problem until a
+  contest opens it, and its failing never shows it. A kind it does not
+  declare follows the host's rules, since the plugin never decides it
+  outside its contests. Only a plugin an administrator disabled governs no
+  more than what is read through its own contests. A practice submission,
+  judged under its problem's own default contest type, is never blind to
+  another contest's type.
 
 `ContestResponse.plugin_outage` and `ContestListItem.plugin_outage` come from
 `plugin_lifecycle::contest_type_outage`: the contest's type is closed

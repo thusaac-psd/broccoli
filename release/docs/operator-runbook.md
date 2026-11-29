@@ -75,16 +75,21 @@ the rest. Fix the load and click Reload.
 A request on a server that lacks a plugin answers `503 PLUGIN_NOT_LOADED_HERE`
 (`Retry-After: 10`, naming the plugin in `details.plugin_id`; a result the
 plugin governs reads as withheld, `not_loaded_here`) only while a ready server
-has it, so the retry reaches that server once the gateway has moved the browser;
-otherwise it answers `PLUGIN_NOT_LOADED`, naming the plugin.
+has it, so the retry reaches that server once the gateway has moved the browser.
+While only servers that are not ready have it, it answers
+`PLUGIN_SERVED_UNREADY`, naming the plugin: those servers each lack another
+plugin, so load the same plugins on every server. While no server has it, it
+answers `PLUGIN_NOT_LOADED`.
 
 A server is live while it touched its heartbeat in the last 15 s (it touches it
-every 5 s), about as long as the gateway takes to eject a failing server, so a
-server that died, or stopped without leaving cleanly, stops counting within that
-window. Every server on one database belongs behind the same gateway: a server
-outside it still counts, and can keep the gateway's servers not ready for a
-plugin only it serves while the gateway cannot send it a browser. If servers are
-ejected under load while their logs show them still serving, raise
+every 5 s), about as long as the gateway takes to eject a failing server. The
+others read the fleet on their reconcile pass, every 5 s, and `/readyz` answers
+from that read without a database call of its own, so a server that died, or
+stopped without leaving cleanly, stops counting for the others' readiness within
+about 20 s. Every server on one database belongs behind the same gateway: a
+server outside it still counts, and can keep the gateway's servers not ready for
+a plugin only it serves while the gateway cannot send it a browser. If servers
+are ejected under load while their logs show them still serving, raise
 `health_timeout` or `health_fails` there and restart the gateway. A Prometheus
 scrape of `/metrics` can likewise time out under load; give it a scrape timeout
 of a few seconds.
@@ -336,6 +341,8 @@ plugin, and changes or removes nothing:
 
 - `PLUGIN_NOT_LOADED_HERE`: another live server serves it. The gateway moves the
   browser there; retry in a moment.
+- `PLUGIN_SERVED_UNREADY`: only servers that are not ready load it; load the
+  same plugins on every server.
 - `PLUGIN_NOT_LOADED`: no live server loads it.
 - `PLUGIN_OUTDATED_HERE`: this server runs another version; it serves once it
   reconciles, within seconds.
@@ -366,9 +373,21 @@ docker compose --env-file .env.infra -f docker-compose.infra.yaml logs -f db red
 ```
 
 Designed retryable answers, every answer that carries `Retry-After` and a
-`/readyz` that is not ready, log at DEBUG, not ERROR: they say a dependency or a
-plugin is not available here yet, which the client retries, not that something
-broke. An ERROR line is worth an alert.
+`/readyz` that is not ready, are not ERRORs: the client retries them. Requests
+and background passes (claiming, lease refresh, stealing, plugin timers, the
+system-error retry) log a database or infrastructure problem by one rule:
+
+- an outage of what every request needs (`DATABASE_UNAVAILABLE`,
+  `QUEUE_UNAVAILABLE`, `STORAGE_UNAVAILABLE`, a lost database in a background
+  pass) at WARN, at most once every 10 s per kind, with how many it stood for
+  (`skipped`);
+- a busy pool (`DATABASE_BUSY`) at DEBUG each time, and at WARN at most once
+  every 10 s while it lasts;
+- every other designed state (a plugin not loaded here, a full queue) at DEBUG;
+- a statement that failed for any other reason at ERROR.
+
+An ERROR line is worth an alert, and so is a WARN that keeps coming; a busy pool
+that comes and goes does not page.
 
 For worker sandbox failures, first confirm the worker service is privileged and
 that the worker host uses cgroup v2.
@@ -496,7 +515,9 @@ PgBouncer 1.26:
    ```
 
    It creates `pgbouncer.user_lookup`, which only the app role may call and
-   which answers only for login roles that are not superusers. Then set:
+   which answers only for Broccoli's own logins, the app role and the plugin
+   roles (members of the plugin group role the server records), never for
+   another role in the cluster or a superuser. Then set:
 
    ```ini
    auth_type = scram-sha-256
@@ -512,12 +533,16 @@ Database connections above) and `max_client_conn` at least the fleet's total.
 A plugin statement that runs past its call's deadline is cut. Talking to
 Postgres directly, the server cuts it by closing its connection, which Postgres
 notices within 100 ms (`client_connection_check_interval`, which plugin SQL may
-not change). That needs a startup option, so behind PgBouncer, with none sent,
-the server cuts a statement by cancelling its backend instead
-(`pg_cancel_backend`, by the pid it read when it checked the connection out). It
-closes only when it sends startup options and a probe connection reads the check
-interval back as set, so a pooler that ignores the options is cut by cancelling
-too.
+not change). Closing reaches the statement only when its backend's client is the
+server itself, so at its first plugin pool the server checks with one probe
+connection: it closes only when it sends startup options, the probe reads the
+check interval back as set, and the client address the backend reports
+(`inet_client_addr()`, `inet_client_port()`) is a socket the server holds.
+Anything else, PgBouncer with no options sent, a pooler that ignores them, or a
+pooler or proxy that forwards them (the backend's client is then the pooler,
+which keeps its side open), cuts a statement by cancelling its backend instead
+(`pg_cancel_backend`, by the pid it read when it checked the connection out).
+The server logs which at info when it cancels.
 
 **Sizing Redis memory**
 
