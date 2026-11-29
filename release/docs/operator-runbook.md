@@ -79,12 +79,14 @@ has it, so the retry reaches that server once the gateway has moved the browser;
 otherwise it answers `PLUGIN_NOT_LOADED`, naming the plugin.
 
 A server is live while it touched its heartbeat in the last 15 s (it touches it
-every 5 s), about as long as the gateway takes to eject a failing server, so a
-server that died, or stopped without leaving cleanly, stops counting within that
-window. Every server on one database belongs behind the same gateway: a server
-outside it still counts, and can keep the gateway's servers not ready for a
-plugin only it serves while the gateway cannot send it a browser. If servers are
-ejected under load while their logs show them still serving, raise
+every 5 s), about as long as the gateway takes to eject a failing server. The
+others read the fleet on their reconcile pass, every 5 s, and `/readyz` answers
+from that read without a database call of its own, so a server that died, or
+stopped without leaving cleanly, stops counting for the others' readiness within
+about 20 s. Every server on one database belongs behind the same gateway: a
+server outside it still counts, and can keep the gateway's servers not ready for
+a plugin only it serves while the gateway cannot send it a browser. If servers
+are ejected under load while their logs show them still serving, raise
 `health_timeout` or `health_fails` there and restart the gateway. A Prometheus
 scrape of `/metrics` can likewise time out under load; give it a scrape timeout
 of a few seconds.
