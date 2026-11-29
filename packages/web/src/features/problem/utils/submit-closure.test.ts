@@ -45,6 +45,7 @@ const PRACTICE_OUTAGES = {
   disabled: { state: 'disabled', plugin_id: 'icpc' },
   not_loaded: { state: 'not_loaded', plugin_id: 'icpc' },
   not_loaded_here: { state: 'not_loaded_here', plugin_id: 'icpc' },
+  served_unready: { state: 'served_unready', plugin_id: 'icpc' },
   unavailable: { state: 'unavailable' },
 } as const satisfies {
   [S in PluginOutage['state']]: PluginOutage & { state: S };

@@ -282,7 +282,9 @@ export function ProblemForm({
           label={t('admin.field.contestType')}
           value={data.defaultContestType}
           onChange={handleDefaultContestTypeChange}
-          registered={registered?.contest_types}
+          // Only a type that judges practice may be a problem's default; a
+          // stored one that no longer does shows as unavailable.
+          registered={registered?.practice_contest_types}
           name={(id) => label('contestType', id)}
         />
       </div>
