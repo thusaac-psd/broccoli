@@ -960,7 +960,7 @@ async fn a_missing_visibility_plugin_also_hides_its_contests_problems_outside_th
         format!(
             "INSERT INTO plugin (id, is_enabled, generation, updated_at, governs) VALUES \
              ('{PLUGIN}', TRUE, 1, NOW(), \
-              '{{\"visibility\": true, \"contest_types\": [\"fleet-only\"], \"problem_types\": [], \"checker_formats\": [], \"languages\": [], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": [], \"config_namespaces\": [], \"outside_contest\": []}}')"
+              '{{\"visibility\": true, \"contest_types\": [\"fleet-only\"], \"problem_types\": [], \"checker_formats\": [], \"languages\": [], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": [], \"config_namespaces\": [], \"outside_contest\": [\"problem\"]}}')"
         ),
         // The replica that loaded the plugin registered the type, so it
         // reports the type loaded.
