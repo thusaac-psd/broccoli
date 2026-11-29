@@ -120,11 +120,54 @@ fn check_property(prop: &SchemaProperty, path: &str) -> Result<(), String> {
     if !errors.is_empty() {
         return Err(format!("'{path}': {}", describe(&errors)));
     }
+    check_key(prop, path)?;
+    if let Some(titles) = &prop.enum_titles
+        && prop.enum_values.as_ref().map(Vec::len) != Some(titles.len())
+    {
+        return Err(format!(
+            "'{path}': its enum_titles name each of its enum values, in order"
+        ));
+    }
     if let Some(items) = &prop.items {
         check_property(items, &format!("{path}[]"))?;
     }
     for (name, child) in &prop.properties {
         check_property(child, &join(path, name))?;
+    }
+    Ok(())
+}
+
+/// An array whose items hold a secret names them by a key field, a string
+/// each item requires, so a secret is matched to the item it was set on and
+/// never to a position. A `key` names a field only on an array of objects.
+fn check_key(prop: &SchemaProperty, path: &str) -> Result<(), String> {
+    let items = prop
+        .items
+        .as_deref()
+        .filter(|_| prop.schema_type == "array");
+    let Some(key) = &prop.key else {
+        return match items {
+            Some(items) if items.holds_secret() => Err(format!(
+                "'{path}': its items hold a secret, so it names them by a key field (`key`)"
+            )),
+            _ => Ok(()),
+        };
+    };
+    let Some(items) = items else {
+        return Err(format!("'{path}': only an array names a key field"));
+    };
+    let field = items
+        .properties
+        .get(key)
+        .filter(|f| f.schema_type == "string");
+    let required = items.required.iter().flatten().any(|r| r == key);
+    if field.is_none() || !required {
+        return Err(format!(
+            "'{path}': its key field '{key}' is a string each item requires"
+        ));
+    }
+    if field.is_some_and(|f| f.secret) {
+        return Err(format!("'{path}': its key field '{key}' is a secret"));
     }
     Ok(())
 }
@@ -218,6 +261,26 @@ fn validate_value(prop: &SchemaProperty, value: &Value, path: &str, errors: &mut
             if let Some(item) = &prop.items {
                 for (i, v) in items.iter().enumerate() {
                     validate_value(item, v, &format!("{path}[{i}]"), errors);
+                }
+            }
+            // A key field names one item: two items with the same key would
+            // share whatever belongs to it, a secret included.
+            if let Some(key) = &prop.key {
+                let mut seen = Vec::new();
+                for (i, value) in items.iter().enumerate() {
+                    let Some(named) = value.get(key) else {
+                        continue;
+                    };
+                    if seen.contains(&named) {
+                        errors.push(FieldError::new(
+                            format!("{path}[{i}].{key}"),
+                            FieldErrorKind::DuplicateKey {
+                                value: named.clone(),
+                            },
+                        ));
+                    } else {
+                        seen.push(named);
+                    }
                 }
             }
         }
@@ -487,5 +550,102 @@ mod tests {
         .unwrap();
         let err = check_manifest(&manifest).expect_err("no server module");
         assert!(err.contains("validate function"), "{err}");
+    }
+
+    #[test]
+    fn enum_titles_name_each_enum_value_in_order() {
+        let mode = |titles: &str| -> PluginManifest {
+            toml::from_str(&format!(
+                r#"
+                name = "p"
+                version = "1.0.0"
+                [config.task]
+                scopes = ["contest"]
+                [config.task.properties.mode]
+                type = "string"
+                enum = ["fast", "slow"]
+                {titles}
+            "#
+            ))
+            .unwrap()
+        };
+        check_manifest(&mode(r#"enum_titles = ["Fast", "Slow"]"#)).expect("a title each");
+        check_manifest(&mode("")).expect("no titles");
+        let err = check_manifest(&mode(r#"enum_titles = ["Fast"]"#)).expect_err("one short");
+        assert!(err.contains("enum_titles"), "{err}");
+        assert_eq!(
+            mode(r#"enum_titles = ["Fast", "Slow"]"#).config["task"].to_json_schema()["properties"]
+                ["mode"]["x-enum-titles"],
+            serde_json::json!(["Fast", "Slow"])
+        );
+    }
+
+    fn stations_manifest(array: &str, items: &str) -> PluginManifest {
+        toml::from_str(&format!(
+            r#"
+            name = "p"
+            version = "1.0.0"
+            [config.print]
+            scopes = ["contest"]
+            [config.print.properties.stations]
+            type = "array"
+            {array}
+            [config.print.properties.stations.items]
+            type = "object"
+            {items}
+            [config.print.properties.stations.items.properties.name]
+            type = "string"
+            [config.print.properties.stations.items.properties.token]
+            type = "string"
+            secret = true
+        "#
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn an_array_whose_items_hold_a_secret_names_them_by_a_required_key_field() {
+        let err = check_manifest(&stations_manifest("", "")).expect_err("no key field");
+        assert!(err.contains("key field"), "{err}");
+        let err = check_manifest(&stations_manifest(r#"key = "name""#, ""))
+            .expect_err("a key field the items may leave out");
+        assert!(err.contains("each item requires"), "{err}");
+        let err = check_manifest(&stations_manifest(
+            r#"key = "token""#,
+            r#"required = ["token"]"#,
+        ))
+        .expect_err("a secret key field");
+        assert!(err.contains("is a secret"), "{err}");
+        check_manifest(&stations_manifest(
+            r#"key = "name""#,
+            r#"required = ["name"]"#,
+        ))
+        .expect("a required string key field");
+    }
+
+    #[test]
+    fn a_keyed_array_refuses_two_items_with_one_key() {
+        let manifest = stations_manifest(r#"key = "name""#, r#"required = ["name"]"#);
+        let ns = &manifest.config["print"];
+        let errors = validate(
+            ns,
+            &serde_json::json!({"stations": [
+                {"name": "a"}, {"name": "b"}, {"name": "a"},
+            ]}),
+        )
+        .expect_err("a duplicate key");
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].path, "stations[2].name");
+        assert_eq!(
+            errors[0].kind,
+            FieldErrorKind::DuplicateKey {
+                value: serde_json::json!("a")
+            }
+        );
+        validate(
+            ns,
+            &serde_json::json!({"stations": [{"name": "a"}, {"name": "b"}]}),
+        )
+        .expect("distinct keys");
     }
 }

@@ -77,149 +77,168 @@ pub trait PluginInvoker: Send + Sync {
         input: Vec<u8>,
         options: CallOptions,
     ) -> Result<Vec<u8>, PluginError> {
-        let start = std::time::Instant::now();
-        // First, before anything else: once the host is shutting down every
-        // call is refused the same way, whatever plugin it is for.
-        let guard = match self.call_gate() {
-            Some(gate) => Some(gate.enter().ok_or(PluginError::ShuttingDown)?),
-            None => None,
-        };
-        let unavailable = || PluginError::Unavailable {
-            plugin_id: plugin_id.to_string(),
-            func_name: func_name.to_string(),
-        };
-        let resolved = crate::executor::resolve(
-            options,
-            self.get_config().call_timeout(),
-            plugin_id,
-            func_name,
-        )?;
-        let admission = self.executor().admission().clone();
+        // A nested call the host cannot serve leaves the call that made it
+        // unable to finish too, whatever the host function in between makes
+        // of the error: the caller's call fails as unavailable.
+        let nested = options.is_nested();
+        let result = async {
+            let start = std::time::Instant::now();
+            // First, before anything else: once the host is shutting down every
+            // call is refused the same way, whatever plugin it is for.
+            let guard = match self.call_gate() {
+                Some(gate) => Some(gate.enter().ok_or(PluginError::ShuttingDown)?),
+                None => None,
+            };
+            let unavailable = || PluginError::Unavailable {
+                plugin_id: plugin_id.to_string(),
+                func_name: func_name.to_string(),
+            };
+            let resolved = crate::executor::resolve(
+                options,
+                self.get_config().call_timeout(),
+                plugin_id,
+                func_name,
+            )?;
+            let admission = self.executor().admission().clone();
 
-        // Admission comes before the thread and before the pool lookup: a
-        // queued call holds no thread, and one queued across a reload runs on
-        // the new version.
-        let admitted = match resolved.queue {
-            Some(kind) => {
-                let waited = std::time::Instant::now();
-                let outcome = admission
-                    .admit(kind, plugin_id, func_name, resolved.deadline)
-                    .await;
-                if let Some(metrics) = self.get_metrics() {
-                    if outcome
-                        .as_ref()
-                        .is_ok_and(|(admitted, _)| admitted.queued())
-                    {
-                        metrics
-                            .plugin_admission_queued_total
-                            .add(1, &[KeyValue::new("plugin.kind", kind.as_str())]);
+            // Admission comes before the thread and before the pool lookup: a
+            // queued call holds no thread, and one queued across a reload runs on
+            // the new version.
+            let admitted = match resolved.queue {
+                Some(kind) => {
+                    let waited = std::time::Instant::now();
+                    let outcome = admission
+                        .admit(kind, plugin_id, func_name, resolved.deadline)
+                        .await;
+                    if let Some(metrics) = self.get_metrics() {
+                        if outcome
+                            .as_ref()
+                            .is_ok_and(|(admitted, _)| admitted.queued())
+                        {
+                            metrics
+                                .plugin_admission_queued_total
+                                .add(1, &[KeyValue::new("plugin.kind", kind.as_str())]);
+                        }
+                        metrics.plugin_admission_wait_duration.record(
+                            waited.elapsed().as_secs_f64(),
+                            &[
+                                KeyValue::new("plugin.kind", kind.as_str()),
+                                KeyValue::new(
+                                    "outcome",
+                                    if outcome.is_ok() {
+                                        "admitted"
+                                    } else {
+                                        "expired"
+                                    },
+                                ),
+                            ],
+                        );
                     }
-                    metrics.plugin_admission_wait_duration.record(
-                        waited.elapsed().as_secs_f64(),
-                        &[
-                            KeyValue::new("plugin.kind", kind.as_str()),
-                            KeyValue::new(
-                                "outcome",
-                                if outcome.is_ok() {
-                                    "admitted"
-                                } else {
-                                    "expired"
-                                },
-                            ),
-                        ],
-                    );
+                    Some(outcome.map_err(|_| unavailable())?)
                 }
-                Some(outcome.map_err(|_| unavailable())?)
+                None => None,
+            };
+
+            // The pool and its liveness, taken together under the registry
+            // lock: from here the call holds its version, so a reload that
+            // replaces it before the guest thread enters the call keeps it
+            // with the plugin (`PluginEntry::succeed` counts this handle),
+            // and the unload that follows retires it.
+            let (pool, instance) = {
+                let registry = self.get_registry().read().map_err(|_| {
+                    PluginError::Internal("Failed to acquire registry read lock".into())
+                })?;
+
+                let plugin_entry = registry
+                    .get(plugin_id)
+                    .ok_or_else(|| PluginError::NotFound(plugin_id.to_string()))?;
+
+                if plugin_entry.status != PluginStatus::Loaded {
+                    return Err(PluginError::NotLoaded(plugin_id.to_string()));
+                }
+
+                let pool = plugin_entry
+                    .runtime
+                    .as_ref()
+                    .ok_or_else(|| PluginError::NoRuntime(plugin_id.to_string()))?
+                    .clone();
+                let instance = pool.liveness();
+                (pool, instance)
+            };
+
+            let metrics = self.get_metrics().cloned();
+            let plugin_id_owned = plugin_id.to_string();
+            let func_name_owned = func_name.to_string();
+            let parent_span = tracing::Span::current();
+
+            // Counted until the guest returns, whether or not anyone still
+            // awaits it.
+            let in_flight = InFlight::enter(metrics.as_ref(), &plugin_id_owned);
+            let runtime = tokio::runtime::Handle::current();
+            let (done, result) = tokio::sync::oneshot::channel();
+            let class = resolved.class;
+            self.executor().threads().run({
+                let plugin_id = plugin_id_owned.clone();
+                let func_name = func_name_owned.clone();
+                move || {
+                    let _in_flight = in_flight;
+                    // Host functions bridge back into the runtime with `block_on`.
+                    let _runtime = runtime.enter();
+                    let _ = done.send(run_guest(
+                        guard,
+                        parent_span,
+                        admitted,
+                        admission,
+                        resolved,
+                        pool,
+                        instance,
+                        plugin_id,
+                        func_name,
+                        input,
+                    ));
+                }
+            });
+            let result = result
+                .await
+                .map_err(|_| PluginError::Internal("plugin guest thread panicked".into()));
+            let result = result?;
+
+            let duration = start.elapsed();
+            if let Some(metrics) = self.get_metrics() {
+                let outcome = if result.is_ok() { "success" } else { "error" };
+                let attrs = [
+                    KeyValue::new("plugin.id", plugin_id.to_string()),
+                    KeyValue::new("plugin.function", func_name.to_string()),
+                    KeyValue::new("plugin.class", class_label(class)),
+                    KeyValue::new("outcome", outcome),
+                ];
+                metrics
+                    .plugin_call_duration
+                    .record(duration.as_secs_f64(), &attrs);
+                if result.is_err() {
+                    metrics.plugin_call_failures.add(1, &attrs);
+                }
+                let host_fn_attrs = [
+                    KeyValue::new("host_fn", func_name.to_string()),
+                    KeyValue::new("outcome", outcome),
+                ];
+                metrics
+                    .host_fn_duration
+                    .record(duration.as_secs_f64(), &host_fn_attrs);
+                metrics.host_fn_calls_total.add(1, &host_fn_attrs);
             }
-            None => None,
-        };
+            debug!(
+                duration_ms = duration.as_millis() as u64,
+                success = result.is_ok(),
+                "plugin call completed"
+            );
 
-        let pool = {
-            let registry = self.get_registry().read().map_err(|_| {
-                PluginError::Internal("Failed to acquire registry read lock".into())
-            })?;
-
-            let plugin_entry = registry
-                .get(plugin_id)
-                .ok_or_else(|| PluginError::NotFound(plugin_id.to_string()))?;
-
-            if plugin_entry.status != PluginStatus::Loaded {
-                return Err(PluginError::NotLoaded(plugin_id.to_string()));
-            }
-
-            plugin_entry
-                .runtime
-                .as_ref()
-                .ok_or_else(|| PluginError::NoRuntime(plugin_id.to_string()))?
-                .clone()
-        };
-
-        let metrics = self.get_metrics().cloned();
-        let plugin_id_owned = plugin_id.to_string();
-        let func_name_owned = func_name.to_string();
-        let parent_span = tracing::Span::current();
-
-        // Counted until the guest returns, whether or not anyone still
-        // awaits it.
-        let in_flight = InFlight::enter(metrics.as_ref(), &plugin_id_owned);
-        let runtime = tokio::runtime::Handle::current();
-        let (done, result) = tokio::sync::oneshot::channel();
-        let class = resolved.class;
-        self.executor().threads().run({
-            let plugin_id = plugin_id_owned.clone();
-            let func_name = func_name_owned.clone();
-            move || {
-                let _in_flight = in_flight;
-                // Host functions bridge back into the runtime with `block_on`.
-                let _runtime = runtime.enter();
-                let _ = done.send(run_guest(
-                    guard,
-                    parent_span,
-                    admitted,
-                    admission,
-                    resolved,
-                    pool,
-                    plugin_id,
-                    func_name,
-                    input,
-                ));
-            }
-        });
-        let result = result
-            .await
-            .map_err(|_| PluginError::Internal("plugin guest thread panicked".into()));
-        let result = result?;
-
-        let duration = start.elapsed();
-        if let Some(metrics) = self.get_metrics() {
-            let outcome = if result.is_ok() { "success" } else { "error" };
-            let attrs = [
-                KeyValue::new("plugin.id", plugin_id.to_string()),
-                KeyValue::new("plugin.function", func_name.to_string()),
-                KeyValue::new("plugin.class", class_label(class)),
-                KeyValue::new("outcome", outcome),
-            ];
-            metrics
-                .plugin_call_duration
-                .record(duration.as_secs_f64(), &attrs);
-            if result.is_err() {
-                metrics.plugin_call_failures.add(1, &attrs);
-            }
-            let host_fn_attrs = [
-                KeyValue::new("host_fn", func_name.to_string()),
-                KeyValue::new("outcome", outcome),
-            ];
-            metrics
-                .host_fn_duration
-                .record(duration.as_secs_f64(), &host_fn_attrs);
-            metrics.host_fn_calls_total.add(1, &host_fn_attrs);
+            result
         }
-        debug!(
-            duration_ms = duration.as_millis() as u64,
-            success = result.is_ok(),
-            "plugin call completed"
-        );
-
+        .await;
+        if nested && result.as_ref().is_err_and(PluginError::is_unavailable) {
+            crate::executor::fail_unavailable();
+        }
         result
     }
 }
@@ -237,6 +256,7 @@ fn run_guest(
     admission: crate::admission::Admission,
     resolved: crate::executor::Resolved,
     pool: crate::pool::InstancePool,
+    instance: crate::pool::Liveness,
     plugin_id: String,
     func_name: String,
     input: Vec<u8>,
@@ -260,7 +280,9 @@ fn run_guest(
     let _admitted = admitted;
     let locals = resolved.locals.clone();
     let _scope = ScopeGuard::enter(NewScope {
+        plugin_id: plugin_id.as_str().into(),
         admission: Some(admission),
+        instance: instance.clone(),
         class: resolved.class,
         deadline: resolved.deadline,
         depth: resolved.depth,
@@ -274,6 +296,10 @@ fn run_guest(
     };
     if std::time::Instant::now() >= resolved.deadline {
         return Err(unavailable());
+    }
+    // Unloaded since the call looked its pool up.
+    if !instance.is_live() {
+        return Err(PluginError::NotLoaded(plugin_id));
     }
     let mut plugin = pool.get().map_err(|e| PluginError::InstanceBuild {
         plugin_id: plugin_id.clone(),
@@ -293,19 +319,36 @@ fn run_guest(
     drop(watch);
     let output_len = outcome.as_ref().map_or(0, |out| out.len() as u64);
     plugin.note_call(input_len + output_len);
-    let marked = locals.with(|m: &mut crate::executor::MarkedUnavailable| m.0);
+    let marked = locals.with(|m: &mut crate::executor::MarkedUnavailable| *m);
     outcome.map_err(|e| {
-        if cancelled || marked {
-            return unavailable();
+        use crate::executor::MarkedUnavailable;
+        match marked {
+            MarkedUnavailable::Database => {
+                return PluginError::DatabaseUnavailable {
+                    plugin_id: plugin_id.clone(),
+                    func_name: func_name.clone(),
+                };
+            }
+            MarkedUnavailable::DatabaseBusy => {
+                return PluginError::DatabaseBusy {
+                    plugin_id: plugin_id.clone(),
+                    func_name: func_name.clone(),
+                };
+            }
+            MarkedUnavailable::SqlBusy => {
+                return PluginError::SqlBusy {
+                    plugin_id: plugin_id.clone(),
+                    func_name: func_name.clone(),
+                };
+            }
+            MarkedUnavailable::Busy => return unavailable(),
+            MarkedUnavailable::No if cancelled => return unavailable(),
+            MarkedUnavailable::No => {}
         }
-        let message = failure_reason(&e);
-        warn!(
-            plugin_id = %plugin_id,
-            func_name = %func_name,
-            depth = resolved.depth,
-            reason = %message,
-            "Plugin call failed"
-        );
+        // The reason is the plugin's text: every log line and answer that
+        // carries it reads it escaped and bounded.
+        let message = crate::guest_log::plugin_text(&failure_reason(&e)).into_owned();
+        crate::guest_log::failed_call(&plugin_id, &func_name, resolved.depth, &message);
         PluginError::ExecutionFailed {
             plugin_id: plugin_id.clone(),
             func_name: func_name.clone(),
@@ -433,6 +476,7 @@ pub trait PluginManager: PluginInvoker {
 
         let build_metrics = self.get_metrics().cloned();
         let build_plugin_id = plugin_id.to_string();
+        crate::guest_log::install();
         let source: crate::pool::PluginSource = std::sync::Arc::new(move || {
             let started = std::time::Instant::now();
             let builder = PluginBuilder::new(&manifest)
@@ -493,7 +537,10 @@ pub trait PluginManager: PluginInvoker {
             .get_mut(plugin_id)
             .ok_or_else(|| PluginError::NotFound(plugin_id.to_string()))?;
 
-        plugin_entry.runtime = None;
+        // Calls still running on the old instances, of this version or of
+        // one a reload replaced, keep running, but their host functions are
+        // refused from now on.
+        plugin_entry.retire();
         plugin_entry.status = PluginStatus::Unloaded;
 
         info!("Plugin {} unloaded successfully", plugin_entry.manifest);
@@ -546,52 +593,34 @@ pub trait PluginManager: PluginInvoker {
         plugin_entry.resolve_web_asset(asset_path)
     }
 
-    /// Rebuild the served translations from the installed plugins' entries
-    /// (see [`crate::i18n::served_translations`]), which hold their files'
-    /// contents, so it reads no file and one plugin can never fail it for the
-    /// others.
-    fn update_translations(&self) {
+    /// Rebuild the served translations from the installed plugins' entries,
+    /// the identifiers each registered (`owners`) and the names the fleet
+    /// recorded for plugins no pack here names (`recorded`, see
+    /// [`crate::i18n::served_translations`]). The entries hold their files'
+    /// contents, so it reads no file and one plugin can never fail it for
+    /// the others.
+    fn update_translations(
+        &self,
+        owners: &crate::i18n::IdentifierOwners,
+        recorded: &crate::i18n::RecordedNames,
+    ) {
         let merged = match self.get_registry().read() {
-            Ok(registry) => crate::i18n::served_translations(registry.values().map(|entry| {
-                crate::i18n::InstalledPacks {
+            Ok(registry) => crate::i18n::served_translations(
+                registry.values().map(|entry| crate::i18n::InstalledPacks {
                     plugin_id: &entry.id,
                     loaded: entry.status == PluginStatus::Loaded,
+                    host_locale: entry.manifest.host_locale(),
                     packs: &entry.translations,
-                }
-            })),
+                }),
+                owners,
+                recorded,
+            ),
             Err(_) => {
                 error!("Plugin registry lock poisoned; keeping the served translations");
                 return;
             }
         };
         self.get_i18n_registry().replace(merged);
-    }
-
-    fn reload_plugin(&self, plugin_id: &str) -> Result<(), PluginError> {
-        let root_dir = {
-            let registry = self.get_registry().read().map_err(|_| {
-                PluginError::Internal("Failed to acquire registry read lock".into())
-            })?;
-            let entry = registry
-                .get(plugin_id)
-                .ok_or_else(|| PluginError::NotFound(plugin_id.to_string()))?;
-            entry.root_dir.clone()
-        };
-
-        // Built in full before it replaces the old entry, so a call made
-        // during the reload finds the old version or the new one, never an
-        // unloaded plugin.
-        let mut new_entry = PluginEntry::from_dir(&root_dir)?;
-        new_entry.runtime = self.build_runtime(plugin_id, &new_entry)?;
-        new_entry.status = PluginStatus::Loaded;
-        info!("Plugin {} reloaded", new_entry.manifest);
-
-        let mut registry = self
-            .get_registry()
-            .write()
-            .map_err(|_| PluginError::Internal("Failed to acquire registry write lock".into()))?;
-        registry.insert(plugin_id.to_string(), new_entry);
-        Ok(())
     }
 
     fn rediscover_plugins(&self) -> Result<Vec<String>, PluginError> {

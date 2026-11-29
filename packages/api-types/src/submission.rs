@@ -19,7 +19,7 @@ pub struct CreateSubmissionRequest {
     pub files: Vec<SubmissionFileDto>,
     #[schema(example = "cpp")]
     pub language: String,
-    #[schema(example = "ioi")]
+    #[schema(example = "my-contest-type")]
     pub contest_type: Option<String>,
 }
 
@@ -42,12 +42,13 @@ pub struct SubmissionResponse {
     pub problem_title: String,
     #[schema(example = 1)]
     pub contest_id: Option<i32>,
-    #[schema(example = "ioi")]
+    #[schema(example = "my-contest-type")]
     pub contest_type: String,
     #[schema(example = 0)]
     pub judge_epoch: i32,
-    /// When set, the submission has been pinned to this worker by an admin
-    /// and every operation it produces will run there.
+    /// When set, the submission has been pinned to this worker by an admin:
+    /// every operation it produces runs there while that worker is live and
+    /// takes work, and on any worker otherwise.
     #[schema(example = "worker-1")]
     pub target_worker_id: Option<String>,
     #[schema(example = "2025-10-01T14:30:00Z")]
@@ -56,9 +57,11 @@ pub struct SubmissionResponse {
     /// Set when the submission's outcome (status, verdict, score, result) is
     /// left out of this response, with why.
     pub withheld: Option<crate::visibility::Withheld>,
-    /// Set while the submission waits because the plugin judging its contest
-    /// type is disabled: it stays queued until the plugin is enabled again.
-    pub plugin_outage: Option<crate::visibility::PluginOutage>,
+    /// Set while the submission waits (parked) because a plugin it needs is
+    /// disabled: the plugin, and what it provides for the submission (its
+    /// contest type, or its problem type's evaluator). It stays queued until
+    /// the plugin is enabled again.
+    pub parked_by: Option<crate::visibility::ClosedBy>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
@@ -83,7 +86,7 @@ pub struct SubmissionListItem {
     #[schema(example = "Two Sum")]
     pub problem_title: String,
     pub contest_id: Option<i32>,
-    #[schema(example = "ioi")]
+    #[schema(example = "my-contest-type")]
     pub contest_type: String,
     #[schema(example = 0)]
     pub judge_epoch: i32,
@@ -100,9 +103,11 @@ pub struct SubmissionListItem {
     /// Set when the submission's outcome (status, verdict, score, times) is
     /// left out of this row, with why.
     pub withheld: Option<crate::visibility::Withheld>,
-    /// Set while the submission waits because the plugin judging its contest
-    /// type is disabled: it stays queued until the plugin is enabled again.
-    pub plugin_outage: Option<crate::visibility::PluginOutage>,
+    /// Set while the submission waits (parked) because a plugin it needs is
+    /// disabled: the plugin, and what it provides for the submission (its
+    /// contest type, or its problem type's evaluator). It stays queued until
+    /// the plugin is enabled again.
+    pub parked_by: Option<crate::visibility::ClosedBy>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]

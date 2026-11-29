@@ -1,20 +1,7 @@
+use broccoli_api_types::error::HostCode;
 use serde::{Deserialize, Serialize};
 
 use crate::retry::RetryAttempt;
-
-pub struct SubmissionDlqErrorCode;
-
-impl SubmissionDlqErrorCode {
-    pub const STUCK_JOB: &'static str = "STUCK_JOB";
-    pub const DISPATCH_RETRY_EXHAUSTED: &'static str = "DISPATCH_RETRY_EXHAUSTED";
-    /// A judgement still in flight when a newer judgement replaced it as
-    /// current (rejudge, DLQ retry, applying another judgement).
-    pub const SUPERSEDED: &'static str = "SUPERSEDED";
-    /// A contest-type plugin refused the submission deterministically
-    /// (`OnSubmissionOutput::refused`). Terminal: never re-judged
-    /// automatically.
-    pub const PLUGIN_REFUSED: &'static str = "PLUGIN_REFUSED";
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
@@ -29,14 +16,19 @@ pub enum DlqErrorCode {
 }
 
 impl DlqErrorCode {
-    pub fn as_str(&self) -> &'static str {
+    /// The host code this dead letter is recorded under.
+    pub fn code(&self) -> HostCode {
         match self {
-            Self::MaxRetriesExceeded => "MAX_RETRIES_EXCEEDED",
-            Self::RedeliveryExhausted => "REDELIVERY_EXHAUSTED",
-            Self::DeserializationError => "DESERIALIZATION_ERROR",
-            Self::StuckJob => "STUCK_JOB",
-            Self::DispatchRetryExhausted => "DISPATCH_RETRY_EXHAUSTED",
+            Self::MaxRetriesExceeded => HostCode::MaxRetriesExceeded,
+            Self::RedeliveryExhausted => HostCode::RedeliveryExhausted,
+            Self::DeserializationError => HostCode::DeserializationError,
+            Self::StuckJob => HostCode::StuckJob,
+            Self::DispatchRetryExhausted => HostCode::DispatchRetryExhausted,
         }
+    }
+
+    pub fn as_str(&self) -> &'static str {
+        self.code().as_str()
     }
 }
 
@@ -53,6 +45,9 @@ pub enum DlqMessageType {
     StuckSubmission,
     StuckCodeRun,
     StuckSubmissionJudgement,
+    /// A background hook event that did not reach every hook plugin it is
+    /// for within its attempts.
+    HookEvent,
 }
 
 impl DlqMessageType {
@@ -62,6 +57,7 @@ impl DlqMessageType {
             Self::StuckSubmission => "stuck_submission",
             Self::StuckCodeRun => "stuck_code_run",
             Self::StuckSubmissionJudgement => "stuck_submission_judgement",
+            Self::HookEvent => "hook_event",
         }
     }
 }
@@ -81,8 +77,9 @@ impl std::str::FromStr for DlqMessageType {
             "stuck_submission" => Ok(Self::StuckSubmission),
             "stuck_code_run" => Ok(Self::StuckCodeRun),
             "stuck_submission_judgement" => Ok(Self::StuckSubmissionJudgement),
+            "hook_event" => Ok(Self::HookEvent),
             _ => Err(format!(
-                "Invalid message_type '{}'. Must be 'operation_task', 'stuck_submission', 'stuck_code_run', or 'stuck_submission_judgement'",
+                "Invalid message_type '{}'. Must be 'operation_task', 'stuck_submission', 'stuck_code_run', 'stuck_submission_judgement', or 'hook_event'",
                 s
             )),
         }
@@ -114,6 +111,7 @@ mod tests {
                 DlqMessageType::StuckSubmissionJudgement,
                 "stuck_submission_judgement",
             ),
+            (DlqMessageType::HookEvent, "hook_event"),
         ];
 
         for (message_type, value) in cases {

@@ -26,7 +26,7 @@ pub use group::{
     REFRESH_INTERVAL, Settled,
 };
 pub use keys::{SERVERS_GROUP, StreamRole, Topology, WORKERS_GROUP};
-pub use reply::{REPLY_BATCH, ReplyInbox};
+pub use reply::{REPLY_BATCH, ReadMark, ReplyInbox};
 
 use common::redis_conn::{COMMAND_TIMEOUT, Conn};
 
@@ -40,7 +40,7 @@ fn redis_version(info: &str) -> Option<&str> {
         .map(str::trim)
 }
 
-/// Entries one drain step moves out of a dead worker's private stream.
+/// Entries one drain step moves out of a private stream nobody reads.
 const DRAIN_BATCH: usize = 64;
 
 /// Where a published task went.
@@ -189,6 +189,48 @@ impl Mq {
         Ok((count, std::time::Duration::from_millis(left_ms)))
     }
 
+    /// Apply `op` to sliding-log quota `log`: at most `limit` events in any
+    /// span of `window`, on the Redis clock, so every node sharing the queue
+    /// shares the log whatever their clocks say. Returns whether it was
+    /// admitted, and when refused, how long until the oldest event leaves the
+    /// window. One round trip.
+    pub async fn sliding_log(
+        &self,
+        log: &str,
+        limit: u64,
+        window: std::time::Duration,
+        op: LogOp,
+    ) -> Result<LogAnswer, MqError> {
+        let key = self.topology.sliding_log(log);
+        let window_us = u64::try_from(window.as_micros()).unwrap_or(u64::MAX).max(1);
+        let op = match op {
+            LogOp::Check => "check",
+            LogOp::Count => "count",
+            LogOp::Clear => "clear",
+        };
+        let nonce: u64 = rand::random();
+        let (admitted, wait_us): (u8, i64) = self
+            .conn
+            .run(|mut c| async move {
+                scripts::SLIDING_LOG
+                    .key(key)
+                    .arg(limit)
+                    .arg(window_us)
+                    .arg(op)
+                    .arg(nonce)
+                    .invoke_async(&mut c)
+                    .await
+            })
+            .await?;
+        Ok(if admitted == 1 {
+            LogAnswer::Admitted
+        } else {
+            LogAnswer::Full {
+                wait: std::time::Duration::from_micros(wait_us.max(0) as u64),
+            }
+        })
+    }
+
     /// Send a `PING`, for health checks.
     pub async fn ping(&self) -> Result<(), MqError> {
         self.conn
@@ -224,7 +266,8 @@ impl Mq {
     }
 
     /// Publish an operation task: to `pin`'s private stream when that worker
-    /// is live, else to the shared stream. The task is recorded in its
+    /// is live and takes work (`common::worker::Intake`), else to the shared
+    /// stream. The task is recorded in its
     /// server's outstanding ledger (`task.reply_to`) in the same step.
     pub async fn publish_task(&self, task: &Task, pin: Option<&str>) -> Result<Route, MqError> {
         let payload = serde_json::to_string(task)?;
@@ -392,8 +435,8 @@ impl Mq {
         )
     }
 
-    /// Workers that may have a private stream (live, or dead and not drained
-    /// yet).
+    /// Workers that may have a private stream (live, or dead or refusing work
+    /// and not drained yet).
     pub async fn pinned_workers(&self) -> Result<Vec<String>, MqError> {
         let pinned_set = self.topology.pinned_set();
         Ok(self
@@ -407,9 +450,12 @@ impl Mq {
             .await?)
     }
 
-    /// Move the private streams of dead workers to the shared stream. Live
-    /// workers' streams are left alone. Returns the entries moved.
-    pub async fn drain_dead_private_streams(&self) -> Result<usize, MqError> {
+    /// Move the private streams nobody reads to the shared stream: those of
+    /// dead workers, and of live workers that take no work
+    /// (`common::worker::Intake::Refusing`), less the entries such a worker
+    /// still holds (refreshed within [`crate::CLAIM_IDLE`]). Streams of
+    /// workers that take work are left alone. Returns the entries moved.
+    pub async fn drain_unread_private_streams(&self) -> Result<usize, MqError> {
         let t = &self.topology;
         let owners = self.pinned_workers().await?;
         let mut moved = 0;
@@ -428,6 +474,7 @@ impl Mq {
                             .arg(WORKERS_GROUP)
                             .arg(DRAIN_BATCH)
                             .arg(DEAD_LETTER_MAXLEN)
+                            .arg(crate::group::CLAIM_IDLE.as_millis() as u64)
                             .invoke_async(&mut c)
                             .await
                     })
@@ -484,4 +531,27 @@ mod tests {
         assert_eq!(redis_version(info), Some("7.4.12"));
         assert_eq!(redis_version("# Server\r\n"), None);
     }
+}
+
+/// What [`Mq::sliding_log`] does to a log once it has dropped the events
+/// older than the window. Each refuses while the log is full.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LogOp {
+    /// Change nothing.
+    Check,
+    /// Record one event.
+    Count,
+    /// Forget every event.
+    Clear,
+}
+
+/// The answer of [`Mq::sliding_log`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LogAnswer {
+    Admitted,
+    /// The log holds its limit; `wait` is how long until its oldest event
+    /// leaves the window.
+    Full {
+        wait: std::time::Duration,
+    },
 }

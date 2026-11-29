@@ -12,6 +12,7 @@
 
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use extism::{Error, Plugin};
 use opentelemetry::KeyValue;
@@ -47,6 +48,7 @@ struct State<T> {
 
 struct Shared<T> {
     plugin_id: String,
+    liveness: Liveness,
     state: Mutex<State<T>>,
     source: PluginSource<T>,
     budget: Arc<MemoryBudget>,
@@ -72,6 +74,30 @@ impl<T> Shared<T> {
     }
 }
 
+/// Whether an instance pool still serves its plugin. The pool of a loaded
+/// plugin is live until the plugin is unloaded ([`InstancePool::retire`]);
+/// a call that started on it sees the change at its next host function
+/// (see [`crate::executor::instance_retired`]). Cheap to clone.
+#[derive(Clone, Debug, Default)]
+pub struct Liveness(Arc<AtomicBool>);
+
+impl Liveness {
+    pub fn is_live(&self) -> bool {
+        !self.0.load(Ordering::Acquire)
+    }
+
+    /// Retire the pool this liveness belongs to (see [`InstancePool::retire`]).
+    pub fn retire(&self) {
+        self.0.store(true, Ordering::Release);
+    }
+
+    /// Whether anything but this handle holds the pool's liveness: the pool
+    /// itself, or a call that started on it.
+    pub fn in_use(&self) -> bool {
+        Arc::strong_count(&self.0) > 1
+    }
+}
+
 /// A plugin's pool of instances. Cheap to clone; clones share one pool.
 pub struct InstancePool<T = Plugin> {
     shared: Arc<Shared<T>>,
@@ -94,6 +120,7 @@ impl<T: Send + 'static> InstancePool<T> {
     ) -> Self {
         let shared = Arc::new(Shared {
             plugin_id: plugin_id.to_string(),
+            liveness: Liveness::default(),
             state: Mutex::new(State {
                 free: Vec::new(),
                 leased: 0,
@@ -105,6 +132,24 @@ impl<T: Send + 'static> InstancePool<T> {
         let trimmable: Arc<dyn Trimmable> = shared.clone();
         budget.register(Arc::downgrade(&trimmable));
         Self { shared }
+    }
+
+    /// Whether a call that started on this pool still runs: anything but
+    /// the pool holds its liveness. A call holds one from the moment it looks
+    /// the pool up, under the registry lock, until its guest returns.
+    pub fn has_calls(&self) -> bool {
+        self.shared.liveness.in_use()
+    }
+
+    /// This pool's liveness: live until [`Self::retire`].
+    pub fn liveness(&self) -> Liveness {
+        self.shared.liveness.clone()
+    }
+
+    /// Stop serving the plugin: the plugin is unloaded. Calls running on the
+    /// pool finish, but none of their host functions runs any more.
+    pub fn retire(&self) {
+        self.shared.liveness.retire();
     }
 
     /// Lease an instance: the most recently returned one, or a new one.

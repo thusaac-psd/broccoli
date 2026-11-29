@@ -9,8 +9,9 @@ from the patches. The upstream SDK documentation is the crate's page on
 crates.io and docs.rs.
 
 The patches make a call's cancel (`CancelHandle::cancel`) and its manifest
-timeout bound every piece of guest code the call runs. All of them are in
-`src/plugin.rs`.
+timeout bound every piece of guest code the call runs, leave a failed call's
+report to the caller, and let the embedder take a guest's log lines. They are in
+`src/plugin.rs`, apart from the log sink in `src/pdk.rs`.
 
 ## The deadline is armed before the call registers
 
@@ -59,6 +60,30 @@ memory. An error the guest reports through its output returns normally and keeps
 the store. The decision sits in `raw_call` because only there is the outcome
 still typed: the error a caller receives has turned an interrupt into the
 message `timeout` and a memory limit into `oom`.
+
+## The caller reports a failed call
+
+`raw_call` logs a failed call at `debug`, not `error`, in one line: an error the
+guest set with its message, and an error from wasmtime (a trap, a failed host
+function) with its root cause. The published crate logs each at `error`, the
+wasmtime one in the error's `Debug` form, which carries the whole wasm backtrace
+wasmtime attaches as context: tens of lines for every expected failure (a
+plugin's missing dependency, a statement cut at its deadline). The caller has
+the error and knows what it means: a host function that marked its call
+unavailable (a busy host, a database outage, a deadline cut) expects it, and
+Broccoli's host logs any other failure once, with its reason (`plugin_core`
+"Plugin call failed").
+`a_failed_call_logs_one_line_and_an_unavailable_one_logs_nothing` in
+`packages/plugin-core/src/traits/tests.rs` pins it.
+
+## The embedder takes a guest's log lines
+
+`pdk::log`, behind the `log_*` imports every instance links, hands the line to
+the sink the embedder set with `set_guest_log` (the level the guest asked for
+and its message) instead of logging it under extism's instance id. Without a
+sink it logs as the published crate does. Broccoli's sink,
+`plugin_core::guest_log`, names the Broccoli plugin, bounds each line and each
+plugin's rate, and keeps a guest's lines below the host's `ERROR`.
 
 ## The test hook
 

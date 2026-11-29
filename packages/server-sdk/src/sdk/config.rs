@@ -1,5 +1,5 @@
 use crate::error::SdkError;
-use crate::types::{CascadeLevel, CascadeLevels, ConfigResult, ConfigSource, EffectiveConfig};
+use crate::types::{ConfigResult, EffectiveConfig, resolve_cascade};
 use serde_json::Value;
 
 pub struct Config {
@@ -7,93 +7,47 @@ pub struct Config {
     pub(super) inner: ConfigMock,
 }
 
-fn resolve_cascade(
-    cp: Option<ConfigResult>,
-    c: Option<ConfigResult>,
-    p: ConfigResult,
-) -> EffectiveConfig {
-    let levels = CascadeLevels {
-        contest_problem: cp.as_ref().map(CascadeLevel::from),
-        contest: c.as_ref().map(CascadeLevel::from),
-        problem: CascadeLevel::from(&p),
-    };
-
-    let ordered: [(Option<&ConfigResult>, ConfigSource); 3] = [
-        (cp.as_ref(), ConfigSource::ContestProblem),
-        (c.as_ref(), ConfigSource::Contest),
-        (Some(&p), ConfigSource::Problem),
-    ];
-
-    let first_explicit = ordered
-        .iter()
-        .find(|(r, _)| r.is_some_and(|r| !r.is_default));
-
-    let Some((Some(most_specific), source)) = first_explicit else {
-        return EffectiveConfig {
-            config: p.config,
-            source: ConfigSource::Default,
-            is_enabled: false,
-            levels,
+impl Config {
+    /// The config `ns` has at `problem_id`, in `contest_id` when given, as
+    /// the shared cascade rule decides it ([`resolve_cascade`]); see
+    /// [`crate::types::ConfigSource`] for where it comes from.
+    pub fn get_effective(
+        &self,
+        ns: &str,
+        problem_id: i32,
+        contest_id: Option<i32>,
+    ) -> Result<EffectiveConfig, SdkError> {
+        let (cp, c) = match contest_id {
+            Some(cid) => (
+                Some(self.get_contest_problem(cid, problem_id, ns)?),
+                Some(self.get_contest(cid, ns)?),
+            ),
+            None => (None, None),
         };
-    };
-
-    let resolved_enabled = ordered
-        .iter()
-        .filter_map(|(r, _)| r.and_then(|r| if !r.is_default { r.enabled } else { None }))
-        .next();
-
-    match resolved_enabled {
-        Some(true) => EffectiveConfig {
-            config: most_specific.config.clone(),
-            source: source.clone(),
-            is_enabled: true,
-            levels,
-        },
-        Some(false) => EffectiveConfig {
-            config: most_specific.config.clone(),
-            source: ConfigSource::Disabled,
-            is_enabled: false,
-            levels,
-        },
-        None => EffectiveConfig {
-            config: most_specific.config.clone(),
-            source: source.clone(),
-            is_enabled: false,
-            levels,
-        },
+        let p = self.get_problem(problem_id, ns)?;
+        Ok(resolve_cascade(cp, c, p, self.get_global(ns)?))
     }
 }
 
 #[cfg(target_arch = "wasm32")]
 impl Config {
     pub fn get(&self, scope: &str, ref_id: &str, ns: &str) -> Result<ConfigResult, SdkError> {
-        let input = serde_json::json!({
-            "scope": scope,
-            "ref_id": ref_id,
-            "namespace": ns,
-        });
+        let input = crate::types::host_io::ConfigGetInput {
+            scope: scope.to_string(),
+            ref_id: ref_id.to_string(),
+            namespace: ns.to_string(),
+        };
         let result_json = unsafe { crate::host::raw::config_get(serde_json::to_string(&input)?)? };
-        let result: Value = serde_json::from_str(&result_json)?;
-        Ok(ConfigResult {
-            config: result
-                .get("config")
-                .cloned()
-                .unwrap_or(Value::Object(serde_json::Map::new())),
-            is_default: result
-                .get("is_default")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false),
-            enabled: result.get("enabled").and_then(|v| v.as_bool()),
-        })
+        Ok(serde_json::from_str(&result_json)?)
     }
 
     pub fn set(&self, scope: &str, ref_id: &str, ns: &str, value: &Value) -> Result<(), SdkError> {
-        let input = serde_json::json!({
-            "scope": scope,
-            "ref_id": ref_id,
-            "namespace": ns,
-            "config": value,
-        });
+        let input = crate::types::host_io::ConfigSetInput {
+            scope: scope.to_string(),
+            ref_id: ref_id.to_string(),
+            namespace: ns.to_string(),
+            config: value.clone(),
+        };
         unsafe { crate::host::raw::config_set(serde_json::to_string(&input)?)? };
         Ok(())
     }
@@ -144,23 +98,6 @@ impl Config {
             ns,
             value,
         )
-    }
-
-    pub fn get_effective(
-        &self,
-        ns: &str,
-        problem_id: i32,
-        contest_id: Option<i32>,
-    ) -> Result<EffectiveConfig, SdkError> {
-        let (cp, c) = match contest_id {
-            Some(cid) => (
-                Some(self.get_contest_problem(cid, problem_id, ns)?),
-                Some(self.get_contest(cid, ns)?),
-            ),
-            None => (None, None),
-        };
-        let p = self.get_problem(problem_id, ns)?;
-        Ok(resolve_cascade(cp, c, p))
     }
 }
 
@@ -219,12 +156,12 @@ impl Config {
         match self.inner.data.borrow().get(&key) {
             Some((config, enabled)) => Ok(ConfigResult {
                 config: self.inner.resolve(ns, Some(config)),
-                is_default: false,
+                stored: Some(config.clone()),
                 enabled: *enabled,
             }),
             None => Ok(ConfigResult {
                 config: self.inner.resolve(ns, None),
-                is_default: true,
+                stored: None,
                 enabled: None,
             }),
         }
@@ -285,23 +222,6 @@ impl Config {
             ns,
             value,
         )
-    }
-
-    pub fn get_effective(
-        &self,
-        ns: &str,
-        problem_id: i32,
-        contest_id: Option<i32>,
-    ) -> Result<EffectiveConfig, SdkError> {
-        let (cp, c) = match contest_id {
-            Some(cid) => (
-                Some(self.get_contest_problem(cid, problem_id, ns)?),
-                Some(self.get_contest(cid, ns)?),
-            ),
-            None => (None, None),
-        };
-        let p = self.get_problem(problem_id, ns)?;
-        Ok(resolve_cascade(cp, c, p))
     }
 
     pub fn seed(&self, scope: &str, ref_id: &str, ns: &str, value: Value) {
@@ -477,6 +397,71 @@ mod tests {
     }
 
     #[test]
+    fn the_plugin_scope_decides_when_no_narrower_scope_sets_the_namespace() {
+        let host = make_host();
+        host.config.seed("plugin", "", "ns", json!({"v": 99}));
+
+        let eff = host.config.get_effective("ns", 1, Some(10)).unwrap();
+        assert_eq!(eff.config["v"], 99);
+        assert_eq!(eff.source, ConfigSource::Plugin);
+        let eff = host.config.get_effective("ns", 1, None).unwrap();
+        assert_eq!(eff.config["v"], 99);
+    }
+
+    #[test]
+    fn a_narrower_scope_overrides_the_plugin_scope() {
+        let host = make_host();
+        host.config.seed("plugin", "", "ns", json!({"v": 99}));
+        host.config.seed("problem", "1", "ns", json!({"v": 10}));
+
+        let eff = host.config.get_effective("ns", 1, Some(10)).unwrap();
+        assert_eq!(eff.config["v"], 10);
+    }
+
+    #[test]
+    fn a_disabled_override_leaves_the_config_it_overrode() {
+        let host = make_host();
+        host.config
+            .seed_with_enabled("problem", "1", "ns", json!({"v": 10}), Some(false));
+        let eff = host.config.get_effective("ns", 1, None).unwrap();
+        assert_eq!(eff.config, json!({}));
+
+        host.config.seed("plugin", "", "ns", json!({"v": 99}));
+        let eff = host.config.get_effective("ns", 1, None).unwrap();
+        assert_eq!(eff.config["v"], 99);
+        assert!(!eff.is_enabled);
+    }
+
+    /// A field a scope does not store comes from the next scope up, not from
+    /// the schema's defaults: a problem that sets only Python's interpreter
+    /// keeps the plugin-wide C++ compiler.
+    #[test]
+    fn a_scope_takes_the_fields_it_does_not_store_from_the_next_scope_up() {
+        let host = make_host();
+        host.config.seed(
+            "plugin",
+            "",
+            "ns",
+            json!({"cpp": {"compiler": "gcc-14", "flags": ["-std=c++20"]}, "python3": {"interpreter": "python3"}}),
+        );
+        host.config.seed(
+            "problem",
+            "1",
+            "ns",
+            json!({"python3": {"interpreter": "pypy3"}}),
+        );
+        host.config
+            .seed("contest", "10", "ns", json!({"cpp": {"flags": ["-O2"]}}));
+
+        let eff = host.config.get_effective("ns", 1, Some(10)).unwrap();
+        assert_eq!(eff.source, ConfigSource::Contest);
+        assert_eq!(
+            eff.config,
+            json!({"cpp": {"compiler": "gcc-14", "flags": ["-O2"]}, "python3": {"interpreter": "pypy3"}})
+        );
+    }
+
+    #[test]
     fn none_enabled_at_cp_with_disabled_contest() {
         let host = make_host();
         host.config
@@ -485,7 +470,7 @@ mod tests {
             .seed_with_enabled("contest_problem", "10:1", "ns", json!({"v": 30}), None);
 
         let eff = host.config.get_effective("ns", 1, Some(10)).unwrap();
-        assert_eq!(eff.config["v"], 30);
+        assert_eq!(eff.config, json!({}));
         assert!(!eff.is_enabled);
         assert_eq!(eff.source, ConfigSource::Disabled);
     }

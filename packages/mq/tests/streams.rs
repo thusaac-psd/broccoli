@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use common::liveness::{NodeRole, TTL};
-use common::worker::{Task, TaskReply, TaskResult};
+use common::worker::{Intake, Task, TaskReply, TaskResult};
 use common::{DlqEnvelope, DlqErrorCode, DlqMessageType};
 use mq::{CLAIM_IDLE, Delivery, MAX_DELIVERIES, Mq, ReplyOutcome, Route, Settled};
 use testcontainers::ImageExt;
@@ -57,9 +57,19 @@ fn ids(deliveries: &[Delivery<Task>]) -> BTreeSet<String> {
 }
 
 async fn set_live(conn: &mut redis::aio::MultiplexedConnection, role: NodeRole, id: &str) {
+    set_liveness(conn, role, id, &Intake::Accepting).await;
+}
+
+/// The liveness key of a node whose heartbeat says `intake`.
+async fn set_liveness(
+    conn: &mut redis::aio::MultiplexedConnection,
+    role: NodeRole,
+    id: &str,
+    intake: &Intake,
+) {
     let _: () = redis::cmd("SET")
         .arg(role.key(BASE, id))
-        .arg("{}")
+        .arg(serde_json::json!({ "intake": intake }).to_string())
         .arg("PX")
         .arg(TTL.as_millis() as u64)
         .query_async(conn)
@@ -472,6 +482,97 @@ async fn the_reply_inbox_deletes_what_it_read_and_survives_a_recreated_stream() 
     );
 }
 
+/// A mark names an entry of the stream as it was when the mark was taken.
+/// Once the stream is lost (and recreated with ids from the Redis clock, or
+/// left missing), the inbox starts over and the mark can never be passed:
+/// it reads as stale instead of as not reached yet.
+#[tokio::test]
+async fn a_reply_mark_from_before_the_stream_was_lost_reads_as_stale() {
+    let (_c, url) = redis().await;
+    let mq = Mq::connect(&url, BASE).await.unwrap();
+    let mut conn = admin(&url).await;
+    let key = mq.topology().reply("s1");
+    let mut inbox = mq.reply_inbox("s1");
+    let mut add = async |id: &str, reply: TaskReply| {
+        let _: String = redis::cmd("XADD")
+            .arg(&key)
+            .arg(id)
+            .arg("p")
+            .arg(serde_json::to_string(&reply).unwrap())
+            .query_async(&mut conn)
+            .await
+            .unwrap();
+    };
+    add("5000-0", completed("r0")).await;
+    assert_eq!(task_ids(inbox.next_batch().await.unwrap()), ["r0"]);
+    // A check sees an entry the inbox has not read yet.
+    add("5000-1", completed("r1")).await;
+    let before = inbox.mark(Some("5000-1".into()));
+    assert_eq!(inbox.read_through(&before), Some(false));
+
+    // The stream is lost before the inbox reads that entry, and comes back
+    // with lower ids.
+    let _: () = redis::cmd("DEL")
+        .arg(&key)
+        .query_async(&mut admin(&url).await)
+        .await
+        .unwrap();
+    add("10-0", completed("after-recreate")).await;
+    let mut got = Vec::new();
+    while got.is_empty() {
+        got = task_ids(inbox.next_batch().await.unwrap());
+    }
+    assert_eq!(got, ["after-recreate"]);
+    assert_eq!(inbox.read_through(&before), None, "the old mark is stale");
+    let after = inbox.mark(Some("10-0".into()));
+    assert_eq!(inbox.read_through(&after), Some(true));
+
+    // A missing stream starts the inbox over too.
+    let _: () = redis::cmd("DEL")
+        .arg(&key)
+        .query_async(&mut admin(&url).await)
+        .await
+        .unwrap();
+    assert!(inbox.next_batch().await.unwrap().is_empty());
+    assert_eq!(inbox.read_through(&after), None);
+    let missing = inbox.mark(None);
+    assert!(inbox.next_batch().await.unwrap().is_empty());
+    assert_eq!(
+        inbox.read_through(&missing),
+        Some(true),
+        "a stream that stays missing does not start over again"
+    );
+}
+
+/// A mark taken before the inbox's first read names an entry of the stream
+/// as it is then; once that stream is lost, the mark reads as stale too.
+#[tokio::test]
+async fn a_reply_mark_taken_before_the_first_read_reads_as_stale_once_the_stream_is_lost() {
+    let (_c, url) = redis().await;
+    let mq = Mq::connect(&url, BASE).await.unwrap();
+    let mut conn = admin(&url).await;
+    let key = mq.topology().reply("s1");
+    let mut inbox = mq.reply_inbox("s1");
+    let _: String = redis::cmd("XADD")
+        .arg(&key)
+        .arg("5000-0")
+        .arg("p")
+        .arg(serde_json::to_string(&completed("r0")).unwrap())
+        .query_async(&mut conn)
+        .await
+        .unwrap();
+    let before = inbox.mark(Some("5000-0".into()));
+    assert_eq!(inbox.read_through(&before), Some(false));
+
+    let _: () = redis::cmd("DEL")
+        .arg(&key)
+        .query_async(&mut conn)
+        .await
+        .unwrap();
+    assert!(inbox.next_batch().await.unwrap().is_empty());
+    assert_eq!(inbox.read_through(&before), None, "the old mark is stale");
+}
+
 #[tokio::test]
 async fn pinned_tasks_follow_their_worker_and_move_to_the_shared_stream_when_it_dies() {
     let (_c, url) = redis().await;
@@ -500,7 +601,7 @@ async fn pinned_tasks_follow_their_worker_and_move_to_the_shared_stream_when_it_
     let taken = w1.reader().read(1).await.unwrap();
     assert_eq!(ids(&taken), BTreeSet::from(["p0".into(), "to-dead".into()]));
     assert_eq!(
-        mq.drain_dead_private_streams().await.unwrap(),
+        mq.drain_unread_private_streams().await.unwrap(),
         0,
         "w1 is live"
     );
@@ -520,7 +621,7 @@ async fn pinned_tasks_follow_their_worker_and_move_to_the_shared_stream_when_it_
         .await
         .unwrap();
 
-    assert_eq!(mq.drain_dead_private_streams().await.unwrap(), 3);
+    assert_eq!(mq.drain_unread_private_streams().await.unwrap(), 3);
     let dlq = mq.dead_letter_consumer("server-1");
     dlq.ensure_groups().await.unwrap();
     let letters = dlq.reader().read(10).await.unwrap();
@@ -570,6 +671,102 @@ async fn pinned_tasks_follow_their_worker_and_move_to_the_shared_stream_when_it_
         .unwrap();
     assert!(pinned.is_empty());
     assert_eq!(xlen(&mut conn, &mq.topology().private("w1")).await, 0);
+}
+
+#[tokio::test]
+async fn a_live_worker_that_takes_no_work_gets_no_pinned_task_and_gives_up_its_unread_ones() {
+    let (_c, url) = redis().await;
+    let mq = Mq::connect(&url, BASE).await.unwrap();
+    let mut conn = admin(&url).await;
+    set_live(&mut conn, NodeRole::Worker, "w1").await;
+    let w1 = mq.task_consumer("w1");
+    w1.ensure_groups().await.unwrap();
+    for id in ["held", "unread-0", "unread-1"] {
+        assert_eq!(
+            mq.publish_task(&task(id), Some("w1")).await.unwrap(),
+            Route::Pinned
+        );
+    }
+    // w1 holds the first one when it stops taking work.
+    let held = w1.reader().read(1).await.unwrap();
+    assert_eq!(ids(&held), BTreeSet::from(["held".into()]));
+    let refusing = Intake::from_missing(vec!["broccoli-compare".into()]);
+    set_liveness(&mut conn, NodeRole::Worker, "w1", &refusing).await;
+
+    assert_eq!(
+        mq.publish_task(&task("after"), Some("w1")).await.unwrap(),
+        Route::Shared,
+        "a worker that takes no work gets no pinned task"
+    );
+    assert_eq!(
+        mq.drain_unread_private_streams().await.unwrap(),
+        2,
+        "the entries w1 never read move; the one it holds stays with it"
+    );
+    let w2 = mq.task_consumer("w2");
+    w2.ensure_groups().await.unwrap();
+    let got = w2.reader().read(10).await.unwrap();
+    assert_eq!(
+        ids(&got),
+        BTreeSet::from(["unread-0".into(), "unread-1".into(), "after".into()])
+    );
+    assert!(got.iter().all(|d| d.deliveries == 1));
+    assert!(
+        w1.refresh(&[held[0].entry.clone()])
+            .await
+            .unwrap()
+            .is_empty(),
+        "w1 still owns the entry it holds"
+    );
+    assert_eq!(mq.drain_unread_private_streams().await.unwrap(), 0);
+
+    // Taking work again, w1 keeps its stream.
+    set_live(&mut conn, NodeRole::Worker, "w1").await;
+    assert_eq!(
+        mq.publish_task(&task("back"), Some("w1")).await.unwrap(),
+        Route::Pinned
+    );
+    assert_eq!(mq.drain_unread_private_streams().await.unwrap(), 0);
+}
+
+/// A worker that restarts under the same id without a platform tool takes no
+/// work and never adopts what its previous instance read: those entries go
+/// idle, and once idle past the claim threshold they are no longer held but
+/// move to the shared stream, keeping their delivery count.
+#[tokio::test]
+async fn a_refusing_workers_entries_idle_past_the_claim_threshold_move_to_the_shared_stream() {
+    let (_c, url) = redis().await;
+    let mq = Mq::connect(&url, BASE).await.unwrap();
+    let mut conn = admin(&url).await;
+    set_live(&mut conn, NodeRole::Worker, "w1").await;
+    let w1 = mq.task_consumer("w1");
+    w1.ensure_groups().await.unwrap();
+    for id in ["fresh", "stale"] {
+        assert_eq!(
+            mq.publish_task(&task(id), Some("w1")).await.unwrap(),
+            Route::Pinned
+        );
+    }
+    let held = w1.reader().read(2).await.unwrap();
+    assert_eq!(held.len(), 2);
+    let stale = held
+        .iter()
+        .find(|d| d.payload.as_ref().is_ok_and(|t| t.id == "stale"))
+        .unwrap();
+    age(&mut conn, "w1", &stale.entry, mq::CLAIM_IDLE * 2).await;
+    let refusing = Intake::from_missing(vec!["broccoli-compare".into()]);
+    set_liveness(&mut conn, NodeRole::Worker, "w1", &refusing).await;
+
+    assert_eq!(
+        mq.drain_unread_private_streams().await.unwrap(),
+        1,
+        "the stale entry moves; the one refreshed within the threshold stays"
+    );
+    let w2 = mq.task_consumer("w2");
+    w2.ensure_groups().await.unwrap();
+    let got = w2.reader().read(10).await.unwrap();
+    assert_eq!(ids(&got), BTreeSet::from(["stale".into()]));
+    assert_eq!(got[0].deliveries, 2, "the delivery count moves with it");
 }
 
 #[tokio::test]
@@ -868,4 +1065,84 @@ async fn a_fixed_window_counts_every_event_and_is_never_extended() {
     }
     let (other, _) = mq.count_in_window("login:10.0.0.2", length).await.unwrap();
     assert_eq!(other, 1);
+}
+
+/// A sliding log admits at most its limit in any window-long span: a full
+/// log refuses every op and records nothing, and says how long until its
+/// oldest event leaves the window.
+#[tokio::test]
+async fn a_sliding_log_admits_at_most_its_limit_in_any_window() {
+    use mq::{LogAnswer, LogOp};
+    let (_container, url) = redis().await;
+    let mq = Mq::connect(&url, BASE).await.unwrap();
+    let window = Duration::from_secs(60);
+    let log = "sign-in:10.0.0.1:alice";
+    for _ in 0..3 {
+        assert_eq!(
+            mq.sliding_log(log, 3, window, LogOp::Count).await.unwrap(),
+            LogAnswer::Admitted
+        );
+    }
+    for op in [LogOp::Count, LogOp::Check, LogOp::Clear] {
+        match mq.sliding_log(log, 3, window, op).await.unwrap() {
+            LogAnswer::Full { wait } => {
+                assert!(wait <= window && wait > Duration::from_secs(55), "{wait:?}")
+            }
+            LogAnswer::Admitted => panic!("{op:?} was admitted on a full log"),
+        }
+    }
+    // Another log is its own.
+    assert_eq!(
+        mq.sliding_log("sign-in:10.0.0.1:bob", 3, window, LogOp::Check)
+            .await
+            .unwrap(),
+        LogAnswer::Admitted
+    );
+}
+
+/// Events leave a sliding log one by one as each grows older than the
+/// window, and a clear forgets them all.
+#[tokio::test]
+async fn a_sliding_log_forgets_events_older_than_its_window() {
+    use mq::{LogAnswer, LogOp};
+    let (_container, url) = redis().await;
+    let mq = Mq::connect(&url, BASE).await.unwrap();
+    let log = "sign-in:10.0.0.2:alice";
+    // Events recorded with a one-microsecond window are older than the
+    // window by the next op.
+    let tiny = Duration::from_micros(1);
+    for _ in 0..5 {
+        mq.sliding_log(log, 1, tiny, LogOp::Count).await.unwrap();
+    }
+    let window = Duration::from_secs(60);
+    assert_eq!(
+        mq.sliding_log(log, 2, window, LogOp::Count).await.unwrap(),
+        LogAnswer::Admitted,
+        "events older than the window do not count"
+    );
+    mq.sliding_log(log, 2, window, LogOp::Count).await.unwrap();
+    assert!(matches!(
+        mq.sliding_log(log, 2, window, LogOp::Check).await.unwrap(),
+        LogAnswer::Full { .. }
+    ));
+    let other = "sign-in:10.0.0.2:bob";
+    mq.sliding_log(other, 2, window, LogOp::Count)
+        .await
+        .unwrap();
+    assert_eq!(
+        mq.sliding_log(other, 2, window, LogOp::Clear)
+            .await
+            .unwrap(),
+        LogAnswer::Admitted
+    );
+    mq.sliding_log(other, 2, window, LogOp::Count)
+        .await
+        .unwrap();
+    assert_eq!(
+        mq.sliding_log(other, 2, window, LogOp::Check)
+            .await
+            .unwrap(),
+        LogAnswer::Admitted,
+        "a clear forgets every event"
+    );
 }
