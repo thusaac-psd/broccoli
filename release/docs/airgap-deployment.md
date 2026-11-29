@@ -23,7 +23,7 @@ The bundle covers four roles:
   servers, the first one is the infra node and the others join it (see
   "Multi-server topology" below).
 - **gateway** — a gateway-only node: just the internal-CA TLS Caddy gateway,
-  balancing across several servers and health-checking each on `/livez`.
+  balancing across several servers and health-checking each on `/readyz`.
 - **worker** — the judging box that runs the isolate sandbox and executes
   submissions.
 - **contestant** — a contestant's machine, which only needs the LAN root CA
@@ -35,11 +35,12 @@ guided one-click installer,
 `setup.sh --role {server|gateway|worker|contestant}`, which wraps the underlying
 per-role engine `install.sh` with runtime detection, a go/no-go preflight, and
 auto-generated configuration (§4). `install.sh` remains available directly for
-operators who manage their own `.env` files. Nothing under `release/airgap/`
-ever shells out to `curl`, `wget`, `apt`, `pip`, or `docker pull` — that
-invariant is enforced by `release/airgap/test/offline_guard_test.sh` and
-`install_test.sh`, and it's what makes the target-side scripts safe to run with
-no network at all.
+operators who manage their own `.env` files. No script that runs on a target
+machine (everything under `release/` but the staging-side bundle builders and
+`stage-*.sh`) ever shells out to `curl`, `wget`, `apt`, `pip`, or `docker pull`,
+and every `compose up` passes `--pull never`. That invariant is enforced by
+`release/airgap/test/offline_guard_test.sh` and `install_test.sh`, and it's what
+makes the target-side scripts safe to run with no network at all.
 
 ## 2. On the staging box (networked)
 
@@ -452,13 +453,14 @@ Install the nodes in this order.
    ```
 
    The gateway gets a TLS leaf covering every `--lan-host` from the CA scripts,
-   reusing a current one. It checks each server on `GET /livez` every 5 s, stops
-   sending traffic to one after two failed checks, and retries a request that
-   cannot reach a server on another one. It also prints the address the servers
-   see it as; if that differs from what you passed as `--gateway-host`, re-run
-   the server installs with that address and `--reconfigure`. Run the gateway on
-   a host of its own: on a host that also runs a server, the server sees the
-   gateway's Docker bridge address instead.
+   reusing a current one. It checks each server on `GET /readyz` every 5 s (see
+   Health probes in the operator runbook), stops sending traffic to one after
+   two failed checks, and retries a request that cannot reach a server on
+   another one. It also prints the address the servers see it as; if that
+   differs from what you passed as `--gateway-host`, re-run the server installs
+   with that address and `--reconfigure`. Run the gateway on a host of its own:
+   on a host that also runs a server, the server sees the gateway's Docker
+   bridge address instead.
 
 4. **Workers.** Point each worker at the infra node:
 
@@ -613,9 +615,10 @@ On the **server** host:
 Repeat on each **worker** host with `--role worker` (step 6). Server and worker
 may run mixed versions briefly during a rolling upgrade — a new server judges
 correctly against an as-yet-un-upgraded worker. With several servers, upgrade
-them one at a time; once one runs the new version, do not restart a server still
-on the old one, which refuses a database a newer build migrated
-([upgrade.md](upgrade.md), "Which Upgrades Can Roll").
+them one at a time when the release's migrations are all additive; otherwise
+stop every server first ([upgrade.md](upgrade.md), "Which Upgrades Can Roll").
+Once one runs the new version, do not restart a server still on the old one,
+which refuses a database a newer build migrated.
 
 To roll back a server after its migrations ran, stop the stack, restore the dump
 and re-run the old bundle's `install.sh` ([upgrade.md](upgrade.md), "Rollback").

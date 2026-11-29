@@ -37,7 +37,7 @@ render() {
   shift
   out="$(docker compose "$@" config 2>&1 >/dev/null)" \
     || { printf '%s\n' "$out"; fail "$label does not render"; }
-  if printf '%s\n' "$out" | grep -q 'variable is not set'; then
+  if grep -q 'variable is not set' <<<"$out"; then
     printf '%s\n' "$out"
     fail "$label reads a variable its env files do not set"
   fi
@@ -95,6 +95,19 @@ if worker.get("BROCCOLI__WORKER__MAX_CONCURRENCY") != "2":
 ' || fail "$t hands secrets to the wrong container"
 done
 rm .env.single-host.worker
+# A server's and a worker's blank id is derived from the host's machine-id,
+# which every template that runs them mounts where the binary reads it.
+for t in docker-compose.single-host.object-storage.yaml.template docker-compose.single-host.yaml.template; do
+  single_json "$t" | python3 -c '
+import json, sys
+services = json.load(sys.stdin)["services"]
+for name in ("server", "worker"):
+    mounts = [v for v in services[name].get("volumes", [])
+              if v.get("target") == "/run/broccoli/host/machine-id"]
+    if not (mounts and mounts[0]["source"] == "/etc/machine-id" and mounts[0].get("read_only")):
+        sys.exit(name + " does not mount the host machine-id read-only")
+' || fail "$t does not hand the host identity to its nodes"
+done
 # An env file from before these URLs existed gets them on a re-run.
 sed -i '/^BROCCOLI_LOCAL_/d' .env.single-host
 install_dry single-host
@@ -133,7 +146,7 @@ render_plan() {
   [ "${#plan_vars[@]}" -eq 0 ] || unset "${plan_vars[@]}"
   plan="$(bash "$rel/airgap/install.sh" --dry-run "$@" 2>&1)" \
     || { printf '%s\n' "$plan"; fail "airgap install.sh $* --dry-run"; }
-  eval "$(printf '%s\n' "$plan" | grep '^export ')"
+  eval "$(grep '^export ' <<<"$plan")"
   read -r -a plan_vars <<< "$(printf '%s\n' "$plan" | sed -n 's/^export \([A-Z_]*\)=.*/\1/p' | tr '\n' ' ')"
   eval "dir=$(printf '%s\n' "$plan" | sed -n 's/^compose dir: //p')"
   eval "args=($(printf '%s\n' "$plan" | sed -n 's/^compose: //p'))"
