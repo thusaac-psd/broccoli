@@ -122,7 +122,10 @@ where a disabled provider answers `PLUGIN_DISABLED`; both name the plugin in
 replica that loads the provider is live (`providers::runnable`,
 `PluginLifecycle::closed_by`, which reads the live replicas' loads as of the
 last reconcile). An administrator who wants the next provider to take the
-key disables the first. The claim and the system-error retry take a unit
+key disables the first. The claim and the system-error retry count this
+replica's own loads as live whatever its heartbeat row says
+(`providers::runnable_here`), so a server whose heartbeat waited on a
+saturated pool never parks the work it runs. They take a unit
 only when this replica has every key's
 fleet-wide provider loaded (`Loaded::here`, read from its registries, so the
 check costs no round trip; `providers::runs_here`). Only a key no enabled

@@ -2384,3 +2384,30 @@ async fn a_system_error_is_read_by_one_rule_in_sql_and_in_rust() {
         }
     }
 }
+
+/// A server whose own heartbeat row aged past the live window (its heartbeat
+/// waited on a saturated pool) still claims the work it has every provider
+/// of loaded: what it has loaded is known locally (`Loaded::here`), so its
+/// own stale row never parks the queue while it admits new work. A peer it
+/// does not know is live still counts only by its heartbeat.
+#[tokio::test]
+async fn a_server_whose_own_heartbeat_is_stale_still_claims_what_it_runs() {
+    let (_pg, db) = crate::test_support::postgres().await;
+    new_submission(&db).await;
+    evaluator(&db, true).await;
+    let loaded = running_everything(&db, "srv").await;
+    exec(
+        &db,
+        "UPDATE plugin_replica SET heartbeat_at = NOW() - INTERVAL '1 minute' \
+          WHERE server_id = 'srv'",
+    )
+    .await;
+    let claimed = claim_judgements(&db, "srv", TEN, &loaded).await.unwrap();
+    assert_eq!(claimed.units.len(), 1, "its own loads count as live");
+
+    // A replica that loads nothing claims nothing however stale the peer.
+    new_submission(&db).await;
+    live(&db, "other", NO_TYPES).await;
+    let nothing = claim_judgements(&db, "other", TEN, NO_TYPES).await.unwrap();
+    assert_eq!(nothing.units.len(), 0);
+}

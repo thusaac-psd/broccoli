@@ -103,6 +103,13 @@ impl Unit {
         crate::providers::runs_here(&self.needs(), local)
     }
 
+    /// [`Unit::runnable`] as this replica reads it, its own loads (`local`)
+    /// counting as live ([`crate::providers::runnable_here`]): what a scan
+    /// that takes work to run here reads.
+    fn runnable_here(self, local: &str) -> String {
+        crate::providers::runnable_here(&self.needs(), local)
+    }
+
     /// `SET` items, each led by `, `, that claiming a row of this unit adds to
     /// its lease columns: a judgement records whether its problem's stored
     /// configs had issues (`problem.config_issues`) when it was dispatched.
@@ -557,7 +564,7 @@ fn claim_statement(unit: Unit, server_id: &str, limit: ClaimLimit, local: &Loade
         checker_language = crate::providers::checker_language_sql("p.id", "p.checker_format"),
         queued = crate::dispatcher::QUEUED_PREDICATE,
         handled = unit.runs_here(&local),
-        open = unit.runnable(),
+        open = unit.runnable_here(&local),
         lock = unit.scan_lock(),
         table = unit.table(),
         pending = SubmissionStatus::Pending,
@@ -1237,7 +1244,7 @@ pub(crate) async fn retry_system_errors(
          AND ({handled} OR ({open} AND s.system_error_retries >= {max}))",
         undecided = awaits_retry_decision("u", "s"),
         handled = Unit::Judgement.runs_here(&local),
-        open = Unit::Judgement.runnable(),
+        open = Unit::Judgement.runnable_here(&local),
     );
     let picked = pick(&txn, Unit::Judgement, b, filter, Some(limit)).await?;
     let decided = |decision: RetryDecision| -> Vec<i32> {
