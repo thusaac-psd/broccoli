@@ -94,6 +94,7 @@ handler = "get_cooldown_status_standalone"
 - 钩子将一个函数订阅到平台事件，此处为 `before_submission`。
   `scope = "resource"`（默认值）表示钩子只在插件适用的范围内运行，即设置中启用了该插件的比赛或题目，以及该插件自身注册的比赛类型下的所有比赛。`scope = "global"` 表示对服务器上的所有提交运行。
 - 若 `before_submission` 钩子为一次提交尝试预留了资源（例如配额中的一个名额），应在 `submission_attempt_abandoned` 事件中释放它。当某次尝试因后续钩子拒绝、写入失败或请求被丢弃而没有产生提交时，宿主会在响应请求的同时在后台发送该事件。
+- 比赛插件在 `[server] practice_contest_types` 中列出它注册的、也评测练习（题目在任何比赛之外的提交）的比赛类型，例如 `practice_contest_types = ["icpc"]`。只有这样的类型才能作为题目的默认比赛类型；在其他类型下的练习提交会在入队前被宿主拒绝（`PRACTICE_NOT_JUDGED`），因此评测需要比赛的类型不要列入。
 - 路由将一个 HTTP 方法与路径映射到导出的函数。`problem` 指明表示题目的路径参数：服务器在处理函数运行之前检查调用者能否读取该题目，并把题目 ID 交给处理函数。访问规则、比赛和错误参见[路由](routes.md)。
 - 可选的 `[bundle]` 段落指定发布包如何提供该插件。`mode = "default"`（默认值）表示随发布包提供并默认加载；`mode = "optional"` 表示放在 `plugins-available/` 中，由运维人员通过 `enable-plugin.sh` 启用，适用于仅部分赛事需要的插件；`mode = "none"` 表示不随发布包提供，用于测试插件。
 
