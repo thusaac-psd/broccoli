@@ -25,6 +25,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use common::worker::HeartbeatPayload;
+
+use crate::models::system::FleetIntake;
 use futures::{FutureExt, StreamExt};
 use opentelemetry::KeyValue;
 use std::sync::Mutex;
@@ -67,10 +69,29 @@ impl WorkerSlots {
         self.0.servers.load(Ordering::Relaxed).max(1)
     }
 
-    /// Live workers are known and none of them takes work: whatever is
-    /// claimed now would only wait at the queue.
+    /// Whether the live workers take work, as last read.
+    pub fn intake(&self) -> FleetIntake {
+        match (self.get(), self.0.refusing.load(Ordering::Relaxed)) {
+            (0, 0) => FleetIntake::NoWorkers,
+            (0, _) => FleetIntake::NoneAccepting,
+            _ => FleetIntake::Accepting,
+        }
+    }
+
+    /// Some live worker takes work: the one condition under which the claim
+    /// takes queued work. With no live worker, or only workers that take
+    /// none, whatever is claimed would only wait at the queue, out of sight,
+    /// so the work stays `Queued`.
+    pub fn takes_work(&self) -> bool {
+        self.intake() == FleetIntake::Accepting
+    }
+
+    /// Live workers are known and none of them takes work: what this server
+    /// waits for at the queue is never run, since every live worker refuses
+    /// it (see `consumers::operation_result::hand_back_while_none_accepting`).
+    /// An empty fleet is not this: the next worker to arrive reads the queue.
     pub fn none_accepting(&self) -> bool {
-        self.get() == 0 && self.0.refusing.load(Ordering::Relaxed) > 0
+        self.intake() == FleetIntake::NoneAccepting
     }
 
     /// Record the fleet from the live workers' heartbeats and the number of
@@ -359,10 +380,12 @@ mod tests {
             arch: None,
             cpu_count: None,
             pid: None,
-            missing_platform_tools: missing_platform_tools
-                .iter()
-                .map(|t| t.to_string())
-                .collect(),
+            intake: common::worker::Intake::from_missing(
+                missing_platform_tools
+                    .iter()
+                    .map(|t| t.to_string())
+                    .collect(),
+            ),
         }
     }
 
@@ -370,17 +393,20 @@ mod tests {
     fn only_workers_that_take_work_are_capacity() {
         let slots = WorkerSlots::default();
         assert!(!slots.none_accepting(), "no worker known yet");
+        assert!(!slots.takes_work(), "no worker known yet");
         slots.observe(&[heartbeat(4, &["broccoli-compare"])], 1);
         assert_eq!(slots.get(), 0);
         assert!(slots.none_accepting());
         slots.observe(&[heartbeat(4, &["broccoli-compare"]), heartbeat(2, &[])], 1);
         assert_eq!(slots.get(), 2);
         assert!(!slots.none_accepting());
+        assert!(slots.takes_work());
         slots.observe(&[], 1);
         assert!(
             !slots.none_accepting(),
             "no live worker is not a refusing one"
         );
+        assert!(!slots.takes_work(), "and takes no work either");
     }
 
     #[test]

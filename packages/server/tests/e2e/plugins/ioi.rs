@@ -5,13 +5,39 @@ use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set};
 use serde_json::json;
 use server::entity::{plugin_storage, submission, submission_judgement, test_case_result, user};
 
-use crate::{common::E2eTestApp, judging::CPP_SUM};
+use crate::{
+    common::{E2eTestApp, TestResponse},
+    judging::CPP_SUM,
+};
 
 async fn seed_accepted_ioi_submission(
     app: &E2eTestApp,
     username: &str,
     problem_id: i32,
     contest_id: i32,
+    score: f64,
+) -> i32 {
+    seed_ioi_submission(
+        app,
+        username,
+        problem_id,
+        contest_id,
+        SubmissionStatus::Judged,
+        Verdict::Accepted,
+        score,
+    )
+    .await
+}
+
+/// A submission whose current judgement is finalized as `verdict` and
+/// `score`, while the submission itself shows `status`.
+async fn seed_ioi_submission(
+    app: &E2eTestApp,
+    username: &str,
+    problem_id: i32,
+    contest_id: i32,
+    status: SubmissionStatus,
+    verdict: Verdict,
     score: f64,
 ) -> i32 {
     let user_model = user::Entity::find()
@@ -28,8 +54,8 @@ async fn seed_accepted_ioi_submission(
         problem_id: Set(problem_id),
         contest_id: Set(Some(contest_id)),
         contest_type: Set("ioi".into()),
-        status: Set(SubmissionStatus::Judged),
-        verdict: Set(Some(Verdict::Accepted)),
+        status: Set(status),
+        verdict: Set(Some(verdict.clone())),
         score: Set(Some(score)),
         time_used: Set(Some(10)),
         memory_used: Set(Some(256)),
@@ -50,7 +76,7 @@ async fn seed_accepted_ioi_submission(
         is_finalized: Set(true),
         triggered_by_user_id: Set(None),
         status: Set(SubmissionStatus::Judged),
-        verdict: Set(Some(Verdict::Accepted)),
+        verdict: Set(Some(verdict)),
         score: Set(Some(score)),
         time_used: Set(Some(10)),
         memory_used: Set(Some(256)),
@@ -62,21 +88,6 @@ async fn seed_accepted_ioi_submission(
     .insert(&app.db)
     .await
     .expect("insert IOI judgement");
-
-    plugin_storage::ActiveModel {
-        plugin_id: Set("ioi".into()),
-        collection: Set("default".into()),
-        revision: Set(0),
-        key: Set(format!(
-            "task_score:{contest_id}:{problem_id}:{}",
-            user_model.id
-        )),
-        data: Set(json!(score.to_string())),
-        created_at: Set(now),
-    }
-    .insert(&app.db)
-    .await
-    .expect("insert IOI task score");
 
     submission.id
 }
@@ -131,8 +142,651 @@ async fn ioi_scoreboard_reflects_judged_submission() {
     );
 }
 
-/// A problem with no subtask config is scored by the default All Tests
-/// subtask, which leaves out samples, so its scoreboard maximum is the sum
+/// A board reads only what a submission stands at: a newer submission whose
+/// current judgement is a system error the retry may still take back (the
+/// submission shows it in flight) leaves the cell at the last standing score.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_retryable_system_error_leaves_the_last_standing_score_on_the_board() {
+    let app = E2eTestApp::spawn().await;
+    let admin = app
+        .create_user_with_role("ioi_standing_admin", "password", "admin")
+        .await;
+    let contestant = app
+        .create_authenticated_user("ioi_standing_user", "password")
+        .await;
+    let problem_id = app.create_problem(&admin, "IOI Standing").await;
+    let contest_id = app
+        .create_typed_contest(&admin, "IOI Standing", "ioi", true, true)
+        .await;
+    app.add_problem_to_contest(contest_id, problem_id, &admin)
+        .await;
+    app.register_for_contest(contest_id, &contestant).await;
+    let res = app
+        .put_with_token(
+            &format!("/api/v1/contests/{contest_id}/config/ioi/contest"),
+            &json!({ "config": { "scoring_mode": "best_tokened_or_last" }, "enabled": true }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    seed_accepted_ioi_submission(&app, "ioi_standing_user", problem_id, contest_id, 70.0).await;
+    seed_ioi_submission(
+        &app,
+        "ioi_standing_user",
+        problem_id,
+        contest_id,
+        SubmissionStatus::Running,
+        Verdict::SystemError,
+        0.0,
+    )
+    .await;
+
+    let board = app
+        .get_with_token(
+            &format!("/api/v1/p/ioi/api/plugins/ioi/contests/{contest_id}/scoreboard"),
+            &admin,
+        )
+        .await;
+    assert_eq!(board.status, 200, "{}", board.text);
+    assert_eq!(
+        board.body["rankings"][0]["total_score"].as_f64(),
+        Some(70.0),
+        "{}",
+        board.text
+    );
+}
+
+/// A board stays live after its contest ends while any submission is still
+/// being judged, so a last-minute submission reaches it, and stops once
+/// every submission stands.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_board_stays_live_after_the_end_until_every_submission_stands() {
+    let app = E2eTestApp::spawn().await;
+    let admin = app
+        .create_user_with_role("ioi_live_admin", "password", "admin")
+        .await;
+    let contestant = app
+        .create_authenticated_user("ioi_live_user", "password")
+        .await;
+    let problem_id = app.create_problem(&admin, "IOI Live").await;
+    let contest_id = app
+        .create_typed_contest(&admin, "IOI Live", "ioi", true, true)
+        .await;
+    app.add_problem_to_contest(contest_id, problem_id, &admin)
+        .await;
+    app.register_for_contest(contest_id, &contestant).await;
+    let sub_id = seed_ioi_submission(
+        &app,
+        "ioi_live_user",
+        problem_id,
+        contest_id,
+        SubmissionStatus::Running,
+        Verdict::Accepted,
+        100.0,
+    )
+    .await;
+    let now = Utc::now();
+    let mut ended: server::entity::contest::ActiveModel =
+        server::entity::contest::Entity::find_by_id(contest_id)
+            .one(&app.db)
+            .await
+            .expect("query contest")
+            .expect("contest exists")
+            .into();
+    ended.start_time = Set(now - Duration::hours(2));
+    ended.end_time = Set(now - Duration::minutes(1));
+    ended.update(&app.db).await.expect("end the contest");
+
+    let path = format!("/api/v1/p/ioi/api/plugins/ioi/contests/{contest_id}/scoreboard");
+    let board = app.get_with_token(&path, &admin).await;
+    assert_eq!(board.status, 200, "{}", board.text);
+    assert_eq!(board.body["phase"], "after", "{}", board.text);
+    assert_eq!(
+        board.body["live"],
+        json!(true),
+        "judging is pending: {}",
+        board.text
+    );
+
+    let mut judged: submission::ActiveModel = submission::Entity::find_by_id(sub_id)
+        .one(&app.db)
+        .await
+        .expect("query submission")
+        .expect("the submission exists")
+        .into();
+    judged.status = Set(SubmissionStatus::Judged);
+    judged.update(&app.db).await.expect("judge the submission");
+    let board = app.get_with_token(&path, &admin).await;
+    assert_eq!(
+        board.body["live"],
+        json!(false),
+        "every submission stands: {}",
+        board.text
+    );
+}
+
+/// At `feedback_level = "none"` a contestant reads no score off the
+/// scoreboard, their own row included: no totals, no score times, and no
+/// ranks or score order to read them from. Staff still see every score.
+#[tokio::test(flavor = "multi_thread")]
+async fn ioi_feedback_none_withholds_every_score_on_the_scoreboard() {
+    let app = E2eTestApp::spawn().await;
+    let admin = app
+        .create_user_with_role("ioi_none_board_admin", "password", "admin")
+        .await;
+    let low = app
+        .create_authenticated_user("ioi_none_board_a", "password")
+        .await;
+    let high = app
+        .create_authenticated_user("ioi_none_board_b", "password")
+        .await;
+    let problem_id = app.create_problem(&admin, "IOI None Board").await;
+    let contest_id = app
+        .create_typed_contest(&admin, "IOI None Board", "ioi", true, true)
+        .await;
+    app.add_problem_to_contest(contest_id, problem_id, &admin)
+        .await;
+    app.register_for_contest(contest_id, &low).await;
+    app.register_for_contest(contest_id, &high).await;
+    let res = app
+        .put_with_token(
+            &format!("/api/v1/contests/{contest_id}/config/ioi/contest"),
+            &json!({
+                "config": {
+                    "feedback_level": "none",
+                    "scoreboard_visibility": "all_contest_viewers"
+                },
+                "enabled": true
+            }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    seed_accepted_ioi_submission(&app, "ioi_none_board_a", problem_id, contest_id, 10.0).await;
+    seed_accepted_ioi_submission(&app, "ioi_none_board_b", problem_id, contest_id, 90.0).await;
+
+    let path = format!("/api/v1/p/ioi/api/plugins/ioi/contests/{contest_id}/scoreboard");
+    let board = app.get_with_token(&path, &low).await;
+    assert_eq!(board.status, 200, "{}", board.text);
+    let rows = board.body["rankings"].as_array().expect("rankings");
+    let names: Vec<&str> = rows
+        .iter()
+        .map(|r| r["username"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        ["ioi_none_board_a", "ioi_none_board_b"],
+        "{}",
+        board.text
+    );
+    for row in rows {
+        for field in ["total_score", "total_time_seconds", "problems"] {
+            assert!(
+                row.get(field).is_none(),
+                "{field} is withheld: {}",
+                board.text
+            );
+        }
+        assert_eq!(row["rank"], json!(null), "{}", board.text);
+    }
+
+    let staff = app.get_with_token(&path, &admin).await;
+    assert_eq!(staff.status, 200, "{}", staff.text);
+    let rows = staff.body["rankings"].as_array().expect("rankings");
+    assert_eq!(rows[0]["username"], "ioi_none_board_b", "{}", staff.text);
+    assert_eq!(
+        rows[0]["total_score"].as_f64(),
+        Some(90.0),
+        "{}",
+        staff.text
+    );
+    assert_eq!(rows[0]["rank"], json!(1), "{}", staff.text);
+}
+
+/// At `feedback_level = "none"` a contestant reads a submission's scores
+/// nowhere until a token unlocks that one submission or the contest ends:
+/// the subtask-scores route and the problem's submission status follow the
+/// same rule.
+#[tokio::test(flavor = "multi_thread")]
+async fn ioi_feedback_none_shows_a_submissions_scores_only_by_token_or_after_the_contest() {
+    let app = E2eTestApp::spawn().await;
+    let admin = app
+        .create_user_with_role("ioi_none_scores_admin", "password", "admin")
+        .await;
+    let tokened = app
+        .create_authenticated_user("ioi_none_scores_a", "password")
+        .await;
+    let plain = app
+        .create_authenticated_user("ioi_none_scores_b", "password")
+        .await;
+    let problem_id = app.create_problem(&admin, "IOI None Scores").await;
+    app.create_test_case_with(problem_id, "2\n1 2", "3\n", 100, false, &admin)
+        .await;
+    let contest_id = app
+        .create_typed_contest(&admin, "IOI None Scores", "ioi", true, true)
+        .await;
+    app.add_problem_to_contest(contest_id, problem_id, &admin)
+        .await;
+    app.register_for_contest(contest_id, &tokened).await;
+    app.register_for_contest(contest_id, &plain).await;
+    let res = app
+        .put_with_token(
+            &format!("/api/v1/contests/{contest_id}/config/ioi/contest"),
+            &json!({
+                "config": {
+                    "feedback_level": "none",
+                    "tokens": { "mode": "fixed_budget", "initial": 1 }
+                },
+                "enabled": true
+            }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+
+    let mut subs = Vec::new();
+    for who in [&tokened, &plain] {
+        let sub_id = app
+            .create_contest_submission(contest_id, problem_id, who, "cpp", CPP_SUM)
+            .await;
+        let judged = app.wait_for_submission_terminal(sub_id, &admin, 60).await;
+        assert_eq!(judged.body["status"], "Judged", "{}", judged.text);
+        subs.push(sub_id);
+    }
+    app.judging_idle().await;
+
+    let base = format!("/api/v1/p/ioi/api/plugins/ioi/contests/{contest_id}");
+    let shown = |who: &str, sub_id: i32| {
+        let app = &app;
+        let base = &base;
+        let who = who.to_string();
+        async move {
+            let scores = app
+                .get_with_token(&format!("{base}/submissions/{sub_id}/subtask-scores"), &who)
+                .await;
+            assert_eq!(scores.status, 200, "{}", scores.text);
+            let status = app
+                .get_with_token(
+                    &format!("{base}/problems/{problem_id}/submission-status"),
+                    &who,
+                )
+                .await;
+            assert_eq!(status.status, 200, "{}", status.text);
+            (
+                !scores.body["subtasks"].is_null(),
+                !status.body["last_submission_score"].is_null(),
+            )
+        }
+    };
+
+    for (who, sub_id) in [(&tokened, subs[0]), (&plain, subs[1])] {
+        assert_eq!(shown(who, sub_id).await, (false, false), "withheld");
+        // The owner's own submission says it is withheld, never "judged"
+        // without a verdict.
+        let own = app
+            .get_with_token(&format!("/api/v1/submissions/{sub_id}"), who)
+            .await;
+        assert_eq!(own.status, 200, "{}", own.text);
+        assert_eq!(
+            own.body["withheld"],
+            json!({ "reason": "hidden" }),
+            "{}",
+            own.text
+        );
+        assert_eq!(own.body["status"], json!(null), "{}", own.text);
+    }
+    // The token panel offers a token from what the route says is usable,
+    // never from the withheld status: the owner's judged, untokened
+    // submissions, each with its problem.
+    let usable = |who: &str| {
+        let app = &app;
+        let base = &base;
+        let who = who.to_string();
+        async move {
+            let res = app
+                .get_with_token(&format!("{base}/token-status"), &who)
+                .await;
+            assert_eq!(res.status, 200, "{}", res.text);
+            res.body["usable_submissions"].clone()
+        }
+    };
+    assert_eq!(
+        usable(&tokened).await,
+        json!([{ "submission_id": subs[0], "problem_id": problem_id }])
+    );
+    let spent = app
+        .post_with_token(
+            &format!("{base}/submissions/{}/token", subs[0]),
+            &json!({}),
+            &tokened,
+        )
+        .await;
+    assert_eq!(spent.status, 200, "{}", spent.text);
+    assert_eq!(shown(&tokened, subs[0]).await, (true, true), "the token");
+    let own = app
+        .get_with_token(&format!("/api/v1/submissions/{}", subs[0]), &tokened)
+        .await;
+    assert_eq!(own.body["withheld"], json!(null), "{}", own.text);
+    assert_eq!(own.body["status"], "Judged", "{}", own.text);
+    assert_eq!(shown(&plain, subs[1]).await, (false, false), "no token");
+    assert_eq!(usable(&tokened).await, json!([]), "the token is spent");
+
+    let now = Utc::now();
+    let mut ended: server::entity::contest::ActiveModel =
+        server::entity::contest::Entity::find_by_id(contest_id)
+            .one(&app.db)
+            .await
+            .expect("query contest")
+            .expect("contest exists")
+            .into();
+    ended.start_time = Set(now - Duration::hours(2));
+    ended.end_time = Set(now - Duration::minutes(1));
+    ended.update(&app.db).await.expect("end the contest");
+    assert_eq!(
+        shown(&plain, subs[1]).await,
+        (true, true),
+        "after the contest"
+    );
+}
+
+/// An IOI contest scored by the sum of best subtasks, with one problem of two
+/// cases (40 and 60 points) and one judged correct submission: the admin's
+/// token, the contest, the problem and the submission.
+async fn judged_sum_best_subtask_submission(
+    app: &E2eTestApp,
+    name: &str,
+) -> (String, i32, i32, i32) {
+    let admin = app
+        .create_user_with_role(&format!("{name}_admin"), "password", "admin")
+        .await;
+    let contestant = app
+        .create_authenticated_user(&format!("{name}_user"), "password")
+        .await;
+    let problem_id = app.create_problem(&admin, name).await;
+    app.create_test_case_with(problem_id, "2\n1 2", "3\n", 40, false, &admin)
+        .await;
+    app.create_test_case_with(problem_id, "3\n1 2 3", "6\n", 60, false, &admin)
+        .await;
+    let contest_id = app
+        .create_typed_contest(&admin, name, "ioi", true, true)
+        .await;
+    app.add_problem_to_contest(contest_id, problem_id, &admin)
+        .await;
+    app.register_for_contest(contest_id, &contestant).await;
+    let res = app
+        .put_with_token(
+            &format!("/api/v1/contests/{contest_id}/config/ioi/contest"),
+            &json!({ "config": { "scoring_mode": "sum_best_subtask" }, "enabled": true }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+
+    let sub_id = app
+        .create_contest_submission(contest_id, problem_id, &contestant, "cpp", CPP_SUM)
+        .await;
+    let judged = app.wait_for_submission_terminal(sub_id, &admin, 60).await;
+    assert_eq!(judged.body["status"], "Judged", "{}", judged.text);
+    app.judging_idle().await;
+    (admin, contest_id, problem_id, sub_id)
+}
+
+/// A judged submission's subtask scores, read back by the subtask-scores
+/// route and by the sum-best-subtask scoreboard, are the ones judging gave it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_judged_ioi_submission_reads_back_the_subtask_scores_it_was_judged_with() {
+    let app = E2eTestApp::spawn().await;
+    let (admin, contest_id, _, sub_id) =
+        judged_sum_best_subtask_submission(&app, "ioi_readback").await;
+
+    let scores = app
+        .get_with_token(
+            &format!(
+                "/api/v1/p/ioi/api/plugins/ioi/contests/{contest_id}/submissions/{sub_id}/subtask-scores"
+            ),
+            &admin,
+        )
+        .await;
+    assert_eq!(scores.status, 200, "{}", scores.text);
+    assert_eq!(
+        scores.body["subtasks"][0]["score"].as_f64(),
+        Some(100.0),
+        "{}",
+        scores.text
+    );
+
+    let board = app
+        .get_with_token(
+            &format!("/api/v1/p/ioi/api/plugins/ioi/contests/{contest_id}/scoreboard"),
+            &admin,
+        )
+        .await;
+    assert_eq!(board.status, 200, "{}", board.text);
+    assert_eq!(
+        board.body["rankings"][0]["total_score"].as_f64(),
+        Some(100.0),
+        "{}",
+        board.text
+    );
+}
+
+/// Applying an earlier judgement makes its result the submission's again,
+/// with everything it was scored with: its results stay keyed by the epoch
+/// they were judged at, so the subtask-scores route and the scoreboard read
+/// the applied judgement's 100 points, not nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_applied_earlier_judgement_scores_what_it_was_judged_with() {
+    let app = E2eTestApp::spawn().await;
+    let (admin, contest_id, _, sub_id) =
+        judged_sum_best_subtask_submission(&app, "ioi_applied").await;
+    let first = current_judgement(&app, sub_id).await;
+
+    let res = app
+        .post_with_token(
+            &format!("/api/v1/submissions/{sub_id}/rejudge"),
+            &json!({ "apply_immediately": true }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let judged = app.wait_for_submission_terminal(sub_id, &admin, 60).await;
+    assert_eq!(judged.body["status"], "Judged", "{}", judged.text);
+    app.judging_idle().await;
+    assert_ne!(current_judgement(&app, sub_id).await.id, first.id);
+
+    let res = app
+        .post_with_token(
+            &format!("/api/v1/submissions/{sub_id}/judgements/{}/apply", first.id),
+            &json!({}),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    app.judging_idle().await;
+    assert_eq!(current_judgement(&app, sub_id).await.id, first.id);
+
+    let scores = app
+        .get_with_token(
+            &format!(
+                "/api/v1/p/ioi/api/plugins/ioi/contests/{contest_id}/submissions/{sub_id}/subtask-scores"
+            ),
+            &admin,
+        )
+        .await;
+    assert_eq!(scores.status, 200, "{}", scores.text);
+    assert_eq!(
+        scores.body["subtasks"][0]["score"].as_f64(),
+        Some(100.0),
+        "{}",
+        scores.text
+    );
+    let board = app
+        .get_with_token(
+            &format!("/api/v1/p/ioi/api/plugins/ioi/contests/{contest_id}/scoreboard"),
+            &admin,
+        )
+        .await;
+    assert_eq!(board.status, 200, "{}", board.text);
+    assert_eq!(
+        board.body["rankings"][0]["total_score"].as_f64(),
+        Some(100.0),
+        "{}",
+        board.text
+    );
+}
+
+/// A judgement's subtask scores read back as it was scored, after the
+/// problem's subtasks changed: the result panel shows what the judgement's
+/// total was made of, never the stored total beside a rescoring.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_judgements_subtask_scores_are_the_ones_it_was_scored_with_after_the_config_changes() {
+    let app = E2eTestApp::spawn().await;
+    let (admin, contest_id, problem_id, sub_id) =
+        judged_sum_best_subtask_submission(&app, "ioi_config_changed").await;
+
+    let mut first: server::entity::test_case::ActiveModel =
+        server::entity::test_case::Entity::find()
+            .filter(server::entity::test_case::Column::ProblemId.eq(problem_id))
+            .one(&app.db)
+            .await
+            .expect("query test cases")
+            .expect("the problem has test cases")
+            .into();
+    first.label = Set("first".into());
+    first.update(&app.db).await.expect("label the first case");
+    let res = app
+        .put_with_token(
+            &format!("/api/v1/contests/{contest_id}/problems/{problem_id}/config/ioi/task"),
+            &json!({ "config": { "subtasks": [
+                { "name": "S1", "max_score": 30, "test_cases": ["first"] },
+            ]}}),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+
+    let scores = app
+        .get_with_token(
+            &format!(
+                "/api/v1/p/ioi/api/plugins/ioi/contests/{contest_id}/submissions/{sub_id}/subtask-scores"
+            ),
+            &admin,
+        )
+        .await;
+    assert_eq!(scores.status, 200, "{}", scores.text);
+    assert_eq!(
+        scores.body["subtasks"],
+        // The default subtask is stored nameless: each viewer's language names it.
+        json!([{ "name": "", "scoring_method": "sum", "score": 100.0, "max_score": 100.0 }]),
+        "{}",
+        scores.text
+    );
+    assert_eq!(
+        scores.body["max_score"].as_f64(),
+        Some(100.0),
+        "the judged total reads against the maximum it was scored with: {}",
+        scores.text
+    );
+
+    // A board cell shows its score against the maximum it was scored
+    // against: summed from the best subtasks, the cell is scored now under
+    // the current subtasks; holding one submission's result, it reads
+    // against the maximum that result was judged with.
+    let cell = || {
+        let app = &app;
+        let admin = admin.clone();
+        async move {
+            let board = app
+                .get_with_token(
+                    &format!("/api/v1/p/ioi/api/plugins/ioi/contests/{contest_id}/scoreboard"),
+                    &admin,
+                )
+                .await;
+            assert_eq!(board.status, 200, "{}", board.text);
+            let cell = &board.body["rankings"][0]["problems"][0];
+            (cell["score"].as_f64(), cell["max_score"].as_f64())
+        }
+    };
+    assert_eq!(
+        cell().await,
+        (Some(30.0), Some(30.0)),
+        "sum of best subtasks"
+    );
+    let res = app
+        .put_with_token(
+            &format!("/api/v1/contests/{contest_id}/config/ioi/contest"),
+            &json!({ "config": { "scoring_mode": "max_submission" }, "enabled": true }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(
+        cell().await,
+        (Some(100.0), Some(100.0)),
+        "the best submission"
+    );
+}
+
+/// A judgement whose later attempt stands as a system error scores nothing
+/// in any view: the ratios an earlier attempt the platform lost stored are
+/// never credited to it.
+#[tokio::test(flavor = "multi_thread")]
+async fn ratios_a_lost_attempt_stored_are_not_credited_to_the_judgement_that_stands() {
+    let app = E2eTestApp::spawn().await;
+    let (admin, contest_id, _, sub_id) =
+        judged_sum_best_subtask_submission(&app, "ioi_lost_attempt").await;
+
+    // The judgement's next attempt stands as a system error, storing no
+    // ratios of its own.
+    let mut judgement: submission_judgement::ActiveModel =
+        current_judgement(&app, sub_id).await.into();
+    judgement.judge_epoch = Set(2);
+    judgement.verdict = Set(Some(Verdict::SystemError));
+    judgement.score = Set(Some(0.0));
+    judgement
+        .update(&app.db)
+        .await
+        .expect("stand the next attempt");
+    let mut sub: submission::ActiveModel = submission::Entity::find_by_id(sub_id)
+        .one(&app.db)
+        .await
+        .expect("query submission")
+        .expect("the submission exists")
+        .into();
+    sub.judge_epoch = Set(2);
+    sub.max_judge_epoch = Set(2);
+    sub.verdict = Set(Some(Verdict::SystemError));
+    sub.score = Set(Some(0.0));
+    sub.update(&app.db).await.expect("stand the submission");
+
+    let scores = app
+        .get_with_token(
+            &format!(
+                "/api/v1/p/ioi/api/plugins/ioi/contests/{contest_id}/submissions/{sub_id}/subtask-scores"
+            ),
+            &admin,
+        )
+        .await;
+    assert_eq!(scores.status, 200, "{}", scores.text);
+    assert_eq!(scores.body["subtasks"], json!(null), "{}", scores.text);
+
+    let board = app
+        .get_with_token(
+            &format!("/api/v1/p/ioi/api/plugins/ioi/contests/{contest_id}/scoreboard"),
+            &admin,
+        )
+        .await;
+    assert_eq!(board.status, 200, "{}", board.text);
+    assert_eq!(
+        board.body["rankings"][0]["total_score"].as_f64(),
+        Some(0.0),
+        "{}",
+        board.text
+    );
+}
+
+/// A problem with no subtask config is scored by the default subtask over
+/// all tests, which leaves out samples, so its scoreboard maximum is the sum
 /// of the non-sample test points and a perfect solution reads as full marks.
 #[tokio::test(flavor = "multi_thread")]
 async fn ioi_scoreboard_max_score_leaves_out_samples_like_scoring_does() {
@@ -1022,6 +1676,28 @@ async fn a_submission_cut_by_a_disable_another_replica_published_is_handed_back_
     cut_by_a_disable(Change::Peer).await;
 }
 
+/// A contest plugin the fleet forgets while one of its submissions is being
+/// judged unloads like a disabled one: its judging session ends at once,
+/// though no result arrives, instead of when the worker's next result does.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_judging_session_of_a_plugin_the_fleet_forgets_ends_at_once() {
+    let HeldJudging {
+        app, sub_id, cut, ..
+    } = held_judging().await;
+    exec(&app, "DELETE FROM plugin WHERE id = 'ioi'").await;
+    app.reconcile_plugins().await;
+    tokio::time::timeout(std::time::Duration::from_secs(30), app.judging_idle())
+        .await
+        .expect("forgetting the plugin cut the judging session");
+    let ended = current_judgement(&app, sub_id).await;
+    assert!(
+        ended.status != SubmissionStatus::Compiling || ended.judge_epoch > cut.judge_epoch,
+        "the cut judgement left its attempt: {:?}",
+        ended.status
+    );
+    app.resume_worker();
+}
+
 /// Where a plugin change comes from.
 #[derive(Clone, Copy)]
 enum Change {
@@ -1066,7 +1742,19 @@ async fn exec(app: &E2eTestApp, sql: &str) {
     app.db.execute_unprepared(sql).await.expect(sql);
 }
 
-async fn cut_by_a_disable(change: Change) {
+/// An IOI submission whose judging session has started and waits for its
+/// first result, which the paused worker never sends.
+struct HeldJudging {
+    app: E2eTestApp,
+    admin: String,
+    contestant: String,
+    problem_id: i32,
+    contest_id: i32,
+    sub_id: i32,
+    cut: submission_judgement::Model,
+}
+
+async fn held_judging() -> HeldJudging {
     let app = E2eTestApp::spawn().await;
     let admin = app
         .create_user_with_role("ioi_disable_admin", "password", "admin")
@@ -1116,6 +1804,27 @@ async fn cut_by_a_disable(change: Change) {
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     };
 
+    HeldJudging {
+        app,
+        admin,
+        contestant,
+        problem_id,
+        contest_id,
+        sub_id,
+        cut,
+    }
+}
+
+async fn cut_by_a_disable(change: Change) {
+    let HeldJudging {
+        app,
+        admin,
+        contestant,
+        problem_id,
+        contest_id,
+        sub_id,
+        cut,
+    } = held_judging().await;
     change.set_enabled(&app, &admin, false).await;
     // The disable ends the session at once, on the replica that made it and
     // on one that applied it alike, though no result arrives: the worker
@@ -1161,14 +1870,31 @@ async fn cut_by_a_disable(change: Change) {
     assert!(res.body["withheld"].is_null(), "{}", res.text);
     assert_eq!(res.body["status"], "Queued", "{}", res.text);
     let outage = json!({"state": "disabled", "plugin_id": "ioi"});
-    assert_eq!(res.body["plugin_outage"], outage, "{}", res.text);
+    let parked = json!({"plugin_id": "ioi", "provides": "contest_type", "reason": "disabled"});
+    assert_eq!(res.body["parked_by"], parked, "{}", res.text);
     let res = app
         .get_with_token(
             &format!("/api/v1/contests/{contest_id}/submissions"),
             &admin,
         )
         .await;
-    assert_eq!(res.body["data"][0]["plugin_outage"], outage, "{}", res.text);
+    assert_eq!(res.body["data"][0]["parked_by"], parked, "{}", res.text);
+    // The judgement history names what parks the judgement too, to its
+    // submitter as to an administrator: who parks it is the host's to say.
+    for viewer in [&admin, &contestant] {
+        let res = app
+            .get_with_token(&format!("/api/v1/submissions/{sub_id}/judgements"), viewer)
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        let current = res
+            .body
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|j| j["is_current"] == true);
+        let current = current.unwrap_or_else(|| panic!("no current judgement: {}", res.text));
+        assert_eq!(current["parked_by"], parked, "{}", res.text);
+    }
     let res = app
         .get_with_token(&format!("/api/v1/submissions/{sub_id}"), &contestant)
         .await;
@@ -1193,9 +1919,15 @@ async fn cut_by_a_disable(change: Change) {
         .await;
     assert_eq!(res.status, 503, "{}", res.text);
     assert_eq!(res.body["code"], "CONTEST_TYPE_DISABLED", "{}", res.text);
-    assert!(
-        !res.headers.contains_key("retry-after"),
-        "a disabled contest type is not a retry-later answer"
+    assert_eq!(res.body["details"]["plugin_id"], "ioi", "{}", res.text);
+    assert_eq!(
+        res.headers.get("retry-after").map(|v| v.to_str().unwrap()),
+        Some(
+            server::error::DISABLED_RETRY_AFTER_SECS
+                .to_string()
+                .as_str()
+        ),
+        "a disabled contest type's 503 says when to ask again"
     );
     let practice = json!({
         "files": [{"filename": "main.cpp", "content": CPP_SUM}],
@@ -1210,6 +1942,7 @@ async fn cut_by_a_disable(change: Change) {
         .await;
     assert_eq!(res.status, 503, "{}", res.text);
     assert_eq!(res.body["code"], "CONTEST_TYPE_DISABLED", "{}", res.text);
+    assert_eq!(res.body["details"]["plugin_id"], "ioi", "{}", res.text);
     let res = app
         .post_with_token(
             &format!("/api/v1/problems/{problem_id}/code-runs"),
@@ -1223,10 +1956,12 @@ async fn cut_by_a_disable(change: Change) {
         .await;
     assert_eq!(res.status, 503, "{}", res.text);
     assert_eq!(res.body["code"], "CONTEST_TYPE_DISABLED", "{}", res.text);
+    assert_eq!(res.body["details"]["plugin_id"], "ioi", "{}", res.text);
     let res = app
         .get_with_token(&format!("/api/v1/problems/{problem_id}"), &admin)
         .await;
     assert_eq!(res.body["plugin_outage"], outage, "{}", res.text);
+    assert_eq!(res.body["closed_by"], parked, "{}", res.text);
 
     let cut_statuses = app.logged_statuses().await;
     assert!(
@@ -1281,28 +2016,41 @@ async fn create_labelled_test_case(
     label: &str,
     token: &str,
 ) -> i32 {
-    let res = app
-        .post_with_token(
-            &format!("/api/v1/problems/{problem_id}/test-cases"),
-            &json!({
-                "input": "1 2",
-                "expected_output": "3",
-                "score": 50,
-                "is_sample": false,
-                "label": label,
-            }),
-            token,
-        )
-        .await;
+    let res = post_test_case(app, problem_id, label, 50, "", token).await;
     assert_eq!(res.status, 201, "create test case: {}", res.text);
     res.id()
 }
 
+/// Posts a test case worth `score` points; `query` goes on the path as it is.
+async fn post_test_case(
+    app: &E2eTestApp,
+    problem_id: i32,
+    label: &str,
+    score: i32,
+    query: &str,
+    token: &str,
+) -> TestResponse {
+    app.post_with_token(
+        &format!("/api/v1/problems/{problem_id}/test-cases{query}"),
+        &json!({
+            "input": "1 2",
+            "expected_output": "3",
+            "score": score,
+            "is_sample": false,
+            "label": label,
+        }),
+        token,
+    )
+    .await
+}
+
 /// A subtask naming a test case the problem does not have would score 0 for
-/// every submission, so the write is refused with the field that names it and
-/// nothing is stored.
+/// every submission. Whether it names one depends on the test data, so the
+/// config is stored and its issue listed for staff to resolve either way; a
+/// subtask that is wrong by itself, two with one name, is refused with the
+/// field and nothing is stored.
 #[tokio::test(flavor = "multi_thread")]
-async fn ioi_task_config_naming_a_missing_test_case_is_refused() {
+async fn ioi_task_config_naming_a_missing_test_case_is_stored_with_its_issue() {
     let app = E2eTestApp::spawn().await;
     let admin = app
         .create_user_with_role("ioi_validate_admin", "password", "admin")
@@ -1327,18 +2075,41 @@ async fn ioi_task_config_naming_a_missing_test_case_is_refused() {
     let res = app
         .put_with_token(&path, &subtasks(&["nope"]), &admin)
         .await;
-    assert_eq!(res.status, 400, "{}", res.text);
-    assert_eq!(res.body["code"], "VALIDATION_ERROR", "{}", res.text);
+    assert_eq!(res.status, 200, "{}", res.text);
+    let issues = app
+        .get_with_token(
+            &format!("/api/v1/problems/{problem_id}/config/issues"),
+            &admin,
+        )
+        .await;
     assert_eq!(
-        res.body["details"]["fields"][0]["path"], "subtasks[0].test_cases[0]",
-        "{}",
-        res.text
+        task_issue_keys(&issues.body, contest_id, problem_id),
+        vec![
+            "ioi.config.task.unknownTestCase".to_string(),
+            "ioi.config.task.scoreIgnored".to_string(),
+            "ioi.config.task.nothingToScore".to_string(),
+        ],
+        "the only subtask names no test case, so none can score: {}",
+        issues.text
     );
-    let stored = app.get_with_token(&path, &admin).await;
-    assert_eq!(stored.status, 404, "{}", stored.text);
+    assert!(app.config_issues_flag(problem_id).await);
 
     let res = app.put_with_token(&path, &subtasks(&["t1"]), &admin).await;
     assert_eq!(res.status, 200, "{}", res.text);
+    assert!(!app.config_issues_flag(problem_id).await);
+
+    let two_named_s = json!({ "config": { "subtasks": [
+        { "name": "S", "test_cases": ["t1"] },
+        { "name": "S", "test_cases": ["t1"] },
+    ]}});
+    let res = app.put_with_token(&path, &two_named_s, &admin).await;
+    assert_eq!(res.status, 400, "{}", res.text);
+    assert_eq!(res.body["code"], "VALIDATION_ERROR", "{}", res.text);
+    assert_eq!(
+        res.body["details"]["fields"][0]["path"], "subtasks[1].name",
+        "{}",
+        res.text
+    );
 }
 
 /// An IOI problem whose contest-problem `task` config splits test cases
@@ -1374,6 +2145,12 @@ fn assert_s2_issue(issues: &serde_json::Value, contest_id: i32, problem_id: i32)
     assert_eq!(issues[0]["plugin_id"], "ioi");
     assert_eq!(issues[0]["scope"], "contest_problem");
     assert_eq!(issues[0]["ref_id"], format!("{contest_id}:{problem_id}"));
+    assert_eq!(issues[0]["contest_id"], contest_id, "{issues:?}");
+    assert_eq!(issues[0]["problem_id"], problem_id, "{issues:?}");
+    assert_eq!(
+        issues[0]["label"], "A",
+        "a contest problem is named by its label: {issues:?}"
+    );
     assert_eq!(issues[0]["namespace"], "task");
     assert_eq!(
         issues[0]["errors"][0]["path"], "subtasks[1].test_cases[0]",
@@ -1477,11 +2254,51 @@ async fn a_test_data_edit_that_breaks_no_config_needs_no_confirmation() {
         )
         .await;
     assert_eq!(res.status, 200, "{}", res.text);
-    create_labelled_test_case(&app, problem_id, "t3", &admin).await;
+    let res = post_test_case(&app, problem_id, "t3", 0, "", &admin).await;
+    assert_eq!(
+        res.status, 201,
+        "a case worth nothing ignores nothing: {}",
+        res.text
+    );
     let res = app
         .patch_with_token(&tc_path, &json!({ "description": "still broken" }), &admin)
         .await;
     assert_eq!(res.status, 200, "{}", res.text);
+}
+
+/// A new test case worth points that no stored subtask names would score
+/// nothing, so adding it asks for confirmation with the issue it causes, and
+/// `force` adds it with the issue listed.
+#[tokio::test(flavor = "multi_thread")]
+async fn adding_a_case_worth_points_no_subtask_names_asks_for_confirmation() {
+    let app = E2eTestApp::spawn().await;
+    let admin = app
+        .create_user_with_role("ioi_uncounted_admin", "password", "admin")
+        .await;
+    let (problem_id, contest_id, _) = ioi_problem_with_two_subtasks(&app, &admin).await;
+    let res = post_test_case(&app, problem_id, "t3", 50, "", &admin).await;
+    assert_eq!(res.status, 409, "{}", res.text);
+    assert_eq!(res.body["code"], "CONFIG_WOULD_BREAK", "{}", res.text);
+    assert_eq!(
+        res.body["details"]["issues"][0]["errors"][0]["key"], "ioi.config.task.scoreIgnored",
+        "{}",
+        res.text
+    );
+
+    let res = post_test_case(&app, problem_id, "t3", 50, "?force=true", &admin).await;
+    assert_eq!(res.status, 201, "{}", res.text);
+    let issues = app
+        .get_with_token(
+            &format!("/api/v1/problems/{problem_id}/config/issues"),
+            &admin,
+        )
+        .await;
+    assert_eq!(
+        task_issue_keys(&issues.body, contest_id, problem_id),
+        vec!["ioi.config.task.scoreIgnored".to_string()],
+        "{}",
+        issues.text
+    );
 }
 
 /// A submission judged while the problem's stored configs have issues says
@@ -1554,30 +2371,6 @@ async fn a_judgement_made_while_a_config_has_issues_is_marked() {
     assert_eq!(judgement_marks(fixed).await, json!(false));
 }
 
-/// The problem's `config_issues` flag, as stored: what judging copies onto
-/// the judgements it claims.
-async fn config_issues_flag(app: &E2eTestApp, problem_id: i32) -> bool {
-    server::entity::problem::Entity::find_by_id(problem_id)
-        .one(&app.db)
-        .await
-        .unwrap()
-        .expect("the problem")
-        .config_issues
-}
-
-/// Sets the flag directly, as a stale value a recheck must correct.
-async fn set_config_issues_flag(app: &E2eTestApp, problem_id: i32, value: bool) {
-    server::entity::problem::Entity::update_many()
-        .col_expr(
-            server::entity::problem::Column::ConfigIssues,
-            sea_orm::sea_query::Expr::value(value),
-        )
-        .filter(server::entity::problem::Column::Id.eq(problem_id))
-        .exec(&app.db)
-        .await
-        .unwrap();
-}
-
 /// A change to a plugin changes which stored configs are checked, and how,
 /// so it rechecks the flag of every problem with a config of that plugin:
 /// disabling `ioi` leaves its broken config unchecked, enabling it checks it
@@ -1597,14 +2390,14 @@ async fn a_plugin_change_rechecks_the_config_issues_of_the_problems_it_configure
         )
         .await;
     assert_eq!(res.status, 200, "{}", res.text);
-    assert!(config_issues_flag(&app, problem_id).await);
+    assert!(app.config_issues_flag(problem_id).await);
 
     let res = app
         .post_with_token("/api/v1/admin/plugins/ioi/disable", &json!({}), &admin)
         .await;
     assert_eq!(res.status, 200, "{}", res.text);
     assert!(
-        !config_issues_flag(&app, problem_id).await,
+        !app.config_issues_flag(problem_id).await,
         "a disabled plugin's configs are not checked"
     );
 
@@ -1612,14 +2405,14 @@ async fn a_plugin_change_rechecks_the_config_issues_of_the_problems_it_configure
         .post_with_token("/api/v1/admin/plugins/ioi/enable", &json!({}), &admin)
         .await;
     assert_eq!(res.status, 200, "{}", res.text);
-    assert!(config_issues_flag(&app, problem_id).await);
+    assert!(app.config_issues_flag(problem_id).await);
 
-    set_config_issues_flag(&app, problem_id, false).await;
+    app.set_config_issues_flag(problem_id, false).await;
     let res = app
         .post_with_token("/api/v1/admin/plugins/ioi/reload", &json!({}), &admin)
         .await;
     assert_eq!(res.status, 200, "{}", res.text);
-    assert!(config_issues_flag(&app, problem_id).await);
+    assert!(app.config_issues_flag(problem_id).await);
 }
 
 /// A write to a contest's own configs can change what its problems' configs
@@ -1647,10 +2440,10 @@ async fn a_contest_config_write_rechecks_the_config_issues_of_its_problems() {
         }
     };
 
-    set_config_issues_flag(&app, problem_id, true).await;
+    app.set_config_issues_flag(problem_id, true).await;
     write_contest_config("sum_best_subtask").await;
     assert!(
-        !config_issues_flag(&app, problem_id).await,
+        !app.config_issues_flag(problem_id).await,
         "no config has issues, so the stale flag is cleared"
     );
 
@@ -1662,10 +2455,318 @@ async fn a_contest_config_write_rechecks_the_config_issues_of_its_problems() {
         )
         .await;
     assert_eq!(res.status, 200, "{}", res.text);
-    set_config_issues_flag(&app, problem_id, false).await;
+    app.set_config_issues_flag(problem_id, false).await;
     write_contest_config("max_submission").await;
     assert!(
-        config_issues_flag(&app, problem_id).await,
+        app.config_issues_flag(problem_id).await,
         "the broken subtask config sets the stale flag again"
     );
+}
+
+/// An IOI problem whose contest-problem config names a test case that is
+/// renamed away, so its `config_issues` flag is set. Returns the problem and
+/// the contest.
+async fn ioi_problem_with_a_config_issue(app: &E2eTestApp, admin: &str) -> (i32, i32) {
+    let (problem_id, contest_id, t2) = ioi_problem_with_two_subtasks(app, admin).await;
+    let res = app
+        .patch_with_token(
+            &format!("/api/v1/problems/{problem_id}/test-cases/{t2}?force=true"),
+            &json!({ "label": "t9" }),
+            admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert!(app.config_issues_flag(problem_id).await);
+    (problem_id, contest_id)
+}
+
+/// Removing a problem from a contest deletes its configs in that contest, so
+/// an issue only they had goes with them, and so does the flag.
+#[tokio::test(flavor = "multi_thread")]
+async fn removing_a_contest_problem_clears_the_config_issues_its_configs_had() {
+    let app = E2eTestApp::spawn().await;
+    let admin = app
+        .create_user_with_role("ioi_remove_issues_admin", "password", "admin")
+        .await;
+    let (problem_id, contest_id) = ioi_problem_with_a_config_issue(&app, &admin).await;
+
+    let res = app
+        .delete_with_token(
+            &format!("/api/v1/contests/{contest_id}/problems/{problem_id}"),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 204, "{}", res.text);
+    let issues = app
+        .get_with_token(
+            &format!("/api/v1/problems/{problem_id}/config/issues"),
+            &admin,
+        )
+        .await;
+    assert_eq!(issues.body, json!([]), "{}", issues.text);
+    assert!(!app.config_issues_flag(problem_id).await);
+}
+
+/// The bulk removal deletes the same configs, and clears the flag the same
+/// way.
+#[tokio::test(flavor = "multi_thread")]
+async fn bulk_removing_contest_problems_clears_the_config_issues_their_configs_had() {
+    let app = E2eTestApp::spawn().await;
+    let admin = app
+        .create_user_with_role("ioi_bulk_issues_admin", "password", "admin")
+        .await;
+    let (problem_id, contest_id) = ioi_problem_with_a_config_issue(&app, &admin).await;
+
+    let res = app
+        .delete_with_body_and_token(
+            &format!("/api/v1/contests/{contest_id}/problems/bulk"),
+            &json!({ "problem_ids": [problem_id] }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert!(!app.config_issues_flag(problem_id).await);
+}
+
+/// Deleting a contest deletes its configs and those of its problems in it,
+/// so the flag those configs set clears.
+#[tokio::test(flavor = "multi_thread")]
+async fn deleting_a_contest_clears_the_config_issues_its_configs_had() {
+    let app = E2eTestApp::spawn().await;
+    let admin = app
+        .create_user_with_role("ioi_contest_delete_issues_admin", "password", "admin")
+        .await;
+    let (problem_id, contest_id) = ioi_problem_with_a_config_issue(&app, &admin).await;
+
+    let res = app
+        .delete_with_token(&format!("/api/v1/contests/{contest_id}"), &admin)
+        .await;
+    assert_eq!(res.status, 204, "{}", res.text);
+    assert!(!app.config_issues_flag(problem_id).await);
+}
+
+/// A server start loads plugins that may check configs differently than the
+/// ones that checked them last, and finds configs no running server checked
+/// (a restored bundle's), so it rechecks the flag of every problem with a
+/// stored config, both ways.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_start_rechecks_the_config_issues_of_every_configured_problem() {
+    let app = E2eTestApp::spawn().await;
+    let admin = app
+        .create_user_with_role("ioi_start_issues_admin", "password", "admin")
+        .await;
+    let (broken, _) = ioi_problem_with_a_config_issue(&app, &admin).await;
+    let (clean, _, _) = ioi_problem_with_two_subtasks(&app, &admin).await;
+    app.set_config_issues_flag(broken, false).await;
+    app.set_config_issues_flag(clean, true).await;
+
+    app.restart_plugins().await;
+    assert!(app.config_issues_flag(broken).await);
+    assert!(!app.config_issues_flag(clean).await);
+}
+
+/// The keys of every error the issues list for `ioi/task` of
+/// `contest_id:problem_id`, in order; empty when it lists none.
+fn task_issue_keys(issues: &serde_json::Value, contest_id: i32, problem_id: i32) -> Vec<String> {
+    issues
+        .as_array()
+        .expect("an array")
+        .iter()
+        .filter(|issue| {
+            issue["plugin_id"] == "ioi"
+                && issue["namespace"] == "task"
+                && issue["ref_id"] == format!("{contest_id}:{problem_id}")
+        })
+        .flat_map(|issue| issue["errors"].as_array().expect("errors").clone())
+        .map(|error| error["key"].as_str().unwrap_or_default().to_string())
+        .collect()
+}
+
+/// A problem IOI judging would refuse is a config issue as soon as an IOI
+/// contest uses it, whether or not a task config is stored: the plugin that
+/// provides the contest's type checks its defaults there. The condition is
+/// the data's, not the config's, so a task config is stored meanwhile, and
+/// the issue clears once the data is ready.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_ioi_problem_with_nothing_to_judge_is_a_config_issue_with_no_config_stored() {
+    let app = E2eTestApp::spawn().await;
+    let admin = app
+        .create_user_with_role("ioi_unready_admin", "password", "admin")
+        .await;
+    let problem_id = app.create_problem(&admin, "IOI Unready").await;
+    let contest_id = app
+        .create_typed_contest(&admin, "IOI Unready Contest", "icpc", true, true)
+        .await;
+    app.add_problem_to_contest(contest_id, problem_id, &admin)
+        .await;
+    let problem_issues = format!("/api/v1/problems/{problem_id}/config/issues");
+    let contest_issues = format!("/api/v1/contests/{contest_id}/config/issues");
+    let keys = |path: &str| {
+        let (app, admin, path) = (&app, admin.clone(), path.to_string());
+        async move {
+            let res = app.get_with_token(&path, &admin).await;
+            assert_eq!(res.status, 200, "{}", res.text);
+            task_issue_keys(&res.body, contest_id, problem_id)
+        }
+    };
+    assert!(keys(&problem_issues).await.is_empty());
+    assert!(!app.config_issues_flag(problem_id).await);
+
+    let res = app
+        .patch_with_token(
+            &format!("/api/v1/contests/{contest_id}"),
+            &json!({ "contest_type": "ioi" }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let no_test_cases = vec!["ioi.config.task.problemHasNoTestCases".to_string()];
+    assert_eq!(keys(&problem_issues).await, no_test_cases);
+    assert_eq!(keys(&contest_issues).await, no_test_cases);
+    assert!(
+        app.config_issues_flag(problem_id).await,
+        "the contest's new type checks the problem"
+    );
+
+    // A test case that scores nothing leaves nothing to judge; no config is
+    // stored yet, so the change needs no confirmation.
+    let res = app
+        .post_with_token(
+            &format!("/api/v1/problems/{problem_id}/test-cases"),
+            &json!({
+                "input": "1 2",
+                "expected_output": "3",
+                "score": 0,
+                "is_sample": false,
+            }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 201, "{}", res.text);
+    let weightless = res.id();
+
+    let task = format!("/api/v1/contests/{contest_id}/problems/{problem_id}/config/ioi/task");
+    let res = app
+        .put_with_token(&task, &json!({ "config": { "subtasks": [] } }), &admin)
+        .await;
+    assert_eq!(
+        res.status, 200,
+        "data that is not ready refuses no config: {}",
+        res.text
+    );
+    assert_eq!(
+        keys(&problem_issues).await,
+        vec!["ioi.config.task.nothingToScore".to_string()]
+    );
+    assert!(app.config_issues_flag(problem_id).await);
+
+    let res = app
+        .patch_with_token(
+            &format!("/api/v1/problems/{problem_id}/test-cases/{weightless}"),
+            &json!({ "score": 10 }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert!(keys(&problem_issues).await.is_empty());
+    assert!(keys(&contest_issues).await.is_empty());
+    assert!(!app.config_issues_flag(problem_id).await);
+
+    let res = app.delete_with_token(&task, &admin).await;
+    assert_eq!(res.status, 204, "{}", res.text);
+    let other = app.create_problem(&admin, "IOI Unready Too").await;
+    app.add_problem_to_contest_with_label(contest_id, other, "B", &admin)
+        .await;
+    assert!(
+        app.config_issues_flag(other).await,
+        "joining an IOI contest checks the problem"
+    );
+    assert!(!app.config_issues_flag(problem_id).await);
+}
+
+/// A config write holds the problem's row lock, the lock a test-data change
+/// holds, from its check until it commits: a rename that commits while the
+/// write waits is what the write is checked against, so a config naming the
+/// old label is stored with its issue listed and the problem flagged, never
+/// stored as clean.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_config_write_is_checked_against_test_data_a_concurrent_change_commits() {
+    use sea_orm::{ConnectionTrait, DbBackend, Statement, TransactionTrait};
+
+    let app = E2eTestApp::spawn().await;
+    let admin = app
+        .create_user_with_role("ioi_locked_write_admin", "password", "admin")
+        .await;
+    let problem_id = app.create_problem(&admin, "IOI Locked Write").await;
+    create_labelled_test_case(&app, problem_id, "t1", &admin).await;
+    let t2 = create_labelled_test_case(&app, problem_id, "t2", &admin).await;
+    let contest_id = app
+        .create_typed_contest(&admin, "IOI Locked Write Contest", "ioi", true, true)
+        .await;
+    app.add_problem_to_contest(contest_id, problem_id, &admin)
+        .await;
+
+    // A test-data change in flight: it holds the problem's row lock and has
+    // renamed `t2`, uncommitted.
+    let edit = app.db.begin().await.expect("begin");
+    edit.execute_unprepared(&format!(
+        "SELECT id FROM problem WHERE id = {problem_id} FOR UPDATE"
+    ))
+    .await
+    .expect("lock the problem");
+    edit.execute_unprepared(&format!(
+        "UPDATE test_case SET label = 't9' WHERE id = {t2}"
+    ))
+    .await
+    .expect("rename t2");
+
+    let path = format!("/api/v1/contests/{contest_id}/problems/{problem_id}/config/ioi/task");
+    let body = json!({ "config": { "subtasks": [{ "name": "S", "test_cases": ["t2"] }] } });
+    let write = app.put_with_token(&path, &body, &admin);
+    tokio::pin!(write);
+    let waits_on_a_lock = || async {
+        app.db
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT count(*) AS n FROM pg_stat_activity \
+                 WHERE datname = current_database() AND wait_event_type = 'Lock'",
+            ))
+            .await
+            .expect("pg_stat_activity")
+            .expect("a row")
+            .try_get::<i64>("", "n")
+            .expect("n")
+            > 0
+    };
+    loop {
+        tokio::select! {
+            res = &mut write => panic!(
+                "the write finished while a test-data change held the problem's lock: {}",
+                res.text
+            ),
+            waiting = waits_on_a_lock() => if waiting { break },
+        }
+    }
+    edit.commit().await.expect("commit the rename");
+
+    let res = write.await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let issues = app
+        .get_with_token(
+            &format!("/api/v1/problems/{problem_id}/config/issues"),
+            &admin,
+        )
+        .await;
+    assert_eq!(
+        task_issue_keys(&issues.body, contest_id, problem_id),
+        vec![
+            "ioi.config.task.unknownTestCase".to_string(),
+            "ioi.config.task.scoreIgnored".to_string(),
+            "ioi.config.task.scoreIgnored".to_string(),
+            "ioi.config.task.nothingToScore".to_string(),
+        ],
+        "the write was checked against the renamed test case: {}",
+        issues.text
+    );
+    assert!(app.config_issues_flag(problem_id).await);
 }

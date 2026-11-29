@@ -1,7 +1,7 @@
 //! Transitions that create judgements or move "current" between them.
 
+use common::SubmissionStatus;
 use common::db::DatabaseTransaction;
-use common::{SubmissionDlqErrorCode, SubmissionStatus};
 use sea_orm::sea_query::Expr;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, ExprTrait,
@@ -10,7 +10,7 @@ use sea_orm::{
 
 use super::unit::mirror_current;
 use crate::dlq::{DlqService, DlqSubject};
-use crate::entity::{submission, submission_judgement, test_case_result};
+use crate::entity::{problem, submission, submission_judgement, test_case_result};
 
 /// Chainable on `submission::Entity::update_many()`: allocates one fresh
 /// judge epoch per matched submission. The new epoch is the returned row's
@@ -153,7 +153,7 @@ pub(crate) async fn open_judgement(
             triggered_by_user_id,
             target_worker_id,
         } => {
-            supersede_current_judgement(txn, submission_id, SupersededBy::Rejudge).await?;
+            supersede_current_judgement(txn, submission_id).await?;
             let target = target_worker_id.unwrap_or_else(|| sub.target_worker_id.clone());
             let judgement = new_judgement(&sub, version, true, Some(triggered_by_user_id), target)
                 .insert(txn)
@@ -186,46 +186,26 @@ async fn next_version<C: ConnectionTrait>(txn: &C, submission_id: i32) -> Result
     Ok(max.unwrap_or(0).saturating_add(1))
 }
 
-/// Why a current judgement stops being current.
-#[derive(Clone, Copy)]
-enum SupersededBy {
-    Rejudge,
-    AppliedJudgement,
-}
-
-impl SupersededBy {
-    fn message(self) -> &'static str {
-        match self {
-            SupersededBy::Rejudge => "Superseded by rejudge",
-            SupersededBy::AppliedJudgement => "Superseded by an applied judgement",
-        }
-    }
-}
-
 /// Takes the submission's current judgement out of service in one
 /// statement: clears `is_current` and, if it was not finalized, finalizes it
-/// as `SystemError`. A finalized judgement accepts no plugin writes and is
-/// never dispatched again; an already finalized one keeps its verdict as
-/// version history.
+/// as `Superseded`: it never got a verdict, so it is history, not a result
+/// ([`apply_judgement`] refuses it, and no retry takes it). A finalized
+/// judgement accepts no plugin writes and is never dispatched again; an
+/// already finalized one keeps its verdict as version history.
 async fn supersede_current_judgement<C: ConnectionTrait>(
     txn: &C,
     submission_id: i32,
-    reason: SupersededBy,
 ) -> Result<(), DbErr> {
     txn.execute_raw(Statement::from_sql_and_values(
         DbBackend::Postgres,
         r#"UPDATE submission_judgement SET
                is_current = FALSE,
                status = CASE WHEN is_finalized THEN status ELSE $1 END,
-               error_code = CASE WHEN is_finalized THEN error_code ELSE $2 END,
-               error_message = CASE WHEN is_finalized THEN error_message ELSE $3 END,
                finalized_at = CASE WHEN is_finalized THEN finalized_at ELSE NOW() END,
                is_finalized = TRUE
-           WHERE submission_id = $4 AND is_current = TRUE"#,
+           WHERE submission_id = $2 AND is_current = TRUE"#,
         [
-            SubmissionStatus::SystemError.to_string().into(),
-            SubmissionDlqErrorCode::SUPERSEDED.into(),
-            reason.message().into(),
+            SubmissionStatus::Superseded.to_string().into(),
             submission_id.into(),
         ],
     ))
@@ -235,24 +215,45 @@ async fn supersede_current_judgement<C: ConnectionTrait>(
 
 /// Outcome of `apply_judgement`.
 pub(crate) enum ApplyJudgement {
-    Applied(Box<submission::Model>),
+    /// The submission as it is now, showing the applied judgement, and the
+    /// `max_judge_epoch` the apply allocated: unique to this apply, it names
+    /// the result's after-judging event.
+    Applied {
+        submission: Box<submission::Model>,
+        generation: i32,
+    },
     SubmissionNotFound,
     JudgementNotFound,
     NotFinalized,
+    /// It was superseded before it got a verdict: there is no result to show.
+    Superseded,
+    /// It was judged against inputs the problem has changed since (its
+    /// `inputs_version` is not the problem's), and the apply was not forced:
+    /// its verdicts would show beside inputs they were not judged with.
+    OtherInputs,
 }
 
 /// Makes a finalized judgement the submission's current one, in the
-/// caller's transaction.
+/// caller's transaction. A superseded judgement never had a result and is
+/// refused, and so, unless `force`, is one judged against inputs the problem
+/// has changed since (`judging::inputs`); a forced one is marked
+/// `judged_on_earlier_inputs`.
 ///
-/// The judgement becomes current under a FRESH epoch, never its own older
-/// one: copying it back would move `judge_epoch` backwards and reuse an
-/// `after_judging:{id}:{epoch}` dedupe key that already fired. Its kept
-/// `test_case_result` rows move to the new epoch with it, so plugins that
-/// join results to their judgement on the epoch still find them.
+/// The judgement keeps its own epoch: the epoch names the attempt its
+/// results belong to, so every result row keyed by (judgement, epoch), the
+/// host's `test_case_result` and every plugin's own, stays the applied
+/// judgement's without being re-keyed. The submission shows that epoch again
+/// (`judge_epoch` follows the current judgement); nothing can write the
+/// finalized judgement under it, and epochs stay unique per submission
+/// because they are only ever allocated from `max_judge_epoch`. The apply
+/// still allocates from it: the bump locks the submission row against a
+/// rejudge or discard, and the value it takes names this apply's
+/// after-judging event (a re-applied judgement's hooks fire again).
 pub(crate) async fn apply_judgement(
     txn: &DatabaseTransaction,
     submission_id: i32,
     judgement_id: i32,
+    force: bool,
 ) -> Result<ApplyJudgement, DbErr> {
     // Allocating first also locks the submission row for the rest of the
     // transaction, serializing this against rejudge and discard.
@@ -276,27 +277,52 @@ pub(crate) async fn apply_judgement(
     if !judgement.is_finalized {
         return Ok(ApplyJudgement::NotFinalized);
     }
+    if judgement.status == SubmissionStatus::Superseded {
+        return Ok(ApplyJudgement::Superseded);
+    }
+    let inputs_version: Option<i32> = problem::Entity::find_by_id(sub.problem_id)
+        .select_only()
+        .column(problem::Column::InputsVersion)
+        .into_tuple()
+        .one(txn)
+        .await?;
+    // The plugins it is judged by as they are now: a plugin-scope
+    // judging-input config changed since moves its plugin's epoch.
+    let epochs_now: Option<serde_json::Value> = txn
+        .query_one_raw(sea_orm::Statement::from_sql_and_values(
+            sea_orm::DbBackend::Postgres,
+            format!(
+                "SELECT {epochs} AS epochs FROM {from} WHERE u.id = $1",
+                epochs = super::Unit::plugin_epochs(),
+                from = super::Unit::Judgement.scan_from(),
+            ),
+            [judgement.id.into()],
+        ))
+        .await?
+        .map(|row| row.try_get("", "epochs"))
+        .transpose()?;
+    let earlier_inputs = inputs_version != Some(judgement.inputs_version)
+        || epochs_moved(&judgement.plugin_epochs, epochs_now.as_ref());
+    if earlier_inputs && !force {
+        return Ok(ApplyJudgement::OtherInputs);
+    }
 
-    supersede_current_judgement(txn, submission_id, SupersededBy::AppliedJudgement).await?;
+    supersede_current_judgement(txn, submission_id).await?;
     submission_judgement::Entity::update_many()
         .col_expr(submission_judgement::Column::IsCurrent, Expr::value(true))
         .col_expr(
-            submission_judgement::Column::JudgeEpoch,
-            Expr::value(sub.max_judge_epoch),
+            submission_judgement::Column::JudgedOnEarlierInputs,
+            Expr::value(earlier_inputs),
         )
         .filter(submission_judgement::Column::Id.eq(judgement_id))
         .exec(txn)
         .await?;
-    test_case_result::Entity::update_many()
-        .col_expr(
-            test_case_result::Column::JudgeEpoch,
-            Expr::value(sub.max_judge_epoch),
-        )
-        .filter(test_case_result::Column::JudgementId.eq(judgement_id))
-        .exec(txn)
-        .await?;
+    let generation = sub.max_judge_epoch;
     let sub = mirror_current(txn, submission_id).await?;
-    Ok(ApplyJudgement::Applied(Box::new(sub)))
+    Ok(ApplyJudgement::Applied {
+        submission: Box::new(sub),
+        generation,
+    })
 }
 
 /// Outcome of `discard_judgement`.
@@ -350,4 +376,37 @@ pub(crate) async fn discard_judgement(
         .resolve_subject(DlqSubject::Judgement(judgement_id), operator_id)
         .await?;
     Ok(DiscardJudgement::Discarded)
+}
+
+/// Whether the plugins a judgement was judged by, with their inputs epochs
+/// (`stamped`), are not the plugins that judge its work now with theirs
+/// (`now`; none read as none): another plugin judging it (a provider switch)
+/// or one of them at another epoch (a plugin-scope judging-input config
+/// changed) means it was judged on other inputs.
+fn epochs_moved(stamped: &serde_json::Value, now: Option<&serde_json::Value>) -> bool {
+    let none = serde_json::json!({});
+    stamped != now.unwrap_or(&none)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::epochs_moved;
+    use serde_json::json;
+
+    /// The epochs moved when the judgement's plugins are not the plugins
+    /// that judge its work now, or when one of them is at another epoch: a
+    /// provider switch counts, even when both plugins are at epoch 0.
+    #[test]
+    fn the_epochs_moved_when_the_plugins_or_an_epoch_differ() {
+        let stamped = json!({"judge": 2});
+        assert!(!epochs_moved(&stamped, Some(&json!({"judge": 2}))));
+        assert!(epochs_moved(&stamped, Some(&json!({"judge": 3}))));
+        assert!(epochs_moved(
+            &json!({"judge": 0}),
+            Some(&json!({"other": 0}))
+        ));
+        assert!(epochs_moved(&json!({}), Some(&json!({"judge": 0}))));
+        assert!(epochs_moved(&stamped, Some(&json!({}))));
+        assert!(!epochs_moved(&json!({}), None));
+    }
 }

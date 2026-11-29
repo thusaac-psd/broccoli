@@ -62,8 +62,9 @@
 //!
 //! # Epochs
 //!
-//! A judge epoch is the fencing token of one dispatch of one unit. Every
-//! judgement epoch is allocated from `submission.max_judge_epoch`, bumped in
+//! A judge epoch is the fencing token of one dispatch of one unit and names
+//! the attempt its results belong to; applying a judgement keeps its epoch
+//! (see `apply_judgement`). Every judgement epoch is allocated from `submission.max_judge_epoch`, bumped in
 //! SQL inside an UPDATE of the submission row, so concurrent allocators for
 //! one submission serialize on its row lock and two judgements of a
 //! submission never share an epoch. A code run has one row per run, so its
@@ -76,12 +77,15 @@
 //! counts requeues after it was abandoned (budget `max_dispatch_retries`);
 //! a submission's `system_error_retries` counts system-error retries since
 //! the last rejudge (budget `max_system_error_retries`). Only a failure of
-//! judging the submission spends it: a system error is classed by its error
-//! code (see `fault`). An attempt the platform lost (the queue was
+//! judging the submission spends it. A system error's class is decided where
+//! the failure is observed and recorded with it, never read back from its
+//! error code (see `fault`). An attempt the platform lost (the queue was
 //! unreachable or lost an operation, or no worker could run it) is never
-//! finalized: it goes back to the queue for free, while a platform
-//! misconfiguration that fails every attempt alike stands at once and is
-//! dead-lettered.
+//! finalized: it goes back to the queue for free. A failure every attempt
+//! repeats (a refusal, a checker that fails, a problem its plugin says
+//! cannot be judged) stands at once: the judgement records it
+//! (`error_stands`), the retry never re-judges it and the submission shows
+//! it. A judging failure whose budget is spent is confirmed the same way.
 //!
 //! # Locks
 //!
@@ -91,7 +95,9 @@
 //! each other in a cycle.
 
 mod budget;
+mod dispatch;
 mod fault;
+mod inputs;
 mod notify;
 mod open;
 mod plugin_writes;
@@ -99,11 +105,18 @@ mod unit;
 
 #[cfg(test)]
 #[allow(clippy::disallowed_methods)] // Fixtures are stamped with real time.
-mod tests;
+pub(crate) mod tests;
 
 pub(crate) use budget::RetryBudget;
+pub use dispatch::{Dispatch, DispatchedUnit, LiveDispatches, LiveUnit, NotOwned};
+#[cfg(test)]
 pub(crate) use fault::SystemErrorClass;
+pub(crate) use fault::{CallEnd, DispatchFailure};
 pub use fault::{DispatchFault, DispatchFaults};
+pub use inputs::RESTORING;
+#[cfg(test)]
+pub(crate) use inputs::expected::install as install_inputs_triggers;
+pub(crate) use inputs::stamp_inputs_version;
 pub use notify::CLAIM_CHANNEL;
 pub(crate) use notify::ClaimWake;
 #[cfg(test)]
@@ -117,8 +130,8 @@ pub(crate) use plugin_writes::{
     SqlBindSink, as_recorded, code_run_write, code_run_write_fence, judgement_write, write_fence,
 };
 pub(crate) use unit::{
-    Abandoned, ClaimedCodeRun, ClaimedJudgement, claim_code_runs, claim_judgements, fail_dispatch,
-    reclaim_abandoned, refresh_leases, resolve_if_settled, retry_system_errors,
+    Abandoned, ClaimLimit, Claimed, ClaimedJudgement, ClaimedUnit, claim_code_runs,
+    claim_judgements, fail_dispatch, reclaim_abandoned, resolve_if_settled, retry_system_errors,
 };
 pub(crate) use unit::{DispatchFailed, SystemErrorPass};
-pub use unit::{Unit, UnitCounts, count_in_flight, release_leases};
+pub use unit::{Unit, UnitCounts, refresh_leases, release_leases};

@@ -59,19 +59,11 @@ pub async fn detect_once(state: &AppState, config: &DlqConfig) -> anyhow::Result
     };
     let budget = RetryBudget::new(state.config.server.max_dispatch_retries);
     // Recovery requeues for the claim fiber, which leaves work to a replica
-    // that can judge it; selecting the same way keeps a replica from burning
-    // retries on work it cannot judge.
-    let local = crate::dispatcher::local_contest_types(state).await;
+    // that can judge it, so any replica recovers any stuck work.
     for unit in [Unit::Judgement, Unit::CodeRun] {
-        let reclaimed = judging::reclaim_abandoned(
-            &state.db,
-            unit,
-            abandoned,
-            budget,
-            DETECT_BATCH_SIZE,
-            &local,
-        )
-        .await?;
+        let reclaimed =
+            judging::reclaim_abandoned(&state.db, unit, abandoned, budget, DETECT_BATCH_SIZE)
+                .await?;
         if reclaimed.requeued > 0 || reclaimed.exhausted > 0 {
             warn!(
                 ?unit,
@@ -84,8 +76,9 @@ pub async fn detect_once(state: &AppState, config: &DlqConfig) -> anyhow::Result
     Ok(())
 }
 
-/// Warns about queued work older than the threshold. Work of a parked contest
-/// type waits for its provider on purpose and is not counted.
+/// Warns about queued work older than the threshold. Parked work (a plugin
+/// it needs has no enabled provider, see `Unit::runnable`) waits for its
+/// provider on purpose and is not counted.
 async fn observe_old_queued_backlog(db: &DatabaseConnection) -> anyhow::Result<()> {
     for unit in [Unit::Judgement, Unit::CodeRun] {
         let row = db
@@ -98,7 +91,7 @@ async fn observe_old_queued_backlog(db: &DatabaseConnection) -> anyhow::Result<(
                        AND {open}",
                     from = unit.scan_from(),
                     queued = crate::dispatcher::QUEUED_PREDICATE,
-                    open = crate::plugin_lifecycle::contest_type_open(unit.contest_type()),
+                    open = unit.runnable(),
                 ),
                 [(QUEUED_OBSERVABILITY_THRESHOLD_SECS as f64).into()],
             ))

@@ -10,7 +10,7 @@
 //! Parsing and unpacking walk the archive through the same function, so the
 //! two can never disagree about which entries are allowed.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
@@ -69,9 +69,10 @@ impl std::fmt::Debug for PluginArchive {
 impl PluginArchive {
     /// Validate `bytes` as a plugin archive: the size limits, the entry
     /// types (regular files and directories only), the layout, that every
-    /// path stays inside the plugin root, that `plugin.toml` parses and
-    /// declares valid routes, and that every path it names is inside the
-    /// plugin root and its server entry point is in the archive.
+    /// path stays inside the plugin root, that the plugin builds the entry
+    /// loading it would (`PluginEntry::read`: its manifest, config schemas
+    /// and translations), and that every path it names is inside the plugin
+    /// root and its server entry point is in the archive.
     pub fn parse(bytes: impl Into<Bytes>) -> Result<Self, ArchiveError> {
         let bytes: Bytes = bytes.into();
         if bytes.len() > MAX_ARCHIVE_BYTES {
@@ -100,9 +101,24 @@ impl PluginArchive {
         let manifest_source =
             manifest_source.ok_or_else(|| reject(format!("Archive has no {id}/plugin.toml")))?;
         let manifest = parse_manifest(&manifest_source).map_err(|e| reject(e.to_string()))?;
-        // Route and timer declarations are checked without touching disk.
-        PluginEntry::new(id.to_string(), PathBuf::new(), manifest.clone())
-            .map_err(|e| reject(e.to_string()))?;
+        let texts = text_files(&bytes, &manifest)?;
+        // The entry loading builds (the manifest with its config schema
+        // includes, its routes and timers, its translations), from the
+        // archive's files instead of a directory.
+        let entry = PluginEntry::read(id.to_string(), PathBuf::new(), |path| {
+            if path == "plugin.toml" {
+                return Ok(manifest_source.clone());
+            }
+            if !stays_inside(Path::new(path)) {
+                return Err(format!("'{path}' escapes plugin directory"));
+            }
+            texts
+                .get(&normalized(Path::new(path)))
+                .cloned()
+                .ok_or_else(|| format!("'{path}' is not in the archive"))
+        })
+        .map_err(|e| reject(e.to_string()))?;
+        let manifest = entry.manifest;
         for path in manifest.loaded_paths() {
             if !stays_inside(Path::new(path)) {
                 return Err(reject(format!(
@@ -165,6 +181,50 @@ impl PluginArchive {
         })?;
         Ok(root)
     }
+}
+
+/// The text files besides `plugin.toml` that loading `manifest` reads
+/// (its included config schemas and its translation files), keyed by their
+/// [`normalized`] path inside the plugin root.
+fn text_files(
+    bytes: &[u8],
+    manifest: &PluginManifest,
+) -> Result<HashMap<PathBuf, String>, ArchiveError> {
+    let wanted: BTreeSet<PathBuf> = manifest
+        .config
+        .values()
+        .filter_map(|ns| ns.schema.as_deref())
+        .chain(manifest.translations.values().map(String::as_str))
+        .map(|path| normalized(Path::new(path)))
+        .collect();
+    let mut found = HashMap::new();
+    if wanted.is_empty() {
+        return Ok(found);
+    }
+    walk(bytes, |path, file| {
+        if let Some(reader) = file
+            && wanted.contains(path)
+        {
+            let mut source = String::new();
+            reader.read_to_string(&mut source).map_err(|e| {
+                if e.kind() == std::io::ErrorKind::InvalidData {
+                    reject(format!("{} is not valid UTF-8 text", path.display()))
+                } else {
+                    unreadable(e)
+                }
+            })?;
+            found.insert(path.to_path_buf(), source);
+        }
+        Ok(())
+    })?;
+    Ok(found)
+}
+
+/// `path` without `.` components, as [`walk`] names archive entries.
+fn normalized(path: &Path) -> PathBuf {
+    path.components()
+        .filter(|c| matches!(c, Component::Normal(_)))
+        .collect()
 }
 
 /// Whether a manifest-relative path stays inside the plugin directory.
@@ -541,6 +601,71 @@ permissions = ["storage"]
         let manifest = MANIFEST.replace("demo.wasm", "../demo.wasm");
         let bytes = archive(&[Item::File("demo/plugin.toml", manifest.as_bytes())]);
         assert!(error(bytes).contains("outside the plugin directory"));
+    }
+
+    /// An archive's included config schema is checked as loading checks it,
+    /// so one loading would refuse is refused at upload.
+    #[test]
+    fn checks_included_config_schemas_as_loading_does() {
+        let manifest = format!(
+            "{MANIFEST}\n[config.settings]\nscopes = [\"plugin\"]\nschema = \"./config/settings.toml\"\n"
+        );
+        let with_schema = |schema: &str| {
+            archive(&[
+                Item::File("demo/plugin.toml", manifest.as_bytes()),
+                Item::File("demo/demo.wasm", b"\0asm"),
+                Item::File("demo/config/settings.toml", schema.as_bytes()),
+            ])
+        };
+        let invalid = "[limit]\ntype = \"integer\"\nmin = 5\ndefault = 1\n";
+        let message = error(with_schema(invalid));
+        assert!(message.contains("must be at least 5"), "{message}");
+        let dir = tempfile::tempdir().unwrap();
+        let root =
+            PluginArchive::parse(with_schema(&invalid.replace("default = 1", "default = 7")))
+                .expect("a valid included schema uploads")
+                .unpack(&dir.path().join("x"))
+                .unwrap();
+        let loaded = PluginEntry::from_dir(&root).unwrap();
+        assert_eq!(loaded.manifest.config["settings"].properties.len(), 1);
+
+        let bytes = archive(&[
+            Item::File("demo/plugin.toml", manifest.as_bytes()),
+            Item::File("demo/demo.wasm", b"\0asm"),
+        ]);
+        assert!(error(bytes).contains("is not in the archive"));
+    }
+
+    /// An archive's translation files are checked as loading checks them,
+    /// so one whose keys loading would refuse is refused at upload, and one
+    /// that uploads loads.
+    #[test]
+    fn checks_translations_as_loading_does() {
+        let manifest = format!("{MANIFEST}\n[translations]\nen = \"i18n/en.toml\"\n");
+        let with_pack = |pack: &str| {
+            archive(&[
+                Item::File("demo/plugin.toml", manifest.as_bytes()),
+                Item::File("demo/demo.wasm", b"\0asm"),
+                Item::File("demo/i18n/en.toml", pack.as_bytes()),
+            ])
+        };
+        let message = error(with_pack("'nav.signIn' = \"Hijacked\"\n"));
+        assert!(message.contains("nav.signIn"), "{message}");
+        assert!(error(with_pack("'demo.title' = [1]\n")).contains("i18n/en.toml"));
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = PluginArchive::parse(with_pack("'demo.title' = \"Demo\"\n"))
+            .expect("a plugin's own keys upload")
+            .unpack(&dir.path().join("x"))
+            .unwrap();
+        let loaded = PluginEntry::from_dir(&root).unwrap();
+        assert_eq!(loaded.translations.len(), 1);
+
+        let bytes = archive(&[
+            Item::File("demo/plugin.toml", manifest.as_bytes()),
+            Item::File("demo/demo.wasm", b"\0asm"),
+        ]);
+        assert!(error(bytes).contains("i18n/en.toml"));
     }
 
     #[test]

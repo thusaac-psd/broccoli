@@ -18,6 +18,13 @@
 //! call) carries a `visibility-bypass-audited:` comment directly above it or
 //! above the `use` line that opens its group.
 //!
+//! No host function turns an error it met into a message: it keeps the error
+//! as the source of the one it returns, so the outage rule
+//! (`server::host_funcs::host_db`) sees a database outage wherever it is.
+//! No code under `packages/server/src/host_funcs/` outside its tests passes a
+//! caught error (`e`, `err`, `error`, `other`) to `extism::Error::msg` or
+//! `HostDbResponse::err` as text, or answers with the bare `"Database error"`.
+//!
 //! Outside the entity module, every `pub use` or `pub(crate) use` that
 //! re-exports from `crate::entity` carries the same audit marker, so no
 //! module becomes an unreviewed facade over the entity tables.
@@ -84,6 +91,245 @@ fn match_is_inside_identifier(line: &str, match_start: usize) -> bool {
 /// exempt from the scan, so documentation may mention the token.
 fn line_is_comment(line: &str) -> bool {
     line.trim_start().starts_with("//")
+}
+
+/// The lines of `code` that turn a caught error into text for the guest
+/// (see the module docs). `host_db.rs` is the one place a statement's own
+/// error becomes the plugin's answer.
+fn stringified_errors(code: &str) -> Vec<String> {
+    const ERRORS: [&str; 4] = ["e", "err", "error", "other"];
+    let mut found = Vec::new();
+    for line in code.lines() {
+        if line_is_comment(line) {
+            continue;
+        }
+        let stringifies = |callee: &str| {
+            let mut from = 0;
+            while let Some(rel) = line[from..].find(callee) {
+                let start = from + rel + callee.len();
+                // The rest of the statement on this line.
+                let call = &line[start..];
+                let call = call.split(';').next().unwrap_or(call);
+                for name in ERRORS {
+                    if call.starts_with(&format!("{name}.to_string()"))
+                        || call.contains(&format!("{{{name}}}"))
+                        || call.contains(&format!("{{{name}:?}}"))
+                        || call.contains(&format!(", {name})"))
+                    {
+                        return true;
+                    }
+                }
+                from = start;
+            }
+            false
+        };
+        if stringifies("Error::msg(")
+            || stringifies("HostDbResponse::err(")
+            || line.contains("\"Database error\"")
+        {
+            found.push(line.trim().to_string());
+        }
+    }
+    found
+}
+
+#[test]
+fn host_functions_keep_the_errors_they_meet_as_sources() {
+    let mut files = Vec::new();
+    collect_rs_files(&host_funcs_root(), &mut files);
+    let mut offenders = Vec::new();
+    for path in &files {
+        if path.file_name().is_some_and(|name| name == "host_db.rs") {
+            continue;
+        }
+        let contents = fs::read_to_string(path).unwrap();
+        // Tests may build any error they like.
+        let code = contents.split("#[cfg(test)]").next().unwrap();
+        for line in stringified_errors(code) {
+            offenders.push(format!("{}: {line}", path.display()));
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "host functions must keep an error they meet as its source \
+         (`extism::Error::new(e).context(..)`, `host_db::failed`, `host_db::settle`):\n{}",
+        offenders.join("\n")
+    );
+    // The scan sees each shape it forbids.
+    for shape in [
+        "map_err(|e| extism::Error::msg(e.to_string()))",
+        "map_err(|e| extism::Error::msg(format!(\"x: {e}\")))",
+        "map_err(|e| extism::Error::msg(format!(\"x: {}\", e)))",
+        "Err(error) => HostDbResponse::err(error.to_string()).to_json_string(),",
+        "extism::Error::msg(\"Database error\")",
+    ] {
+        assert_eq!(stringified_errors(shape).len(), 1, "{shape}");
+    }
+    assert!(
+        stringified_errors("extism::Error::msg(format!(\"{plugin_id} is not enabled\"))")
+            .is_empty()
+    );
+}
+
+/// The call that opens at the start of `code` (`name(...)`), through its
+/// own closing parenthesis: parentheses inside string literals do not
+/// count, so a call ends where it ends and not at a later statement's.
+fn call_at(code: &str) -> &str {
+    let mut depth = 0usize;
+    let mut in_string = false;
+    let mut escaped = false;
+    for (at, c) in code.char_indices() {
+        if in_string {
+            match (escaped, c) {
+                (true, _) => escaped = false,
+                (false, '\\') => escaped = true,
+                (false, '"') => in_string = false,
+                _ => {}
+            }
+            continue;
+        }
+        match c {
+            '"' => in_string = true,
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return &code[..=at];
+                }
+            }
+            _ => {}
+        }
+    }
+    code
+}
+
+/// The log macros, at every level.
+const LOG_MACROS: [&str; 5] = ["error!(", "warn!(", "info!(", "debug!(", "trace!("];
+
+/// What in a log call's arguments carries an error's text. A host's own
+/// error on a line about a plugin is logged as the `host_error` field.
+const ERROR_VALUES: [&str; 11] = [
+    "error = ", "error=", "{e}", "{e:", "{err", "{error", "%e,", "?e,", "%err", "{:?}", ", error)",
+];
+
+/// The log calls in `code`, at any level, that name a plugin and carry an
+/// error's text, and the internal errors that carry a plugin's answer, each
+/// by its first line.
+fn plugin_text_in_log(code: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    for log in LOG_MACROS {
+        for (start, _) in code.match_indices(log) {
+            // `tracing::error!(`, `error!(`, but not `my_error!(`.
+            let before = code[..start].chars().next_back();
+            if before.is_some_and(|c| c.is_alphanumeric() || c == '_') {
+                continue;
+            }
+            let call = call_at(&code[start..]);
+            let call_without_host_errors = without_host_errors(call);
+            let carries_error = ERROR_VALUES
+                .iter()
+                .any(|value| call_without_host_errors.contains(value));
+            if call.contains("plugin_id") && carries_error {
+                found.push(call.lines().next().unwrap_or_default().trim().to_string());
+            }
+        }
+    }
+    for (start, _) in code.match_indices("AppError::Internal(") {
+        let call = call_at(&code[start..]);
+        if ["response.body", "reject.message", "Hook execution failed"]
+            .iter()
+            .any(|plugin_text| call.contains(plugin_text))
+        {
+            found.push(call.lines().next().unwrap_or_default().trim().to_string());
+        }
+    }
+    found
+}
+
+/// `call` without its `host_error = <value>` fields.
+fn without_host_errors(call: &str) -> String {
+    let mut rest = call;
+    let mut out = String::new();
+    while let Some(at) = rest.find("host_error") {
+        out.push_str(&rest[..at]);
+        let after = &rest[at..];
+        let end = after.find([',', ')']).unwrap_or(after.len());
+        rest = &after[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// `contents` up to its test module.
+fn production_code(contents: &str) -> &str {
+    contents
+        .split("\n#[cfg(test)]\nmod ")
+        .next()
+        .unwrap_or(contents)
+}
+
+/// What a plugin says (a failed call's reason, a route's server-error body,
+/// a hook's answer or error, its statement's error, its config check's
+/// answer) reaches the host's log only through `plugin_core::guest_log`
+/// (escaped, bounded, rate-limited, at most a warning, naming the plugin):
+/// in the server and the plugin runtime, no log line at any level names a
+/// plugin and carries an error's text, unless it is the host's own error
+/// (`host_error`), and no internal error carries a plugin's answer. A plugin
+/// that fails a request answers `AppError::PluginFailed`.
+#[test]
+fn a_plugins_text_reaches_the_hosts_log_only_through_guest_log() {
+    let mut files = Vec::new();
+    collect_rs_files(&server_src_root(), &mut files);
+    let plugin_core = server_src_root().join("../../plugin-core/src");
+    collect_rs_files(&plugin_core, &mut files);
+    // The sink itself.
+    files.retain(|path| !path.ends_with("plugin-core/src/guest_log.rs"));
+    assert!(files.iter().any(|path| path.ends_with("hook.rs")));
+    let mut offenders = Vec::new();
+    for path in &files {
+        let contents = fs::read_to_string(path).unwrap();
+        for call in plugin_text_in_log(production_code(&contents)) {
+            offenders.push(format!("{}: {call}", path.display()));
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "log what a plugin says through `plugin_core::guest_log::about`, answer \
+         `AppError::PluginFailed`, or log the host's own error as `host_error`:\n{}",
+        offenders.join("\n")
+    );
+    // The scan sees each shape it forbids.
+    for shape in [
+        "tracing::error!(plugin_id = %id, \"failed\": {e});",
+        "error!(plugin_id, \"x: {}\", e, error = %e);",
+        "tracing::warn!(topic, plugin_id, \"Background hook dispatch failed: {e:?}\")",
+        "debug!(plugin_id = %id, error = %e, \"x\")",
+        "info!(\"Plugin '{}' failed: {}\", plugin_id, error);",
+        "AppError::Internal(format!(\"{}\", response.body));",
+        "AppError::Internal(format!(\"Hook execution failed: {e}\"));",
+    ] {
+        assert_eq!(plugin_text_in_log(shape).len(), 1, "{shape}");
+    }
+    for allowed in [
+        "tracing::error!(\"Failed to roll back: {e}\");",
+        "warn!(plugin_id, host_error = %e, \"Recording failed\");",
+        "warn!(plugin_id = %id, open, cap, \"cap reached\");",
+        "my_error!(plugin_id, error = %e);",
+    ] {
+        assert!(plugin_text_in_log(allowed).is_empty(), "{allowed}");
+    }
+    // A call ends at its own closing parenthesis, not at a later statement.
+    assert!(
+        plugin_text_in_log(
+            "error!(reason = %why, \"(dead)\"),\nErr(e) => {}\nquery(\"d.plugin_id\", error = 1);"
+        )
+        .is_empty()
+    );
+    // The scan reads up to the test module, past a test-only item.
+    assert_eq!(
+        production_code("a\n    #[cfg(test)]\n    fn t() {}\nb\n#[cfg(test)]\nmod tests {}"),
+        "a\n    #[cfg(test)]\n    fn t() {}\nb"
+    );
 }
 
 #[derive(Debug)]
@@ -679,6 +925,71 @@ fn handlers_do_not_import_entities_directly() {
     assert!(
         offenders.is_empty(),
         "handlers importing entities directly without an adjacent audit: {offenders:#?}"
+    );
+}
+
+/// Every write or delete of a stored plugin config goes through
+/// `services::plugin_config`, which checks a config before it stores it and
+/// returns the change that rechecks the `config_issues` flags it reaches once
+/// it commits. A bundle restores the table in bulk, and marks the problems
+/// it restores for the recheck every running server makes. No other module writes the `plugin_config`
+/// table, through its entity or in SQL.
+#[test]
+fn only_the_config_service_writes_stored_configs() {
+    const OWNERS: &[&str] = &[
+        "services/plugin_config.rs",
+        "bundle/mod.rs",
+        "entity/plugin_config.rs",
+    ];
+    const ENTITY_WRITES: &[&str] = &[
+        "plugin_config::Entity::insert",
+        "plugin_config::Entity::delete",
+        "plugin_config::Entity::update",
+        "plugin_config::ActiveModel",
+    ];
+    const SQL_WRITES: &[&str] = &[
+        "insert into plugin_config",
+        "delete from plugin_config",
+        "update plugin_config",
+        "truncate plugin_config",
+    ];
+    let root = server_src_root();
+    let mut files = Vec::new();
+    collect_rs_files(&root, &mut files);
+    assert!(OWNERS.iter().all(|owner| root.join(owner).is_file()));
+
+    let mut offenders = Vec::new();
+    for file in &files {
+        let relative = file
+            .strip_prefix(&root)
+            .expect("under src")
+            .to_string_lossy()
+            .replace('\\', "/");
+        if OWNERS.contains(&relative.as_str()) || relative.starts_with("migration/") {
+            continue;
+        }
+        let src =
+            fs::read_to_string(file).unwrap_or_else(|e| panic!("read {}: {e}", file.display()));
+        for (i, line) in src.lines().enumerate() {
+            if line_is_comment(line) {
+                continue;
+            }
+            let code = effective_code(line);
+            let sql = line.to_lowercase();
+            if ENTITY_WRITES.iter().any(|w| code.contains(w))
+                || SQL_WRITES.iter().any(|w| sql.contains(w))
+            {
+                offenders.push(Offender {
+                    path: file.clone(),
+                    line_no: i + 1,
+                    line: line.trim().to_string(),
+                });
+            }
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "stored configs written outside services::plugin_config: {offenders:#?}"
     );
 }
 

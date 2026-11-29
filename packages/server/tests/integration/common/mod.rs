@@ -1,5 +1,4 @@
 use common::db::DatabaseConnection;
-use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -18,7 +17,6 @@ use sea_orm::{
     TransactionTrait,
 };
 use serde_json::Value;
-use tokio::sync::RwLock;
 
 use common::storage::config::create_blob_store;
 use server::config::{
@@ -68,7 +66,7 @@ impl PluginInvoker for TestPluginManager {
         input: Vec<u8>,
         options: plugin_core::executor::CallOptions,
     ) -> Result<Vec<u8>, PluginError> {
-        if plugin_id == "__test__" && func_name == "noop" {
+        if plugin_id == "stand-in" && func_name == "noop" {
             return Ok(br#"{"success":true,"error_message":null}"#.to_vec());
         }
 
@@ -407,6 +405,9 @@ pub struct TestApp {
     pub addr: SocketAddr,
     pub client: Client,
     pub db: DatabaseConnection,
+    /// The pool the host functions run the host's own SQL on: `db`, unless
+    /// the app was spawned with [`SpawnOptions::own_host_db`].
+    pub host_db: DatabaseConnection,
     /// A clone of the `AppState` the router was built from. Lets a test call
     /// a dispatcher-internal `pub` function directly (e.g.
     /// `dispatcher::plugin_timer::tick_once`) instead of going through HTTP.
@@ -424,6 +425,9 @@ pub struct TestApp {
     /// Whether this app loaded the plugins; its replicas do the same.
     load_plugins: bool,
     server_handle: Option<tokio::task::JoinHandle<()>>,
+    /// This replica's heartbeat, which keeps its `plugin_replica` row live
+    /// as a running server's does; `None` when the test drives it itself.
+    heartbeat: Option<tokio::task::JoinHandle<()>>,
     dispatcher: Option<server::dispatcher::Dispatcher>,
 }
 
@@ -432,10 +436,14 @@ impl Drop for TestApp {
         if let Some(handle) = self.server_handle.take() {
             handle.abort();
         }
+        if let Some(heartbeat) = self.heartbeat.take() {
+            heartbeat.abort();
+        }
         if let Some(mut dispatcher) = self.dispatcher.take() {
             dispatcher.abort();
         }
         close_database_pool(self.db.clone());
+        close_database_pool(self.host_db.clone());
     }
 }
 
@@ -483,6 +491,11 @@ pub(crate) async fn sse_snapshot(
 /// the entire fixture in the test.
 #[derive(Debug, Default, Clone)]
 pub struct SpawnOptions {
+    /// Start with no live worker. The fixture otherwise starts with one live
+    /// worker that takes work ([`worker_heartbeat`]), so the claim fiber
+    /// claims; nothing refreshes the fleet afterwards, so a test changes it
+    /// with `state.worker_slots.observe`.
+    pub no_workers: bool,
     /// Cap on durable `Queued` rows accepted at POST time.
     /// `Some(0)` (the fixture default) disables the cap; `Some(n)`
     /// trips backpressure once depth reaches `n`. `None` keeps the
@@ -508,6 +521,10 @@ pub struct SpawnOptions {
     /// (mirroring `scaling.rs`), writes a heartbeat key, and passes the
     /// container's URL here.
     pub redis_url: Option<String>,
+    /// `auth.login_failure_limit`. The fixture default, `None`, turns the
+    /// failed sign-in quota off, so tests that sign in with wrong passwords
+    /// on purpose never trip it.
+    pub login_failure_limit: Option<u32>,
     /// Cross-origin frontends the server allows (`server.cors.allow_origins`).
     pub cors_origins: Vec<String>,
     /// Overrides `PluginConfig.plugins_dir` (default: the shared
@@ -540,11 +557,17 @@ pub struct SpawnOptions {
     /// Point the server's message queue at an address nothing listens on, as
     /// if Redis were down.
     pub mq_unreachable: bool,
-    /// Sets `server.rate_limit_auth` (off by default here).
-    pub rate_limit_auth: bool,
     /// Leave self-registration as a fresh install has it, closed. Otherwise
     /// it is opened, since most tests create their users by registering.
     pub registration_closed: bool,
+    /// Run no heartbeat for this replica: the test touches or ages its
+    /// `plugin_replica` row itself. Otherwise the row stays live for as long
+    /// as the app runs, as a running server's does.
+    pub no_heartbeat: bool,
+    /// Give the host functions a pool of their own, as production does, so
+    /// a test can take the database away from them alone
+    /// ([`TestApp::host_db`]).
+    pub own_host_db: bool,
 }
 
 impl TestApp {
@@ -623,6 +646,20 @@ impl TestApp {
                 .expect("Failed to connect to test database"),
         );
 
+        let host_db = if options.own_host_db {
+            let mut opts = ConnectOptions::new(&db_url);
+            opts.max_connections(2)
+                .min_connections(0)
+                .idle_timeout(std::time::Duration::from_secs(2));
+            DatabaseConnection::from(
+                Database::connect(opts)
+                    .await
+                    .expect("Failed to connect to test database"),
+            )
+        } else {
+            db.clone()
+        };
+
         if !options.registration_closed {
             server::services::registration::set_open(&db, true)
                 .await
@@ -664,7 +701,6 @@ impl TestApp {
                 public_base_url: None,
                 frontend_dist: PathBuf::from("/srv/dist"),
                 trusted_proxies: vec![],
-                rate_limit_auth: options.rate_limit_auth,
                 // Unique per spawned app: replicas sharing a database
                 // (`spawn_replica`) must report under distinct server ids.
                 id: format!(
@@ -702,7 +738,7 @@ impl TestApp {
             },
             auth: AuthConfig {
                 jwt_secret: "test-secret-for-integration-tests".to_string(),
-                login_failure_limit: 0,
+                login_failure_limit: options.login_failure_limit.unwrap_or(0),
                 login_failure_window_secs: 60,
             },
             plugin: PluginConfig {
@@ -736,15 +772,16 @@ impl TestApp {
             app_config.server.claim_fiber_enabled = false;
         }
 
-        let contest_type_registry: ContestTypeRegistry = Arc::new(RwLock::new(HashMap::new()));
-        let evaluator_registry: EvaluatorRegistry = Arc::new(RwLock::new(HashMap::new()));
-        let checker_stage_registry: CheckerStageRegistry = Arc::new(RwLock::new(HashMap::new()));
-        let language_resolver_registry: LanguageResolverRegistry =
-            Arc::new(RwLock::new(HashMap::new()));
+        let contest_type_registry: ContestTypeRegistry = Default::default();
+        let evaluator_registry: EvaluatorRegistry = Default::default();
+        let checker_stage_registry: CheckerStageRegistry = Default::default();
+        let language_resolver_registry: LanguageResolverRegistry = Default::default();
         let operation_batches = OperationBatches::default();
         let operation_waiters: OperationWaiters = Arc::new(dashmap::DashMap::new());
         let evaluate_batches = EvaluateBatches::default();
-        let hook_registry = server::hooks::new_shared_registry();
+        let plugin_lifecycle: std::sync::Arc<server::plugin_lifecycle::PluginLifecycle> =
+            Default::default();
+        let hook_registry = server::hooks::shared_registry_for(plugin_lifecycle.clone());
         let judging_sessions = server::services::judging_sessions::JudgingSessions::default();
         let (test_metrics, test_prom_registry) =
             common::observability::init_metrics("broccoli-test");
@@ -761,10 +798,11 @@ impl TestApp {
         let server_plugins = ServerManager::new(
             app_config.plugin.clone(),
             server::host_funcs::context::HostFunctionSystemDeps {
+                plugin_lifecycle: plugin_lifecycle.clone(),
                 // Plugin SQL runs as each plugin's own role, as in production;
                 // the host function pool shares the app pool.
                 plugin_sql: plugin_sql.clone(),
-                host_db: db.clone(),
+                host_db: host_db.clone(),
                 mq: None,
                 operation_batches: operation_batches.clone(),
                 operation_waiters: operation_waiters.clone(),
@@ -793,10 +831,11 @@ impl TestApp {
             evaluator_registry.write().await.insert(
                 "standard".into(),
                 server::registry::EvaluatorHandler {
-                    plugin_id: "__test__".into(),
+                    plugin_id: "stand-in".into(),
                     functions: server::registry::EvaluatorFunctions::Direct {
                         function: "noop".into(),
                     },
+                    uses_checker: true,
                 },
             );
             {
@@ -805,7 +844,7 @@ impl TestApp {
                     stage.insert(
                         fmt.into(),
                         server::registry::CheckerStageHandlers {
-                            plugin_id: "__test__".into(),
+                            plugin_id: "stand-in".into(),
                             resolve_fn: "noop".into(),
                             interpret_fn: "noop".into(),
                         },
@@ -816,19 +855,19 @@ impl TestApp {
             // checker plugin's manifest (its default checker format).
             {
                 let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                    .join("tests/fixtures_config/__test__");
+                    .join("tests/fixtures_config/stand-in");
                 let entry = plugin_core::registry::PluginEntry::from_dir(&dir)
                     .expect("the stand-in plugin's manifest loads");
                 plugins
                     .get_registry()
                     .write()
                     .unwrap()
-                    .insert("__test__".into(), entry);
+                    .insert("stand-in".into(), entry);
             }
             contest_type_registry.write().await.insert(
                 "standard".into(),
                 server::registry::ContestTypeHandlers {
-                    plugin_id: "__test__".into(),
+                    plugin_id: "stand-in".into(),
                     submission_fn: "noop".into(),
                     code_run_fn: "noop".into(),
                     submission_admission: false,
@@ -849,7 +888,7 @@ impl TestApp {
                 languages.insert(
                     id.to_string(),
                     LanguageResolverEntry {
-                        plugin_id: "__test__".into(),
+                        plugin_id: "stand-in".into(),
                         function_name: "noop".into(),
                         display_name: display_name.into(),
                         default_filename: default_filename.into(),
@@ -887,19 +926,21 @@ impl TestApp {
                 evaluate_batches,
                 hook_registry,
                 judging_sessions,
+                live_dispatches: Default::default(),
             },
             metrics: test_metrics.clone(),
             prometheus_registry: test_prom_registry.clone(),
             dispatcher_permits: server::dispatcher::permits::DispatcherSemaphore::default(),
             worker_slots: Default::default(),
-            plugin_lifecycle: Default::default(),
+            plugin_lifecycle,
             plugin_sql,
             last_workers: Default::default(),
-            login_throttle: std::sync::Arc::new(server::utils::login_throttle::LoginThrottle::new(
-                0,
-                std::time::Duration::from_secs(60),
-            )),
         };
+        if !options.no_workers {
+            state
+                .worker_slots
+                .observe(&[worker_heartbeat(common::worker::Intake::Accepting)], 1);
+        }
         let dispatcher = options.start_dispatcher.then(|| {
             server::dispatcher::Dispatcher::spawn(server::dispatcher::DispatcherDeps {
                 state: state.clone(),
@@ -929,7 +970,7 @@ impl TestApp {
                 contest_types.insert(
                     "standard".into(),
                     server::registry::ContestTypeHandlers {
-                        plugin_id: "__test__".into(),
+                        plugin_id: "stand-in".into(),
                         submission_fn: "noop".into(),
                         code_run_fn: "noop".into(),
                         submission_admission: false,
@@ -938,6 +979,8 @@ impl TestApp {
             }
         }
 
+        let heartbeat = (!options.no_heartbeat)
+            .then(|| tokio::spawn(server::plugin_lifecycle::heartbeat(state.clone())));
         let state_for_app = state.clone();
         let app = server::build_router(state).expect("router");
 
@@ -964,10 +1007,12 @@ impl TestApp {
                 .build()
                 .expect("Failed to build reqwest client"),
             db,
+            host_db,
             state: state_for_app,
             database,
             plugin_cache,
             server_handle: Some(server_handle),
+            heartbeat,
             dispatcher,
             platform_clocks: Arc::new(std::sync::Mutex::new(vec![clock])),
             load_plugins,
@@ -1222,7 +1267,7 @@ impl TestApp {
     ///
     /// [`Self::create_problem`] goes through the real HTTP handler, which
     /// validates `problem_type`/`checker_format` against the in-memory
-    /// evaluator registry. That registry is only seeded with the `"__test__"`
+    /// evaluator registry. That registry is only seeded with the `"stand-in"`
     /// noop handlers under plain `TestApp::spawn()`; `spawn_with_plugins()`
     /// leaves it empty, so `create_problem` would 400 there. Tests that need
     /// only the problem's existence and `is_public` flag use this instead.
@@ -1600,5 +1645,27 @@ impl TestApp {
 
         self.create_user_with_role(username, password, &role_name)
             .await
+    }
+}
+
+/// The heartbeat of a live worker with `intake`, for a test to show the
+/// server a fleet (`state.worker_slots.observe`).
+pub fn worker_heartbeat(intake: common::worker::Intake) -> common::worker::HeartbeatPayload {
+    common::worker::HeartbeatPayload {
+        id: "w".into(),
+        started_at: chrono::Utc::now(),
+        last_seen: chrono::Utc::now(),
+        in_flight: 0,
+        max_concurrency: Some(1),
+        fairness_mode: "unknown".into(),
+        sandbox_backend: "test".into(),
+        version: "test".into(),
+        hostname: None,
+        ip_addresses: Vec::new(),
+        os: None,
+        arch: None,
+        cpu_count: None,
+        pid: None,
+        intake,
     }
 }

@@ -10,7 +10,7 @@ use std::io::{BufReader, BufWriter, Read, Write};
 use std::path::PathBuf;
 
 use anyhow::Context;
-use clap::{Args, Subcommand};
+use clap::{ArgGroup, Args, Subcommand};
 use common::db::{PgPoolSpec, PgSession};
 
 use super::{ExportOptions, ImportOptions, Selection};
@@ -37,6 +37,7 @@ enum Command {
         problems: Option<Vec<i32>>,
         /// Keep the accounts' password hashes. Without it no account in the
         /// bundle has a password; an admin sets one before it can sign in.
+        /// Secret plugin config fields stay out either way.
         #[arg(long, requires = "contest")]
         with_secrets: bool,
         /// Write the archive here instead of stdout.
@@ -44,15 +45,22 @@ enum Command {
         out: Option<PathBuf>,
     },
     /// Restore a bundle onto this server's database and storage.
+    #[command(group(ArgGroup::new("replacing").multiple(true).args(["replace_problems", "replace_contest"])))]
     Import {
         /// The archive to read. Default: stdin.
         archive: Option<PathBuf>,
-        /// Replace the problems the database already has.
+        /// Replace every problem the database already has, those the
+        /// bundle does not carry included: they are removed.
         #[arg(long)]
         replace_problems: bool,
-        /// With --replace-problems, also delete the submissions, code runs
-        /// and contest links that reference them.
-        #[arg(long, requires = "replace_problems")]
+        /// Replace the contest the database has with the bundle's contest
+        /// id.
+        #[arg(long)]
+        replace_contest: bool,
+        /// With --replace-problems or --replace-contest, also delete the
+        /// submissions, code runs, contest links and clarifications that
+        /// reference what is replaced.
+        #[arg(long, requires = "replacing")]
         wipe_dependents: bool,
     },
 }
@@ -89,12 +97,23 @@ fn error_chain(e: &anyhow::Error) -> String {
     line
 }
 
+/// The bundle tool's session: the configured one
+/// (`crate::database::app_session`), without a statement timeout, since an
+/// export or import runs long statements. It sends a startup option only
+/// where the operator allowed one.
+pub(crate) fn session(config: &crate::config::DatabaseConfig) -> PgSession {
+    PgSession {
+        application_name: "broccoli-bundle",
+        ..crate::database::app_session(config).unbounded()
+    }
+}
+
 async fn execute(config: &AppConfig, command: Command) -> anyhow::Result<super::Summary> {
     // Two connections: one transaction, and the database blob store beside it.
     let db = common::db::connect(
         &config.database.url,
         &PgPoolSpec::new(2, 1),
-        &PgSession::unbounded("broccoli-bundle"),
+        &session(&config.database),
     )
     .await
     .context("connect to the database")?;
@@ -121,7 +140,14 @@ async fn execute(config: &AppConfig, command: Command) -> anyhow::Result<super::
                 Some(path) => {
                     let file = File::create(&path)
                         .with_context(|| format!("create {}", path.display()))?;
-                    let result = super::export(&db, &*store, &options, BufWriter::new(file)).await;
+                    let result = super::export(
+                        &db,
+                        &*store,
+                        &config.plugin.plugins_dir,
+                        &options,
+                        BufWriter::new(file),
+                    )
+                    .await;
                     if result.is_err() {
                         let _ = std::fs::remove_file(&path);
                     }
@@ -129,13 +155,21 @@ async fn execute(config: &AppConfig, command: Command) -> anyhow::Result<super::
                 }
                 None => {
                     let stdout: Box<dyn Write> = Box::new(std::io::stdout().lock());
-                    super::export(&db, &*store, &options, BufWriter::new(stdout)).await
+                    super::export(
+                        &db,
+                        &*store,
+                        &config.plugin.plugins_dir,
+                        &options,
+                        BufWriter::new(stdout),
+                    )
+                    .await
                 }
             }
         }
         Command::Import {
             archive,
             replace_problems,
+            replace_contest,
             wipe_dependents,
         } => {
             let input: Box<dyn Read> = match archive {
@@ -146,6 +180,7 @@ async fn execute(config: &AppConfig, command: Command) -> anyhow::Result<super::
             };
             let options = ImportOptions {
                 replace_problems,
+                replace_contest,
                 wipe_dependents,
             };
             super::import(&db, store, options, input).await

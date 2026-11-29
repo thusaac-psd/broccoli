@@ -18,7 +18,21 @@
 //! forever, and the loop keeps delivering every other plugin's timers in the
 //! meantime.
 //!
-//! `attempts` counts deliveries that started. The claim statement is the
+//! `attempts` counts deliveries the plugin answered or that ran to the end
+//! of their lease. A delivery the plugin could not answer (its SQL met a
+//! database outage, the server is draining, the plugin is between loads)
+//! is handed back with its attempt refunded and its next delivery backed off
+//! (`retry_at`, [`unanswered_backoff`]). A lost host database or a draining
+//! server is the platform's, so it refunds for as long as it lasts, never
+//! spends the row, and is tried again every [`OUTAGE_RETRY`], so the timer
+//! fires promptly once the database answers. Contention (the host pool
+//! saturated, or the plugin's own SQL finding no connection free,
+//! `PluginError::SqlBusy`) refunds for as long as it lasts too, but backs
+//! off, doubling up to [`BUSY_RETRY_CAP`], so a saturated pool is not pressed
+//! harder: contention never drops a timer. After [`MAX_UNANSWERED`]
+//! deliveries in a row the plugin left unanswered for its own reason the
+//! refund stops, so a plugin that never answers spends the timer's budget
+//! and the timer is dropped loudly. The claim statement is the
 //! single owner of the retry budget: it never claims a row whose budget is
 //! spent and, in the same statement, deletes every such row whose last
 //! claim's lease has expired, however that last delivery ended (a trap, a
@@ -50,6 +64,33 @@ use crate::state::AppState;
 /// How much longer a timer's claim lease runs than one delivery may: room for
 /// the delivery to wait for admission before its guest starts.
 pub const LEASE_MARGIN: StdDuration = StdDuration::from_secs(30);
+
+/// How many deliveries in a row the plugin may leave unanswered for its own
+/// reason with their attempt refunded; past this each one spends one. A host
+/// outage never counts here.
+pub const MAX_UNANSWERED: i32 = 12;
+
+/// How soon a timer a lost host database (or a draining server) kept from
+/// answering is tried again: short and fixed, never backed off, so the timer
+/// fires within it of the database answering again, however long the outage
+/// lasted. One claim per timer per interval is all an outage costs.
+pub const OUTAGE_RETRY: StdDuration = StdDuration::from_secs(5);
+
+/// The longest wait before a timer contention kept from answering is tried
+/// again: it backs off from [`OUTAGE_RETRY`], doubling, up to this, so a
+/// saturated pool is not pressed harder, and the timer still fires within
+/// this of the contention clearing.
+pub const BUSY_RETRY_CAP: StdDuration = StdDuration::from_secs(60);
+
+/// The wait before delivering a timer again after its `unanswered`th
+/// unanswered delivery in a row: 5 s, doubling, up to 5 min.
+pub fn unanswered_backoff(unanswered: i32) -> StdDuration {
+    common::retry::doubling_backoff(
+        unanswered.max(0) as u32,
+        StdDuration::from_secs(5),
+        StdDuration::from_secs(300),
+    )
+}
 
 /// Config for the plugin-timer delivery loop. Defaults: 1s tick, 64-row
 /// batch, 5 delivery attempts before a timer is dropped, the default plugin
@@ -161,7 +202,7 @@ pub async fn tick_once(state: &AppState, config: &TimerConfig) -> Result<TickSta
     for row in &exhausted {
         error!(
             plugin_id = %row.plugin_id,
-            key = %row.key,
+            key = %plugin_core::guest_log::plugin_text(&row.key),
             attempts = row.attempts,
             "Dropping plugin timer after exhausting delivery attempts"
         );
@@ -175,22 +216,40 @@ pub async fn tick_once(state: &AppState, config: &TimerConfig) -> Result<TickSta
     // re-claim the rows, so a guest still running here would run twice. A
     // delivery starts only with a whole call budget of lease left, and one
     // still running when the lease ends is cancelled and keeps its attempt;
-    // the rows not reached are handed back with theirs refunded.
+    // one the plugin could not answer ends the tick, and it and the rows not
+    // reached are handed back with theirs refunded.
     let lease_ends = claim_started + config.lease();
     let mut rows = due.into_iter().peekable();
+    let mut unanswered = Vec::new();
     while rows.peek().is_some_and(|_| {
         lease_ends.saturating_duration_since(tokio::time::Instant::now()) >= config.call_budget
     }) {
         let Some(row) = rows.next() else { break };
-        if deliver(state, &row, lease_ends.into_std()).await == Delivery::LeaseEnded {
-            warn!(
-                plugin_id = %row.plugin_id,
-                key = %row.key,
-                attempts = row.attempts,
-                "Plugin timer delivery was cancelled at the end of its claim lease; it will be retried"
-            );
-            break;
+        match deliver(state, &row, lease_ends.into_std()).await {
+            Delivery::Done => {}
+            Delivery::LeaseEnded => {
+                warn!(
+                    plugin_id = %row.plugin_id,
+                    key = %plugin_core::guest_log::plugin_text(&row.key),
+                    attempts = row.attempts,
+                    "Plugin timer delivery was cancelled at the end of its claim lease; it will be retried"
+                );
+                break;
+            }
+            Delivery::Unanswered(cause) => {
+                warn!(
+                    plugin_id = %row.plugin_id,
+                    key = %plugin_core::guest_log::plugin_text(&row.key),
+                    ?cause,
+                    "Plugin could not answer a timer delivery; it is handed back"
+                );
+                unanswered.push((row, cause));
+                break;
+            }
         }
+    }
+    for (row, cause) in &unanswered {
+        back_off_unanswered(&state.db, row, *cause).await;
     }
     let unreached: Vec<plugin_timer::Model> = rows.collect();
     if !unreached.is_empty() {
@@ -218,6 +277,9 @@ struct ClaimRow {
     claimed_at: Option<chrono::DateTime<chrono::Utc>>,
     attempts: i32,
     created_at: chrono::DateTime<chrono::Utc>,
+    unanswered: i32,
+    outages: i32,
+    retry_at: Option<chrono::DateTime<chrono::Utc>>,
     exhausted: bool,
 }
 
@@ -262,21 +324,24 @@ async fn claim_due(
           DELETE FROM plugin_timer
           WHERE attempts >= $4
             AND claimed_at < now() - ($1 || ' seconds')::interval
-          RETURNING id, plugin_id, key, fire_at, payload, claimed_at, attempts, created_at
+          RETURNING id, plugin_id, key, fire_at, payload, claimed_at, attempts, created_at,
+                    unanswered, outages, retry_at
         ), due AS (
           UPDATE plugin_timer
           SET claimed_at = now(), attempts = attempts + 1
           WHERE id IN (
             SELECT id FROM plugin_timer
             WHERE fire_at <= now()
+              AND (retry_at IS NULL OR retry_at <= now())
               AND attempts < $4
               AND (claimed_at IS NULL OR claimed_at < now() - ($1 || ' seconds')::interval)
               AND plugin_id = ANY($3)
-            ORDER BY fire_at
+            ORDER BY COALESCE(retry_at, fire_at)
             LIMIT $2
             FOR UPDATE SKIP LOCKED
           )
-          RETURNING id, plugin_id, key, fire_at, payload, claimed_at, attempts, created_at
+          RETURNING id, plugin_id, key, fire_at, payload, claimed_at, attempts, created_at,
+                    unanswered, outages, retry_at
         )
         SELECT *, FALSE AS exhausted FROM due
         UNION ALL
@@ -305,6 +370,9 @@ async fn claim_due(
             claimed_at: row.claimed_at,
             attempts: row.attempts,
             created_at: row.created_at,
+            unanswered: row.unanswered,
+            outages: row.outages,
+            retry_at: row.retry_at,
         };
         if row.exhausted {
             claim.exhausted.push(model);
@@ -342,6 +410,71 @@ async fn release_unreached(db: &DatabaseConnection, rows: &[plugin_timer::Model]
         .await
     {
         error!(error = %e, rows = rows.len(), "Failed to release unreached plugin timers");
+    }
+}
+
+/// Hands a claimed row whose delivery went unanswered for `cause` back. A
+/// lost database always refunds the attempt and is tried again after
+/// [`OUTAGE_RETRY`]; contention always refunds it and is tried again after a
+/// wait doubling from [`OUTAGE_RETRY`] up to [`BUSY_RETRY_CAP`] with how many
+/// platform causes in a row kept the timer (`outages`); the plugin's own
+/// unanswered delivery is backed off by [`unanswered_backoff`] of how many in
+/// a row it left unanswered, and refunds it while the plugin has left no more
+/// than [`MAX_UNANSWERED`] in a row unanswered, spending it after that. Only a row still holding this claim is touched. Errors are logged:
+/// the row then stays claimed and is retried after the lease with one
+/// attempt spent.
+async fn back_off_unanswered(
+    db: &DatabaseConnection,
+    row: &plugin_timer::Model,
+    cause: Unanswered,
+) {
+    let Some(claimed_at) = row.claimed_at else {
+        return;
+    };
+    let outages = row.outages.saturating_add(1);
+    let (unanswered, outages, wait) = match cause {
+        Unanswered::DatabaseLost => (row.unanswered, outages, OUTAGE_RETRY),
+        Unanswered::Busy => (
+            row.unanswered,
+            outages,
+            common::retry::doubling_backoff(outages.max(0) as u32, OUTAGE_RETRY, BUSY_RETRY_CAP),
+        ),
+        Unanswered::Plugin => {
+            let unanswered = row.unanswered.saturating_add(1);
+            (unanswered, 0, unanswered_backoff(unanswered))
+        }
+    };
+    let refund = i32::from(cause != Unanswered::Plugin || unanswered <= MAX_UNANSWERED);
+    if refund == 0 {
+        warn!(
+            plugin_id = %row.plugin_id,
+            key = %plugin_core::guest_log::plugin_text(&row.key),
+            unanswered,
+            "Plugin has not answered a timer's deliveries; each now spends an attempt"
+        );
+    }
+    let sql = r#"
+        UPDATE plugin_timer
+        SET claimed_at = NULL, attempts = attempts - $3, unanswered = $4, outages = $5,
+            retry_at = now() + make_interval(secs => $6)
+        WHERE id = $1 AND claimed_at = $2
+    "#;
+    if let Err(e) = db
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            sql,
+            [
+                row.id.into(),
+                claimed_at.into(),
+                refund.into(),
+                unanswered.into(),
+                outages.into(),
+                wait.as_secs_f64().into(),
+            ],
+        ))
+        .await
+    {
+        error!(id = row.id, error = %e, "Failed to hand back an unanswered plugin timer");
     }
 }
 
@@ -427,6 +560,44 @@ enum Delivery {
     /// The guest was still running when the claim's lease ended and was
     /// cancelled.
     LeaseEnded,
+    /// The plugin could not answer before the lease ended (its SQL met a
+    /// database outage, the server is draining, the plugin is between
+    /// loads): nothing about the timer, so the row goes back with its
+    /// attempt refunded, as an unreached one does.
+    Unanswered(Unanswered),
+}
+
+/// Why a delivery went unanswered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Unanswered {
+    /// The host database was lost, or the server is draining: the
+    /// platform's, never the timer's to pay for, tried again soon.
+    DatabaseLost,
+    /// Contention: the host pool was saturated, or the plugin's own SQL found
+    /// no connection free. Never the timer's to pay for either, but backed
+    /// off, so the pool is not pressed harder.
+    Busy,
+    /// The plugin had no instance free, was between loads, or its instance
+    /// would not build.
+    Plugin,
+}
+
+impl Delivery {
+    /// How a delivery whose call answered `called` ended, `lease_ended`
+    /// saying whether the claim's lease had ended by then.
+    fn of<T>(called: &Result<T, PluginError>, lease_ended: bool) -> Self {
+        match called {
+            Err(e) if e.is_unavailable() && lease_ended => Self::LeaseEnded,
+            Err(PluginError::DatabaseUnavailable { .. } | PluginError::ShuttingDown) => {
+                Self::Unanswered(Unanswered::DatabaseLost)
+            }
+            Err(PluginError::DatabaseBusy { .. } | PluginError::SqlBusy { .. }) => {
+                Self::Unanswered(Unanswered::Busy)
+            }
+            Err(e) if e.is_unavailable() => Self::Unanswered(Unanswered::Plugin),
+            _ => Self::Done,
+        }
+    }
 }
 
 /// Delivers one claimed row: invokes the plugin's declared timer function,
@@ -443,7 +614,7 @@ async fn deliver(
         Ok(None) => {
             warn!(
                 plugin_id = %row.plugin_id,
-                key = %row.key,
+                key = %plugin_core::guest_log::plugin_text(&row.key),
                 "Dropping plugin timer: plugin has no [[server.timers]] handler, or is not \
                  currently loaded. Reachable if a plugin drops the declaration (or is \
                  disabled/uninstalled) while timers are pending."
@@ -454,7 +625,7 @@ async fn deliver(
         Err(()) => {
             error!(
                 plugin_id = %row.plugin_id,
-                key = %row.key,
+                key = %plugin_core::guest_log::plugin_text(&row.key),
                 "Plugin registry lock poisoned while resolving the timer handler; leaving row \
                  claimed for lease-expiry redelivery"
             );
@@ -473,8 +644,8 @@ async fn deliver(
         Err(e) => {
             error!(
                 plugin_id = %row.plugin_id,
-                key = %row.key,
-                error = %e,
+                key = %plugin_core::guest_log::plugin_text(&row.key),
+                host_error = %e,
                 "Failed to serialize plugin timer callback input; leaving row claimed for \
                  lease-expiry redelivery"
             );
@@ -482,7 +653,7 @@ async fn deliver(
         }
     };
 
-    match state
+    let called = state
         .plugins
         .call_raw(
             &row.plugin_id,
@@ -490,24 +661,21 @@ async fn deliver(
             input_bytes,
             CallOptions::background(lease_ends),
         )
-        .await
-    {
-        Ok(_) => {
-            delete_timer(&state.db, row).await;
-            Delivery::Done
-        }
-        Err(PluginError::Unavailable { .. }) => Delivery::LeaseEnded,
-        Err(e) => {
-            warn!(
-                plugin_id = %row.plugin_id,
-                key = %row.key,
-                attempts = row.attempts,
-                error = %e,
-                "Plugin timer delivery failed; will retry after lease expiry"
-            );
-            Delivery::Done
-        }
+        .await;
+    let delivery = Delivery::of(&called, std::time::Instant::now() >= lease_ends);
+    match called {
+        Ok(_) => delete_timer(&state.db, row).await,
+        Err(e) if delivery == Delivery::Done => plugin_core::guest_log::about(
+            &row.plugin_id,
+            "A plugin timer's delivery failed; it is retried after its lease expires",
+            &format!(
+                "{function} (key {}, attempt {}): {e}",
+                row.key, row.attempts
+            ),
+        ),
+        Err(_) => {}
     }
+    delivery
 }
 
 #[cfg(test)]
@@ -790,6 +958,202 @@ mod tests {
         );
     }
 
+    async fn exec(db: &DatabaseConnection, sql: &str) {
+        sea_orm::ConnectionTrait::execute_unprepared(db, sql)
+            .await
+            .unwrap();
+    }
+
+    /// A delivery the plugin could not answer is handed back backed off:
+    /// it is not claimed again before its `retry_at`, each one in a row
+    /// waits longer, and its attempt is refunded only while the plugin has
+    /// left fewer than [`MAX_UNANSWERED`] in a row unanswered. Scheduling the
+    /// key anew forgets all of it.
+    #[tokio::test]
+    async fn an_unanswered_delivery_backs_off_and_refunds_only_up_to_its_cap() {
+        let db = test_db().await;
+        seed_timer(&db, "p", "t", now() - Duration::seconds(5), None).await;
+        let claimed = claim(&db, 64).await;
+        back_off_unanswered(&db, &claimed[0], Unanswered::Plugin).await;
+        let row = find(&db, "t").await.unwrap();
+        assert_eq!((row.attempts, row.unanswered, row.claimed_at), (0, 1, None));
+        let wait = (row.retry_at.expect("backed off") - now()).num_milliseconds();
+        assert!(
+            0 < wait && wait <= unanswered_backoff(1).as_millis() as i64,
+            "waits the first backoff, waited {wait} ms"
+        );
+        assert!(claim(&db, 64).await.is_empty(), "not before its retry_at");
+
+        exec(
+            &db,
+            "UPDATE plugin_timer SET retry_at = now() - interval '1 second'",
+        )
+        .await;
+        let claimed = claim(&db, 64).await;
+        assert_eq!(claimed.len(), 1, "claimed again once due");
+        back_off_unanswered(&db, &claimed[0], Unanswered::Plugin).await;
+        let row = find(&db, "t").await.unwrap();
+        assert_eq!((row.attempts, row.unanswered), (0, 2));
+        assert!(unanswered_backoff(2) > unanswered_backoff(1));
+
+        exec(
+            &db,
+            &format!(
+                "UPDATE plugin_timer SET unanswered = {MAX_UNANSWERED}, \
+                        retry_at = now() - interval '1 second'"
+            ),
+        )
+        .await;
+        let claimed = claim(&db, 64).await;
+        back_off_unanswered(&db, &claimed[0], Unanswered::Plugin).await;
+        let row = find(&db, "t").await.unwrap();
+        assert_eq!(
+            (row.attempts, row.unanswered),
+            (1, MAX_UNANSWERED + 1),
+            "past the cap an unanswered delivery spends its attempt"
+        );
+
+        crate::host_funcs::timer::schedule(
+            &db,
+            "p",
+            "t",
+            (now() - Duration::seconds(1)).timestamp_millis(),
+            "again",
+        )
+        .await
+        .unwrap();
+        let row = find(&db, "t").await.unwrap();
+        assert_eq!((row.attempts, row.unanswered, row.retry_at), (0, 0, None));
+    }
+
+    /// A host outage never spends a timer, however long it lasts: each
+    /// delivery it keeps from answering refunds its attempt, even past
+    /// [`MAX_UNANSWERED`], and does not count toward the plugin's own
+    /// unanswered deliveries. It is tried again after [`OUTAGE_RETRY`] each
+    /// time, never longer, so a timer fires within that of the database
+    /// answering again however long the outage lasted.
+    #[tokio::test]
+    async fn a_host_outage_refunds_a_timer_for_as_long_as_it_lasts() {
+        let db = test_db().await;
+        seed_timer(&db, "p", "t", now() - Duration::seconds(5), None).await;
+        exec(
+            &db,
+            &format!("UPDATE plugin_timer SET unanswered = {MAX_UNANSWERED}"),
+        )
+        .await;
+        for outage in 1..=MAX_UNANSWERED * 2 {
+            exec(
+                &db,
+                "UPDATE plugin_timer SET retry_at = now() - interval '1 second'",
+            )
+            .await;
+            let claimed = claim(&db, 64).await;
+            assert_eq!(claimed.len(), 1, "outage {outage}: still due");
+            back_off_unanswered(&db, &claimed[0], Unanswered::DatabaseLost).await;
+            let row = find(&db, "t").await.unwrap();
+            assert_eq!(
+                (row.attempts, row.unanswered, row.outages),
+                (0, MAX_UNANSWERED, outage),
+                "outage {outage}: refunded, the plugin's own count untouched"
+            );
+            let wait = (row.retry_at.expect("backed off") - now()).num_milliseconds();
+            assert!(
+                0 < wait && wait <= OUTAGE_RETRY.as_millis() as i64,
+                "outage {outage}: tried again within {OUTAGE_RETRY:?}, waited {wait} ms"
+            );
+        }
+
+        // The plugin's own miss after the outage resets the outage count.
+        exec(
+            &db,
+            "UPDATE plugin_timer SET unanswered = 0, retry_at = NULL",
+        )
+        .await;
+        let claimed = claim(&db, 64).await;
+        back_off_unanswered(&db, &claimed[0], Unanswered::Plugin).await;
+        let row = find(&db, "t").await.unwrap();
+        assert_eq!((row.attempts, row.unanswered, row.outages), (0, 1, 0));
+    }
+
+    /// Contention never spends or drops a timer, however long it lasts (a
+    /// busy final whose live stream holds every plugin SQL connection): each
+    /// delivery it keeps from answering refunds its attempt, even past
+    /// [`MAX_UNANSWERED`], without counting toward the plugin's own misses.
+    /// Unlike a lost database it backs off, doubling up to [`BUSY_RETRY_CAP`],
+    /// so a saturated pool is not pressed harder. A lost database after it is
+    /// tried again after [`OUTAGE_RETRY`] at once.
+    #[tokio::test]
+    async fn contention_backs_off_to_a_cap_and_never_spends_a_timer() {
+        let db = test_db().await;
+        seed_timer(&db, "p", "t", now() - Duration::seconds(5), None).await;
+        let mut longest = 0;
+        for busy in 1..=MAX_UNANSWERED * 2 {
+            exec(
+                &db,
+                "UPDATE plugin_timer SET retry_at = now() - interval '1 second'",
+            )
+            .await;
+            let claimed = claim(&db, 64).await;
+            assert_eq!(claimed.len(), 1, "busy {busy}: still due, never dropped");
+            back_off_unanswered(&db, &claimed[0], Unanswered::Busy).await;
+            let row = find(&db, "t").await.unwrap();
+            assert_eq!(
+                (row.attempts, row.unanswered, row.outages),
+                (0, 0, busy),
+                "busy {busy}: refunded, the plugin's own count untouched"
+            );
+            let wait = (row.retry_at.expect("backed off") - now()).num_milliseconds();
+            assert!(
+                wait <= BUSY_RETRY_CAP.as_millis() as i64,
+                "busy {busy}: waited {wait} ms, past the cap"
+            );
+            assert!(
+                wait >= longest - 1_000,
+                "busy {busy}: the wait does not shrink"
+            );
+            longest = longest.max(wait);
+        }
+        assert!(
+            longest > BUSY_RETRY_CAP.as_millis() as i64 - 1_000,
+            "contention that lasts backs off to the cap, waited at most {longest} ms"
+        );
+
+        exec(
+            &db,
+            "UPDATE plugin_timer SET retry_at = now() - interval '1 second'",
+        )
+        .await;
+        let claimed = claim(&db, 64).await;
+        back_off_unanswered(&db, &claimed[0], Unanswered::DatabaseLost).await;
+        let row = find(&db, "t").await.unwrap();
+        let wait = (row.retry_at.expect("backed off") - now()).num_milliseconds();
+        assert!(
+            0 < wait && wait <= OUTAGE_RETRY.as_millis() as i64,
+            "a lost database is tried again within {OUTAGE_RETRY:?}, waited {wait} ms"
+        );
+    }
+
+    /// A timer backed off after unanswered deliveries never holds back one
+    /// that fell due after it: the claim takes timers by when they may next
+    /// be delivered.
+    #[tokio::test]
+    async fn a_backed_off_timer_does_not_starve_newer_ones() {
+        let db = test_db().await;
+        seed_timer(&db, "p", "old", now() - Duration::minutes(10), None).await;
+        seed_timer(&db, "p", "new", now() - Duration::seconds(5), None).await;
+        exec(
+            &db,
+            "UPDATE plugin_timer SET unanswered = 3, retry_at = now() - interval '1 second' \
+              WHERE key = 'old'",
+        )
+        .await;
+        let claimed = claim(&db, 1).await;
+        assert_eq!(
+            claimed.iter().map(|r| r.key.as_str()).collect::<Vec<_>>(),
+            ["new"]
+        );
+    }
+
     #[tokio::test]
     async fn release_leaves_a_row_rescheduled_since_the_claim() {
         let db = test_db().await;
@@ -828,6 +1192,72 @@ mod tests {
         let claimed = claim(&db, 2).await;
 
         assert_eq!(claimed.len(), 2, "batch limit must bound one claim tick");
+    }
+
+    /// A delivery the plugin could not answer (its SQL met a database outage,
+    /// the server is draining, the plugin is between loads) says nothing
+    /// about the timer: before the lease ends it is handed back with its
+    /// attempt refunded. Only a call cut at the lease's end keeps its
+    /// attempt, and an answer of the plugin's own, success or failure, ends
+    /// the delivery.
+    #[test]
+    fn an_unanswered_delivery_refunds_its_attempt_unless_the_lease_ended() {
+        let unavailable = || PluginError::Unavailable {
+            plugin_id: "p".into(),
+            func_name: "on_timer".into(),
+        };
+        let failed = || PluginError::ExecutionFailed {
+            plugin_id: "p".into(),
+            func_name: "on_timer".into(),
+            depth: 1,
+            message: "boom".into(),
+        };
+        assert_eq!(Delivery::of(&Ok::<(), _>(()), false), Delivery::Done);
+        assert_eq!(Delivery::of(&Err::<(), _>(failed()), false), Delivery::Done);
+        assert_eq!(
+            Delivery::of(&Err::<(), _>(unavailable()), false),
+            Delivery::Unanswered(Unanswered::Plugin)
+        );
+        assert_eq!(
+            Delivery::of(&Err::<(), _>(PluginError::ShuttingDown), false),
+            Delivery::Unanswered(Unanswered::DatabaseLost)
+        );
+        assert_eq!(
+            Delivery::of(
+                &Err::<(), _>(PluginError::DatabaseUnavailable {
+                    plugin_id: "p".into(),
+                    func_name: "on_timer".into(),
+                }),
+                false
+            ),
+            Delivery::Unanswered(Unanswered::DatabaseLost)
+        );
+        // A saturated host pool and the plugin's own SQL finding no
+        // connection free are both contention: busy, never the timer's.
+        assert_eq!(
+            Delivery::of(
+                &Err::<(), _>(PluginError::DatabaseBusy {
+                    plugin_id: "p".into(),
+                    func_name: "on_timer".into(),
+                }),
+                false
+            ),
+            Delivery::Unanswered(Unanswered::Busy)
+        );
+        assert_eq!(
+            Delivery::of(
+                &Err::<(), _>(PluginError::SqlBusy {
+                    plugin_id: "p".into(),
+                    func_name: "on_timer".into(),
+                }),
+                false
+            ),
+            Delivery::Unanswered(Unanswered::Busy)
+        );
+        assert_eq!(
+            Delivery::of(&Err::<(), _>(unavailable()), true),
+            Delivery::LeaseEnded
+        );
     }
 
     #[tokio::test]

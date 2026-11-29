@@ -9,6 +9,7 @@ pub mod dlq;
 pub mod entity;
 pub mod error;
 pub mod extractors;
+pub mod fleet_decision;
 pub mod handlers;
 pub mod hooks;
 pub mod host_funcs;
@@ -22,6 +23,7 @@ pub mod plugin_distribution;
 pub mod plugin_fleet;
 pub mod plugin_id;
 pub mod plugin_lifecycle;
+pub mod providers;
 pub mod registry;
 pub mod routes;
 pub mod runtime;
@@ -105,6 +107,10 @@ pub(crate) fn metrics_test_lock() -> std::sync::MutexGuard<'static, ()> {
         (name = "Telemetry", description = "Public client error and web-vitals reporting"),
         (name = "Users", description = "User account management"),
     ),
+    components(schemas(
+        broccoli_api_types::plugin::ClearSecret,
+        broccoli_api_types::plugin::KeptSecret
+    )),
     modifiers(&SecurityAddon),
 )]
 struct ApiDoc;
@@ -400,6 +406,15 @@ pub fn openapi_json() -> String {
         .expect("the OpenAPI document serializes to JSON")
 }
 
+/// The `Content-Security-Policy` of every `/api` response: an API response
+/// is data, never a page, so a browser that opens one runs nothing in it,
+/// loads nothing from it and frames it nowhere. What the web app loads from
+/// `/api` is fetched (downloads become `blob:` URLs under the page's own
+/// policy); scripts, workers and plugin bundles come from `/assets`. The
+/// browser suite's mock server (`packages/web/e2e/api.ts`) reads this
+/// constant, so the web app is checked under it.
+pub const API_CONTENT_SECURITY_POLICY: &str = "default-src 'none'; frame-ancestors 'none'; sandbox";
+
 /// The whole HTTP app. Fails on a CORS origin that is not a header value.
 pub fn build_router(state: AppState) -> anyhow::Result<axum::Router> {
     let trusted_proxies =
@@ -426,6 +441,20 @@ pub fn build_router(state: AppState) -> anyhow::Result<axum::Router> {
         middleware::idempotency_middleware,
     ));
     let router = router.layer(axum::middleware::from_fn(middleware::reject_nul_in_uri));
+    // An API response is data, never a page: a browser that opens one (a
+    // link to a plugin route, a download) must not sniff it into a type that
+    // runs, run anything in it, or frame it, so no handler, a plugin's
+    // included, can serve script on the host's origin.
+    let router = router
+        .fallback(api_not_found)
+        .layer(SetResponseHeaderLayer::overriding(
+            header::X_CONTENT_TYPE_OPTIONS,
+            HeaderValue::from_static("nosniff"),
+        ))
+        .layer(SetResponseHeaderLayer::overriding(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static(API_CONTENT_SECURITY_POLICY),
+        ));
 
     #[cfg(feature = "bundled-stress-test")]
     let state_for_downloads = state.clone();
@@ -437,13 +466,15 @@ pub fn build_router(state: AppState) -> anyhow::Result<axum::Router> {
         )
         .fallback_service(frontend_assets_service(&frontend_dist));
 
-    // `/livez` is the shallow liveness probe for load balancers (no dependency
-    // calls); `/healthz` is the deep readiness check (DB + Redis).
+    // `/livez` is liveness (the process serves), `/readyz` readiness (this
+    // replica should take browsers; the gateways probe it), neither making a
+    // dependency call; `/healthz` is the deep check for monitoring.
     let app = axum::Router::new()
-        .nest("/api", router.fallback(api_not_found))
+        .nest("/api", router)
         .route("/metrics", axum::routing::get(metrics_handler))
         .route("/healthz", axum::routing::get(handlers::health::healthz))
         .route("/livez", axum::routing::get(handlers::health::livez))
+        .route("/readyz", axum::routing::get(handlers::health::readyz))
         .nest("/assets", assets_router)
         .fallback_service(spa_fallback_service(frontend_dist))
         .with_state(state)
@@ -500,6 +531,35 @@ pub fn build_router(state: AppState) -> anyhow::Result<axum::Router> {
                           span: &tracing::Span| {
                         span.record("status", response.status().as_u16());
                         span.record("latency_ms", latency.as_millis() as u64);
+                        if crate::error::is_host_failure(response) {
+                            tracing::error!(
+                                status = response.status().as_u16(),
+                                latency_ms = latency.as_millis() as u64,
+                                "response failed"
+                            );
+                        } else if crate::error::is_designed_state(response) {
+                            tracing::debug!(
+                                status = response.status().as_u16(),
+                                "answered a designed state"
+                            );
+                        }
+                    },
+                )
+                // A server error status is logged by `on_response`, which
+                // can tell a plugin's failure from the host's; only a failure
+                // with no response logs here.
+                .on_failure(
+                    |class: tower_http::classify::ServerErrorsFailureClass,
+                     latency: std::time::Duration,
+                     _span: &tracing::Span| {
+                        if let tower_http::classify::ServerErrorsFailureClass::Error(error) = class
+                        {
+                            tracing::error!(
+                                error,
+                                latency_ms = latency.as_millis() as u64,
+                                "response failed"
+                            );
+                        }
                     },
                 ),
         )

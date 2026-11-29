@@ -78,6 +78,40 @@ pub struct Model {
     /// score may come from a config its plugin refuses.
     #[sea_orm(default_value = false)]
     pub config_issues: bool,
+    /// Whether this judgement's system error stands: a failure every attempt
+    /// would repeat, as its dispatch or its plugin decided it, or one the
+    /// system-error retry confirmed once the submission's budget was spent.
+    /// The retry never re-judges it, and the submission shows it. A requeue
+    /// clears it.
+    #[sea_orm(default_value = false)]
+    pub error_stands: bool,
+    /// The problem's inputs version (`problem::Model::inputs_version`) its
+    /// dispatch read the inputs at: what its verdicts were judged against.
+    /// Applying it after the inputs changed needs `force`.
+    #[sea_orm(default_value = 0)]
+    pub inputs_version: i32,
+    /// It was applied, forced, after the problem's inputs changed: its
+    /// verdicts show beside inputs it was not judged with.
+    #[sea_orm(default_value = false)]
+    pub judged_on_earlier_inputs: bool,
+    /// The inputs epoch (`plugin.inputs_epoch`) of each plugin it is judged
+    /// by, read with its inputs version: a plugin-scope judging-input config
+    /// changes only its own plugin's epoch, so it reaches only the work that
+    /// plugin judges.
+    #[sea_orm(
+        column_type = "JsonBinary",
+        default_expr = "Expr::cust(\"'{}'::jsonb\")"
+    )]
+    pub plugin_epochs: Json,
+    /// How many times its attempt was handed back for plugin SQL contention
+    /// (`judging::fault::CONTENTION_HANDBACKS` caps it).
+    #[sea_orm(default_value = 0)]
+    pub contended_handbacks: i32,
+    /// How many times its attempt was handed back for a plugin SQL connection
+    /// lost while the host database answers
+    /// (`judging::fault::LOSS_HANDBACKS` caps it).
+    #[sea_orm(default_value = 0)]
+    pub lost_handbacks: i32,
 
     #[sea_orm(default_expr = "Expr::current_timestamp()")]
     pub created_at: DateTimeUtc,

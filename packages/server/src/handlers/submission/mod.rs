@@ -30,9 +30,10 @@ use crate::extractors::auth::AuthUser;
 use crate::extractors::json::AppJson;
 use crate::extractors::path::AppPath;
 use crate::hooks;
-use crate::models::problem::validate_contest_type;
+use crate::models::problem::validate_key;
 use crate::models::shared::{PageWindow, escape_like};
 use crate::models::submission::*;
+use crate::providers::Provided;
 use crate::services::judging;
 use crate::state::AppState;
 use crate::utils::contest::{
@@ -43,7 +44,7 @@ use crate::utils::diagnostics::Diagnostics;
 use crate::utils::judging::{files_to_json, validate_code_payload, validate_submission_contract};
 use crate::utils::problem::find_problem;
 use crate::utils::query::validate_sorting_params;
-use crate::utils::rate_limit::check_rate_limit;
+use crate::utils::rate_limit;
 use crate::visibility::{Action, Resource, ResourceScope, Subject, VisibilityKernel};
 
 mod dispatch;
@@ -85,8 +86,8 @@ use response::{
         (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
         (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
         (status = 404, description = "Problem not found (NOT_FOUND)", body = ErrorBody),
-        (status = 429, description = "Per-user rate limit or plugin rejection (RATE_LIMITED, PLUGIN_REJECTED)", body = ErrorBody),
-        (status = 503, description = "Durable queue depth exceeded (QUEUE_OVERLOADED), or this server cannot judge the contest type right now (CONTEST_TYPE_UNAVAILABLE); both carry Retry-After; or the plugin judging the contest type is disabled (CONTEST_TYPE_DISABLED, no Retry-After); or a plugin it needs is disabled (PLUGIN_DISABLED, no Retry-After) or could not answer in time (PLUGIN_UNAVAILABLE)", body = ErrorBody),
+        (status = 429, description = "Per-user rate limit (RATE_LIMITED), or a submission hook refused the submission (`<plugin_id>.<CODE>`; a hook may also refuse with 400, 403, 404, 409 or 413)", body = ErrorBody),
+        (status = 503, description = "Durable queue depth exceeded (QUEUE_OVERLOADED), or this server cannot judge the contest type right now (CONTEST_TYPE_UNAVAILABLE); both carry Retry-After; or the plugin judging the contest type is disabled (CONTEST_TYPE_DISABLED, carries Retry-After); or a plugin it needs is disabled (PLUGIN_DISABLED, carries Retry-After), loaded on no server (PLUGIN_NOT_LOADED, carries Retry-After), served by another server but not this one (PLUGIN_NOT_LOADED_HERE, carries Retry-After) or could not answer in time (PLUGIN_UNAVAILABLE); an answer about one plugin names it in details.plugin_id", body = ErrorBody),
     ),
     security(("jwt" = [])),
 )]
@@ -103,9 +104,8 @@ pub async fn create_submission(
         &payload.language,
         state.config.submission.max_size,
     )?;
-    check_rate_limit(
-        &state.db,
-        state.clock.now(),
+    rate_limit::admit_work(
+        &state.mq,
         auth_user.user_id,
         state.config.submission.rate_limit_per_minute,
     )
@@ -155,14 +155,7 @@ pub async fn create_submission(
     {
         return Err(AppError::NotFound("Problem not found".into()));
     }
-    let known_languages: std::collections::HashSet<String> = state
-        .registries
-        .language_resolver_registry
-        .read()
-        .await
-        .keys()
-        .cloned()
-        .collect();
+    let known_languages = state.known_languages().await;
     validate_submission_contract(
         &payload.files,
         &payload.language,
@@ -171,16 +164,31 @@ pub async fn create_submission(
     )?;
 
     let contest_type = match payload.contest_type {
-        // A type no plugin provides is a bad request, not an outage.
-        Some(ref ct) if state.plugin_lifecycle.disabled_provider(ct).is_none() => {
-            validate_contest_type("contest_type", ct, &state.registries.contest_type_registry)
-                .await?;
+        // A type no plugin provides is a bad request, not an outage; a closed
+        // one is refused below, naming its plugin.
+        Some(ref ct)
+            if state
+                .plugin_lifecycle
+                .key_closure(Provided::ContestType, ct)
+                .is_none() =>
+        {
+            validate_key(&state, Provided::ContestType, "contest_type", ct).await?;
             ct.clone()
         }
         Some(ref ct) => ct.clone(),
         None => problem.default_contest_type.clone(),
     };
-    crate::plugin_lifecycle::accepting_handler(&state, &contest_type).await?;
+    let checker_language = crate::providers::checker_language_of(&state.db, problem.id).await?;
+    crate::plugin_lifecycle::accepting_handler(
+        &state,
+        state.plugin_lifecycle.needs_on(
+            &contest_type,
+            &problem,
+            Some(&payload.language),
+            checker_language.as_deref(),
+        ),
+    )
+    .await?;
 
     let attempt_id = uuid::Uuid::new_v4();
     let hook_event = BeforeSubmissionEvent {
@@ -193,13 +201,8 @@ pub async fn create_submission(
         file_count: payload.files.len(),
         contest_type: contest_type.clone(),
     };
-    let enabled_plugins = hooks::resource_enablements(
-        &state.db,
-        &state.registries.contest_type_registry,
-        problem_id,
-        None,
-    )
-    .await?;
+    let enabled_plugins =
+        hooks::resource_enablements(&state.db, &state.type_providers(), problem_id, None).await?;
     let attempt = PendingAttempt::new(&state, &hook_event, &enabled_plugins);
     let language = payload.language.trim().to_string();
     let new_submission = submission::ActiveModel {
@@ -223,7 +226,7 @@ pub async fn create_submission(
         txn.commit().await?;
         Ok(model)
     };
-    let model = attempt.settle(inserted.await).await?;
+    let model = attempt.settle(inserted.await)?;
 
     fire_after_submission_hooks(
         &state,
@@ -544,6 +547,10 @@ async fn build_visible_judgement(
     let show_test_details = visibility.has_view_all || problem_model.show_test_details;
 
     let config_issues = visibility.has_view_all.then_some(judgement.config_issues);
+    let judged_on_earlier_inputs = visibility
+        .has_view_all
+        .then_some(judgement.judged_on_earlier_inputs);
+    let judgement = response::as_its_submission_shows(judgement, sub);
     let mut response = build_judgement_response(
         &state.db,
         &*state.blob_store,
@@ -555,6 +562,21 @@ async fn build_visible_judgement(
     )
     .await?;
     response.config_issues = config_issues;
+    response.judged_on_earlier_inputs = judged_on_earlier_inputs;
+    // A judgement waits on what its submission waits on: the same needs, by
+    // the same rule (`PluginLifecycle::parked_by`), shown the same way.
+    let checker_language =
+        crate::providers::checker_language_of(&state.db, problem_model.id).await?;
+    response.parked_by = state.plugin_lifecycle.parked_by(
+        state.plugin_lifecycle.needs_on(
+            &sub.contest_type,
+            &problem_model,
+            Some(&sub.language),
+            checker_language.as_deref(),
+        ),
+        response.status,
+    );
+    response.status = response::shown_status(response.status, response.parked_by.as_ref());
     if visibility.has_view_all && !response.is_current {
         let row = state
             .db
@@ -669,8 +691,9 @@ pub async fn get_submission_judgement(
         (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
         (status = 403, description = "Forbidden (PERMISSION_DENIED); or the caller has not registered for this public contest (CONTEST_NOT_REGISTERED)", body = ErrorBody),
         (status = 404, description = "Contest or problem not found (NOT_FOUND)", body = ErrorBody),
-        (status = 429, description = "Per-user rate limit or plugin rejection (RATE_LIMITED, PLUGIN_REJECTED)", body = ErrorBody),
-        (status = 503, description = "Durable queue depth exceeded (QUEUE_OVERLOADED), or this server cannot judge the contest's type right now (CONTEST_TYPE_UNAVAILABLE); both carry Retry-After; or the plugin judging the contest's type is disabled (CONTEST_TYPE_DISABLED, no Retry-After); or a plugin it needs could not answer in time (PLUGIN_UNAVAILABLE)", body = ErrorBody),
+        (status = 409, description = "What the contest's plugin admitted the submission against changed before it was stored (SUBMISSION_IN_FLIGHT, SUBMISSION_STATE_CHANGED, SUBMISSION_TOO_LATE)", body = ErrorBody),
+        (status = 429, description = "Per-user rate limit (RATE_LIMITED), or a submission hook refused the submission (`<plugin_id>.<CODE>`; a hook may also refuse with 400, 403, 404, 409 or 413)", body = ErrorBody),
+        (status = 503, description = "Durable queue depth exceeded (QUEUE_OVERLOADED), or this server cannot judge the contest's type right now (CONTEST_TYPE_UNAVAILABLE); both carry Retry-After; or the plugin judging the contest's type is disabled (CONTEST_TYPE_DISABLED, carries Retry-After); or a plugin it needs is disabled (PLUGIN_DISABLED, carries Retry-After), loaded on no server (PLUGIN_NOT_LOADED, carries Retry-After), served by another server but not this one (PLUGIN_NOT_LOADED_HERE, carries Retry-After) or could not answer in time (PLUGIN_UNAVAILABLE); an answer about one plugin names it in details.plugin_id", body = ErrorBody),
     ),
     security(("jwt" = [])),
 )]
@@ -687,9 +710,8 @@ pub async fn create_contest_submission(
         &payload.language,
         state.config.submission.max_size,
     )?;
-    check_rate_limit(
-        &state.db,
-        state.clock.now(),
+    rate_limit::admit_work(
+        &state.mq,
         auth_user.user_id,
         state.config.submission.rate_limit_per_minute,
     )
@@ -733,10 +755,13 @@ pub async fn create_contest_submission(
         .await;
     // A plugin the decision needs is disabled: for a submission that is the
     // contest type being closed, and it is not an answer to retry.
-    if matches!(decision, Err(AppError::PluginDisabled(_)))
+    if let Err(AppError::PluginDisabled(plugin_id)) = &decision
         && let Some(contest_type) = contest_model.contest_type.as_deref()
     {
-        return Err(AppError::ContestTypeDisabled(contest_type.to_string()));
+        return Err(AppError::ContestTypeDisabled {
+            contest_type: contest_type.to_string(),
+            plugin_id: plugin_id.clone(),
+        });
     }
     if decision?.is_denied() {
         return Err(AppError::NotFound(
@@ -747,14 +772,7 @@ pub async fn create_contest_submission(
     let now = state.clock.now();
     require_contest_running(&auth_user, &contest_model, now)?;
     require_contest_participant(&state.db, &auth_user, &contest_model).await?;
-    let known_languages: std::collections::HashSet<String> = state
-        .registries
-        .language_resolver_registry
-        .read()
-        .await
-        .keys()
-        .cloned()
-        .collect();
+    let known_languages = state.known_languages().await;
     validate_submission_contract(
         &payload.files,
         &payload.language,
@@ -764,7 +782,7 @@ pub async fn create_contest_submission(
 
     let enabled_plugins = hooks::resource_enablements(
         &state.db,
-        &state.registries.contest_type_registry,
+        &state.type_providers(),
         problem_id,
         Some(contest_id),
     )
@@ -772,7 +790,17 @@ pub async fn create_contest_submission(
     let contest_type = required_contest_type(&contest_model)?;
     // The handler owns admission, so it is pinned here, before any hook
     // runs, to authorize hook effects through admission commit.
-    let handler = crate::plugin_lifecycle::accepting_handler(&state, &contest_type).await?;
+    let checker_language = crate::providers::checker_language_of(&state.db, problem.id).await?;
+    let handler = crate::plugin_lifecycle::accepting_handler(
+        &state,
+        state.plugin_lifecycle.needs_on(
+            &contest_type,
+            &problem,
+            Some(&payload.language),
+            checker_language.as_deref(),
+        ),
+    )
+    .await?;
     let admission_owner = handler
         .submission_admission
         .then_some(handler.plugin_id.as_str());
@@ -833,7 +861,7 @@ pub async fn create_contest_submission(
             }
         })
     };
-    let model = attempt.settle(inserted.await).await?;
+    let model = attempt.settle(inserted.await)?;
 
     fire_after_submission_hooks(
         &state,

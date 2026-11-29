@@ -4,10 +4,15 @@ use chrono::Utc;
 use common::db::DatabaseConnection;
 use common::worker::OperationFault;
 use common::{DlqMessageType, SubmissionStatus, Verdict};
+
+use crate::error::HostCode;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, PaginatorTrait,
     QueryFilter, Set, Statement, TransactionTrait,
 };
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::unit::Reclaimed;
 use super::*;
@@ -15,7 +20,54 @@ use crate::entity::{
     code_run, dead_letter_message, submission, submission_judgement, test_case_result,
 };
 
-const NO_TYPES: &[String] = &[];
+/// Nothing loaded here.
+const NO_TYPES: &crate::providers::Loaded = &crate::providers::Loaded {
+    contest_types: std::collections::BTreeMap::new(),
+    problem_types: std::collections::BTreeMap::new(),
+    checker_formats: std::collections::BTreeMap::new(),
+    languages: std::collections::BTreeMap::new(),
+};
+
+/// Ten rows, no in-flight cap.
+const TEN: ClaimLimit = ClaimLimit {
+    rows: 10,
+    in_flight_cap: None,
+};
+
+/// The units `server` has in flight.
+async fn in_flight(db: &DatabaseConnection, server: &str) -> i64 {
+    let count = |table: &str| {
+        format!(
+            "(SELECT COUNT(*) FROM {table} WHERE owner_server_id = $1 AND status IN {})",
+            common::StatusPhase::InFlight.sql_list()
+        )
+    };
+    let row = db
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            format!(
+                "SELECT ({} + {})::bigint AS n",
+                count("submission_judgement"),
+                count("code_run")
+            ),
+            [server.into()],
+        ))
+        .await
+        .unwrap()
+        .unwrap();
+    row.try_get("", "n").unwrap()
+}
+
+/// A handle on `db`'s pool that counts the statements run through it.
+fn counting(db: &DatabaseConnection) -> (DatabaseConnection, Arc<AtomicUsize>) {
+    let statements = Arc::new(AtomicUsize::new(0));
+    let mut counted = db.clone();
+    let seen = Arc::clone(&statements);
+    counted.set_metric_callback(move |_| {
+        seen.fetch_add(1, Ordering::Relaxed);
+    });
+    (counted, statements)
+}
 
 /// The test user and problem, seeded on first use.
 async fn owner_ids(db: &DatabaseConnection) -> (i32, i32) {
@@ -29,7 +81,7 @@ async fn owner_ids(db: &DatabaseConnection) -> (i32, i32) {
     }
 }
 
-async fn new_submission(
+pub(crate) async fn new_submission(
     db: &DatabaseConnection,
 ) -> (submission::Model, submission_judgement::Model) {
     let (user_id, problem_id) = owner_ids(db).await;
@@ -74,13 +126,85 @@ async fn exec(db: &DatabaseConnection, sql: &str) {
         .unwrap();
 }
 
-async fn claim_one(db: &DatabaseConnection, server: &str) -> ClaimedJudgement {
-    let mut claimed = claim_judgements(db, server, 10, NO_TYPES)
+/// What a replica that runs every enabled plugin has loaded: each key an
+/// enabled plugin's recorded governs lists, with that plugin.
+async fn every_enabled(db: &DatabaseConnection) -> crate::providers::Loaded {
+    let mut loaded = crate::providers::Loaded::default();
+    for plugin in crate::entity::plugin::Entity::find()
+        .filter(crate::entity::plugin::Column::IsEnabled.eq(true))
+        .all(db)
         .await
         .unwrap()
-        .units;
+    {
+        let Some(governs) = plugin.governs else {
+            continue;
+        };
+        let governs: crate::plugin_lifecycle::Governs = serde_json::from_value(governs).unwrap();
+        for kind in crate::providers::KINDS {
+            for key in governs.provides.keys(kind) {
+                loaded
+                    .of_mut(kind)
+                    .entry(key.clone())
+                    .or_default()
+                    .push(plugin.id.clone());
+            }
+        }
+    }
+    loaded
+}
+
+/// Records `server` as a live replica that has `loaded` loaded.
+async fn live(db: &DatabaseConnection, server: &str, loaded: &crate::providers::Loaded) {
+    exec(
+        db,
+        &format!(
+            "INSERT INTO plugin_replica (server_id, plugins, provides, state_at, heartbeat_at) \
+             VALUES ('{server}', '{{}}', '{}', NOW(), NOW()) \
+             ON CONFLICT (server_id) DO UPDATE SET provides = EXCLUDED.provides, \
+                                                   heartbeat_at = NOW()",
+            serde_json::to_string(loaded).unwrap()
+        ),
+    )
+    .await;
+}
+
+/// Records `server` as a live replica running every enabled plugin, and
+/// returns what it has loaded.
+async fn running_everything(db: &DatabaseConnection, server: &str) -> crate::providers::Loaded {
+    let loaded = every_enabled(db).await;
+    live(db, server, &loaded).await;
+    loaded
+}
+
+/// What `server`, live and running every enabled plugin, claims.
+async fn claim_running_everything(
+    db: &DatabaseConnection,
+    server: &str,
+) -> Claimed<ClaimedJudgement> {
+    let loaded = running_everything(db, server).await;
+    claim_judgements(db, server, TEN, &loaded).await.unwrap()
+}
+
+async fn claim_one(db: &DatabaseConnection, server: &str) -> ClaimedJudgement {
+    let mut claimed = claim_running_everything(db, server).await.units;
     assert_eq!(claimed.len(), 1, "exactly one judgement is claimable");
-    claimed.remove(0)
+    claimed.remove(0).unit
+}
+
+/// A dispatch of judgement `j`, live in `live` while it is held.
+fn dispatch_of(live: &LiveDispatches, j: &submission_judgement::Model) -> Dispatch {
+    Dispatch::new(
+        "p",
+        live.enter(
+            DispatchedUnit::Judgement {
+                submission_id: j.submission_id,
+                judgement_id: j.id,
+                judge_epoch: j.judge_epoch,
+            },
+            true,
+        ),
+        DispatchFaults::default(),
+    )
 }
 
 async fn add_result(db: &DatabaseConnection, j: &submission_judgement::Model) {
@@ -164,16 +288,127 @@ async fn claiming_puts_the_judgement_in_flight_and_the_submission_follows() {
     assert_eq!(claimed.judgement.owner_server_id.as_deref(), Some("srv-a"));
     assert!(claimed.judgement.lease_heartbeat_at.is_some());
     assert!(claimed.judgement.leased_at.is_some());
-    assert_eq!(claimed.submission.status, SubmissionStatus::Pending);
+    assert_eq!(sub(&db, s.id).await.status, SubmissionStatus::Pending);
     assert!(
-        claim_judgements(&db, "srv-b", 10, NO_TYPES)
+        claim_judgements(&db, "srv-b", TEN, NO_TYPES)
             .await
             .unwrap()
             .units
             .is_empty(),
         "a claimed judgement is not claimed again"
     );
-    assert_eq!(count_in_flight(&db, "srv-a").await.unwrap(), 1);
+    assert_eq!(in_flight(&db, "srv-a").await, 1);
+}
+
+/// A claim is one statement: it returns each judgement with what its
+/// dispatch reads of the submission and what the claim's metrics record, so
+/// no second statement can fail between the claim committing and the
+/// dispatch starting.
+#[tokio::test]
+async fn a_claim_is_one_statement_that_returns_what_dispatch_needs() {
+    let (_pg, db) = crate::test_support::postgres().await;
+    let (s, j) = new_submission(&db).await;
+    let (counted, statements) = counting(&db);
+
+    let claimed = claim_judgements(&counted, "srv", TEN, NO_TYPES)
+        .await
+        .unwrap();
+    assert_eq!(statements.load(Ordering::Relaxed), 1);
+    let [claim] = &claimed.units[..] else {
+        panic!("one judgement claimed: {claimed:?}");
+    };
+    assert_eq!(claim.unit.judgement.id, j.id);
+    assert_eq!(claim.unit.submission.id, s.id);
+    assert_eq!(claim.unit.submission.problem_id, s.problem_id);
+    assert_eq!(claim.unit.submission.language, "cpp");
+    assert_eq!(claim.unit.submission.contest_type, "standard");
+    assert_eq!(claim.problem_type, "standard");
+    assert!(claim.queued_secs >= 0.0);
+    assert!(claimed.plugin_config_epoch.is_some());
+
+    let (counted, statements) = counting(&db);
+    let none = claim_judgements(&counted, "srv", TEN, NO_TYPES)
+        .await
+        .unwrap();
+    assert!(none.units.is_empty() && none.plugin_config_epoch.is_none());
+    assert_eq!(statements.load(Ordering::Relaxed), 1);
+}
+
+/// Under an in-flight cap the claim counts what the server has in flight in
+/// the same statement, takes no more than the room left, and says what room
+/// that was.
+#[tokio::test]
+async fn a_capped_claim_takes_only_the_room_the_cap_leaves() {
+    let (_pg, db) = crate::test_support::postgres().await;
+    for _ in 0..3 {
+        new_submission(&db).await;
+    }
+    new_code_run(&db).await;
+    let capped = |cap| ClaimLimit {
+        rows: 10,
+        in_flight_cap: Some(cap),
+    };
+    assert_eq!(
+        claim_code_runs(&db, "srv", TEN, NO_TYPES)
+            .await
+            .unwrap()
+            .units
+            .len(),
+        1
+    );
+
+    let claimed = claim_judgements(&db, "srv", capped(3), NO_TYPES)
+        .await
+        .unwrap();
+    assert_eq!(claimed.cap_room, Some(2), "the code run counts");
+    assert_eq!(claimed.units.len(), 2);
+    let full = claim_judgements(&db, "srv", capped(3), NO_TYPES)
+        .await
+        .unwrap();
+    assert_eq!(full.cap_room, Some(0));
+    assert!(full.units.is_empty());
+    assert_eq!(
+        claim_judgements(&db, "other", capped(3), NO_TYPES)
+            .await
+            .unwrap()
+            .cap_room,
+        Some(3),
+        "another server's work does not count"
+    );
+}
+
+/// A claim whose dispatch never starts goes back to `Queued` spending no
+/// retry, and only the given rows this server owns move.
+#[tokio::test]
+async fn a_claim_that_never_dispatched_is_handed_back_without_spending_a_retry() {
+    let (_pg, db) = crate::test_support::postgres().await;
+    let (s, _) = new_submission(&db).await;
+    let claimed = claim_one(&db, "srv").await;
+    new_submission(&db).await;
+    let other = claim_one(&db, "srv").await;
+
+    assert_eq!(
+        super::unit::release_claimed(&db, Unit::Judgement, "elsewhere", &[claimed.judgement.id])
+            .await
+            .unwrap(),
+        0,
+        "another server's claim is not released"
+    );
+    assert_eq!(
+        super::unit::release_claimed(&db, Unit::Judgement, "srv", &[claimed.judgement.id])
+            .await
+            .unwrap(),
+        1
+    );
+    let j = judgement(&db, claimed.judgement.id).await;
+    assert_eq!(j.status, SubmissionStatus::Queued);
+    assert_eq!(j.owner_server_id, None);
+    assert_eq!(j.dispatch_retries, claimed.judgement.dispatch_retries);
+    assert_eq!(sub(&db, s.id).await.status, SubmissionStatus::Queued);
+    assert_eq!(
+        judgement(&db, other.judgement.id).await.status,
+        SubmissionStatus::Pending
+    );
 }
 
 #[tokio::test]
@@ -189,7 +424,7 @@ async fn a_deferred_rejudge_is_claimed_without_touching_the_submission() {
     assert_ne!(deferred.judge_epoch, j1.judge_epoch, "epochs are unique");
     let claimed = claim_one(&db, "srv-a").await;
     assert_eq!(claimed.judgement.id, deferred.id);
-    assert_eq!(claimed.submission.status, SubmissionStatus::Judged);
+    assert_eq!(sub(&db, s.id).await.status, SubmissionStatus::Judged);
 }
 
 /// Rewrites the submission cache from its current judgement, as every
@@ -211,7 +446,7 @@ async fn an_immediate_rejudge_queues_both_rows_with_no_owner() {
         old.is_finalized,
         "the in-flight judgement it replaces is finalized"
     );
-    assert_eq!(old.status, SubmissionStatus::SystemError);
+    assert_eq!(old.status, SubmissionStatus::Superseded);
 
     let now = sub(&db, s.id).await;
     assert_eq!(now.status, SubmissionStatus::Queued);
@@ -226,7 +461,6 @@ async fn an_immediate_rejudge_queues_both_rows_with_no_owner() {
         Abandoned::LeaseLapsed { lease_ttl_secs: 0 },
         RetryBudget::new(5),
         10,
-        NO_TYPES,
     )
     .await
     .unwrap();
@@ -238,7 +472,8 @@ async fn an_immediate_rejudge_queues_both_rows_with_no_owner() {
 async fn lease_refresh_covers_a_current_judgement_beside_a_newer_deferred_one() {
     let (_pg, db) = crate::test_support::postgres().await;
     let (s, j1) = new_submission(&db).await;
-    claim_one(&db, "srv-a").await;
+    let live = LiveDispatches::default();
+    let _dispatch = dispatch_of(&live, &claim_one(&db, "srv-a").await.judgement);
     // A deferred rejudge (a higher version) exists while the current
     // judgement is judging.
     rejudge(&db, s.id, false).await;
@@ -252,7 +487,7 @@ async fn lease_refresh_covers_a_current_judgement_beside_a_newer_deferred_one() 
     )
     .await;
 
-    let counts = refresh_leases(&db, "srv-a").await.unwrap();
+    let counts = refresh_leases(&db, "srv-a", &live).await.unwrap();
     assert_eq!(counts.judgements, 1);
     let reclaimed = reclaim_abandoned(
         &db,
@@ -260,11 +495,59 @@ async fn lease_refresh_covers_a_current_judgement_beside_a_newer_deferred_one() 
         Abandoned::LeaseLapsed { lease_ttl_secs: 60 },
         RetryBudget::new(5),
         10,
-        NO_TYPES,
     )
     .await
     .unwrap();
     assert_eq!(reclaimed.requeued, 0, "a refreshed lease is not stolen");
+}
+
+/// A judgement this server owns but no dispatch of it works on any more (its
+/// task was lost) keeps its old heartbeat, so its lease lapses and it is
+/// stolen; one a dispatch still holds is refreshed and kept.
+#[tokio::test]
+async fn lease_refresh_covers_only_live_dispatches() {
+    let (_pg, db) = crate::test_support::postgres().await;
+    let live = LiveDispatches::default();
+    new_submission(&db).await;
+    let kept = claim_one(&db, "srv").await.judgement;
+    let _kept = dispatch_of(&live, &kept);
+    new_submission(&db).await;
+    let lost = claim_one(&db, "srv").await.judgement;
+    drop(dispatch_of(&live, &lost));
+    // A dispatch of the kept judgement's earlier epoch is not its dispatch.
+    let _stale = dispatch_of(
+        &live,
+        &submission_judgement::Model {
+            judge_epoch: kept.judge_epoch - 1,
+            ..kept.clone()
+        },
+    );
+    exec(
+        &db,
+        "UPDATE submission_judgement SET lease_heartbeat_at = NOW() - INTERVAL '1 hour'",
+    )
+    .await;
+
+    let counts = refresh_leases(&db, "srv", &live).await.unwrap();
+    assert_eq!(counts.judgements, 1, "only the live dispatch's lease");
+    let reclaimed = reclaim_abandoned(
+        &db,
+        Unit::Judgement,
+        Abandoned::LeaseLapsed { lease_ttl_secs: 60 },
+        RetryBudget::new(5),
+        10,
+    )
+    .await
+    .unwrap();
+    assert_eq!(reclaimed.requeued, 1, "the lost judgement is stolen");
+    assert_eq!(
+        judgement(&db, lost.id).await.status,
+        SubmissionStatus::Queued
+    );
+    assert_ne!(
+        judgement(&db, kept.id).await.status,
+        SubmissionStatus::Queued
+    );
 }
 
 #[tokio::test]
@@ -285,7 +568,6 @@ async fn a_lapsed_lease_requeues_under_a_new_epoch_and_spends_a_retry() {
         Abandoned::LeaseLapsed { lease_ttl_secs: 60 },
         RetryBudget::new(5),
         10,
-        NO_TYPES,
     )
     .await
     .unwrap();
@@ -312,8 +594,7 @@ async fn a_lapsed_lease_requeues_under_a_new_epoch_and_spends_a_retry() {
             Unit::Judgement,
             j.id,
             claimed.judgement.judge_epoch,
-            "X",
-            "late"
+            &DispatchFailure::judging(HostCode::PluginError, "late"),
         )
         .await
         .unwrap(),
@@ -327,7 +608,7 @@ async fn one_reclaim_takes_over_every_lapsed_unit_whatever_the_batch_size() {
     for _ in 0..7 {
         new_submission(&db).await;
     }
-    claim_judgements(&db, "dead", 10, NO_TYPES).await.unwrap();
+    claim_judgements(&db, "dead", TEN, NO_TYPES).await.unwrap();
     exec(
         &db,
         "UPDATE submission_judgement SET lease_heartbeat_at = NOW() - INTERVAL '2 minutes'",
@@ -340,7 +621,6 @@ async fn one_reclaim_takes_over_every_lapsed_unit_whatever_the_batch_size() {
         Abandoned::LeaseLapsed { lease_ttl_secs: 60 },
         RetryBudget::new(5),
         3,
-        NO_TYPES,
     )
     .await
     .unwrap();
@@ -348,7 +628,7 @@ async fn one_reclaim_takes_over_every_lapsed_unit_whatever_the_batch_size() {
         reclaimed.requeued, 7,
         "batches repeat until one comes back short"
     );
-    assert_eq!(count_in_flight(&db, "dead").await.unwrap(), 0);
+    assert_eq!(in_flight(&db, "dead").await, 0);
 }
 
 #[tokio::test]
@@ -362,11 +642,61 @@ async fn a_live_lease_is_left_alone() {
         Abandoned::LeaseLapsed { lease_ttl_secs: 60 },
         RetryBudget::new(5),
         10,
-        NO_TYPES,
     )
     .await
     .unwrap();
     assert_eq!(reclaimed, Reclaimed::default());
+}
+
+/// Work whose owner died is reclaimed by any live replica once its lease
+/// lapses, whether or not that replica can run it: here the dead owner was
+/// the only replica with the unit's evaluator loaded, and a replica with
+/// nothing loaded takes the unit back to `Queued`. Its provider is loaded on
+/// no live replica, so the unit is parked, not abandoned: no dispatch retry
+/// is spent, and nothing claims it until a replica loads its provider.
+#[tokio::test]
+async fn work_whose_dead_owner_was_its_only_provider_is_reclaimed_and_parked() {
+    let (_pg, db) = crate::test_support::postgres().await;
+    let (s, _) = new_submission(&db).await;
+    evaluator(&db, true).await;
+    let claimed = claim_one(&db, "dead").await;
+    exec(
+        &db,
+        "UPDATE submission_judgement SET lease_heartbeat_at = NOW() - INTERVAL '2 minutes'",
+    )
+    .await;
+    exec(
+        &db,
+        "UPDATE plugin_replica SET heartbeat_at = NOW() - INTERVAL '2 minutes' \
+          WHERE server_id = 'dead'",
+    )
+    .await;
+    live(&db, "srv", NO_TYPES).await;
+
+    let reclaimed = reclaim_abandoned(
+        &db,
+        Unit::Judgement,
+        Abandoned::LeaseLapsed { lease_ttl_secs: 60 },
+        RetryBudget::new(5),
+        10,
+    )
+    .await
+    .unwrap();
+    assert_eq!(reclaimed.requeued, 1, "{reclaimed:?}");
+    let j = judgement(&db, claimed.judgement.id).await;
+    assert_eq!(j.status, SubmissionStatus::Queued);
+    assert_eq!(j.owner_server_id, None);
+    assert_eq!(j.dispatch_retries, 0, "a parked unit spends no retry");
+    assert_eq!(sub(&db, s.id).await.status, SubmissionStatus::Queued);
+
+    let nothing = claim_judgements(&db, "srv", TEN, NO_TYPES).await.unwrap();
+    assert_eq!(nothing.units.len(), 0, "parked while loaded nowhere");
+    let with_evaluator = every_enabled(&db).await;
+    peer(&db, &with_evaluator).await;
+    let resumed = claim_judgements(&db, "peer", TEN, &with_evaluator)
+        .await
+        .unwrap();
+    assert_eq!(resumed.units.len(), 1, "it resumes once a replica loads it");
 }
 
 #[tokio::test]
@@ -387,7 +717,6 @@ async fn a_spent_dispatch_budget_finalizes_and_dead_letters_once_per_submission(
         Abandoned::LeaseLapsed { lease_ttl_secs: 60 },
         RetryBudget::new(2),
         10,
-        NO_TYPES,
     )
     .await
     .unwrap();
@@ -435,16 +764,9 @@ async fn a_dispatch_past_the_in_flight_cap_is_stuck_even_with_a_fresh_lease() {
         max_inflight_secs: cap,
     };
 
-    let ignored = reclaim_abandoned(
-        &db,
-        Unit::Judgement,
-        stuck(None),
-        RetryBudget::new(5),
-        10,
-        NO_TYPES,
-    )
-    .await
-    .unwrap();
+    let ignored = reclaim_abandoned(&db, Unit::Judgement, stuck(None), RetryBudget::new(5), 10)
+        .await
+        .unwrap();
     assert_eq!(ignored, Reclaimed::default(), "no cap, fresh heartbeat");
 
     let reclaimed = reclaim_abandoned(
@@ -453,7 +775,6 @@ async fn a_dispatch_past_the_in_flight_cap_is_stuck_even_with_a_fresh_lease() {
         stuck(Some(3600)),
         RetryBudget::new(5),
         10,
-        NO_TYPES,
     )
     .await
     .unwrap();
@@ -499,8 +820,7 @@ async fn a_system_error_is_retried_within_the_submission_budget() {
             Unit::Judgement,
             claimed.judgement.id,
             claimed.judgement.judge_epoch,
-            "PLUGIN_ERROR",
-            "boom"
+            &DispatchFailure::judging(HostCode::PluginError, "boom"),
         )
         .await
         .unwrap(),
@@ -537,8 +857,7 @@ async fn a_system_error_is_retried_within_the_submission_budget() {
         Unit::Judgement,
         again.judgement.id,
         again.judgement.judge_epoch,
-        "PLUGIN_ERROR",
-        "boom",
+        &DispatchFailure::judging(HostCode::PluginError, "boom"),
     )
     .await
     .unwrap();
@@ -563,6 +882,44 @@ async fn a_system_error_is_retried_within_the_submission_budget() {
     assert!(pass.confirmed.is_empty(), "confirmed once");
 }
 
+/// A system error whose submission already shows it as its final result at
+/// its epoch is decided: the retry never reopens it.
+#[tokio::test]
+async fn a_system_error_its_submission_already_shows_is_never_reopened() {
+    let (_pg, db) = crate::test_support::postgres().await;
+    let (s, _) = new_submission(&db).await;
+    let claimed = claim_one(&db, "srv").await;
+    exec(
+        &db,
+        &format!(
+            "UPDATE submission_judgement SET status = 'SystemError', verdict = 'SystemError', \
+             error_code = 'PLUGIN_ERROR', is_finalized = TRUE, finalized_at = NOW(), \
+             error_stands = FALSE WHERE id = {}",
+            claimed.judgement.id,
+        ),
+    )
+    .await;
+    exec(
+        &db,
+        &format!(
+            "UPDATE submission SET status = 'SystemError', verdict = 'SystemError', \
+             error_code = 'PLUGIN_ERROR' WHERE id = {}",
+            s.id
+        ),
+    )
+    .await;
+
+    let pass = retry_system_errors(&db, RetryBudget::new(5), 10, NO_TYPES)
+        .await
+        .unwrap();
+    assert_eq!(pass, SystemErrorPass::default());
+    assert_eq!(sub(&db, s.id).await.status, SubmissionStatus::SystemError);
+    assert_eq!(
+        judgement(&db, claimed.judgement.id).await.status,
+        SubmissionStatus::SystemError
+    );
+}
+
 /// A contestant's verdict is never retried, and neither is a failure every
 /// attempt repeats: a plugin's refusal or the problem's checker failing
 /// shows at once.
@@ -573,10 +930,14 @@ async fn a_contestant_verdict_or_a_failure_that_stands_is_never_retried() {
     let wrong = claim_one(&db, "srv").await;
     finish(&db, &wrong.judgement, Verdict::WrongAnswer).await;
     let mut standing = Vec::new();
-    for code in [
-        common::SubmissionDlqErrorCode::PLUGIN_REFUSED,
-        DispatchFault::CheckerFailed.code(),
+    for failure in [
+        DispatchFailure::refused("no"),
+        DispatchFailure::from(super::fault::Recorded {
+            fault: DispatchFault::CheckerFailed,
+            message: "no".into(),
+        }),
     ] {
+        let code = failure.code;
         let (_, _) = new_submission(&db).await;
         let claimed = claim_one(&db, "srv").await;
         assert_eq!(
@@ -585,8 +946,7 @@ async fn a_contestant_verdict_or_a_failure_that_stands_is_never_retried() {
                 Unit::Judgement,
                 claimed.judgement.id,
                 claimed.judgement.judge_epoch,
-                code,
-                "no",
+                &failure,
             )
             .await
             .unwrap(),
@@ -606,12 +966,15 @@ async fn a_contestant_verdict_or_a_failure_that_stands_is_never_retried() {
             SubmissionStatus::SystemError,
             "{code} shows at once"
         );
-        assert_eq!(shown.error_code.as_deref(), Some(code));
+        assert_eq!(shown.error_code.as_deref(), Some(code.as_str()));
     }
 }
 
+/// An applied judgement keeps its epoch and with it every result keyed by
+/// it; the submission shows that epoch, and the apply's generation is a
+/// fresh allocation.
 #[tokio::test]
-async fn applying_a_deferred_judgement_moves_its_results_to_a_fresh_epoch() {
+async fn applying_a_judgement_keeps_its_epoch_and_its_results() {
     let (_pg, db) = crate::test_support::postgres().await;
     let (s, j1) = new_submission(&db).await;
     claim_one(&db, "srv").await;
@@ -621,24 +984,30 @@ async fn applying_a_deferred_judgement_moves_its_results_to_a_fresh_epoch() {
     finish(&db, &deferred, Verdict::Accepted).await;
 
     let txn = db.begin().await.unwrap();
-    let ApplyJudgement::Applied(applied) = apply_judgement(&txn, s.id, deferred.id).await.unwrap()
+    let ApplyJudgement::Applied {
+        submission: applied,
+        generation,
+    } = apply_judgement(&txn, s.id, deferred.id, false)
+        .await
+        .unwrap()
     else {
         panic!("applied");
     };
     txn.commit().await.unwrap();
     let j = judgement(&db, deferred.id).await;
     assert!(j.is_current);
-    assert!(j.judge_epoch > deferred.judge_epoch);
+    assert_eq!(j.judge_epoch, deferred.judge_epoch, "its own epoch");
     assert_eq!(applied.judge_epoch, j.judge_epoch);
+    assert!(generation > deferred.judge_epoch, "a fresh allocation");
     assert_eq!(applied.status, SubmissionStatus::Judged);
     assert_eq!(applied.verdict, Some(Verdict::Accepted));
-    let moved = test_case_result::Entity::find()
+    let kept = test_case_result::Entity::find()
         .filter(test_case_result::Column::JudgementId.eq(deferred.id))
         .filter(test_case_result::Column::JudgeEpoch.eq(j.judge_epoch))
         .count(&db)
         .await
         .unwrap();
-    assert_eq!(moved, 1);
+    assert_eq!(kept, 1);
 }
 
 async fn new_code_run(db: &DatabaseConnection) -> code_run::Model {
@@ -663,13 +1032,13 @@ async fn new_code_run(db: &DatabaseConnection) -> code_run::Model {
 async fn a_code_run_follows_the_same_claim_and_requeue_rules() {
     let (_pg, db) = crate::test_support::postgres().await;
     let run = new_code_run(&db).await;
-    let claimed = claim_code_runs(&db, "dead", 10, NO_TYPES)
+    let claimed = claim_code_runs(&db, "dead", TEN, NO_TYPES)
         .await
         .unwrap()
         .units;
     assert_eq!(claimed.len(), 1);
-    assert_eq!(claimed[0].status, SubmissionStatus::Pending);
-    assert_eq!(claimed[0].owner_server_id.as_deref(), Some("dead"));
+    assert_eq!(claimed[0].unit.status, SubmissionStatus::Pending);
+    assert_eq!(claimed[0].unit.owner_server_id.as_deref(), Some("dead"));
     exec(
         &db,
         "UPDATE code_run SET lease_heartbeat_at = NOW() - INTERVAL '2 minutes'",
@@ -682,7 +1051,6 @@ async fn a_code_run_follows_the_same_claim_and_requeue_rules() {
         Abandoned::LeaseLapsed { lease_ttl_secs: 60 },
         RetryBudget::new(5),
         10,
-        NO_TYPES,
     )
     .await
     .unwrap();
@@ -696,9 +1064,15 @@ async fn a_code_run_follows_the_same_claim_and_requeue_rules() {
     assert_eq!(after.judge_epoch, run.judge_epoch + 1);
     assert_eq!(after.dispatch_retries, 1);
     assert_eq!(
-        fail_dispatch(&db, Unit::CodeRun, run.id, run.judge_epoch, "X", "late")
-            .await
-            .unwrap(),
+        fail_dispatch(
+            &db,
+            Unit::CodeRun,
+            run.id,
+            run.judge_epoch,
+            &DispatchFailure::judging(HostCode::PluginError, "late")
+        )
+        .await
+        .unwrap(),
         DispatchFailed::Stale,
         "the lost dispatch is fenced"
     );
@@ -723,7 +1097,6 @@ async fn steal(db: &DatabaseConnection) -> Reclaimed {
         Abandoned::LeaseLapsed { lease_ttl_secs: 60 },
         RetryBudget::new(0),
         10,
-        NO_TYPES,
     )
     .await
     .unwrap()
@@ -793,7 +1166,7 @@ async fn a_rejudge_serializes_with_another_rejudge_and_a_claim() {
     let first = rejudge_in(db.begin().await.unwrap()).await;
     // While the first rejudge is open, a claim passes over the submission.
     assert!(
-        claim_judgements(&db, "srv", 10, NO_TYPES)
+        claim_judgements(&db, "srv", TEN, NO_TYPES)
             .await
             .unwrap()
             .units
@@ -827,10 +1200,11 @@ async fn a_rejudge_serializes_with_another_rejudge_and_a_claim() {
 #[tokio::test]
 async fn lease_refresh_skips_a_judgement_a_rejudge_holds() {
     let (_pg, db) = crate::test_support::postgres().await;
+    let live = LiveDispatches::default();
     let (held, _) = new_submission(&db).await;
-    claim_one(&db, "srv").await;
+    let _held = dispatch_of(&live, &claim_one(&db, "srv").await.judgement);
     new_submission(&db).await;
-    claim_one(&db, "srv").await;
+    let _other = dispatch_of(&live, &claim_one(&db, "srv").await.judgement);
 
     let txn = db.begin().await.unwrap();
     open_judgement(
@@ -844,7 +1218,7 @@ async fn lease_refresh_skips_a_judgement_a_rejudge_holds() {
     .await
     .unwrap()
     .unwrap();
-    let counts = refresh_leases(&db, "srv").await.unwrap();
+    let counts = refresh_leases(&db, "srv", &live).await.unwrap();
     assert_eq!(counts.judgements, 1, "the held judgement is skipped");
     txn.commit().await.unwrap();
 }
@@ -895,14 +1269,14 @@ async fn the_in_flight_cap_counts_judgements_and_code_runs() {
     claim_one(&db, "srv").await;
     new_code_run(&db).await;
     assert_eq!(
-        claim_code_runs(&db, "srv", 10, NO_TYPES)
+        claim_code_runs(&db, "srv", TEN, NO_TYPES)
             .await
             .unwrap()
             .units
             .len(),
         1
     );
-    assert_eq!(count_in_flight(&db, "srv").await.unwrap(), 2);
+    assert_eq!(in_flight(&db, "srv").await, 2);
 }
 
 #[tokio::test]
@@ -1150,6 +1524,115 @@ async fn a_type_change_after_a_pending_submission_finds_it() {
     assert!(change.await.unwrap(), "the change sees the submission");
 }
 
+/// Work handed back for a database outage waits `OUTAGE_HANDBACK_DELAY`
+/// before a claim takes it again, so an outage that persists, or a plugin
+/// that fakes one, can never hand one unit back and forth in a hot loop.
+/// It spends nothing, and once the delay passes it is claimed as before.
+#[tokio::test]
+async fn work_handed_back_for_an_outage_waits_before_it_is_claimed_again() {
+    let (_pg, db) = crate::test_support::postgres().await;
+    new_submission(&db).await;
+    let claimed = claim_one(&db, "srv").await;
+    assert_eq!(
+        fail_dispatch(
+            &db,
+            Unit::Judgement,
+            claimed.judgement.id,
+            claimed.judgement.judge_epoch,
+            &DispatchFailure::from(super::fault::Recorded {
+                fault: DispatchFault::DatabaseUnavailable,
+                message: "the database is lost".into(),
+            }),
+        )
+        .await
+        .unwrap(),
+        DispatchFailed::HandedBack
+    );
+    let j = judgement(&db, claimed.judgement.id).await;
+    assert_eq!(
+        (j.status, j.dispatch_retries),
+        (SubmissionStatus::Queued, 0)
+    );
+    assert_eq!(claimable(&db).await, 0, "not before its delay");
+    exec(
+        &db,
+        &format!(
+            "UPDATE submission_judgement SET queued_at = queued_at - make_interval(secs => {})",
+            super::unit::OUTAGE_HANDBACK_DELAY.as_secs_f64()
+        ),
+    )
+    .await;
+    assert_eq!(claimable(&db).await, 1, "claimed once it passed");
+}
+
+/// An attempt the platform loses in a way a unit's own plugins can cause is
+/// handed back spending nothing, but only up to its cap per unit, counted on
+/// its row: no plugin SQL connection free (contention with the work beside
+/// it, `CONTENTION_HANDBACKS`), or its plugin SQL connection lost while the
+/// host database answers (a restart, a failover, a reaper, or a plugin
+/// ending its own backend by a route the guard misses, `LOSS_HANDBACKS`).
+/// The next one is a failure judging the submission, so neither can hand a
+/// unit back forever, and each cap counts only its own cause.
+#[tokio::test]
+async fn a_capped_attempt_is_handed_back_only_up_to_its_cap() {
+    use super::fault::HandBackCap;
+    let (_pg, db) = crate::test_support::postgres().await;
+    for (cap, code) in [
+        (HandBackCap::Contention, HostCode::DatabaseBusy),
+        (HandBackCap::ConnectionLost, HostCode::DatabaseUnavailable),
+    ] {
+        new_submission(&db).await;
+        let failure = || {
+            DispatchFailure::from(super::fault::Recorded {
+                fault: cap.fault(),
+                message: "the plugin's SQL did not run".into(),
+            })
+        };
+        let counted = |j: &crate::entity::submission_judgement::Model| match cap {
+            HandBackCap::Contention => (j.contended_handbacks, j.lost_handbacks),
+            HandBackCap::ConnectionLost => (j.lost_handbacks, j.contended_handbacks),
+        };
+        for handed_back in 1..=cap.limit() {
+            let claimed = claim_one(&db, "srv").await;
+            assert_eq!(
+                fail_dispatch(
+                    &db,
+                    Unit::Judgement,
+                    claimed.judgement.id,
+                    claimed.judgement.judge_epoch,
+                    &failure(),
+                )
+                .await
+                .unwrap(),
+                DispatchFailed::HandedBack,
+                "{cap:?} hand-back {handed_back}"
+            );
+            let j = judgement(&db, claimed.judgement.id).await;
+            assert_eq!(j.status, SubmissionStatus::Queued);
+            assert_eq!(counted(&j), (handed_back, 0), "{cap:?}");
+            exec(&db, "UPDATE submission_judgement SET queued_at = NOW()").await;
+        }
+        let claimed = claim_one(&db, "srv").await;
+        assert_eq!(
+            fail_dispatch(
+                &db,
+                Unit::Judgement,
+                claimed.judgement.id,
+                claimed.judgement.judge_epoch,
+                &failure(),
+            )
+            .await
+            .unwrap(),
+            DispatchFailed::SystemError,
+            "{cap:?}: past the cap the failure is the submission's"
+        );
+        let j = judgement(&db, claimed.judgement.id).await;
+        assert_eq!(j.status, SubmissionStatus::SystemError);
+        assert_eq!(j.error_code.as_deref(), Some(code.as_str()), "{cap:?}");
+        assert!(!j.error_stands, "within its retry budget");
+    }
+}
+
 /// An attempt the platform lost (the queue was unreachable or lost an
 /// operation, its worker lacks a platform tool, or no worker takes work)
 /// goes back to the queue however often it happens, never finalized and with
@@ -1170,8 +1653,10 @@ async fn a_judgement_the_platform_lost_is_handed_back_without_a_verdict_or_a_ret
                 Unit::Judgement,
                 claimed.judgement.id,
                 claimed.judgement.judge_epoch,
-                fault.code(),
-                "the queue",
+                &DispatchFailure::from(super::fault::Recorded {
+                    fault: fault.into(),
+                    message: "the queue".into(),
+                }),
             )
             .await
             .unwrap(),
@@ -1193,34 +1678,6 @@ async fn a_judgement_the_platform_lost_is_handed_back_without_a_verdict_or_a_ret
     }
 }
 
-/// A plugin that writes a hand-back code onto a verdict itself is handed
-/// back by the system-error retry, spending nothing.
-#[tokio::test]
-async fn a_plugin_verdict_carrying_a_hand_back_code_is_requeued_without_a_retry() {
-    let (_pg, db) = crate::test_support::postgres().await;
-    let (s, _) = new_submission(&db).await;
-    let claimed = claim_one(&db, "srv").await;
-    exec(
-        &db,
-        &format!(
-            "UPDATE submission_judgement SET status = 'Judged', verdict = 'SystemError', \
-             error_code = '{}', is_finalized = TRUE, finalized_at = NOW() WHERE id = {}",
-            OperationFault::NoCapableWorker.code(),
-            claimed.judgement.id
-        ),
-    )
-    .await;
-    let pass = retry_system_errors(&db, RetryBudget::new(1), 10, NO_TYPES)
-        .await
-        .unwrap();
-    assert_eq!((pass.handed_back, pass.requeued), (1, 0));
-    assert_eq!(
-        judgement(&db, claimed.judgement.id).await.status,
-        SubmissionStatus::Queued
-    );
-    assert_eq!(sub(&db, s.id).await.system_error_retries, 0);
-}
-
 /// Records `standard` (the type [`new_submission`] uses) as provided by one
 /// plugin, enabled or not.
 async fn provider(db: &DatabaseConnection, enabled: bool) {
@@ -1228,19 +1685,15 @@ async fn provider(db: &DatabaseConnection, enabled: bool) {
         db,
         &format!(
             "INSERT INTO plugin (id, is_enabled, governs) \
-             VALUES ('std', {enabled}, '{{\"visibility\": false, \"contest_types\": [\"standard\"]}}') \
+             VALUES ('std', {enabled}, '{{\"visibility\": false, \"contest_types\": [\"standard\"], \"problem_types\": [], \"checker_formats\": [], \"languages\": [], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": []}}') \
              ON CONFLICT (id) DO UPDATE SET is_enabled = EXCLUDED.is_enabled"
         ),
     )
     .await;
 }
 
-async fn claimable(db: &DatabaseConnection) -> usize {
-    claim_judgements(db, "srv", 10, NO_TYPES)
-        .await
-        .unwrap()
-        .units
-        .len()
+pub(crate) async fn claimable(db: &DatabaseConnection) -> usize {
+    claim_running_everything(db, "srv").await.units.len()
 }
 
 /// A judgement cut by its contest plugin's disable goes straight back to
@@ -1262,8 +1715,7 @@ async fn work_of_a_disabled_contest_plugin_is_parked_until_it_is_enabled() {
             Unit::Judgement,
             claimed.judgement.id,
             claimed.judgement.judge_epoch,
-            "PLUGIN_SESSION_ABORTED",
-            "the callback is gone",
+            &DispatchFailure::judging(HostCode::PluginSessionAborted, "the callback is gone"),
         )
         .await
         .unwrap(),
@@ -1294,6 +1746,305 @@ async fn work_of_a_disabled_contest_plugin_is_parked_until_it_is_enabled() {
     assert_eq!(claimable(&db).await, 2, "both resume");
 }
 
+/// What one replica has loaded: `plugin` registered every key it names.
+fn loaded(plugin: &str, keys: [(crate::providers::Provided, &str); 4]) -> crate::providers::Loaded {
+    let mut loaded = crate::providers::Loaded::default();
+    for (kind, key) in keys {
+        loaded
+            .of_mut(kind)
+            .insert(key.to_string(), vec![plugin.to_string()]);
+    }
+    loaded
+}
+
+/// Every key the submission [`new_submission`] makes needs, of `problem`.
+fn unit_keys(problem: &crate::entity::problem::Model) -> [(crate::providers::Provided, &str); 4] {
+    use crate::providers::Provided;
+    [
+        (Provided::ContestType, "standard"),
+        (Provided::ProblemType, problem.problem_type.as_str()),
+        (Provided::CheckerFormat, problem.checker_format.as_str()),
+        (Provided::Language, "cpp"),
+    ]
+}
+
+/// Records `peer` as a live replica that has `loaded` loaded.
+async fn peer(db: &DatabaseConnection, loaded: &crate::providers::Loaded) {
+    live(db, "peer", loaded).await;
+}
+
+/// A replica takes a unit only when it has every plugin the unit needs
+/// loaded: its contest type's, its problem type's evaluator and its checker
+/// format's. While a live peer has one of them loaded and this replica does
+/// not yet, the unit stays `Queued` for the peer, or for this replica once
+/// it loads it; a key no live replica has loaded is taken, to fail visibly.
+#[tokio::test]
+async fn a_replica_claims_only_work_whose_every_plugin_it_has_loaded() {
+    use crate::providers::{Loaded, Provided};
+    let (_pg, db) = crate::test_support::postgres().await;
+    new_submission(&db).await;
+    let problem = crate::entity::problem::Entity::find()
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap();
+    let keys = unit_keys(&problem);
+    let everything = loaded("plugin", keys);
+    let without = |kind: Provided| {
+        loaded(
+            "plugin",
+            keys.map(|(k, key)| (k, if k == kind { "other" } else { key })),
+        )
+    };
+    peer(&db, &everything).await;
+    let claim = |local: Loaded| {
+        let db = db.clone();
+        async move {
+            claim_judgements(&db, "here", TEN, &local)
+                .await
+                .unwrap()
+                .units
+                .len()
+        }
+    };
+    for kind in crate::providers::KINDS {
+        assert_eq!(claim(without(kind)).await, 0, "{kind:?}");
+    }
+    // The peer has the evaluator no more: no live replica does, so the
+    // replica missing it takes the unit, to fail it visibly.
+    peer(&db, &without(Provided::ProblemType)).await;
+    assert_eq!(claim(without(Provided::ProblemType)).await, 1);
+}
+
+/// A key resolves to its fleet-wide provider, the enabled plugin providing
+/// it whose id sorts first, on every replica alike: a replica that has only
+/// another provider of the contest type loaded leaves the unit to the live
+/// peer that has the first, instead of judging it with its own plugin under
+/// that plugin's config. Once the first is disabled, the next one is the
+/// provider, and this replica takes the unit.
+#[tokio::test]
+async fn a_replica_runs_a_key_only_on_its_fleet_wide_provider() {
+    let (_pg, db) = crate::test_support::postgres().await;
+    new_submission(&db).await;
+    let problem = crate::entity::problem::Entity::find()
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap();
+    let contest = |id: &str, enabled: bool| {
+        format!(
+            "INSERT INTO plugin (id, is_enabled, governs) \
+             VALUES ('{id}', {enabled}, \
+                     '{{\"visibility\": false, \"contest_types\": [\"standard\"], \"problem_types\": [], \"checker_formats\": [], \"languages\": [], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": []}}') \
+             ON CONFLICT (id) DO UPDATE SET is_enabled = EXCLUDED.is_enabled"
+        )
+    };
+    exec(&db, &contest("a-contest", true)).await;
+    exec(&db, &contest("b-contest", true)).await;
+    let with_contest = |plugin: &str| {
+        let mut l = loaded("plugin", unit_keys(&problem));
+        l.contest_types
+            .insert("standard".into(), vec![plugin.to_string()]);
+        l
+    };
+    peer(&db, &with_contest("a-contest")).await;
+    let here = with_contest("b-contest");
+    live(&db, "here", &here).await;
+    let claimed = claim_judgements(&db, "here", TEN, &here).await.unwrap();
+    assert_eq!(claimed.units.len(), 0, "the peer has the provider loaded");
+
+    exec(&db, &contest("a-contest", false)).await;
+    let claimed = claim_judgements(&db, "here", TEN, &here).await.unwrap();
+    assert_eq!(claimed.units.len(), 1, "b-contest is the provider now");
+}
+
+/// Work needs exactly the plugins it uses. Its problem's checker is a need
+/// only when the problem type's fleet-wide evaluator uses a checker: with
+/// the checker plugin disabled, work of an evaluator that declared no
+/// checker is still claimed, by a replica that has no checker loaded. Its
+/// language is a need like any other: with the language plugin disabled the
+/// work is parked, and a replica without it loaded leaves it to a live peer
+/// that has it.
+#[tokio::test]
+async fn work_needs_its_language_and_a_checker_only_when_its_evaluator_uses_one() {
+    let (_pg, db) = crate::test_support::postgres().await;
+    new_submission(&db).await;
+    let problem = crate::entity::problem::Entity::find()
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap();
+    let governs = |id: &str, enabled: bool, field: &str, key: &str, unchecked: &str| {
+        format!(
+            "INSERT INTO plugin (id, is_enabled, governs) VALUES ('{id}', {enabled}, \
+               jsonb_build_object('visibility', false, 'contest_types', '[]'::jsonb, \
+                 'problem_types', '[]'::jsonb, 'checker_formats', '[]'::jsonb, \
+                 'languages', '[]'::jsonb, 'unchecked_problem_types', '{unchecked}'::jsonb, 'hooks', '[]'::jsonb, 'judging_inputs', '[]'::jsonb, 'checker_languages', '[]'::jsonb) \
+               || jsonb_build_object('{field}', jsonb_build_array('{key}'))) \
+             ON CONFLICT (id) DO UPDATE SET is_enabled = EXCLUDED.is_enabled, \
+                                            governs = EXCLUDED.governs"
+        )
+    };
+    exec(
+        &db,
+        &governs(
+            "checkers",
+            false,
+            "checker_formats",
+            &problem.checker_format,
+            "[]",
+        ),
+    )
+    .await;
+    exec(
+        &db,
+        &governs("eval", true, "problem_types", &problem.problem_type, "[]"),
+    )
+    .await;
+    assert_eq!(
+        claimable(&db).await,
+        0,
+        "parked: its evaluator uses the disabled checker"
+    );
+
+    let unchecked = format!("[\"{}\"]", problem.problem_type);
+    exec(
+        &db,
+        &governs(
+            "eval",
+            true,
+            "problem_types",
+            &problem.problem_type,
+            &unchecked,
+        ),
+    )
+    .await;
+    let mut no_checker = every_enabled(&db).await;
+    no_checker.checker_formats.clear();
+    live(&db, "here", &no_checker).await;
+    let claimed = claim_judgements(&db, "here", TEN, &no_checker)
+        .await
+        .unwrap();
+    assert_eq!(claimed.units.len(), 1, "its evaluator uses no checker");
+    let ids: Vec<i32> = claimed.units.iter().map(|c| c.unit.judgement.id).collect();
+    super::unit::release_claimed(&db, Unit::Judgement, "here", &ids)
+        .await
+        .unwrap();
+
+    exec(&db, &governs("langs", false, "languages", "cpp", "[]")).await;
+    assert_eq!(
+        claimable(&db).await,
+        0,
+        "parked: its language plugin is disabled"
+    );
+    exec(&db, &governs("langs", true, "languages", "cpp", "[]")).await;
+    peer(&db, &loaded("langs", unit_keys(&problem))).await;
+    let mut no_language = every_enabled(&db).await;
+    no_language.languages.clear();
+    no_language.checker_formats.clear();
+    live(&db, "here", &no_language).await;
+    let claimed = claim_judgements(&db, "here", TEN, &no_language)
+        .await
+        .unwrap();
+    assert_eq!(
+        claimed.units.len(),
+        0,
+        "the peer has its language plugin loaded"
+    );
+}
+
+/// Records `standard` (the problem type [`new_submission`] uses) as
+/// evaluated by one plugin, enabled or not.
+async fn evaluator(db: &DatabaseConnection, enabled: bool) {
+    exec(
+        db,
+        &format!(
+            "INSERT INTO plugin (id, is_enabled, governs) \
+             VALUES ('eval', {enabled}, \
+                     '{{\"visibility\": false, \"contest_types\": [], \"problem_types\": [\"standard\"], \"checker_formats\": [], \"languages\": [], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": []}}') \
+             ON CONFLICT (id) DO UPDATE SET is_enabled = EXCLUDED.is_enabled"
+        ),
+    )
+    .await;
+}
+
+/// A unit needs its problem's checker as much as its other plugins: while
+/// every plugin that resolves its checker format is disabled, its work is
+/// parked, unclaimed, until one is enabled.
+#[tokio::test]
+async fn work_whose_checker_plugin_is_disabled_is_parked_until_it_is_enabled() {
+    let (_pg, db) = crate::test_support::postgres().await;
+    new_submission(&db).await;
+    let format = crate::entity::problem::Entity::find()
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap()
+        .checker_format;
+    let checker = |enabled: bool| {
+        format!(
+            "INSERT INTO plugin (id, is_enabled, governs) \
+             VALUES ('checkers', {enabled}, \
+                     '{{\"visibility\": false, \"contest_types\": [], \"problem_types\": [], \"checker_formats\": [\"{format}\"], \"languages\": [], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": []}}') \
+             ON CONFLICT (id) DO UPDATE SET is_enabled = EXCLUDED.is_enabled"
+        )
+    };
+    exec(&db, &checker(false)).await;
+    assert_eq!(claimable(&db).await, 0, "parked work is not claimed");
+    exec(&db, &checker(true)).await;
+    assert_eq!(claimable(&db).await, 1, "it resumes");
+}
+
+/// A unit needs its problem type's evaluator as much as its contest type's
+/// plugin: while every evaluator of the problem type is disabled, its work
+/// is parked exactly as for a disabled contest plugin. A failure the disable
+/// causes goes back to `Queued` spending nothing, a system error awaiting
+/// its retry is handed back instead of burning the budget, and nothing is
+/// claimed until an evaluator is enabled.
+#[tokio::test]
+async fn work_whose_evaluator_plugin_is_disabled_is_parked_until_it_is_enabled() {
+    let (_pg, db) = crate::test_support::postgres().await;
+    evaluator(&db, true).await;
+    let (cut, _) = new_submission(&db).await;
+    let claimed = claim_one(&db, "srv").await;
+    let (erred, _) = new_submission(&db).await;
+    let failed = claim_one(&db, "srv").await;
+    finish(&db, &failed.judgement, Verdict::SystemError).await;
+
+    evaluator(&db, false).await;
+    assert_eq!(
+        fail_dispatch(
+            &db,
+            Unit::Judgement,
+            claimed.judgement.id,
+            claimed.judgement.judge_epoch,
+            &DispatchFailure::judging(HostCode::PluginExecutionError, "no evaluator"),
+        )
+        .await
+        .unwrap(),
+        DispatchFailed::HandedBack
+    );
+    let pass = retry_system_errors(
+        &db,
+        RetryBudget::new(1),
+        10,
+        &running_everything(&db, "srv").await,
+    )
+    .await
+    .unwrap();
+    assert_eq!(pass.handed_back, 1, "{pass:?}");
+    assert_eq!(pass.requeued, 0, "{pass:?}");
+    for id in [cut.id, erred.id] {
+        let s = sub(&db, id).await;
+        assert_eq!(s.status, SubmissionStatus::Queued);
+        assert_eq!(s.system_error_retries, 0, "no budget is spent");
+    }
+    assert_eq!(claimable(&db).await, 0, "parked work is not claimed");
+
+    evaluator(&db, true).await;
+    assert_eq!(claimable(&db).await, 2, "both resume");
+}
+
 /// A failure judging the submission that is still awaiting its retry when
 /// the provider is disabled goes back to the queue with its budget kept, so
 /// its history shows no finalized attempt the submission does not: both wait
@@ -1320,14 +2071,13 @@ async fn a_system_error_awaiting_its_retry_is_handed_back_when_its_type_is_parke
             Unit::Judgement,
             claimed.judgement.id,
             claimed.judgement.judge_epoch,
-            "PLUGIN_ERROR",
-            "boom",
+            &DispatchFailure::judging(HostCode::PluginError, "boom"),
         )
         .await
         .unwrap();
 
         provider(&db, false).await;
-        let pass = retry_system_errors(&db, budget, 10, NO_TYPES)
+        let pass = retry_system_errors(&db, budget, 10, &running_everything(&db, "srv").await)
             .await
             .unwrap();
         assert_eq!((pass.handed_back, pass.requeued), (1, 0), "spent {spent}");
@@ -1353,6 +2103,190 @@ async fn a_system_error_awaiting_its_retry_is_handed_back_when_its_type_is_parke
     }
 }
 
+/// A system error that stands stays what the submission shows when its
+/// contest type is parked: parking holds back only work still undecided, so
+/// a decided error is never taken back. A plugin's standing error, a refusal
+/// and an error the retry confirmed alike.
+#[tokio::test]
+async fn a_system_error_that_stands_stays_shown_when_its_type_is_parked() {
+    let (_pg, db) = crate::test_support::postgres().await;
+    provider(&db, true).await;
+    let budget = RetryBudget::new(0);
+    let (_, refused) = new_submission(&db).await;
+    let claimed = claim_one(&db, "srv").await;
+    fail_dispatch(
+        &db,
+        Unit::Judgement,
+        claimed.judgement.id,
+        claimed.judgement.judge_epoch,
+        &DispatchFailure::refused("no"),
+    )
+    .await
+    .unwrap();
+    let (_, confirmed) = new_submission(&db).await;
+    let claimed = claim_one(&db, "srv").await;
+    fail_dispatch(
+        &db,
+        Unit::Judgement,
+        claimed.judgement.id,
+        claimed.judgement.judge_epoch,
+        &DispatchFailure::judging(HostCode::PluginError, "boom"),
+    )
+    .await
+    .unwrap();
+    let pass = retry_system_errors(&db, budget, 10, NO_TYPES)
+        .await
+        .unwrap();
+    assert_eq!(pass.confirmed.len(), 1);
+
+    provider(&db, false).await;
+    let pass = retry_system_errors(&db, budget, 10, NO_TYPES)
+        .await
+        .unwrap();
+    assert_eq!(pass, SystemErrorPass::default(), "nothing is taken back");
+    for j in [refused, confirmed] {
+        let shown = sub(&db, j.submission_id).await;
+        assert_eq!(shown.status, SubmissionStatus::SystemError);
+        let j = judgement(&db, j.id).await;
+        assert!(j.error_stands && j.is_finalized);
+    }
+}
+
+/// While its type is parked no system error spends budget, however many
+/// await a decision and however small the batch: one pick decides each.
+#[tokio::test]
+async fn no_system_error_retry_is_spent_while_its_type_is_parked() {
+    let (_pg, db) = crate::test_support::postgres().await;
+    provider(&db, true).await;
+    let mut failed = Vec::new();
+    for _ in 0..3 {
+        let (s, _) = new_submission(&db).await;
+        let claimed = claim_one(&db, "srv").await;
+        fail_dispatch(
+            &db,
+            Unit::Judgement,
+            claimed.judgement.id,
+            claimed.judgement.judge_epoch,
+            &DispatchFailure::judging(HostCode::PluginError, "boom"),
+        )
+        .await
+        .unwrap();
+        failed.push(s.id);
+    }
+    provider(&db, false).await;
+    let pass = retry_system_errors(
+        &db,
+        RetryBudget::new(5),
+        2,
+        &running_everything(&db, "srv").await,
+    )
+    .await
+    .unwrap();
+    assert_eq!((pass.handed_back, pass.requeued), (2, 0));
+    let pass = retry_system_errors(
+        &db,
+        RetryBudget::new(5),
+        2,
+        &running_everything(&db, "srv").await,
+    )
+    .await
+    .unwrap();
+    assert_eq!((pass.handed_back, pass.requeued), (1, 0));
+    for id in failed {
+        let s = sub(&db, id).await;
+        assert_eq!(s.status, SubmissionStatus::Queued);
+        assert_eq!(s.system_error_retries, 0, "no budget spent while parked");
+    }
+}
+
+/// A code run ends by the judgement's rule: an attempt the platform lost
+/// goes back to the queue with no retry spent, so does one whose type is
+/// parked, and anything else is finalized as a system error.
+#[tokio::test]
+async fn a_failed_code_run_is_handed_back_or_finalized_by_the_judgements_rule() {
+    let (_pg, db) = crate::test_support::postgres().await;
+    provider(&db, true).await;
+    let claim = |db: DatabaseConnection| async move {
+        let mut runs = claim_code_runs(&db, "srv", TEN, &running_everything(&db, "srv").await)
+            .await
+            .unwrap()
+            .units;
+        assert_eq!(runs.len(), 1, "exactly one code run is claimable");
+        runs.remove(0).unit
+    };
+    let run = new_code_run(&db).await;
+    let lost = DispatchFailure::from(super::fault::Recorded {
+        fault: OperationFault::OperationLost.into(),
+        message: "lost".into(),
+    });
+    let judging = DispatchFailure::judging(HostCode::PluginError, "boom");
+    let find = |db: DatabaseConnection, id| async move {
+        code_run::Entity::find_by_id(id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap()
+    };
+
+    let claimed = claim(db.clone()).await;
+    let outcome = fail_dispatch(&db, Unit::CodeRun, run.id, claimed.judge_epoch, &lost)
+        .await
+        .unwrap();
+    assert_eq!(outcome, DispatchFailed::HandedBack);
+    let after = find(db.clone(), run.id).await;
+    assert_eq!(after.status, SubmissionStatus::Queued);
+    assert_eq!(after.dispatch_retries, 0);
+    assert!(
+        after.judge_epoch > claimed.judge_epoch,
+        "the lost dispatch is fenced"
+    );
+
+    let claimed = claim(db.clone()).await;
+    provider(&db, false).await;
+    let outcome = fail_dispatch(&db, Unit::CodeRun, run.id, claimed.judge_epoch, &judging)
+        .await
+        .unwrap();
+    assert_eq!(outcome, DispatchFailed::HandedBack, "parked");
+    assert_eq!(
+        find(db.clone(), run.id).await.status,
+        SubmissionStatus::Queued
+    );
+
+    provider(&db, true).await;
+    let claimed = claim(db.clone()).await;
+    let outcome = fail_dispatch(&db, Unit::CodeRun, run.id, claimed.judge_epoch, &judging)
+        .await
+        .unwrap();
+    assert_eq!(outcome, DispatchFailed::SystemError);
+    let after = find(db.clone(), run.id).await;
+    assert_eq!(after.status, SubmissionStatus::SystemError);
+    assert_eq!(after.error_code.as_deref(), Some("PLUGIN_ERROR"));
+}
+
+/// A judgement superseded before it finished never got a verdict: it ends
+/// `Superseded`, history and not a system error, which no retry takes and
+/// which cannot be applied back.
+#[tokio::test]
+async fn a_judgement_superseded_unfinished_ends_superseded() {
+    let (_pg, db) = crate::test_support::postgres().await;
+    let (s, first) = new_submission(&db).await;
+    claim_one(&db, "srv").await;
+    rejudge(&db, s.id, true).await;
+    let superseded = judgement(&db, first.id).await;
+    assert_eq!(superseded.status, SubmissionStatus::Superseded);
+    assert!(superseded.is_finalized && !superseded.is_current);
+    let pass = retry_system_errors(&db, RetryBudget::new(5), 10, NO_TYPES)
+        .await
+        .unwrap();
+    assert_eq!(pass, SystemErrorPass::default(), "nothing to re-judge");
+
+    let txn = db.begin().await.unwrap();
+    assert!(matches!(
+        apply_judgement(&txn, s.id, first.id, false).await.unwrap(),
+        ApplyJudgement::Superseded
+    ));
+}
+
 /// In-flight work of a parked type whose owner was lost goes back without
 /// spending a dispatch retry, even with the budget spent.
 #[tokio::test]
@@ -1368,4 +2302,32 @@ async fn lapsed_work_of_a_parked_type_is_handed_back() {
     assert_eq!(after.status, SubmissionStatus::Queued);
     assert_eq!(after.dispatch_retries, 0);
     assert_eq!(sub(&db, s.id).await.status, SubmissionStatus::Queued);
+}
+
+/// Work whose provider is enabled but loaded on no live replica (it failed
+/// to load everywhere, or the fleet is reloading it) is parked, not taken
+/// to fail: no replica claims it, and it stays `Queued`. Once a live
+/// replica has the provider loaded, that replica takes it, and a replica
+/// without it still does not.
+#[tokio::test]
+async fn work_whose_provider_is_loaded_nowhere_is_parked_until_a_replica_loads_it() {
+    let (_pg, db) = crate::test_support::postgres().await;
+    let (submission, _) = new_submission(&db).await;
+    evaluator(&db, true).await;
+    live(&db, "srv", NO_TYPES).await;
+    let nothing = claim_judgements(&db, "srv", TEN, NO_TYPES).await.unwrap();
+    assert_eq!(nothing.units.len(), 0, "parked, not taken to fail");
+    assert_eq!(
+        sub(&db, submission.id).await.status,
+        SubmissionStatus::Queued
+    );
+
+    let with_evaluator = every_enabled(&db).await;
+    peer(&db, &with_evaluator).await;
+    let nothing = claim_judgements(&db, "srv", TEN, NO_TYPES).await.unwrap();
+    assert_eq!(nothing.units.len(), 0, "left to the replica that loads it");
+    let claimed = claim_judgements(&db, "peer", TEN, &with_evaluator)
+        .await
+        .unwrap();
+    assert_eq!(claimed.units.len(), 1);
 }

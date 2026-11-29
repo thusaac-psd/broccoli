@@ -1,4 +1,5 @@
 use crate::extractors::query::AppQuery;
+use crate::providers::Provided;
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -26,9 +27,8 @@ use crate::extractors::json::AppJson;
 use crate::extractors::path::AppPath;
 use crate::models::problem::*;
 use crate::models::shared::PageWindow;
-use crate::services::plugin_config::{
-    ConfigTarget, ConfigTargetPattern, delete_config_by_target, delete_config_by_target_pattern,
-};
+use crate::services::config_issues::ConfigChecker;
+use crate::services::plugin_config::{ConfigChange, Reads, delete_configs_of_problem};
 use crate::state::AppState;
 use crate::utils::contest::{find_contest, require_contest_started};
 use crate::utils::problem::find_problem;
@@ -72,7 +72,7 @@ pub async fn create_problem(
     let problem_type = payload.problem_type;
     let default_contest_type = payload.default_contest_type;
 
-    validate_problem_type(&problem_type, &state.registries.evaluator_registry).await?;
+    validate_key(&state, Provided::ProblemType, "problem_type", &problem_type).await?;
     let checker_format = match payload.checker_format.clone() {
         Some(format) => format,
         None => default_checker_format(
@@ -86,17 +86,24 @@ pub async fn create_problem(
             )
         })?,
     };
-    validate_checker_format(&checker_format, &state.registries.checker_stage_registry).await?;
-    let known_languages = state.registries.known_language_ids().await;
+    validate_key(
+        &state,
+        Provided::CheckerFormat,
+        "checker_format",
+        &checker_format,
+    )
+    .await?;
+    let known_languages = state.known_languages().await;
     let submission_format = payload
         .submission_format
         .as_ref()
         .map(|sf| parse_submission_format(sf, &known_languages))
         .transpose()?;
-    validate_contest_type(
+    validate_key(
+        &state,
+        Provided::ContestType,
         "default_contest_type",
         &default_contest_type,
-        &state.registries.contest_type_registry,
     )
     .await?;
 
@@ -120,10 +127,14 @@ pub async fn create_problem(
     };
 
     let model = new_problem.insert(&state.db).await?;
+    // The checks of the plugins that provide its types reach it.
+    ConfigChange::of_problem(model.id)
+        .recheck(&state.db, &ConfigChecker::of(&state), Reads::Committed)
+        .await;
 
     Ok((
         StatusCode::CREATED,
-        Json(problem_response(&state, model).await),
+        Json(problem_response(&state, model).await?),
     ))
 }
 
@@ -239,7 +250,7 @@ pub async fn get_problem(
         (status = 400, description = "Contest has not started yet (VALIDATION_ERROR)", body = ErrorBody),
         (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
         (status = 404, description = "Problem not found (NOT_FOUND)", body = ErrorBody),
-        (status = 503, description = "The plugin that decides who may read the problem is disabled (PLUGIN_DISABLED, no Retry-After) or cannot answer right now (PLUGIN_UNAVAILABLE, carries Retry-After)", body = ErrorBody),
+        (status = 503, description = "The plugin that decides who may read the problem is disabled (PLUGIN_DISABLED, carries Retry-After) or cannot answer right now (PLUGIN_UNAVAILABLE, carries Retry-After)", body = ErrorBody),
     ),
     security(("jwt" = [])),
 )]
@@ -270,6 +281,7 @@ pub async fn get_contest_problem(
 /// `not_found` is the calling handler's own 404 message. The "not started"
 /// rule is a 400 business rule, not a reachability outcome, so the kernel
 /// does not model it and it is applied here between the two decisions.
+/// Under a contest, it returns the contest it read.
 pub(crate) async fn require_problem_part_reachable(
     kernel: &VisibilityKernel<'_>,
     state: &AppState,
@@ -277,7 +289,8 @@ pub(crate) async fn require_problem_part_reachable(
     scope: ProblemScope,
     action: Action,
     not_found: &str,
-) -> Result<(), AppError> {
+) -> Result<Option<contest::Model>, AppError> {
+    let mut reached = None;
     if let Some(contest_id) = scope.contest_id {
         if kernel
             .decide(Action::Read, Resource::Contest(contest_id))
@@ -288,6 +301,7 @@ pub(crate) async fn require_problem_part_reachable(
         }
         let contest = find_contest(&state.db, contest_id).await?;
         require_contest_started(auth_user, &contest, state.clock.now())?;
+        reached = Some(contest);
     }
     let decision = kernel.decide(action, scope.problem()).await?;
     if decision.is_denied() {
@@ -298,7 +312,7 @@ pub(crate) async fn require_problem_part_reachable(
     if let Some(outage) = decision.outage() {
         return Err(outage.clone().into());
     }
-    Ok(())
+    Ok(reached)
 }
 
 /// Shared body of `get_problem` and `get_contest_problem`: the problem as
@@ -318,7 +332,7 @@ async fn get_problem_in(
     // reachability via any contest it is attached to; under a contest it
     // is that contest's access, window and membership checks - see
     // `visibility::host_rules::decide_problem_or_sample`.
-    require_problem_part_reachable(
+    let contest = require_problem_part_reachable(
         &kernel,
         state,
         auth_user,
@@ -328,8 +342,23 @@ async fn get_problem_in(
     )
     .await?;
 
-    let mut response =
-        problem_response(state, find_problem(&state.db, scope.problem_id).await?).await;
+    let model = find_problem(&state.db, scope.problem_id).await?;
+    let checker_language = crate::providers::checker_language_of(&state.db, model.id).await?;
+    // Under a contest, its work runs in the contest's type; a contest with
+    // none takes no work, which its submit refuses on its own terms.
+    let closure = contest.map(|contest| {
+        contest
+            .contest_type
+            .map(|contest_type| {
+                submit_closure(state, &contest_type, &model, checker_language.as_deref())
+            })
+            .unwrap_or_default()
+    });
+    let mut response = problem_response(state, model).await?;
+    if let Some(closure) = closure {
+        response.closed_by = closure.closed_by;
+        response.closed_languages = closure.closed_languages;
+    }
     response.samples = load_sample_test_cases(&state.db, scope.problem_id).await?;
 
     // The DTO reaches the response body only through `into_masked_json`, so
@@ -375,35 +404,34 @@ pub async fn update_problem(
     auth_user.require_permission(perm::PROBLEM_EDIT)?;
     validate_update_problem(&payload)?;
     if let Some(ref pt) = payload.problem_type {
-        validate_problem_type(pt, &state.registries.evaluator_registry).await?;
+        validate_key(&state, Provided::ProblemType, "problem_type", pt).await?;
     }
     if let Some(ref cf) = payload.checker_format {
-        validate_checker_format(cf, &state.registries.checker_stage_registry).await?;
+        validate_key(&state, Provided::CheckerFormat, "checker_format", cf).await?;
     }
     // Parsed (normalised) once here; the parsed value is what gets stored.
     let submission_format = match &payload.submission_format {
         Some(Some(sf)) => {
-            let known_languages = state.registries.known_language_ids().await;
+            let known_languages = state.known_languages().await;
             Some(Some(parse_submission_format(sf, &known_languages)?))
         }
         Some(None) => Some(None),
         None => None,
     };
     if let Some(ref ct) = payload.default_contest_type {
-        validate_contest_type(
-            "default_contest_type",
-            ct,
-            &state.registries.contest_type_registry,
-        )
-        .await?;
+        validate_key(&state, Provided::ContestType, "default_contest_type", ct).await?;
     }
 
     if payload == UpdateProblemRequest::default() {
-        let mut existing = problem_response(&state, find_problem(&state.db, id).await?).await;
+        let mut existing = problem_response(&state, find_problem(&state.db, id).await?).await?;
         existing.samples = load_sample_test_cases(&state.db, id).await?;
         return Ok(Json(existing));
     }
 
+    // Other plugins' checks may reach the problem under its new types.
+    let types_change = payload.problem_type.is_some()
+        || payload.checker_format.is_some()
+        || payload.default_contest_type.is_some();
     let txn = state.db.begin().await?;
 
     let existing = find_problem(&txn, id).await?;
@@ -451,8 +479,13 @@ pub async fn update_problem(
 
     let model = active.update(&txn).await?;
     txn.commit().await?;
+    if types_change {
+        ConfigChange::of_problem(id)
+            .recheck(&state.db, &ConfigChecker::of(&state), Reads::Committed)
+            .await;
+    }
 
-    let mut response = problem_response(&state, model).await;
+    let mut response = problem_response(&state, model).await?;
     response.samples = load_sample_test_cases(&state.db, id).await?;
     Ok(Json(response))
 }
@@ -510,11 +543,12 @@ pub async fn delete_problem(
     active.deleted_at = Set(Some(state.clock.now()));
     active.update(&txn).await?;
 
-    delete_config_by_target(&txn, &ConfigTarget::problem(id)).await?;
-    delete_config_by_target_pattern(&txn, &ConfigTargetPattern::contest_problem_by_problem(id))
-        .await?;
+    let change = delete_configs_of_problem(&txn, id).await?;
 
     txn.commit().await?;
+    change
+        .recheck(&state.db, &ConfigChecker::of(&state), Reads::Committed)
+        .await;
     Ok(StatusCode::NO_CONTENT)
 }
 

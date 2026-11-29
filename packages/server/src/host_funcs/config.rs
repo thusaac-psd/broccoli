@@ -1,13 +1,17 @@
-use crate::entity::plugin_config;
+use broccoli_server_sdk::types::host_io::{ConfigGetInput, ConfigSetInput};
 use common::db::DatabaseConnection;
 use extism::{Function, UserData, Val, ValType};
 use plugin_core::registry::PluginRegistry;
-use sea_orm::{EntityTrait, Set, sea_query::OnConflict};
-use serde::Deserialize;
 use std::sync::Arc;
 
+use super::context::ManagerRef;
 use crate::error::AppError;
-use crate::services::plugin_config::{ConfigScope, check_schema};
+use crate::plugin_lifecycle::PluginLifecycle;
+use crate::registry::TypeProviders;
+use crate::services::config_issues::ConfigChecker;
+use crate::services::plugin_config::{
+    ConfigTarget, Reads, RowSettings, SchemaSource, config_result, write_config,
+};
 use crate::services::plugin_config_cache::PluginConfigCache;
 use plugin_core::config_schema;
 
@@ -20,8 +24,10 @@ type ConfigGetUserData = (
 type ConfigSetUserData = (
     String,
     DatabaseConnection,
-    PluginRegistry,
+    ManagerRef,
+    TypeProviders,
     PluginConfigCache,
+    Arc<PluginLifecycle>,
 );
 
 const VALID_SCOPES: &[&str] = &["problem", "contest_problem", "contest", "plugin"];
@@ -88,21 +94,6 @@ pub fn extract_plugin_id(composite: &str) -> &str {
         .unwrap_or(composite)
 }
 
-#[derive(Deserialize)]
-struct ConfigGetInput {
-    scope: String,
-    ref_id: String,
-    namespace: String,
-}
-
-#[derive(Deserialize)]
-struct ConfigSetInput {
-    scope: String,
-    ref_id: String,
-    namespace: String,
-    config: serde_json::Value,
-}
-
 pub fn create_config_get_function(
     plugin_id: String,
     db: DatabaseConnection,
@@ -122,14 +113,16 @@ pub fn create_config_get_function(
 pub fn create_config_set_function(
     plugin_id: String,
     db: DatabaseConnection,
-    registry: PluginRegistry,
+    manager: ManagerRef,
+    types: TypeProviders,
     cache: PluginConfigCache,
+    lifecycle: Arc<PluginLifecycle>,
 ) -> Function {
     super::host_function(
         "config_set",
         [ValType::I64],
         [],
-        super::host_data((plugin_id, db, registry, cache)),
+        super::host_data((plugin_id, db, manager, types, cache, lifecycle)),
         super::Waits::Blocks,
         config_set_fn,
     )
@@ -159,28 +152,18 @@ fn config_get_fn(
 
     let result = tokio::runtime::Handle::current()
         .block_on(async { cache.get(db, &input.scope, &ref_id, &namespace).await })
-        .map_err(|e| extism::Error::msg(format!("DB error in config_get: {}", e)))?;
+        .map_err(super::host_db::failed)?;
 
     // The plugin reads its config with every default its schema declares
     // filled in, so it never needs defaults of its own.
-    let stored = result.as_ref().map(|row| &row.config);
-    let config = registry
-        .read()
-        .ok()
-        .and_then(|reg| {
-            reg.get(plugin_id)
-                .and_then(|entry| entry.manifest.config.get(&raw_namespace))
-                .map(|ns| ns.resolve(stored))
-        })
-        .or_else(|| stored.cloned())
-        .unwrap_or_else(|| serde_json::Value::Object(serde_json::Map::new()));
-    let output_value = serde_json::json!({
-        "config": config,
-        "is_default": result.is_none(),
-        "enabled": result.as_ref().and_then(|row| row.enabled),
+    let ns = registry.read().ok().and_then(|reg| {
+        reg.get(plugin_id)
+            .and_then(|entry| entry.manifest.config.get(&raw_namespace))
+            .cloned()
     });
+    let output = config_result(ns.as_ref(), result.as_deref());
 
-    super::write_json(plugin, outputs, &output_value, "config_get output")
+    super::write_json(plugin, outputs, &output, "config_get output")
 }
 
 fn config_set_fn(
@@ -191,7 +174,7 @@ fn config_set_fn(
 ) -> Result<(), extism::Error> {
     let input: ConfigSetInput = super::read_json(plugin, inputs, "config_set input")?;
     let call = super::HostCall::enter(&user_data, "config_set")?;
-    let (plugin_id, db, registry, cache) = &*call;
+    let (plugin_id, db, manager, types, cache, lifecycle) = &*call;
 
     let ref_id = if input.scope == "plugin" {
         plugin_id.clone()
@@ -202,55 +185,52 @@ fn config_set_fn(
     validate_raw_namespace(&input.namespace)?;
     let namespace = resolve_namespace(&input.scope, plugin_id, &input.namespace);
     validate_config_input(&input.scope, &ref_id, &namespace)?;
-    let scope = ConfigScope::parse(&input.scope)
-        .ok_or_else(|| extism::Error::msg(format!("Invalid scope '{}'", input.scope)))?;
-    // The plugin owns its own namespaces' values, so its writes are checked
-    // against the schema only, never handed back to its validate function.
-    check_schema(registry, scope, plugin_id, &input.namespace, &input.config).map_err(|e| {
-        let why = match e {
-            AppError::InvalidConfig(fields) => config_schema::describe(&fields),
-            AppError::ConfigNamespaceNotFound(why) => why,
-            other => format!("{other:?}"),
-        };
-        extism::Error::msg(format!("config_set refused: {why}"))
+    let target = ConfigTarget::of_row(&input.scope, &ref_id).ok_or_else(|| {
+        extism::Error::msg(format!(
+            "config_set refused: '{ref_id}' names no {} config target",
+            input.scope
+        ))
     })?;
-
-    let key = (input.scope.clone(), ref_id.clone(), namespace.clone());
+    let manager = manager.get().map_err(|e| e.context("config_set"))?;
+    // A plugin's write is checked like an admin's, its validate function
+    // running as a call nested under this one, and rechecks the config
+    // issues it reaches.
     tokio::runtime::Handle::current()
         .block_on(async {
-            let active = plugin_config::ActiveModel {
-                scope: Set(input.scope),
-                ref_id: Set(ref_id),
-                namespace: Set(namespace),
-                config: Set(input.config),
-                enabled: Set(None),
-                position: Set(0),
-                updated_at: sea_orm::NotSet,
+            // A plugin's own write is refused on a replica behind its
+            // published version, as an admin's is.
+            let (_, change) = write_config(
+                db,
+                manager.as_ref(),
+                SchemaSource::serving(manager.get_registry(), lifecycle),
+                Reads::InCall,
+                &target,
+                plugin_id,
+                &input.namespace,
+                input.config,
+                RowSettings::KEPT,
+            )
+            .await?;
+            // The plugin may read its write back before the change
+            // notification.
+            cache.forget(&input.scope, &ref_id, &namespace);
+            let checker = ConfigChecker {
+                plugins: manager.as_ref(),
+                types: types.clone(),
             };
-
-            plugin_config::Entity::insert(active)
-                .on_conflict(
-                    OnConflict::columns([
-                        plugin_config::Column::Scope,
-                        plugin_config::Column::RefId,
-                        plugin_config::Column::Namespace,
-                    ])
-                    .update_columns([
-                        plugin_config::Column::Config,
-                        plugin_config::Column::UpdatedAt,
-                    ])
-                    .to_owned(),
-                )
-                .exec(db)
-                .await?;
-
-            Ok::<_, sea_orm::DbErr>(())
+            change.recheck(db, &checker, Reads::InCall).await;
+            Ok::<_, AppError>(())
         })
-        .map_err(|e| extism::Error::msg(format!("DB error in config_set: {}", e)))?;
-    // The plugin may read its write back before the change notification.
-    cache.forget(&key.0, &key.1, &key.2);
-
-    Ok(())
+        .map_err(|e| {
+            super::host_db::failed_service(e, |refused| {
+                let why = match refused {
+                    AppError::InvalidConfig(fields) => config_schema::describe(&fields),
+                    AppError::ConfigNamespaceNotFound(why) => why,
+                    other => format!("{other:?}"),
+                };
+                extism::Error::msg(format!("config_set refused: {why}"))
+            })
+        })
 }
 
 #[cfg(test)]

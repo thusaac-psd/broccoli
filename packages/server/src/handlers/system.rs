@@ -3,26 +3,19 @@ use std::time::Duration;
 
 use axum::{Json, extract::State};
 use broccoli_server_sdk::permissions as perm;
-use common::SubmissionStatus;
+use common::{StatusPhase, SubmissionStatus};
 use opentelemetry::KeyValue;
-use sea_orm::{
-    ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, PaginatorTrait, QueryFilter, Statement,
-};
+use sea_orm::{ConnectionTrait, DbBackend, Statement};
 use tracing::{instrument, warn};
 
 use common::liveness::{self, NodeRole};
 use common::worker::HeartbeatPayload;
 
-// visibility-bypass-audited: all three handlers require perm::SYSTEM_VIEW,
-// pinned by tests/integration/system.rs's `contestant_cannot_list_workers`,
-// `contestant_cannot_list_queues`, and `contestant_cannot_view_system_overview`.
-// This is aggregate operator telemetry (worker/queue/DLQ counts), never a
-// per-row Contest/Problem/Submission/Clarification view the kernel governs.
-use crate::entity::{dead_letter_message, submission};
 use crate::error::{AppError, ErrorBody};
 use crate::extractors::auth::AuthUser;
 use crate::models::system::{
-    QueueInfo, QueueState, QueuesResponse, SystemOverviewResponse, WorkerInfo, WorkersResponse,
+    QueueInfo, QueueState, QueuesResponse, ServerReadiness, SystemOverviewResponse, WorkerInfo,
+    WorkersResponse,
 };
 use crate::state::AppState;
 
@@ -105,7 +98,7 @@ pub async fn list_queues(
     tag = "System",
     operation_id = "getSystemOverview",
     summary = "Aggregated system health",
-    description = "Returns workers, queue depths, in-progress submissions, and unresolved DLQ count in a single response. While the message queue is unreachable, `queue_state` is `unreachable`, `queues` is empty and `workers` is the list last read, marked by `workers_stale`. Requires `system:view` permission.",
+    description = "Returns workers, queue depths, whether the fleet takes work (`intake`), submissions in flight, queued and parked (waiting until every plugin they need, of any kind `Provided` names, has an enabled provider), the unresolved DLQ count, and each server's readiness (`servers`: whether it passes `GET /readyz`, and the plugins it lacks while another server serves them) in a single response. While the message queue is unreachable, `queue_state` is `unreachable`, `queues` is empty and `workers` is the list last read, marked by `workers_stale`. Requires `system:view` permission.",
     responses(
         (status = 200, description = "System overview", body = SystemOverviewResponse),
         (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
@@ -139,36 +132,119 @@ pub async fn system_overview(
         workers_stale,
     } = workers;
 
-    let submissions_in_progress = submission::Entity::find()
-        .filter(submission::Column::Status.is_in(vec![
-            SubmissionStatus::Pending.to_string(),
-            SubmissionStatus::Compiling.to_string(),
-            SubmissionStatus::Running.to_string(),
-        ]))
-        .count(&state.db)
-        .await?;
-
-    let dlq_unresolved_count = dead_letter_message::Entity::find()
-        .filter(dead_letter_message::Column::Resolved.eq(false))
-        .count(&state.db)
-        .await?;
+    let backlog = read_backlog(&state.db).await?;
+    let (servers, servers_mixed) = read_server_readiness(&state).await?;
 
     Ok(Json(SystemOverviewResponse {
         queue_state,
         workers,
         workers_stale,
         queues,
-        submissions_in_progress,
-        dlq_unresolved_count,
+        intake: state.worker_slots.intake(),
+        submissions_in_progress: count(backlog.in_progress),
+        submissions_queued: count(backlog.queued),
+        submissions_parked: count(backlog.parked),
+        dlq_unresolved_count: count(backlog.dlq_unresolved),
+        servers,
+        servers_mixed,
     }))
 }
 
-/// The ids of the live workers. Used by admin endpoints that validate
-/// `target_worker_id` values before they are persisted on submissions.
-pub(crate) async fn live_worker_ids(state: &AppState) -> std::collections::HashSet<String> {
+/// Each live server, by the one fleet decision `/readyz` and admission read
+/// (`crate::fleet_decision`), with the plugins it lacks while another serves
+/// them, and whether the servers serve different plugins (a misconfigured
+/// fleet).
+async fn read_server_readiness(
+    state: &AppState,
+) -> Result<(Vec<ServerReadiness>, bool), sea_orm::DbErr> {
+    use crate::fleet_decision::{Decision, Replica};
+    let replicas = crate::plugin_fleet::live_loaded(&state.db).await?.replicas;
+    let decision = Decision::of(
+        &state.plugin_lifecycle.enabled_generations(),
+        &replicas
+            .iter()
+            .map(|r| Replica {
+                server_id: &r.server_id,
+                report: &r.report,
+            })
+            .collect::<Vec<_>>(),
+    );
+    let servers = decision
+        .replicas
+        .iter()
+        .map(|replica| ServerReadiness {
+            server_id: replica.server_id.clone(),
+            ready: replica.ready,
+            missing: replica.missing.iter().cloned().collect(),
+        })
+        .collect();
+    Ok((servers, decision.mixed()))
+}
+
+/// A `COUNT(*)`, never negative.
+fn count(n: i64) -> u64 {
+    u64::try_from(n).unwrap_or(0)
+}
+
+/// The submission and dead-letter counts of the overview.
+#[derive(Debug, sea_orm::FromQueryResult)]
+struct Backlog {
+    in_progress: i64,
+    queued: i64,
+    parked: i64,
+    dlq_unresolved: i64,
+}
+
+/// The overview's counts in one statement: submissions in flight, queued
+/// (and of those, parked: a plugin they need has no enabled provider,
+/// `providers::runnable`), and unresolved dead letters.
+/// Aggregate operator telemetry behind `system:view` (pinned by
+/// `contestant_cannot_view_system_overview`): counts only, never a row the
+/// visibility kernel governs.
+async fn read_backlog(db: &common::db::DatabaseConnection) -> Result<Backlog, sea_orm::DbErr> {
+    use sea_orm::FromQueryResult;
+    let row = db
+        .query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            format!(
+                "WITH waiting AS (SELECT s.contest_type, p.problem_type, p.checker_format, \
+                                         s.language, p.id AS problem_id, \
+                                         s.status IN {queued} AS queued, COUNT(*) AS n \
+                                  FROM submission s JOIN problem p ON p.id = s.problem_id \
+                                  WHERE s.status IN {queued} OR s.status IN {in_flight} \
+                                  GROUP BY 1, 2, 3, 4, 5, 6), \
+                      typed AS (SELECT queued, {open} AS open, n FROM waiting) \
+                 SELECT COALESCE(SUM(n) FILTER (WHERE NOT queued), 0)::bigint AS in_progress, \
+                        COALESCE(SUM(n) FILTER (WHERE queued AND open), 0)::bigint AS queued, \
+                        COALESCE(SUM(n) FILTER (WHERE queued AND NOT open), 0)::bigint AS parked, \
+                        (SELECT COUNT(*) FROM dead_letter_message WHERE NOT resolved)::bigint \
+                            AS dlq_unresolved \
+                 FROM typed",
+                queued = StatusPhase::Queued.sql_list(),
+                in_flight = StatusPhase::InFlight.sql_list(),
+                open = crate::providers::runnable(&crate::providers::sql_needs(
+                    "waiting.contest_type",
+                    "waiting.problem_type",
+                    "waiting.checker_format",
+                    "waiting.language",
+                    "waiting.problem_id",
+                )),
+            ),
+        ))
+        .await?
+        .ok_or_else(|| sea_orm::DbErr::RecordNotFound("the overview counts".into()))?;
+    Backlog::from_query_result(&row, "")
+}
+
+/// The ids of the live workers that take work, the only workers a task can
+/// be pinned to (see `common::worker::Intake`). Used by admin endpoints that
+/// validate `target_worker_id` values before they are persisted on
+/// submissions.
+pub(crate) async fn accepting_worker_ids(state: &AppState) -> std::collections::HashSet<String> {
     read_workers(state)
         .await
         .into_iter()
+        .filter(|w| w.accepting_work)
         .map(|w| w.id)
         .collect()
 }
@@ -602,7 +678,7 @@ async fn try_read_workers(state: &AppState) -> Result<Vec<WorkerInfo>, String> {
                 arch: p.arch,
                 cpu_count: p.cpu_count,
                 pid: p.pid,
-                missing_platform_tools: p.missing_platform_tools,
+                missing_platform_tools: p.intake.missing_platform_tools().to_vec(),
             })
             .collect(),
     )

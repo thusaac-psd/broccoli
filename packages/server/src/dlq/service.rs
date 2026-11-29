@@ -25,6 +25,7 @@ pub struct DlqStats {
     pub stuck_submission_count: u64,
     pub stuck_code_run_count: u64,
     pub stuck_submission_judgement_count: u64,
+    pub hook_event_count: u64,
     pub unresolved_by_error_code: HashMap<String, u64>,
 }
 
@@ -125,6 +126,45 @@ impl<'a, C: ConnectionTrait> DlqService<'a, C> {
                 .ok_or_else(|| DbErr::RecordNotFound(format!("dead letter {}", row.id)));
         }
         Ok(row)
+    }
+
+    /// Files `envelope` as its message's whole current state: a new row, or
+    /// the existing one replaced by it (its payload, error and retry history)
+    /// and reopened, for a subject that dies again and whose history already
+    /// holds every occurrence. Not for a submission's letter, whose
+    /// settlement [`Self::send_to_dlq`] checks.
+    pub async fn refile(&self, envelope: &DlqEnvelope) -> Result<(), DbErr> {
+        let history = serde_json::to_value(&envelope.retry_history)
+            .map_err(|e| DbErr::Custom(format!("a dead letter's retry history: {e}")))?;
+        self.conn
+            .execute_raw(sea_orm::Statement::from_sql_and_values(
+                sea_orm::DbBackend::Postgres,
+                r#"INSERT INTO dead_letter_message AS d
+                       (message_id, direction, submission_id, payload, error_message, error_code,
+                        retry_count, retry_history, first_failed_at, created_at, resolved)
+                   VALUES ($1, $2, NULL, $3, $4, $5, jsonb_array_length($6), $6,
+                           COALESCE(($6 -> 0 ->> 'timestamp')::timestamptz, NOW()), NOW(), FALSE)
+                   ON CONFLICT (message_id) DO UPDATE SET
+                       payload = EXCLUDED.payload,
+                       error_message = EXCLUDED.error_message,
+                       error_code = EXCLUDED.error_code,
+                       retry_count = EXCLUDED.retry_count,
+                       retry_history = EXCLUDED.retry_history,
+                       last_failed_at = NOW(),
+                       resolved = FALSE,
+                       resolved_at = NULL,
+                       resolved_by = NULL"#,
+                [
+                    envelope.message_id.clone().into(),
+                    envelope.message_type.to_string().into(),
+                    envelope.payload.clone().into(),
+                    envelope.error_message.clone().into(),
+                    envelope.error_code.to_string().into(),
+                    history.into(),
+                ],
+            ))
+            .await?;
+        Ok(())
     }
 
     /// Dead-letters `subject`: inserts its row, or reopens the existing one
@@ -354,6 +394,7 @@ impl<'a, C: ConnectionTrait> DlqService<'a, C> {
         let mut stuck_submission_count = 0u64;
         let mut stuck_code_run_count = 0u64;
         let mut stuck_submission_judgement_count = 0u64;
+        let mut hook_event_count = 0u64;
         let mut unresolved_by_error_code: HashMap<String, u64> = HashMap::new();
 
         for (message_type, error_code) in unresolved_data {
@@ -362,6 +403,7 @@ impl<'a, C: ConnectionTrait> DlqService<'a, C> {
                 "stuck_submission" => stuck_submission_count += 1,
                 "stuck_code_run" => stuck_code_run_count += 1,
                 "stuck_submission_judgement" => stuck_submission_judgement_count += 1,
+                "hook_event" => hook_event_count += 1,
                 _ => {}
             }
             *unresolved_by_error_code.entry(error_code).or_insert(0) += 1;
@@ -374,6 +416,7 @@ impl<'a, C: ConnectionTrait> DlqService<'a, C> {
             stuck_submission_count,
             stuck_code_run_count,
             stuck_submission_judgement_count,
+            hook_event_count,
             unresolved_by_error_code,
         })
     }

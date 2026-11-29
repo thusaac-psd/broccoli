@@ -1,25 +1,37 @@
-use axum::{Json, http::StatusCode};
+use axum::Json;
+use sea_orm::sea_query::{LockType, OnConflict};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, Set,
-    sea_query::OnConflict,
+    ColumnTrait, Condition, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
+    Set, TransactionSession, TransactionTrait,
 };
 
-use broccoli_server_sdk::types::{ConfigValidateInput, ConfigValidateOutput};
+use broccoli_server_sdk::types::{
+    ConfigResult, ConfigSource, ConfigValidateInput, ConfigValidateOutput, ConfigViolation,
+    EffectiveConfig, resolve_cascade,
+};
 use plugin_core::config_schema::{self, FieldError, FieldErrorKind};
 pub(crate) use plugin_core::manifest::ConfigScope;
-use plugin_core::manifest::{ConfigNamespace, PluginManifest};
-use plugin_core::registry::{PluginRegistry, PluginStatus};
+use plugin_core::manifest::{
+    ConfigNamespace, PluginManifest, SecretRef, SecretRefusal, StoredSecrets,
+};
+use plugin_core::registry::PluginRegistry;
 use plugin_core::traits::PluginManager;
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use common::db::DatabaseTransaction;
+use common::db::{DatabaseConnection, DatabaseTransaction};
 
-use crate::entity::plugin_config;
+use crate::entity::{contest_problem, plugin_config, problem};
 use crate::error::AppError;
-use crate::host_funcs::config::{extract_plugin_id, resolve_namespace, strip_namespace_prefix};
+use crate::host_funcs::config::{resolve_namespace, strip_namespace_prefix};
 use crate::host_funcs::sql::ReadThrough;
-use crate::models::plugin_config::{PluginConfigResponse, config_key};
+use crate::models::plugin_config::{
+    CascadeLevelsView, ConfigCascadeView, PluginConfigResponse, config_key,
+};
+use crate::services::config_issues::{
+    ConfigChecker, Recheck, problems_checked_by, recheck_problems,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ConfigTarget {
@@ -68,7 +80,7 @@ impl ConfigTarget {
 
     /// The target of a stored row, `None` for a scope or reference the host
     /// never writes.
-    fn of_row(scope: &str, ref_id: &str) -> Option<Self> {
+    pub(crate) fn of_row(scope: &str, ref_id: &str) -> Option<Self> {
         let id = |raw: &str| raw.parse::<i32>().ok();
         match ConfigScope::parse(scope)? {
             ConfigScope::Plugin => Some(Self::plugin(ref_id)),
@@ -89,7 +101,14 @@ impl ConfigTarget {
         &self.ref_id
     }
 
-    fn stored_namespace(&self, plugin_id: &str, namespace: &str) -> String {
+    /// The problem the config belongs to, at the `problem` and
+    /// `contest_problem` scopes.
+    pub(crate) fn problem_id(&self) -> Option<i32> {
+        self.problem_id
+    }
+
+    /// The key a config of `plugin_id`'s `namespace` is stored under here.
+    pub(crate) fn stored_namespace(&self, plugin_id: &str, namespace: &str) -> String {
         if self.scope == ConfigScope::Plugin {
             namespace.to_string()
         } else {
@@ -99,20 +118,20 @@ impl ConfigTarget {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ConfigTargetPattern {
+struct ConfigTargetPattern {
     scope: ConfigScope,
     ref_id_pattern: String,
 }
 
 impl ConfigTargetPattern {
-    pub(crate) fn contest_problem_by_problem(problem_id: i32) -> Self {
+    fn contest_problem_by_problem(problem_id: i32) -> Self {
         Self {
             scope: ConfigScope::ContestProblem,
             ref_id_pattern: config_key::contest_problem_by_problem_like(problem_id),
         }
     }
 
-    pub(crate) fn contest_problem_by_contest(contest_id: i32) -> Self {
+    fn contest_problem_by_contest(contest_id: i32) -> Self {
         Self {
             scope: ConfigScope::ContestProblem,
             ref_id_pattern: config_key::contest_problem_by_contest_like(contest_id),
@@ -128,12 +147,282 @@ impl ConfigTargetPattern {
     }
 }
 
+/// The namespace `plugin_id` declares as `namespace`, as this replica knows
+/// its manifest.
+pub(crate) fn declared(
+    registry: &PluginRegistry,
+    plugin_id: &str,
+    namespace: &str,
+) -> Option<ConfigNamespace> {
+    registry
+        .read()
+        .ok()?
+        .get(plugin_id)?
+        .manifest
+        .config
+        .get(namespace)
+        .cloned()
+}
+
+/// Why this replica serves none of a plugin's configs
+/// ([`SchemaSource::served_here`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum NotServed {
+    /// It is not loaded here: disabled, loaded on no live server, served by
+    /// another, or loading (`PluginLifecycle::outage`).
+    Outage(broccoli_api_types::visibility::PluginOutage),
+    /// It is loaded here at a version that is not the one the fleet
+    /// published, which may not mark the published one's secrets.
+    Outdated(String),
+}
+
+impl From<NotServed> for AppError {
+    fn from(not_served: NotServed) -> Self {
+        match not_served {
+            NotServed::Outage(outage) => outage.into(),
+            NotServed::Outdated(plugin_id) => AppError::PluginOutdatedHere(plugin_id),
+        }
+    }
+}
+
+impl NotServed {
+    /// The code a config route answers with (`apiError.<CODE>` names the
+    /// plugin in the client's language).
+    pub(crate) fn code(&self) -> broccoli_api_types::error::HostCode {
+        use broccoli_api_types::error::HostCode;
+        use broccoli_api_types::visibility::PluginOutage;
+        match self {
+            NotServed::Outage(PluginOutage::Disabled { .. }) => HostCode::PluginDisabled,
+            NotServed::Outage(PluginOutage::NotLoaded { .. }) => HostCode::PluginNotLoaded,
+            NotServed::Outage(PluginOutage::NotLoadedHere { .. }) => HostCode::PluginNotLoadedHere,
+            NotServed::Outage(PluginOutage::Unavailable) => HostCode::PluginUnavailable,
+            NotServed::Outdated(_) => HostCode::PluginOutdatedHere,
+        }
+    }
+}
+
+/// The schemas a read shows configs by and a write stores them by: this
+/// replica's registry, trusted for a plugin only while this replica serves
+/// it ([`SchemaSource::served_here`]). Every config route reads, writes and
+/// deletes through it, so none acts on a plugin's configs by a schema this
+/// replica lacks, or one that may not mark the published version's
+/// secrets.
+#[derive(Clone, Copy)]
+pub(crate) struct SchemaSource<'a> {
+    registry: &'a PluginRegistry,
+    lifecycle: &'a crate::plugin_lifecycle::PluginLifecycle,
+}
+
+impl<'a> SchemaSource<'a> {
+    /// The schemas a request on this server reads and writes by.
+    pub(crate) fn of(state: &'a crate::state::AppState) -> Self {
+        Self::serving(state.plugins.get_registry(), &state.plugin_lifecycle)
+    }
+
+    /// The schemas of `registry`, trusted for the plugins `lifecycle` says
+    /// this replica serves.
+    pub(crate) fn serving(
+        registry: &'a PluginRegistry,
+        lifecycle: &'a crate::plugin_lifecycle::PluginLifecycle,
+    ) -> Self {
+        Self {
+            registry,
+            lifecycle,
+        }
+    }
+
+    /// What every config route answers by for `plugin_id`: the lifecycle's
+    /// one decision of how this replica serves it
+    /// (`PluginLifecycle::served_here`), so a config is read and written only
+    /// where the plugin runs at the version the fleet published. A plugin no
+    /// server knows is left to the namespace checks, which find no such
+    /// namespace.
+    pub(crate) fn served_here(&self, plugin_id: &str) -> Result<(), NotServed> {
+        use crate::plugin_lifecycle::ServedHere;
+        if !self.lifecycle.is_known(plugin_id) {
+            return Ok(());
+        }
+        match self.lifecycle.served_here(plugin_id) {
+            ServedHere::Published => Ok(()),
+            ServedHere::Outdated => Err(NotServed::Outdated(plugin_id.to_string())),
+            ServedHere::Out(outage) => Err(NotServed::Outage(outage)),
+        }
+    }
+
+    /// The namespace a read may show `plugin_id`'s configs of `namespace`
+    /// by; `None` when no schema for it is known here, or this replica does
+    /// not serve the plugin ([`Self::served_here`]).
+    pub(crate) fn namespace(&self, plugin_id: &str, namespace: &str) -> Option<ConfigNamespace> {
+        self.served_here(plugin_id).ok()?;
+        declared(self.registry, plugin_id, namespace)
+    }
+}
+
+/// The refs a stored row's `secret_refs` holds.
+pub(crate) fn secret_refs(stored: &serde_json::Value) -> Vec<SecretRef> {
+    serde_json::from_value(stored.clone()).unwrap_or_default()
+}
+
+/// Gives every secret the stored configs of the plugins this replica has
+/// loaded hold a ref, by their schemas ([`ConfigNamespace::ref_every_secret`]):
+/// those of `only`, or of every loaded plugin. A set secret always has a
+/// ref, so a read shows one that a save sends back to keep it; a value
+/// stored before refs were kept, or before its field was secret, gets its
+/// ref when the plugin that says it is secret loads. Each row is read and
+/// written under its lock, so replicas loading at once mint one ref each.
+pub(crate) async fn ref_stored_secrets(
+    db: &DatabaseConnection,
+    registry: &PluginRegistry,
+    only: Option<&[&str]>,
+) {
+    let namespaces: Vec<(String, String, ConfigNamespace)> = match registry.read() {
+        Ok(registry) => registry
+            .iter()
+            .filter(|(id, entry)| {
+                entry.status == plugin_core::registry::PluginStatus::Loaded
+                    && only.is_none_or(|only| only.contains(&id.as_str()))
+            })
+            .flat_map(|(id, entry)| {
+                entry
+                    .manifest
+                    .config
+                    .iter()
+                    .filter(|(_, ns)| ns.properties.values().any(|p| p.holds_secret()))
+                    .map(|(name, ns)| (id.clone(), name.clone(), ns.clone()))
+                    .collect::<Vec<_>>()
+            })
+            .collect(),
+        Err(_) => return,
+    };
+    for (plugin_id, namespace, ns) in namespaces {
+        if let Err(error) = ref_secrets_of(db, &plugin_id, &namespace, &ns).await {
+            tracing::warn!(
+                plugin_id,
+                namespace,
+                ?error,
+                "could not give stored secrets their refs"
+            );
+        }
+    }
+}
+
+/// [`ref_stored_secrets`] for one namespace of `plugin_id`, at every scope.
+async fn ref_secrets_of(
+    db: &DatabaseConnection,
+    plugin_id: &str,
+    namespace: &str,
+    ns: &ConfigNamespace,
+) -> Result<(), AppError> {
+    let keys: Vec<(String, String, String)> = plugin_config::Entity::find()
+        .select_only()
+        .columns([
+            plugin_config::Column::Scope,
+            plugin_config::Column::RefId,
+            plugin_config::Column::Namespace,
+        ])
+        .filter(
+            Condition::any()
+                .add(
+                    Condition::all()
+                        .add(plugin_config::Column::Scope.eq(ConfigScope::Plugin.as_str()))
+                        .add(plugin_config::Column::RefId.eq(plugin_id))
+                        .add(plugin_config::Column::Namespace.eq(namespace)),
+                )
+                .add(
+                    Condition::all()
+                        .add(plugin_config::Column::Scope.ne(ConfigScope::Plugin.as_str()))
+                        .add(
+                            plugin_config::Column::Namespace.eq(format!("{plugin_id}:{namespace}")),
+                        ),
+                ),
+        )
+        .into_tuple()
+        .all(db)
+        .await?;
+    for key in keys {
+        let txn = db.begin().await?;
+        let Some(row) = plugin_config::Entity::find_by_id(key.clone())
+            .lock(LockType::Update)
+            .one(&txn)
+            .await?
+        else {
+            continue;
+        };
+        if let Some(refs) = ns.ref_every_secret(
+            &row.config,
+            &secret_refs(&row.secret_refs),
+            &mut mint_secret_ref,
+        ) {
+            plugin_config::Entity::update_many()
+                .col_expr(
+                    plugin_config::Column::SecretRefs,
+                    sea_orm::sea_query::Expr::value(
+                        serde_json::to_value(&refs).expect("refs serialize"),
+                    ),
+                )
+                .filter(plugin_config::Column::Scope.eq(&key.0))
+                .filter(plugin_config::Column::RefId.eq(&key.1))
+                .filter(plugin_config::Column::Namespace.eq(&key.2))
+                .exec(&txn)
+                .await?;
+        }
+        txn.commit().await?;
+    }
+    Ok(())
+}
+
+/// A new secret's ref: opaque, and never the same twice.
+pub(crate) fn mint_secret_ref() -> String {
+    uuid::Uuid::new_v4().simple().to_string()
+}
+
+/// A stored config as a read shows it.
+pub(crate) struct Shown {
+    /// Each set secret field its ref (`{"$secret": "<ref>"}`); `null` whole
+    /// when `withheld`.
+    pub(crate) config: serde_json::Value,
+    /// No schema for the namespace is known here, so nothing of it shows.
+    pub(crate) withheld: bool,
+}
+
+/// A stored config as a read shows it: each set secret field its namespace
+/// declares replaced by its ref in `refs`
+/// ([`ConfigNamespace::show_secrets`]), which a write sends back to keep
+/// it, and nothing at all when this server knows no schema for the
+/// namespace it may trust ([`SchemaSource::namespace`]), since no one here
+/// can say which of its fields are secret. Every route that answers a
+/// stored config builds its answer here, so a secret never leaves the
+/// server.
+pub(crate) fn shown(
+    schemas: SchemaSource<'_>,
+    plugin_id: &str,
+    namespace: &str,
+    mut config: serde_json::Value,
+    refs: &[SecretRef],
+) -> Shown {
+    match schemas.namespace(plugin_id, namespace) {
+        Some(ns) => {
+            ns.show_secrets(&mut config, refs);
+            Shown {
+                config,
+                withheld: false,
+            }
+        }
+        None => Shown {
+            config: serde_json::Value::Null,
+            withheld: true,
+        },
+    }
+}
+
 pub(crate) async fn get_config<C: ConnectionTrait>(
     db: &C,
+    schemas: SchemaSource<'_>,
     target: &ConfigTarget,
     plugin_id: &str,
     namespace: &str,
 ) -> Result<Json<PluginConfigResponse>, AppError> {
+    schemas.served_here(plugin_id)?;
     let stored_namespace = target.stored_namespace(plugin_id, namespace);
     let row = plugin_config::Entity::find_by_id((
         target.scope().as_str().to_string(),
@@ -146,10 +435,14 @@ pub(crate) async fn get_config<C: ConnectionTrait>(
     match row {
         Some(r) => {
             let namespace = strip_namespace_prefix(&r.namespace).to_string();
+            let refs = secret_refs(&r.secret_refs);
+            let shown = shown(schemas, plugin_id, &namespace, r.config, &refs);
             Ok(Json(PluginConfigResponse {
                 plugin_id: plugin_id.to_string(),
                 namespace,
-                config: r.config,
+                config: shown.config,
+                config_withheld: shown.withheld,
+                unavailable: None,
                 enabled: r.enabled,
                 position: r.position,
                 updated_at: Some(r.updated_at),
@@ -168,10 +461,8 @@ pub(crate) async fn get_config<C: ConnectionTrait>(
 
 /// Checks a config against its schema: `plugin_id` must declare
 /// `namespace` for `scope`, and `config` must satisfy that namespace's
-/// schema. Every config write passes this; a plugin's writes to its own
-/// namespaces pass only this, since the plugin owns those values. Returns
-/// the namespace's declaration.
-pub(crate) fn check_schema(
+/// schema. Returns the namespace's declaration.
+fn check_schema(
     registry: &PluginRegistry,
     scope: ConfigScope,
     plugin_id: &str,
@@ -210,6 +501,9 @@ pub(crate) enum Reads<'a> {
     /// (`host.submission.query_test_cases`) see the change; a plugin's own
     /// SQL reads committed data.
     Through(&'a Arc<DatabaseTransaction>),
+    /// What the plugin call a host function serves reads: the check runs as
+    /// a call nested under it.
+    InCall,
 }
 
 impl Reads<'_> {
@@ -217,54 +511,63 @@ impl Reads<'_> {
         match self {
             Reads::Committed => crate::interactive_call(),
             Reads::Through(txn) => crate::interactive_call().with_locals(ReadThrough::locals(txn)),
+            Reads::InCall => plugin_core::executor::CallOptions::nested(),
         }
     }
 }
 
-/// Checks an admin's config before it is stored: its schema
-/// ([`check_schema`]), then the namespace's `validate` function, if it
-/// declares one, for what only the plugin knows about the target. Either
-/// refusal is [`AppError::InvalidConfig`] with the offending fields.
-pub(crate) async fn validate_config(
-    plugins: &dyn PluginManager,
-    target: &ConfigTarget,
-    plugin_id: &str,
-    namespace: &str,
-    config: &serde_json::Value,
-) -> Result<(), AppError> {
-    check_config(
-        plugins,
-        target,
-        plugin_id,
-        namespace,
-        config,
-        Reads::Committed,
-    )
-    .await
+/// What checking a config found.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct Findings {
+    /// What is wrong with the config itself: what its schema refuses, and
+    /// the errors of the namespace's `validate` function. No write with any
+    /// is stored.
+    pub(crate) refusals: Vec<FieldError>,
+    /// What the target's data does not meet yet, the `validate` function's
+    /// issues: a write is stored with them, and they are listed on the
+    /// target's config issues.
+    pub(crate) issues: Vec<FieldError>,
 }
 
-/// [`validate_config`], with the plugin reading as `reads` says.
-async fn check_config(
+impl Findings {
+    /// Everything found, the refusals first: what a config issue lists.
+    pub(crate) fn into_all(self) -> Vec<FieldError> {
+        let mut all = self.refusals;
+        all.extend(self.issues);
+        all
+    }
+}
+
+/// Checks a config: its schema ([`check_schema`]), then the namespace's
+/// `validate` function, if it declares one, for what only the plugin knows
+/// about the target, the plugin reading as `reads` says. The config's
+/// namespace must exist at the target's scope
+/// ([`AppError::ConfigNamespaceNotFound`] otherwise).
+pub(crate) async fn check_config(
     plugins: &dyn PluginManager,
     target: &ConfigTarget,
     plugin_id: &str,
     namespace: &str,
     config: &serde_json::Value,
     reads: Reads<'_>,
-) -> Result<(), AppError> {
-    let ns = check_schema(
+) -> Result<Findings, AppError> {
+    let ns = match check_schema(
         plugins.get_registry(),
         target.scope(),
         plugin_id,
         namespace,
         config,
-    )?;
-    let errors = plugin_verdict(plugins, target, plugin_id, namespace, &ns, config, reads).await?;
-    if errors.is_empty() {
-        Ok(())
-    } else {
-        Err(AppError::InvalidConfig(errors))
-    }
+    ) {
+        Ok(ns) => ns,
+        Err(AppError::InvalidConfig(refusals)) => {
+            return Ok(Findings {
+                refusals,
+                issues: Vec::new(),
+            });
+        }
+        Err(other) => return Err(other),
+    };
+    plugin_verdict(plugins, target, plugin_id, namespace, &ns, config, reads).await
 }
 
 /// What the namespace's `validate` function says about a config that passed
@@ -278,9 +581,9 @@ async fn plugin_verdict(
     ns: &ConfigNamespace,
     config: &serde_json::Value,
     reads: Reads<'_>,
-) -> Result<Vec<FieldError>, AppError> {
+) -> Result<Findings, AppError> {
     let Some(function) = &ns.validate else {
-        return Ok(Vec::new());
+        return Ok(Findings::default());
     };
     let input = ConfigValidateInput {
         namespace: namespace.to_string(),
@@ -295,25 +598,26 @@ async fn plugin_verdict(
         .call_raw(plugin_id, function, input, reads.call())
         .await
         .map_err(|e| {
-            tracing::warn!(plugin_id, function, error = %e, "config validate call failed");
+            plugin_core::guest_log::about(
+                plugin_id,
+                "A config validate call failed",
+                &format!("{function}: {e}"),
+            );
             AppError::from(e)
         })?;
-    let output: ConfigValidateOutput = serde_json::from_slice(&output).map_err(|e| {
-        tracing::error!(plugin_id, function, error = %e, "config validate answer unreadable");
-        AppError::Internal(format!(
-            "plugin '{plugin_id}' gave an unreadable answer from '{function}'"
-        ))
-    })?;
-    Ok(plugin_field_errors(plugin_id, output))
+    let output = read_validate_answer(plugin_id, function, &output)?;
+    Ok(Findings {
+        refusals: plugin_field_errors(plugin_id, output.errors),
+        issues: plugin_field_errors(plugin_id, output.issues),
+    })
 }
 
-/// A `validate` function's refusals as field errors. A key outside the
+/// A `validate` function's violations as field errors. A key outside the
 /// plugin's own id would show a host string, or another plugin's, in place of
 /// the plugin's words, so it is dropped and the message shows.
-fn plugin_field_errors(plugin_id: &str, output: ConfigValidateOutput) -> Vec<FieldError> {
+fn plugin_field_errors(plugin_id: &str, violations: Vec<ConfigViolation>) -> Vec<FieldError> {
     let own = format!("{plugin_id}.");
-    output
-        .errors
+    violations
         .into_iter()
         .map(|v| FieldError {
             path: v.path,
@@ -326,107 +630,405 @@ fn plugin_field_errors(plugin_id: &str, output: ConfigValidateOutput) -> Vec<Fie
         .collect()
 }
 
-/// Validates and stores an admin's config (see [`validate_config`]).
-#[allow(clippy::too_many_arguments)]
-pub(crate) async fn upsert_config<C: ConnectionTrait>(
-    db: &C,
-    plugins: &dyn PluginManager,
-    target: &ConfigTarget,
-    plugin_id: &str,
-    namespace: &str,
-    config: serde_json::Value,
-    enabled: Option<bool>,
-    position: i32,
-) -> Result<Json<PluginConfigResponse>, AppError> {
-    validate_config(plugins, target, plugin_id, namespace, &config).await?;
-    store_config(db, target, plugin_id, namespace, config, enabled, position).await
+/// What a config write sets on its row besides the config. A setting the
+/// write leaves `None` keeps a stored row's value; a new row gets no toggle
+/// and position 0.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RowSettings {
+    /// The row's `enabled` toggle; `Some(None)` clears it.
+    pub(crate) enabled: Option<Option<bool>>,
+    pub(crate) position: Option<i32>,
 }
 
-/// Stores a config row as given. Only for records the host itself owns and
-/// shapes; anything an admin or a plugin writes goes through
-/// [`upsert_config`].
-pub(crate) async fn store_config<C: ConnectionTrait>(
-    db: &C,
-    target: &ConfigTarget,
-    plugin_id: &str,
-    namespace: &str,
-    config: serde_json::Value,
-    enabled: Option<bool>,
-    position: i32,
-) -> Result<Json<PluginConfigResponse>, AppError> {
-    let namespace_str = target.stored_namespace(plugin_id, namespace);
-
-    let active = plugin_config::ActiveModel {
-        scope: Set(target.scope().as_str().to_string()),
-        ref_id: Set(target.ref_id().to_string()),
-        namespace: Set(namespace_str.clone()),
-        config: Set(config.clone()),
-        enabled: Set(enabled),
-        position: Set(position),
-        updated_at: sea_orm::NotSet,
+impl RowSettings {
+    /// A write of the config alone.
+    pub(crate) const KEPT: Self = Self {
+        enabled: None,
+        position: None,
     };
-
-    let row = plugin_config::Entity::insert(active)
-        .on_conflict(
-            OnConflict::columns([
-                plugin_config::Column::Scope,
-                plugin_config::Column::RefId,
-                plugin_config::Column::Namespace,
-            ])
-            .update_columns([
-                plugin_config::Column::Config,
-                plugin_config::Column::Enabled,
-                plugin_config::Column::Position,
-                plugin_config::Column::UpdatedAt,
-            ])
-            .to_owned(),
-        )
-        .exec_with_returning(db)
-        .await?;
-
-    Ok(Json(PluginConfigResponse {
-        plugin_id: plugin_id.to_string(),
-        namespace: strip_namespace_prefix(&namespace_str).to_string(),
-        config,
-        enabled,
-        position,
-        updated_at: Some(row.updated_at),
-        json_schema: None,
-        description: None,
-    }))
 }
 
-pub(crate) async fn delete_config<C: ConnectionTrait>(
-    db: &C,
-    target: &ConfigTarget,
-    plugin_id: &str,
-    namespace: &str,
-) -> Result<StatusCode, AppError> {
-    let stored_namespace = target.stored_namespace(plugin_id, namespace);
-    let row = plugin_config::Entity::find_by_id((
-        target.scope().as_str().to_string(),
-        target.ref_id().to_string(),
-        stored_namespace.clone(),
-    ))
-    .one(db)
-    .await?;
+/// A change to the configs, or to what they are checked against, as the
+/// problems whose `config_issues` flag it can move and which way it can move
+/// them (see [`crate::services::config_issues`]). [`ConfigChange::recheck`]
+/// spends it once the change commits.
+#[must_use = "recheck the config issues a config change reaches once it commits"]
+#[derive(Debug)]
+pub(crate) struct ConfigChange {
+    problems: BTreeSet<i32>,
+    /// Plugins whose checks the change reaches wherever they run: a
+    /// plugin-scope config is what each of their checks may read. Resolved
+    /// to problems when the recheck runs ([`problems_checked_by`]).
+    plugins: Vec<String>,
+    recheck: Recheck,
+}
 
-    match row {
-        Some(r) => {
-            let active: plugin_config::ActiveModel = r.into();
-            active.delete(db).await?;
-            Ok(StatusCode::NO_CONTENT)
+impl ConfigChange {
+    /// The change of a write to, or a delete of, a config of `target`. A
+    /// problem or contest-problem config is checked at that problem, with
+    /// the namespace's defaults once none is stored, and a stored one may
+    /// carry issues its data does not meet yet, so the change moves that
+    /// problem's flag either way. A contest or plugin-scope config is what
+    /// the configs of its problems or its plugin's checks may be checked
+    /// against, so the change moves their flags either way.
+    async fn of<C: ConnectionTrait>(db: &C, target: &ConfigTarget) -> Result<Self, AppError> {
+        Ok(match target.scope {
+            ConfigScope::Problem | ConfigScope::ContestProblem => Self {
+                problems: target.problem_id.into_iter().collect(),
+                plugins: Vec::new(),
+                recheck: Recheck::Both,
+            },
+            ConfigScope::Contest => Self::of_contest(db, target.contest_id).await?,
+            ConfigScope::Plugin => Self {
+                problems: BTreeSet::new(),
+                plugins: vec![target.ref_id().to_string()],
+                recheck: Recheck::Both,
+            },
+        })
+    }
+
+    /// A change to which checks reach problem `problem_id`, or to what they
+    /// read: the problem is new, its types changed, or it joined a contest.
+    pub(crate) fn of_problem(problem_id: i32) -> Self {
+        Self {
+            problems: BTreeSet::from([problem_id]),
+            plugins: Vec::new(),
+            recheck: Recheck::Both,
         }
-        None => {
-            let display_ns = strip_namespace_prefix(&stored_namespace);
-            Err(AppError::NotFound(format!(
-                "Config '{display_ns}' not found"
-            )))
+    }
+
+    /// The same for every problem of contest `contest_id` (none for no
+    /// contest): the contest's type changed, or one of its configs did.
+    pub(crate) async fn of_contest<C: ConnectionTrait>(
+        db: &C,
+        contest_id: impl Into<Option<i32>>,
+    ) -> Result<Self, AppError> {
+        Ok(Self {
+            problems: problems_of_contest(db, contest_id.into()).await?,
+            plugins: Vec::new(),
+            recheck: Recheck::Both,
+        })
+    }
+
+    /// Problems `problem_ids` left the checks that reached them: they left a
+    /// contest, or were deleted. Nothing new is checked, so the change can
+    /// only resolve their issues.
+    fn left(problem_ids: impl IntoIterator<Item = i32>) -> Self {
+        Self {
+            problems: problem_ids.into_iter().collect(),
+            plugins: Vec::new(),
+            recheck: Recheck::ClearOnly,
         }
+    }
+
+    /// Rechecks the flags the change reaches, the plugins reading as `reads`
+    /// says. Runs after the change commits, never on the judging path; a
+    /// recheck that fails is logged and leaves the flag as it was.
+    pub(crate) async fn recheck(
+        mut self,
+        db: &DatabaseConnection,
+        checker: &ConfigChecker<'_>,
+        reads: Reads<'_>,
+    ) {
+        if !self.plugins.is_empty() {
+            match problems_checked_by(db, checker, Some(&self.plugins)).await {
+                Ok(problems) => self.problems.extend(problems),
+                Err(error) => tracing::warn!(
+                    plugins = ?self.plugins,
+                    ?error,
+                    "could not find the problems a plugin-scope config change reaches"
+                ),
+            }
+        }
+        recheck_problems(db, checker, self.problems, self.recheck, reads).await;
     }
 }
 
-pub(crate) async fn delete_config_by_target<C: ConnectionTrait>(
+/// The problems of contest `contest_id`; none for no contest.
+async fn problems_of_contest<C: ConnectionTrait>(
+    db: &C,
+    contest_id: Option<i32>,
+) -> Result<BTreeSet<i32>, AppError> {
+    let Some(contest_id) = contest_id else {
+        return Ok(BTreeSet::new());
+    };
+    let problems = contest_problem::Entity::find()
+        .select_only()
+        .column(contest_problem::Column::ProblemId)
+        .filter(contest_problem::Column::ContestId.eq(contest_id))
+        .into_tuple::<i32>()
+        .all(db)
+        .await?;
+    Ok(problems.into_iter().collect())
+}
+
+/// Checks a config ([`check_config`], its plugin reading as `reads` says) and
+/// stores it at `target` unless a refusal was found. Every config write, an
+/// admin's or a plugin's, goes through here, so no config is stored
+/// unchecked; the returned change rechecks the flags the write reaches once
+/// it commits.
+///
+/// A problem's configs are checked against its test data, so a write to a
+/// problem or contest-problem config holds the problem's row lock, the lock
+/// a test-data change holds ([`crate::services::test_data::TestDataEdit`]),
+/// from its check until the write commits: no test-data change lands between
+/// the check and the stored config. The write takes it in the order every
+/// config write and delete takes its rows ([`lock_reached`]).
+///
+/// A replica that does not serve the plugin writes none of its configs
+/// ([`SchemaSource::served_here`]).
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn write_config<C: ConnectionTrait + TransactionTrait>(
+    db: &C,
+    plugins: &dyn PluginManager,
+    schemas: SchemaSource<'_>,
+    reads: Reads<'_>,
+    target: &ConfigTarget,
+    plugin_id: &str,
+    namespace: &str,
+    config: serde_json::Value,
+    settings: RowSettings,
+) -> Result<(PluginConfigResponse, ConfigChange), AppError> {
+    schemas.served_here(plugin_id)?;
+    let txn = db.begin().await?;
+    lock_reached(&txn, target).await?;
+    // A secret the client sends back as the ref a read showed it keeps what
+    // the stored config holds for the same item.
+    let mut config = config;
+    let mut refs = Vec::new();
+    if let Some(ns) = declared(schemas.registry, plugin_id, namespace) {
+        // Under the row's lock: a save that rotates a secret meanwhile is
+        // waited for, so this one, holding the old ref, keeps nothing.
+        let stored = plugin_config::Entity::find_by_id((
+            target.scope().as_str().to_string(),
+            target.ref_id().to_string(),
+            target.stored_namespace(plugin_id, namespace),
+        ))
+        .lock(LockType::Update)
+        .one(&txn)
+        .await?;
+        let stored_refs = stored
+            .as_ref()
+            .map(|row| secret_refs(&row.secret_refs))
+            .unwrap_or_default();
+        let stored = StoredSecrets {
+            config: stored.as_ref().map(|row| &row.config),
+            refs: &stored_refs,
+        };
+        refs = ns
+            .keep_secrets(&mut config, stored, &mut mint_secret_ref)
+            .map_err(|refused| {
+                AppError::InvalidConfig(
+                    refused
+                        .into_iter()
+                        .map(|refusal| match refusal {
+                            SecretRefusal::NotStored(path) => {
+                                FieldError::new(path, FieldErrorKind::SecretNotStored)
+                            }
+                            SecretRefusal::Required(path) => {
+                                FieldError::new(path, FieldErrorKind::SecretRequired)
+                            }
+                        })
+                        .collect(),
+                )
+            })?;
+    }
+    let findings = check_config(plugins, target, plugin_id, namespace, &config, reads).await?;
+    if !findings.refusals.is_empty() {
+        return Err(AppError::InvalidConfig(findings.refusals));
+    }
+    let mut updated = vec![
+        plugin_config::Column::Config,
+        plugin_config::Column::SecretRefs,
+        plugin_config::Column::UpdatedAt,
+    ];
+    if settings.enabled.is_some() {
+        updated.push(plugin_config::Column::Enabled);
+    }
+    if settings.position.is_some() {
+        updated.push(plugin_config::Column::Position);
+    }
+    let (enabled, position) = (settings.enabled.flatten(), settings.position.unwrap_or(0));
+    let row = plugin_config::Entity::insert(plugin_config::ActiveModel {
+        scope: Set(target.scope().as_str().to_string()),
+        ref_id: Set(target.ref_id().to_string()),
+        namespace: Set(target.stored_namespace(plugin_id, namespace)),
+        config: Set(config),
+        secret_refs: Set(serde_json::to_value(&refs).expect("refs serialize")),
+        enabled: Set(enabled),
+        position: Set(position),
+        updated_at: sea_orm::NotSet,
+    })
+    .on_conflict(
+        OnConflict::columns([
+            plugin_config::Column::Scope,
+            plugin_config::Column::RefId,
+            plugin_config::Column::Namespace,
+        ])
+        .update_columns(updated)
+        .to_owned(),
+    )
+    .exec_with_returning(&txn)
+    .await?;
+    let change = ConfigChange::of(&txn, target).await?;
+    txn.commit().await?;
+    let shown = shown(schemas, plugin_id, namespace, row.config, &refs);
+    Ok((
+        PluginConfigResponse {
+            plugin_id: plugin_id.to_string(),
+            namespace: strip_namespace_prefix(&row.namespace).to_string(),
+            config: shown.config,
+            config_withheld: shown.withheld,
+            unavailable: None,
+            enabled: row.enabled,
+            position: row.position,
+            updated_at: Some(row.updated_at),
+            json_schema: None,
+            description: None,
+        },
+        change,
+    ))
+}
+
+/// Locks the rows of the problems a config write or delete at `target`
+/// counts on (the inputs triggers update them as the config row changes):
+/// the problem of a problem or contest-problem config, every problem of a
+/// contest's. Every config write and delete takes them here, by id, before
+/// it touches a config row, and the triggers take a contest's problems by
+/// id too, so two config writes, two deletes, or a write and a delete never
+/// hold each other's rows in opposite orders. A plugin-scope config counts
+/// on its plugin's row alone, which every path takes after the config row.
+async fn lock_reached<C: ConnectionTrait>(db: &C, target: &ConfigTarget) -> Result<(), AppError> {
+    let reached = match (target.scope(), target.problem_id, target.contest_id) {
+        (_, Some(problem_id), _) => problem::Column::Id.eq(problem_id),
+        (ConfigScope::Contest, None, Some(contest_id)) => {
+            problem::Column::Id.in_subquery(problems_in_contest(contest_id))
+        }
+        _ => return Ok(()),
+    };
+    lock_problems(db, reached.into()).await
+}
+
+/// The ids of contest `contest_id`'s problems, as a subquery.
+fn problems_in_contest(contest_id: i32) -> sea_orm::sea_query::SelectStatement {
+    sea_orm::sea_query::Query::select()
+        .column(contest_problem::Column::ProblemId)
+        .from(contest_problem::Entity)
+        .and_where(contest_problem::Column::ContestId.eq(contest_id))
+        .to_owned()
+}
+
+/// Locks the problems `which` selects, in id order ([`lock_reached`]).
+async fn lock_problems<C: ConnectionTrait>(db: &C, which: Condition) -> Result<(), AppError> {
+    problem::Entity::find()
+        .select_only()
+        .column(problem::Column::Id)
+        .filter(which)
+        .order_by_asc(problem::Column::Id)
+        .lock(LockType::Update)
+        .into_tuple::<i32>()
+        .all(db)
+        .await?;
+    Ok(())
+}
+
+/// Deletes one stored config; [`AppError::NotFound`] when there is none. A
+/// replica that does not serve the plugin deletes none of its configs
+/// ([`SchemaSource::served_here`]): what a missing config falls back to is
+/// its plugin's to say, as much as what a stored one holds.
+pub(crate) async fn delete_config<C: ConnectionTrait + TransactionTrait>(
+    db: &C,
+    schemas: SchemaSource<'_>,
+    target: &ConfigTarget,
+    plugin_id: &str,
+    namespace: &str,
+) -> Result<ConfigChange, AppError> {
+    schemas.served_here(plugin_id)?;
+    let txn = db.begin().await?;
+    lock_reached(&txn, target).await?;
+    let stored_namespace = target.stored_namespace(plugin_id, namespace);
+    let deleted = plugin_config::Entity::delete_many()
+        .filter(plugin_config::Column::Scope.eq(target.scope().as_str()))
+        .filter(plugin_config::Column::RefId.eq(target.ref_id()))
+        .filter(plugin_config::Column::Namespace.eq(&stored_namespace))
+        .exec(&txn)
+        .await?;
+    if deleted.rows_affected == 0 {
+        let display_ns = strip_namespace_prefix(&stored_namespace);
+        return Err(AppError::NotFound(format!(
+            "Config '{display_ns}' not found"
+        )));
+    }
+    let change = ConfigChange::of(&txn, target).await?;
+    txn.commit().await?;
+    Ok(change)
+}
+
+/// Deletes every config of problem `problem_id`, at the problem scope and in
+/// each contest, as the problem goes.
+pub(crate) async fn delete_configs_of_problem<C: ConnectionTrait>(
+    db: &C,
+    problem_id: i32,
+) -> Result<ConfigChange, AppError> {
+    lock_problems(db, problem::Column::Id.eq(problem_id).into()).await?;
+    delete_configs_at(db, &ConfigTarget::problem(problem_id)).await?;
+    delete_configs_like(
+        db,
+        &ConfigTargetPattern::contest_problem_by_problem(problem_id),
+    )
+    .await?;
+    Ok(ConfigChange::left([problem_id]))
+}
+
+/// Deletes every config of contest `contest_id`, its own and those of its
+/// problems in it, as the contest goes.
+pub(crate) async fn delete_configs_of_contest<C: ConnectionTrait>(
+    db: &C,
+    contest_id: i32,
+) -> Result<ConfigChange, AppError> {
+    let target = ConfigTarget::contest(contest_id);
+    lock_reached(db, &target).await?;
+    let change = ConfigChange::of_contest(db, contest_id).await?;
+    delete_configs_at(db, &target).await?;
+    delete_configs_like(
+        db,
+        &ConfigTargetPattern::contest_problem_by_contest(contest_id),
+    )
+    .await?;
+    Ok(change)
+}
+
+/// Deletes the configs of problems `problem_ids` in contest `contest_id`, as
+/// they leave it.
+pub(crate) async fn delete_configs_of_contest_problems<C: ConnectionTrait>(
+    db: &C,
+    contest_id: i32,
+    problem_ids: &[i32],
+) -> Result<ConfigChange, AppError> {
+    if !problem_ids.is_empty() {
+        lock_problems(
+            db,
+            problem::Column::Id
+                .is_in(problem_ids.iter().copied())
+                .into(),
+        )
+        .await?;
+        plugin_config::Entity::delete_many()
+            .filter(plugin_config::Column::Scope.eq(ConfigScope::ContestProblem.as_str()))
+            .filter(
+                plugin_config::Column::RefId.is_in(
+                    problem_ids
+                        .iter()
+                        .map(|&problem_id| config_key::contest_problem(contest_id, problem_id)),
+                ),
+            )
+            .exec(db)
+            .await?;
+    }
+    Ok(ConfigChange::left(problem_ids.iter().copied()))
+}
+
+async fn delete_configs_at<C: ConnectionTrait>(
     db: &C,
     target: &ConfigTarget,
 ) -> Result<(), AppError> {
@@ -438,7 +1040,7 @@ pub(crate) async fn delete_config_by_target<C: ConnectionTrait>(
     Ok(())
 }
 
-pub(crate) async fn delete_config_by_target_pattern<C: ConnectionTrait>(
+async fn delete_configs_like<C: ConnectionTrait>(
     db: &C,
     target_pattern: &ConfigTargetPattern,
 ) -> Result<(), AppError> {
@@ -450,7 +1052,274 @@ pub(crate) async fn delete_config_by_target_pattern<C: ConnectionTrait>(
     Ok(())
 }
 
+/// A stored row as the host hands it to its plugin: the stored value with
+/// every default its namespace's schema declares filled in (the schema's
+/// defaults alone when nothing is stored). Plugins' own reads (`config_get`)
+/// and the admin forms' cascade ([`config_cascade`]) build it here, so the
+/// forms show what plugins read.
+pub(crate) fn config_result(
+    ns: Option<&ConfigNamespace>,
+    row: Option<&plugin_config::Model>,
+) -> ConfigResult {
+    let stored = row.map(|row| &row.config);
+    let config = match ns {
+        Some(ns) => ns.resolve(stored),
+        None => stored
+            .cloned()
+            .unwrap_or_else(|| serde_json::Value::Object(serde_json::Map::new())),
+    };
+    ConfigResult {
+        config,
+        stored: stored.cloned(),
+        enabled: row.and_then(|row| row.enabled),
+    }
+}
+
+/// A namespace's config at a target as plugins read it, and what the scopes
+/// above the target give it: what the target's form inherits.
+#[derive(Debug, Clone)]
+pub(crate) struct Cascade {
+    pub(crate) plugin_id: String,
+    pub(crate) namespace: String,
+    /// The config a problem reads with nothing stored narrower than the
+    /// target: the target's own row included.
+    pub(crate) effective: EffectiveConfig,
+    /// The same without the target's own row: what it inherits.
+    pub(crate) inherited: EffectiveConfig,
+}
+
+/// The scopes whose rows a caller may read directly, by the permissions the
+/// config routes of each scope require.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Readable {
+    pub(crate) plugin: bool,
+    pub(crate) problem: bool,
+    pub(crate) contest: bool,
+}
+
+impl Readable {
+    /// A caller who may read no scope's row.
+    pub(crate) const NOTHING: Self = Self {
+        plugin: false,
+        problem: false,
+        contest: false,
+    };
+
+    pub(crate) fn of(user: &crate::extractors::auth::AuthUser) -> Self {
+        use broccoli_server_sdk::permissions as perm;
+        Self {
+            plugin: user.has_permission(perm::PLUGIN_MANAGE),
+            problem: user.has_permission(perm::PROBLEM_EDIT),
+            contest: user.has_permission(perm::CONTEST_MANAGE),
+        }
+    }
+
+    fn reads(self, source: ConfigSource) -> bool {
+        match source {
+            ConfigSource::ContestProblem | ConfigSource::Contest => self.contest,
+            ConfigSource::Problem => self.problem,
+            ConfigSource::Plugin => self.plugin,
+            ConfigSource::Default | ConfigSource::Disabled => true,
+        }
+    }
+}
+
+/// `effective` as a caller who may read `readable` may see it: each row of a
+/// scope they may not read is left out, and so is every top-level field such
+/// a row sets, which is named in `withheld` instead. Only the fields a row
+/// actually contributes count: a switched-off row contributes nothing.
+pub(crate) fn cascade_view(
+    effective: EffectiveConfig,
+    readable: Readable,
+    ns: Option<&ConfigNamespace>,
+) -> ConfigCascadeView {
+    use broccoli_server_sdk::types::CascadeLevel;
+    let EffectiveConfig {
+        mut config,
+        source,
+        is_enabled,
+        fields,
+        levels,
+    } = effective;
+    let rows: [(Option<CascadeLevel>, ConfigSource); 4] = [
+        (levels.contest_problem, ConfigSource::ContestProblem),
+        (levels.contest, ConfigSource::Contest),
+        (Some(levels.problem), ConfigSource::Problem),
+        (Some(levels.plugin), ConfigSource::Plugin),
+    ];
+    let contributes = |level: &CascadeLevel, at: ConfigSource, key: &str| {
+        let switched_off = at != ConfigSource::Plugin
+            && (source == ConfigSource::Disabled || level.enabled == Some(false));
+        !switched_off && level.stored.as_ref().and_then(|s| s.get(key)).is_some()
+    };
+    let withheld: Vec<String> = fields
+        .keys()
+        .filter(|key| {
+            rows.iter().any(|(level, at)| {
+                level
+                    .as_ref()
+                    .is_some_and(|level| !readable.reads(*at) && contributes(level, *at, key))
+            })
+        })
+        .cloned()
+        .collect();
+    if let serde_json::Value::Object(map) = &mut config {
+        for key in &withheld {
+            map.remove(key);
+        }
+    }
+    // No scope's secret is shown, whoever reads: each value is `null`.
+    let withhold = |value: &mut serde_json::Value| {
+        if let Some(ns) = ns {
+            ns.withhold_secrets(value);
+        }
+    };
+    withhold(&mut config);
+    let [cp, c, p, plugin] = rows.map(|(level, at)| {
+        level.filter(|_| readable.reads(at)).map(|mut level| {
+            withhold(&mut level.config);
+            if let Some(stored) = &mut level.stored {
+                withhold(stored);
+            }
+            level
+        })
+    });
+    ConfigCascadeView {
+        config,
+        source,
+        is_enabled,
+        fields,
+        withheld,
+        levels: CascadeLevelsView {
+            contest_problem: cp,
+            contest: c,
+            problem: p,
+            plugin,
+        },
+    }
+}
+
+/// The cascade ([`resolve_cascade`], the rule the guest SDK reads configs
+/// by) of each of `namespaces` (plugin id, namespace) at `target`, a problem,
+/// contest or contest problem. A contest is resolved for a problem of it
+/// that stores nothing of its own.
+pub(crate) async fn config_cascade<C: ConnectionTrait>(
+    db: &C,
+    registry: &PluginRegistry,
+    target: &ConfigTarget,
+    namespaces: &[(String, String)],
+) -> Result<Vec<Cascade>, AppError> {
+    let (cp, c, p) = match target.scope {
+        ConfigScope::ContestProblem => {
+            let (contest, problem) = (target.contest_id, target.problem_id);
+            (
+                Some(target.clone()),
+                contest.map(ConfigTarget::contest),
+                problem.map(ConfigTarget::problem),
+            )
+        }
+        ConfigScope::Contest => (None, Some(target.clone()), None),
+        ConfigScope::Problem => (None, None, Some(target.clone())),
+        ConfigScope::Plugin => {
+            return Err(AppError::Validation(
+                "the plugin-wide config inherits from nothing".into(),
+            ));
+        }
+    };
+    let levels: Vec<&ConfigTarget> = [&cp, &c, &p].into_iter().flatten().collect();
+    let at = levels.iter().fold(
+        sea_orm::Condition::any()
+            .add(plugin_config::Column::Scope.eq(ConfigScope::Plugin.as_str())),
+        |any, level| {
+            any.add(
+                sea_orm::Condition::all()
+                    .add(plugin_config::Column::Scope.eq(level.scope().as_str()))
+                    .add(plugin_config::Column::RefId.eq(level.ref_id())),
+            )
+        },
+    );
+    let rows = plugin_config::Entity::find().filter(at).all(db).await?;
+    let registry = registry
+        .read()
+        .map_err(|_| AppError::Internal("plugin registry lock poisoned".into()))?;
+    let mut cascades = Vec::new();
+    for (plugin_id, namespace) in namespaces {
+        let ns = registry
+            .get(plugin_id)
+            .and_then(|entry| entry.manifest.config.get(namespace));
+        let row = |level: &ConfigTarget| {
+            let stored = level.stored_namespace(plugin_id, namespace);
+            rows.iter().find(|r| {
+                r.scope == level.scope().as_str()
+                    && r.ref_id == level.ref_id()
+                    && r.namespace == stored
+            })
+        };
+        let read = |level: &Option<ConfigTarget>| level.as_ref().map(|l| config_result(ns, row(l)));
+        let unset = config_result(ns, None);
+        let plugin = config_result(ns, row(&ConfigTarget::plugin(plugin_id)));
+        let (cp, c, p) = (
+            read(&cp),
+            read(&c),
+            read(&p).unwrap_or_else(|| unset.clone()),
+        );
+        let effective = resolve_cascade(cp, c.clone(), p.clone(), plugin.clone());
+        let inherited = match target.scope {
+            ConfigScope::ContestProblem => resolve_cascade(None, c, p, plugin),
+            _ => resolve_cascade(None, None, unset, plugin),
+        };
+        cascades.push(Cascade {
+            plugin_id: plugin_id.clone(),
+            namespace: namespace.clone(),
+            effective,
+            inherited,
+        });
+    }
+    Ok(cascades)
+}
+
 pub use broccoli_api_types::plugin::IncompatibleConfig;
+
+/// `issues` with each contest problem named by its label in its contest, as
+/// every route that lists config issues answers them.
+pub(crate) async fn labelled<C: ConnectionTrait>(
+    db: &C,
+    mut issues: Vec<IncompatibleConfig>,
+) -> Result<Vec<IncompatibleConfig>, AppError> {
+    let pairs: BTreeSet<(i32, i32)> = issues
+        .iter()
+        .filter(|issue| issue.scope == ConfigScope::ContestProblem)
+        .filter_map(|issue| Some((issue.contest_id?, issue.problem_id?)))
+        .collect();
+    if pairs.is_empty() {
+        return Ok(issues);
+    }
+    let rows = contest_problem::Entity::find()
+        .filter(pairs.iter().fold(
+            sea_orm::Condition::any(),
+            |any, &(contest_id, problem_id)| {
+                any.add(
+                    sea_orm::Condition::all()
+                        .add(contest_problem::Column::ContestId.eq(contest_id))
+                        .add(contest_problem::Column::ProblemId.eq(problem_id)),
+                )
+            },
+        ))
+        .all(db)
+        .await?;
+    for issue in &mut issues {
+        if issue.scope != ConfigScope::ContestProblem {
+            continue;
+        }
+        issue.label = rows
+            .iter()
+            .find(|row| {
+                Some(row.contest_id) == issue.contest_id && Some(row.problem_id) == issue.problem_id
+            })
+            .map(|row| row.label.clone());
+    }
+    Ok(issues)
+}
 
 /// Every stored config of `plugin_id` that `manifest` would refuse, so an
 /// admin sees what an upgrade breaks before publishing it.
@@ -491,11 +1360,11 @@ pub(crate) async fn incompatible_configs<C: ConnectionTrait>(
                 None => continue,
             }
         };
-        let errors = match manifest
+        let declared = manifest
             .config
             .get(namespace)
-            .filter(|ns| ns.scopes.contains(&scope))
-        {
+            .filter(|ns| ns.scopes.contains(&scope));
+        let errors = match declared {
             Some(ns) => match config_schema::validate(ns, &row.config) {
                 Ok(()) => continue,
                 Err(errors) => errors,
@@ -507,13 +1376,17 @@ pub(crate) async fn incompatible_configs<C: ConnectionTrait>(
                 },
             )],
         };
-        incompatible.push(IncompatibleConfig {
-            plugin_id: plugin_id.to_string(),
+        incompatible.push(IncompatibleConfig::new(
+            plugin_id.to_string(),
             scope,
-            ref_id: row.ref_id,
-            namespace: namespace.to_string(),
+            row.ref_id,
+            namespace.to_string(),
+            manifest
+                .config
+                .get(namespace)
+                .map(ConfigNamespace::to_json_schema),
             errors,
-        });
+        ));
     }
     incompatible.sort_by(|a, b| {
         (a.scope.as_str(), &a.ref_id, &a.namespace).cmp(&(
@@ -522,129 +1395,357 @@ pub(crate) async fn incompatible_configs<C: ConnectionTrait>(
             &b.namespace,
         ))
     });
-    Ok(incompatible)
+    labelled(db, incompatible).await
 }
 
-/// The problems that have a stored config, at the problem scope or in a
-/// contest, of any plugin in `plugin_ids`: those whose config issues a change
-/// to one of these plugins can change.
-pub(crate) async fn problems_with_configs_of<C: ConnectionTrait>(
-    db: &C,
-    plugin_ids: &[&str],
-) -> Result<std::collections::BTreeSet<i32>, AppError> {
-    let rows = plugin_config::Entity::find()
-        .filter(plugin_config::Column::Scope.is_in([
-            ConfigScope::Problem.as_str(),
-            ConfigScope::ContestProblem.as_str(),
-        ]))
-        .all(db)
-        .await?;
-    Ok(rows
-        .into_iter()
-        .filter(|row| plugin_ids.contains(&extract_plugin_id(&row.namespace)))
-        .filter_map(|row| ConfigTarget::of_row(&row.scope, &row.ref_id)?.problem_id)
-        .collect())
-}
-
-/// Every stored config of a problem, at the problem scope and, with
-/// `include_contests`, in each contest that uses it, that its namespace would
-/// refuse if an admin wrote it now, its plugin reading as `reads` says: test
-/// data a config refers to may have changed since it was stored. Configs of
-/// plugins not loaded here are skipped; nothing reads them.
-pub(crate) async fn problem_config_issues<C: ConnectionTrait>(
-    db: &C,
-    plugins: &dyn PluginManager,
-    problem_id: i32,
-    include_contests: bool,
-    reads: Reads<'_>,
-) -> Result<Vec<IncompatibleConfig>, AppError> {
-    let mut targets = sea_orm::Condition::any().add(
-        sea_orm::Condition::all()
-            .add(plugin_config::Column::Scope.eq(ConfigScope::Problem.as_str()))
-            .add(plugin_config::Column::RefId.eq(config_key::problem(problem_id))),
-    );
-    if include_contests {
-        targets = targets.add(
-            sea_orm::Condition::all()
-                .add(plugin_config::Column::Scope.eq(ConfigScope::ContestProblem.as_str()))
-                .add(
-                    plugin_config::Column::RefId
-                        .like(config_key::contest_problem_by_problem_like(problem_id)),
-                ),
-        );
-    }
-    let rows = plugin_config::Entity::find()
-        .filter(targets)
-        .all(db)
-        .await?;
-    let mut issues = Vec::new();
-    for row in rows {
-        let Some(target) = ConfigTarget::of_row(&row.scope, &row.ref_id)
-            .filter(|t| t.problem_id == Some(problem_id))
-        else {
-            continue;
-        };
-        let plugin_id = extract_plugin_id(&row.namespace);
-        let namespace = strip_namespace_prefix(&row.namespace);
-        let loaded = plugins
-            .get_registry()
-            .read()
-            .map_err(|_| AppError::Internal("plugin registry lock poisoned".into()))?
-            .get(plugin_id)
-            .is_some_and(|entry| entry.status == PluginStatus::Loaded);
-        if !loaded {
-            continue;
-        }
-        let errors =
-            match check_config(plugins, &target, plugin_id, namespace, &row.config, reads).await {
-                Ok(()) => continue,
-                Err(AppError::InvalidConfig(errors)) => errors,
-                Err(AppError::ConfigNamespaceNotFound(_)) => vec![FieldError::new(
-                    "",
-                    FieldErrorKind::NamespaceUndeclared {
-                        scope: target.scope().as_str().into(),
-                    },
-                )],
-                Err(other) => return Err(other),
-            };
-        issues.push(IncompatibleConfig {
-            plugin_id: plugin_id.to_string(),
-            scope: target.scope(),
-            ref_id: row.ref_id.clone(),
-            namespace: namespace.to_string(),
-            errors,
-        });
-    }
-    issues.sort_by(|a, b| {
-        (a.scope.as_str(), &a.ref_id, &a.plugin_id, &a.namespace).cmp(&(
-            b.scope.as_str(),
-            &b.ref_id,
-            &b.plugin_id,
-            &b.namespace,
+/// What `plugin_id`'s `validate` function answered: an answer it cannot read
+/// is the plugin's failure, never the host's.
+fn read_validate_answer(
+    plugin_id: &str,
+    function: &str,
+    output: &[u8],
+) -> Result<ConfigValidateOutput, AppError> {
+    serde_json::from_slice(output).map_err(|e| {
+        AppError::PluginFailed(crate::error::PluginFailure::new(
+            plugin_id,
+            "A config validate answer is unreadable",
+            &format!("{function}: {e}"),
         ))
-    });
-    Ok(issues)
+    })
 }
 
 #[cfg(test)]
 mod tests {
-    use broccoli_server_sdk::types::ConfigViolation;
-
     use super::*;
+
+    /// A `validate` answer the host cannot read is the plugin's failure.
+    #[test]
+    fn an_unreadable_validate_answer_is_the_plugins_failure() {
+        match read_validate_answer("p", "validate", b"not json") {
+            Err(AppError::PluginFailed(failure)) => {
+                assert_eq!(failure.plugin_id(), "p");
+                assert!(
+                    failure.text().starts_with("validate: "),
+                    "{}",
+                    failure.text()
+                );
+            }
+            other => panic!("expected the plugin's failure, got {other:?}"),
+        }
+    }
+
+    /// A caller with exactly `permissions`.
+    fn caller(permissions: &[&str]) -> crate::extractors::auth::AuthUser {
+        crate::extractors::auth::AuthUser {
+            user_id: 1,
+            session_id: 1,
+            username: "u".into(),
+            roles: Vec::new(),
+            permissions: permissions.iter().map(|p| p.to_string()).collect(),
+        }
+    }
+
+    /// A registry holding plugin `p`, whose namespace `ns` marks `token`
+    /// secret.
+    fn registry_with_a_secret() -> PluginRegistry {
+        let manifest = plugin_core::manifest::parse_manifest(
+            r#"
+            name = "p"
+            version = "1.0.0"
+            [config.ns]
+            scopes = ["plugin"]
+            [config.ns.properties.token]
+            type = "string"
+            secret = true
+            "#,
+        )
+        .expect("manifest");
+        let mut entry = plugin_core::registry::PluginEntry::new(
+            "p".into(),
+            std::path::PathBuf::from("/tmp/does-not-need-to-exist"),
+            manifest,
+        )
+        .expect("entry");
+        entry.status = plugin_core::registry::PluginStatus::Loaded;
+        std::sync::Arc::new(std::sync::RwLock::new(
+            [("p".to_string(), entry)].into_iter().collect(),
+        ))
+    }
+
+    #[test]
+    fn a_replica_that_does_not_serve_the_published_version_shows_nothing_of_its_configs() {
+        use crate::plugin_fleet::{ReplicaPluginState, ReplicaPluginStatus};
+        use crate::plugin_lifecycle::PluginLifecycle;
+        let registry = registry_with_a_secret();
+        let config = serde_json::json!({ "token": "t", "other": "o" });
+        let refs = [SecretRef {
+            identity: vec![plugin_core::manifest::SecretStep::Field("token".into())],
+            id: "r".into(),
+        }];
+        // The fleet enabled `p`; this replica reports it in `status`.
+        let reporting = |status| {
+            let lifecycle = PluginLifecycle::reporting(
+                [(
+                    "p".to_string(),
+                    ReplicaPluginState {
+                        status,
+                        error: None,
+                        generation: 1,
+                        retry_in_ms: None,
+                        version: None,
+                    },
+                )]
+                .into_iter()
+                .collect(),
+            );
+            lifecycle.set_desired("p", true);
+            lifecycle
+        };
+        let current = reporting(ReplicaPluginStatus::Loaded);
+        let served = shown(
+            SchemaSource::serving(&registry, &current),
+            "p",
+            "ns",
+            config.clone(),
+            &refs,
+        );
+        assert!(!served.withheld);
+        assert_eq!(
+            served.config["token"],
+            serde_json::json!({ "$secret": "r" })
+        );
+        assert_eq!(served.config["other"], "o");
+
+        for status in [
+            ReplicaPluginStatus::Outdated,
+            ReplicaPluginStatus::Mismatched,
+        ] {
+            let behind = reporting(status);
+            let served = shown(
+                SchemaSource::serving(&registry, &behind),
+                "p",
+                "ns",
+                config.clone(),
+                &refs,
+            );
+            assert!(served.withheld, "{status:?}");
+            assert_eq!(served.config, serde_json::Value::Null, "{status:?}");
+        }
+    }
+
+    #[test]
+    fn a_replica_that_does_not_serve_the_published_version_writes_none_of_its_configs() {
+        use crate::plugin_fleet::{ReplicaPluginState, ReplicaPluginStatus};
+        use crate::plugin_lifecycle::PluginLifecycle;
+        let registry = registry_with_a_secret();
+        // The fleet enabled `p`; this replica reports it in `status`.
+        let reporting = |status| {
+            let lifecycle = PluginLifecycle::reporting(
+                [(
+                    "p".to_string(),
+                    ReplicaPluginState {
+                        status,
+                        error: None,
+                        generation: 1,
+                        retry_in_ms: None,
+                        version: None,
+                    },
+                )]
+                .into_iter()
+                .collect(),
+            );
+            lifecycle.set_desired("p", true);
+            lifecycle
+        };
+        let current = reporting(ReplicaPluginStatus::Loaded);
+        assert!(
+            SchemaSource::serving(&registry, &current)
+                .served_here("p")
+                .is_ok()
+        );
+        for status in [
+            ReplicaPluginStatus::Outdated,
+            ReplicaPluginStatus::Mismatched,
+        ] {
+            let behind = reporting(status);
+            assert!(
+                matches!(
+                    SchemaSource::serving(&registry, &behind).served_here("p"),
+                    Err(NotServed::Outdated(plugin)) if plugin == "p"
+                ),
+                "{status:?}"
+            );
+            assert!(
+                SchemaSource::serving(&registry, &behind)
+                    .served_here("other")
+                    .is_ok(),
+                "another plugin's configs are written as ever"
+            );
+        }
+    }
+
+    #[test]
+    fn each_scope_is_read_by_the_permission_its_config_routes_require() {
+        use broccoli_server_sdk::permissions as perm;
+        let all = Readable::of(&caller(&[
+            perm::PLUGIN_MANAGE,
+            perm::PROBLEM_EDIT,
+            perm::CONTEST_MANAGE,
+        ]));
+        assert_eq!(
+            all,
+            Readable {
+                plugin: true,
+                problem: true,
+                contest: true
+            }
+        );
+        let organizer = Readable::of(&caller(&[perm::CONTEST_MANAGE]));
+        assert!(organizer.reads(ConfigSource::Contest));
+        assert!(organizer.reads(ConfigSource::ContestProblem));
+        assert!(!organizer.reads(ConfigSource::Problem));
+        assert!(!organizer.reads(ConfigSource::Plugin));
+        let setter = Readable::of(&caller(&[perm::PROBLEM_EDIT]));
+        assert!(setter.reads(ConfigSource::Problem));
+        assert!(!setter.reads(ConfigSource::Contest));
+        assert!(!setter.reads(ConfigSource::ContestProblem));
+        assert!(!setter.reads(ConfigSource::Plugin));
+        let anyone = Readable::of(&caller(&[]));
+        for source in [
+            ConfigSource::ContestProblem,
+            ConfigSource::Contest,
+            ConfigSource::Problem,
+            ConfigSource::Plugin,
+        ] {
+            assert!(!anyone.reads(source), "{source:?}");
+        }
+        assert!(
+            anyone.reads(ConfigSource::Default),
+            "a schema's defaults are no one's"
+        );
+    }
+
+    /// A row of one scope that stores `key`.
+    fn level(key: &str) -> broccoli_server_sdk::types::CascadeLevel {
+        let row = serde_json::json!({ key: key });
+        broccoli_server_sdk::types::CascadeLevel {
+            config: row.clone(),
+            stored: Some(row),
+            is_default: false,
+            enabled: None,
+        }
+    }
+
+    /// The cascade of a contest problem where each scope sets its own
+    /// field: `cp`, `c`, `p` and `g` (plugin-wide).
+    fn every_scope() -> EffectiveConfig {
+        use broccoli_server_sdk::types::CascadeLevels;
+        EffectiveConfig {
+            config: serde_json::json!({ "cp": "cp", "c": "c", "p": "p", "g": "g" }),
+            source: ConfigSource::ContestProblem,
+            is_enabled: true,
+            fields: [
+                ("cp", ConfigSource::ContestProblem),
+                ("c", ConfigSource::Contest),
+                ("p", ConfigSource::Problem),
+                ("g", ConfigSource::Plugin),
+            ]
+            .into_iter()
+            .map(|(k, s)| (k.to_string(), s))
+            .collect(),
+            levels: CascadeLevels {
+                contest_problem: Some(level("cp")),
+                contest: Some(level("c")),
+                problem: level("p"),
+                plugin: level("g"),
+            },
+        }
+    }
+
+    #[test]
+    fn a_cascade_shows_each_role_only_the_scopes_it_reads() {
+        // (role, what it reads, the scopes whose rows it sees, its fields)
+        let cases = [
+            (
+                "admin",
+                (true, true, true),
+                ["cp", "c", "p", "g"].as_slice(),
+            ),
+            ("contest manager", (false, false, true), &["cp", "c"]),
+            ("problem editor", (false, true, false), &["p"]),
+            ("plugin manager", (true, false, false), &["g"]),
+            ("none", (false, false, false), &[]),
+        ];
+        for (role, (plugin, problem, contest), shown) in cases {
+            let view = cascade_view(
+                every_scope(),
+                Readable {
+                    plugin,
+                    problem,
+                    contest,
+                },
+                None,
+            );
+            let levels = [
+                ("cp", view.levels.contest_problem.is_some()),
+                ("c", view.levels.contest.is_some()),
+                ("p", view.levels.problem.is_some()),
+                ("g", view.levels.plugin.is_some()),
+            ];
+            for (key, visible) in levels {
+                assert_eq!(visible, shown.contains(&key), "{role}: the {key} row");
+                assert_eq!(
+                    view.config.get(key).is_some(),
+                    shown.contains(&key),
+                    "{role}: the {key} field"
+                );
+                assert_eq!(
+                    view.withheld.contains(&key.to_string()),
+                    !shown.contains(&key),
+                    "{role}: {key} named as withheld"
+                );
+            }
+            assert_eq!(
+                view.fields.len(),
+                4,
+                "{role}: every field's source is named"
+            );
+        }
+    }
+
+    #[test]
+    fn a_switched_off_row_the_caller_cannot_read_withholds_nothing() {
+        let mut cascade = every_scope();
+        cascade.levels.contest.as_mut().unwrap().enabled = Some(false);
+        cascade.fields.insert("c".into(), ConfigSource::Plugin);
+        let view = cascade_view(
+            cascade,
+            Readable {
+                plugin: true,
+                problem: true,
+                contest: false,
+            },
+            None,
+        );
+        assert!(view.levels.contest.is_none());
+        assert!(
+            !view.withheld.contains(&"c".to_string()),
+            "a switched-off row contributes nothing: {:?}",
+            view.withheld
+        );
+    }
 
     #[test]
     fn a_refusal_keeps_only_a_key_of_the_plugins_own_pack() {
-        let output = ConfigValidateOutput {
-            errors: vec![
-                ConfigViolation::new("subtasks[0].name", "taken")
-                    .key("ioi.config.task.nameTaken")
-                    .param("name", "a"),
-                ConfigViolation::new("", "spoofed").key("apiError.NOT_FOUND"),
-                ConfigViolation::new("", "other plugin").key("ioix.config.x"),
-                ConfigViolation::new("", "no key"),
-            ],
-        };
-        let kinds: Vec<_> = plugin_field_errors("ioi", output)
+        let violations = vec![
+            ConfigViolation::new("subtasks[0].name", "taken")
+                .key("ioi.config.task.nameTaken")
+                .param("name", "a"),
+            ConfigViolation::new("", "spoofed").key("apiError.NOT_FOUND"),
+            ConfigViolation::new("", "other plugin").key("ioix.config.x"),
+            ConfigViolation::new("", "no key"),
+        ];
+        let kinds: Vec<_> = plugin_field_errors("ioi", violations)
             .into_iter()
             .map(|e| (e.message, e.kind))
             .collect();

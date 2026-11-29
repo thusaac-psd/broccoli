@@ -1,4 +1,5 @@
 use crate::extractors::query::AppQuery;
+use crate::providers::Provided;
 use axum::Json;
 use axum::body::Bytes;
 use axum::extract::State;
@@ -21,8 +22,9 @@ use crate::dispatcher::queue_depth::enforce_queue_depth_admission;
 // `system:admin` are independent of `Resource::Submission`'s own Read
 // reachability: an operator can trigger a rejudge on a submission they could
 // not themselves `GET` (not the owner, no `submission:view_all`, not a
-// contest participant), and a frozen ICPC contest / restricted IOI feedback
-// level must redact this response exactly as it would that `GET`. Only the
+// contest participant), and a contest type plugin's frozen standings or
+// restricted feedback must redact this response exactly as it would that
+// `GET`. Only the
 // *mutation* is authorised by `submission:rejudge` alone; what comes back
 // reflects the actor's own Read visibility, not a blanket admin view. Pinned
 // by `tests/integration/rejudge_visibility.rs`.
@@ -31,13 +33,13 @@ use crate::error::{AppError, ErrorBody};
 use crate::extractors::auth::AuthUser;
 use crate::extractors::json::AppJson;
 use crate::extractors::path::AppPath;
-use crate::models::problem::validate_contest_type;
+use crate::models::problem::{ApplyJudgementQuery, validate_key};
 use crate::models::submission::*;
 use crate::services::judging::{
     self, ApplyJudgement, DiscardJudgement, OpenJudgement, apply_judgement, discard_judgement,
     open_judgement,
 };
-use crate::services::submission_dispatch::fire_after_judging_hooks;
+use crate::services::submission_dispatch::{ResultShown, spawn_after_judging_hooks};
 use crate::state::AppState;
 use crate::utils::contest::{find_contest, is_problem_in_contest, required_contest_type};
 use crate::utils::judging::{files_to_json, validate_code_payload, validate_submission_contract};
@@ -53,17 +55,19 @@ use super::response::{VisibilityContext, build_submission_response};
     tag = "Submissions",
     operation_id = "applySubmissionJudgement",
     summary = "Apply a finalized submission judgement",
-    description = "Makes a finalized judgement the current version and copies its cached result fields onto the submission. Requires `submission:rejudge` permission.",
+    description = "Makes a finalized judgement the current version and copies its cached result fields onto the submission. A judgement judged against inputs the problem has changed since (test data, limits, checker or other files) is applied only with `force=true`, which marks it `judged_on_earlier_inputs`. Requires `submission:rejudge` permission.",
     params(
         ("id" = i32, Path, description = "Submission ID"),
-        ("judgement_id" = i32, Path, description = "Judgement ID")
+        ("judgement_id" = i32, Path, description = "Judgement ID"),
+        ApplyJudgementQuery
     ),
     responses(
         (status = 200, description = "Applied judgement", body = SubmissionResponseAfterMutation),
-        (status = 400, description = "Judgement is not finalized (VALIDATION_ERROR)", body = ErrorBody),
+        (status = 400, description = "Judgement is not finalized, or was superseded before it got a result (VALIDATION_ERROR)", body = ErrorBody),
         (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
         (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
         (status = 404, description = "Submission or judgement not found (NOT_FOUND)", body = ErrorBody),
+        (status = 409, description = "The judgement was judged against inputs the problem has changed since (its test data, limits, checker or other files), which `force=true` applies anyway, marking it `judged_on_earlier_inputs` (JUDGED_ON_OTHER_INPUTS)", body = ErrorBody),
         (status = 503, description = "A plugin this request needs could not answer in time (PLUGIN_UNAVAILABLE); carries Retry-After", body = ErrorBody),
     ),
     security(("jwt" = [])),
@@ -73,12 +77,16 @@ pub async fn apply_submission_judgement(
     auth_user: AuthUser,
     State(state): State<AppState>,
     AppPath((id, judgement_id)): AppPath<(i32, i32)>,
+    AppQuery(query): AppQuery<ApplyJudgementQuery>,
 ) -> Result<Json<serde_json::Value>, AppError> {
     auth_user.require_permission(perm::SUBMISSION_REJUDGE)?;
 
     let txn = state.db.begin().await?;
-    let updated = match apply_judgement(&txn, id, judgement_id).await? {
-        ApplyJudgement::Applied(updated) => *updated,
+    let (updated, generation) = match apply_judgement(&txn, id, judgement_id, query.force).await? {
+        ApplyJudgement::Applied {
+            submission,
+            generation,
+        } => (*submission, generation),
         ApplyJudgement::SubmissionNotFound => {
             return Err(AppError::NotFound("Submission not found".into()));
         }
@@ -90,19 +98,16 @@ pub async fn apply_submission_judgement(
                 "Cannot apply a judgement that is not finalized".into(),
             ));
         }
+        ApplyJudgement::Superseded => {
+            return Err(AppError::Validation(
+                "Cannot apply a superseded judgement: it never got a result".into(),
+            ));
+        }
+        ApplyJudgement::OtherInputs => return Err(AppError::JudgedOnOtherInputs),
     };
     txn.commit().await?;
 
-    fire_after_judging_hooks(
-        &state.db,
-        state.registries.hook_registry.clone(),
-        &state.registries.contest_type_registry,
-        updated.id,
-        updated.user_id,
-        updated.problem_id,
-        updated.contest_id,
-    )
-    .await;
+    spawn_after_judging_hooks(&state, updated.id, ResultShown::Applied { generation });
 
     let visibility = Some(VisibilityContext::from_auth_user(&auth_user));
     let response = build_submission_response(&state, updated, visibility).await?;
@@ -226,10 +231,10 @@ pub async fn rejudge_submission(
         Some(raw) => {
             auth_user.require_permission(perm::SYSTEM_ADMIN)?;
             validate_worker_id_format(raw)?;
-            let live = crate::handlers::system::live_worker_ids(&state).await;
-            if !live.contains(raw) {
+            let accepting = crate::handlers::system::accepting_worker_ids(&state).await;
+            if !accepting.contains(raw) {
                 return Err(AppError::Validation(format!(
-                    "Worker '{raw}' has no live heartbeat"
+                    "Worker '{raw}' is not live or takes no work"
                 )));
             }
             Some(Some(raw.to_string()))
@@ -341,10 +346,10 @@ pub async fn bulk_rejudge_submissions(
         }
         Some(raw) => {
             auth_user.require_permission(perm::SYSTEM_ADMIN)?;
-            let live = crate::handlers::system::live_worker_ids(&state).await;
-            if !live.contains(raw) {
+            let accepting = crate::handlers::system::accepting_worker_ids(&state).await;
+            if !accepting.contains(raw) {
                 return Err(AppError::Validation(format!(
-                    "Worker '{raw}' has no live heartbeat"
+                    "Worker '{raw}' is not live or takes no work"
                 )));
             }
             Some(Some(raw.to_string()))
@@ -445,17 +450,17 @@ pub async fn admin_fan_out_submission(
     // observe the bumped depth and back off.
     enforce_queue_depth_admission(&state).await?;
 
-    let live_workers = crate::handlers::system::live_worker_ids(&state).await;
+    let accepting = crate::handlers::system::accepting_worker_ids(&state).await;
     let mut offline: Vec<&str> = payload
         .target_worker_ids
         .iter()
-        .filter(|id| !live_workers.contains(*id))
+        .filter(|id| !accepting.contains(*id))
         .map(String::as_str)
         .collect();
     offline.sort();
     if !offline.is_empty() {
         return Err(AppError::Validation(format!(
-            "target_worker_ids contains worker(s) without a live heartbeat: {}",
+            "target_worker_ids contains worker(s) that are not live or take no work: {}",
             offline.join(", ")
         )));
     }
@@ -463,14 +468,7 @@ pub async fn admin_fan_out_submission(
     let txn = state.db.begin().await?;
 
     let problem = find_problem(&txn, payload.problem_id).await?;
-    let known_languages: std::collections::HashSet<String> = state
-        .registries
-        .language_resolver_registry
-        .read()
-        .await
-        .keys()
-        .cloned()
-        .collect();
+    let known_languages = state.known_languages().await;
     validate_submission_contract(
         &payload.files,
         &payload.language,
@@ -502,8 +500,7 @@ pub async fn admin_fan_out_submission(
         }
         None => match payload.contest_type {
             Some(ref ct) => {
-                validate_contest_type("contest_type", ct, &state.registries.contest_type_registry)
-                    .await?;
+                validate_key(&state, Provided::ContestType, "contest_type", ct).await?;
                 ct.clone()
             }
             None => problem.default_contest_type.clone(),

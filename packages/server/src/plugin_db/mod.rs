@@ -37,7 +37,8 @@ use std::time::{Duration, Instant};
 use common::db::{DatabaseConnection, PgPoolSpec, PgSession};
 use plugin_core::executor::CallLocals;
 use plugin_core::manifest::SqlReadScope;
-use sea_orm::DbErr;
+use plugin_core::pool::Liveness;
+use sea_orm::{ConnectionTrait, DbBackend, DbErr, Statement};
 use tokio::sync::{OnceCell, OwnedSemaphorePermit, Semaphore};
 
 /// Every plugin's SQL pool, built on first use. Clones share the pools.
@@ -58,7 +59,29 @@ struct Inner {
     acquire_timeout: Duration,
     leases: Arc<Semaphore>,
     pools: StdMutex<HashMap<String, Arc<Slot>>>,
+    /// Whether the database stops a statement whose client closed its
+    /// connection ([`CutBy`]), learned once, before the first pool opens.
+    cut_by: OnceCell<CutBy>,
 }
+
+/// How a statement cut at its call's deadline is stopped on its backend.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CutBy {
+    /// Its connection is closed: the plugin pools' sessions check their
+    /// client every [`CUT_CHECK_INTERVAL`], so the backend stops the
+    /// statement then and rolls it back. A statement needs nothing read
+    /// before it runs.
+    Closing,
+    /// Its backend is cancelled by pid (`pg_cancel_backend`), read when its
+    /// connection is checked out: a database whose platform cannot check
+    /// its clients.
+    Cancelling,
+}
+
+/// How often a plugin backend running a statement checks that its client
+/// is still connected ([`CutBy::Closing`]): the most a cut statement runs on
+/// past its cut.
+pub const CUT_CHECK_INTERVAL: Duration = Duration::from_millis(100);
 
 /// One plugin's pool, built once its role and schema are provisioned.
 #[derive(Default)]
@@ -91,6 +114,10 @@ pub async fn reset_session(
         .map(drop)
 }
 
+/// How long the probe that confirms a lost plugin connection waits for the
+/// host database ([`PluginSqlPools::confirmed`]).
+const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
+
 /// How long a plugin's SQL stays unavailable after its provisioning failed,
 /// before the next call tries again.
 const PROVISION_BACKOFF: Duration = Duration::from_secs(30);
@@ -101,8 +128,93 @@ const PROVISION_BACKOFF: Duration = Duration::from_secs(30);
 pub enum Unavailable {
     #[error("no plugin SQL connection was free within the call's deadline")]
     Busy,
+    #[error(
+        "the call waited for a plugin SQL connection while it holds one of its own; \
+         its transaction or statement must end first"
+    )]
+    SelfHeld,
+    #[error("the plugin SQL statement was cut at the call's deadline; its backend is cancelled")]
+    Deadline,
+    #[error("the plugin was unloaded while this call ran")]
+    Unloaded,
     #[error("the plugin's database role could not be provisioned: {0}")]
     Unprovisioned(String),
+    #[error("the database cannot serve the statement: {1}")]
+    Outage(common::db::Outage, String),
+    /// The plugin's connection was lost while the host database answers (a
+    /// fast restart, a failover or a connection reaper ended its backend):
+    /// the platform's, but not an outage of the host database
+    /// ([`PluginSqlPools::confirmed`]), so under a dispatch it hands the
+    /// attempt back only up to the unit's loss cap
+    /// (`judging::fault::HandBackCap::ConnectionLost`). The cap bounds the
+    /// one route a plugin has to end its own backend, dynamic SQL the guard
+    /// cannot read.
+    #[error("the plugin's database connection was lost while the database answers: {0}")]
+    ConnectionLost(String),
+}
+
+impl Unavailable {
+    /// A connection (or a transaction's) a call asked its lease for, as the
+    /// call takes it: no connection free in time is contention
+    /// ([`Self::Busy`]), unless the call already holds one of its own
+    /// (`reused`), which is the plugin waiting on itself
+    /// ([`Self::SelfHeld`]); any other answer is as [`Self::settle`] takes
+    /// it.
+    pub fn settle_acquire<T>(
+        answer: Result<T, DbErr>,
+        reused: bool,
+    ) -> Result<Result<T, DbErr>, Self> {
+        match answer {
+            Err(e) if common::db::outage(&e) == Some(common::db::Outage::Busy) => {
+                Err(if reused { Self::SelfHeld } else { Self::Busy })
+            }
+            answer => Self::settle(answer),
+        }
+    }
+
+    /// A plugin statement's answer, as the call takes it: an outage of the
+    /// database ([`common::db::is_outage`]) says nothing about the
+    /// statement, so it fails the call as unavailable, which callers answer
+    /// with "try again" as they answer a busy pool; any other error is the
+    /// statement's own and goes back to the plugin.
+    pub fn settle<T>(answer: Result<T, DbErr>) -> Result<Result<T, DbErr>, Self> {
+        match answer {
+            Err(e) => match common::db::outage(&e) {
+                Some(outage) => Err(Self::Outage(outage, e.to_string())),
+                None => Ok(Err(e)),
+            },
+            answer => Ok(answer),
+        }
+    }
+}
+
+/// The plugin call a lease is for.
+#[derive(Clone, Default)]
+pub struct SqlCall {
+    /// The call tree's [`plugin_core::executor::call_locals`], which hold the
+    /// permit it already has.
+    pub locals: Option<Arc<CallLocals>>,
+    /// The liveness of the instance the call runs on: a lease never
+    /// provisions or opens a pool for a call of an unloaded plugin.
+    pub instance: Option<Liveness>,
+    /// The call's deadline: a lease waits for a permit no longer, and the
+    /// host functions cut every statement at it.
+    pub deadline: Option<Instant>,
+}
+
+impl SqlCall {
+    /// The plugin call running on this thread.
+    pub fn current() -> Self {
+        Self {
+            locals: plugin_core::executor::call_locals(),
+            instance: plugin_core::executor::current_instance(),
+            deadline: plugin_core::executor::current_deadline(),
+        }
+    }
+
+    fn unloaded(&self) -> bool {
+        self.instance.as_ref().is_some_and(|i| !i.is_live())
+    }
 }
 
 /// The right to run on a plugin's pool: the pool and the call's permit from
@@ -110,6 +222,30 @@ pub enum Unavailable {
 pub struct Lease {
     pub db: DatabaseConnection,
     pub permit: Arc<OwnedSemaphorePermit>,
+    /// How a statement of this lease is stopped once cut.
+    pub cut_by: CutBy,
+    /// The call already held its permit (a transaction or a statement of
+    /// its own is open): a wait for a connection now is one the call made
+    /// itself ([`Unavailable::SelfHeld`]).
+    pub reused: bool,
+}
+
+impl Lease {
+    /// A connection of the lease's pool for one statement and, where a cut
+    /// statement is cancelled by pid ([`CutBy::Cancelling`]), the pid of its
+    /// backend ([`PluginSqlPools::cancel_backend`]); where it is stopped by
+    /// closing its connection ([`CutBy::Closing`]), nothing is read before
+    /// the statement. It is checked out through the pool's handle, so it
+    /// fails fast while the database is unreachable and counts as busy while
+    /// held, like the pool's transactions.
+    pub async fn connection(&self) -> Result<(common::db::PooledConnection, Option<i32>), DbErr> {
+        let mut conn = self.db.acquire().await?;
+        let pid = match self.cut_by {
+            CutBy::Closing => None,
+            CutBy::Cancelling => Some(conn.backend_pid().await?),
+        };
+        Ok((conn, pid))
+    }
 }
 
 /// The permits a call tree holds, kept in its [`CallLocals`] while any of its
@@ -153,43 +289,152 @@ impl PluginSqlPools {
                 acquire_timeout,
                 leases: Arc::new(Semaphore::new(budget as usize)),
                 pools: StdMutex::new(HashMap::new()),
+                cut_by: OnceCell::new(),
             }),
         }
     }
 
-    /// A lease on `plugin_id`'s pool for the call tree `call` (the running
-    /// plugin call's [`plugin_core::executor::call_locals`]), provisioning the
-    /// plugin's role and schema and building its pool on first use. `read` is
-    /// the content columns the plugin's manifest declares; a change from what
-    /// the role was granted provisions it again.
+    /// These pools, stopping a cut statement by `cut_by` instead of asking
+    /// the database, for a test of either way.
+    #[cfg(test)]
+    pub fn cutting_by(self, cut_by: CutBy) -> Self {
+        let _ = self.inner.cut_by.set(cut_by);
+        self
+    }
+
+    /// How a cut statement is stopped on this database, asked once. Closing
+    /// its connection stops it only when the backend's client is this
+    /// process and the backend checks it: the host's sessions send startup
+    /// `options` (an operator who puts a pooler such as PgBouncer in front of
+    /// Postgres turns them off), and a connection that asks for
+    /// `client_connection_check_interval` at startup has it (the platform
+    /// takes it, and nothing between drops it). A pooler keeps the backend's
+    /// own client, itself, connected after the host closes its side, and
+    /// passes no startup `options` through, so behind one a cut is cancelled
+    /// by pid. An outage while asking leaves it unasked.
+    async fn cut_by(&self) -> Result<CutBy, DbErr> {
+        self.inner
+            .cut_by
+            .get_or_try_init(|| async {
+                if !self.inner.session.sends_startup_options() {
+                    return Ok(CutBy::Cancelling);
+                }
+                let checked = self.checks_its_client().await?;
+                if !checked {
+                    tracing::info!(
+                        "The database does not check a plugin connection's client; a cut plugin \
+                         statement is cancelled by its backend's pid"
+                    );
+                }
+                Ok(if checked {
+                    CutBy::Closing
+                } else {
+                    CutBy::Cancelling
+                })
+            })
+            .await
+            .copied()
+    }
+
+    /// Whether a connection that asks at startup for its backend to check
+    /// its client every [`CUT_CHECK_INTERVAL`] has its backend do so.
+    async fn checks_its_client(&self) -> Result<bool, DbErr> {
+        use sea_orm::sqlx::{ConnectOptions, Connection};
+
+        let session = PgSession {
+            client_check_interval: Some(CUT_CHECK_INTERVAL),
+            ..self.inner.session.clone()
+        };
+        let options = common::db::pg_connect_options(&self.inner.url, &session)?;
+        let mut conn = match options.connect().await {
+            Ok(conn) => conn,
+            // The database refused the setting (a platform that cannot
+            // check its clients).
+            Err(e) if e.as_database_error().is_some() => return Ok(false),
+            Err(e) => return Err(DbErr::Conn(sea_orm::RuntimeErr::SqlxError(e.into()))),
+        };
+        let shown: Result<String, _> = sea_orm::sqlx::query_scalar(
+            "SELECT current_setting('client_connection_check_interval')",
+        )
+        .fetch_one(&mut conn)
+        .await;
+        let _ = conn.close().await;
+        let shown = shown.map_err(|e| DbErr::Conn(sea_orm::RuntimeErr::SqlxError(e.into())))?;
+        Ok(shown == format!("{}ms", CUT_CHECK_INTERVAL.as_millis()))
+    }
+
+    /// `e` as the platform takes it: a lost database a plugin's statement met
+    /// is confirmed with one probe on the host's own pool, and if the host
+    /// database answers, only the plugin's connection was lost
+    /// ([`Unavailable::ConnectionLost`]), handed back up to a cap rather
+    /// than without limit. A host outage stays one. Blocks on the probe;
+    /// runs where the host function already blocks on its statement.
+    pub fn confirmed(&self, e: Unavailable) -> Unavailable {
+        let Unavailable::Outage(common::db::Outage::Lost, message) = e else {
+            return e;
+        };
+        let host = self.inner.host.clone();
+        let answers = tokio::runtime::Handle::current().block_on(async move {
+            tokio::time::timeout(PROBE_TIMEOUT, host.execute_unprepared("SELECT 1"))
+                .await
+                .is_ok_and(|answer| answer.is_ok())
+        });
+        if answers {
+            Unavailable::ConnectionLost(message)
+        } else {
+            Unavailable::Outage(common::db::Outage::Lost, message)
+        }
+    }
+
+    /// A lease on `plugin_id`'s pool for `call`, provisioning the plugin's
+    /// role and schema and building its pool on first use. `read` is the
+    /// content columns the plugin's manifest declares; a change from what the
+    /// role was granted provisions it again.
     pub async fn lease(
         &self,
         plugin_id: &str,
         read: &[SqlReadScope],
-        call: Option<&CallLocals>,
+        call: &SqlCall,
     ) -> Result<Lease, Unavailable> {
+        if call.unloaded() {
+            return Err(Unavailable::Unloaded);
+        }
         let budget = &self.inner.leases;
-        let held = call.and_then(|c| c.with(|held: &mut HeldPermits| held.live(budget)));
+        let locals = call.locals.as_deref();
+        let held = locals.and_then(|c| c.with(|held: &mut HeldPermits| held.live(budget)));
+        let reused = held.is_some();
         let permit = match held {
             Some(permit) => permit,
             None => {
-                let permit = tokio::time::timeout(
-                    self.inner.acquire_timeout,
-                    budget.clone().acquire_owned(),
-                )
-                .await
-                .map_err(|_| Unavailable::Busy)?
-                .map_err(|_| Unavailable::Busy)?;
+                let mut wait = self.inner.acquire_timeout;
+                if let Some(deadline) = call.deadline {
+                    wait = wait.min(deadline.saturating_duration_since(Instant::now()));
+                }
+                let permit = tokio::time::timeout(wait, budget.clone().acquire_owned())
+                    .await
+                    .map_err(|_| Unavailable::Busy)?
+                    .map_err(|_| Unavailable::Busy)?;
                 let permit = Arc::new(permit);
-                if let Some(call) = call {
-                    call.with(|held: &mut HeldPermits| held.hold(budget, &permit));
+                if let Some(locals) = locals {
+                    locals.with(|held: &mut HeldPermits| held.hold(budget, &permit));
                 }
                 permit
             }
         };
-        let db = self.pool(plugin_id, read).await?;
+        let db = self.pool(plugin_id, read, call).await?;
         self.inner.make_room(plugin_id).await;
-        Ok(Lease { db, permit })
+        let cut_by = self
+            .inner
+            .cut_by
+            .get()
+            .copied()
+            .unwrap_or(CutBy::Cancelling);
+        Ok(Lease {
+            db,
+            permit,
+            cut_by,
+            reused,
+        })
     }
 
     /// `plugin_id`'s pool. A failed provisioning is logged once, at error
@@ -199,6 +444,7 @@ impl PluginSqlPools {
         &self,
         plugin_id: &str,
         read: &[SqlReadScope],
+        call: &SqlCall,
     ) -> Result<DatabaseConnection, Unavailable> {
         let slot = self
             .inner
@@ -210,7 +456,7 @@ impl PluginSqlPools {
             .clone();
         if let Some(db) = slot.pool.get() {
             return self
-                .regrant(plugin_id, &slot, read)
+                .regrant(plugin_id, &slot, read, call)
                 .await
                 .map(|()| db.clone());
         }
@@ -222,16 +468,17 @@ impl PluginSqlPools {
         }
         match slot
             .pool
-            .get_or_try_init(|| self.open(plugin_id, &slot, read))
+            .get_or_try_init(|| self.open(plugin_id, &slot, read, call))
             .await
         {
             Ok(db) => {
                 *slot.failed.lock().unwrap_or_else(|p| p.into_inner()) = None;
-                self.regrant(plugin_id, &slot, read)
+                self.regrant(plugin_id, &slot, read, call)
                     .await
                     .map(|()| db.clone())
             }
-            Err(e) => {
+            Err(Opened::Unloaded) => Err(Unavailable::Unloaded),
+            Err(Opened::Failed(e)) => {
                 let first = slot
                     .failed
                     .lock()
@@ -241,13 +488,13 @@ impl PluginSqlPools {
                 if first {
                     tracing::error!(
                         plugin_id,
-                        error = %e,
+                        host_error = %e,
                         "Could not provision the plugin's database role; its SQL is \
                          unavailable and is retried every {}s",
                         PROVISION_BACKOFF.as_secs()
                     );
                 } else {
-                    tracing::debug!(plugin_id, error = %e, "Plugin provisioning failed again");
+                    tracing::debug!(plugin_id, host_error = %e, "Plugin provisioning failed again");
                 }
                 Err(Unavailable::Unprovisioned(e.to_string()))
             }
@@ -261,8 +508,14 @@ impl PluginSqlPools {
         plugin_id: &str,
         slot: &Slot,
         read: &[SqlReadScope],
+        call: &SqlCall,
     ) -> Result<(), Unavailable> {
         let mut granted = slot.granted.lock().await;
+        // Under the lock `forget` waits on: a call of an unloaded plugin
+        // never provisions its role again.
+        if call.unloaded() {
+            return Err(Unavailable::Unloaded);
+        }
         if granted.as_slice() == read {
             return Ok(());
         }
@@ -283,10 +536,23 @@ impl PluginSqlPools {
         plugin_id: &str,
         slot: &Slot,
         read: &[SqlReadScope],
-    ) -> Result<DatabaseConnection, DbErr> {
+        call: &SqlCall,
+    ) -> Result<DatabaseConnection, Opened> {
+        let mut granted = slot.granted.lock().await;
+        // Under the lock `forget` waits on: a call of an unloaded plugin
+        // never provisions its role again.
+        if call.unloaded() {
+            return Err(Opened::Unloaded);
+        }
         let login = schema::provision(&self.inner.host, plugin_id, read).await?;
-        *slot.granted.lock().await = read.to_vec();
-        let connect = common::db::pg_connect_options(&self.inner.url, &self.inner.session)?
+        *granted = read.to_vec();
+        drop(granted);
+        let session = PgSession {
+            client_check_interval: (self.cut_by().await? == CutBy::Closing)
+                .then_some(CUT_CHECK_INTERVAL),
+            ..self.inner.session.clone()
+        };
+        let connect = common::db::pg_connect_options(&self.inner.url, &session)?
             .username(&login.names.role)
             .password(&login.password);
         // Room for every permit plus the transactions a call may hold open
@@ -319,22 +585,50 @@ impl PluginSqlPools {
     }
 }
 
+/// Why a pool was not opened.
+enum Opened {
+    Unloaded,
+    Failed(DbErr),
+}
+
+impl From<DbErr> for Opened {
+    fn from(e: DbErr) -> Self {
+        Self::Failed(e)
+    }
+}
+
 impl PluginSqlPools {
-    /// Drop `plugin_id`'s pool when the plugin is unloaded here, so its next
-    /// load provisions its role again.
-    pub fn forget(&self, plugin_id: &str) {
+    /// Drop `plugin_id`'s pool once the plugin is unloaded here, so its next
+    /// load provisions its role again. Returns once no provisioning of the
+    /// old pool is in flight: one that started before the unload has
+    /// finished, and every later one sees the call's instance retired and
+    /// refuses, so a [`schema::retire`] after this stays in force.
+    pub async fn forget(&self, plugin_id: &str) {
         let slot = self
             .inner
             .pools
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .remove(plugin_id);
-        if let Some(db) = slot.and_then(|slot| slot.pool.get().cloned())
-            && let Ok(runtime) = tokio::runtime::Handle::try_current()
-        {
-            runtime.spawn(async move {
+        let Some(slot) = slot else { return };
+        drop(slot.granted.lock().await);
+        if let Some(db) = slot.pool.get().cloned() {
+            tokio::spawn(async move {
                 let _ = db.close().await;
             });
+        }
+    }
+
+    /// Cancel the statement plugin backend `pid` runs, through the app role,
+    /// which holds every plugin role (see [`schema::provision`]).
+    pub async fn cancel_backend(&self, pid: i32) {
+        let cancel = Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT pg_cancel_backend($1)",
+            [pid.into()],
+        );
+        if let Err(e) = self.inner.host.execute_raw(cancel).await {
+            tracing::warn!(pid, error = %e, "Could not cancel a plugin statement past its deadline");
         }
     }
 
@@ -359,7 +653,7 @@ impl Inner {
     fn open(&self) -> u32 {
         self.built()
             .iter()
-            .map(|(_, db)| sqlx_pool(db).size())
+            .map(|(_, db)| db.connections().open)
             .sum()
     }
 
@@ -369,23 +663,15 @@ impl Inner {
         let built = self.built();
         let own_idle = built
             .iter()
-            .any(|(id, db)| id == plugin_id && sqlx_pool(db).num_idle() > 0);
-        let open: u32 = built.iter().map(|(_, db)| sqlx_pool(db).size()).sum();
+            .any(|(id, db)| id == plugin_id && db.connections().idle > 0);
+        let open: u32 = built.iter().map(|(_, db)| db.connections().open).sum();
         if own_idle || open < self.budget {
             return;
         }
-        let idle = built
-            .iter()
-            .filter(|(id, _)| id != plugin_id)
-            .find_map(|(_, db)| sqlx_pool(db).try_acquire());
-        if let Some(conn) = idle
-            && let Err(e) = conn.close().await
-        {
-            tracing::debug!(error = %e, "Closing an idle plugin connection failed");
+        for (id, db) in &built {
+            if id != plugin_id && db.close_idle().await {
+                return;
+            }
         }
     }
-}
-
-fn sqlx_pool(db: &DatabaseConnection) -> &sea_orm::sqlx::PgPool {
-    db.as_sea_orm().get_postgres_connection_pool()
 }

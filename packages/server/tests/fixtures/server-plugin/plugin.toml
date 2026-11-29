@@ -4,7 +4,7 @@ description = "Minimal test fixture server plugin"
 
 [server]
 entry = "server_plugin.wasm"
-permissions = ["storage", "sql", "timer"]
+permissions = ["storage", "sql", "timer", "submission", "config:write"]
 
 [[server.timers]]
 function = "on_timer"
@@ -32,6 +32,12 @@ path = "/kv/{key}"
 method = "GET"
 access = "public"
 handler = "kv_read"
+
+[[server.routes]]
+path = "/write/{host_fn}"
+method = "POST"
+access = "public"
+handler = "judgement_write"
 
 [[server.routes]]
 path = "/sql/params"
@@ -102,12 +108,92 @@ access = "public"
 handler = "server_error"
 
 [[server.routes]]
+path = "/answer"
+method = "POST"
+access = "public"
+handler = "answer"
+
+[[server.routes]]
 path = "/fail"
 method = "GET"
 access = "public"
 handler = "fail"
 
+# Writes its own `checked` config of a problem through `config_set`.
+[[server.routes]]
+path = "/config/problems/{problem_id}"
+method = "PUT"
+access = "public"
+handler = "config_write"
+
 [[server.queries]]
 topic = "visibility"
 function = "decide_visibility"
 
+
+# A problem config whose validate function refuses `refuse = true`.
+[config.checked]
+description = "Fixture config checked by the plugin"
+scopes = ["problem"]
+validate = "validate_checked"
+
+[config.checked.properties.refuse]
+type = "boolean"
+default = false
+
+# A config the bundle tests store and move between servers.
+[config.bundled]
+description = "Fixture config a bundle carries"
+scopes = ["problem", "contest"]
+
+[config.bundled.properties.tolerance]
+type = "number"
+
+[config.bundled.properties.freeze]
+type = "integer"
+
+[config.bundled.properties.from]
+type = "string"
+
+[config.bundled.properties.token]
+type = "string"
+secret = true
+
+# Keyed items whose secret each item requires, as a print station's token.
+[config.keyed]
+description = "Fixture config of keyed items with a required secret"
+scopes = ["problem"]
+
+[config.keyed.properties.stations]
+type = "array"
+key = "name"
+default = []
+
+[config.keyed.properties.stations.items]
+type = "object"
+required = ["name", "token"]
+
+[config.keyed.properties.stations.items.properties.name]
+type = "string"
+
+[config.keyed.properties.stations.items.properties.token]
+type = "string"
+secret = true
+
+# A judging input at the problem and contest scopes: its writes count on the
+# problems they reach, so they lock those problems' rows.
+[config.judged]
+description = "Fixture config judging reads"
+scopes = ["problem", "contest"]
+judging_input = true
+
+[config.judged.properties.level]
+type = "integer"
+
+# A config every scope stores, for the routes of each scope.
+[config.anywhere]
+description = "Fixture config at every scope"
+scopes = ["plugin", "problem", "contest", "contest_problem"]
+
+[config.anywhere.properties.level]
+type = "integer"

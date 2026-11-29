@@ -132,14 +132,14 @@ pub async fn get_plugin_details(
     tag = "Admin",
     operation_id = "enablePlugin",
     summary = "Enable a plugin",
-    description = "Enables a plugin by its ID on every server replica. Loads it on the serving replica first and records it as enabled only if that succeeds; the other replicas follow within a few seconds. Requires `plugin:manage` permission.",
+    description = "Enables a plugin by its ID on every server replica. A replica that has the plugin's files loads it first and records it as enabled only if that succeeds; one that lacks them records it for the replicas that have them. The other replicas follow within a few seconds. Requires `plugin:manage` permission.",
     params(("id" = String, Path, description = "Plugin ID")),
     responses(
         (status = 200, description = "Plugin enabled successfully", body = serde_json::Value),
         (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
         (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
-        (status = 404, description = "Plugin not found (NOT_FOUND)", body = ErrorBody),
-        (status = 409, description = "Plugin already enabled (CONFLICT)", body = ErrorBody),
+        (status = 404, description = "No server of the fleet knows the plugin (NOT_FOUND)", body = ErrorBody),
+        (status = 409, description = "Plugin already enabled (CONFLICT); or it is a language pack for a locale another enabled language pack provides (LANGUAGE_PACK_TAKEN)", body = ErrorBody),
     ),
     security(("jwt" = [])),
 )]
@@ -164,7 +164,7 @@ pub async fn enable_plugin(
     tag = "Admin",
     operation_id = "getPluginDependents",
     summary = "List what depends on a plugin right now",
-    description = "Returns the contests running now (started, not yet ended, not deleted) whose contest type the plugin registered when it last loaded, so an admin can see what disabling it would stop. The answer is the same whether the plugin is enabled or disabled. Requires `plugin:manage` permission.",
+    description = "Returns the contests running now (in their running phase and not deleted) whose contest type the plugin registered when it last loaded, so an admin can see what disabling it would stop. The answer is the same whether the plugin is enabled or disabled. Requires `plugin:manage` permission.",
     params(("id" = String, Path, description = "Plugin ID")),
     responses(
         (status = 200, description = "What depends on the plugin", body = PluginDependentsResponse),
@@ -179,23 +179,29 @@ pub async fn get_plugin_dependents(
     State(state): State<AppState>,
     AppPath(id): AppPath<PluginId>,
 ) -> Result<Json<PluginDependentsResponse>, AppError> {
+    use crate::utils::contest::{ContestPhase, phase_sql, phase_sql_label};
     use sea_orm::{DbBackend, FromQueryResult, Statement};
 
     auth_user.require_permission(perm::PLUGIN_MANAGE)?;
 
     // The contest types come from what the plugin recorded fleet-wide when it
     // last loaded, so the answer does not depend on whether it is loaded now.
-    // "Running" is judged by the database clock, the one every replica shares.
+    // "Running" is the contest phase rule every other path uses, judged by the
+    // database clock, the one every replica shares.
     let running_contests = RunningContestRef::find_by_statement(Statement::from_sql_and_values(
         DbBackend::Postgres,
-        r#"SELECT c.id, c.title, c.contest_type, c.end_time
-             FROM contest c
-            WHERE c.contest_type IN (
-                    SELECT jsonb_array_elements_text(p.governs->'contest_types')
-                      FROM plugin p WHERE p.id = $1)
-              AND c.deleted_at IS NULL
-              AND c.start_time <= NOW() AND c.end_time > NOW()
-            ORDER BY c.end_time, c.id"#,
+        format!(
+            r#"SELECT c.id, c.title, c.contest_type, c.end_time
+                 FROM contest c
+                WHERE c.contest_type IN (
+                        SELECT jsonb_array_elements_text(p.governs->'contest_types')
+                          FROM plugin p WHERE p.id = $1)
+                  AND c.deleted_at IS NULL
+                  AND {phase} = '{running}'
+                ORDER BY c.end_time, c.id"#,
+            phase = phase_sql("c", "NOW()"),
+            running = phase_sql_label(ContestPhase::Running),
+        ),
         [id.as_str().into()],
     ))
     .all(&state.db)
@@ -248,7 +254,7 @@ pub async fn disable_plugin(
         (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
         (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
         (status = 404, description = "Plugin not found (NOT_FOUND)", body = ErrorBody),
-        (status = 409, description = "Plugin not enabled, or changed through another replica meanwhile (CONFLICT)", body = ErrorBody),
+        (status = 409, description = "Plugin not enabled, or changed through another replica meanwhile (CONFLICT); or it is a language pack for a locale another enabled language pack provides (LANGUAGE_PACK_TAKEN)", body = ErrorBody),
     ),
     security(("jwt" = [])),
 )]
@@ -431,7 +437,7 @@ pub async fn get_plugin_upload_policy(
     tag = "Admin",
     operation_id = "inspectPluginArchive",
     summary = "Check a plugin archive without publishing it",
-    description = "Validates a tar.gz plugin archive exactly as an upload would and reports what it would publish: the plugin id, version, the host permissions it requests, what the fleet runs under that id now, and the stored configs of the plugin that the archive's config schemas would refuse. Publishes nothing. Requires `plugin:manage` permission.",
+    description = "Validates a tar.gz plugin archive exactly as an upload would and reports what it would publish: the plugin id, version, the host permissions it requests, what the fleet runs under that id now, and the stored configs of the plugin that the archive's config schemas would refuse, and, for a language pack, the enabled pack that already provides its locale (publishing it would be refused with LANGUAGE_PACK_TAKEN). Publishes nothing. Requires `plugin:manage` permission.",
     request_body(content_type = "multipart/form-data", content = PluginArchiveForm),
     responses(
         (status = 200, description = "The archive is valid", body = PluginArchiveSummary),
@@ -466,6 +472,15 @@ pub async fn inspect_plugin_archive(
     let manifest = archive.manifest();
     let incompatible_configs =
         incompatible_configs(&state.db, archive.id().as_str(), manifest).await?;
+    let language_pack_taken = match manifest.host_locale() {
+        Some(locale) => crate::plugin_lifecycle::locale_taken(&state.db, archive.id(), locale)
+            .await?
+            .map(|plugin_id| broccoli_api_types::plugin::LanguagePackHolder {
+                locale: locale.to_string(),
+                plugin_id,
+            }),
+        None => None,
+    };
     Ok(Json(PluginArchiveSummary {
         id: archive.id().to_string(),
         name: manifest.name.clone(),
@@ -487,6 +502,7 @@ pub async fn inspect_plugin_archive(
         size_bytes: archive.bytes().len() as u64,
         current,
         incompatible_configs,
+        language_pack_taken,
     }))
 }
 
@@ -504,7 +520,7 @@ pub async fn inspect_plugin_archive(
         (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
         (status = 403, description = "Forbidden (PERMISSION_DENIED, PLUGIN_UPLOAD_DISABLED)", body = ErrorBody),
         (status = 413, description = "Archive too large (PAYLOAD_TOO_LARGE)", body = ErrorBody),
-        (status = 409, description = "What the archive replaces (`replaces`) is no longer what is published: another change landed since the archive was inspected (CONFLICT); or `replaces` is `new` but a plugin with this id exists (PLUGIN_EXISTS)", body = ErrorBody),
+        (status = 409, description = "What the archive replaces (`replaces`) is no longer what is published: another change landed since the archive was inspected (CONFLICT); or `replaces` is `new` but a plugin with this id exists (PLUGIN_EXISTS); or the archive is a language pack for a locale another enabled language pack provides (LANGUAGE_PACK_TAKEN)", body = ErrorBody),
         (status = 422, description = "The plugin failed to load on the serving replica; nothing was published (PLUGIN_LOAD_FAILED)", body = ErrorBody),
     ),
     security(("jwt" = [])),
@@ -549,7 +565,7 @@ pub async fn upload_plugin(
         (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
         (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
         (status = 404, description = "Plugin not found (NOT_FOUND)", body = ErrorBody),
-        (status = 409, description = "The plugin has no uploaded version, it changed through another replica meanwhile, or this replica would do something other than `expect` (CONFLICT)", body = ErrorBody),
+        (status = 409, description = "The plugin has no uploaded version, it changed through another replica meanwhile, or this replica would do something other than `expect` (CONFLICT); or the bundled copy is a language pack for a locale another enabled language pack provides (LANGUAGE_PACK_TAKEN)", body = ErrorBody),
     ),
     security(("jwt" = [])),
 )]

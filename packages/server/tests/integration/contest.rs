@@ -679,7 +679,7 @@ mod contest_update {
             .insert(
                 "other".into(),
                 server::registry::ContestTypeHandlers {
-                    plugin_id: "__test__".into(),
+                    plugin_id: "stand-in".into(),
                     submission_fn: "noop".into(),
                     code_run_fn: "noop".into(),
                     submission_admission: false,
@@ -3051,6 +3051,7 @@ mod soft_deleted_contest_children {
             .create_user_with_role("ac_p", "password123", "contestant")
             .await;
         let cid = app.create_contest(&admin, "C", true, false).await;
+        app.register_for_contest(cid, &contestant).await;
         let q = app
             .post_with_token(
                 &routes::contest_clarifications(cid),

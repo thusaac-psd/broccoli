@@ -49,6 +49,8 @@ pub(super) async fn build_submission_list_items(
         .into_iter()
         .map(|p| (p.id, p))
         .collect();
+    let problem_ids: Vec<i32> = problems.keys().copied().collect();
+    let checker_languages = crate::providers::checker_languages_of(db, &problem_ids).await?;
 
     let mut data = Vec::with_capacity(submissions.len());
     for (sub, user_opt) in submissions {
@@ -57,11 +59,22 @@ pub(super) async fn build_submission_list_items(
             .get(&sub.problem_id)
             .ok_or_else(|| AppError::Internal("Problem not found".into()))?;
         let score = submission_score_for_status(&sub.status, sub.score);
+        let parked_by = state.plugin_lifecycle.parked_by(
+            state.plugin_lifecycle.needs_on(
+                &sub.contest_type,
+                problem_model,
+                Some(&sub.language),
+                checker_languages
+                    .get(&problem_model.id)
+                    .and_then(Option::as_deref),
+            ),
+            sub.status,
+        );
 
         data.push(SubmissionListItem {
             id: sub.id,
-            language: sub.language,
-            status: Some(sub.status),
+            language: sub.language.clone(),
+            status: Some(shown_status(sub.status, parked_by.as_ref())),
             verdict: sub.verdict,
             user_id: sub.user_id,
             username: user_model.username,
@@ -77,9 +90,7 @@ pub(super) async fn build_submission_list_items(
             time_used: sub.time_used,
             memory_used: sub.memory_used,
             withheld: None,
-            plugin_outage: state
-                .plugin_lifecycle
-                .parked_by(&sub.contest_type, sub.status),
+            parked_by,
         });
     }
 
@@ -392,6 +403,9 @@ async fn load_result_page(
 struct SubmissionContext {
     username: String,
     problem_title: String,
+    problem_type: String,
+    checker_format: String,
+    checker_language: Option<String>,
     show_test_details: bool,
     contest: Option<contest::Model>,
     current_judgement_id: Option<i32>,
@@ -402,7 +416,10 @@ impl SubmissionContext {
         let row = db
             .query_one_raw(Statement::from_sql_and_values(
                 DbBackend::Postgres,
-                r#"SELECT u.username, p.title, p.show_test_details,
+                format!(
+                    r#"SELECT u.username, p.title, p.problem_type, p.checker_format,
+                          {checker_language} AS checker_language,
+                          p.show_test_details,
                           CASE WHEN c.id IS NULL THEN NULL ELSE to_jsonb(c) END AS contest,
                           (SELECT j.id FROM submission_judgement j
                            WHERE j.submission_id = $3 AND j.is_current) AS current_judgement_id
@@ -410,6 +427,9 @@ impl SubmissionContext {
                    JOIN problem p ON p.id = $2
                    LEFT JOIN contest c ON c.id = $4
                    WHERE u.id = $1"#,
+                    checker_language =
+                        crate::providers::checker_language_sql("p.id", "p.checker_format"),
+                ),
                 [
                     sub.user_id.into(),
                     sub.problem_id.into(),
@@ -430,6 +450,9 @@ impl SubmissionContext {
         Ok(Self {
             username: row.try_get("", "username")?,
             problem_title: row.try_get("", "title")?,
+            problem_type: row.try_get("", "problem_type")?,
+            checker_format: row.try_get("", "checker_format")?,
+            checker_language: row.try_get("", "checker_language")?,
             show_test_details: row.try_get("", "show_test_details")?,
             contest,
             current_judgement_id: row.try_get("", "current_judgement_id")?,
@@ -468,8 +491,19 @@ pub(super) async fn build_submission_response_with_cases(
     let show_compile_output =
         has_view_all || is_owner || compile_output_public(contest_model.as_ref(), now);
 
-    let is_running = sub.status == SubmissionStatus::Running;
-    let show_results = sub.status.is_terminal() || is_running;
+    let parked_by = state.plugin_lifecycle.parked_by(
+        state.plugin_lifecycle.needs(
+            &sub.contest_type,
+            &context.problem_type,
+            &context.checker_format,
+            Some(&sub.language),
+            context.checker_language.as_deref(),
+        ),
+        sub.status,
+    );
+    let status = shown_status(sub.status, parked_by.as_ref());
+    let is_running = status == SubmissionStatus::Running;
+    let show_results = status.is_terminal() || is_running;
 
     let result_response = if show_results {
         let current_judgement_id = context.current_judgement_id;
@@ -537,8 +571,8 @@ pub(super) async fn build_submission_response_with_cases(
     Ok(SubmissionResponse {
         id: sub.id,
         files,
-        language: sub.language,
-        status: Some(sub.status),
+        language: sub.language.clone(),
+        status: Some(status),
         user_id: sub.user_id,
         username: context.username,
         problem_id: sub.problem_id,
@@ -550,10 +584,24 @@ pub(super) async fn build_submission_response_with_cases(
         created_at: sub.created_at,
         result: result_response,
         withheld: None,
-        plugin_outage: state
-            .plugin_lifecycle
-            .parked_by(&sub.contest_type, sub.status),
+        parked_by,
     })
+}
+
+/// The status a submission shows. Parked work (`parked_by`) reads `Queued`
+/// whatever its row says: work in flight when its provider closed fleet-wide
+/// is cut and handed back to `Queued` (`judging::fail_dispatch`), and no
+/// replica takes it until a provider opens, so `Queued` is where it is
+/// going and where it waits.
+pub(super) fn shown_status(
+    status: SubmissionStatus,
+    parked_by: Option<&broccoli_api_types::visibility::ClosedBy>,
+) -> SubmissionStatus {
+    if parked_by.is_some() {
+        SubmissionStatus::Queued
+    } else {
+        status
+    }
 }
 
 pub(super) async fn build_judgement_response(
@@ -610,8 +658,43 @@ pub(super) async fn build_judgement_response(
         test_case_pagination: Some(pagination),
         withheld: None,
         config_issues: None,
+        judged_on_earlier_inputs: None,
+        parked_by: None,
         test_case_results,
     })
+}
+
+/// `judgement` as the submission it belongs to shows it. A current judgement
+/// that finished as a system error the system-error retry may still re-judge
+/// (one that does not stand, and that its submission does not already show
+/// as its final result) is not mirrored onto its submission until the
+/// retry decides (`judging::unit::awaits_retry_decision`): the submission
+/// keeps showing the attempt in flight. The judgement history shows that
+/// judgement the same way, from the submission's projection, so neither shows
+/// a system error the retry then takes back. Any other judgement is shown as
+/// it is.
+pub(super) fn as_its_submission_shows(
+    mut judgement: submission_judgement::Model,
+    sub: &submission::Model,
+) -> submission_judgement::Model {
+    let awaits_decision = judgement.is_current
+        && judgement.is_finalized
+        && is_system_error(&judgement.status, judgement.verdict.as_ref())
+        && !judgement.error_stands
+        && !(sub.status.is_terminal() && sub.judge_epoch == judgement.judge_epoch);
+    if awaits_decision {
+        judgement.status = sub.status;
+        judgement.verdict = sub.verdict.clone();
+        judgement.score = sub.score;
+        judgement.time_used = sub.time_used;
+        judgement.memory_used = sub.memory_used;
+        judgement.compile_output = sub.compile_output.clone();
+        judgement.error_code = sub.error_code.clone();
+        judgement.error_message = sub.error_message.clone();
+        judgement.is_finalized = false;
+        judgement.finalized_at = None;
+    }
+    judgement
 }
 
 pub(super) fn submission_score_for_status(
@@ -681,5 +764,129 @@ mod result_page_tests {
             ..Default::default()
         };
         assert!(result_selection(&query).is_err());
+    }
+}
+
+#[cfg(test)]
+mod judgement_history_tests {
+    use super::*;
+
+    fn at() -> chrono::DateTime<chrono::Utc> {
+        chrono::DateTime::from_timestamp(1_700_000_000, 0).unwrap()
+    }
+
+    fn submission_row(status: SubmissionStatus) -> submission::Model {
+        submission::Model {
+            id: 1,
+            files: serde_json::json!({}),
+            language: "cpp".into(),
+            user_id: 1,
+            problem_id: 1,
+            contest_id: None,
+            contest_type: "ioi".into(),
+            attempt_id: None,
+            status,
+            verdict: None,
+            compile_output: None,
+            error_code: None,
+            error_message: None,
+            score: None,
+            time_used: None,
+            memory_used: None,
+            judge_epoch: 2,
+            max_judge_epoch: 2,
+            target_worker_id: None,
+            system_error_retries: 0,
+            created_at: at(),
+            judged_at: None,
+        }
+    }
+
+    fn system_error(is_current: bool, error_stands: bool) -> submission_judgement::Model {
+        let now = at();
+        submission_judgement::Model {
+            id: 1,
+            submission_id: 1,
+            version: 1,
+            is_current,
+            is_finalized: true,
+            triggered_by_user_id: None,
+            target_worker_id: None,
+            note: None,
+            status: SubmissionStatus::SystemError,
+            verdict: Some(Verdict::SystemError),
+            score: None,
+            time_used: None,
+            memory_used: None,
+            compile_output: None,
+            error_code: Some("PLUGIN_EXECUTION_ERROR".into()),
+            error_message: Some("plugin trapped".into()),
+            judge_epoch: 2,
+            owner_server_id: None,
+            lease_heartbeat_at: None,
+            leased_at: None,
+            dispatch_retries: 0,
+            config_issues: false,
+            error_stands,
+            inputs_version: 0,
+            judged_on_earlier_inputs: false,
+            plugin_epochs: serde_json::json!({}),
+            contended_handbacks: 0,
+            lost_handbacks: 0,
+            created_at: now,
+            queued_at: now,
+            finalized_at: Some(now),
+        }
+    }
+
+    #[test]
+    fn parked_work_reads_queued_whatever_its_row_says() {
+        use broccoli_api_types::visibility::{ClosedBy, ClosedReason, Provided};
+        let parked = ClosedBy {
+            plugin_id: "p".into(),
+            provides: Provided::ContestType,
+            reason: ClosedReason::Disabled,
+        };
+        for status in [
+            SubmissionStatus::Pending,
+            SubmissionStatus::Compiling,
+            SubmissionStatus::Running,
+            SubmissionStatus::Queued,
+        ] {
+            assert_eq!(
+                shown_status(status, Some(&parked)),
+                SubmissionStatus::Queued
+            );
+            assert_eq!(shown_status(status, None), status);
+        }
+    }
+
+    #[test]
+    fn an_undecided_system_error_shows_the_attempt_its_submission_shows() {
+        let sub = submission_row(SubmissionStatus::Running);
+        let shown = as_its_submission_shows(system_error(true, false), &sub);
+        assert_eq!(shown.status, SubmissionStatus::Running);
+        assert_eq!(shown.verdict, None);
+        assert_eq!(shown.error_code, None);
+        assert_eq!(shown.error_message, None);
+        assert!(!shown.is_finalized);
+        assert_eq!(shown.finalized_at, None);
+    }
+
+    #[test]
+    fn a_standing_or_past_system_error_shows_as_it_is() {
+        let sub = submission_row(SubmissionStatus::Running);
+        for (is_current, error_stands) in [(true, true), (false, false)] {
+            let judgement = system_error(is_current, error_stands);
+            let shown = as_its_submission_shows(judgement.clone(), &sub);
+            assert_eq!(shown, judgement);
+        }
+        // Its submission already shows it as the final result: decided.
+        let judgement = system_error(true, false);
+        let shown = as_its_submission_shows(
+            judgement.clone(),
+            &submission_row(SubmissionStatus::SystemError),
+        );
+        assert_eq!(shown, judgement);
     }
 }

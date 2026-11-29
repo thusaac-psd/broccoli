@@ -35,13 +35,30 @@ pub struct Model {
     #[sea_orm(column_type = "JsonBinary", nullable)]
     pub submission_format: Option<serde_json::Value>,
 
-    /// Whether some stored config of the problem, at the problem scope or in
-    /// a contest, was refused by its plugin when last checked: set by every
-    /// test-data change (`services::test_data`), cleared by the config write
-    /// that resolves the last issue. Judging copies it onto the judgement it
+    /// Whether a plugin found something wrong with a config of the problem,
+    /// at the problem scope or in a contest, when last checked
+    /// (`services::config_issues`). Judging copies it onto the judgement it
     /// claims.
     #[sea_orm(default_value = false)]
     pub config_issues: bool,
+
+    /// Whether the problem's config issues wait for a replica to decide
+    /// them, and which plugins it must load to: a JSON array of plugin ids
+    /// (empty: any replica can), `None` once decided. Set by a bundle import,
+    /// which restores the problem without the plugins that check it, and by
+    /// a check a plugin not loaded on the checking replica could not run;
+    /// cleared by the replica that decides
+    /// (`services::config_issues::recheck_marked`). While it is set,
+    /// `config_issues` is set too: unknown reads as having issues.
+    #[sea_orm(column_type = "JsonBinary", nullable)]
+    pub config_recheck: Option<Json>,
+
+    /// How many times anything judging reads of the problem changed (its
+    /// test cases, limits, type, checker format, additional files and
+    /// problem-scoped configs), counted by database triggers
+    /// (`services::judging::inputs`). Judging stamps it on each judgement.
+    #[sea_orm(default_value = 0)]
+    pub inputs_version: i32,
 
     #[sea_orm(has_many)]
     pub submissions: HasMany<super::submission::Entity>,

@@ -10,6 +10,17 @@
 //!   the code expects; the test `the_migrations_create_the_schema_the_code_expects`
 //!   fails when the migrated database differs from them, so an entity change
 //!   without its migration cannot pass CI.
+//! - The test `a_database_the_released_build_ran_upgrades_to_this_build`
+//!   migrates a database the released build ran, with rows in that build's
+//!   shapes, through every pending migration, so a migration that assumes an
+//!   empty table fails in CI instead of on an operator's upgrade. Its
+//!   `RELEASED` names the last migration of the release installations run.
+//!
+//! The server only migrates forward: boot runs `up` for the pending
+//! migrations, and nothing in the server or its tools calls `down`. Each
+//! migration's `down` reverses its `up` for a developer stepping a scratch
+//! database back; an installation rolls back by restoring the dump taken
+//! before the upgrade (`release/docs/upgrade.md`).
 //!
 //! A database is refused when its history is not a prefix of this build's
 //! list: one that runs past this build's latest migration was migrated by a
@@ -30,6 +41,21 @@ mod m0006_auth_session;
 mod m0007_user_password_optional;
 mod m0008_user_password_not_blank;
 mod m0009_config_issues;
+mod m0010_error_stands;
+mod m0011_plugin_diagnostics_hidden;
+mod m0012_refresh_token_session_required;
+mod m0013_device_approval_session;
+mod m0014_device_code_client_addr;
+mod m0015_config_recheck;
+mod m0016_plugin_host_locale;
+mod m0017_plugin_governs_shape;
+mod m0018_judging_inputs_version;
+mod m0019_replica_provides;
+mod m0020_hook_event;
+mod m0021_plugin_timer_backoff;
+mod m0022_secret_refs;
+mod m0023_dispatch_contention;
+mod m0024_plugin_names;
 
 pub use m0001_baseline::{PLUGIN_READABLE, PLUGIN_READABLE_COLUMNS};
 
@@ -170,6 +196,21 @@ impl MigratorTrait for Migrator {
             Box::new(m0007_user_password_optional::Migration),
             Box::new(m0008_user_password_not_blank::Migration),
             Box::new(m0009_config_issues::Migration),
+            Box::new(m0010_error_stands::Migration),
+            Box::new(m0011_plugin_diagnostics_hidden::Migration),
+            Box::new(m0012_refresh_token_session_required::Migration),
+            Box::new(m0013_device_approval_session::Migration),
+            Box::new(m0014_device_code_client_addr::Migration),
+            Box::new(m0015_config_recheck::Migration),
+            Box::new(m0016_plugin_host_locale::Migration),
+            Box::new(m0017_plugin_governs_shape::Migration),
+            Box::new(m0018_judging_inputs_version::Migration),
+            Box::new(m0019_replica_provides::Migration),
+            Box::new(m0020_hook_event::Migration),
+            Box::new(m0021_plugin_timer_backoff::Migration),
+            Box::new(m0022_secret_refs::Migration),
+            Box::new(m0023_dispatch_contention::Migration),
+            Box::new(m0024_plugin_names::Migration),
         ]
     }
 }

@@ -1,5 +1,4 @@
 use common::db::DatabaseConnection;
-use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -13,7 +12,7 @@ use sea_orm::{
     TransactionTrait,
 };
 use serde_json::Value;
-use tokio::sync::{RwLock, watch};
+use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use worker::consumer::Settlement;
 use worker::models::operation::OperationTaskExecutor;
@@ -128,6 +127,9 @@ pub struct E2eTestApp {
     pub client: Client,
     pub db: DatabaseConnection,
     server_handle: Option<JoinHandle<()>>,
+    /// The in-process server's replica heartbeat, which keeps its
+    /// `plugin_replica` row live as a running server's does.
+    replica_heartbeat: Option<JoinHandle<()>>,
     claim_cancel: Option<watch::Sender<bool>>,
     claim_handle: Option<JoinHandle<()>>,
     /// The in-process workers' consume loops, which stop once
@@ -163,6 +165,9 @@ pub struct E2eTestApp {
 impl Drop for E2eTestApp {
     fn drop(&mut self) {
         if let Some(h) = self.server_handle.take() {
+            h.abort();
+        }
+        if let Some(h) = self.replica_heartbeat.take() {
             h.abort();
         }
         if let Some(tx) = self.claim_cancel.take() {
@@ -340,18 +345,115 @@ impl E2eTestApp {
             .collect()
     }
 
+    /// A bundle of this server's `selection`, as `broccoli-server bundle
+    /// export` writes it.
+    pub async fn export_bundle(&self, selection: server::bundle::Selection) -> Vec<u8> {
+        let state = self
+            .state
+            .as_ref()
+            .expect("export_bundle needs the in-process server");
+        let mut archive = Vec::new();
+        server::bundle::export(
+            &self.db,
+            &*state.blob_store,
+            &state.config.plugin.plugins_dir,
+            &server::bundle::ExportOptions {
+                selection,
+                with_secrets: false,
+            },
+            &mut archive,
+        )
+        .await
+        .expect("export the bundle");
+        archive
+    }
+
+    /// Restores `archive` onto this server, as `broccoli-server bundle
+    /// import` does.
+    pub async fn import_bundle(&self, archive: &[u8], options: server::bundle::ImportOptions) {
+        let state = self
+            .state
+            .as_ref()
+            .expect("import_bundle needs the in-process server");
+        server::bundle::import(&self.db, state.blob_store.clone(), options, archive)
+            .await
+            .expect("import the bundle");
+    }
+
     /// Converges this server onto the fleet's plugin table now, as its
     /// periodic reconcile does: what a change another replica published does
     /// here.
     pub async fn reconcile_plugins(&self) {
+        let failed = self.reconcile_plugins_failing().await;
+        assert!(failed.is_empty(), "reconcile failed to apply {failed:?}");
+    }
+
+    /// [`Self::reconcile_plugins`], returning the plugins it could not load.
+    pub async fn reconcile_plugins_failing(&self) -> Vec<String> {
         let state = self
             .state
             .as_ref()
             .expect("reconcile_plugins needs the in-process server");
-        let failures = server::plugin_lifecycle::reconcile(state)
+        server::plugin_lifecycle::reconcile(state)
             .await
-            .expect("reconcile the plugin table");
-        assert!(failures.is_empty(), "reconcile failed to apply a plugin");
+            .expect("reconcile the plugin table")
+            .into_iter()
+            .map(|failure| failure.plugin_id)
+            .collect()
+    }
+
+    /// The in-process server's state, for a test that reads what it loaded.
+    pub fn state(&self) -> &AppState {
+        self.state.as_ref().expect("the in-process server's state")
+    }
+
+    /// Takes a sample burst on the in-process server's platform clock, as
+    /// its resample timer does.
+    pub async fn resample_clock(&self) {
+        self.state
+            .as_ref()
+            .expect("resample_clock needs the in-process server")
+            .clock
+            .sync()
+            .await
+            .expect("sample the database clock");
+    }
+
+    /// Runs this server's start-up plugin sync again: what its next start
+    /// does with the plugins and data it finds.
+    pub async fn restart_plugins(&self) {
+        let state = self
+            .state
+            .as_ref()
+            .expect("restart_plugins needs the in-process server");
+        let failures = sync_plugins(state).await.expect("sync the plugins");
+        assert!(failures.is_empty(), "a plugin failed to load");
+    }
+
+    /// The problem's `config_issues` flag, as stored: what judging copies
+    /// onto the judgements it claims.
+    pub async fn config_issues_flag(&self, problem_id: i32) -> bool {
+        use sea_orm::EntityTrait;
+        server::entity::problem::Entity::find_by_id(problem_id)
+            .one(&self.db)
+            .await
+            .unwrap()
+            .expect("the problem")
+            .config_issues
+    }
+
+    /// Sets the flag directly, as a stale value a recheck must correct.
+    pub async fn set_config_issues_flag(&self, problem_id: i32, value: bool) {
+        use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+        server::entity::problem::Entity::update_many()
+            .col_expr(
+                server::entity::problem::Column::ConfigIssues,
+                sea_orm::sea_query::Expr::value(value),
+            )
+            .filter(server::entity::problem::Column::Id.eq(problem_id))
+            .exec(&self.db)
+            .await
+            .unwrap();
     }
 
     /// Default app DB pool size. Small on purpose: e2e runs many isolated test
@@ -460,6 +562,7 @@ impl E2eTestApp {
             client,
             db,
             server_handle: None,
+            replica_heartbeat: None,
             claim_cancel: None,
             claim_handle: None,
             worker_handles: Vec::new(),
@@ -544,7 +647,6 @@ impl E2eTestApp {
                 public_base_url: None,
                 frontend_dist: PathBuf::from("/srv/dist"),
                 trusted_proxies: vec![],
-                rate_limit_auth: false,
                 id: server_id.clone(),
                 dispatcher_lease_steal_enabled: false,
                 dispatcher_semaphore_enabled: false,
@@ -594,15 +696,16 @@ impl E2eTestApp {
             unknown_keys: Vec::new(),
         };
 
-        let contest_type_registry: ContestTypeRegistry = Arc::new(RwLock::new(HashMap::new()));
-        let evaluator_registry: EvaluatorRegistry = Arc::new(RwLock::new(HashMap::new()));
-        let checker_stage_registry: CheckerStageRegistry = Arc::new(RwLock::new(HashMap::new()));
-        let language_resolver_registry: LanguageResolverRegistry =
-            Arc::new(RwLock::new(HashMap::new()));
+        let contest_type_registry: ContestTypeRegistry = Default::default();
+        let evaluator_registry: EvaluatorRegistry = Default::default();
+        let checker_stage_registry: CheckerStageRegistry = Default::default();
+        let language_resolver_registry: LanguageResolverRegistry = Default::default();
         let operation_batches = OperationBatches::default();
         let operation_waiters: OperationWaiters = Arc::new(dashmap::DashMap::new());
         let evaluate_batches = EvaluateBatches::default();
-        let hook_registry = server::hooks::new_shared_registry();
+        let plugin_lifecycle: std::sync::Arc<server::plugin_lifecycle::PluginLifecycle> =
+            Default::default();
+        let hook_registry = server::hooks::shared_registry_for(plugin_lifecycle.clone());
 
         let judging_sessions = server::services::judging_sessions::JudgingSessions::default();
         let plugin_config_cache =
@@ -618,6 +721,7 @@ impl E2eTestApp {
         let plugins = ServerManager::new(
             app_config.plugin.clone(),
             server::host_funcs::context::HostFunctionSystemDeps {
+                plugin_lifecycle: plugin_lifecycle.clone(),
                 // Plugin SQL runs as each plugin's own role, as in production;
                 // the host function pool shares the app pool.
                 plugin_sql: plugin_sql.clone(),
@@ -670,18 +774,15 @@ impl E2eTestApp {
                 evaluate_batches: evaluate_batches.clone(),
                 hook_registry,
                 judging_sessions: judging_sessions.clone(),
+                live_dispatches: Default::default(),
             },
             metrics: e2e_metrics.clone(),
             prometheus_registry: e2e_prom_registry,
             dispatcher_permits: server::dispatcher::permits::DispatcherSemaphore::default(),
             worker_slots: worker_slots.clone(),
-            plugin_lifecycle: Default::default(),
+            plugin_lifecycle,
             plugin_sql,
             last_workers: Default::default(),
-            login_throttle: Arc::new(server::utils::login_throttle::LoginThrottle::new(
-                0,
-                std::time::Duration::from_secs(60),
-            )),
         };
 
         let mut result_consumer_handle_opt = None;
@@ -772,10 +873,11 @@ impl E2eTestApp {
             state.registries.evaluator_registry.write().await.insert(
                 "batch".into(),
                 server::registry::EvaluatorHandler {
-                    plugin_id: "__test__".into(),
+                    plugin_id: "stand-in".into(),
                     functions: server::registry::EvaluatorFunctions::Direct {
                         function: "noop".into(),
                     },
+                    uses_checker: true,
                 },
             );
             {
@@ -784,7 +886,7 @@ impl E2eTestApp {
                     stage.insert(
                         fmt.into(),
                         server::registry::CheckerStageHandlers {
-                            plugin_id: "__test__".into(),
+                            plugin_id: "stand-in".into(),
                             resolve_fn: "noop".into(),
                             interpret_fn: "noop".into(),
                         },
@@ -794,7 +896,7 @@ impl E2eTestApp {
             state.registries.contest_type_registry.write().await.insert(
                 "standard".into(),
                 server::registry::ContestTypeHandlers {
-                    plugin_id: "__test__".into(),
+                    plugin_id: "stand-in".into(),
                     submission_fn: "noop".into(),
                     code_run_fn: "noop".into(),
                     submission_admission: false,
@@ -802,6 +904,7 @@ impl E2eTestApp {
             );
         }
 
+        let replica_heartbeat = tokio::spawn(server::plugin_lifecycle::heartbeat(state.clone()));
         let app = server::build_router(state.clone()).expect("router");
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
@@ -829,6 +932,7 @@ impl E2eTestApp {
                 .expect("Failed to build reqwest client"),
             db,
             server_handle: Some(server_handle),
+            replica_heartbeat: Some(replica_heartbeat),
             claim_cancel: claim_cancel_opt,
             claim_handle: claim_handle_opt,
             worker_handles,

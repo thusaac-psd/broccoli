@@ -1,8 +1,10 @@
 //! Structured, capability-gated host functions through which a plugin
 //! writes the judgement or code run it was dispatched with
-//! (`host.submission.*` and `host.code_run.*`). The guest sends structured
-//! input; the host builds every statement (see `services::judging`), fenced on
-//! the unit and its epoch. The statements run on the host function pool, through
+//! (`host.submission.*` and `host.code_run.*`). Every write names its unit
+//! and is refused unless that unit is the one the calling plugin's own call
+//! was dispatched with (`judging::Dispatch::owned`). The guest sends
+//! structured input; the host builds every statement (see
+//! `services::judging`), fenced in the database on the unit and its epoch. The statements run on the host function pool, through
 //! the same argument parsing and statement typing as raw plugin SQL
 //! (`sql::execute_on_pool`).
 
@@ -61,6 +63,50 @@ fn ok_affected(n: u64) -> Result<String, extism::Error> {
     Ok(json!({ "data": n }).to_string())
 }
 
+/// Whether `plugin_id` may write `units` (each row of one write names its
+/// unit): every one must be the unit the running call was dispatched with to
+/// `plugin_id`. `Err` is the envelope the guest gets for a refused write.
+fn owned_write(
+    plugin_id: &str,
+    host_fn: &str,
+    units: impl IntoIterator<Item = judging::DispatchedUnit>,
+) -> Result<Option<judging::Dispatch>, Result<String, extism::Error>> {
+    let mut owned: Option<judging::Dispatch> = None;
+    for unit in units {
+        let checked = match owned.take() {
+            Some(dispatch) => dispatch.admits(plugin_id, unit),
+            None => judging::Dispatch::owned(plugin_id, unit),
+        };
+        match checked {
+            Ok(dispatch) => owned = Some(dispatch),
+            Err(refused) => {
+                tracing::warn!(plugin_id, host_fn, ?unit, %refused, "Refused a plugin write outside its dispatch");
+                return Err(super::sql::HostDbResponse::err(refused.to_string()).to_json_string());
+            }
+        }
+    }
+    Ok(owned)
+}
+
+fn judgement_unit(
+    submission_id: i32,
+    judgement_id: i32,
+    judge_epoch: i32,
+) -> judging::DispatchedUnit {
+    judging::DispatchedUnit::Judgement {
+        submission_id,
+        judgement_id,
+        judge_epoch,
+    }
+}
+
+fn code_run_unit(code_run_id: i32, judge_epoch: i32) -> judging::DispatchedUnit {
+    judging::DispatchedUnit::CodeRun {
+        code_run_id,
+        judge_epoch,
+    }
+}
+
 /// The statement behind a `submission_update` as the host records it
 /// (`judging::as_recorded`), with its bound arguments. `None` when the update
 /// sets nothing.
@@ -75,15 +121,16 @@ host_fn!(pub submission_update(user_data: Arc<(String, DatabaseConnection)>; inp
     let (plugin_id, db) = &*call;
 
     let update: SubmissionUpdate = serde_json::from_str(&input)
-        .map_err(|e| extism::Error::msg(format!("Invalid submission_update input: {e}")))?;
+        .map_err(|e| extism::Error::new(e).context("Invalid submission_update input"))?;
+    let unit = judgement_unit(update.submission_id, update.judgement_id, update.judge_epoch);
+    let dispatch = match owned_write(plugin_id, "submission_update", [unit]) {
+        Ok(dispatch) => dispatch.expect("one unit was checked"),
+        Err(refused) => return refused,
+    };
     // The update as the host records it: the plugin's error code under its
     // id, and a write that would finalize an attempt the platform lost fenced
     // out, as a stale dispatch's is: 0 judgements written.
-    let Some(update) = judging::as_recorded(
-        plugin_id,
-        update,
-        judging::DispatchFaults::of_current_call().and_then(|faults| faults.get()),
-    ) else {
+    let Some(update) = judging::as_recorded(plugin_id, update, dispatch.faults().get()) else {
         return ok_affected(0);
     };
 
@@ -253,7 +300,11 @@ host_fn!(pub submission_insert_results(user_data: Arc<(String, DatabaseConnectio
     let (plugin_id, db) = &*call;
 
     let results: Vec<TestCaseResultRow> = serde_json::from_str(&input)
-        .map_err(|e| extism::Error::msg(format!("Invalid submission_insert_results input: {e}")))?;
+        .map_err(|e| extism::Error::new(e).context("Invalid submission_insert_results input"))?;
+    let units = results.iter().map(|r| judgement_unit(r.submission_id, r.judgement_id, r.judge_epoch));
+    if let Err(refused) = owned_write(plugin_id, "submission_insert_results", units) {
+        return refused;
+    }
     execute_results(db, plugin_id, submission_results_statement(&results))
 });
 
@@ -283,7 +334,11 @@ host_fn!(pub submission_delete_results(user_data: Arc<(String, DatabaseConnectio
     let (plugin_id, db) = &*call;
 
     let (submission_id, judgement_id, judge_epoch): (i32, i32, i32) = serde_json::from_str(&input)
-        .map_err(|e| extism::Error::msg(format!("Invalid submission_delete_results input: {e}")))?;
+        .map_err(|e| extism::Error::new(e).context("Invalid submission_delete_results input"))?;
+    let unit = judgement_unit(submission_id, judgement_id, judge_epoch);
+    if let Err(refused) = owned_write(plugin_id, "submission_delete_results", [unit]) {
+        return refused;
+    }
 
     let (sql, args) = delete_results_statement(submission_id, judgement_id, judge_epoch);
     let args = serde_json::to_string(&args)?;
@@ -295,7 +350,7 @@ host_fn!(pub submission_query_test_cases(user_data: Arc<(String, DatabaseConnect
     let (plugin_id, db) = &*call;
 
     let problem_id: i32 = serde_json::from_str(&input)
-        .map_err(|e| extism::Error::msg(format!("Invalid submission_query_test_cases input: {e}")))?;
+        .map_err(|e| extism::Error::new(e).context("Invalid submission_query_test_cases input"))?;
 
     let mut p = Params::new();
     let sql = format!(
@@ -309,14 +364,12 @@ host_fn!(pub submission_query_test_cases(user_data: Arc<(String, DatabaseConnect
 
 /// The write fence against real Postgres, driven through the same builders and
 /// in the same order as `submission_update`.
-/// The statement behind `plugin_id`'s `code_run_update`, with its bound
-/// arguments. `None` when the update sets nothing.
-fn code_run_update_statement(
-    plugin_id: &str,
-    update: CodeRunUpdate,
-) -> Option<(String, Vec<JsonValue>)> {
+/// The statement behind a `code_run_update` as the host records it
+/// (`judging::as_recorded`), with its bound arguments. `None` when the update
+/// sets nothing.
+fn code_run_update_statement(update: &CodeRunUpdate) -> Option<(String, Vec<JsonValue>)> {
     let mut p = Params::new();
-    let sql = judging::code_run_write(&mut p, plugin_id, update)?;
+    let sql = judging::code_run_write(&mut p, update)?;
     Some((sql, p.into_args()))
 }
 
@@ -325,9 +378,19 @@ host_fn!(pub code_run_update(user_data: Arc<(String, DatabaseConnection)>; input
     let (plugin_id, db) = &*call;
 
     let update: CodeRunUpdate = serde_json::from_str(&input)
-        .map_err(|e| extism::Error::msg(format!("Invalid code_run_update input: {e}")))?;
+        .map_err(|e| extism::Error::new(e).context("Invalid code_run_update input"))?;
+    let unit = code_run_unit(update.code_run_id, update.judge_epoch);
+    let dispatch = match owned_write(plugin_id, "code_run_update", [unit]) {
+        Ok(dispatch) => dispatch.expect("one unit was checked"),
+        Err(refused) => return refused,
+    };
+    // As for a judgement: a write that would finalize an attempt the
+    // platform lost is fenced out, 0 runs written.
+    let Some(update) = judging::as_recorded(plugin_id, update, dispatch.faults().get()) else {
+        return ok_affected(0);
+    };
     // An update that sets nothing is not a fenced-out write.
-    let Some((sql, args)) = code_run_update_statement(plugin_id, update) else {
+    let Some((sql, args)) = code_run_update_statement(&update) else {
         return ok_affected(1);
     };
     let args = serde_json::to_string(&args)?;
@@ -371,7 +434,11 @@ host_fn!(pub code_run_insert_results(user_data: Arc<(String, DatabaseConnection)
     let (plugin_id, db) = &*call;
 
     let results: Vec<CodeRunResultRow> = serde_json::from_str(&input)
-        .map_err(|e| extism::Error::msg(format!("Invalid code_run_insert_results input: {e}")))?;
+        .map_err(|e| extism::Error::new(e).context("Invalid code_run_insert_results input"))?;
+    let units = results.iter().map(|r| code_run_unit(r.code_run_id, r.judge_epoch));
+    if let Err(refused) = owned_write(plugin_id, "code_run_insert_results", units) {
+        return refused;
+    }
     execute_results(db, plugin_id, code_run_results_statement(&results))
 });
 
@@ -617,8 +684,8 @@ mod tests {
         let late = submission_update(&db, finish(&first, Verdict::WrongAnswer, 0.0)).await;
         assert_eq!(late, 0, "a superseded judgement's late result is rejected");
         assert_eq!(
-            judgement(&db, first.id).await.error_code.as_deref(),
-            Some("SUPERSEDED"),
+            judgement(&db, first.id).await.status,
+            common::SubmissionStatus::Superseded,
             "it keeps the supersede outcome"
         );
         delete_results(&db, &first).await;
@@ -694,7 +761,7 @@ mod tests {
                         verdict: Some(Some(Verdict::Accepted)),
                         ..Default::default()
                     };
-                    let (sql, args) = code_run_update_statement("judge", update).expect("sets");
+                    let (sql, args) = code_run_update_statement(&update).expect("sets");
                     (inserted, execute(&db, sql, args))
                 })
                 .await
@@ -788,6 +855,109 @@ mod tests {
         assert!(row.resolved);
         assert!(row.resolved_at.is_some());
         assert_eq!(row.resolved_by, None);
+    }
+
+    /// A plugin's standing system error shows on the submission at once and
+    /// the system-error retry never re-judges it; the same error not marked
+    /// standing awaits the retry, which re-judges it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_plugin_system_error_that_stands_is_never_re_judged() {
+        use crate::services::judging::{RetryBudget, SystemErrorPass, retry_system_errors};
+
+        let (_pg, db) = crate::test_support::postgres().await;
+        let (sub, _) = seed_judged(&db).await;
+        for stands in [true, false] {
+            let j = open(
+                &db,
+                sub.id,
+                OpenJudgement::Rejudge {
+                    triggered_by_user_id: sub.user_id,
+                    target_worker_id: None,
+                },
+            )
+            .await;
+            let update = SubmissionUpdate {
+                stands,
+                ..SubmissionUpdate::standing_system_error(
+                    j.submission_id,
+                    j.id,
+                    j.judge_epoch,
+                    "NO_TEST_CASES",
+                    "Problem has no test cases",
+                )
+            };
+            let update = judging::as_recorded("judge", update, None).expect("recorded");
+            assert_eq!(submission_update(&db, update).await, 1);
+
+            let pass = retry_system_errors(
+                &db,
+                RetryBudget::new(10),
+                10,
+                &crate::providers::Loaded::default(),
+            )
+            .await
+            .expect("retry");
+            let shown = submission::Entity::find_by_id(sub.id)
+                .one(&db)
+                .await
+                .expect("db")
+                .expect("row");
+            if stands {
+                assert_eq!(pass, SystemErrorPass::default(), "nothing to re-judge");
+                assert_eq!(shown.status, common::SubmissionStatus::Judged);
+                assert_eq!(shown.verdict, Some(common::Verdict::SystemError));
+                assert_eq!(shown.error_code.as_deref(), Some("judge.NO_TEST_CASES"));
+                assert_eq!(shown.system_error_retries, 0);
+            } else {
+                assert_eq!(pass.requeued, 1, "re-judged within the budget");
+                assert_eq!(shown.status, common::SubmissionStatus::Queued);
+            }
+        }
+    }
+
+    /// Whatever terminal status a plugin's `SystemError` verdict comes with,
+    /// the host reads it as the system error the write rule
+    /// (`judging::as_recorded`) took it for: it awaits the system-error retry
+    /// instead of showing as a verdict that stands.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_system_error_verdict_is_a_system_error_whatever_its_status() {
+        use crate::services::judging::{RetryBudget, retry_system_errors};
+
+        let (_pg, db) = crate::test_support::postgres().await;
+        let (sub, _) = seed_judged(&db).await;
+        let j = open(
+            &db,
+            sub.id,
+            OpenJudgement::Rejudge {
+                triggered_by_user_id: sub.user_id,
+                target_worker_id: None,
+            },
+        )
+        .await;
+        let update = SubmissionUpdate {
+            status: Some(SubmissionStatus::CompilationError),
+            ..finish(&j, Verdict::SystemError, 0.0)
+        };
+        assert_eq!(submission_update(&db, update).await, 1);
+        let shown = submission::Entity::find_by_id(sub.id)
+            .one(&db)
+            .await
+            .expect("db")
+            .expect("row");
+        assert_eq!(
+            shown.status,
+            common::SubmissionStatus::Queued,
+            "the submission keeps showing the attempt"
+        );
+        let pass = retry_system_errors(
+            &db,
+            RetryBudget::new(1),
+            10,
+            &crate::providers::Loaded::default(),
+        )
+        .await
+        .expect("retry");
+        assert_eq!(pass.requeued, 1);
     }
 
     /// A result insert from a dispatch whose judgement is being requeued waits

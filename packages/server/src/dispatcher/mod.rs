@@ -30,45 +30,6 @@ pub(crate) fn is_queued() -> sea_orm::sea_query::SimpleExpr {
     sea_orm::sea_query::Expr::cust(QUEUED_PREDICATE)
 }
 
-/// The contest types this replica has a handler for right now, sorted.
-pub(crate) async fn local_contest_types(state: &AppState) -> Vec<String> {
-    let mut types: Vec<String> = state
-        .registries
-        .contest_type_registry
-        .read()
-        .await
-        .keys()
-        .cloned()
-        .collect();
-    types.sort();
-    types
-}
-
-/// SQL predicate: whether this replica should take judging work whose
-/// contest type is the SQL expression `contest_type`. It should when it has a
-/// handler for that type (`local_types`, a placeholder bound to
-/// [`local_contest_types`]), or when no live replica does: then whoever takes
-/// it fails it visibly with `NO_HANDLER_REGISTERED` instead of it waiting
-/// forever.
-///
-/// Replicas do not always agree on which plugins are loaded (one is still
-/// converging onto an enable, or failed to load a plugin its peers run
-/// fine), and a replica that takes work it cannot judge only fails it and
-/// burns its retry budget. Each replica publishes the types it handles in its
-/// `plugin_replica` row (see [`crate::plugin_fleet`]); liveness is that row's
-/// heartbeat against the database clock, so no server clock is involved.
-/// Shared by every scan that hands out or recovers judging work (see
-/// [`crate::services::judging`]).
-pub(crate) fn prefer_local_handler(contest_type: &str, local_types: &str) -> String {
-    format!(
-        "({contest_type} = ANY({local_types}) OR NOT EXISTS (\
-           SELECT 1 FROM plugin_replica r \
-            WHERE r.heartbeat_at > NOW() - make_interval(secs => {live}) \
-              AND r.contest_types @> jsonb_build_array({contest_type})))",
-        live = crate::plugin_fleet::LIVE_WINDOW_SECS,
-    )
-}
-
 pub struct DispatcherDeps {
     pub state: AppState,
     pub server_id: String,
@@ -110,6 +71,14 @@ impl Dispatcher {
                     deps.state.plugins.get_config().call_timeout(),
                 )
             },
+            cancel_rx.clone(),
+        )));
+
+        // Background hook events are run again (a hook could not answer, a
+        // dispatch was dropped, a replica died) whatever judging does.
+        handles.push(tokio::spawn(crate::hooks::run_redelivery(
+            deps.state.db.clone(),
+            deps.state.registries.hook_registry.clone(),
             cancel_rx.clone(),
         )));
 
@@ -156,6 +125,7 @@ impl Dispatcher {
             handles.push(tokio::spawn(lease::run(
                 deps.state.db.clone(),
                 deps.server_id.clone(),
+                deps.state.registries.live_dispatches.clone(),
                 deps.config.lease_refresh_interval_secs,
                 cancel_rx.clone(),
             )));

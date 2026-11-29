@@ -4,7 +4,7 @@ use axum_typed_multipart::{TryFromField, TryFromMultipart};
 use chrono::{DateTime, Utc};
 use sea_orm::DerivePartialModel;
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use crate::error::AppError;
 use crate::utils::filename::validate_flat_filename;
@@ -33,7 +33,7 @@ pub struct UpdateProblemRequest {
     pub problem_type: Option<String>,
     #[schema(example = "ignore_case")]
     pub checker_format: Option<String>,
-    #[schema(example = "ioi")]
+    #[schema(example = "my-contest-type")]
     pub default_contest_type: Option<String>,
     #[schema(example = true)]
     pub show_test_details: Option<bool>,
@@ -61,7 +61,7 @@ pub struct ProblemListItem {
     pub problem_type: String,
     #[schema(example = "lines")]
     pub checker_format: String,
-    #[schema(example = "ioi")]
+    #[schema(example = "my-contest-type")]
     pub default_contest_type: String,
     #[schema(example = false)]
     pub show_test_details: bool,
@@ -137,6 +137,18 @@ pub struct UploadTestCasesRequest {
     pub strategy: UploadTestCasesMergeStrategy,
 }
 
+/// The query of applying a judgement.
+#[derive(Debug, Default, Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct ApplyJudgementQuery {
+    /// Apply it even if it was judged against inputs the problem has changed
+    /// since (test data, limits, checker or other files), which is otherwise
+    /// refused with `JUDGED_ON_OTHER_INPUTS`; the judgement is then marked
+    /// `judged_on_earlier_inputs`.
+    #[serde(default)]
+    pub force: bool,
+}
+
 /// The query of a change to a problem's test data.
 #[derive(Debug, Default, Deserialize, utoipa::IntoParams)]
 #[into_params(parameter_in = Query)]
@@ -170,18 +182,27 @@ pub struct UploadTestCasesResponse {
 }
 
 /// The problem's response, with what keeps its default contest type from
-/// being served (`crate::plugin_lifecycle::contest_type_outage`) and no
-/// samples (the caller loads them when it shows them).
+/// being served (`crate::plugin_lifecycle::contest_type_outage`), what keeps
+/// its practice work from running
+/// (`crate::plugin_lifecycle::PluginLifecycle::closed_by`), and no samples
+/// (the caller loads them when it shows them).
 pub async fn problem_response(
     state: &crate::state::AppState,
     m: crate::entity::problem::Model,
-) -> ProblemResponse {
+) -> Result<ProblemResponse, sea_orm::DbErr> {
     let plugin_outage =
         crate::plugin_lifecycle::contest_type_outage(state, &m.default_contest_type).await;
+    let checker_language = crate::providers::checker_language_of(&state.db, m.id).await?;
+    let closure = submit_closure(
+        state,
+        &m.default_contest_type,
+        &m,
+        checker_language.as_deref(),
+    );
     let submission_format: Option<std::collections::HashMap<String, Vec<String>>> = m
         .submission_format
         .and_then(|v| serde_json::from_value(v).ok());
-    ProblemResponse {
+    Ok(ProblemResponse {
         id: m.id,
         title: m.title,
         content: m.content,
@@ -197,7 +218,31 @@ pub async fn problem_response(
         created_at: m.created_at,
         updated_at: m.updated_at,
         plugin_outage,
-    }
+        closed_by: closure.closed_by,
+        closed_languages: closure.closed_languages,
+    })
+}
+
+/// What closes new work on problem `m` in `contest_type`
+/// (`PluginLifecycle::problem_closure`): its languages are those its
+/// `submission_format` names, when it names any; `checker_language` is the
+/// language its checker compiles in (`providers::checker_language_of`).
+pub fn submit_closure(
+    state: &crate::state::AppState,
+    contest_type: &str,
+    m: &crate::entity::problem::Model,
+    checker_language: Option<&str>,
+) -> crate::plugin_lifecycle::ProblemClosure {
+    let format = m.get_submission_format().filter(|f| !f.is_empty());
+    let accepted: Option<std::collections::HashSet<&str>> = format
+        .as_ref()
+        .map(|f| f.keys().map(String::as_str).collect());
+    state.plugin_lifecycle.problem_closure(
+        state
+            .plugin_lifecycle
+            .needs_on(contest_type, m, None, checker_language),
+        accepted.as_ref(),
+    )
 }
 
 impl FromStr for UploadTestCasesMergeStrategy {
@@ -225,7 +270,7 @@ pub fn truncate_preview(s: &str) -> String {
     }
 }
 
-use crate::registry::{CheckerStageRegistry, ContestTypeRegistry, EvaluatorRegistry};
+use crate::registry::CheckerStageRegistry;
 
 /// The checker format a problem gets when it names none: the
 /// `default_checker_format` of the one loaded plugin whose manifest declares
@@ -263,57 +308,34 @@ pub async fn default_checker_format(
     provided.next().is_none().then_some(first)
 }
 
-pub async fn validate_checker_format(
-    format: &str,
-    registry: &CheckerStageRegistry,
-) -> Result<(), AppError> {
-    let reg = registry.read().await;
-    if !reg.contains_key(format) {
-        let mut valid: Vec<_> = reg.keys().cloned().collect();
-        valid.sort();
-        return Err(AppError::Validation(format!(
-            "checker_format must be one of: {}",
-            valid.join(", ")
-        )));
-    }
-    Ok(())
-}
-
-pub async fn validate_problem_type(
-    problem_type: &str,
-    registry: &EvaluatorRegistry,
-) -> Result<(), AppError> {
-    let reg = registry.read().await;
-    if !reg.contains_key(problem_type) {
-        let mut valid: Vec<_> = reg.keys().cloned().collect();
-        valid.sort();
-        return Err(AppError::Validation(format!(
-            "problem_type must be one of: {}",
-            valid.join(", ")
-        )));
-    }
-    Ok(())
-}
-
-/// Check that `contest_type` names a registered contest type. `field` is the
-/// request field reported in the error. Every request that names a contest
-/// type (problem default, contest, practice or fan-out submission) goes
-/// through here.
-pub async fn validate_contest_type(
+/// Check that `value` names a `kind` key the fleet knows
+/// ([`crate::state::AppState::known_keys`]); `field` is the request field
+/// reported in the error. Every request that names a contest type, problem
+/// type or checker format goes through here. A key whose plugin cannot run
+/// now (disabled, loaded nowhere, not loaded here) is known: what needs it
+/// is refused or parked by why, never as unknown.
+pub async fn validate_key(
+    state: &crate::state::AppState,
+    kind: broccoli_api_types::visibility::Provided,
     field: &str,
-    contest_type: &str,
-    registry: &ContestTypeRegistry,
+    value: &str,
 ) -> Result<(), AppError> {
-    let reg = registry.read().await;
-    if !reg.contains_key(contest_type) {
-        let mut valid: Vec<_> = reg.keys().cloned().collect();
-        valid.sort();
-        return Err(AppError::Validation(format!(
-            "{field} must be one of: {}",
-            valid.join(", ")
-        )));
+    check_known_key(field, value, &state.known_keys(kind).await)
+}
+
+/// Check that `value` is one of `known`, listing them when it is not.
+pub fn check_known_key(
+    field: &str,
+    value: &str,
+    known: &crate::providers::KnownKeys,
+) -> Result<(), AppError> {
+    if known.contains(value) {
+        return Ok(());
     }
-    Ok(())
+    Err(AppError::Validation(format!(
+        "{field} must be one of: {}",
+        known.listed()
+    )))
 }
 
 pub fn validate_create_problem(req: &CreateProblemRequest) -> Result<(), AppError> {
@@ -422,7 +444,7 @@ pub fn validate_update_problem(req: &UpdateProblemRequest) -> Result<(), AppErro
 /// Ids or filenames that only differ by padding are rejected as duplicates.
 pub fn parse_submission_format(
     submission_format: &HashMap<String, Vec<String>>,
-    known_languages: &HashSet<String>,
+    known_languages: &crate::providers::KnownKeys,
 ) -> Result<HashMap<String, Vec<String>>, AppError> {
     let mut parsed = HashMap::with_capacity(submission_format.len());
     for (language_id, filenames) in submission_format {
@@ -596,46 +618,23 @@ mod test_case_description_tests {
 #[cfg(test)]
 mod checker_format_tests {
     use super::*;
-    use crate::registry::CheckerStageHandlers;
-    use std::collections::HashMap;
-    use std::sync::Arc;
-    use tokio::sync::RwLock;
 
-    fn stage_reg(formats: &[&str]) -> CheckerStageRegistry {
-        let mut map = HashMap::new();
-        for f in formats {
-            map.insert(
-                f.to_string(),
-                CheckerStageHandlers {
-                    plugin_id: "checker-plugin".into(),
-                    resolve_fn: "resolve_standard_checker".into(),
-                    interpret_fn: "interpret_standard_checker_result".into(),
-                },
-            );
-        }
-        Arc::new(RwLock::new(map))
-    }
-
-    #[tokio::test]
-    async fn validate_checker_format_accepts_stage_registered_formats() {
-        // The fused stage registry is the source of truth - incl. `none`.
-        let reg = stage_reg(&["exact", "tokens", "testlib", "none"]);
+    #[test]
+    fn a_known_key_validates_and_an_unknown_one_lists_the_known() {
+        let known: crate::providers::KnownKeys =
+            ["exact", "tokens", "testlib", "none"].into_iter().collect();
         for fmt in ["exact", "tokens", "testlib", "none"] {
             assert!(
-                validate_checker_format(fmt, &reg).await.is_ok(),
-                "{fmt} should validate"
+                check_known_key("checker_format", fmt, &known).is_ok(),
+                "{fmt}"
             );
         }
-    }
-
-    #[tokio::test]
-    async fn validate_checker_format_rejects_unknown_and_lists_valid() {
-        let reg = stage_reg(&["exact", "none"]);
-        let err = validate_checker_format("bogus", &reg).await.unwrap_err();
-        match err {
+        match check_known_key("checker_format", "bogus", &known).unwrap_err() {
             AppError::Validation(m) => {
-                assert!(m.contains("exact"), "lists exact: {m}");
-                assert!(m.contains("none"), "lists none: {m}");
+                assert_eq!(
+                    m,
+                    "checker_format must be one of: exact, none, testlib, tokens"
+                );
             }
             other => panic!("expected Validation error, got {other:?}"),
         }
@@ -649,7 +648,7 @@ mod parse_tests {
     #[test]
     fn parsed_submission_format_is_the_normalised_value() {
         let raw = HashMap::from([(" cpp ".to_string(), vec![" solution.cpp".to_string()])]);
-        let parsed = parse_submission_format(&raw, &HashSet::new()).unwrap();
+        let parsed = parse_submission_format(&raw, &Default::default()).unwrap();
         assert_eq!(
             parsed,
             HashMap::from([("cpp".to_string(), vec!["solution.cpp".to_string()])])
@@ -662,12 +661,12 @@ mod parse_tests {
             "cpp".to_string(),
             vec!["a.cpp".to_string(), " a.cpp".to_string()],
         )]);
-        assert!(parse_submission_format(&raw, &HashSet::new()).is_err());
+        assert!(parse_submission_format(&raw, &Default::default()).is_err());
         let raw = HashMap::from([
             ("cpp".to_string(), vec!["a.cpp".to_string()]),
             ("cpp ".to_string(), vec!["b.cpp".to_string()]),
         ]);
-        assert!(parse_submission_format(&raw, &HashSet::new()).is_err());
+        assert!(parse_submission_format(&raw, &Default::default()).is_err());
     }
 
     #[test]

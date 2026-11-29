@@ -403,7 +403,7 @@ async fn seed_live_worker_heartbeat(redis_url: &str, worker_id: &str) {
         arch: None,
         cpu_count: None,
         pid: None,
-        missing_platform_tools: Vec::new(),
+        intake: common::worker::Intake::Accepting,
     };
     let key = NodeRole::Worker.key(&common::config::default_operation_queue_name(), worker_id);
     let value = serde_json::to_string(&heartbeat).expect("serialize heartbeat");
@@ -552,7 +552,7 @@ async fn admin_fan_out_to_a_contest_cannot_name_another_contest_type() {
         .insert(
             "other".into(),
             server::registry::ContestTypeHandlers {
-                plugin_id: "__test__".into(),
+                plugin_id: "stand-in".into(),
                 submission_fn: "noop".into(),
                 code_run_fn: "noop".into(),
                 submission_admission: false,

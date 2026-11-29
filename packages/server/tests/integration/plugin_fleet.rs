@@ -47,6 +47,57 @@ async fn admin(app: &TestApp) -> String {
         .await
 }
 
+/// What a plugin's manifest declares of what it governs (its visibility
+/// query, its hooks, its judging inputs) is recorded from the copy the fleet
+/// publishes when a replica registers it, not only when one loads it: a
+/// disabled plugin no replica loads, or a row an upgrade reset, still names
+/// them, while what it provides stays as recorded.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plugin_no_replica_loads_still_records_what_its_manifest_declares() {
+    use sea_orm::ConnectionTrait;
+    let a = TestApp::spawn_with_plugins().await;
+    let token = admin(&a).await;
+    let res = a
+        .post_with_token(&routes::admin_plugin_disable(PLUGIN), &json!({}), &token)
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    a.db.execute_unprepared(&format!(
+        "UPDATE plugin SET governs = jsonb_set(jsonb_set(governs, '{{visibility}}', 'false'), \
+                                     '{{contest_types}}', '[\"kept-x\"]') \
+          WHERE id = '{PLUGIN}'"
+    ))
+    .await
+    .unwrap();
+
+    let _b = a.spawn_replica(SpawnOptions::default()).await;
+    let row =
+        a.db.query_one_raw(sea_orm::Statement::from_string(
+            sea_orm::DbBackend::Postgres,
+            format!(
+                "SELECT (governs->>'visibility')::boolean AS visibility, \
+                        governs->'contest_types' AS contest_types, is_enabled \
+                   FROM plugin WHERE id = '{PLUGIN}'"
+            ),
+        ))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        !row.try_get::<bool>("", "is_enabled").unwrap(),
+        "still disabled"
+    );
+    assert!(
+        row.try_get::<bool>("", "visibility").unwrap(),
+        "its manifest's visibility query is recorded from its registration"
+    );
+    assert_eq!(
+        row.try_get::<serde_json::Value>("", "contest_types")
+            .unwrap(),
+        json!(["kept-x"]),
+        "what it provides stays as recorded"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn disable_and_enable_through_one_replica_reach_the_other() {
     let a = TestApp::spawn_with_plugins().await;
@@ -243,7 +294,7 @@ async fn a_replica_without_the_plugin_leaves_due_timers_for_one_that_has_it() {
 
 /// The claim fiber of a replica that has no handler for a submission's
 /// contest type leaves the submission `Queued` for a replica that has one,
-/// instead of claiming it only to fail it with `NO_HANDLER_REGISTERED`.
+/// instead of claiming it only to fail it with `PLUGIN_NOT_LOADED`.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_replica_without_the_contest_type_leaves_queued_work_for_one_that_has_it() {
     use common::SubmissionStatus;
@@ -273,7 +324,7 @@ async fn a_replica_without_the_contest_type_leaves_queued_work_for_one_that_has_
         .insert(
             "fleet-only".into(),
             server::registry::ContestTypeHandlers {
-                plugin_id: "__test__".into(),
+                plugin_id: "stand-in".into(),
                 submission_fn: "noop".into(),
                 code_run_fn: "noop".into(),
                 submission_admission: false,
@@ -602,8 +653,16 @@ async fn a_missing_visibility_plugin_fails_closed_only_for_its_contest_types() {
     // The plugin, when it last loaded, registered the `fleet-only` type.
     for sql in [
         format!(
-            "UPDATE plugin SET governs = '{{\"visibility\": true, \"contest_types\": [\"fleet-only\"]}}' \
+            "UPDATE plugin SET governs = '{{\"visibility\": true, \"contest_types\": [\"fleet-only\"], \"problem_types\": [], \"checker_formats\": [], \"languages\": [], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": []}}' \
              WHERE id = '{PLUGIN}'"
+        ),
+        // The replica that loaded the plugin registered the type, so it
+        // reports the type loaded.
+        format!(
+            "UPDATE plugin_replica SET provides = jsonb_set(\
+               COALESCE(provides::jsonb, '{{\"contest_types\": {{}}}}'::jsonb), \
+               '{{contest_types,fleet-only}}', '[\"{PLUGIN}\"]') \
+             WHERE plugins::jsonb -> '{PLUGIN}' ->> 'status' = 'loaded'"
         ),
         format!("UPDATE contest SET contest_type = 'fleet-only' WHERE id = {governed}"),
     ] {
@@ -617,7 +676,11 @@ async fn a_missing_visibility_plugin_fails_closed_only_for_its_contest_types() {
         .get_with_token(&routes::contest(governed), &outsider)
         .await;
     assert_eq!(res.status, 200, "a contest is a host record: {}", res.text);
-    assert_eq!(res.body["plugin_outage"], json!({"state": "unavailable"}));
+    // Replica a serves the plugin: b lacks it, by name.
+    assert_eq!(
+        res.body["plugin_outage"],
+        json!({"state": "not_loaded_here", "plugin_id": PLUGIN})
+    );
     let res = b.get_with_token(&routes::contest(other), &outsider).await;
     assert_eq!(res.status, 200, "outside the plugin's scope: {}", res.text);
 }
@@ -641,8 +704,16 @@ async fn a_disabled_visibility_plugin_fails_closed_for_its_contest_types() {
     assert_eq!(res.status, 200, "{}", res.text);
     for sql in [
         format!(
-            "UPDATE plugin SET governs = '{{\"visibility\": true, \"contest_types\": [\"fleet-only\"]}}' \
+            "UPDATE plugin SET governs = '{{\"visibility\": true, \"contest_types\": [\"fleet-only\"], \"problem_types\": [], \"checker_formats\": [], \"languages\": [], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": []}}' \
              WHERE id = '{PLUGIN}'"
+        ),
+        // The replica that loaded the plugin registered the type, so it
+        // reports the type loaded.
+        format!(
+            "UPDATE plugin_replica SET provides = jsonb_set(\
+               COALESCE(provides::jsonb, '{{\"contest_types\": {{}}}}'::jsonb), \
+               '{{contest_types,fleet-only}}', '[\"{PLUGIN}\"]') \
+             WHERE plugins::jsonb -> '{PLUGIN}' ->> 'status' = 'loaded'"
         ),
         format!("UPDATE contest SET contest_type = 'fleet-only' WHERE id = {governed}"),
     ] {
@@ -666,6 +737,111 @@ async fn a_disabled_visibility_plugin_fails_closed_for_its_contest_types() {
     assert_eq!(res.status, 200, "outside the plugin's scope: {}", res.text);
 }
 
+/// A contest type stays served while any plugin that provides it is enabled,
+/// by one rule for submissions, the claim and reads: a disabled visibility
+/// plugin of the type withholds nothing once another provider is enabled.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_type_another_enabled_plugin_provides_is_not_withheld_by_a_disabled_one() {
+    use sea_orm::{ConnectionTrait, DbBackend, Statement};
+
+    let a = TestApp::spawn_with_plugins().await;
+    let token = admin(&a).await;
+    let outsider = a.create_authenticated_user("outsider", "pass1234").await;
+    let governed = a.create_contest(&token, "Governed", true, true).await;
+    let problem_id: i32 =
+        a.db.query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "INSERT INTO problem (title, content, time_limit, memory_limit, problem_type, \
+             default_contest_type, checker_format, is_public, show_test_details, created_at, updated_at) \
+             VALUES ('p', 'c', 1000, 262144, 'standard', 'standard', 'exact', TRUE, FALSE, NOW(), NOW()) \
+             RETURNING id",
+        ))
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get("", "id")
+        .unwrap();
+    a.add_problem_to_contest(governed, problem_id, &token).await;
+    let res = a
+        .post_with_token(&routes::admin_plugin_disable(PLUGIN), &json!({}), &token)
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    for sql in [
+        format!(
+            "UPDATE plugin SET governs = '{{\"visibility\": true, \"contest_types\": [\"fleet-only\"], \"problem_types\": [], \"checker_formats\": [], \"languages\": [], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": []}}' \
+             WHERE id = '{PLUGIN}'"
+        ),
+        // Another plugin provides the same type and is enabled.
+        "INSERT INTO plugin (id, is_enabled, generation, updated_at, governs) VALUES \
+         ('second-provider', TRUE, 1, NOW(), '{\"visibility\": false, \"contest_types\": [\"fleet-only\"], \"problem_types\": [], \"checker_formats\": [], \"languages\": [], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": []}')"
+            .to_string(),
+        // The replica that loaded the plugin registered the type, so it
+        // reports the type loaded.
+        format!(
+            "UPDATE plugin_replica SET provides = jsonb_set(\
+               COALESCE(provides::jsonb, '{{\"contest_types\": {{}}}}'::jsonb), \
+               '{{contest_types,fleet-only}}', '[\"{PLUGIN}\"]') \
+             WHERE plugins::jsonb -> '{PLUGIN}' ->> 'status' = 'loaded'"
+        ),
+        format!("UPDATE contest SET contest_type = 'fleet-only' WHERE id = {governed}"),
+    ] {
+        a.db.execute_raw(Statement::from_string(DbBackend::Postgres, sql))
+            .await
+            .unwrap();
+    }
+    // ...and serves it on this replica.
+    a.state
+        .registries
+        .contest_type_registry
+        .write()
+        .await
+        .insert(
+            "fleet-only".into(),
+            server::registry::ContestTypeHandlers {
+                plugin_id: "second-provider".into(),
+                submission_fn: "noop".into(),
+                code_run_fn: "noop".into(),
+                submission_admission: false,
+            },
+        );
+    plugin_lifecycle::reconcile(&a.state).await.unwrap();
+
+    assert_eq!(
+        a.state
+            .plugin_lifecycle
+            .disabled_provider(server::providers::Provided::ContestType, "fleet-only"),
+        None
+    );
+    let res = a
+        .get_with_token(&routes::contest(governed), &outsider)
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert!(
+        res.body["plugin_outage"].is_null(),
+        "nothing withheld: {}",
+        res.text
+    );
+    let res = a
+        .get_with_token(&routes::contest_problem(governed, problem_id), &outsider)
+        .await;
+    assert_eq!(res.status, 200, "readable, not withheld: {}", res.text);
+    let res = a
+        .post_with_token(
+            &routes::contest_problem_submissions(governed, problem_id),
+            &json!({
+                "files": [{"filename": "main.cpp", "content": "int main() {}"}],
+                "language": "cpp",
+            }),
+            &outsider,
+        )
+        .await;
+    assert_ne!(
+        res.body["code"], "CONTEST_TYPE_DISABLED",
+        "the type is open: {}",
+        res.text
+    );
+}
+
 /// What depends on a plugin comes from the contest types it recorded fleet-wide
 /// when it last loaded, so the answer is the same whether it is enabled or
 /// disabled.
@@ -678,7 +854,7 @@ async fn a_plugin_lists_its_running_contests_while_disabled() {
     let running = a.create_contest(&token, "Running", true, true).await;
     for sql in [
         format!(
-            "UPDATE plugin SET governs = '{{\"visibility\": false, \"contest_types\": [\"fleet-only\"]}}' \
+            "UPDATE plugin SET governs = '{{\"visibility\": false, \"contest_types\": [\"fleet-only\"], \"problem_types\": [], \"checker_formats\": [], \"languages\": [], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": []}}' \
              WHERE id = '{PLUGIN}'"
         ),
         format!("UPDATE contest SET contest_type = 'fleet-only' WHERE id = {running}"),
@@ -753,16 +929,17 @@ async fn a_contest_submission_without_a_local_handler_is_a_retryable_503() {
     );
 }
 
-/// What a missing visibility plugin governs includes resources reached
-/// outside its contests' routes: a problem that belongs to a governed
-/// contest is just as unavailable through the standalone problem route. A problem
-/// in no governed contest stays readable.
+/// What a visibility plugin a peer enforces and this replica lacks governs
+/// includes resources reached outside its contests' routes: a problem that
+/// belongs to a governed contest is just as unavailable through the
+/// standalone problem route. A problem in no governed contest stays readable.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_missing_visibility_plugin_also_hides_its_contests_problems_outside_the_contest() {
     use sea_orm::{ConnectionTrait, DbBackend, Statement};
 
-    // No plugin loads anywhere here (so plain problems can be created); the
-    // fleet just has the plugin enabled, recorded as governing `fleet-only`.
+    // No plugin loads on these two (so plain problems can be created); the
+    // fleet has the plugin enabled, recorded as governing `fleet-only`, and a
+    // live peer serves it.
     let a = TestApp::spawn().await;
     let b_dir = tempfile::tempdir().unwrap();
     let b = a
@@ -783,9 +960,22 @@ async fn a_missing_visibility_plugin_also_hides_its_contests_problems_outside_th
         format!(
             "INSERT INTO plugin (id, is_enabled, generation, updated_at, governs) VALUES \
              ('{PLUGIN}', TRUE, 1, NOW(), \
-              '{{\"visibility\": true, \"contest_types\": [\"fleet-only\"]}}')"
+              '{{\"visibility\": true, \"contest_types\": [\"fleet-only\"], \"problem_types\": [], \"checker_formats\": [], \"languages\": [], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": []}}')"
+        ),
+        // The replica that loaded the plugin registered the type, so it
+        // reports the type loaded.
+        format!(
+            "UPDATE plugin_replica SET provides = jsonb_set(\
+               COALESCE(provides::jsonb, '{{\"contest_types\": {{}}}}'::jsonb), \
+               '{{contest_types,fleet-only}}', '[\"{PLUGIN}\"]') \
+             WHERE plugins::jsonb -> '{PLUGIN}' ->> 'status' = 'loaded'"
         ),
         format!("UPDATE contest SET contest_type = 'fleet-only' WHERE id = {governed}"),
+        format!(
+            "INSERT INTO plugin_replica (server_id, plugins, provides, state_at, heartbeat_at) \
+             VALUES ('a-peer', '{{\"{PLUGIN}\": {{\"status\": \"loaded\", \"generation\": 1}}}}', \
+                     '{{\"contest_types\": {{\"fleet-only\": [\"{PLUGIN}\"]}}}}', NOW(), NOW())"
+        ),
     ] {
         a.db.execute_raw(Statement::from_string(DbBackend::Postgres, sql))
             .await
@@ -898,10 +1088,12 @@ async fn a_dispatch_refused_at_shutdown_leaves_the_submission_for_a_peer() {
     assert_eq!(released.judgements, 1, "requeued for a peer to claim");
 }
 
-/// The stuck-job detector leaves work to a live replica that can judge it,
-/// like every other scan that hands out judging work.
+/// Any live replica's stuck-job detector recovers stuck work, whatever it has
+/// loaded: taking work back to the queue runs nothing, and the claim, not the
+/// recovery, leaves it to a replica that can judge it. Here B, which has no
+/// provider of the work's contest type, recovers it.
 #[tokio::test(flavor = "multi_thread")]
-async fn the_stuck_detector_leaves_work_to_a_replica_that_can_judge_it() {
+async fn the_stuck_detector_recovers_work_any_replica_can_run() {
     use common::SubmissionStatus;
     use sea_orm::Set;
     use server::entity::submission;
@@ -919,7 +1111,7 @@ async fn the_stuck_detector_leaves_work_to_a_replica_that_can_judge_it() {
         .insert(
             "fleet-only".into(),
             server::registry::ContestTypeHandlers {
-                plugin_id: "__test__".into(),
+                plugin_id: "stand-in".into(),
                 submission_fn: "noop".into(),
                 code_run_fn: "noop".into(),
                 submission_admission: false,
@@ -956,15 +1148,9 @@ async fn the_stuck_detector_leaves_work_to_a_replica_that_can_judge_it() {
         .await
         .unwrap();
     let after_b = reload().await;
-    assert_eq!(after_b.judge_epoch, 0, "B must leave it: {after_b:?}");
-    assert_eq!(after_b.owner_server_id.as_deref(), Some("dead-server"));
-
-    server::dlq::detect_stuck_jobs_once(&a.state, &dlq)
-        .await
-        .unwrap();
-    let after_a = reload().await;
-    assert_ne!(after_a.judge_epoch, 0, "A requeues it: {after_a:?}");
-    assert_eq!(after_a.status, SubmissionStatus::Queued);
+    assert_ne!(after_b.judge_epoch, 0, "B recovers it: {after_b:?}");
+    assert_eq!(after_b.status, SubmissionStatus::Queued);
+    assert_eq!(after_b.owner_server_id, None);
 }
 
 /// Once shutdown has retired this replica's row, nothing may write it back
@@ -996,7 +1182,7 @@ async fn a_retired_replica_row_stays_retired() {
         .insert(
             "late".into(),
             server::registry::ContestTypeHandlers {
-                plugin_id: "__test__".into(),
+                plugin_id: "stand-in".into(),
                 submission_fn: "noop".into(),
                 code_run_fn: "noop".into(),
                 submission_admission: false,
@@ -1056,4 +1242,300 @@ async fn a_nested_plugin_call_is_admitted_while_shutdown_drains() {
         )
         .await;
     assert!(matches!(fresh, Err(PluginError::ShuttingDown)), "{fresh:?}");
+}
+
+/// The heartbeat keeps a replica's row live without rewriting its report,
+/// and never brings back a row shutdown retired.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_heartbeat_touches_only_the_rows_liveness() {
+    use sea_orm::{ConnectionTrait, DbBackend, Statement};
+
+    let a = TestApp::spawn_with_options(SpawnOptions {
+        no_heartbeat: true,
+        ..Default::default()
+    })
+    .await;
+    let id = a.state.config.server.id.clone();
+    plugin_lifecycle::reconcile(&a.state).await.unwrap();
+    a.db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "UPDATE plugin_replica SET heartbeat_at = NOW() - INTERVAL '1 hour', \
+                state_at = NOW() - INTERVAL '1 hour' WHERE server_id = $1",
+        [id.clone().into()],
+    ))
+    .await
+    .unwrap();
+    let ages = || async {
+        let row =
+            a.db.query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT heartbeat_at > NOW() - INTERVAL '1 minute' AS live, \
+                        state_at > NOW() - INTERVAL '1 minute' AS state_fresh \
+                   FROM plugin_replica WHERE server_id = $1",
+                [id.clone().into()],
+            ))
+            .await
+            .unwrap()?;
+        Some((
+            row.try_get::<bool>("", "live").unwrap(),
+            row.try_get::<bool>("", "state_fresh").unwrap(),
+        ))
+    };
+    assert_eq!(ages().await, Some((false, false)));
+
+    server::plugin_fleet::heartbeat(&a.db, &id).await.unwrap();
+    assert_eq!(ages().await, Some((true, false)), "live, report untouched");
+
+    server::plugin_fleet::retire(&a.db, &id).await.unwrap();
+    server::plugin_fleet::heartbeat(&a.db, &id).await.unwrap();
+    assert_eq!(ages().await, None, "a retired row stays retired");
+}
+
+/// A problem type whose every evaluator plugin is disabled fleet-wide closes
+/// its problems as a disabled contest type closes its contests: a new
+/// submission or code run is refused with `PLUGIN_DISABLED`, since accepting
+/// it would only park it, and the overview counts the parked work.
+#[tokio::test(flavor = "multi_thread")]
+async fn work_on_a_problem_type_whose_evaluator_is_disabled_is_refused_and_parked() {
+    use sea_orm::{ConnectionTrait, DbBackend, Statement};
+
+    let a = TestApp::spawn().await;
+    let token = admin(&a).await;
+    let user = a
+        .create_authenticated_user("evaluator_user", "pass1234")
+        .await;
+    let problem_id = a.create_problem(&token, "Evaluated").await;
+    for sql in [
+        "INSERT INTO plugin (id, is_enabled, generation, updated_at, governs) VALUES \
+         ('evaluator-off', FALSE, 1, NOW(), \
+          '{\"visibility\": false, \"contest_types\": [], \"problem_types\": [\"evaluated-x\"], \"checker_formats\": [], \"languages\": [], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": []}')"
+            .to_string(),
+        format!(
+            "UPDATE problem SET problem_type = 'evaluated-x', is_public = TRUE WHERE id = {problem_id}"
+        ),
+    ] {
+        a.db.execute_raw(Statement::from_string(DbBackend::Postgres, sql))
+            .await
+            .unwrap();
+    }
+    plugin_lifecycle::reconcile(&a.state).await.unwrap();
+
+    let files = json!([{"filename": "main.cpp", "content": "int main() {}"}]);
+    let res = a
+        .post_with_token(
+            &routes::problem_submissions(problem_id),
+            &json!({"files": files, "language": "cpp"}),
+            &user,
+        )
+        .await;
+    assert_eq!(res.status, 503, "{}", res.text);
+    assert_eq!(res.body["code"], "PLUGIN_DISABLED", "{}", res.text);
+    let res = a
+        .post_with_token(
+            &routes::problem_code_runs(problem_id),
+            &json!({"files": files, "language": "cpp", "custom_test_cases": [{"input": "", "expected_output": null}]}),
+            &user,
+        )
+        .await;
+    assert_eq!(res.status, 503, "{}", res.text);
+    assert_eq!(res.body["code"], "PLUGIN_DISABLED", "{}", res.text);
+
+    // Work already queued for it waits, counted as parked.
+    let user_id: i32 =
+        a.db.query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT id FROM \"user\" WHERE username = 'evaluator_user'",
+        ))
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get("", "id")
+        .unwrap();
+    a.insert_submission(server::entity::submission::ActiveModel {
+        files: sea_orm::Set(json!([])),
+        language: sea_orm::Set("cpp".into()),
+        user_id: sea_orm::Set(user_id),
+        problem_id: sea_orm::Set(problem_id),
+        contest_id: sea_orm::Set(None),
+        contest_type: sea_orm::Set("standard".into()),
+        status: sea_orm::Set(common::SubmissionStatus::Queued),
+        judge_epoch: sea_orm::Set(0),
+        created_at: sea_orm::Set(chrono::Utc::now()),
+        ..Default::default()
+    })
+    .await;
+    let res = a.get_with_token(routes::SYSTEM_OVERVIEW, &token).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(res.body["submissions_parked"], 1, "{}", res.text);
+}
+
+/// Every plugin a submission needs is reported where it is submitted from:
+/// a problem whose evaluator plugin is disabled names it and what it
+/// provides, on its own and under a contest, as its parked submissions do.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_problem_whose_evaluator_is_disabled_names_what_closes_its_submissions() {
+    use sea_orm::{ConnectionTrait, DbBackend, Statement};
+
+    let a = TestApp::spawn().await;
+    let token = admin(&a).await;
+    let contest_id = a.create_contest(&token, "Evaluated", true, true).await;
+    let problem_id = a.create_problem(&token, "Closed").await;
+    a.add_problem_to_contest(contest_id, problem_id, &token)
+        .await;
+    for sql in [
+        "INSERT INTO plugin (id, is_enabled, generation, updated_at, governs) VALUES \
+         ('off-evaluator', FALSE, 1, NOW(), '{\"visibility\": false, \"contest_types\": [], \"problem_types\": [\"closed-type\"], \"checker_formats\": [], \"languages\": [], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": []}')"
+            .to_string(),
+        format!("UPDATE problem SET problem_type = 'closed-type' WHERE id = {problem_id}"),
+    ] {
+        a.db.execute_raw(Statement::from_string(DbBackend::Postgres, sql))
+            .await
+            .unwrap();
+    }
+    plugin_lifecycle::reconcile(&a.state).await.unwrap();
+
+    let closed =
+        json!({"plugin_id": "off-evaluator", "provides": "problem_type", "reason": "disabled"});
+    for route in [
+        routes::problem(problem_id),
+        routes::contest_problem(contest_id, problem_id),
+    ] {
+        let res = a.get_with_token(&route, &token).await;
+        assert_eq!(res.status, 200, "{route}: {}", res.text);
+        assert_eq!(res.body["closed_by"], closed, "{route}: {}", res.text);
+    }
+}
+
+/// A problem whose every language is provided only by a disabled plugin is
+/// closed by that plugin, on its own and under a contest, and lists each
+/// closed language, so the page says so before any code is written.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_problem_whose_languages_are_all_disabled_names_the_language_plugin() {
+    use sea_orm::{ConnectionTrait, DbBackend, Statement};
+
+    let a = TestApp::spawn().await;
+    let token = admin(&a).await;
+    let contest_id = a.create_contest(&token, "Languages", true, true).await;
+    let problem_id = a.create_problem(&token, "No language").await;
+    a.add_problem_to_contest(contest_id, problem_id, &token)
+        .await;
+    for sql in [
+        "INSERT INTO plugin (id, is_enabled, generation, updated_at, governs) VALUES \
+         ('off-languages', FALSE, 1, NOW(), '{\"visibility\": false, \"contest_types\": [], \"problem_types\": [], \"checker_formats\": [], \"languages\": [\"closed-lang\"], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": []}')"
+            .to_string(),
+        format!(
+            "UPDATE problem SET submission_format = '{{\"closed-lang\": [\"main.x\"]}}' \
+             WHERE id = {problem_id}"
+        ),
+    ] {
+        a.db.execute_raw(Statement::from_string(DbBackend::Postgres, sql))
+            .await
+            .unwrap();
+    }
+    plugin_lifecycle::reconcile(&a.state).await.unwrap();
+
+    let closed =
+        json!({"plugin_id": "off-languages", "provides": "language", "reason": "disabled"});
+    for route in [
+        routes::problem(problem_id),
+        routes::contest_problem(contest_id, problem_id),
+    ] {
+        let res = a.get_with_token(&route, &token).await;
+        assert_eq!(res.status, 200, "{route}: {}", res.text);
+        assert_eq!(res.body["closed_by"], closed, "{route}: {}", res.text);
+        assert_eq!(
+            res.body["closed_languages"],
+            json!([{"language": "closed-lang", "closed_by": closed}]),
+            "{route}: {}",
+            res.text
+        );
+    }
+}
+
+/// `/readyz` fails on a replica while it lacks an enabled plugin a live
+/// peer serves, whatever the plugin provides (here a route-only plugin, no
+/// key at all), so a gateway that health-checks it moves the browsers pinned
+/// there to a replica that has the plugin; `/livez` keeps answering. The
+/// public body names no plugin; the admin overview says, per server, what it
+/// lacks, and that the fleet is misconfigured. A peer whose heartbeat went
+/// stale no longer counts.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_replica_lacking_a_plugin_a_fresh_peer_serves_is_not_ready() {
+    use sea_orm::{ConnectionTrait, DbBackend, Statement};
+
+    let app = TestApp::spawn().await;
+    let token = admin(&app).await;
+    let here = app.state.config.server.id.clone();
+    app.db
+        .execute_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "INSERT INTO plugin (id, is_enabled, generation, updated_at, governs) VALUES \
+             ('route-plugin', TRUE, 1, NOW(), '{\"visibility\": false, \"contest_types\": [], \"problem_types\": [], \"checker_formats\": [], \"languages\": [], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": []}')",
+        ))
+        .await
+        .unwrap();
+    plugin_lifecycle::reconcile(&app.state).await.unwrap();
+    // A peer serving all this replica serves, and the route plugin too.
+    app.db
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO plugin_replica (server_id, plugins, provides, state_at, heartbeat_at) \
+             SELECT 'peer', plugins || '{\"route-plugin\": {\"status\": \"loaded\", \"generation\": 1}}', \
+                    provides, NOW(), NOW() \
+               FROM plugin_replica WHERE server_id = $1",
+            [here.clone().into()],
+        ))
+        .await
+        .unwrap();
+    plugin_lifecycle::reconcile(&app.state).await.unwrap();
+
+    let res = app.get_without_token("/readyz").await;
+    assert_eq!(res.status, 503, "{}", res.text);
+    assert_eq!(res.body["status"], "not_ready", "{}", res.text);
+    assert!(!res.text.contains("route-plugin"), "{}", res.text);
+    assert_eq!(app.get_without_token("/livez").await.status, 200);
+
+    let res = app.get_with_token(routes::SYSTEM_OVERVIEW, &token).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let server = |id: &str| {
+        res.body["servers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["server_id"] == id)
+            .cloned()
+            .unwrap_or_else(|| panic!("{id} missing: {}", res.text))
+    };
+    assert_eq!(server(&here)["ready"], false, "{}", res.text);
+    assert_eq!(
+        server(&here)["missing"],
+        json!(["route-plugin"]),
+        "{}",
+        res.text
+    );
+    assert_eq!(server("peer")["ready"], true, "{}", res.text);
+    assert_eq!(server("peer")["missing"], json!([]), "{}", res.text);
+    assert_eq!(
+        res.body["servers_mixed"], true,
+        "a misconfigured fleet: {}",
+        res.text
+    );
+
+    app.db
+        .execute_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "UPDATE plugin_replica SET heartbeat_at = NOW() - INTERVAL '45 seconds' \
+              WHERE server_id = 'peer'",
+        ))
+        .await
+        .unwrap();
+    plugin_lifecycle::reconcile(&app.state).await.unwrap();
+    let res = app.get_without_token("/readyz").await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let res = app.get_with_token(routes::SYSTEM_OVERVIEW, &token).await;
+    assert!(
+        !res.text.contains("\"peer\""),
+        "a stale peer is not listed: {}",
+        res.text
+    );
 }

@@ -4,6 +4,7 @@ pub mod context;
 pub mod dispatch;
 pub mod evaluate;
 pub mod feedback;
+pub(crate) mod host_db;
 pub mod language;
 pub mod logger;
 pub mod registry;
@@ -19,8 +20,7 @@ use extism::{CurrentPlugin, Function, UserData, Val, ValType};
 use plugin_core::host::HostFunctionRegistry;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex as StdMutex};
+use std::sync::Arc;
 use tracing::Span;
 use tracing::span::EnteredSpan;
 
@@ -39,23 +39,22 @@ impl HostFnContext for String {
     }
 }
 
-impl<A> HostFnContext for (String, A) {
-    fn plugin_id(&self) -> &str {
-        &self.0
-    }
+/// A tuple context whose first field is the plugin id.
+macro_rules! tuple_context {
+    ($($field:ident),+) => {
+        impl<$($field),+> HostFnContext for (String, $($field),+) {
+            fn plugin_id(&self) -> &str {
+                &self.0
+            }
+        }
+    };
 }
 
-impl<A, B> HostFnContext for (String, A, B) {
-    fn plugin_id(&self) -> &str {
-        &self.0
-    }
-}
-
-impl<A, B, C> HostFnContext for (String, A, B, C) {
-    fn plugin_id(&self) -> &str {
-        &self.0
-    }
-}
+tuple_context!(A);
+tuple_context!(A, B);
+tuple_context!(A, B, C);
+tuple_context!(A, B, C, D);
+tuple_context!(A, B, C, D, E);
 
 /// Wrap a host fn context for `Function::new`.
 ///
@@ -81,8 +80,28 @@ pub(crate) enum Waits {
     Returns,
 }
 
+/// Refuse a host function of a call whose instance was retired: its plugin
+/// was unloaded while the call ran, so nothing it asks of the host may land.
+/// The call fails as unavailable.
+fn refuse_retired(name: &'static str) -> Result<(), extism::Error> {
+    if !plugin_core::executor::instance_retired() {
+        return Ok(());
+    }
+    tracing::info!(
+        host_fn = name,
+        "Refused a host function of an unloaded plugin's call"
+    );
+    plugin_core::executor::fail_unavailable();
+    Err(extism::Error::msg(
+        "the plugin was unloaded while this call ran; the host refuses its requests",
+    ))
+}
+
 /// Build host function `name`, parking its call around the body when it
-/// [`Waits::Blocks`].
+/// [`Waits::Blocks`]. Every host function is built here, so every one
+/// refuses a call of an unloaded plugin ([`refuse_retired`]) and answers a
+/// database outage its error carries by the one rule
+/// ([`host_db::settle_call`]).
 pub(crate) fn host_function<T, F>(
     name: &'static str,
     params: impl IntoIterator<Item = ValType>,
@@ -98,18 +117,20 @@ where
         + Sync
         + 'static,
 {
-    match waits {
-        Waits::Blocks => Function::new(
-            name,
-            params,
-            results,
-            user_data,
-            move |plugin: &mut CurrentPlugin, inputs: &[Val], outputs: &mut [Val], data| {
-                plugin_core::executor::parked(|| f(plugin, inputs, outputs, data))
-            },
-        ),
-        Waits::Returns => Function::new(name, params, results, user_data, f),
-    }
+    Function::new(
+        name,
+        params,
+        results,
+        user_data,
+        move |plugin: &mut CurrentPlugin, inputs: &[Val], outputs: &mut [Val], data| {
+            refuse_retired(name)?;
+            match waits {
+                Waits::Blocks => plugin_core::executor::parked(|| f(plugin, inputs, outputs, data)),
+                Waits::Returns => f(plugin, inputs, outputs, data),
+            }
+            .inspect_err(host_db::settle_call)
+        },
+    )
 }
 
 /// An in-flight host fn call: the snapshot of its context plus the entered
@@ -165,7 +186,7 @@ pub(crate) fn read_json<T: DeserializeOwned>(
 ) -> Result<T, extism::Error> {
     let bytes: Vec<u8> = plugin.memory_get_val(&inputs[0])?;
     serde_json::from_slice(&bytes)
-        .map_err(|e| extism::Error::msg(format!("Failed to deserialize {what}: {e}")))
+        .map_err(|e| extism::Error::new(e).context(format!("Failed to deserialize {what}")))
 }
 
 /// Serialize `value` and hand it to the guest as a raw host fn's output.
@@ -176,7 +197,7 @@ pub(crate) fn write_json<T: Serialize + ?Sized>(
     what: &str,
 ) -> Result<(), extism::Error> {
     let bytes = serde_json::to_vec(value)
-        .map_err(|e| extism::Error::msg(format!("Failed to serialize {what}: {e}")))?;
+        .map_err(|e| extism::Error::new(e).context(format!("Failed to serialize {what}")))?;
     write_bytes(plugin, outputs, &bytes)
 }
 
@@ -351,8 +372,8 @@ fn register_timer_functions(hr: &mut HostFunctionRegistry, host_db: &DatabaseCon
 }
 
 /// The raw `sql` capability: each plugin's statements run on its own pool, as
-/// its own role (see [`crate::plugin_db`]), including explicit transactions
-/// shared across one plugin's calls through `txn_map`.
+/// its own role (see [`crate::plugin_db`]), including explicit transactions,
+/// which `txn_map` holds until the call tree that opened them ends.
 fn register_sql_functions(hr: &mut HostFunctionRegistry, pools: &sql::PluginSql) {
     let cap = "sql";
     let with_pools = || {
@@ -378,7 +399,7 @@ fn register_sql_functions(hr: &mut HostFunctionRegistry, pools: &sql::PluginSql)
         sql::db_query,
     );
 
-    let txn_map: sql::TransactionMap = Arc::new(StdMutex::new(HashMap::new()));
+    let txn_map = sql::TransactionMap::default();
     let with_txns = || {
         let (pools, txn_map) = (pools.clone(), txn_map.clone());
         move |plugin_id: &str| (plugin_id.to_string(), pools.clone(), txn_map.clone())
@@ -504,31 +525,37 @@ fn register_registry_functions(hr: &mut HostFunctionRegistry, deps: &HostFunctio
     });
 
     let lang_reg = system.language_resolver_registry.clone();
+    let lifecycle = system.plugin_lifecycle.clone();
     let pm = deps.plugin_manager.clone();
     hr.register("language:resolve", move |plugin_id| {
         language::create_resolve_language_function(
             plugin_id.to_string(),
             lang_reg.clone(),
+            lifecycle.clone(),
             pm.clone(),
         )
     });
 
     let checker_stage_reg = system.checker_stage_registry.clone();
+    let lifecycle = system.plugin_lifecycle.clone();
     let pm = deps.plugin_manager.clone();
     hr.register("checker:resolve", move |plugin_id| {
         checker::create_resolve_checker_function(
             plugin_id.to_string(),
             checker_stage_reg.clone(),
+            lifecycle.clone(),
             pm.clone(),
         )
     });
 
     let checker_stage_reg = system.checker_stage_registry.clone();
+    let lifecycle = system.plugin_lifecycle.clone();
     let pm = deps.plugin_manager.clone();
     hr.register("checker:interpret", move |plugin_id| {
         checker::create_interpret_checker_function(
             plugin_id.to_string(),
             checker_stage_reg.clone(),
+            lifecycle.clone(),
             pm.clone(),
         )
     });
@@ -561,7 +588,8 @@ fn register_evaluation_functions(hr: &mut HostFunctionRegistry, deps: &HostFunct
 /// plugin-scoped: the row key's namespace is always prefixed with the
 /// caller's `plugin_id`, and `validate_raw_namespace` forbids `:` so the
 /// prefix cannot be forged, so a plugin can only read its OWN config.
-/// `config:write` mutates the core `plugin_config` table.
+/// `config:write` writes the caller's own configs through
+/// `services::plugin_config`, checked as an admin's write is.
 fn register_config_functions(
     hr: &mut HostFunctionRegistry,
     deps: &HostFunctionDeps,
@@ -585,19 +613,18 @@ fn register_config_functions(
     });
 
     let db = host_db.clone();
-    let registry = deps
-        .plugin_manager
-        .get()
-        .expect("the manager registers its host functions while it is alive")
-        .get_registry()
-        .clone();
+    let manager = deps.plugin_manager.clone();
+    let types = deps.system.type_providers();
     let cache = deps.system.plugin_config_cache.clone();
+    let lifecycle = deps.system.plugin_lifecycle.clone();
     hr.register("config:write", move |plugin_id| {
         config::create_config_set_function(
             plugin_id.to_string(),
             db.clone(),
-            registry.clone(),
+            manager.clone(),
+            types.clone(),
             cache.clone(),
+            lifecycle.clone(),
         )
     });
 }

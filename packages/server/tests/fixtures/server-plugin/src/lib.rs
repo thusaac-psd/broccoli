@@ -42,6 +42,9 @@ extern "ExtismHost" {
     fn db_query(sql: String, args: String) -> String;
     fn timer_schedule(input: String) -> String;
     fn timer_cancel(input: String) -> String;
+    fn submission_update(input: String) -> String;
+    fn code_run_update(input: String) -> String;
+    fn config_set(input: String);
 }
 
 #[plugin_fn]
@@ -67,6 +70,14 @@ pub fn server_error(_input: String) -> FnResult<String> {
         status: 500,
         body: Some(serde_json::json!({ "error": "permission denied for table submission" })),
     })?)
+}
+
+/// Answers with exactly the response the request body spells out, headers
+/// and all: what any plugin could send the host.
+#[plugin_fn]
+pub fn answer(input: String) -> FnResult<String> {
+    let req: PluginHttpRequest = serde_json::from_str(&input)?;
+    Ok(serde_json::to_string(&req.body.unwrap_or_default())?)
 }
 
 /// Fails the call with internal text, as the SDK does for an internal error.
@@ -334,8 +345,8 @@ struct VisibilityQueryOutputOut {
 ///   what a plugin answers (`plugin_cannot_widen_host_decision`). Resources
 ///   nominated (by `"kind:id"`) via `deny_resource_keys` get `Deny`;
 ///   resources nominated via `redact_resource_keys` get `Redact` with the
-///   fields from `redact_resource_fields` (defaulting to `label` /
-///   `problem_title`, the contest-problem list DTO's own fields); submission
+///   fields from `redact_resource_fields` (defaulting to `problem_title`,
+///   the contest-problem list DTO's own field a plugin may leave out); submission
 ///   ids nominated via the older, submission-only `redact_submission_ids`
 ///   key get `Redact` on `result.verdict` / `result.score` - kept unchanged
 ///   so `plugin_cannot_author_a_verdict` still exercises exactly the
@@ -430,7 +441,7 @@ pub fn decide_visibility(input: String) -> FnResult<String> {
     let redact_fields = {
         let fields = read_kv_csv("redact_resource_fields")?;
         if fields.is_empty() {
-            vec!["label".to_string(), "problem_title".to_string()]
+            vec!["problem_title".to_string()]
         } else {
             fields
         }
@@ -548,4 +559,53 @@ pub fn sql_parameterized(input: String) -> FnResult<String> {
         status: 200,
         body: Some(serde_json::json!({ "found": rows.len() })),
     })?)
+}
+
+/// Hands the request body to the judgement or code-run write host function
+/// the path names and answers with its envelope, outside any dispatch.
+#[plugin_fn]
+pub fn judgement_write(input: String) -> FnResult<String> {
+    let req: PluginHttpRequest = serde_json::from_str(&input)?;
+    let body = serde_json::to_string(&req.body.unwrap_or_default())?;
+    let out = match req.params.get("host_fn").map(String::as_str) {
+        Some("submission_update") => unsafe { submission_update(body)? },
+        Some("code_run_update") => unsafe { code_run_update(body)? },
+        other => return Err(extism_pdk::Error::msg(format!("unknown write {other:?}")).into()),
+    };
+    let envelope: serde_json::Value = serde_json::from_str(&out)?;
+    Ok(serde_json::to_string(&PluginHttpResponse {
+        status: 200,
+        body: Some(envelope),
+    })?)
+}
+
+/// Writes the body as the problem's `checked` config through `config_set`.
+/// A write the host refuses fails the call.
+#[plugin_fn]
+pub fn config_write(input: String) -> FnResult<String> {
+    let req: PluginHttpRequest = serde_json::from_str(&input)?;
+    let problem_id = req.params.get("problem_id").cloned().unwrap_or_default();
+    let write = serde_json::json!({
+        "scope": "problem",
+        "ref_id": problem_id,
+        "namespace": "checked",
+        "config": req.body.unwrap_or(serde_json::Value::Null),
+    });
+    unsafe { config_set(serde_json::to_string(&write)?)? };
+    Ok(serde_json::to_string(&PluginHttpResponse {
+        status: 200,
+        body: None,
+    })?)
+}
+
+/// The `checked` namespace's validate function: refuses `refuse = true`.
+#[plugin_fn]
+pub fn validate_checked(input: String) -> FnResult<String> {
+    let input: serde_json::Value = serde_json::from_str(&input)?;
+    let errors = if input["config"]["refuse"] == serde_json::Value::Bool(true) {
+        vec![serde_json::json!({ "path": "refuse", "message": "refused by the plugin" })]
+    } else {
+        Vec::new()
+    };
+    Ok(serde_json::json!({ "errors": errors }).to_string())
 }

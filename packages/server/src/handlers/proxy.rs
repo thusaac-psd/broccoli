@@ -3,11 +3,11 @@ use std::collections::HashMap;
 use std::convert::Infallible;
 use std::time::Duration;
 
-use axum::http::header::AUTHORIZATION;
+use axum::http::header::{AUTHORIZATION, CONTENT_TYPE};
 use axum::{
     body::{Body, to_bytes},
     extract::State,
-    http::{HeaderMap, Method, Response},
+    http::{HeaderMap, Method, Response, StatusCode},
     response::{
         IntoResponse, Sse,
         sse::{Event, KeepAlive},
@@ -16,18 +16,19 @@ use axum::{
 use plugin_core::http::{PluginHttpAuth, PluginHttpRequest, PluginHttpResponse};
 use tracing::{info, instrument, warn};
 
-use crate::error::{AppError, ErrorBody};
+use crate::error::{AppError, ErrorBody, PluginFailure};
 use crate::extractors::auth::{AuthUser, fresh_user};
 use crate::extractors::path::AppPath;
+use crate::services::plugin_output::PluginRefusal;
 use crate::services::plugin_route_access::authorize;
 use crate::state::AppState;
 use crate::utils::jwt;
 
 /// The caller of a plugin request, from its bearer token.
 ///
-/// No `Authorization` header, or a non-Bearer scheme (e.g. the print plugin's
-/// station secret), yields `None`: public plugin routes take anonymous
-/// callers.
+/// No `Authorization` header, or a non-Bearer scheme (a secret a client
+/// addresses to the plugin itself), yields `None`: public plugin routes take
+/// anonymous callers.
 ///
 /// A Bearer token that is PRESENT but fails verification (expired, bad
 /// signature, malformed) or is no longer fresh ([`fresh_user`]) is
@@ -54,10 +55,9 @@ async fn authenticate(state: &AppState, headers: &HeaderMap) -> Result<Option<Au
 /// Never forward the caller's *platform* credentials: a plugin receives identity
 /// via the `auth` field, not raw headers. The access JWT rides `Authorization:
 /// Bearer …` and the long-lived HttpOnly refresh token rides `Cookie`, so both
-/// are dropped. A non-Bearer `Authorization` scheme (e.g. the print plugin's
-/// `PrintStation <token>` station secret) is NOT a platform credential — it is a
-/// plugin-scoped secret the client deliberately addresses to the plugin — so it
-/// passes through. An undecodable `Authorization` value is treated as a
+/// are dropped. A non-Bearer `Authorization` scheme (such as `Station <token>`)
+/// is NOT a platform credential — it is a plugin-scoped secret the client
+/// deliberately addresses to the plugin — so it passes through. An undecodable `Authorization` value is treated as a
 /// credential and dropped.
 fn is_forwardable_header(name: &str, value: Option<&str>) -> bool {
     if name.eq_ignore_ascii_case("cookie") {
@@ -105,10 +105,16 @@ async fn handle_plugin_request_impl(
             .read()
             .map_err(|_| AppError::Internal("Failed to acquire plugin registry lock".into()))?;
 
-        let entry = registry.get(&plugin_id).ok_or_else(|| {
+        // A plugin the fleet has but this replica's files lack answers why
+        // it cannot serve here, like one installed and not loaded; only a
+        // plugin no replica knows is not found.
+        let Some(entry) = registry.get(&plugin_id) else {
+            if state.plugin_lifecycle.is_known(&plugin_id) {
+                return Err(state.plugin_lifecycle.outage(&plugin_id).into());
+            }
             warn!("Target plugin not found in registry");
-            AppError::NotFound("Plugin not found".into())
-        })?;
+            return Err(AppError::NotFound("Plugin not found".into()));
+        };
 
         let matched_route = entry.router.at(&normalized_path).map_err(|_| {
             warn!("No matching route found in plugin router");
@@ -173,35 +179,53 @@ async fn handle_plugin_request_impl(
         .plugins
         .call_raw(&plugin_id, &handler_name, request, crate::route_call())
         .await?;
-    let response: PluginHttpResponse =
-        serde_json::from_slice(&response).map_err(plugin_core::error::PluginError::from)?;
-    // A plugin answers client errors; a server error is the host's to
-    // answer, with its generic body, so no internal detail a plugin put in
-    // the body reaches the caller.
-    if response.status >= 500 {
-        return Err(AppError::Internal(format!(
-            "plugin '{plugin_id}' handler '{handler_name}' answered {}: {}",
-            response.status,
-            response.body.unwrap_or_default()
+    let response: PluginHttpResponse = serde_json::from_slice(&response).map_err(|e| {
+        AppError::Internal(format!(
+            "plugin '{plugin_id}' handler '{handler_name}' answered a malformed response: {e}"
+        ))
+    })?;
+    plugin_answer(&plugin_id, &handler_name, response)
+}
+
+/// The host's response for what a plugin route handler answered. A plugin
+/// sends only a status and a JSON body: the host writes every header, so a
+/// plugin can neither set a cookie, redirect, widen CORS nor serve a page on
+/// the host's origin. A success is the body as JSON; a client error is a
+/// [`PluginRefusal`], the plugin's code under its id with a status a plugin
+/// may refuse with; anything else, a server error included, is the host's
+/// generic 500, so no internal detail a plugin put in the body reaches the
+/// caller.
+fn plugin_answer(
+    plugin_id: &str,
+    handler_name: &str,
+    response: PluginHttpResponse,
+) -> Result<Response<Body>, AppError> {
+    let status = StatusCode::from_u16(response.status).ok();
+    if status.is_some_and(|status| status.is_client_error()) {
+        return Err(
+            PluginRefusal::from_route_body(plugin_id, response.status, response.body).into(),
+        );
+    }
+    let Some(status) = status.filter(|status| status.is_success()) else {
+        return Err(AppError::PluginFailed(PluginFailure::new(
+            plugin_id,
+            "A plugin route answered a server error",
+            &format!(
+                "{handler_name} answered {}: {}",
+                response.status,
+                response.body.unwrap_or_default()
+            ),
         )));
-    }
-
-    let mut builder = Response::builder().status(response.status);
-
-    if let Some(h) = response.headers {
-        for (k, v) in h {
-            builder = builder.header(k, v);
-        }
-    }
-
-    let resp_body = serde_json::to_string(&response.body.unwrap_or(serde_json::Value::Null))
-        .map_err(|e| {
-            AppError::Internal(format!("Failed to serialize plugin response body: {}", e))
+    };
+    let body =
+        serde_json::to_vec(&response.body.unwrap_or(serde_json::Value::Null)).map_err(|e| {
+            AppError::Internal(format!("Failed to serialize plugin response body: {e}"))
         })?;
-
-    builder
-        .body(Body::from(resp_body))
-        .map_err(|e| AppError::Internal(format!("Failed to build plugin response: {}", e)))
+    Response::builder()
+        .status(status)
+        .header(CONTENT_TYPE, "application/json")
+        .body(Body::from(body))
+        .map_err(|e| AppError::Internal(format!("Failed to build plugin response: {e}")))
 }
 
 /// Stream changed snapshots of an existing GET route. Every read goes through
@@ -281,7 +305,7 @@ macro_rules! proxy_handler {
             tag = "Plugins",
             operation_id = $op_id,
             summary = $summary,
-            description = "Handles HTTP requests for plugin-defined routes. The plugin and route are determined by the path parameters. Before the request is forwarded to the plugin's Wasm handler, the host checks the access the route declares in the plugin manifest (sign-in, permission, contest participation) and resolves the contest and problem it addresses with the same visibility rules as the core routes. Errors use the host error shape; a plugin failure is a 500 INTERNAL_ERROR without detail.",
+            description = "Handles HTTP requests for plugin-defined routes. The plugin and route are determined by the path parameters. Before the request is forwarded to the plugin's Wasm handler, the host checks the access the route declares in the plugin manifest (sign-in, permission, contest participation) and resolves the contest and problem it addresses with the same visibility rules as the core routes. The plugin answers only a status and a JSON body; the host writes every header. Errors use the host error shape: a plugin's client error carries the plugin's code as `<plugin_id>.<CODE>` with status 400, 403, 404, 409, 413 or 429, and a plugin failure is a 500 INTERNAL_ERROR without detail.",
             params(
                 ("plugin_id" = String, Path, description = "The unique identifier of the plugin"),
                 ("path" = String, Path, description = "The sub-path defined in plugin's manifest")
@@ -289,13 +313,16 @@ macro_rules! proxy_handler {
             request_body = $body_type,
             responses(
                 (status = 200, description = "Success", body = serde_json::Value),
-                (status = 400, description = "A path parameter the route declares as an id is not one (VALIDATION_ERROR), or the plugin rejected the request", body = ErrorBody),
+                (status = 400, description = "A path parameter the route declares as an id is not one (VALIDATION_ERROR), or the plugin refused the request (`<plugin_id>.<CODE>`)", body = ErrorBody),
                 (status = 401, description = "Unauthorized: no token, or an invalid or stale one (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
-                (status = 403, description = "Forbidden", body = ErrorBody),
-                (status = 404, description = "Plugin, route, or the contest or problem the route addresses not found (NOT_FOUND)", body = ErrorBody),
+                (status = 403, description = "The caller lacks the route's permission (PERMISSION_DENIED), is not registered for its contest (CONTEST_NOT_REGISTERED), or the plugin refused the request (`<plugin_id>.<CODE>`)", body = ErrorBody),
+                (status = 404, description = "Plugin, route, or the contest or problem the route addresses not found (NOT_FOUND), or the plugin found nothing (`<plugin_id>.<CODE>`)", body = ErrorBody),
                 (status = 405, description = "Method Not Allowed", body = ErrorBody),
+                (status = 409, description = "The plugin refused the request (`<plugin_id>.<CODE>`)", body = ErrorBody),
+                (status = 413, description = "The plugin refused the request (`<plugin_id>.<CODE>`)", body = ErrorBody),
+                (status = 429, description = "The plugin refused the request (`<plugin_id>.<CODE>`)", body = ErrorBody),
                 (status = 500, description = "The plugin failed (INTERNAL_ERROR); the detail is logged, never returned", body = ErrorBody),
-                (status = 503, description = "The plugin is disabled (PLUGIN_DISABLED, no Retry-After), or it or a plugin this request needs could not answer in time (PLUGIN_UNAVAILABLE, carries Retry-After)", body = ErrorBody),
+                (status = 503, description = "The plugin is disabled (PLUGIN_DISABLED), loaded on no server (PLUGIN_NOT_LOADED), or served by another server but not this one (PLUGIN_NOT_LOADED_HERE), each naming it in details.plugin_id and carrying Retry-After; or it or a plugin this request needs could not answer in time (PLUGIN_UNAVAILABLE, carries Retry-After)", body = ErrorBody),
             ),
             security(("jwt" = []))
         )]
@@ -319,20 +346,23 @@ macro_rules! proxy_handler {
             tag = "Plugins",
             operation_id = $op_id,
             summary = $summary,
-            description = "Handles HTTP requests for plugin-defined routes. The plugin and route are determined by the path parameters. Before the request is forwarded to the plugin's Wasm handler, the host checks the access the route declares in the plugin manifest (sign-in, permission, contest participation) and resolves the contest and problem it addresses with the same visibility rules as the core routes. Errors use the host error shape; a plugin failure is a 500 INTERNAL_ERROR without detail.",
+            description = "Handles HTTP requests for plugin-defined routes. The plugin and route are determined by the path parameters. Before the request is forwarded to the plugin's Wasm handler, the host checks the access the route declares in the plugin manifest (sign-in, permission, contest participation) and resolves the contest and problem it addresses with the same visibility rules as the core routes. The plugin answers only a status and a JSON body; the host writes every header. Errors use the host error shape: a plugin's client error carries the plugin's code as `<plugin_id>.<CODE>` with status 400, 403, 404, 409, 413 or 429, and a plugin failure is a 500 INTERNAL_ERROR without detail.",
             params(
                 ("plugin_id" = String, Path, description = "The unique identifier of the plugin"),
                 ("path" = String, Path, description = "The sub-path defined in plugin's manifest")
             ),
             responses(
                 (status = 200, description = "Success", body = serde_json::Value),
-                (status = 400, description = "A path parameter the route declares as an id is not one (VALIDATION_ERROR), or the plugin rejected the request", body = ErrorBody),
+                (status = 400, description = "A path parameter the route declares as an id is not one (VALIDATION_ERROR), or the plugin refused the request (`<plugin_id>.<CODE>`)", body = ErrorBody),
                 (status = 401, description = "Unauthorized: no token, or an invalid or stale one (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
-                (status = 403, description = "Forbidden", body = ErrorBody),
-                (status = 404, description = "Plugin, route, or the contest or problem the route addresses not found (NOT_FOUND)", body = ErrorBody),
+                (status = 403, description = "The caller lacks the route's permission (PERMISSION_DENIED), is not registered for its contest (CONTEST_NOT_REGISTERED), or the plugin refused the request (`<plugin_id>.<CODE>`)", body = ErrorBody),
+                (status = 404, description = "Plugin, route, or the contest or problem the route addresses not found (NOT_FOUND), or the plugin found nothing (`<plugin_id>.<CODE>`)", body = ErrorBody),
                 (status = 405, description = "Method Not Allowed", body = ErrorBody),
+                (status = 409, description = "The plugin refused the request (`<plugin_id>.<CODE>`)", body = ErrorBody),
+                (status = 413, description = "The plugin refused the request (`<plugin_id>.<CODE>`)", body = ErrorBody),
+                (status = 429, description = "The plugin refused the request (`<plugin_id>.<CODE>`)", body = ErrorBody),
                 (status = 500, description = "The plugin failed (INTERNAL_ERROR); the detail is logged, never returned", body = ErrorBody),
-                (status = 503, description = "The plugin is disabled (PLUGIN_DISABLED, no Retry-After), or it or a plugin this request needs could not answer in time (PLUGIN_UNAVAILABLE, carries Retry-After)", body = ErrorBody),
+                (status = 503, description = "The plugin is disabled (PLUGIN_DISABLED), loaded on no server (PLUGIN_NOT_LOADED), or served by another server but not this one (PLUGIN_NOT_LOADED_HERE), each naming it in details.plugin_id and carrying Retry-After; or it or a plugin this request needs could not answer in time (PLUGIN_UNAVAILABLE, carries Retry-After)", body = ErrorBody),
             ),
             security(("jwt" = []))
         )]
@@ -413,6 +443,33 @@ proxy_handler!(
 mod tests {
     use super::is_forwardable_header;
 
+    /// A route's server error answers the host's internal error, and its
+    /// body, the plugin's text, goes only to a host line about the plugin.
+    #[test]
+    fn a_routes_server_error_body_is_the_plugins_text_never_the_hosts_error() {
+        let answer = super::plugin_answer(
+            "p",
+            "h",
+            plugin_core::http::PluginHttpResponse {
+                status: 500,
+                body: Some(serde_json::json!("x".repeat(100_000))),
+            },
+        );
+        match answer {
+            Err(crate::error::AppError::PluginFailed(failure)) => {
+                assert_eq!(failure.plugin_id(), "p");
+                let text = failure.text();
+                assert!(text.starts_with("h answered 500: "), "{}", &text[..40]);
+                assert!(
+                    text.len() < plugin_core::guest_log::MAX_LINE_BYTES + 64,
+                    "the failure holds one bounded line of the plugin's text: {}",
+                    text.len()
+                );
+            }
+            other => panic!("expected a plugin failure, got {other:?}"),
+        }
+    }
+
     #[test]
     fn drops_platform_bearer_token() {
         // The access JWT must never reach a plugin, in any case variant.
@@ -436,12 +493,11 @@ mod tests {
 
     #[test]
     fn forwards_non_bearer_authorization_scheme() {
-        // The print plugin's station secret is addressed to the plugin, not a
-        // platform credential — it must pass through so `authenticate_station`
-        // can validate it.
+        // A plugin-scoped secret is addressed to the plugin, not a platform
+        // credential — it must pass through so the plugin can validate it.
         assert!(is_forwardable_header(
             "authorization",
-            Some("PrintStation tok-7f3a")
+            Some("Station tok-7f3a")
         ));
         assert!(is_forwardable_header("Authorization", Some("ApiKey k123")));
     }
