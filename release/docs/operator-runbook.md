@@ -517,12 +517,16 @@ Database connections above) and `max_client_conn` at least the fleet's total.
 A plugin statement that runs past its call's deadline is cut. Talking to
 Postgres directly, the server cuts it by closing its connection, which Postgres
 notices within 100 ms (`client_connection_check_interval`, which plugin SQL may
-not change). That needs a startup option, so behind PgBouncer, with none sent,
-the server cuts a statement by cancelling its backend instead
-(`pg_cancel_backend`, by the pid it read when it checked the connection out). It
-closes only when it sends startup options and a probe connection reads the check
-interval back as set, so a pooler that ignores the options is cut by cancelling
-too.
+not change). Closing reaches the statement only when its backend's client is the
+server itself, so at its first plugin pool the server checks with one probe
+connection: it closes only when it sends startup options, the probe reads the
+check interval back as set, and the client address the backend reports
+(`inet_client_addr()`, `inet_client_port()`) is a socket the server holds.
+Anything else, PgBouncer with no options sent, a pooler that ignores them, or a
+pooler or proxy that forwards them (the backend's client is then the pooler,
+which keeps its side open), cuts a statement by cancelling its backend instead
+(`pg_cancel_backend`, by the pid it read when it checked the connection out).
+The server logs which at info when it cancels.
 
 **Sizing Redis memory**
 

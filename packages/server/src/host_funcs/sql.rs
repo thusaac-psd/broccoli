@@ -1512,6 +1512,20 @@ mod tests {
         String,
         DatabaseConnection,
     ) {
+        one_connection_at(false).await
+    }
+
+    /// [`one_connection`], reached at the container's own bridge address
+    /// when `direct`, so a backend's client is this process; otherwise
+    /// through the engine's published port, whose proxy is the backend's
+    /// client, as a pooler or proxy in front of Postgres would be.
+    async fn one_connection_at(
+        direct: bool,
+    ) -> (
+        testcontainers::ContainerAsync<testcontainers_modules::postgres::Postgres>,
+        String,
+        DatabaseConnection,
+    ) {
         use testcontainers::ImageExt;
         use testcontainers::runners::AsyncRunner;
         use testcontainers_modules::postgres::Postgres;
@@ -1521,11 +1535,19 @@ mod tests {
             .start()
             .await
             .expect("start postgres container");
-        let port = container
-            .get_host_port_ipv4(5432)
-            .await
-            .expect("postgres host port");
-        let url = format!("postgres://postgres:postgres@127.0.0.1:{port}/postgres");
+        let url = if direct {
+            let ip = container
+                .get_bridge_ip_address()
+                .await
+                .expect("postgres bridge address");
+            format!("postgres://postgres:postgres@{ip}:5432/postgres")
+        } else {
+            let port = container
+                .get_host_port_ipv4(5432)
+                .await
+                .expect("postgres host port");
+            format!("postgres://postgres:postgres@127.0.0.1:{port}/postgres")
+        };
         let mut opt = ConnectOptions::new(url.clone());
         opt.max_connections(1)
             .min_connections(1)
@@ -1879,13 +1901,30 @@ mod tests {
         )
     }
 
+    /// Behind something that forwards the connection (here the engine's port
+    /// proxy, as a pooler that passes the startup options through would),
+    /// the backend checks its client, but that client is the forwarder, so
+    /// closing the plugin connection would not reach the statement: a cut
+    /// is cancelled by pid instead.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_forwarded_connection_cuts_by_cancelling() {
+        let (_container, url, host) = one_connection_at(false).await;
+        migrate(&url).await;
+        let sql = plugin_sql_on(host, &url);
+        let lease = sql
+            .lease("p", &crate::plugin_db::SqlCall::default())
+            .await
+            .expect("leased");
+        assert_eq!(lease.cut_by, crate::plugin_db::CutBy::Cancelling);
+    }
+
     /// On a database that checks its clients, a statement runs with nothing
     /// read before it, and one cut at its call's deadline is stopped by its
     /// connection closing: it needs no other connection (the host's only one
     /// stays busy throughout), and the write never applies.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_cut_statement_stops_when_its_connection_closes() {
-        let (_container, url, host) = one_connection().await;
+        let (_container, url, host) = one_connection_at(true).await;
         migrate(&url).await;
         let sql = plugin_sql_on(host.clone(), &url);
         let (_observer, running, rows) = cut_fixture(&sql, &url).await;

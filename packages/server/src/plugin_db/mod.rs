@@ -28,6 +28,7 @@
 //!   kept idle, so once released connections are back the pools hold at most
 //!   `budget`.
 
+mod client_endpoint;
 pub mod schema;
 
 use std::collections::HashMap;
@@ -303,14 +304,15 @@ impl PluginSqlPools {
     }
 
     /// How a cut statement is stopped on this database, asked once. Closing
-    /// its connection stops it only when the backend's client is this
-    /// process and the backend checks it: the host's sessions send startup
+    /// its connection stops it only when the backend checks its client and
+    /// that client is this process: the host's sessions send startup
     /// `options` (an operator who puts a pooler such as PgBouncer in front of
-    /// Postgres turns them off), and a connection that asks for
-    /// `client_connection_check_interval` at startup has it (the platform
-    /// takes it, and nothing between drops it). A pooler keeps the backend's
-    /// own client, itself, connected after the host closes its side, and
-    /// passes no startup `options` through, so behind one a cut is cancelled
+    /// Postgres turns them off), a connection that asks for
+    /// `client_connection_check_interval` at startup has it, and the
+    /// address its backend reports as its client is a socket this process
+    /// holds (`client_endpoint`). A pooler or proxy keeps the backend's own
+    /// client, itself, connected after the host closes its side, even one
+    /// that forwards the startup `options`, so behind one a cut is cancelled
     /// by pid. An outage while asking leaves it unasked.
     async fn cut_by(&self) -> Result<CutBy, DbErr> {
         self.inner
@@ -319,26 +321,26 @@ impl PluginSqlPools {
                 if !self.inner.session.sends_startup_options() {
                     return Ok(CutBy::Cancelling);
                 }
-                let checked = self.checks_its_client().await?;
-                if !checked {
+                let cut_by = self.probe_cut_by().await?;
+                if cut_by == CutBy::Cancelling {
                     tracing::info!(
-                        "The database does not check a plugin connection's client; a cut plugin \
-                         statement is cancelled by its backend's pid"
+                        "A plugin connection's backend does not check this server as its client \
+                         (the database cannot check, or a pooler or proxy forwards the \
+                         connection); a cut plugin statement is cancelled by its backend's pid"
                     );
                 }
-                Ok(if checked {
-                    CutBy::Closing
-                } else {
-                    CutBy::Cancelling
-                })
+                Ok(cut_by)
             })
             .await
             .copied()
     }
 
-    /// Whether a connection that asks at startup for its backend to check
-    /// its client every [`CUT_CHECK_INTERVAL`] has its backend do so.
-    async fn checks_its_client(&self) -> Result<bool, DbErr> {
+    /// How a cut statement is stopped, from one probe connection that asks
+    /// at startup for its backend to check its client every
+    /// [`CUT_CHECK_INTERVAL`]: closing when its backend does so and that
+    /// backend's client is this process (`client_endpoint::decide`), read
+    /// while the probe is still open.
+    async fn probe_cut_by(&self) -> Result<CutBy, DbErr> {
         use sea_orm::sqlx::{ConnectOptions, Connection};
 
         let session = PgSession {
@@ -350,17 +352,29 @@ impl PluginSqlPools {
             Ok(conn) => conn,
             // The database refused the setting (a platform that cannot
             // check its clients).
-            Err(e) if e.as_database_error().is_some() => return Ok(false),
+            Err(e) if e.as_database_error().is_some() => return Ok(CutBy::Cancelling),
             Err(e) => return Err(DbErr::Conn(sea_orm::RuntimeErr::SqlxError(e.into()))),
         };
-        let shown: Result<String, _> = sea_orm::sqlx::query_scalar(
-            "SELECT current_setting('client_connection_check_interval')",
+        let shown: Result<(String, Option<String>, Option<i32>), _> = sea_orm::sqlx::query_as(
+            "SELECT current_setting('client_connection_check_interval'), \
+                    host(inet_client_addr()), inet_client_port()",
         )
         .fetch_one(&mut conn)
         .await;
+        // While the probe is open, so its socket is still this process's.
+        let decided = shown.map(|(interval, addr, port)| {
+            let client = addr
+                .and_then(|a| a.parse::<std::net::IpAddr>().ok())
+                .zip(port.and_then(|p| u16::try_from(p).ok()))
+                .map(|(ip, port)| std::net::SocketAddr::new(ip, port));
+            client_endpoint::decide(
+                interval == format!("{}ms", CUT_CHECK_INTERVAL.as_millis()),
+                client,
+                client_endpoint::is_own_tcp_endpoint,
+            )
+        });
         let _ = conn.close().await;
-        let shown = shown.map_err(|e| DbErr::Conn(sea_orm::RuntimeErr::SqlxError(e.into())))?;
-        Ok(shown == format!("{}ms", CUT_CHECK_INTERVAL.as_millis()))
+        decided.map_err(|e| DbErr::Conn(sea_orm::RuntimeErr::SqlxError(e.into())))
     }
 
     /// `e` as the platform takes it: a lost database a plugin's statement met

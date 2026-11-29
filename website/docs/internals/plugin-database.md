@@ -189,13 +189,16 @@ A plugin's SQL runs within the deadline of the call that runs it
   that interval (`plugin_db::CutBy::Closing`). That stops the statement only
   when the backend's client is the server itself, so the pools ask once,
   before the first opens: the host's sessions must send startup `options`,
-  and a probe connection that asks for the interval at startup must have it
+  a probe connection that asks for the interval at startup must have it
   (its platform must tell a closed client, and nothing between may drop the
-  option). Behind a pooler such as PgBouncer neither holds: the operator
-  turns the startup options off (`statement_timeout_secs = 0`,
-  `tcp_keepalives = false`), a pooler that ignores them leaves the interval
-  unset, and closing the server's side would leave the backend's own client,
-  the pooler, connected and the statement running. Then, and on a platform
+  option), and the client the probe's backend reports (`inet_client_addr()`,
+  `inet_client_port()`) must be a TCP socket this process holds
+  (`plugin_db::client_endpoint`). Behind a pooler such as PgBouncer these do
+  not all hold: the operator turns the startup options off
+  (`statement_timeout_secs = 0`, `tcp_keepalives = false`), a pooler that
+  ignores them leaves the interval unset, and one that forwards them is the
+  backend's client itself, so closing the server's side would leave it
+  connected and the statement running. Then, and on a platform
   that cannot check its clients, a statement's backend pid is read at
   checkout and a cut one is cancelled there (`pg_cancel_backend`, through the
   app role, which holds every plugin role) before its connection returns
