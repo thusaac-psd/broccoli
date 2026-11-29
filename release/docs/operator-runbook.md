@@ -366,9 +366,12 @@ docker compose --env-file .env.infra -f docker-compose.infra.yaml logs -f db red
 ```
 
 Designed retryable answers, every answer that carries `Retry-After` and a
-`/readyz` that is not ready, log at DEBUG, not ERROR: they say a dependency or a
-plugin is not available here yet, which the client retries, not that something
-broke. An ERROR line is worth an alert.
+`/readyz` that is not ready, are not ERRORs: the client retries them. An outage
+of what every request needs (`DATABASE_UNAVAILABLE`, `QUEUE_UNAVAILABLE`,
+`STORAGE_UNAVAILABLE`) logs at WARN, at most once every 10 s per code, with how
+many answers it stood for (`skipped`). Every other one (a plugin not loaded
+here, a busy pool, a full queue) logs at DEBUG. An ERROR line is worth an alert,
+and so is a WARN that keeps coming.
 
 For worker sandbox failures, first confirm the worker service is privileged and
 that the worker host uses cgroup v2.

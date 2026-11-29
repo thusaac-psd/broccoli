@@ -37,6 +37,18 @@ pub struct ErrorBody {
 
 /// Declares [`HostCode`] from one list: each code's variant, its wire string,
 /// and whether a client shows its own text for it.
+/// The level the host logs a designed-state answer at
+/// ([`HostCode::designed_level`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DesignedLevel {
+    /// An outage of infrastructure every request needs: an operator should
+    /// hear of it, rate-limited.
+    Warn,
+    /// Any other designed state, which a retrying client or a gateway asks
+    /// for over and over.
+    Debug,
+}
+
 macro_rules! host_codes {
     ($(
         $(#[$doc:meta])*
@@ -53,7 +65,10 @@ macro_rules! host_codes {
         /// `names_plugin` is about one plugin: its answer names it in
         /// `details.plugin_id`, and its text says it as `{plugin}`, which a
         /// client fills with the plugin's name. A code marked `retryable` is
-        /// a designed state answered with `Retry-After`, never a failure.
+        /// a designed state answered with `Retry-After`, never a failure; one
+        /// also marked `infrastructure` is an outage of what every request
+        /// needs (the database, the queue, storage), which an operator hears
+        /// of at warn ([`DesignedLevel`]).
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
         pub enum HostCode {
             $(
@@ -100,6 +115,28 @@ macro_rules! host_codes {
                 }
             }
 
+            /// Whether an answer with this code says infrastructure every
+            /// request needs is down: the database, the queue or storage.
+            pub const fn is_infrastructure_down(self) -> bool {
+                match self {
+                    $(Self::$variant => host_codes!(@has infrastructure; $($flag)*),)*
+                }
+            }
+
+            /// How the host logs an answer with this code, when it is a
+            /// designed state ([`Self::is_retryable`]): at warn for an
+            /// infrastructure outage, at debug for every other one; `None`
+            /// for any other code, which its status logs.
+            pub const fn designed_level(self) -> Option<DesignedLevel> {
+                if !self.is_retryable() {
+                    None
+                } else if self.is_infrastructure_down() {
+                    Some(DesignedLevel::Warn)
+                } else {
+                    Some(DesignedLevel::Debug)
+                }
+            }
+
             /// The code `code` is sent as, if it is a host code.
             pub fn of(code: &str) -> Option<HostCode> {
                 Self::ALL.iter().copied().find(|c| c.as_str() == code)
@@ -110,6 +147,7 @@ macro_rules! host_codes {
     (@has generic; generic $($rest:ident)*) => { true };
     (@has names_plugin; names_plugin $($rest:ident)*) => { true };
     (@has retryable; retryable $($rest:ident)*) => { true };
+    (@has infrastructure; infrastructure $($rest:ident)*) => { true };
     (@has $want:ident; $other:ident $($rest:ident)*) => {
         host_codes!(@has $want; $($rest)*)
     };
@@ -149,14 +187,14 @@ host_codes! {
     QueueOverloaded = "QUEUE_OVERLOADED", retryable;
     PluginUnavailable = "PLUGIN_UNAVAILABLE", retryable;
     PluginDisabled = "PLUGIN_DISABLED", names_plugin, retryable;
-    StorageUnavailable = "STORAGE_UNAVAILABLE", retryable;
+    StorageUnavailable = "STORAGE_UNAVAILABLE", retryable, infrastructure;
     /// The server's database cannot be reached or cannot serve connections.
-    DatabaseUnavailable = "DATABASE_UNAVAILABLE", retryable;
+    DatabaseUnavailable = "DATABASE_UNAVAILABLE", retryable, infrastructure;
     /// The server's database answers, but every connection the server keeps
     /// to it was in use: the server is busy, not down.
     DatabaseBusy = "DATABASE_BUSY", retryable;
     /// The server's message queue (Redis) cannot be reached.
-    QueueUnavailable = "QUEUE_UNAVAILABLE", retryable;
+    QueueUnavailable = "QUEUE_UNAVAILABLE", retryable, infrastructure;
     /// A plugin hook refused the request without a code of its own.
     PluginRejected = "PLUGIN_REJECTED";
     IdempotencyKeyInProgress = "IDEMPOTENCY_KEY_IN_PROGRESS";
