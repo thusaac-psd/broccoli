@@ -6,21 +6,42 @@
 -- look each one up. pg_authid is readable only by a superuser, so a
 -- superuser runs this file once, in Broccoli's database, with psql:
 --   psql -v ON_ERROR_STOP=1 -v app=broccoli -U postgres -d broccoli -f user-lookup.sql
--- The function answers only for roles that may log in and are not
--- superusers, and only the app role may call it.
+-- The function answers only for Broccoli's own logins: the app role that
+-- calls it (session_user, since PgBouncer runs auth_query as its auth_user)
+-- and the members of the plugin group role the server records in
+-- public.plugin_group_role. Any other role in the cluster, a superuser above
+-- all, gets no row, and only the app role may call it.
 CREATE SCHEMA IF NOT EXISTS pgbouncer;
 REVOKE ALL ON SCHEMA pgbouncer FROM PUBLIC;
 CREATE OR REPLACE FUNCTION pgbouncer.user_lookup(username text, OUT uname text, OUT phash text)
   RETURNS record
-  LANGUAGE sql STABLE SECURITY DEFINER
+  LANGUAGE plpgsql STABLE SECURITY DEFINER
   SET search_path = pg_catalog
 AS $$
-  SELECT rolname::text, rolpassword::text
-    FROM pg_authid
-   WHERE rolname = username
-     AND rolcanlogin
-     AND NOT rolsuper
-     AND (rolvaliduntil IS NULL OR rolvaliduntil > now())
+DECLARE
+  candidate oid;
+  ours boolean;
+BEGIN
+  SELECT a.oid, a.rolname::text, a.rolpassword::text INTO candidate, uname, phash
+    FROM pg_authid a
+   WHERE a.rolname = username
+     AND a.rolcanlogin
+     AND NOT a.rolsuper
+     AND (a.rolvaliduntil IS NULL OR a.rolvaliduntil > now());
+  ours := uname IS NOT NULL AND uname = session_user;
+  -- The plugin group's table exists once the server first migrated the
+  -- database, so the file applies before that.
+  IF uname IS NOT NULL AND NOT ours AND to_regclass('public.plugin_group_role') IS NOT NULL THEN
+    EXECUTE 'SELECT EXISTS (SELECT 1 FROM pg_auth_members m
+               JOIN public.plugin_group_role g ON m.roleid = g.name::regrole
+              WHERE m.member = $1)'
+      INTO ours USING candidate;
+  END IF;
+  IF NOT ours THEN
+    uname := NULL;
+    phash := NULL;
+  END IF;
+END
 $$;
 REVOKE ALL ON FUNCTION pgbouncer.user_lookup(text) FROM PUBLIC;
 GRANT USAGE ON SCHEMA pgbouncer TO :"app";

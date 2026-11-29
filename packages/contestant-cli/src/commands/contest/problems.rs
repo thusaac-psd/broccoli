@@ -135,8 +135,9 @@ fn download_problem(
     println!(
         "  Test it:  {}",
         style(format!(
-            "broccoli test <file> -c {} -p {} --local",
-            contest, problem_id
+            "broccoli test <file> -c {} -p '{}' --local",
+            contest,
+            broccoli_cli_core::resolve::problem_reference(problem_id)
         ))
         .dim()
     );

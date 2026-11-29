@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use common::db::DatabaseConnection;
 use tokio::sync::watch;
-use tracing::{error, info};
+use tracing::info;
 
 use crate::services::judging;
 
@@ -30,7 +30,7 @@ pub async fn run(
                             info!(server_id = %server_id, judgements = counts.judgements, code_runs = counts.code_runs, "Refreshed owned judging leases");
                         }
                     }
-                    Some(Err(e)) => error!(server_id = %server_id, error = %e, "Lease refresh failed"),
+                    Some(Err(e)) => common::db::log_failure("lease refresh", &e),
                     None => {}
                 }
             }

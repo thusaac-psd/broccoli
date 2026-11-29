@@ -537,6 +537,17 @@ pub fn build_router(state: AppState) -> anyhow::Result<axum::Router> {
                                 latency_ms = latency.as_millis() as u64,
                                 "response failed"
                             );
+                        } else if let Some(code) = crate::error::infrastructure_down(response) {
+                            if let Some(skipped) =
+                                crate::error::OUTAGE_WARNINGS.admit(code, std::time::Instant::now())
+                            {
+                                tracing::warn!(
+                                    code = code.as_str(),
+                                    status = response.status().as_u16(),
+                                    skipped,
+                                    "answered an infrastructure outage"
+                                );
+                            }
                         } else if crate::error::is_designed_state(response) {
                             tracing::debug!(
                                 status = response.status().as_u16(),

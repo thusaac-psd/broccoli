@@ -172,7 +172,7 @@ pub async fn run(state: AppState, config: TimerConfig, mut cancel: watch::Receiv
                 if let Some(Err(e)) =
                     common::deadline::bounded("dispatcher.plugin_timer", budget, tick_once(&state, &config)).await
                 {
-                    error!(error = %e, "Plugin timer tick failed");
+                    common::db::log_failure("plugin timer tick", &e);
                 }
             }
             changed = cancel.changed() => {
@@ -409,7 +409,7 @@ async fn release_unreached(db: &DatabaseConnection, rows: &[plugin_timer::Model]
         ))
         .await
     {
-        error!(error = %e, rows = rows.len(), "Failed to release unreached plugin timers");
+        common::db::log_failure("plugin timer release", &e);
     }
 }
 
@@ -474,7 +474,7 @@ async fn back_off_unanswered(
         ))
         .await
     {
-        error!(id = row.id, error = %e, "Failed to hand back an unanswered plugin timer");
+        common::db::log_failure("plugin timer hand-back", &e);
     }
 }
 
@@ -509,7 +509,7 @@ async fn delete_timer(db: &DatabaseConnection, row: &plugin_timer::Model) {
         .exec(db)
         .await
     {
-        error!(id = row.id, error = %e, "Failed to delete plugin_timer row after delivery");
+        common::db::log_failure("plugin timer delete after delivery", &e);
     }
 }
 

@@ -132,7 +132,6 @@ impl Dispatcher {
 
             handles.push(tokio::spawn(steal::run(
                 deps.state.clone(),
-                deps.server_id.clone(),
                 deps.config.lease_ttl_secs,
                 deps.config.steal_scan_interval_secs,
                 deps.config.steal_batch_size,

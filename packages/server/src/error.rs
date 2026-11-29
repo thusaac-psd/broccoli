@@ -615,7 +615,9 @@ impl IntoResponse for AppError {
 
         let plugin_caused = matches!(self, AppError::PluginFailed(_));
         let (status, body) = self.status_and_body();
-        let designed = HostCode::of(&body.code).is_some_and(HostCode::is_retryable);
+        let code = HostCode::of(&body.code);
+        let designed = code.is_some_and(HostCode::is_retryable);
+        let infrastructure = code.filter(|c| c.is_infrastructure_down());
 
         let mut response = if let Some(seconds) = retry_after {
             (status, [("Retry-After", seconds.to_string())], Json(body)).into_response()
@@ -627,6 +629,9 @@ impl IntoResponse for AppError {
         }
         if designed {
             response.extensions_mut().insert(DesignedState);
+        }
+        if let Some(code) = infrastructure {
+            response.extensions_mut().insert(InfrastructureDown(code));
         }
         response
     }
@@ -657,6 +662,26 @@ pub fn is_host_failure<B>(response: &axum::http::Response<B>) -> bool {
         && extensions.get::<DesignedState>().is_none()
 }
 
+/// Marks a designed-state answer that says infrastructure every request needs
+/// is down ([`HostCode::is_infrastructure_down`]): the access log warns of it,
+/// at most once a window for each code ([`OUTAGE_WARNINGS`]).
+#[derive(Debug, Clone, Copy)]
+pub struct InfrastructureDown(pub HostCode);
+
+/// The infrastructure outage `response` answers, if it answers one
+/// ([`InfrastructureDown`]).
+pub fn infrastructure_down<B>(response: &axum::http::Response<B>) -> Option<HostCode> {
+    response
+        .extensions()
+        .get::<InfrastructureDown>()
+        .map(|down| down.0)
+}
+
+/// The access log's window for infrastructure outage warnings, one per
+/// code ([`common::log_window`]).
+pub static OUTAGE_WARNINGS: std::sync::LazyLock<common::log_window::Warnings<HostCode>> =
+    std::sync::LazyLock::new(Default::default);
+
 /// Whether `response` answers a designed state ([`DesignedState`]).
 pub fn is_designed_state<B>(response: &axum::http::Response<B>) -> bool {
     response.extensions().get::<DesignedState>().is_some()
@@ -665,12 +690,15 @@ pub fn is_designed_state<B>(response: &axum::http::Response<B>) -> bool {
 impl From<DbErr> for AppError {
     fn from(err: DbErr) -> Self {
         match common::db::outage(&err) {
+            // The access log warns of the answer, once a window
+            // (`InfrastructureDown`).
             Some(common::db::Outage::Lost) => {
-                tracing::warn!("Database unavailable: {err}");
+                tracing::debug!("Database unavailable: {err}");
                 AppError::DatabaseUnavailable
             }
+            // A designed state: debug each time, a warning once a window.
             Some(common::db::Outage::Busy) => {
-                tracing::warn!("Database busy: {err}");
+                common::db::log_failure("request", &err);
                 AppError::DatabaseBusy
             }
             None => AppError::Internal(err.to_string()),
@@ -898,6 +926,42 @@ mod tests {
         assert!(is_host_failure(
             &AppError::Internal("x".into()).into_response()
         ));
+    }
+
+    /// An infrastructure outage is marked for the access log's warning, and
+    /// no other answer is: the mark follows the declared level of the code
+    /// the body carries (`HostCode::designed_level`).
+    #[tokio::test]
+    async fn only_an_infrastructure_outage_is_marked_for_a_warning() {
+        use broccoli_api_types::error::DesignedLevel;
+        let mut marked = Vec::new();
+        for answer in [
+            AppError::DatabaseUnavailable,
+            AppError::QueueUnavailable,
+            AppError::StorageUnavailable,
+            AppError::DatabaseBusy,
+            AppError::PluginUnavailable,
+            AppError::PluginNotLoadedHere("p".into()),
+            AppError::Overloaded { retry_after: 5 },
+            AppError::Internal("x".into()),
+        ] {
+            let response = answer.into_response();
+            let mark = infrastructure_down(&response);
+            let body = to_bytes(response.into_body(), 4096).await.unwrap();
+            let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            let code = HostCode::of(body["code"].as_str().unwrap());
+            let expected = code.filter(|c| c.designed_level() == Some(DesignedLevel::Warn));
+            assert_eq!(mark, expected, "{body}");
+            marked.extend(mark);
+        }
+        assert_eq!(
+            marked,
+            [
+                HostCode::DatabaseUnavailable,
+                HostCode::QueueUnavailable,
+                HostCode::StorageUnavailable
+            ]
+        );
     }
 
     /// A plugin's failure is a 500 the host does not log as its own: the

@@ -5,14 +5,13 @@
 use std::time::Duration;
 
 use tokio::sync::watch;
-use tracing::{error, info};
+use tracing::info;
 
 use crate::services::judging::{self, Abandoned, RetryBudget, Unit};
 use crate::state::AppState;
 
 pub async fn run(
     state: AppState,
-    server_id: String,
     lease_ttl_secs: u64,
     interval_secs: u64,
     batch_size: u32,
@@ -29,7 +28,7 @@ pub async fn run(
             _ = interval.tick() => {
                 let scan = scan_once(&state, abandoned, budget, batch_size);
                 if let Some(Err(e)) = common::deadline::bounded("dispatcher.steal", common::deadline::BACKGROUND_STEP, scan).await {
-                    error!(server_id = %server_id, error = %e, "Steal scan failed");
+                    common::db::log_any_failure("steal scan", &e);
                 }
             }
             changed = cancel.changed() => {
