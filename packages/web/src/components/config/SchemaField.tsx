@@ -557,8 +557,9 @@ export function SchemaField({
               <Input
                 id={fieldId}
                 // A secret its object requires with none stored to keep is
-                // entered before the form saves.
-                required={secret && required === true && !keeps}
+                // entered before the form saves; the form's own validation
+                // says so, so the browser's is not asked.
+                aria-required={secret && required === true && !keeps}
                 value={
                   showAsPlaceholder
                     ? ''
