@@ -71,6 +71,18 @@ wait_for 60 docker exec "$pg" psql -h 127.0.0.1 -U postgres -d broccoli -c 'SELE
   || fail "postgres did not start"
 docker exec -i "$pg" psql -v ON_ERROR_STOP=1 -v app=broccoli -U postgres -d broccoli -q \
   <"$root/release/pgbouncer/user-lookup.sql" || fail "user-lookup.sql did not apply"
+# A login role of something else in the same cluster, which the lookup must
+# never answer for.
+docker exec "$pg" psql -v ON_ERROR_STOP=1 -U postgres -d broccoli -q \
+  -c "CREATE ROLE foreign_login LOGIN PASSWORD 'foreign_secret'" || fail "could not create a foreign role"
+# lookup ROLE: the name the lookup answers for ROLE, asked as the app role the
+# way PgBouncer asks; empty when it answers nothing.
+lookup() {
+  docker exec -e PGPASSWORD=app_secret "$pg" psql -h 127.0.0.1 -U broccoli -d broccoli -Atc \
+    "SELECT uname FROM pgbouncer.user_lookup('$1') WHERE uname IS NOT NULL"
+}
+[ "$(lookup broccoli)" = broccoli ] || fail "the lookup does not answer for the app role"
+[ -z "$(lookup foreign_login)" ] || fail "the lookup answers for a role that is not Broccoli's"
 
 bouncer_port="$(free_port)"
 docker run -d --name "$bouncer" --network "$net" -p "127.0.0.1:$bouncer_port:5432" \
@@ -122,6 +134,12 @@ if ! wait_for 120 healthy; then
 fi
 grep -q '"Opened the plugin'"'"'s SQL pool","plugin_id":"print"' "$T/server.log" \
   || fail "the print plugin opened no SQL pool through PgBouncer"
+plugin_role="$(docker exec "$pg" psql -U postgres -d broccoli -Atc \
+  "SELECT m.rolname FROM pg_roles m JOIN pg_auth_members a ON a.member = m.oid \
+     JOIN plugin_group_role g ON a.roleid = g.name::regrole WHERE m.rolname LIKE '%plugin_print'")"
+[ -n "$plugin_role" ] || fail "no plugin role was provisioned"
+[ "$(lookup "$plugin_role")" = "$plugin_role" ] || fail "the lookup does not answer for $plugin_role"
+[ -z "$(lookup foreign_login)" ] || fail "the lookup answers for a foreign role once the server runs"
 if grep -q 'unsupported startup parameter' "$T/server.log"; then
   fail "a session sent a startup parameter PgBouncer refuses"
 fi

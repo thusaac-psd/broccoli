@@ -499,7 +499,9 @@ PgBouncer 1.26:
    ```
 
    It creates `pgbouncer.user_lookup`, which only the app role may call and
-   which answers only for login roles that are not superusers. Then set:
+   which answers only for Broccoli's own logins, the app role and the plugin
+   roles (members of the plugin group role the server records), never for
+   another role in the cluster or a superuser. Then set:
 
    ```ini
    auth_type = scram-sha-256
