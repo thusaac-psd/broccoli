@@ -28,15 +28,18 @@ pub(crate) trait PluginWrite {
     fn stands(&self) -> bool;
 }
 
-/// `status` and `verdict` end a unit as a system error. A plugin writes no
-/// `SystemError` status, so its system error is a terminal write with a
-/// `SystemError` verdict, whichever terminal status; the judging scans read
-/// a finished row by the same rule (`unit::system_error`).
-fn ends_in_system_error(
+/// `status` and `verdict` end a unit as a system error, by the one rule
+/// (`SubmissionLifecycle::ends_in_system_error`) the judging scans read a
+/// finished row by (`unit::system_error`). A write that sets no status ends
+/// nothing.
+pub(crate) fn ends_in_system_error(
     status: Option<SubmissionStatus>,
     verdict: &Option<Option<Verdict>>,
 ) -> bool {
-    status.is_some_and(|s| s.is_terminal()) && matches!(verdict, Some(Some(Verdict::SystemError)))
+    status.is_some_and(|s| {
+        s.lifecycle()
+            .ends_in_system_error(matches!(verdict, Some(Some(Verdict::SystemError))))
+    })
 }
 
 impl PluginWrite for SubmissionUpdate {

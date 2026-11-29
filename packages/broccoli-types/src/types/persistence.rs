@@ -79,7 +79,18 @@ impl SubmissionStatus {
     }
 
     pub fn is_terminal(&self) -> bool {
-        matches!(self, Self::Judged | Self::CompilationError)
+        self.lifecycle().is_terminal()
+    }
+
+    /// The lifecycle status this write sets.
+    pub fn lifecycle(self) -> crate::types::SubmissionLifecycle {
+        use crate::types::SubmissionLifecycle as L;
+        match self {
+            Self::Compiling => L::Compiling,
+            Self::Running => L::Running,
+            Self::Judged => L::Judged,
+            Self::CompilationError => L::CompilationError,
+        }
     }
 }
 

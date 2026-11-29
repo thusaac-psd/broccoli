@@ -213,16 +213,30 @@ impl Unit {
     }
 }
 
-/// SQL: the unit row `alias` finished as a system error in any shape: a
-/// `SystemError` status (the host's), or a terminal status with a
-/// `SystemError` verdict (a plugin's, as `plugin_writes::as_recorded` reads
-/// the write that ends it).
-fn system_error(alias: &str) -> String {
+/// SQL: the unit row `alias` finished as a system error: the SQL form of
+/// `SubmissionLifecycle::ends_in_system_error`, built from it (the statuses
+/// that end as one whatever the verdict, and those that do with a
+/// `SystemError` verdict), so the scans and `plugin_writes` read a row by one
+/// rule, pinned by `a_system_error_is_read_by_one_rule_in_sql_and_in_rust`.
+pub(crate) fn system_error(alias: &str) -> String {
+    let list = |pick: fn(&SubmissionStatus) -> bool| {
+        let quoted: Vec<String> = SubmissionStatus::ALL
+            .iter()
+            .filter(|s| pick(s))
+            .map(|s| format!("'{}'", s.as_str()))
+            .collect();
+        if quoted.is_empty() {
+            "(NULL)".to_string()
+        } else {
+            format!("({})", quoted.join(", "))
+        }
+    };
     format!(
-        "({alias}.status = '{system_error}' \
-          OR ({alias}.status IN {terminal} AND {alias}.verdict IS NOT DISTINCT FROM '{verdict}'))",
-        system_error = SubmissionStatus::SystemError,
-        terminal = StatusPhase::Terminal.sql_list(),
+        "({alias}.status IN {always} \
+          OR ({alias}.status IN {with_verdict} \
+              AND {alias}.verdict IS NOT DISTINCT FROM '{verdict}'))",
+        always = list(|s| s.ends_in_system_error(false)),
+        with_verdict = list(|s| s.ends_in_system_error(true) && !s.ends_in_system_error(false)),
         verdict = common::Verdict::SystemError,
     )
 }

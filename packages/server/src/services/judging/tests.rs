@@ -2331,3 +2331,56 @@ async fn work_whose_provider_is_loaded_nowhere_is_parked_until_a_replica_loads_i
         .unwrap();
     assert_eq!(claimed.units.len(), 1);
 }
+
+/// A unit ends as a system error by one rule
+/// (`SubmissionLifecycle::ends_in_system_error`): the judging scans read a
+/// finished row by its SQL form (`unit::system_error`), and a plugin's write
+/// is read by it too (`plugin_writes`), so the two never disagree on any
+/// status and verdict.
+#[tokio::test]
+async fn a_system_error_is_read_by_one_rule_in_sql_and_in_rust() {
+    let (_pg, db) = crate::test_support::postgres().await;
+    let verdicts = std::iter::once(None).chain(Verdict::ALL.iter().map(|v| Some(v.as_str())));
+    for status in SubmissionStatus::ALL {
+        for verdict in verdicts.clone() {
+            let sql = format!(
+                "SELECT {rule} AS ends FROM (VALUES ('{status}'::text, {verdict}::text)) \
+                 AS u(status, verdict)",
+                rule = super::unit::system_error("u"),
+                status = status.as_str(),
+                verdict = verdict.map_or("NULL".to_string(), |v| format!("'{v}'")),
+            );
+            let ends: bool = db
+                .query_one_raw(Statement::from_string(DbBackend::Postgres, sql))
+                .await
+                .unwrap()
+                .unwrap()
+                .try_get("", "ends")
+                .unwrap();
+            assert_eq!(
+                ends,
+                status.ends_in_system_error(verdict == Some(Verdict::SystemError.as_str())),
+                "{status:?} {verdict:?}"
+            );
+        }
+    }
+    // A plugin's write ends its unit by the same rule.
+    use broccoli_server_sdk::types::SubmissionStatus as Written;
+    for written in [
+        Written::Compiling,
+        Written::Running,
+        Written::Judged,
+        Written::CompilationError,
+    ] {
+        for system_error in [false, true] {
+            assert_eq!(
+                super::plugin_writes::ends_in_system_error(
+                    Some(written),
+                    &Some(system_error.then_some(broccoli_server_sdk::types::Verdict::SystemError)),
+                ),
+                written.lifecycle().ends_in_system_error(system_error),
+                "{written:?} {system_error}"
+            );
+        }
+    }
+}
