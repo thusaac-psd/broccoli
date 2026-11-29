@@ -99,9 +99,8 @@ pub async fn create_problem(
         .as_ref()
         .map(|sf| parse_submission_format(sf, &known_languages))
         .transpose()?;
-    validate_key(
+    crate::models::problem::validate_default_contest_type(
         &state,
-        Provided::ContestType,
         "default_contest_type",
         &default_contest_type,
     )
@@ -419,7 +418,8 @@ pub async fn update_problem(
         None => None,
     };
     if let Some(ref ct) = payload.default_contest_type {
-        validate_key(&state, Provided::ContestType, "default_contest_type", ct).await?;
+        crate::models::problem::validate_default_contest_type(&state, "default_contest_type", ct)
+            .await?;
     }
 
     if payload == UpdateProblemRequest::default() {

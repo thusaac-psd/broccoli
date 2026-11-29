@@ -58,7 +58,7 @@ async fn fixture(app: &TestApp) -> Fixture {
     app.register_for_contest(governed, &contestant).await;
     for sql in [
         format!(
-            "UPDATE plugin SET governs = '{{\"visibility\": true, \"contest_types\": [\"{GOVERNED_TYPE}\"], \"problem_types\": [], \"checker_formats\": [], \"languages\": [], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": []}}' \
+            "UPDATE plugin SET governs = '{{\"visibility\": true, \"contest_types\": [\"{GOVERNED_TYPE}\"], \"problem_types\": [], \"checker_formats\": [], \"languages\": [], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": [], \"practice_contest_types\": [], \"config_namespaces\": [], \"outside_contest\": []}}' \
              WHERE id = '{PLUGIN}'"
         ),
         // The replica that loaded the plugin registered the type, so it

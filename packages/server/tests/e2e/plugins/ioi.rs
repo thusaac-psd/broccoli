@@ -1658,9 +1658,11 @@ async fn ioi_scoreboard_uses_time_taken_as_score_tiebreaker() {
 /// judged ends its session at once and hands that judgement back instead of
 /// failing it: it waits queued, spending neither retry budget and never
 /// showing a `SystemError`, while the contestant sees its outcome withheld
-/// for the disabled plugin, and the operator sees why it waits. A new submission or code run of the type, to
-/// the contest or as practice, is refused with `CONTEST_TYPE_DISABLED`, which
-/// is not a retry-later answer, and the problem names the outage. Enabling the
+/// for the disabled plugin, and the operator sees why it waits. A new
+/// submission to the contest or a code run of the type is refused with
+/// `CONTEST_TYPE_DISABLED`, and the problem names the outage; a practice
+/// submission is refused as `PRACTICE_NOT_JUDGED`, since IOI judges only
+/// contests, which no enable changes. Enabling the
 /// plugin again judges the parked submission to its verdict.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_submission_cut_by_disabling_its_contest_plugin_waits_and_is_judged_once_enabled() {
@@ -1773,15 +1775,14 @@ async fn held_judging() -> HeldJudging {
     app.add_problem_to_contest(contest_id, problem_id, &admin)
         .await;
     app.register_for_contest(contest_id, &contestant).await;
-    // Practice submissions of the problem are IOI submissions too.
-    let res = app
-        .patch_with_token(
-            &format!("/api/v1/problems/{problem_id}"),
-            &json!({"default_contest_type": "ioi"}),
-            &admin,
-        )
-        .await;
-    assert_eq!(res.status, 200, "{}", res.text);
+    // The problem's practice work is IOI's too: a default stored before IOI
+    // declared it judges no practice (the API refuses to set it now), so its
+    // code runs go to IOI and its practice submissions are refused.
+    exec(
+        &app,
+        &format!("UPDATE problem SET default_contest_type = 'ioi' WHERE id = {problem_id}"),
+    )
+    .await;
 
     app.log_statuses().await;
     // Hold every operation in the queue, so the judging session is started
@@ -1940,9 +1941,8 @@ async fn cut_by_a_disable(change: Change) {
             &admin,
         )
         .await;
-    assert_eq!(res.status, 503, "{}", res.text);
-    assert_eq!(res.body["code"], "CONTEST_TYPE_DISABLED", "{}", res.text);
-    assert_eq!(res.body["details"]["plugin_id"], "ioi", "{}", res.text);
+    assert_eq!(res.status, 409, "{}", res.text);
+    assert_eq!(res.body["code"], "PRACTICE_NOT_JUDGED", "{}", res.text);
     let res = app
         .post_with_token(
             &format!("/api/v1/problems/{problem_id}/code-runs"),

@@ -345,6 +345,8 @@ mod secret_ref {
                 ("token".to_string(), "secret_not_stored".to_string()),
                 "{what}: {body}"
             );
+            // An optional secret may be cleared instead.
+            assert_eq!(body["details"]["fields"][0]["required"], false, "{body}");
         }
 
         let (status, rotated) = save(&app, &admin, &path, json!({ "token": "second" })).await;
@@ -451,6 +453,8 @@ mod secret_ref {
         .await;
         assert_eq!(status, 400, "a renamed station keeps nothing: {body}");
         assert_eq!(refused(&body).1, "secret_not_stored", "{body}");
+        // A required secret is entered again, never cleared.
+        assert_eq!(body["details"]["fields"][0]["required"], true, "{body}");
 
         let (status, kept) = save(
             &app,
@@ -967,6 +971,89 @@ mod not_served_here {
             assert_eq!(entry["config"], serde_json::Value::Null, "{path}: {entry}");
             assert_eq!(entry["config_withheld"], true, "{path}: {entry}");
             assert_eq!(entry["unavailable"], code, "{path}: {entry}");
+        }
+
+        // It lists every namespace the plugin declares at the scope, stored
+        // or not, withheld the same way, and none it does not declare there.
+        for (path, declared, undeclared) in [
+            (
+                routes::problem_config(fx.problem),
+                &["anywhere", "bundled", "checked", "judged", "keyed"][..],
+                &[][..],
+            ),
+            (
+                routes::contest_config(fx.contest),
+                &["anywhere", "bundled", "judged"][..],
+                &["checked", "keyed"][..],
+            ),
+            (
+                routes::contest_problem_config(fx.contest, fx.problem),
+                &["anywhere"][..],
+                &["bundled", "checked"][..],
+            ),
+        ] {
+            let res = b.get_with_token(&path, &fx.admin).await;
+            assert_eq!(res.status, 200, "{path}: {}", res.text);
+            let listed = |namespace: &str| {
+                res.body
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|e| e["plugin_id"] == "server-plugin" && e["namespace"] == namespace)
+                    .cloned()
+            };
+            for namespace in declared {
+                let entry = listed(namespace)
+                    .unwrap_or_else(|| panic!("{path} lists {namespace}: {}", res.text));
+                assert_eq!(entry["config_withheld"], true, "{path}: {entry}");
+                assert_eq!(entry["unavailable"], code, "{path}: {entry}");
+            }
+            for namespace in undeclared {
+                assert!(listed(namespace).is_none(), "{path} lists {namespace}");
+            }
+        }
+
+        // The cascade of each resource names each namespace the plugin
+        // declares at its scope, withheld by the same answer.
+        for (path, declared) in [
+            (
+                format!("/api/v1/problems/{}/config/cascade", fx.problem),
+                &["anywhere", "bundled", "checked", "judged", "keyed"][..],
+            ),
+            (
+                format!("/api/v1/contests/{}/config/cascade", fx.contest),
+                &["anywhere", "bundled", "judged"][..],
+            ),
+            (
+                format!(
+                    "/api/v1/contests/{}/problems/{}/config/cascade",
+                    fx.contest, fx.problem
+                ),
+                &["anywhere"][..],
+            ),
+        ] {
+            let res = b.get_with_token(&path, &fx.admin).await;
+            assert_eq!(res.status, 200, "{path}: {}", res.text);
+            let mine: Vec<&serde_json::Value> = res
+                .body
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|e| e["plugin_id"] == "server-plugin")
+                .collect();
+            let names: Vec<&str> = mine
+                .iter()
+                .map(|e| e["namespace"].as_str().unwrap())
+                .collect();
+            assert_eq!(names, declared, "{path}: {}", res.text);
+            for entry in mine {
+                assert_eq!(entry["unavailable"], code, "{path}: {entry}");
+                assert_eq!(
+                    entry["effective"]["levels"],
+                    json!({"contest": null, "contest_problem": null, "plugin": null, "problem": null}),
+                    "no stored row shows: {path}: {entry}"
+                );
+            }
         }
     }
 
@@ -2006,7 +2093,7 @@ mod unknown_checks {
                  ('zzz-governor', TRUE, 1, NOW(), '{{\"visibility\": false, \
                    \"contest_types\": [\"{contest_type}\"], \"problem_types\": [\"{problem_type}\"], \
                    \"checker_formats\": [], \"languages\": [], \"unchecked_problem_types\": [], \
-                   \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": []}}')"
+                   \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": [], \"practice_contest_types\": [], \"config_namespaces\": [], \"outside_contest\": []}}')"
             ))
             .await
             .unwrap();

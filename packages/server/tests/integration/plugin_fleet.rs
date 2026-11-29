@@ -653,7 +653,7 @@ async fn a_missing_visibility_plugin_fails_closed_only_for_its_contest_types() {
     // The plugin, when it last loaded, registered the `fleet-only` type.
     for sql in [
         format!(
-            "UPDATE plugin SET governs = '{{\"visibility\": true, \"contest_types\": [\"fleet-only\"], \"problem_types\": [], \"checker_formats\": [], \"languages\": [], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": []}}' \
+            "UPDATE plugin SET governs = '{{\"visibility\": true, \"contest_types\": [\"fleet-only\"], \"problem_types\": [], \"checker_formats\": [], \"languages\": [], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": [], \"practice_contest_types\": [], \"config_namespaces\": [], \"outside_contest\": []}}' \
              WHERE id = '{PLUGIN}'"
         ),
         // The replica that loaded the plugin registered the type, so it
@@ -704,7 +704,7 @@ async fn a_disabled_visibility_plugin_fails_closed_for_its_contest_types() {
     assert_eq!(res.status, 200, "{}", res.text);
     for sql in [
         format!(
-            "UPDATE plugin SET governs = '{{\"visibility\": true, \"contest_types\": [\"fleet-only\"], \"problem_types\": [], \"checker_formats\": [], \"languages\": [], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": []}}' \
+            "UPDATE plugin SET governs = '{{\"visibility\": true, \"contest_types\": [\"fleet-only\"], \"problem_types\": [], \"checker_formats\": [], \"languages\": [], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": [], \"practice_contest_types\": [], \"config_namespaces\": [], \"outside_contest\": []}}' \
              WHERE id = '{PLUGIN}'"
         ),
         // The replica that loaded the plugin registered the type, so it
@@ -768,12 +768,12 @@ async fn a_type_another_enabled_plugin_provides_is_not_withheld_by_a_disabled_on
     assert_eq!(res.status, 200, "{}", res.text);
     for sql in [
         format!(
-            "UPDATE plugin SET governs = '{{\"visibility\": true, \"contest_types\": [\"fleet-only\"], \"problem_types\": [], \"checker_formats\": [], \"languages\": [], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": []}}' \
+            "UPDATE plugin SET governs = '{{\"visibility\": true, \"contest_types\": [\"fleet-only\"], \"problem_types\": [], \"checker_formats\": [], \"languages\": [], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": [], \"practice_contest_types\": [], \"config_namespaces\": [], \"outside_contest\": []}}' \
              WHERE id = '{PLUGIN}'"
         ),
         // Another plugin provides the same type and is enabled.
         "INSERT INTO plugin (id, is_enabled, generation, updated_at, governs) VALUES \
-         ('second-provider', TRUE, 1, NOW(), '{\"visibility\": false, \"contest_types\": [\"fleet-only\"], \"problem_types\": [], \"checker_formats\": [], \"languages\": [], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": []}')"
+         ('second-provider', TRUE, 1, NOW(), '{\"visibility\": false, \"contest_types\": [\"fleet-only\"], \"problem_types\": [], \"checker_formats\": [], \"languages\": [], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": [], \"practice_contest_types\": [], \"config_namespaces\": [], \"outside_contest\": []}')"
             .to_string(),
         // The replica that loaded the plugin registered the type, so it
         // reports the type loaded.
@@ -854,7 +854,7 @@ async fn a_plugin_lists_its_running_contests_while_disabled() {
     let running = a.create_contest(&token, "Running", true, true).await;
     for sql in [
         format!(
-            "UPDATE plugin SET governs = '{{\"visibility\": false, \"contest_types\": [\"fleet-only\"], \"problem_types\": [], \"checker_formats\": [], \"languages\": [], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": []}}' \
+            "UPDATE plugin SET governs = '{{\"visibility\": false, \"contest_types\": [\"fleet-only\"], \"problem_types\": [], \"checker_formats\": [], \"languages\": [], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": [], \"practice_contest_types\": [], \"config_namespaces\": [], \"outside_contest\": []}}' \
              WHERE id = '{PLUGIN}'"
         ),
         format!("UPDATE contest SET contest_type = 'fleet-only' WHERE id = {running}"),
@@ -960,7 +960,7 @@ async fn a_missing_visibility_plugin_also_hides_its_contests_problems_outside_th
         format!(
             "INSERT INTO plugin (id, is_enabled, generation, updated_at, governs) VALUES \
              ('{PLUGIN}', TRUE, 1, NOW(), \
-              '{{\"visibility\": true, \"contest_types\": [\"fleet-only\"], \"problem_types\": [], \"checker_formats\": [], \"languages\": [], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": []}}')"
+              '{{\"visibility\": true, \"contest_types\": [\"fleet-only\"], \"problem_types\": [], \"checker_formats\": [], \"languages\": [], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": [], \"practice_contest_types\": [], \"config_namespaces\": [], \"outside_contest\": [\"problem\"]}}')"
         ),
         // The replica that loaded the plugin registered the type, so it
         // reports the type loaded.
@@ -1308,7 +1308,7 @@ async fn work_on_a_problem_type_whose_evaluator_is_disabled_is_refused_and_parke
     for sql in [
         "INSERT INTO plugin (id, is_enabled, generation, updated_at, governs) VALUES \
          ('evaluator-off', FALSE, 1, NOW(), \
-          '{\"visibility\": false, \"contest_types\": [], \"problem_types\": [\"evaluated-x\"], \"checker_formats\": [], \"languages\": [], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": []}')"
+          '{\"visibility\": false, \"contest_types\": [], \"problem_types\": [\"evaluated-x\"], \"checker_formats\": [], \"languages\": [], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": [], \"practice_contest_types\": [], \"config_namespaces\": [], \"outside_contest\": []}')"
             .to_string(),
         format!(
             "UPDATE problem SET problem_type = 'evaluated-x', is_public = TRUE WHERE id = {problem_id}"
@@ -1384,7 +1384,7 @@ async fn a_problem_whose_evaluator_is_disabled_names_what_closes_its_submissions
         .await;
     for sql in [
         "INSERT INTO plugin (id, is_enabled, generation, updated_at, governs) VALUES \
-         ('off-evaluator', FALSE, 1, NOW(), '{\"visibility\": false, \"contest_types\": [], \"problem_types\": [\"closed-type\"], \"checker_formats\": [], \"languages\": [], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": []}')"
+         ('off-evaluator', FALSE, 1, NOW(), '{\"visibility\": false, \"contest_types\": [], \"problem_types\": [\"closed-type\"], \"checker_formats\": [], \"languages\": [], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": [], \"practice_contest_types\": [], \"config_namespaces\": [], \"outside_contest\": []}')"
             .to_string(),
         format!("UPDATE problem SET problem_type = 'closed-type' WHERE id = {problem_id}"),
     ] {
@@ -1421,7 +1421,7 @@ async fn a_problem_whose_languages_are_all_disabled_names_the_language_plugin() 
         .await;
     for sql in [
         "INSERT INTO plugin (id, is_enabled, generation, updated_at, governs) VALUES \
-         ('off-languages', FALSE, 1, NOW(), '{\"visibility\": false, \"contest_types\": [], \"problem_types\": [], \"checker_formats\": [], \"languages\": [\"closed-lang\"], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": []}')"
+         ('off-languages', FALSE, 1, NOW(), '{\"visibility\": false, \"contest_types\": [], \"problem_types\": [], \"checker_formats\": [], \"languages\": [\"closed-lang\"], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": [], \"practice_contest_types\": [], \"config_namespaces\": [], \"outside_contest\": []}')"
             .to_string(),
         format!(
             "UPDATE problem SET submission_format = '{{\"closed-lang\": [\"main.x\"]}}' \
@@ -1470,7 +1470,7 @@ async fn a_replica_lacking_a_plugin_a_fresh_peer_serves_is_not_ready() {
         .execute_raw(Statement::from_string(
             DbBackend::Postgres,
             "INSERT INTO plugin (id, is_enabled, generation, updated_at, governs) VALUES \
-             ('route-plugin', TRUE, 1, NOW(), '{\"visibility\": false, \"contest_types\": [], \"problem_types\": [], \"checker_formats\": [], \"languages\": [], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": []}')",
+             ('route-plugin', TRUE, 1, NOW(), '{\"visibility\": false, \"contest_types\": [], \"problem_types\": [], \"checker_formats\": [], \"languages\": [], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": [], \"practice_contest_types\": [], \"config_namespaces\": [], \"outside_contest\": []}')",
         ))
         .await
         .unwrap();
@@ -1538,4 +1538,195 @@ async fn a_replica_lacking_a_plugin_a_fresh_peer_serves_is_not_ready() {
         "a stale peer is not listed: {}",
         res.text
     );
+}
+
+/// A problem's checker source belongs to its checker format's fleet-wide
+/// provider, found through the `checker_source` namespace the fleet recorded
+/// for it: a server that does not serve that plugin refuses every route of
+/// the source by the plugin's name, never as a format without a source.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_checker_source_routes_by_its_fleet_wide_provider() {
+    use sea_orm::{ConnectionTrait, DbBackend, Statement};
+    let app = TestApp::spawn().await;
+    let token = admin(&app).await;
+    let problem = app.create_problem(&token, "Checked elsewhere").await;
+    for sql in [
+        "INSERT INTO plugin (id, is_enabled, generation, updated_at, governs) VALUES \
+         ('far-checkers', TRUE, 1, NOW(), \
+          '{\"visibility\": false, \"contest_types\": [], \"problem_types\": [], \"checker_formats\": [\"far-format\"], \"languages\": [], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": [], \"practice_contest_types\": [], \
+            \"config_namespaces\": [{\"namespace\": \"source\", \"scopes\": [\"problem\"], \"checker_source\": true}], \"outside_contest\": []}')"
+            .to_string(),
+        "INSERT INTO plugin_replica (server_id, plugins, provides, state_at, heartbeat_at) \
+         VALUES ('a-peer', '{\"far-checkers\": {\"status\": \"loaded\", \"generation\": 1}}', \
+                 '{\"checker_formats\": {\"far-format\": [\"far-checkers\"]}}', NOW(), NOW())"
+            .to_string(),
+        format!("UPDATE problem SET checker_format = 'far-format' WHERE id = {problem}"),
+    ] {
+        app.db
+            .execute_raw(Statement::from_string(DbBackend::Postgres, sql))
+            .await
+            .unwrap();
+    }
+    let path = format!("{}/checker-source", routes::problem(problem));
+    let refused = |res: &crate::common::TestResponse, code: &str, what: &str| {
+        assert_eq!(res.status, 503, "{what}: {}", res.text);
+        assert_eq!(res.body["code"], code, "{what}: {}", res.text);
+        assert_eq!(
+            res.body["details"]["plugin_id"], "far-checkers",
+            "{what}: {}",
+            res.text
+        );
+    };
+    let body = json!({ "files": [{ "filename": "checker.cpp", "content": "int main() {}" }] });
+    for (code, retire) in [
+        ("PLUGIN_NOT_LOADED_HERE", false),
+        ("PLUGIN_NOT_LOADED", true),
+    ] {
+        if retire {
+            server::plugin_fleet::retire(&app.db, "a-peer")
+                .await
+                .unwrap();
+        }
+        plugin_lifecycle::reconcile(&app.state).await.unwrap();
+        refused(&app.put_with_token(&path, &body, &token).await, code, "PUT");
+        refused(&app.get_with_token(&path, &token).await, code, "GET");
+        refused(&app.delete_with_token(&path, &token).await, code, "DELETE");
+    }
+}
+
+/// A contest type judges practice only when the manifest of its fleet-wide
+/// provider declares it (`[server] practice_contest_types`): only such a type
+/// is offered (`RegistriesResponse::practice_contest_types`) and accepted as a
+/// problem's default contest type, refused otherwise as a bad field, and a
+/// practice submission under a type that judges none is refused before it is
+/// queued, naming the type, never left to end in a system error.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_contest_type_judges_practice_only_when_its_provider_declares_it() {
+    use sea_orm::{ConnectionTrait, DbBackend, Statement};
+
+    let a = TestApp::spawn().await;
+    let token = admin(&a).await;
+    let governs = |contest_type: &str, practice: bool| {
+        json!({
+            "visibility": false, "contest_types": [contest_type], "problem_types": [],
+            "checker_formats": [], "languages": [], "unchecked_problem_types": [],
+            "hooks": [], "judging_inputs": [], "checker_languages": [],
+            "practice_contest_types": if practice { vec![contest_type] } else { vec![] },
+            "config_namespaces": [], "outside_contest": [],
+        })
+    };
+    for (id, contest_type, practice) in [
+        ("practice-judge", "practice-type", true),
+        ("contest-judge", "contest-only", false),
+    ] {
+        a.db.execute_raw(Statement::from_string(
+            DbBackend::Postgres,
+            format!(
+                "INSERT INTO plugin (id, is_enabled, generation, updated_at, governs) \
+                 VALUES ('{id}', TRUE, 1, NOW(), '{}')",
+                governs(contest_type, practice)
+            ),
+        ))
+        .await
+        .unwrap();
+        a.state
+            .registries
+            .contest_type_registry
+            .write()
+            .await
+            .insert(
+                contest_type.into(),
+                server::registry::ContestTypeHandlers {
+                    plugin_id: id.into(),
+                    submission_fn: "noop".into(),
+                    code_run_fn: "noop".into(),
+                    submission_admission: false,
+                },
+            );
+    }
+    plugin_lifecycle::reconcile(&a.state).await.unwrap();
+
+    let registries = a.get_with_token("/api/v1/plugins/registries", &token).await;
+    assert_eq!(registries.status, 200, "{}", registries.text);
+    let practice = registries.body["practice_contest_types"].clone();
+    assert!(
+        practice
+            .as_array()
+            .unwrap()
+            .contains(&json!("practice-type")),
+        "{practice}"
+    );
+    assert!(
+        !practice
+            .as_array()
+            .unwrap()
+            .contains(&json!("contest-only")),
+        "{practice}"
+    );
+
+    let create = |contest_type: &str| {
+        json!({
+            "title": "Practice", "content": "## Description\nSolve this.",
+            "time_limit": 1000, "memory_limit": 262144, "problem_type": "standard",
+            "default_contest_type": contest_type, "checker_format": "exact", "is_public": true,
+        })
+    };
+    let refused = a
+        .post_with_token(routes::PROBLEMS, &create("contest-only"), &token)
+        .await;
+    assert_eq!(refused.status, 400, "{}", refused.text);
+    assert!(
+        refused.text.contains("default_contest_type"),
+        "a field error: {}",
+        refused.text
+    );
+    let created = a
+        .post_with_token(routes::PROBLEMS, &create("practice-type"), &token)
+        .await;
+    assert_eq!(created.status, 201, "{}", created.text);
+    let problem_id = created.id();
+    let update = a
+        .patch_with_token(
+            &format!("{}/{problem_id}", routes::PROBLEMS),
+            &json!({"default_contest_type": "contest-only"}),
+            &token,
+        )
+        .await;
+    assert_eq!(update.status, 400, "{}", update.text);
+
+    // A problem stored with a type that judges no practice (it was chosen
+    // before its plugin said so) takes no practice submission.
+    a.db.execute_raw(Statement::from_string(
+        DbBackend::Postgres,
+        format!("UPDATE problem SET default_contest_type = 'contest-only' WHERE id = {problem_id}"),
+    ))
+    .await
+    .unwrap();
+    let submitted = a
+        .post_with_token(
+            &routes::problem_submissions(problem_id),
+            &json!({
+                "files": [{"filename": "main.cpp", "content": "int main() {}"}],
+                "language": "cpp",
+            }),
+            &token,
+        )
+        .await;
+    assert_eq!(submitted.status, 409, "{}", submitted.text);
+    assert_eq!(
+        submitted.body["code"], "PRACTICE_NOT_JUDGED",
+        "{}",
+        submitted.text
+    );
+    let queued: i64 =
+        a.db.query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            format!("SELECT count(*) AS n FROM submission WHERE problem_id = {problem_id}"),
+        ))
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get("", "n")
+        .unwrap();
+    assert_eq!(queued, 0, "nothing is queued");
 }

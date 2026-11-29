@@ -118,6 +118,7 @@ pub async fn list_registries(
         )
         .await,
         contest_types,
+        practice_contest_types: crate::models::problem::practice_contest_types(&state).await,
         languages,
         evaluators,
         contest_type_handlers,

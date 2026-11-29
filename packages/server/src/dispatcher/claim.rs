@@ -23,7 +23,7 @@ use sea_orm::sqlx::postgres::PgListener;
 
 use crate::services::plugin_config_cache::PluginConfigCache;
 use tokio::sync::{Notify, watch};
-use tracing::{error, info, warn};
+use tracing::{info, warn};
 
 use crate::dispatcher::permits::DispatcherReservation;
 use crate::services::judging;
@@ -134,7 +134,7 @@ async fn claim_loop(
                             }
                         }
                         Err(e) => {
-                            error!(server_id = %server_id, error = %e, "Claim pass failed");
+                            common::db::log_any_failure("claim pass", &e);
                             break;
                         }
                     }

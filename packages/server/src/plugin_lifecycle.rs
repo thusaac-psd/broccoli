@@ -183,7 +183,7 @@ fn mismatch(published: Option<&Fingerprint>, local: Option<&Fingerprint>) -> Opt
 ///
 /// One shape on both sides: Rust needs every key (`visibility` and each
 /// kind's list, named by `providers::field`), and the `plugin_governs_shape`
-/// check (migration m0017) stores only rows with exactly those keys, so the
+/// check (migrations m0017, m0025) stores only rows with exactly those keys, so the
 /// SQL that reads `plugin.governs` and this struct never see different rows.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Governs {
@@ -213,6 +213,77 @@ pub struct Governs {
     /// problem's checker language is derived from them and its stored source
     /// wherever it is needed (`providers::checker_language_sql`).
     pub checker_languages: Vec<CheckerLanguage>,
+    /// The config namespaces its manifest declares, each with the scopes it
+    /// is configured at, sorted: a replica that does not serve it still lists
+    /// each of them at a target, withheld, with why.
+    pub config_namespaces: Vec<DeclaredNamespace>,
+    /// The kinds of resource its visibility query declares deciding outside
+    /// any contest (`[[server.queries]] outside_contest`), sorted: while it
+    /// cannot answer, only these stay withheld when read outside its
+    /// contests.
+    pub outside_contest: Vec<plugin_core::manifest::VisibilityKind>,
+    /// The contest types its manifest declares judge practice
+    /// (`[server] practice_contest_types`), sorted: a type judges a problem
+    /// outside any contest only when its fleet-wide provider lists it here
+    /// ([`PluginLifecycle::judges_practice`]).
+    pub practice_contest_types: Vec<String>,
+}
+
+/// One config namespace a manifest declares, with the scopes it is
+/// configured at ([`Governs::config_namespaces`]).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+pub struct DeclaredNamespace {
+    pub namespace: String,
+    /// The scopes, each as `ConfigScope::as_str` names it, sorted.
+    pub scopes: Vec<String>,
+    /// It holds a problem's checker source (`ConfigNamespace::checker_source`):
+    /// the checker-source routes find it here on a server that does not load
+    /// the plugin.
+    pub checker_source: bool,
+}
+
+/// The config namespaces `manifest` declares, as [`Governs::config_namespaces`]
+/// records them.
+pub fn declared_config_namespaces(
+    manifest: &plugin_core::manifest::PluginManifest,
+) -> Vec<DeclaredNamespace> {
+    let mut namespaces: Vec<DeclaredNamespace> = manifest
+        .config
+        .iter()
+        .map(|(namespace, declared)| {
+            let mut scopes: Vec<String> = declared
+                .scopes
+                .iter()
+                .map(|s| s.as_str().to_string())
+                .collect();
+            scopes.sort();
+            scopes.dedup();
+            DeclaredNamespace {
+                namespace: namespace.clone(),
+                scopes,
+                checker_source: declared.checker_source,
+            }
+        })
+        .collect();
+    namespaces.sort();
+    namespaces
+}
+
+/// The kinds `manifest`'s visibility query declares deciding outside any
+/// contest, as [`Governs::outside_contest`] records them.
+pub fn declared_outside_contest(
+    manifest: &plugin_core::manifest::PluginManifest,
+) -> Vec<plugin_core::manifest::VisibilityKind> {
+    let mut kinds: Vec<_> = manifest
+        .server
+        .iter()
+        .flat_map(|server| &server.queries)
+        .filter(|query| query.topic == "visibility")
+        .flat_map(|query| query.outside_contest.iter().copied())
+        .collect();
+    kinds.sort();
+    kinds.dedup();
+    kinds
 }
 
 /// One extension a plugin's checker source compiles in a language, for one
@@ -702,6 +773,29 @@ impl PluginLifecycle {
     /// recorded it is disabled; `Unknown` when none ever recorded it. The
     /// one rule every replica resolves a key by (see `providers::resolve`);
     /// `providers::provider` states it in SQL.
+    /// Whether `contest_type` judges practice, a submission to a problem
+    /// outside any contest: its fleet-wide provider's manifest declares it
+    /// (`Governs::practice_contest_types`). While every provider is disabled,
+    /// whether the plugins that record it declare it; a type no plugin
+    /// records is not refused here (an unknown key is never closed: whoever
+    /// takes its work fails it visibly).
+    pub fn judges_practice(&self, contest_type: &str) -> bool {
+        use crate::providers::FleetProvider;
+        let provider = self.provider(Provided::ContestType, contest_type);
+        let Ok(governs) = self.governs.read() else {
+            return true;
+        };
+        let declares = |g: &Governs| g.practice_contest_types.iter().any(|t| t == contest_type);
+        match provider {
+            FleetProvider::Plugin(id) => governs.get(&id).is_some_and(declares),
+            FleetProvider::Closed => governs
+                .values()
+                .filter(|g| g.provides.provides(Provided::ContestType, contest_type))
+                .any(declares),
+            FleetProvider::Unknown => true,
+        }
+    }
+
     pub fn provider(&self, kind: Provided, key: &str) -> crate::providers::FleetProvider {
         use crate::providers::FleetProvider;
         let Ok(governs) = self.governs.read() else {
@@ -806,23 +900,30 @@ impl PluginLifecycle {
     /// Why plugin `plugin_id`, known not to be loaded here, cannot serve,
     /// by the one fleet decision ([`Self::decision`]): the fleet disabled it;
     /// it is enabled and a ready replica serves its published version, to
-    /// which the gateway sends the retry (`NotLoadedHere`); this replica is
-    /// still applying its newest publish, or the fleet is not read yet, so a
-    /// retry here may serve (`Unavailable`); or no ready replica serves it,
-    /// which is the fleet's state, not this replica's (`NotLoaded`). This is
+    /// which the gateway sends the retry (`NotLoadedHere`); a replica, this
+    /// one or a peer, is still applying its newest publish, or the fleet is
+    /// not read yet, so a retry soon may serve (`Unavailable`); only replicas
+    /// that are not ready serve it, so the gateway sends no browser there
+    /// (`ServedUnready`); or no replica serves it, which is the fleet's
+    /// state, not this replica's (`NotLoaded`). This is
     /// the one place they are told apart, so every answer about a plugin
     /// that is out (`AppError::from`) names the plugin unless a retry here
     /// may serve.
     pub fn outage(&self, plugin_id: &str) -> PluginOutage {
         let plugin_id = plugin_id.to_string();
         if !self.is_desired_enabled(&plugin_id) {
-            PluginOutage::Disabled { plugin_id }
-        } else if self.loaded_nowhere(&plugin_id) {
-            PluginOutage::NotLoaded { plugin_id }
-        } else if self.served_by_ready_peer(&plugin_id) {
-            PluginOutage::NotLoadedHere { plugin_id }
-        } else if self.settling_here(&plugin_id) || self.decision().is_none() {
+            return PluginOutage::Disabled { plugin_id };
+        }
+        if self.served_by_ready_peer(&plugin_id) {
+            return PluginOutage::NotLoadedHere { plugin_id };
+        }
+        let Some(decision) = self.decision() else {
+            return PluginOutage::Unavailable;
+        };
+        if self.settling_here(&plugin_id) || decision.settling(&plugin_id) {
             PluginOutage::Unavailable
+        } else if decision.served(&plugin_id) {
+            PluginOutage::ServedUnready { plugin_id }
         } else {
             PluginOutage::NotLoaded { plugin_id }
         }
@@ -1789,6 +1890,9 @@ async fn loaded_governs(state: &AppState, plugin_id: &str) -> Governs {
         hooks: declared.hooks,
         judging_inputs: declared.judging_inputs,
         checker_languages: declared.checker_languages,
+        config_namespaces: declared.config_namespaces,
+        outside_contest: declared.outside_contest,
+        practice_contest_types: declared.practice_contest_types,
     }
 }
 
@@ -1800,15 +1904,28 @@ struct Declared {
     hooks: Vec<HookTopic>,
     judging_inputs: Vec<String>,
     checker_languages: Vec<CheckerLanguage>,
+    config_namespaces: Vec<DeclaredNamespace>,
+    outside_contest: Vec<plugin_core::manifest::VisibilityKind>,
+    practice_contest_types: Vec<String>,
 }
 
 impl Declared {
     fn of(manifest: &plugin_core::manifest::PluginManifest) -> Self {
+        let mut practice_contest_types: Vec<String> = manifest
+            .server
+            .as_ref()
+            .map(|server| server.practice_contest_types.clone())
+            .unwrap_or_default();
+        practice_contest_types.sort();
+        practice_contest_types.dedup();
         Self {
             visibility: declares_visibility(manifest),
             hooks: declared_hooks(manifest),
             judging_inputs: declared_judging_inputs(manifest),
             checker_languages: declared_checker_languages(manifest),
+            config_namespaces: declared_config_namespaces(manifest),
+            outside_contest: declared_outside_contest(manifest),
+            practice_contest_types,
         }
     }
 }
@@ -2834,11 +2951,13 @@ mod tests {
             serde_json::json!({"visibility": false, "contest_types": ["x"]}),
             serde_json::json!({
                 "visibility": false, "contest_types": [], "problem_types": [], "checker_formats": [],
-                "languages": [], "unchecked_problem_types": [], "hooks": [], "judging_inputs": [], "checker_languages": [], "host_locale": null,
+                "languages": [], "unchecked_problem_types": [], "hooks": [], "judging_inputs": [], "checker_languages": [], "practice_contest_types": [], "config_namespaces": [], "outside_contest": [], "host_locale": null,
             }),
             serde_json::json!({
                 "visibility": "no", "contest_types": [], "problem_types": [], "checker_formats": [],
                 "languages": [], "unchecked_problem_types": [], "hooks": [], "judging_inputs": [], "checker_languages": [],
+            "practice_contest_types": [], "config_namespaces": [],
+            "outside_contest": [],
             }),
             serde_json::json!([]),
         ] {
@@ -2862,6 +2981,13 @@ mod tests {
             }],
             judging_inputs: vec!["checker".into()],
             checker_languages: vec![],
+            config_namespaces: vec![DeclaredNamespace {
+                namespace: "x".into(),
+                scopes: vec!["problem".into()],
+                checker_source: true,
+            }],
+            outside_contest: vec![plugin_core::manifest::VisibilityKind::Problem],
+            practice_contest_types: vec!["t".into()],
         };
         write(serde_json::to_value(&whole).unwrap())
             .await
@@ -3002,8 +3128,8 @@ mod tests {
         );
 
         // A peer serves only b: each lacks the other's, and the tie-break
-        // keeps "here" ("here" < "there") ready, so b is refused as the
-        // fleet's state, not as routed elsewhere.
+        // keeps "here" ("here" < "there") ready, so b is refused as served
+        // only by a server that is not ready, not as routed elsewhere.
         lifecycle.set_fleet_peers(FleetPeers {
             server_id: "here".into(),
             peers: vec![peer(
@@ -3017,7 +3143,7 @@ mod tests {
         assert!(lifecycle.ready());
         assert_eq!(
             lifecycle.outage("b"),
-            PluginOutage::NotLoaded {
+            PluginOutage::ServedUnready {
                 plugin_id: "b".into()
             }
         );
@@ -3148,23 +3274,53 @@ mod tests {
     }
 
     /// A plugin is out as loaded nowhere only while no live replica serves
-    /// it, whatever keys it last recorded: one a live replica serves is out
-    /// on this replica alone, which a retry elsewhere may serve.
+    /// it and none is still applying its newest publish: just after an
+    /// enable, while the fleet read predates it, a retry soon may serve, so
+    /// the answer is the short `Unavailable`, never loaded nowhere.
     #[test]
-    fn a_plugin_is_loaded_nowhere_only_while_no_live_replica_serves_it() {
-        let lifecycle = PluginLifecycle::default();
+    fn a_plugin_is_loaded_nowhere_only_once_the_fleet_has_applied_its_publish() {
+        let lifecycle = PluginLifecycle::reporting(
+            [("p".to_string(), state(ReplicaPluginStatus::NotInstalled))].into(),
+        );
         lifecycle.set_desired("p", true);
+        lifecycle.set_generation("p", 1);
         // Before the fleet is read nothing is out as loaded nowhere.
         assert_eq!(lifecycle.outage("p"), PluginOutage::Unavailable);
+        let peer = |generation: i64, status: ReplicaPluginStatus| FleetPeers {
+            server_id: "here".into(),
+            peers: vec![(
+                "there".into(),
+                [(
+                    "p".to_string(),
+                    ReplicaPluginState {
+                        generation,
+                        ..state(status)
+                    },
+                )]
+                .into(),
+            )],
+        };
+        // The enable is newer than the peer's last report, and the fleet's
+        // serving snapshot lacks p: the peer is still applying it.
         lifecycle.set_fleet_serving(["q".to_string()].into());
+        lifecycle.set_fleet_peers(peer(0, ReplicaPluginStatus::NotInstalled));
+        assert_eq!(lifecycle.outage("p"), PluginOutage::Unavailable);
+        // The peer has applied it and serves it: this replica sends it there.
+        lifecycle.set_fleet_peers(peer(1, ReplicaPluginStatus::Loaded));
+        assert_eq!(
+            lifecycle.outage("p"),
+            PluginOutage::NotLoadedHere {
+                plugin_id: "p".into()
+            }
+        );
+        // The peer has applied it and failed: no server serves it.
+        lifecycle.set_fleet_peers(peer(1, ReplicaPluginStatus::Failed));
         assert_eq!(
             lifecycle.outage("p"),
             PluginOutage::NotLoaded {
                 plugin_id: "p".into()
             }
         );
-        lifecycle.set_fleet_serving(["p".to_string()].into());
-        assert_eq!(lifecycle.outage("p"), PluginOutage::Unavailable);
         lifecycle.set_desired("p", false);
         assert_eq!(
             lifecycle.outage("p"),
@@ -3172,6 +3328,40 @@ mod tests {
                 plugin_id: "p".into()
             }
         );
+    }
+
+    /// A contest type judges practice exactly when its fleet-wide provider
+    /// declares it: another plugin's declaration for the same type does not
+    /// count while that plugin is not the provider, every provider disabled
+    /// goes by what the recording plugins declare, and a type no plugin
+    /// records is not refused.
+    #[test]
+    fn a_contest_type_judges_practice_by_its_fleet_providers_declaration() {
+        let lifecycle = PluginLifecycle::default();
+        let governs = |practice: bool| Governs {
+            provides: Provides {
+                contest_types: vec!["t".into()],
+                ..Provides::default()
+            },
+            practice_contest_types: if practice { vec!["t".into()] } else { vec![] },
+            ..Governs::default()
+        };
+        lifecycle.set_governs("a-contest", governs(false));
+        lifecycle.set_governs("b-contest", governs(true));
+        lifecycle.set_desired("a-contest", true);
+        lifecycle.set_desired("b-contest", true);
+        assert!(!lifecycle.judges_practice("t"), "the provider sorts first");
+        lifecycle.set_desired("a-contest", false);
+        assert!(
+            lifecycle.judges_practice("t"),
+            "the next provider declares it"
+        );
+        lifecycle.set_desired("b-contest", false);
+        assert!(
+            lifecycle.judges_practice("t"),
+            "closed: a recording plugin declares it"
+        );
+        assert!(lifecycle.judges_practice("unknown"));
     }
 
     /// A language whose fleet-wide provider is enabled but loaded on no live
