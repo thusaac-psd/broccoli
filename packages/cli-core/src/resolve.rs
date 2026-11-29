@@ -16,10 +16,11 @@ pub fn contest_id(client: &Client, input: &str) -> anyhow::Result<ContestId> {
         return Ok(id);
     }
 
+    // The server's search keeps the contests whose title contains `q`, over
+    // every contest the caller can see rather than one page of them.
     let contests = client
-        .list_contests()
-        .context("Failed to list contests to resolve the name")?
-        .data;
+        .contests(Some(q))
+        .context("Failed to list contests to resolve the name")?;
     let lower = q.to_lowercase();
 
     let exact = contests_named(&contests, q);
@@ -66,10 +67,7 @@ pub fn offline_contest_id(input: &str) -> Option<ContestId> {
 
 /// The contests `input` names exactly: by id, or by title ignoring case, the
 /// way a contest reference does before it falls back to part of a title.
-pub fn contests_named<'a>(
-    contests: &'a [ContestListItem],
-    input: &str,
-) -> Vec<&'a ContestListItem> {
+fn contests_named<'a>(contests: &'a [ContestListItem], input: &str) -> Vec<&'a ContestListItem> {
     let q = input.trim().to_lowercase();
     contests
         .iter()
@@ -77,12 +75,48 @@ pub fn contests_named<'a>(
         .collect()
 }
 
+/// A contest `input` names exactly.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NamedContest {
+    pub id: ContestId,
+    pub title: String,
+}
+
+/// The contest `input` names exactly, if any: the contest whose id it is,
+/// else one whose whole title it is, ignoring case. Unlike [`contest_id`], an
+/// id is checked against the server, since text that is only a number may
+/// still be meant as something else.
+pub fn contest_named(client: &Client, input: &str) -> anyhow::Result<Option<NamedContest>> {
+    if let Some(id) = offline_contest_id(input) {
+        match client.get_contest(id) {
+            Ok(contest) => {
+                return Ok(Some(NamedContest {
+                    id,
+                    title: contest.title,
+                }));
+            }
+            Err(crate::client::ClientError::Api(e)) if e.status == 404 => {}
+            Err(e) => return Err(e).context("Failed to look up the contest"),
+        }
+    }
+    let contests = client
+        .contests(Some(input))
+        .context("Failed to list contests")?;
+    Ok(contests_named(&contests, input)
+        .first()
+        .map(|c| NamedContest {
+            id: ContestId::from_server(c.id),
+            title: c.title.clone(),
+        }))
+}
+
 /// A contest problem a reference resolved to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedProblem {
     pub id: ProblemId,
     pub label: String,
-    pub title: String,
+    /// `None` while the contest's plugin withholds it.
+    pub title: Option<String>,
 }
 
 impl ResolvedProblem {
@@ -95,7 +129,7 @@ impl ResolvedProblem {
 
 impl std::fmt::Display for ResolvedProblem {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{} ({})", self.label, self.title)
+        f.write_str(&crate::model::ProblemTitle(self.title.as_deref()).after(&self.label))
     }
 }
 
@@ -143,7 +177,7 @@ pub fn problem(
     match_problem(&problems, input).map(|p| ResolvedProblem {
         id: ProblemId::from_server(p.problem_id),
         label: p.label.clone(),
-        title: crate::model::problem_title(p).to_string(),
+        title: p.problem_title.clone(),
     })
 }
 
@@ -174,12 +208,10 @@ fn match_problem<'a>(
     });
     match (by_label, by_position) {
         (Some(a), Some(b)) if a.problem_id != b.problem_id => bail!(
-            "'{q}' is both the label of {} ({}) and the position of {} ({}). \
+            "'{q}' is both the label of {} and the position of {}. \
              Use the label, or #<id> for a problem id.",
-            a.label,
-            crate::model::problem_title(a),
-            b.label,
-            crate::model::problem_title(b)
+            crate::model::problem_title(a).after(&a.label),
+            crate::model::problem_title(b).after(&b.label)
         ),
         (Some(p), _) | (None, Some(p)) => return Ok(p),
         (None, None) => {}
@@ -219,7 +251,7 @@ fn match_problem<'a>(
             "'{}' matches several problems: {}. Use the label.",
             q,
             many.iter()
-                .map(|p| format!("{} ({})", p.label, crate::model::problem_title(p)))
+                .map(|p| crate::model::problem_title(p).after(&p.label))
                 .collect::<Vec<_>>()
                 .join(", ")
         ),
@@ -229,7 +261,7 @@ fn match_problem<'a>(
 fn available(problems: &[crate::api::contest::ContestProblemResponse]) -> String {
     problems
         .iter()
-        .map(|p| format!("{} ({})", p.label, crate::model::problem_title(p)))
+        .map(|p| crate::model::problem_title(p).after(&p.label))
         .collect::<Vec<_>>()
         .join(", ")
 }
@@ -289,6 +321,28 @@ mod tests {
             p(11, "B", 2, "Subarrays"),
             p(12, "C", 5, "Graph Walk"),
         ]
+    }
+
+    /// A title the contest's plugin withholds reads as unavailable once,
+    /// wherever it is shown: after its label, or on its own.
+    #[test]
+    fn a_withheld_title_reads_as_unavailable_without_doubled_parentheses() {
+        let mut withheld = p(13, "D", 6, "");
+        withheld.problem_title = None;
+        let problems = [p(10, "A", 0, "Two Sum"), withheld.clone()];
+        let err = match_problem(&problems, "nothing").unwrap_err().to_string();
+        assert!(err.contains("A (Two Sum), D (title unavailable)"), "{err}");
+        assert!(!err.contains("(("), "{err}");
+        assert_eq!(
+            crate::model::problem_title(&withheld).to_string(),
+            "(title unavailable)"
+        );
+        let resolved = super::ResolvedProblem {
+            id: crate::ids::ProblemId::from_server(13),
+            label: "D".into(),
+            title: None,
+        };
+        assert_eq!(resolved.to_string(), "D (title unavailable)");
     }
 
     fn id(problems: &[ContestProblemResponse], q: &str) -> i32 {
