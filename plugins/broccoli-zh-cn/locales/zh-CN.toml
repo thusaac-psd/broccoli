@@ -1346,6 +1346,8 @@
 'apiError.REGISTRATION_CLOSED' = "注册已关闭，请联系组织者获取账号。"
 'apiError.CONTEST_TYPE_LOCKED' = "比赛已有提交，比赛类型不能再更改。"
 'apiError.PRACTICE_NOT_JUDGED' = "此题目的比赛类型只评测比赛中的提交，因此不接受练习提交。"
+'apiError.PLUGIN_SQL_CONTENDED' = "数据库正常应答，但插件的数据库查询一直找不到空闲连接，因此评测已停止重试。"
+'apiError.PLUGIN_SQL_CONNECTION_LOST' = "数据库正常应答，但插件的数据库连接一再被切断，因此评测已停止重试。"
 'apiError.CONTEST_TYPE_DISABLED' = "评测此比赛类型的插件「{plugin}」已被停用，请联系管理员启用。"
 'apiError.CONFIG_NAMESPACE_NOT_FOUND' = "该插件在此处没有这项设置。请刷新页面，插件可能已更新。"
 'apiError.JUDGED_ON_OTHER_INPUTS' = "此版本评测时使用的测试数据、限制、检查器或文件此后已被修改。"

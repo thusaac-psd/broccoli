@@ -384,7 +384,9 @@ a failover or a connection reaper ended its backend): the platform's too, so
 it is handed back (`DispatchFault::ConnectionLost`), but only
 `LOSS_HANDBACKS` (5) times per unit, counted on the unit's row
 (`lost_handbacks`), and after that it is a failure judging the submission,
-within its retry budget. The cap bounds the one route a plugin has to end its
+within its retry budget, recorded as `PLUGIN_SQL_CONNECTION_LOST` (and
+contention past its cap as `PLUGIN_SQL_CONTENDED`), never as a host database
+outage the host database did not have. The cap bounds the one route a plugin has to end its
 own backend: the plugin SQL guard refuses the statements that would
 (`pg_terminate_backend`, `pg_cancel_backend`, `pg_signal_backend`), but
 dynamic SQL escapes a text guard. One rule records it,

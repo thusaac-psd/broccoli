@@ -218,6 +218,16 @@ impl HandBackCap {
         }
     }
 
+    /// The code a failure past the cap is recorded with: the plugin's SQL
+    /// kept failing this way while the host database answered, so it names
+    /// that, never a host database outage.
+    pub(crate) fn exhausted_code(self) -> HostCode {
+        match self {
+            Self::Contention => HostCode::PluginSqlContended,
+            Self::ConnectionLost => HostCode::PluginSqlConnectionLost,
+        }
+    }
+
     /// The unit column counting them.
     pub(crate) fn column(self) -> &'static str {
         match self {

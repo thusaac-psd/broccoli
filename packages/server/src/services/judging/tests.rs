@@ -1577,9 +1577,14 @@ async fn work_handed_back_for_an_outage_waits_before_it_is_claimed_again() {
 async fn a_capped_attempt_is_handed_back_only_up_to_its_cap() {
     use super::fault::HandBackCap;
     let (_pg, db) = crate::test_support::postgres().await;
+    // Past its cap the failure names the plugin's own SQL, not a host
+    // database outage: the host database answered throughout.
     for (cap, code) in [
-        (HandBackCap::Contention, HostCode::DatabaseBusy),
-        (HandBackCap::ConnectionLost, HostCode::DatabaseUnavailable),
+        (HandBackCap::Contention, HostCode::PluginSqlContended),
+        (
+            HandBackCap::ConnectionLost,
+            HostCode::PluginSqlConnectionLost,
+        ),
     ] {
         new_submission(&db).await;
         let failure = || {

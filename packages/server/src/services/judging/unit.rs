@@ -1361,10 +1361,16 @@ pub(crate) async fn fail_dispatch(
             return hand_back(db, unit, id, judge_epoch, None, outage).await;
         }
         // The unit used its hand-backs for this cause: the failure is the
-        // submission's to spend a retry on.
+        // submission's to spend a retry on, recorded as what the plugin's
+        // SQL kept meeting, not as a host database outage.
         past_cap = DispatchFailure {
+            code: cap.exhausted_code(),
+            message: format!(
+                "{} (after {} hand-backs for it)",
+                failure.message,
+                cap.limit()
+            ),
             class: SystemErrorClass::Judging,
-            ..failure.clone()
         };
         &past_cap
     } else {
