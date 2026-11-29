@@ -410,6 +410,67 @@ mod rate_limiting {
 
         assert_eq!(res.status, 201);
     }
+
+    #[tokio::test]
+    async fn a_parallel_burst_is_admitted_exactly_up_to_the_limit() {
+        let app = TestApp::spawn_with_options(SpawnOptions {
+            rate_limit_per_minute: Some(5),
+            ..Default::default()
+        })
+        .await;
+        let admin_token = app
+            .create_user_with_role("admin1", "pass1234", "admin")
+            .await;
+        let problem_id = app.create_problem(&admin_token, "Test Problem").await;
+        let user_token = app.create_authenticated_user("user1", "pass1234").await;
+        let body = valid_submission_body("cpp");
+        let route = routes::problem_submissions(problem_id);
+
+        let burst = (0..20).map(|_| app.post_with_token(&route, &body, &user_token));
+        let statuses: Vec<u16> = futures::future::join_all(burst)
+            .await
+            .into_iter()
+            .map(|res| res.status)
+            .collect();
+
+        assert_eq!(
+            statuses.iter().filter(|s| **s == 201).count(),
+            5,
+            "{statuses:?}"
+        );
+        assert_eq!(
+            statuses.iter().filter(|s| **s == 429).count(),
+            15,
+            "{statuses:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_refused_request_still_spends_its_place() {
+        let app = TestApp::spawn_with_options(SpawnOptions {
+            rate_limit_per_minute: Some(2),
+            ..Default::default()
+        })
+        .await;
+        let admin_token = app
+            .create_user_with_role("admin1", "pass1234", "admin")
+            .await;
+        let problem_id = app.create_problem(&admin_token, "Test Problem").await;
+        let user_token = app.create_authenticated_user("user1", "pass1234").await;
+        let body = valid_submission_body("cpp");
+
+        for _ in 0..2 {
+            let res = app
+                .post_with_token(&routes::problem_submissions(i32::MAX), &body, &user_token)
+                .await;
+            assert_eq!(res.status, 404, "{}", res.text);
+        }
+        let res = app
+            .post_with_token(&routes::problem_submissions(problem_id), &body, &user_token)
+            .await;
+        assert_eq!(res.status, 429, "{}", res.text);
+        assert_eq!(res.body["code"], "RATE_LIMITED");
+    }
 }
 
 mod submission_listing {
@@ -666,6 +727,127 @@ mod submission_listing {
             }
         }
         assert_eq!(seen, created);
+    }
+
+    /// A status-sorted page resumes after the status its last row was shown
+    /// at: that row changing status while the list is walked skips no other
+    /// row.
+    #[tokio::test]
+    async fn a_status_sort_resumes_where_the_page_ended_when_its_last_row_changes_status() {
+        use sea_orm::ConnectionTrait;
+        let app = TestApp::spawn().await;
+        let admin_token = app
+            .create_user_with_role("cursor_admin", "pass1234", "admin")
+            .await;
+        let problem_id = app.create_problem(&admin_token, "Cursor Problem").await;
+        let mut ids = Vec::new();
+        for status in ["CompilationError", "Judged", "Judged", "SystemError"] {
+            let id = app
+                .create_submission(problem_id, &admin_token, "cpp", "int main() {}")
+                .await;
+            app.db
+                .execute_unprepared(&format!(
+                    "UPDATE submission SET status = '{status}' WHERE id = {id}"
+                ))
+                .await
+                .unwrap();
+            ids.push(id);
+        }
+        let list = |cursor: Option<&str>| {
+            let url = match cursor {
+                Some(c) => format!(
+                    "{}?per_page=2&sort_by=status&sort_order=asc&cursor={c}",
+                    routes::SUBMISSIONS
+                ),
+                None => format!(
+                    "{}?per_page=2&sort_by=status&sort_order=asc",
+                    routes::SUBMISSIONS
+                ),
+            };
+            let app = &app;
+            let token = admin_token.clone();
+            async move {
+                let res = app.get_with_token(&url, &token).await;
+                assert_eq!(res.status, 200, "{}", res.text);
+                res
+            }
+        };
+        let page_ids = |res: &test_support::TestResponse| -> Vec<i32> {
+            res.body["data"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|s| s["id"].as_i64().unwrap() as i32)
+                .collect()
+        };
+
+        let first = list(None).await;
+        assert_eq!(page_ids(&first), ids[..2]);
+        let cursor = first.body["pagination"]["next_cursor"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        app.db
+            .execute_unprepared(&format!(
+                "UPDATE submission SET status = 'SystemError' WHERE id = {}",
+                ids[1]
+            ))
+            .await
+            .unwrap();
+
+        let second = list(Some(&cursor)).await;
+        let cursor = second.body["pagination"]["next_cursor"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let third = list(Some(&cursor)).await;
+        assert_eq!(
+            third.body["pagination"]["has_more"], false,
+            "{}",
+            third.text
+        );
+        let rest: Vec<i32> = [page_ids(&second), page_ids(&third)].concat();
+        // The other Judged row is not skipped; the changed row is listed
+        // again, at its new status.
+        assert_eq!(rest, [ids[2], ids[1], ids[3]]);
+    }
+
+    /// A cursor is the server's: one with its position edited is refused.
+    #[tokio::test]
+    async fn an_edited_cursor_is_refused() {
+        use base64::Engine;
+        use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+        let app = TestApp::spawn().await;
+        let admin_token = app
+            .create_user_with_role("cursor_admin", "pass1234", "admin")
+            .await;
+        let problem_id = app.create_problem(&admin_token, "Cursor Problem").await;
+        for _ in 0..3 {
+            app.create_submission(problem_id, &admin_token, "cpp", "int main() {}")
+                .await;
+        }
+        let res = app
+            .get_with_token(&format!("{}?per_page=1", routes::SUBMISSIONS), &admin_token)
+            .await;
+        let cursor = res.body["pagination"]["next_cursor"].as_str().unwrap();
+        let (payload, tag) = cursor.split_once('.').unwrap();
+        let mut position: serde_json::Value =
+            serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload).unwrap()).unwrap();
+        position["at"]["shown"]["id"] = json!(i32::MAX);
+        let forged = format!(
+            "{}.{tag}",
+            URL_SAFE_NO_PAD.encode(serde_json::to_vec(&position).unwrap())
+        );
+
+        let res = app
+            .get_with_token(
+                &format!("{}?per_page=1&cursor={forged}", routes::SUBMISSIONS),
+                &admin_token,
+            )
+            .await;
+        assert_eq!(res.status, 400, "{}", res.text);
+        assert_eq!(res.body["code"], "VALIDATION_ERROR");
     }
 }
 
@@ -927,6 +1109,7 @@ mod judgement_history {
 
     async fn seed_history(app: &TestApp, username: &str, problem_id: i32) -> (i32, i32, i32) {
         let now = Utc::now();
+
         let user_model = user::Entity::find()
             .filter(user::Column::Username.eq(username))
             .one(&app.db)
@@ -1032,6 +1215,21 @@ mod judgement_history {
             .expect("insert test case result");
         }
 
+        // Judged against the problem's inputs as the fixture leaves them, as a
+        // dispatch stamps it.
+        {
+            use sea_orm::ConnectionTrait;
+            app.db
+                .execute_raw(sea_orm::Statement::from_sql_and_values(
+                    sea_orm::DbBackend::Postgres,
+                    "UPDATE submission_judgement SET inputs_version = \
+                       (SELECT inputs_version FROM problem WHERE id = $1) \
+                     WHERE submission_id = $2",
+                    [problem_id.into(), submission.id.into()],
+                ))
+                .await
+                .expect("stamp the inputs version");
+        }
         (submission_id, old.id, current.id)
     }
 
@@ -1334,6 +1532,217 @@ mod judgement_history {
             .expect("load applied judgement")
             .expect("applied judgement exists");
         assert!(applied.is_current);
+    }
+
+    /// A judgement a rejudge replaced before it got a verdict is superseded:
+    /// its own state, listed as such, never a system error, and never
+    /// applicable, since applying it would show a result it never had.
+    #[tokio::test]
+    async fn a_superseded_judgement_is_listed_as_superseded_and_cannot_be_applied() {
+        let app = TestApp::spawn().await;
+        let admin_token = app
+            .create_user_with_role("admin_superseded", "pass1234", "admin")
+            .await;
+        let problem_id = app.create_problem(&admin_token, "Superseded").await;
+        let res = app
+            .post_with_token(
+                &routes::problem_submissions(problem_id),
+                &json!({
+                    "files": [{"filename": "main.cpp", "content": "int main() {}"}],
+                    "language": "cpp",
+                }),
+                &admin_token,
+            )
+            .await;
+        assert_eq!(res.status, 201, "{}", res.text);
+        let submission_id = res.body["id"].as_i64().unwrap() as i32;
+        let superseded = submission_judgement::Entity::find()
+            .filter(submission_judgement::Column::SubmissionId.eq(submission_id))
+            .one(&app.db)
+            .await
+            .unwrap()
+            .unwrap();
+        let res = app
+            .post_with_token(
+                &routes::submission_rejudge(submission_id),
+                &json!({"apply_immediately": true}),
+                &admin_token,
+            )
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+
+        let res = app
+            .get_with_token(&routes::submission_judgements(submission_id), &admin_token)
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        let listed = res
+            .body
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|j| j["id"] == superseded.id)
+            .cloned()
+            .unwrap();
+        assert_eq!(listed["status"], "Superseded", "{listed}");
+        assert_eq!(listed["is_finalized"], true, "{listed}");
+
+        let res = app
+            .post_with_token(
+                &routes::submission_judgement_apply(submission_id, superseded.id),
+                &json!({}),
+                &admin_token,
+            )
+            .await;
+        assert_eq!(res.status, 400, "{}", res.text);
+        let current = submission_judgement::Entity::find_by_id(superseded.id)
+            .one(&app.db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            !current.is_current,
+            "the superseded judgement stays history"
+        );
+    }
+
+    /// A judgement judged against inputs the problem has since changed (its
+    /// test data, limits, checker format, additional files or a problem
+    /// config such as its checker source) would show its verdicts beside
+    /// inputs it was not judged with: applying it is refused with
+    /// `JUDGED_ON_OTHER_INPUTS` unless the request says `force=true`, and a
+    /// forced apply marks the judgement for staff as judged on earlier
+    /// inputs.
+    #[tokio::test]
+    async fn applying_a_judgement_made_before_an_inputs_change_needs_force_and_is_marked() {
+        let app = TestApp::spawn().await;
+        let admin_token = app
+            .create_user_with_role("admin_jhist_data", "pass1234", "admin")
+            .await;
+        let changes: [&str; 6] = [
+            "test data",
+            "time limit",
+            "checker format",
+            "additional file",
+            "problem config",
+            "plugin config",
+        ];
+        for change in changes {
+            let problem_id = app.create_problem(&admin_token, change).await;
+            let (submission_id, old_judgement_id, _current) =
+                seed_history(&app, "admin_jhist_data", problem_id).await;
+            match change {
+                "test data" => {
+                    app.create_test_case(problem_id, &admin_token).await;
+                }
+                "time limit" | "checker format" => {
+                    let patch = if change == "time limit" {
+                        json!({"time_limit": 4321})
+                    } else {
+                        json!({"checker_format": "lines"})
+                    };
+                    let res = app
+                        .patch_with_token(&routes::problem(problem_id), &patch, &admin_token)
+                        .await;
+                    assert!(res.status < 300, "{change}: {}", res.text);
+                }
+                "additional file" => {
+                    let res = app
+                        .upload_additional_file(
+                            problem_id,
+                            "grader.cpp",
+                            b"int grade();".to_vec(),
+                            "cpp",
+                            &admin_token,
+                        )
+                        .await;
+                    assert!(res.status < 300, "{change}: {}", res.text);
+                }
+                "plugin config" => {
+                    // A plugin-scope config of a judging input of the plugin
+                    // that judges it (the provider of its contest type).
+                    use sea_orm::ConnectionTrait;
+                    app.db
+                        .execute_unprepared(
+                            "INSERT INTO plugin (id, is_enabled, generation, updated_at, \
+                                                 governs) \
+                             VALUES ('standard-judge', TRUE, 0, NOW(), \
+                                     '{\"visibility\": false, \"contest_types\": [\"standard\"], \
+                                       \"problem_types\": [], \"checker_formats\": [], \
+                                       \"languages\": [], \"unchecked_problem_types\": [], \
+                                       \"hooks\": [], \"judging_inputs\": [\"limits\"], \
+                                       \"checker_languages\": []}') \
+                             ON CONFLICT (id) DO NOTHING; \
+                             INSERT INTO plugin_config (scope, ref_id, namespace, config, \
+                                                        position, updated_at) \
+                             VALUES ('plugin', 'standard-judge', 'limits', '{}', 0, NOW()) \
+                             ON CONFLICT (scope, ref_id, namespace) \
+                               DO UPDATE SET config = '{\"k\": 1}'",
+                        )
+                        .await
+                        .unwrap();
+                }
+                _ => {
+                    use sea_orm::ConnectionTrait;
+                    app.db
+                        .execute_unprepared(
+                            // A config of a namespace its plugin declares
+                            // judging reads.
+                            &format!(
+                                "INSERT INTO plugin (id, is_enabled, generation, updated_at, \
+                                                     governs) \
+                                 VALUES ('inputs-plugin', TRUE, 0, NOW(), \
+                                         '{{\"visibility\": false, \"contest_types\": [], \
+                                           \"problem_types\": [], \"checker_formats\": [], \
+                                           \"languages\": [], \"unchecked_problem_types\": [], \
+                                           \"hooks\": [], \"judging_inputs\": [\"checker\"], \"checker_languages\": []}}'); \
+                                 INSERT INTO plugin_config (scope, ref_id, namespace, config, \
+                                                            position, updated_at) \
+                                 VALUES ('problem', '{problem_id}', 'inputs-plugin:checker', \
+                                         '{{}}', 0, NOW())"
+                            ),
+                        )
+                        .await
+                        .unwrap();
+                }
+            }
+
+            let apply = routes::submission_judgement_apply(submission_id, old_judgement_id);
+            let res = app.post_with_token(&apply, &json!({}), &admin_token).await;
+            assert_eq!(res.status, 409, "{change}: {}", res.text);
+            assert_eq!(
+                res.body["code"], "JUDGED_ON_OTHER_INPUTS",
+                "{change}: {}",
+                res.text
+            );
+            let kept = submission_judgement::Entity::find_by_id(old_judgement_id)
+                .one(&app.db)
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(!kept.is_current, "{change}: refused, nothing changed");
+            assert!(!kept.judged_on_earlier_inputs);
+
+            let res = app
+                .post_with_token(&format!("{apply}?force=true"), &json!({}), &admin_token)
+                .await;
+            assert_eq!(res.status, 200, "{change}: {}", res.text);
+            let history = app
+                .get_with_token(&routes::submission_judgements(submission_id), &admin_token)
+                .await;
+            assert_eq!(history.status, 200, "{}", history.text);
+            let applied = history
+                .body
+                .as_array()
+                .expect("the judgements")
+                .iter()
+                .find(|j| j["id"] == old_judgement_id)
+                .unwrap_or_else(|| panic!("{change}: {}", history.text));
+            assert_eq!(
+                applied["judged_on_earlier_inputs"], true,
+                "{change}: staff see the forced apply: {}",
+                history.text
+            );
+        }
     }
 
     #[tokio::test]
@@ -2920,9 +3329,10 @@ mod rejudge_lifecycle {
     }
 
     /// Every judgement of a submission gets its own `judge_epoch`, even when a deferred
-    /// rejudge is followed by an immediate one, and applying a judgement never moves the
-    /// submission's epoch backwards. The epoch fences late worker results and keys the
-    /// `after_judging` hook dedupe, so two judgements must never share one.
+    /// rejudge is followed by an immediate one, and after an apply. Applying a judgement
+    /// shows that judgement's own epoch on the submission and still advances
+    /// `max_judge_epoch`, so the next rejudge takes an epoch no judgement holds. The
+    /// epoch fences late worker results, so two judgements must never share one.
     #[tokio::test]
     async fn rejudge_epochs_are_unique() {
         let app = TestApp::spawn().await;
@@ -2960,15 +3370,15 @@ mod rejudge_lifecycle {
             "duplicate judge_epoch across judgements: {epochs:?}"
         );
 
-        // Applying the (finalized) deferred judgement must not move the
-        // submission's epoch backwards, and the next rejudge must still get an
-        // epoch no other judgement holds.
+        // Applying the (finalized) deferred judgement shows its own epoch and
+        // still advances the allocator, and the next rejudge gets an epoch no
+        // other judgement holds.
         let before = submission::Entity::find_by_id(sid)
             .one(&app.db)
             .await
             .expect("db")
             .expect("submission")
-            .judge_epoch;
+            .max_judge_epoch;
         let deferred_id = rows[1].id;
         assert!(!rows[1].is_current, "control: v2 is the deferred judgement");
         let mut finalize: submission_judgement::ActiveModel = rows[1].clone().into();
@@ -2990,10 +3400,14 @@ mod rejudge_lifecycle {
             .await
             .expect("db")
             .expect("submission");
+        assert_eq!(
+            after.judge_epoch, rows[1].judge_epoch,
+            "the submission shows the applied judgement's epoch"
+        );
         assert!(
-            after.judge_epoch > before,
-            "apply moved judge_epoch from {before} to {}",
-            after.judge_epoch
+            after.max_judge_epoch > before,
+            "apply moved max_judge_epoch from {before} to {}",
+            after.max_judge_epoch
         );
         let again = app
             .post_with_token(&routes::submission_rejudge(sid), &json!({}), &token)
@@ -3014,10 +3428,9 @@ mod rejudge_lifecycle {
         );
     }
 
-    /// Applying a deferred judgement re-stamps it with a fresh epoch, and its
-    /// `test_case_result` rows move to that epoch with it. Plugins such as IOI join
-    /// results to their judgement on the epoch, so stale result epochs would score the
-    /// applied judgement as 0.
+    /// Applying a deferred judgement keeps its epoch, so its `test_case_result` rows
+    /// still match it. Plugins such as IOI join results to their judgement on the
+    /// epoch, so results under another epoch would score the applied judgement as 0.
     #[tokio::test]
     async fn applied_judgement_results_keep_matching_its_epoch() {
         use sea_orm::{ConnectionTrait, DbBackend, Statement};
@@ -3079,9 +3492,9 @@ mod rejudge_lifecycle {
             .find(|j| j.is_current)
             .expect("current judgement");
         assert_eq!(current.id, j2.id);
-        assert!(
-            current.judge_epoch > j2.judge_epoch,
-            "apply takes a fresh epoch"
+        assert_eq!(
+            current.judge_epoch, j2.judge_epoch,
+            "apply keeps the judgement's epoch"
         );
 
         // IOI's join (`plugins/ioi/src/score.rs`), minus its contest filter.
@@ -3171,8 +3584,7 @@ mod rejudge_lifecycle {
             "superseded judgement left unfinalized in {:?}; stuck detector will re-run it",
             old.status
         );
-        assert_eq!(old.status, SubmissionStatus::SystemError);
-        assert_eq!(old.error_code.as_deref(), Some("SUPERSEDED"));
+        assert_eq!(old.status, SubmissionStatus::Superseded);
 
         // Finalized, it can now be discarded like any other old version.
         let discard = app

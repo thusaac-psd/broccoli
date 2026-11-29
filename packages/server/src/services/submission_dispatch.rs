@@ -1,9 +1,9 @@
-use crate::registry::ContestTypeRegistry;
+use crate::error::HostCode;
+use crate::providers::Provided;
 use broccoli_server_sdk::types::{
-    AfterJudgingEvent, DetachedSubmissionCompletion, OnSubmissionInput, OnSubmissionOutput,
-    SourceFile, TestCaseBodyRef, TestCaseRow,
+    AfterJudgingEvent, DetachedSubmissionCompletion, HookEvent, OnSubmissionInput,
+    OnSubmissionOutput, SourceFile, TestCaseBodyRef, TestCaseRow,
 };
-use common::SubmissionDlqErrorCode;
 use common::db::DatabaseConnection;
 use sea_orm::prelude::Expr;
 use sea_orm::*;
@@ -11,7 +11,9 @@ use tracing::{Instrument, error, info, instrument, warn};
 
 use crate::entity::{problem, submission, submission_judgement, test_case};
 use crate::hooks;
-use crate::services::judging::{self, ClaimedJudgement, DispatchFaults, Unit};
+use crate::services::judging::{
+    self, ClaimedJudgement, Dispatch, DispatchFailure, DispatchFaults, LiveUnit, Unit,
+};
 use crate::state::AppState;
 use crate::utils::judging::files_log_summary;
 use crate::utils::test_case_body::{
@@ -32,14 +34,54 @@ struct SubmissionDispatchTestCaseRow {
     expected_output_blob_hash: Option<String>,
 }
 
+/// How a submission came to show the result its after-judging hooks see,
+/// which names the hook event: once per result shown, whichever paths fire it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ResultShown {
+    /// Its current judgement's attempt at its epoch finished, or its system
+    /// error was confirmed.
+    Judged,
+    /// An admin applied a judgement; `generation` is the submission's
+    /// `max_judge_epoch` that apply allocated, unique to that apply.
+    Applied { generation: i32 },
+}
+
+impl ResultShown {
+    /// The hook event id of `sub` showing its result this way.
+    fn event_id(self, sub: &submission::Model) -> String {
+        match self {
+            Self::Judged => format!("after_judging:{}:{}", sub.id, sub.judge_epoch),
+            Self::Applied { generation } => {
+                format!("after_judging:{}:applied:{generation}", sub.id)
+            }
+        }
+    }
+}
+
+/// Runs the after-judging hooks of a submission whose result a request or a
+/// background scan just decided, in a task of its own that counts as judging
+/// work (`judging_sessions`) until they have run: the caller neither waits
+/// for the hooks' background calls nor loses them if it is dropped.
+/// Judging that is tracked already awaits [`fire_after_judging_hooks`].
+pub(crate) fn spawn_after_judging_hooks(state: &AppState, submission_id: i32, shown: ResultShown) {
+    let judging = state.registries.judging_sessions.track();
+    let db = state.db.clone();
+    let hook_registry = state.registries.hook_registry.clone();
+    let owners = state.type_providers();
+    tokio::spawn(async move {
+        let _judging = judging;
+        fire_after_judging_hooks(&db, hook_registry, &owners, submission_id, shown).await;
+    });
+}
+
+/// Runs the after-judging hooks of `submission_id` once its result is
+/// final. The caller is tracked judging work, which these hooks are part of.
 pub(crate) async fn fire_after_judging_hooks(
     db: &DatabaseConnection,
     hook_registry: hooks::SharedHookRegistry,
-    contest_types: &ContestTypeRegistry,
+    owners: &crate::registry::TypeProviders,
     submission_id: i32,
-    user_id: i32,
-    problem_id: i32,
-    contest_id: Option<i32>,
+    shown: ResultShown,
 ) {
     let sub = match submission::Entity::find_by_id(submission_id).one(db).await {
         Ok(Some(s)) => s,
@@ -57,22 +99,13 @@ pub(crate) async fn fire_after_judging_hooks(
         return;
     }
 
-    dispatch_after_judging_hooks(
-        db,
-        hook_registry,
-        contest_types,
-        &sub,
-        user_id,
-        problem_id,
-        contest_id,
-    )
-    .await;
+    dispatch_after_judging_hooks(db, hook_registry, owners, &sub, shown).await;
 }
 
 pub(crate) async fn fire_after_judging_hooks_for_detached_completion(
     db: &DatabaseConnection,
     hook_registry: hooks::SharedHookRegistry,
-    contest_types: &ContestTypeRegistry,
+    owners: &crate::registry::TypeProviders,
     completion: &DetachedSubmissionCompletion,
 ) {
     if !completion.fire_after_judging {
@@ -123,26 +156,15 @@ pub(crate) async fn fire_after_judging_hooks_for_detached_completion(
         }
     }
 
-    dispatch_after_judging_hooks(
-        db,
-        hook_registry,
-        contest_types,
-        &sub,
-        sub.user_id,
-        sub.problem_id,
-        sub.contest_id,
-    )
-    .await;
+    dispatch_after_judging_hooks(db, hook_registry, owners, &sub, ResultShown::Judged).await;
 }
 
 async fn dispatch_after_judging_hooks(
     db: &DatabaseConnection,
     hook_registry: hooks::SharedHookRegistry,
-    contest_types: &ContestTypeRegistry,
+    owners: &crate::registry::TypeProviders,
     sub: &submission::Model,
-    user_id: i32,
-    problem_id: i32,
-    contest_id: Option<i32>,
+    shown: ResultShown,
 ) {
     let verdict = sub
         .verdict
@@ -151,7 +173,7 @@ async fn dispatch_after_judging_hooks(
         .unwrap_or_else(|| sub.status.to_string());
 
     let enabled_plugins =
-        match hooks::resource_enablements(db, contest_types, problem_id, contest_id).await {
+        match hooks::resource_enablements(db, owners, sub.problem_id, sub.contest_id).await {
             Ok(e) => Some(e),
             Err(e) => {
                 warn!(error = ?e, "Failed to fetch enablements for after_judging hook");
@@ -159,43 +181,51 @@ async fn dispatch_after_judging_hooks(
             }
         };
 
-    hooks::dispatch_hooks_background_typed(
-        AfterJudgingEvent {
-            submission_id: sub.id,
-            user_id,
-            problem_id,
-            contest_id,
-            verdict,
-            score: sub.score,
-        },
-        enabled_plugins,
-        hook_registry,
-        Some(format!("after_judging:{}:{}", sub.id, sub.judge_epoch)),
-    );
+    let event = AfterJudgingEvent {
+        submission_id: sub.id,
+        user_id: sub.user_id,
+        problem_id: sub.problem_id,
+        contest_id: sub.contest_id,
+        verdict,
+        score: sub.score,
+    };
+    let payload = match serde_json::to_value(&event) {
+        Ok(payload) => payload,
+        Err(e) => {
+            warn!(error = %e, "Failed to serialize the after_judging event");
+            return;
+        }
+    };
+    // Awaited, not spawned: the hooks are part of the judging work that
+    // calls this (see `judging_sessions`).
+    hooks::dispatch_hooks_once(
+        db,
+        AfterJudgingEvent::TOPIC,
+        payload,
+        enabled_plugins.as_ref(),
+        &hook_registry,
+        Some(shown.event_id(sub)),
+    )
+    .await;
 }
 
-/// Ends a dispatch that produced no verdict as a system error under
-/// `error_code`, or, when its operations met a platform fault, under that
-/// fault, which hands a lost attempt back (see `judging::fail_dispatch`).
+/// Ends a dispatch that produced no verdict with `failure`, or, when its
+/// operations met a platform fault, with that fault, which hands a lost
+/// attempt back (see `judging::fail_dispatch`).
 async fn record_dispatch_failure(
     db: &DatabaseConnection,
     metrics: &common::metrics::Metrics,
     judgement: JudgementRef,
     faults: &DispatchFaults,
-    error_code: &'static str,
-    error_message: &str,
+    failure: DispatchFailure,
 ) {
-    let (error_code, error_message) = match faults.get() {
-        Some(fault) => (fault.fault.code(), fault.message),
-        None => (error_code, error_message.to_string()),
-    };
+    let failure = failure.unless_fault(faults);
     let recovered = match judging::fail_dispatch(
         db,
         Unit::Judgement,
         judgement.id,
         judgement.judge_epoch,
-        error_code,
-        &error_message,
+        &failure,
     )
     .await
     {
@@ -204,7 +234,7 @@ async fn record_dispatch_failure(
             error!(
                 submission_id = judgement.submission_id,
                 judgement_id = judgement.id,
-                error_code,
+                error_code = failure.code.as_str(),
                 marking_error = %e,
                 "Failed to persist the dispatch failure; the judgement stays in flight until a detector requeues it"
             );
@@ -214,7 +244,7 @@ async fn record_dispatch_failure(
     metrics.submission_dispatch_failure_total.add(
         1,
         &[
-            opentelemetry::KeyValue::new("error_code", error_code),
+            opentelemetry::KeyValue::new("error_code", failure.code.as_str()),
             opentelemetry::KeyValue::new("recovered", recovered),
         ],
     );
@@ -231,7 +261,7 @@ struct JudgementRef {
 // The submission model is skipped: its `files` hold the contestant's full
 // source. Ids, language and file names/sizes only.
 #[instrument(
-    skip(state, claimed),
+    skip(state, claimed, live),
     fields(
         submission_id = claimed.submission.id,
         judgement_id = claimed.judgement.id,
@@ -241,7 +271,7 @@ struct JudgementRef {
         contest_id = tracing::field::Empty,
     )
 )]
-pub(crate) async fn dispatch_judgement(state: AppState, claimed: ClaimedJudgement) {
+pub(crate) async fn dispatch_judgement(state: AppState, claimed: ClaimedJudgement, live: LiveUnit) {
     let ClaimedJudgement {
         submission,
         judgement,
@@ -267,36 +297,57 @@ pub(crate) async fn dispatch_judgement(state: AppState, claimed: ClaimedJudgemen
         ),
     );
 
-    let contest_type = Some(submission.contest_type.clone());
-
-    let handler = {
-        let registry = state.registries.contest_type_registry.read().await;
-        contest_type.as_ref().and_then(|t| registry.get(t)).cloned()
-    };
-
+    let handler = crate::providers::resolve(
+        &*state.registries.contest_type_registry.read().await,
+        state
+            .plugin_lifecycle
+            .provider(Provided::ContestType, &submission.contest_type),
+        Provided::ContestType,
+        &submission.contest_type,
+    );
     let handler = match handler {
-        Some(h) => h,
-        None => {
-            warn!(
-                submission_id = submission.id,
-                contest_type = ?contest_type,
-                "No plugin registered for contest type"
-            );
+        Ok(h) => h,
+        Err(unresolved) => {
+            warn!(submission_id = submission.id, "{unresolved}");
             record_dispatch_failure(
                 &state.db,
                 &state.metrics,
                 judgement_ref,
                 &faults,
-                "NO_HANDLER_REGISTERED",
-                &format!("No plugin registered for contest type {:?}", contest_type),
+                DispatchFailure::no_handler(live.needs_loaded(), &unresolved),
             )
             .await;
             return;
         }
     };
 
+    // Every judging input read here (the problem's limits and type, its test
+    // cases) comes from one snapshot, which also gives the inputs version
+    // the judgement is stamped with (`judging::stamp_inputs_version`).
+    let inputs = match state
+        .db
+        .begin_with_config(
+            Some(IsolationLevel::RepeatableRead),
+            Some(AccessMode::ReadOnly),
+        )
+        .await
+    {
+        Ok(txn) => txn,
+        Err(e) => {
+            error!(error = %e, "DB error opening the judging inputs snapshot");
+            record_dispatch_failure(
+                &state.db,
+                &state.metrics,
+                judgement_ref,
+                &faults,
+                crate::host_funcs::host_db::dispatch_failed("read the judging inputs", &e),
+            )
+            .await;
+            return;
+        }
+    };
     let problem = match problem::Entity::find_by_id(submission.problem_id)
-        .one(&state.db)
+        .one(&inputs)
         .await
     {
         Ok(Some(p)) => p,
@@ -307,8 +358,10 @@ pub(crate) async fn dispatch_judgement(state: AppState, claimed: ClaimedJudgemen
                 &state.metrics,
                 judgement_ref,
                 &faults,
-                "PROBLEM_NOT_FOUND",
-                &format!("Problem {} not found", submission.problem_id),
+                DispatchFailure::judging(
+                    HostCode::ProblemNotFound,
+                    format!("Problem {} not found", submission.problem_id),
+                ),
             )
             .await;
             return;
@@ -320,8 +373,7 @@ pub(crate) async fn dispatch_judgement(state: AppState, claimed: ClaimedJudgemen
                 &state.metrics,
                 judgement_ref,
                 &faults,
-                "DATABASE_ERROR",
-                &format!("Failed to fetch problem: {}", e),
+                crate::host_funcs::host_db::dispatch_failed("fetch the problem", &e),
             )
             .await;
             return;
@@ -337,8 +389,10 @@ pub(crate) async fn dispatch_judgement(state: AppState, claimed: ClaimedJudgemen
                 &state.metrics,
                 judgement_ref,
                 &faults,
-                "INVALID_FILES",
-                &format!("Failed to parse submission files: {}", e),
+                DispatchFailure::judging(
+                    HostCode::InvalidFiles,
+                    format!("Failed to parse submission files: {}", e),
+                ),
             )
             .await;
             return;
@@ -369,10 +423,15 @@ pub(crate) async fn dispatch_judgement(state: AppState, claimed: ClaimedJudgemen
             )
             .order_by_asc(test_case::Column::Position)
             .into_model::<SubmissionDispatchTestCaseRow>()
-            .all(&state.db)
+            .all(&inputs)
             .await
         {
-            Ok(tcs) => tcs,
+            // Everything judging reads in the snapshot is read: it closes
+            // before any body is spilled to blob storage.
+            Ok(tcs) => {
+                drop(inputs);
+                tcs
+            }
             Err(e) => {
                 error!(error = %e, "Failed to query test cases");
                 record_dispatch_failure(
@@ -380,8 +439,7 @@ pub(crate) async fn dispatch_judgement(state: AppState, claimed: ClaimedJudgemen
                     &state.metrics,
                     judgement_ref,
                     &faults,
-                    "DATABASE_ERROR",
-                    &format!("Failed to query test cases: {}", e),
+                    crate::host_funcs::host_db::dispatch_failed("read the test cases", &e),
                 )
                 .await;
                 return;
@@ -444,8 +502,10 @@ pub(crate) async fn dispatch_judgement(state: AppState, claimed: ClaimedJudgemen
                         &state.metrics,
                         judgement_ref,
                         &faults,
-                        "BLOB_STORE_ERROR",
-                        &format!("Failed to store oversized inline test case input: {e}"),
+                        DispatchFailure::judging(
+                            HostCode::BlobStoreError,
+                            format!("Failed to store oversized inline test case input: {e}"),
+                        ),
                     )
                     .await;
                     return;
@@ -467,8 +527,12 @@ pub(crate) async fn dispatch_judgement(state: AppState, claimed: ClaimedJudgemen
                         &state.metrics,
                         judgement_ref,
                         &faults,
-                        "BLOB_STORE_ERROR",
-                        &format!("Failed to store oversized inline test case expected_output: {e}"),
+                        DispatchFailure::judging(
+                            HostCode::BlobStoreError,
+                            format!(
+                                "Failed to store oversized inline test case expected_output: {e}"
+                            ),
+                        ),
                     )
                     .await;
                     return;
@@ -489,6 +553,25 @@ pub(crate) async fn dispatch_judgement(state: AppState, claimed: ClaimedJudgemen
         }
         resolved_test_cases
     };
+    if let Err(e) = judging::stamp_inputs_version(
+        &state.db,
+        judgement_ref.id,
+        judgement_ref.judge_epoch,
+        problem.inputs_version,
+    )
+    .await
+    {
+        error!(error = %e, "DB error stamping the judging inputs version");
+        record_dispatch_failure(
+            &state.db,
+            &state.metrics,
+            judgement_ref,
+            &faults,
+            crate::host_funcs::host_db::dispatch_failed("record the judging inputs version", &e),
+        )
+        .await;
+        return;
+    }
 
     let input = OnSubmissionInput {
         submission_id: submission.id,
@@ -516,8 +599,10 @@ pub(crate) async fn dispatch_judgement(state: AppState, claimed: ClaimedJudgemen
                 &state.metrics,
                 judgement_ref,
                 &faults,
-                "SERIALIZATION_ERROR",
-                &format!("Failed to serialize input: {}", e),
+                DispatchFailure::judging(
+                    HostCode::SerializationError,
+                    format!("Failed to serialize input: {}", e),
+                ),
             )
             .await;
             return;
@@ -526,13 +611,15 @@ pub(crate) async fn dispatch_judgement(state: AppState, claimed: ClaimedJudgemen
 
     let plugin_id = handler.plugin_id.clone();
     let function_name = handler.submission_fn.clone();
+    // The judgement goes to its contest type's plugin, which alone may write
+    // it, through this call and the sessions it starts.
+    let dispatch = Dispatch::new(&plugin_id, live, faults.clone());
     let plugins = state.plugins.clone();
     let hook_registry = state.registries.hook_registry.clone();
-    let contest_types = state.registries.contest_type_registry.clone();
+    let owners = state.type_providers();
     let db = state.db.clone();
     let metrics = state.metrics.clone();
     let submission_id = submission.id;
-    let user_id = submission.user_id;
     let problem_id = submission.problem_id;
     let contest_id = submission.contest_id;
 
@@ -555,7 +642,9 @@ pub(crate) async fn dispatch_judgement(state: AppState, claimed: ClaimedJudgemen
         plugin_id = %plugin_id,
         function_name = %function_name,
     );
+    let judging = state.registries.judging_sessions.track();
     tokio::spawn(async move {
+        let _judging = judging;
         async move {
             // The contest call waits in host functions for the whole
             // judgement, holding no CPU token while it does.
@@ -567,107 +656,45 @@ pub(crate) async fn dispatch_judgement(state: AppState, claimed: ClaimedJudgemen
                     plugins
                         .get_config()
                         .judging_call()
-                        .with_locals(faults.call_locals()),
+                        .with_locals(dispatch.call_locals()),
                 )
                 .await;
 
-            match result {
-                Ok(output_bytes) => {
-                    match serde_json::from_slice::<OnSubmissionOutput>(&output_bytes) {
-                        Ok(output) => {
-                            if !output.success {
-                                error!(
-                                    submission_id,
-                                    judgement_id,
-                                    problem_id,
-                                    contest_id = ?contest_id,
-                                    error = ?output.error_message,
-                                    "Plugin reported failure"
-                                );
-                                // A refusal is deterministic: record it under
-                                // its own code, which the SystemError-retry
-                                // reaper leaves alone.
-                                let error_code = if output.retryable {
-                                    "PLUGIN_ERROR"
-                                } else {
-                                    SubmissionDlqErrorCode::PLUGIN_REFUSED
-                                };
-                                record_dispatch_failure(
-                                    &db,
-                                    &metrics,
-                                    judgement_ref,
-                                    &faults,
-                                    error_code,
-                                    &output
-                                        .error_message
-                                        .unwrap_or_else(|| "Unknown plugin error".to_string()),
-                                )
-                                .await;
-                            } else if faults.lost().is_some() {
-                                // The plugin's verdict, if it wrote one, was
-                                // fenced out: the attempt is handed back.
-                                record_dispatch_failure(
-                                    &db,
-                                    &metrics,
-                                    judgement_ref,
-                                    &faults,
-                                    "PLUGIN_ERROR",
-                                    "The platform lost the attempt",
-                                )
-                                .await;
-                            } else {
-                                info!(
-                                    submission_id,
-                                    judgement_id,
-                                    problem_id,
-                                    contest_id = ?contest_id,
-                                    "Plugin completed successfully"
-                                );
-                                // NOTE: a plugin may "complete successfully" yet
-                                // persist a SystemError verdict (a system-side
-                                // condition, never the contestant's code). The
-                                // bounded re-judge of such verdicts is handled
-                                // uniformly - across BOTH synchronous (batch) and
-                                // detached (interactive) finalization - by the
-                                // SystemError-retry reaper fiber
-                                // (`dispatcher::system_error_retry`), which keys
-                                // off the persisted terminal state rather than
-                                // this control-flow site.
-                            }
-                        }
-                        Err(e) => {
-                            error!(submission_id, judgement_id, problem_id, contest_id = ?contest_id, error = %e, "Failed to parse plugin output");
-                            record_dispatch_failure(
-                                &db,
-                                &metrics,
-                                judgement_ref,
-                                &faults,
-                                "PLUGIN_INVALID_OUTPUT",
-                                &format!("Plugin returned invalid output: {}", e),
-                            )
-                            .await;
-                        }
-                    }
+            match judging::CallEnd::of::<OnSubmissionOutput>(result, &faults) {
+                judging::CallEnd::Handled => {
+                    // A plugin may handle the submission yet persist a
+                    // SystemError verdict; the system-error retry decides it
+                    // from the persisted state, whichever path finalized it.
+                    info!(
+                        submission_id,
+                        judgement_id,
+                        problem_id,
+                        contest_id = ?contest_id,
+                        "Plugin completed successfully"
+                    );
                 }
-                Err(plugin_core::error::PluginError::ShuttingDown) => {
+                judging::CallEnd::Failed(failure) => {
+                    error!(
+                        submission_id,
+                        judgement_id,
+                        problem_id,
+                        contest_id = ?contest_id,
+                        error_code = failure.code.as_str(),
+                        error = %failure.message,
+                        "Plugin call ended without a verdict"
+                    );
+                    record_dispatch_failure(&db, &metrics, judgement_ref, &faults, failure).await;
+                }
+                judging::CallEnd::ShuttingDown => {
                     // Not a judging failure: this server is stopping. Leave the
                     // submission in flight (no verdict, no hooks, no retry
                     // spent); shutdown releases its lease and a peer
                     // re-dispatches it.
-                    warn!(submission_id, judgement_id, "Server shutting down; leaving submission for a peer");
+                    warn!(
+                        submission_id,
+                        judgement_id, "Server shutting down; leaving submission for a peer"
+                    );
                     return;
-                }
-                Err(e) => {
-                    error!(submission_id, judgement_id, problem_id, contest_id = ?contest_id, error = %e, "Plugin execution failed");
-                    record_dispatch_failure(
-                        &db,
-                        &metrics,
-                        judgement_ref,
-                        &faults,
-                        "PLUGIN_EXECUTION_ERROR",
-                        &e.to_string(),
-                    )
-                    .await;
                 }
             }
 
@@ -675,11 +702,9 @@ pub(crate) async fn dispatch_judgement(state: AppState, claimed: ClaimedJudgemen
                 fire_after_judging_hooks(
                     &db,
                     hook_registry,
-                    &contest_types,
+                    &owners,
                     submission_id,
-                    user_id,
-                    problem_id,
-                    contest_id,
+                    ResultShown::Judged,
                 )
                 .await;
             }

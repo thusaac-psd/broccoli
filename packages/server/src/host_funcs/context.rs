@@ -39,6 +39,9 @@ pub struct HostFunctionSystemDeps {
     pub plugin_config_cache: crate::services::plugin_config_cache::PluginConfigCache,
     /// The detached judging sessions running on this server.
     pub judging_sessions: crate::services::judging_sessions::JudgingSessions,
+    /// The fleet's plugins, which resolve each key a dispatch needs to its
+    /// fleet-wide provider (`providers::resolve`).
+    pub plugin_lifecycle: Arc<crate::plugin_lifecycle::PluginLifecycle>,
 }
 
 /// The plugin manager as the host functions it owns hold it: weakly, so the
@@ -84,9 +87,9 @@ pub struct OperationHostDeps {
     /// any; each task carries it (see `common::worker::Task::judgement`).
     pub judgement: Option<common::worker::JudgementRef>,
     /// The dispatch these operations work for, which records the platform
-    /// faults they meet (see `services::judging::DispatchFaults`); `None`
-    /// outside a dispatch.
-    pub faults: Option<crate::services::judging::DispatchFaults>,
+    /// faults they meet (see `services::judging::Dispatch`); `None` outside
+    /// a dispatch.
+    pub dispatch: Option<crate::services::judging::Dispatch>,
     /// The live workers: an operation is published only while one takes
     /// work.
     pub worker_slots: crate::dispatcher::fanout::WorkerSlots,
@@ -97,9 +100,14 @@ impl OperationHostDeps {
     /// operations meet is recorded for its dispatch.
     pub fn for_current_call(&self) -> Self {
         Self {
-            faults: crate::services::judging::DispatchFaults::of_current_call(),
+            dispatch: crate::services::judging::Dispatch::of_current_call(),
             ..self.clone()
         }
+    }
+
+    /// The faults of the dispatch these operations work for.
+    pub fn faults(&self) -> Option<&crate::services::judging::DispatchFaults> {
+        self.dispatch.as_ref().map(|d| d.faults())
     }
 
     /// `options` for a plugin call made for the same dispatch as these deps.
@@ -107,8 +115,8 @@ impl OperationHostDeps {
         &self,
         options: plugin_core::executor::CallOptions,
     ) -> plugin_core::executor::CallOptions {
-        match &self.faults {
-            Some(faults) => options.with_locals(faults.call_locals()),
+        match &self.dispatch {
+            Some(dispatch) => options.with_locals(dispatch.call_locals()),
             None => options,
         }
     }
@@ -118,15 +126,17 @@ impl OperationHostDeps {
 pub struct EvaluateHostDeps {
     pub db: DatabaseConnection,
     pub evaluator_registry: EvaluatorRegistry,
+    /// Resolves the evaluator to the problem type's fleet-wide provider.
+    pub plugin_lifecycle: Arc<crate::plugin_lifecycle::PluginLifecycle>,
     pub evaluate_batches: EvaluateBatches,
     pub operation_deps: OperationHostDeps,
     pub fanout: crate::dispatcher::fanout::Fanout,
     pub plugin_manager: ManagerRef,
     pub blob_store: Arc<dyn BlobStore>,
     pub hook_registry: SharedHookRegistry,
-    /// Resolves which plugin owns a submission's contest type, for
-    /// `after_judging` hook enablement (see `hooks::resource_enablements`).
-    pub contest_type_registry: ContestTypeRegistry,
+    /// Which plugin owns a submission's contest type, for `after_judging`
+    /// hook enablement (see `hooks::resource_enablements`).
+    pub owners: crate::registry::TypeProviders,
     pub metrics: Option<common::metrics::Metrics>,
     pub redis_client: Option<Arc<redis::Client>>,
     pub plugin_config_cache: crate::services::plugin_config_cache::PluginConfigCache,
@@ -147,6 +157,17 @@ impl EvaluateHostDeps {
 }
 
 impl HostFunctionSystemDeps {
+    /// Which plugin owns each type a problem or contest has, by the fleet
+    /// rule.
+    pub fn type_providers(&self) -> crate::registry::TypeProviders {
+        crate::registry::TypeProviders::new(
+            self.contest_type_registry.clone(),
+            self.evaluator_registry.clone(),
+            self.checker_stage_registry.clone(),
+            self.plugin_lifecycle.clone(),
+        )
+    }
+
     pub fn with_plugin_manager(self, plugin_manager: &Arc<dyn PluginManager>) -> HostFunctionDeps {
         HostFunctionDeps {
             system: self,
@@ -168,7 +189,7 @@ impl HostFunctionSystemDeps {
             metrics: self.metrics.clone(),
             evaluate_batches: self.evaluate_batches.clone(),
             judgement: None,
-            faults: None,
+            dispatch: None,
             worker_slots: self.worker_slots.clone(),
         }
     }
@@ -179,6 +200,7 @@ impl HostFunctionDeps {
         EvaluateHostDeps {
             db: self.system.host_db.clone(),
             evaluator_registry: self.system.evaluator_registry.clone(),
+            plugin_lifecycle: self.system.plugin_lifecycle.clone(),
             evaluate_batches: self.system.evaluate_batches.clone(),
             operation_deps: {
                 let mut deps = self.system.operation_deps();
@@ -189,7 +211,7 @@ impl HostFunctionDeps {
             plugin_manager: self.plugin_manager.clone(),
             blob_store: self.system.blob_store.clone(),
             hook_registry: self.system.hook_registry.clone(),
-            contest_type_registry: self.system.contest_type_registry.clone(),
+            owners: self.system.type_providers(),
             metrics: self.system.metrics.clone(),
             redis_client: self.system.redis_client.clone(),
             plugin_config_cache: self.system.plugin_config_cache.clone(),

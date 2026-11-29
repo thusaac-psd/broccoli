@@ -6,7 +6,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::common::{SpawnOptions, TestApp};
+use crate::common::{SpawnOptions, TestApp, routes, worker_heartbeat};
 use broccoli_server_sdk::types::OperationTask;
 use common::SubmissionStatus;
 use common::liveness::NodeRole;
@@ -20,7 +20,7 @@ use server::dispatcher::fanout::WorkerSlots;
 use server::entity::{submission, user};
 use server::host_funcs::context::OperationHostDeps;
 use server::registry::OperationBatches;
-use server::services::judging::DispatchFaults;
+use server::services::judging::{Dispatch, DispatchFaults, DispatchedUnit, LiveDispatches};
 use server::services::operation_batch::{
     OperationTaskPublisher, next_operation_result_async, start_operation_batch,
 };
@@ -41,6 +41,35 @@ async fn healthz_is_unavailable_while_redis_is_unreachable() {
     assert_eq!(res.body["status"], "degraded", "{}", res.text);
     assert_eq!(res.body["mq"], "down", "{}", res.text);
     assert_eq!(res.body["db"], "ok", "{}", res.text);
+}
+
+/// An API call that needs Redis while it cannot be reached answers a
+/// retryable `503 QUEUE_UNAVAILABLE` with `Retry-After`, the way a database
+/// outage answers `DATABASE_UNAVAILABLE`.
+#[tokio::test]
+async fn api_calls_answer_a_queue_outage_as_retryable() {
+    let app = TestApp::spawn_with_options(SpawnOptions {
+        redis_url: Some("redis://127.0.0.1:1".into()),
+        ..without_queue()
+    })
+    .await;
+    let token = app
+        .create_user_with_role("queue_outage_warm", "password123", "admin")
+        .await;
+    let contest_id = app.create_contest(&token, "Queue outage", true, true).await;
+
+    let res = app
+        .get_with_token(
+            &format!("{}/{contest_id}/prewarm/status", routes::CONTESTS),
+            &token,
+        )
+        .await;
+    assert_eq!(res.status, 503, "{}", res.text);
+    assert_eq!(res.body["code"], "QUEUE_UNAVAILABLE", "{}", res.text);
+    assert_eq!(
+        res.headers.get("retry-after").and_then(|v| v.to_str().ok()),
+        Some(server::error::QUEUE_RETRY_AFTER_SECS.to_string().as_str())
+    );
 }
 
 async fn queued_submission(app: &TestApp, admin: &str) -> submission::Model {
@@ -84,36 +113,30 @@ async fn queued_work_is_not_claimed_while_the_queue_is_unreachable() {
 }
 
 fn heartbeat(missing_platform_tools: &[&str]) -> common::worker::HeartbeatPayload {
-    common::worker::HeartbeatPayload {
-        id: "w".into(),
-        started_at: chrono::Utc::now(),
-        last_seen: chrono::Utc::now(),
-        in_flight: 0,
-        max_concurrency: Some(1),
-        fairness_mode: "unknown".into(),
-        sandbox_backend: "test".into(),
-        version: "test".into(),
-        hostname: None,
-        ip_addresses: Vec::new(),
-        os: None,
-        arch: None,
-        cpu_count: None,
-        pid: None,
-        missing_platform_tools: missing_platform_tools
+    worker_heartbeat(common::worker::Intake::from_missing(
+        missing_platform_tools
             .iter()
             .map(|t| t.to_string())
             .collect(),
-    }
+    ))
 }
 
 #[tokio::test]
 async fn queued_work_waits_while_no_live_worker_takes_work() {
     let app = TestApp::spawn_with_options(SpawnOptions {
         disable_claim_fiber: true,
+        no_workers: true,
         ..Default::default()
     })
     .await;
     let row = queued_submission(&app, "no_worker_admin").await;
+
+    // No live worker at all: nothing would run the work either.
+    let pass = claim_once(&app.state, "no-worker", 32, 0).await.unwrap();
+    assert_eq!(pass, ClaimPass::CANNOT_RUN);
+    let judgement = app.current_judgement(row.id).await;
+    assert_eq!(judgement.status, SubmissionStatus::Queued);
+    assert_eq!(judgement.owner_server_id, None);
 
     app.state
         .worker_slots
@@ -220,7 +243,18 @@ async fn operation_deps(slots: &WorkerSlots, faults: &DispatchFaults) -> Operati
         metrics: None,
         evaluate_batches: Default::default(),
         judgement: None,
-        faults: Some(faults.clone()),
+        dispatch: Some(Dispatch::new(
+            "hand-back-plugin",
+            LiveDispatches::default().enter(
+                DispatchedUnit::Judgement {
+                    submission_id: 1,
+                    judgement_id: 1,
+                    judge_epoch: 0,
+                },
+                true,
+            ),
+            faults.clone(),
+        )),
         worker_slots: slots.clone(),
     }
 }
@@ -281,4 +315,62 @@ async fn work_at_the_queue_is_handed_back_when_no_worker_takes_work() {
     );
     assert!(deps.operation_waiters.is_empty());
     hand_back.abort();
+}
+
+/// A task can be pinned only to a worker that takes work: an admin naming a
+/// live worker that lacks a platform tool is refused, as for one that is not
+/// live, instead of persisting a pin its tasks could never run under.
+#[tokio::test]
+async fn a_worker_that_takes_no_work_cannot_be_named_as_a_rejudge_target() {
+    use redis::AsyncCommands;
+    let url = format!(
+        "redis://127.0.0.1:{}",
+        test_support::shared_redis_port().await
+    );
+    let app = TestApp::spawn_with_options(SpawnOptions {
+        redis_url: Some(url.clone()),
+        disable_claim_fiber: true,
+        ..Default::default()
+    })
+    .await;
+    let mut conn = redis::Client::open(url.as_str())
+        .unwrap()
+        .get_multiplexed_async_connection()
+        .await
+        .unwrap();
+    let namespace = common::config::default_operation_queue_name();
+    let suffix = uuid::Uuid::new_v4().simple().to_string();
+    let (refusing, accepting) = (format!("refusing-{suffix}"), format!("accepting-{suffix}"));
+    for (id, missing) in [
+        (&refusing, &["broccoli-compare"][..]),
+        (&accepting, &[][..]),
+    ] {
+        let _: () = conn
+            .set_ex(
+                NodeRole::Worker.key(&namespace, id),
+                payload(missing).to_string(),
+                common::liveness::TTL.as_secs(),
+            )
+            .await
+            .unwrap();
+    }
+    let admin = app
+        .create_user_with_role("pin_refusing_admin", "password123", "admin")
+        .await;
+    let problem_id = app.create_problem(&admin, "Pin refusing").await;
+    let submission_id = app
+        .create_submission(problem_id, &admin, "cpp", "int main() {}")
+        .await;
+    let route = routes::submission_rejudge(submission_id);
+    let rejudge = async |target: &str| {
+        let body = serde_json::json!({ "target_worker_id": target });
+        app.post_with_token(&route, &body, &admin).await
+    };
+
+    let res = rejudge(&refusing).await;
+    assert_eq!(res.status, 400, "{}", res.text);
+    assert_eq!(res.body["code"], "VALIDATION_ERROR", "{}", res.text);
+
+    let res = rejudge(&accepting).await;
+    assert!(res.status < 300, "{}", res.text);
 }

@@ -13,22 +13,22 @@ pub async fn purge_plugin_registrations(registries: &RegistryState, plugin_id: &
         .contest_type_registry
         .write()
         .await
-        .retain(|_, h| h.plugin_id != plugin_id);
+        .release(plugin_id);
     registries
         .evaluator_registry
         .write()
         .await
-        .retain(|_, h| h.plugin_id != plugin_id);
+        .release(plugin_id);
     registries
         .checker_stage_registry
         .write()
         .await
-        .retain(|_, h| h.plugin_id != plugin_id);
+        .release(plugin_id);
     registries
         .language_resolver_registry
         .write()
         .await
-        .retain(|_, h| h.plugin_id != plugin_id);
+        .release(plugin_id);
     registries
         .hook_registry
         .write()
@@ -102,15 +102,57 @@ pub async fn activate_plugin(state: &AppState, plugin_id: &str) -> Result<(), Pl
         let manifest = plugin_manifest(state.plugins.as_ref(), plugin_id)?;
         register_plugin_hooks(state, plugin_id, &manifest).await;
         call_plugin_init(state.plugins.as_ref(), plugin_id).await?;
-        state.plugins.update_translations();
-        Ok(())
+        update_translations(state).await;
+        Ok::<(), PluginError>(())
     }
     .await;
     if let Err(error) = &result {
-        tracing::error!("Plugin '{}' activation failed: {}", plugin_id, error);
+        plugin_core::guest_log::about(plugin_id, "A plugin failed to activate", &error.to_string());
         fail_plugin(state, plugin_id, error).await;
     }
     result
+}
+
+/// Rebuild the translations this replica serves from its plugins, the
+/// identifiers each one resolves and those the plugins not loaded here last
+/// provided (see
+/// `plugin_core::i18n::served_translations`). Every change to what is loaded
+/// or registered here ends with it.
+pub async fn update_translations(state: &AppState) {
+    use crate::registry::Provided;
+    use plugin_core::i18n::{IdentifierKind, IdentifierOwners};
+
+    let mut owners = IdentifierOwners::default();
+    let registries = &state.registries;
+    for (key, handler) in registries.contest_type_registry.read().await.iter() {
+        owners.insert(IdentifierKind::ContestType, key, handler.plugin_id());
+    }
+    for (key, handler) in registries.evaluator_registry.read().await.iter() {
+        owners.insert(IdentifierKind::ProblemType, key, handler.plugin_id());
+    }
+    for (key, handler) in registries.checker_stage_registry.read().await.iter() {
+        owners.insert(IdentifierKind::Checker, key, handler.plugin_id());
+    }
+    // An identifier no loaded plugin provides keeps the name the plugin that
+    // last provided it gave it (its recorded governs), the first by id when
+    // several did, as `registry::Providers` resolves a key.
+    for (plugin_id, governs) in state.plugin_lifecycle.recorded_governs() {
+        if state.plugins.is_plugin_loaded(&plugin_id).unwrap_or(false) {
+            continue;
+        }
+        for (kind, ids) in [
+            (IdentifierKind::ContestType, &governs.provides.contest_types),
+            (IdentifierKind::ProblemType, &governs.provides.problem_types),
+            (IdentifierKind::Checker, &governs.provides.checker_formats),
+        ] {
+            for id in ids {
+                owners.insert_last_provider(kind, id, &plugin_id);
+            }
+        }
+    }
+    state
+        .plugins
+        .update_translations(&owners, &state.plugin_lifecycle.recorded_names());
 }
 
 /// Drop everything a half-activated plugin registered and mark it `Failed`.
@@ -193,61 +235,55 @@ pub(crate) struct Registrations {
 
 impl Registrations {
     pub(crate) async fn capture(registries: &RegistryState, plugin_id: &str) -> Self {
-        fn owned<T: Clone>(
-            map: &std::collections::HashMap<String, T>,
-            plugin_id: &str,
-            owner: impl Fn(&T) -> &str,
-        ) -> Vec<(String, T)> {
-            map.iter()
-                .filter(|(_, v)| owner(v) == plugin_id)
-                .map(|(k, v)| (k.clone(), v.clone()))
-                .collect()
-        }
         Self {
-            contest_types: owned(
-                &*registries.contest_type_registry.read().await,
-                plugin_id,
-                |h| &h.plugin_id,
-            ),
-            evaluators: owned(
-                &*registries.evaluator_registry.read().await,
-                plugin_id,
-                |h| &h.plugin_id,
-            ),
-            checker_stages: owned(
-                &*registries.checker_stage_registry.read().await,
-                plugin_id,
-                |h| &h.plugin_id,
-            ),
-            language_resolvers: owned(
-                &*registries.language_resolver_registry.read().await,
-                plugin_id,
-                |h| &h.plugin_id,
-            ),
+            contest_types: registries
+                .contest_type_registry
+                .read()
+                .await
+                .registered_by(plugin_id),
+            evaluators: registries
+                .evaluator_registry
+                .read()
+                .await
+                .registered_by(plugin_id),
+            checker_stages: registries
+                .checker_stage_registry
+                .read()
+                .await
+                .registered_by(plugin_id),
+            language_resolvers: registries
+                .language_resolver_registry
+                .read()
+                .await
+                .registered_by(plugin_id),
         }
     }
 
     async fn restore(self, registries: &RegistryState) {
-        registries
-            .contest_type_registry
-            .write()
-            .await
-            .extend(self.contest_types);
-        registries
-            .evaluator_registry
-            .write()
-            .await
-            .extend(self.evaluators);
-        registries
-            .checker_stage_registry
-            .write()
-            .await
-            .extend(self.checker_stages);
-        registries
-            .language_resolver_registry
-            .write()
-            .await
-            .extend(self.language_resolvers);
+        fn put_back<H: crate::registry::Provided>(
+            providers: &mut crate::registry::Providers<H>,
+            registered: Vec<(String, H)>,
+        ) {
+            for (key, handler) in registered {
+                providers.insert(key, handler);
+            }
+        }
+        put_back(
+            &mut *registries.contest_type_registry.write().await,
+            self.contest_types,
+        );
+        put_back(
+            &mut *registries.evaluator_registry.write().await,
+            self.evaluators,
+        );
+        put_back(
+            &mut *registries.checker_stage_registry.write().await,
+            self.checker_stages,
+        );
+        put_back(
+            &mut *registries.language_resolver_registry.write().await,
+            self.language_resolvers,
+        );
     }
 }
 
@@ -272,8 +308,11 @@ pub(crate) struct LoadFailure {
 /// aside first and put back if anything fails, so a reload that cannot load
 /// never turns a working plugin into a failed one.
 ///
-/// On success the set-aside version is returned, so a caller that must
-/// still confirm the change (publish it to the fleet) can [`roll_back`] to it.
+/// On success the fresh version takes over the set-aside version's pools
+/// (`PluginEntry::succeed`), so calls still running on them are retired when
+/// the plugin is unloaded, and the set-aside version is returned, so a caller
+/// that must still confirm the change (publish it to the fleet) can
+/// [`roll_back`] to it.
 pub(crate) async fn load_from_dir(
     state: &AppState,
     plugin_id: &str,
@@ -311,7 +350,15 @@ pub(crate) async fn load_from_dir(
     });
 
     match activate_plugin(state, plugin_id).await {
-        Ok(()) => Ok(previous),
+        Ok(()) => {
+            if let Some(previous) = &previous
+                && let Ok(mut registry) = registry.write()
+                && let Some(entry) = registry.get_mut(plugin_id)
+            {
+                entry.succeed(&previous.entry);
+            }
+            Ok(previous)
+        }
         Err(error) => match previous {
             Some(previous) => {
                 roll_back(state, plugin_id, previous).await;
@@ -337,21 +384,30 @@ pub(crate) fn register_unloaded(state: &AppState, plugin_id: &str, root: &std::p
             Ok(entry) => {
                 registry.insert(plugin_id.to_string(), entry);
             }
-            Err(e) => tracing::warn!(plugin_id, error = %e, "Failed to read a plugin manifest"),
+            Err(e) => plugin_core::guest_log::about(
+                plugin_id,
+                "A plugin's manifest is unreadable",
+                &e.to_string(),
+            ),
         },
     }
 }
 
-/// Put back the version [`load_from_dir`] replaced.
+/// Put back the version [`load_from_dir`] replaced. The refused version's
+/// pool retires: nothing it still runs lands.
 pub(crate) async fn roll_back(state: &AppState, plugin_id: &str, previous: PreviousVersion) {
     purge_plugin_registrations(&state.registries, plugin_id).await;
     let manifest = previous.entry.manifest.clone();
-    if let Ok(mut reg) = state.plugins.get_registry().write() {
-        reg.insert(plugin_id.to_string(), previous.entry);
+    let refused = match state.plugins.get_registry().write() {
+        Ok(mut reg) => reg.insert(plugin_id.to_string(), previous.entry),
+        Err(_) => None,
+    };
+    if let Some(refused) = refused {
+        refused.discard();
     }
     previous.registrations.restore(&state.registries).await;
     register_plugin_hooks(state, plugin_id, &manifest).await;
-    state.plugins.update_translations();
+    update_translations(state).await;
     tracing::warn!(
         plugin_id,
         "Kept the previously loaded version of the plugin"
@@ -438,20 +494,19 @@ async fn register_plugin_hooks(
 mod tests {
     use super::*;
     use crate::registry::CheckerStageHandlers;
-    use std::collections::HashMap;
-    use tokio::sync::RwLock;
 
     fn empty_registries() -> RegistryState {
         RegistryState {
-            contest_type_registry: Arc::new(RwLock::new(HashMap::new())),
-            evaluator_registry: Arc::new(RwLock::new(HashMap::new())),
-            checker_stage_registry: Arc::new(RwLock::new(HashMap::new())),
-            language_resolver_registry: Arc::new(RwLock::new(HashMap::new())),
+            contest_type_registry: Default::default(),
+            evaluator_registry: Default::default(),
+            checker_stage_registry: Default::default(),
+            language_resolver_registry: Default::default(),
             operation_batches: Default::default(),
             operation_waiters: Arc::new(dashmap::DashMap::new()),
             evaluate_batches: Default::default(),
             hook_registry: crate::hooks::new_shared_registry(),
             judging_sessions: Default::default(),
+            live_dispatches: Default::default(),
         }
     }
 

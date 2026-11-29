@@ -36,6 +36,7 @@
 //! `host_rules::host_decide` - only for the resources the host did not
 //! already `Deny`.
 
+use crate::providers::Provided;
 use broccoli_api_types::visibility::PluginOutage;
 use broccoli_server_sdk::types::{
     QueryContext, QueryResource, QuerySubject, VisibilityQueryInput, VisibilityQueryOutput,
@@ -93,8 +94,8 @@ pub enum ResourceScope {
 impl QuerierScope {
     fn of(state: &AppState, plugin_id: &str) -> Self {
         match state.plugin_lifecycle.governs(plugin_id) {
-            Some(g) if !g.contest_types.is_empty() => {
-                QuerierScope::ContestTypes(g.contest_types.into_iter().collect())
+            Some(g) if !g.provides.contest_types.is_empty() => {
+                QuerierScope::ContestTypes(g.provides.contest_types.into_iter().collect())
             }
             _ => QuerierScope::Everything,
         }
@@ -117,6 +118,13 @@ struct Blind {
     /// Resources in contests of these types (the contest types the missing
     /// plugins registered when they last loaded anywhere).
     types: std::collections::BTreeMap<String, PluginOutage>,
+    /// Of `types`, those an enabled missing plugin governs, with that
+    /// plugin's outage: they blind what is read outside their contests too,
+    /// since a plugin that cannot answer (loaded nowhere, not here, loading)
+    /// may hide what it governs wherever it is read, and its failing never
+    /// shows it. Only a plugin an administrator disabled governs no more than
+    /// what is read through its own contests.
+    enabled: std::collections::BTreeMap<String, PluginOutage>,
     /// Every resource: a missing plugin's scope is unknown, or it governs
     /// more than its contest types (it registered none).
     everything: Option<PluginOutage>,
@@ -138,6 +146,11 @@ impl Blind {
             None => worst(&mut self.everything),
             Some(types) => {
                 for t in types {
+                    if !matches!(outage, PluginOutage::Disabled { .. }) {
+                        let mut slot = self.enabled.remove(&t);
+                        worst(&mut slot);
+                        self.enabled.extend(slot.map(|o| (t.clone(), o)));
+                    }
                     let mut slot = self.types.remove(&t);
                     worst(&mut slot);
                     self.types.extend(slot.map(|o| (t, o)));
@@ -176,9 +189,12 @@ impl Blind {
 ///   this replica's disk declares a visibility query comes from the same
 ///   record, since there is no manifest here to read.
 /// - It is disabled (or reloading) but last loaded as the visibility
-///   plugin of some contest types: their contests still depend on it.
-///   Blind to those contest types only; a disabled plugin that governed no
-///   contest type, or never loaded, governs nothing.
+///   plugin of some contest types that no enabled plugin provides (the
+///   types [`crate::plugin_lifecycle::PluginLifecycle::disabled_provider`]
+///   keeps closed, the rule submissions and the claim follow too): their
+///   contests still depend on it. Blind to those contest types only; a
+///   disabled plugin that governed no closed contest type, or never loaded,
+///   governs nothing.
 ///
 /// Only the governed resources are blind: standalone problems and other
 /// contest types stay readable, so one missing plugin cannot take every
@@ -230,14 +246,30 @@ fn visibility_queriers(state: &AppState) -> Result<(Vec<VisibilityQuerier>, Blin
             };
             match recorded {
                 _ if !declares => continue,
-                Some(g) if !g.contest_types.is_empty() => Some(g.contest_types),
+                Some(g) if !g.provides.contest_types.is_empty() => Some(g.provides.contest_types),
                 _ => None,
             }
         } else {
-            match recorded {
-                Some(g) if g.visibility && !g.contest_types.is_empty() => Some(g.contest_types),
+            // Only the types it keeps closed: a type another enabled plugin
+            // provides is served, and that provider governs it now.
+            let closed: Vec<String> = match recorded {
+                Some(g) if g.visibility => g
+                    .provides
+                    .contest_types
+                    .into_iter()
+                    .filter(|t| {
+                        state
+                            .plugin_lifecycle
+                            .disabled_provider(Provided::ContestType, t)
+                            .is_some()
+                    })
+                    .collect(),
                 _ => continue,
+            };
+            if closed.is_empty() {
+                continue;
             }
+            Some(closed)
         };
         tracing::warn!(
             plugin_id = %id,
@@ -284,9 +316,13 @@ pub(super) fn scoped_querier_loaded(state: &AppState) -> bool {
 /// - with a contest (`resource_contests`): that contest's type;
 /// - a problem, sample or attachment reached outside a contest, or a
 ///   submission outside a contest: the contests its problem belongs to, but
-///   only for a plugin that is enabled and missing here, since every other
-///   replica still enforces it wherever the problem is read. A disabled
-///   plugin governs only what is read through its own contests;
+///   only for an enabled plugin (`Blind::enabled`), which fails closed
+///   wherever the problem is read, loaded nowhere included: a plugin's
+///   failure never shows what it hides. A plugin an administrator disabled
+///   governs only what is read through its own contests. A practice
+///   submission is judged under its problem's own
+///   default contest type, so submitting outside a contest is never blind
+///   to another contest's type;
 /// - a plugin that governs everything: everything.
 ///
 /// One small query per kind present, made only while a visibility plugin is
@@ -294,6 +330,7 @@ pub(super) fn scoped_querier_loaded(state: &AppState) -> bool {
 async fn blind_outages(
     state: &AppState,
     blind: &Blind,
+    action: Action,
     resources: &[Resource],
     resource_contests: &[ResourceContest],
 ) -> Result<Vec<Option<PluginOutage>>, AppError> {
@@ -305,12 +342,7 @@ async fn blind_outages(
         return Ok(outages);
     }
     let all_types: Vec<String> = blind.types.keys().cloned().collect();
-    let enabled_types: Vec<String> = blind
-        .types
-        .iter()
-        .filter(|(_, o)| matches!(o, PluginOutage::Unavailable))
-        .map(|(t, _)| t.clone())
-        .collect();
+    let enabled_types: Vec<String> = blind.enabled.keys().cloned().collect();
     let mut contests = Vec::new();
     let mut problems = Vec::new();
     let mut submissions = Vec::new();
@@ -319,6 +351,7 @@ async fn blind_outages(
             (_, r) if !r.degrades_in_outage() => {}
             (Some(c), _) => contests.push(*c),
             (None, Resource::Submission(id)) => submissions.push(*id),
+            (None, _) if action == Action::Submit => {}
             (None, r) => problems.extend(r.wire_problem_id()),
         }
     }
@@ -374,12 +407,17 @@ async fn blind_outages(
         if !resource.degrades_in_outage() {
             continue;
         }
-        let contest_type = match (&contest.id, resource) {
-            (Some(c), _) => contests.get(c),
-            (None, Resource::Submission(id)) => submissions.get(id),
-            (None, r) => r.wire_problem_id().and_then(|p| problems.get(&p)),
+        let by_type = match (&contest.id, resource) {
+            (Some(c), _) => contests.get(c).and_then(|t| blind.types.get(t)),
+            (None, Resource::Submission(id)) => {
+                submissions.get(id).and_then(|t| blind.enabled.get(t))
+            }
+            (None, r) => r
+                .wire_problem_id()
+                .and_then(|p| problems.get(&p))
+                .and_then(|t| blind.enabled.get(t)),
         };
-        if let Some(by_type) = contest_type.and_then(|t| blind.types.get(t)) {
+        if let Some(by_type) = by_type {
             *outage = Some(match outage.take() {
                 Some(current) => current.worst(by_type.clone()),
                 None => by_type.clone(),
@@ -433,8 +471,8 @@ const MAX_MASK_PATH_BYTES: usize = 256;
 ///    mitigation.
 ///
 /// Bounds total per-decision validation/allocation work independently of any
-/// one path's shape. The largest legitimate `Redact` today (an IOI feedback
-/// level) masks a handful of fields; 64 leaves generous headroom without
+/// one path's shape. A legitimate `Redact` (a feedback level) masks a handful
+/// of fields; 64 leaves generous headroom without
 /// letting a plugin attach an unbounded `Vec<String>` to one decision.
 const MAX_MASK_FIELDS: usize = 64;
 
@@ -487,10 +525,10 @@ fn decisions_from_output(
         if let WireDecision::Redact { fields } = decision
             && let Err(reason) = validate_redact_fields(fields)
         {
-            tracing::error!(
-                plugin_id = %plugin_id,
+            plugin_core::guest_log::about(
+                plugin_id,
+                "A visibility plugin answered a malformed Redact field mask; denying the batch",
                 reason,
-                "visibility plugin returned a malformed Redact field mask; denying batch"
             );
             return deny_all();
         }
@@ -594,7 +632,7 @@ pub(crate) async fn query_plugins(
     let mut outages = if blind.is_empty() {
         vec![None; resources.len()]
     } else {
-        blind_outages(state, &blind, resources, resource_contests).await?
+        blind_outages(state, &blind, action, resources, resource_contests).await?
     };
 
     if queriers.is_empty() {
@@ -658,7 +696,7 @@ pub(crate) async fn query_plugins(
             Err(e) if e.is_unavailable() => {
                 // It cannot answer in time: what it governs is withheld, as
                 // for a plugin that is not loaded at all.
-                tracing::warn!(plugin_id = %querier.plugin_id, error = %e, "visibility querier unavailable");
+                tracing::warn!(plugin_id = %querier.plugin_id, host_error = %e, "visibility querier unavailable");
                 for &i in &governed {
                     if resources[i].degrades_in_outage() {
                         let outage = outages[i].take().map_or(PluginOutage::Unavailable, |o| {
@@ -670,11 +708,10 @@ pub(crate) async fn query_plugins(
                 continue;
             }
             Err(e) => {
-                tracing::error!(
-                    plugin_id = %querier.plugin_id,
-                    func = %querier.function,
-                    error = %e,
-                    "visibility query plugin call failed"
+                plugin_core::guest_log::about(
+                    &querier.plugin_id,
+                    "A visibility query failed",
+                    &format!("{}: {e}", querier.function),
                 );
                 Err(e.to_string())
             }
@@ -1039,6 +1076,7 @@ mod tests {
             }),
             web: None,
             translations: HashMap::new(),
+            language_pack: None,
             config: HashMap::new(),
         };
         let mut entry = PluginEntry::new(
@@ -1070,6 +1108,7 @@ mod tests {
             }),
             web: None,
             translations: HashMap::new(),
+            language_pack: None,
             config: HashMap::new(),
         };
         let mut entry = PluginEntry::new(
@@ -1166,14 +1205,10 @@ mod tests {
         let operation_batches = OperationBatches::default();
         let operation_waiters: OperationWaiters = Arc::new(dashmap::DashMap::new());
         let evaluate_batches = EvaluateBatches::default();
-        let contest_type_registry: ContestTypeRegistry =
-            Arc::new(tokio::sync::RwLock::new(HashMap::new()));
-        let evaluator_registry: EvaluatorRegistry =
-            Arc::new(tokio::sync::RwLock::new(HashMap::new()));
-        let checker_stage_registry: CheckerStageRegistry =
-            Arc::new(tokio::sync::RwLock::new(HashMap::new()));
-        let language_resolver_registry: LanguageResolverRegistry =
-            Arc::new(tokio::sync::RwLock::new(HashMap::new()));
+        let contest_type_registry: ContestTypeRegistry = Default::default();
+        let evaluator_registry: EvaluatorRegistry = Default::default();
+        let checker_stage_registry: CheckerStageRegistry = Default::default();
+        let language_resolver_registry: LanguageResolverRegistry = Default::default();
 
         AppState {
             plugins,
@@ -1191,7 +1226,6 @@ mod tests {
                     public_base_url: None,
                     frontend_dist: PathBuf::from("/srv/dist"),
                     trusted_proxies: vec![],
-                    rate_limit_auth: false,
                     id: String::new(),
                     dispatcher_lease_steal_enabled: true,
                     dispatcher_semaphore_enabled: true,
@@ -1242,6 +1276,7 @@ mod tests {
                 evaluate_batches,
                 hook_registry: crate::hooks::new_shared_registry(),
                 judging_sessions: Default::default(),
+                live_dispatches: Default::default(),
             },
             metrics,
             prometheus_registry,
@@ -1256,10 +1291,6 @@ mod tests {
                 std::time::Duration::from_secs(1),
                 &crate::database::app_session(&Default::default()),
             ),
-            login_throttle: Arc::new(crate::utils::login_throttle::LoginThrottle::new(
-                0,
-                std::time::Duration::from_secs(60),
-            )),
         }
     }
 

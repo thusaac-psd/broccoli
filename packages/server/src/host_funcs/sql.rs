@@ -29,15 +29,93 @@ impl PluginSql {
     async fn lease(
         &self,
         plugin_id: &str,
-        call: Option<&plugin_core::executor::CallLocals>,
+        call: &crate::plugin_db::SqlCall,
     ) -> Result<crate::plugin_db::Lease, crate::plugin_db::Unavailable> {
         let read = self.read_scopes(plugin_id);
         self.pools.lease(plugin_id, &read, call).await
     }
+
+    /// Run `statement`, a plugin statement outside any transaction, for
+    /// `call` on a connection of its own, cut at the call's deadline. A cut
+    /// statement is stopped on its backend as the lease says
+    /// ([`crate::plugin_db::CutBy`]): its connection is closed, and the
+    /// backend, which checks its client while it runs, stops the statement
+    /// within `CUT_CHECK_INTERVAL` and rolls it back; or, on a database that
+    /// cannot check its clients, its backend (whose pid was read at checkout)
+    /// is cancelled and only then is its connection returned, so the cancel
+    /// never lands on a later statement. Either way the statement no longer
+    /// holds its connection once stopped, not when it would have finished.
+    /// A statement that finished between the deadline and its stop has
+    /// applied: the call is answered unavailable either way, so a plugin's
+    /// write retried after that answer must tolerate having applied. The
+    /// call answers at the deadline; a task that owns the connection (and
+    /// the lease's permit) stops the statement, so the stop costs the answer
+    /// nothing. The bound is the host's own, whatever the session's other
+    /// settings say. An outage of the database fails the call as unavailable
+    /// ([`settle`]).
+    async fn standalone<T>(
+        &self,
+        plugin_id: &str,
+        call: &crate::plugin_db::SqlCall,
+        statement: impl AsyncFnOnce(&mut common::db::PooledConnection) -> Result<T, sea_orm::DbErr>,
+    ) -> Result<Result<T, sea_orm::DbErr>, crate::plugin_db::Unavailable> {
+        let lease = self.lease(plugin_id, call).await?;
+        let (mut conn, pid) = match crate::plugin_db::Unavailable::settle_acquire(
+            by_deadline(call.deadline, lease.connection()).await?,
+            lease.reused,
+        )? {
+            Ok(opened) => opened,
+            Err(e) => return Ok(Err(e)),
+        };
+        match by_deadline(call.deadline, statement(&mut conn)).await {
+            Ok(answer) => settle(answer),
+            Err(cut) => {
+                let pools = self.pools.clone();
+                tokio::spawn(async move {
+                    match pid {
+                        Some(pid) => {
+                            pools.cancel_backend(pid).await;
+                            drop(conn);
+                        }
+                        None => conn.close().await,
+                    }
+                    drop(lease);
+                });
+                Err(cut)
+            }
+        }
+    }
+
+    /// Run `stmt`, a plugin statement outside any transaction (`db_execute`).
+    async fn execute(
+        &self,
+        plugin_id: &str,
+        call: &crate::plugin_db::SqlCall,
+        stmt: Statement,
+    ) -> Result<Result<u64, sea_orm::DbErr>, crate::plugin_db::Unavailable> {
+        self.standalone(plugin_id, call, async |conn| {
+            conn.execute(stmt).await.map(|res| res.rows_affected())
+        })
+        .await
+    }
+
+    /// Run `stmt`, a plugin query outside any transaction (`db_query`), and
+    /// return its first row.
+    async fn query_one(
+        &self,
+        plugin_id: &str,
+        call: &crate::plugin_db::SqlCall,
+        stmt: Statement,
+    ) -> Result<Result<Option<sea_orm::QueryResult>, sea_orm::DbErr>, crate::plugin_db::Unavailable>
+    {
+        self.standalone(plugin_id, call, async |conn| conn.query_one(stmt).await)
+            .await
+    }
 }
+
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex as StdMutex, TryLockError, Weak};
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Mutex as StdMutex, Weak};
+use std::time::Instant;
 
 use extism::host_fn;
 use sea_orm::{ConnectionTrait, DbBackend, Statement, TransactionTrait};
@@ -48,34 +126,33 @@ use uuid::Uuid;
 
 /// A plugin-opened DB transaction plus the bookkeeping needed to keep it from
 /// leaking or being hijacked: the owning plugin (txn ids are only usable by the
-/// plugin that opened them) and, behind the transaction's own lock, the
-/// transaction itself and the last time the plugin touched it (drives the
-/// idle-TTL reaper).
+/// plugin that opened them), the backend running it (to cancel a statement
+/// past its call's deadline) and, behind the transaction's own lock, the
+/// transaction itself.
 #[derive(Debug)]
 pub struct PluginTransaction {
     plugin_id: String,
-    state: StdMutex<TxnState>,
+    /// The Postgres backend the transaction's connection is attached to.
+    pid: i32,
+    /// `None` once commit, rollback or its end has taken the transaction; a
+    /// statement that looked the entry up just before that sees it as gone.
+    txn: StdMutex<Option<DatabaseTransaction>>,
     /// The opening call's permit from the plugin SQL budget, held until the
     /// transaction ends and this entry is dropped.
     _permit: Arc<OwnedSemaphorePermit>,
 }
 
-#[derive(Debug)]
-struct TxnState {
-    /// `None` once commit, rollback or the reaper has taken the transaction;
-    /// a statement that looked the entry up just before that sees it as gone.
-    txn: Option<DatabaseTransaction>,
-    last_used: Instant,
-}
-
 impl PluginTransaction {
-    fn new(txn: DatabaseTransaction, plugin_id: String, permit: Arc<OwnedSemaphorePermit>) -> Self {
+    fn new(
+        txn: DatabaseTransaction,
+        plugin_id: String,
+        pid: i32,
+        permit: Arc<OwnedSemaphorePermit>,
+    ) -> Self {
         Self {
             plugin_id,
-            state: StdMutex::new(TxnState {
-                txn: Some(txn),
-                last_used: Instant::now(),
-            }),
+            pid,
+            txn: StdMutex::new(Some(txn)),
             _permit: permit,
         }
     }
@@ -83,9 +160,27 @@ impl PluginTransaction {
     /// Take the transaction out for commit or rollback, waiting for any
     /// in-flight statement on it to finish first.
     fn take(&self) -> Option<DatabaseTransaction> {
-        match self.state.lock() {
-            Ok(mut state) => state.txn.take(),
-            Err(poisoned) => poisoned.into_inner().txn.take(),
+        match self.txn.lock() {
+            Ok(mut txn) => txn.take(),
+            Err(poisoned) => poisoned.into_inner().take(),
+        }
+    }
+
+    /// End the transaction without committing: roll it back in the
+    /// background, returning its connection and, once the entry is dropped,
+    /// its permit.
+    fn discard(&self) {
+        let Some(txn) = self.take() else { return };
+        match tokio::runtime::Handle::try_current() {
+            Ok(runtime) => {
+                runtime.spawn(async move {
+                    if let Err(e) = txn.rollback().await {
+                        error!("Failed to roll back an ended plugin DB transaction: {e}");
+                    }
+                });
+            }
+            // Dropping it rolls it back when its connection is next used.
+            Err(_) => drop(txn),
         }
     }
 }
@@ -93,97 +188,233 @@ impl PluginTransaction {
 /// Every open plugin transaction, server-wide. The map lock is held only to
 /// look an entry up, insert or remove it; statements run under the entry's own
 /// lock, so plugins' transactions never wait on each other.
-pub type TransactionMap = Arc<StdMutex<HashMap<String, Arc<PluginTransaction>>>>;
+pub type TransactionMap = Arc<StdMutex<Transactions>>;
 
-/// How long an open plugin transaction may sit untouched before the reaper
-/// rolls it back and returns its pooled connection. Every db_query_in /
-/// db_execute_in refreshes the timestamp, so a live transaction is only at
-/// risk if the guest goes silent for the whole window. Sized at 2x the default
-/// plugin `call_timeout_secs` (300s): a transaction legitimately held across a
-/// call can idle for at most one call timeout, so anything past this is an
-/// orphan from a trapped/killed guest (WASM OOM, host timeout, panic) whose
-/// commit/rollback will never arrive.
-const TXN_IDLE_TTL: Duration = Duration::from_secs(600);
-
-/// How often each per-transaction reaper task re-checks its transaction.
-const TXN_REAP_INTERVAL: Duration = Duration::from_secs(30);
-
-/// Maximum transactions a single plugin may hold open concurrently. Bounds the
-/// damage between reaper sweeps: without a cap, one misbehaving plugin that
-/// traps after `db_begin` in a loop can check out the entire plugin DB pool
-/// (20 connections by default) and starve every other plugin's DB access.
-pub(crate) const MAX_OPEN_TXNS_PER_PLUGIN: usize = 8;
-
-/// Watchdog for one plugin transaction: once the transaction has been idle for
-/// [`TXN_IDLE_TTL`] it is removed from the map and rolled back, returning its
-/// pooled connection. This is the only cleanup path when a guest traps between
-/// `db_begin` and `db_commit`/`db_rollback` - the host_fn-side commit/rollback
-/// removals never run for a dead guest, and a leaked `DatabaseTransaction`
-/// pins a plugin-pool connection forever. The task exits as soon as the
-/// transaction is committed/rolled back (entry gone) or reaped.
-fn spawn_txn_reaper(txn_map: TransactionMap, txn_id: String) {
-    spawn_txn_reaper_with(txn_map, txn_id, TXN_IDLE_TTL, TXN_REAP_INTERVAL)
+/// The open plugin transactions by id, and the slots under each plugin's cap
+/// (`MAX_OPEN_TXNS_PER_PLUGIN`) taken by a `db_begin` still beginning one.
+/// It reads as the map of open transactions.
+#[derive(Debug, Default)]
+pub struct Transactions {
+    open: HashMap<String, Arc<PluginTransaction>>,
+    beginning: HashMap<String, usize>,
 }
 
-/// Inner helper split out from [`spawn_txn_reaper`] so the reaping behaviour
-/// is testable with short timings instead of the production 10-minute TTL.
-fn spawn_txn_reaper_with(
-    txn_map: TransactionMap,
-    txn_id: String,
-    idle_ttl: Duration,
-    reap_interval: Duration,
-) {
-    tokio::runtime::Handle::current().spawn(async move {
-        loop {
-            tokio::time::sleep(reap_interval).await;
-            let orphaned = {
-                // The map lock is only ever held for a lookup or an
-                // insert/remove, never across a DB call. A poisoned map is
-                // still a valid HashMap at every await-free point, and its
-                // transactions still need reaping.
-                let mut map = txn_map.lock().unwrap_or_else(|p| p.into_inner());
-                // Committed or rolled back through the normal path.
-                let Some(entry) = map.get(&txn_id).cloned() else {
-                    return;
-                };
-                // try_lock: a held transaction lock means a statement is
-                // running on it right now, so it is not idle. Skip the tick
-                // instead of parking a runtime worker on a std mutex.
-                let mut state = match entry.state.try_lock() {
-                    Ok(state) => state,
-                    Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
-                    Err(TryLockError::WouldBlock) => continue,
-                };
-                if state.last_used.elapsed() < idle_ttl {
-                    None
-                } else {
-                    map.remove(&txn_id);
-                    state.txn.take().map(|txn| (entry.plugin_id.clone(), txn))
-                }
-            };
-            if let Some((plugin_id, txn)) = orphaned {
-                tracing::warn!(
-                    plugin_id = %plugin_id,
-                    txn_id = %txn_id,
-                    idle_ttl_secs = idle_ttl.as_secs(),
-                    "Rolling back orphaned plugin DB transaction (guest never committed or rolled back; likely trapped)"
-                );
-                if let Err(e) = txn.rollback().await {
-                    error!(txn_id = %txn_id, "Failed to roll back orphaned plugin DB transaction: {}", e);
-                }
-                return;
+impl std::ops::Deref for Transactions {
+    type Target = HashMap<String, Arc<PluginTransaction>>;
+    fn deref(&self) -> &Self::Target {
+        &self.open
+    }
+}
+
+impl std::ops::DerefMut for Transactions {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.open
+    }
+}
+
+impl Transactions {
+    /// The transactions `plugin_id` holds against its cap: those open and
+    /// those a `db_begin` is beginning.
+    fn held_by(&self, plugin_id: &str) -> usize {
+        let open = self
+            .open
+            .values()
+            .filter(|t| t.plugin_id == plugin_id)
+            .count();
+        open + self.beginning.get(plugin_id).copied().unwrap_or(0)
+    }
+
+    fn release_slot(&mut self, plugin_id: &str) {
+        if let Some(n) = self.beginning.get_mut(plugin_id) {
+            *n -= 1;
+            if *n == 0 {
+                self.beginning.remove(plugin_id);
             }
         }
-    });
+    }
+}
+
+/// A slot under a plugin's open-transaction cap, taken under the same lock
+/// that counts the plugin's transactions, before its transaction begins: two
+/// `db_begin`s can never both pass the cap's last slot. It becomes the open
+/// transaction ([`TxnSlot::fill`]) or, dropped, frees the slot.
+struct TxnSlot {
+    txn_map: TransactionMap,
+    plugin_id: String,
+    filled: bool,
+}
+
+impl TxnSlot {
+    /// Take a slot for `plugin_id`, or answer how many it holds when its cap
+    /// is reached.
+    fn take(
+        txn_map: &TransactionMap,
+        plugin_id: &str,
+    ) -> Result<Result<Self, usize>, extism::Error> {
+        let mut map = txn_map
+            .lock()
+            .map_err(|_| extism::Error::msg("Transaction map lock poisoned"))?;
+        let held = map.held_by(plugin_id);
+        if held >= MAX_OPEN_TXNS_PER_PLUGIN {
+            return Ok(Err(held));
+        }
+        *map.beginning.entry(plugin_id.to_string()).or_default() += 1;
+        Ok(Ok(Self {
+            txn_map: txn_map.clone(),
+            plugin_id: plugin_id.to_string(),
+            filled: false,
+        }))
+    }
+
+    /// Record the begun transaction under `txn_id` in the slot's place.
+    fn fill(mut self, txn_id: String, txn: Arc<PluginTransaction>) {
+        let mut map = self.txn_map.lock().unwrap_or_else(|p| p.into_inner());
+        map.release_slot(&self.plugin_id);
+        map.open.insert(txn_id, txn);
+        self.filled = true;
+    }
+}
+
+impl Drop for TxnSlot {
+    fn drop(&mut self) {
+        if !self.filled {
+            self.txn_map
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .release_slot(&self.plugin_id);
+        }
+    }
+}
+
+/// Maximum transactions a single plugin may hold open concurrently: each pins
+/// one connection of the plugin pools, so without a cap one plugin could take
+/// them all from every other plugin.
+pub(crate) const MAX_OPEN_TXNS_PER_PLUGIN: usize = 8;
+
+/// The transactions a plugin call tree opened, kept in its call locals. A
+/// transaction lives no longer than the call tree that opened it: whatever
+/// is still open when the tree ends (the guest trapped, was cancelled at its
+/// deadline, or returned without committing) is rolled back then, so it never
+/// holds its connection and permit past its call.
+#[derive(Default)]
+struct OpenTxns(Vec<(TransactionMap, String)>);
+
+impl Drop for OpenTxns {
+    fn drop(&mut self) {
+        for (txn_map, txn_id) in self.0.drain(..) {
+            let entry = txn_map
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .remove(&txn_id);
+            if let Some(entry) = entry {
+                tracing::warn!(
+                    plugin_id = %entry.plugin_id,
+                    txn_id = %txn_id,
+                    "Rolling back a plugin DB transaction its call left open"
+                );
+                entry.discard();
+            }
+        }
+    }
+}
+
+/// `statement`, cut at `deadline` (the plugin call's).
+async fn by_deadline<T>(
+    deadline: Option<Instant>,
+    statement: impl std::future::Future<Output = T>,
+) -> Result<T, crate::plugin_db::Unavailable> {
+    match deadline {
+        Some(deadline) => tokio::time::timeout_at(deadline.into(), statement)
+            .await
+            .map_err(|_| crate::plugin_db::Unavailable::Deadline),
+        None => Ok(statement.await),
+    }
+}
+
+/// A plugin statement's answer, as the call takes it: the one rule for a
+/// database outage on every plugin SQL path. An outage
+/// ([`common::db::is_outage`]) fails the call as unavailable
+/// ([`crate::plugin_db::Unavailable::settle`], then [`unavailable`]). Any
+/// other error is the statement's own and goes back to the plugin.
+fn settle<T>(
+    answer: Result<T, sea_orm::DbErr>,
+) -> Result<Result<T, sea_orm::DbErr>, crate::plugin_db::Unavailable> {
+    crate::plugin_db::Unavailable::settle(answer)
 }
 
 /// Fail the running call as unavailable: the plugin's SQL cannot run right
-/// now (no connection free in time, or its role unprovisioned), which says
-/// nothing about the request, so callers answer it with "try again".
+/// now, which says nothing about the request, so callers answer it with "try
+/// again". Every way plugin SQL becomes unavailable ends here, so the call
+/// names why by one mapping: a database that cannot be reached fails it as
+/// `DATABASE_UNAVAILABLE`, the platform's, which under a dispatch hands the
+/// attempt back ([`super::host_db::fail_under`]); no plugin SQL connection or
+/// permit free in time for a call that held none as `DATABASE_BUSY`,
+/// contention, which under a dispatch hands back only up to the unit's
+/// contention cap ([`super::host_db::contended_under`]); a wait on a
+/// connection the call already holds as the call's own error, which the
+/// plugin answers or fails on within its budget; a statement cut at its
+/// deadline, an unloaded plugin or an unprovisioned role as the plugin's
+/// `PLUGIN_UNAVAILABLE`.
 fn unavailable(e: crate::plugin_db::Unavailable) -> extism::Error {
+    unavailable_under(
+        crate::services::judging::Dispatch::of_current_call().as_ref(),
+        e,
+    )
+}
+
+/// [`unavailable`] for a call running under `dispatch`.
+fn unavailable_under(
+    dispatch: Option<&crate::services::judging::Dispatch>,
+    e: crate::plugin_db::Unavailable,
+) -> extism::Error {
     tracing::warn!(error = %e, "Plugin SQL unavailable");
-    plugin_core::executor::fail_unavailable();
-    extism::Error::msg(e.to_string())
+    match Unanswered::of(&e) {
+        Unanswered::DatabaseLost => {
+            super::host_db::fail_under(dispatch, common::db::Outage::Lost, &e.to_string())
+        }
+        Unanswered::ConnectionLost => super::host_db::lost_under(dispatch, &e.to_string()),
+        Unanswered::Contended => super::host_db::contended_under(dispatch, &e.to_string()),
+        Unanswered::Plugin => plugin_core::executor::fail_unavailable(),
+        // The plugin waits on a connection it holds itself: an error of its
+        // own, which it answers or fails on within its budget.
+        Unanswered::Itself => {}
+    }
+    extism::Error::new(e)
+}
+
+/// What a call whose SQL is unavailable fails as (see [`unavailable`]).
+#[derive(Debug, PartialEq, Eq)]
+enum Unanswered {
+    /// `DATABASE_UNAVAILABLE`: the database is lost, the platform's fault.
+    DatabaseLost,
+    /// `DATABASE_UNAVAILABLE`: the plugin's connection was lost while the
+    /// host database answers, the platform's fault
+    /// (`DispatchFault::ConnectionLost`, handed back up to a cap).
+    ConnectionLost,
+    /// `DATABASE_BUSY`: no plugin SQL connection was free for a call that
+    /// held none, contention with the work beside it
+    /// (`DispatchFault::SqlContended`, handed back up to a cap).
+    Contended,
+    /// `PLUGIN_UNAVAILABLE`.
+    Plugin,
+    /// The call's own error: it waited for a connection while holding one.
+    Itself,
+}
+
+impl Unanswered {
+    fn of(e: &crate::plugin_db::Unavailable) -> Self {
+        use crate::plugin_db::Unavailable;
+        use common::db::Outage;
+        match e {
+            Unavailable::Outage(Outage::Lost, _) => Self::DatabaseLost,
+            Unavailable::Outage(Outage::Busy, _) | Unavailable::Busy => Self::Contended,
+            Unavailable::ConnectionLost(_) => Self::ConnectionLost,
+            Unavailable::SelfHeld => Self::Itself,
+            Unavailable::Deadline | Unavailable::Unloaded | Unavailable::Unprovisioned(_) => {
+                Self::Plugin
+            }
+        }
+    }
 }
 
 /// Look up a transaction by id, enforcing that the caller is the plugin that
@@ -218,17 +449,26 @@ fn lookup_owned_txn<'a>(
     }
 }
 
-/// Run `statement` inside the plugin's own transaction `txn_id`. The map lock
-/// is held only for the ownership lookup; the statement runs under the
-/// transaction's own lock, which serializes statements on that one
-/// transaction (they share one connection) and nothing else.
-fn with_owned_txn<R>(
+/// Run `statement` inside the plugin's own transaction `txn_id`, cut at the
+/// call's `deadline`. The map lock is held only for the ownership lookup;
+/// the statement runs under the transaction's own lock, which serializes
+/// statements on that one transaction (they share one connection) and
+/// nothing else. A statement cut at the deadline ends its transaction: the
+/// call that ran it is over, and answers now. The transaction leaves its
+/// lock and the map at once, so no later statement can reach its connection,
+/// and a task that owns it cancels the statement on its backend and then
+/// rolls it back, returning its connection and permit. An outage of the
+/// database fails the call as unavailable
+/// ([`settle`]).
+fn with_owned_txn<T>(
+    sql: &PluginSql,
     txn_map: &TransactionMap,
     txn_id: &str,
     plugin_id: &str,
     host_fn: &str,
-    statement: impl FnOnce(&DatabaseTransaction) -> R,
-) -> Result<R, extism::Error> {
+    deadline: Option<Instant>,
+    statement: impl AsyncFnOnce(&DatabaseTransaction) -> Result<T, sea_orm::DbErr>,
+) -> Result<Result<T, sea_orm::DbErr>, extism::Error> {
     let entry = {
         let map = txn_map
             .lock()
@@ -236,18 +476,37 @@ fn with_owned_txn<R>(
         lookup_owned_txn(&map, txn_id, plugin_id, host_fn)?.clone()
     };
     let mut guard = entry
-        .state
+        .txn
         .lock()
         .map_err(|_| extism::Error::msg("Transaction lock poisoned"))?;
-    let state = &mut *guard;
-    state.last_used = Instant::now();
-    let txn = state
-        .txn
+    let txn = guard
         .as_ref()
         .ok_or_else(|| extism::Error::msg(format!("Transaction not found: {txn_id}")))?;
-    let result = statement(txn);
-    state.last_used = Instant::now();
-    Ok(result)
+    let runtime = tokio::runtime::Handle::current();
+    match runtime.block_on(by_deadline(deadline, statement(txn))) {
+        Ok(answer) => settle(answer).map_err(|e| unavailable(sql.pools.confirmed(e))),
+        Err(cut) => {
+            let txn = guard.take();
+            drop(guard);
+            txn_map
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .remove(txn_id);
+            let pools = sql.pools.clone();
+            let pid = entry.pid;
+            runtime.spawn(async move {
+                pools.cancel_backend(pid).await;
+                if let Some(txn) = txn
+                    && let Err(e) = txn.rollback().await
+                {
+                    error!("Failed to roll back a cut plugin DB transaction: {e}");
+                }
+                // Its permit returns with it.
+                drop(entry);
+            });
+            Err(unavailable(cut))
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -273,7 +532,7 @@ impl HostDbResponse {
     }
     pub(super) fn to_json_string(&self) -> Result<String, extism::Error> {
         serde_json::to_string(self)
-            .map_err(|e| extism::Error::msg(format!("Serialization error: {}", e)))
+            .map_err(|e| extism::Error::new(e).context("Serialization error"))
     }
 }
 
@@ -477,11 +736,13 @@ fn scrub_sql_for_guard(sql: &str) -> Result<String, ()> {
 }
 
 /// Reject a raw plugin-`sql`-capability statement that changes the session role
-/// or authorization, runs an anonymous code block, or lifts a host-enforced
-/// session bound ([`common::db::ENFORCED_SESSION_SETTINGS`]) for the rest of the
-/// session. A session-level `SET statement_timeout = 0` would otherwise outlive
-/// the call on the pooled connection and unbound every later plugin call that
-/// reuses it; the transaction-scoped `SET LOCAL` form stays allowed. Role
+/// or authorization, runs an anonymous code block, or changes a host-enforced
+/// session bound ([`common::db::ENFORCED_SESSION_SETTINGS`]) in any scope,
+/// through `SET`, `SET LOCAL`, `set_config` or `pg_settings` (named in any
+/// form: a view over it carries its update rule).
+/// A session-level `SET statement_timeout = 0` would outlive the call on the
+/// pooled connection and unbound every later plugin call that reuses it, and
+/// a `SET LOCAL` one would leave the rest of its transaction unbounded. Role
 /// changes are refused too. The engine already confines them: a plugin's pool
 /// logs in as the plugin's own role (see [`crate::plugin_db`]), so `RESET ROLE`
 /// lands on that role and `SET ROLE` reaches only its group role, which holds
@@ -513,7 +774,7 @@ fn reject_session_escape(plugin_id: &str, sql: &str) -> Result<(), extism::Error
             "Rejected a role/session change on the plugin SQL path",
         );
         return Err(extism::Error::msg(
-            "not permitted on the plugin SQL capability: SET/RESET ROLE, SET SESSION AUTHORIZATION, set_config, ALTER ROLE/USER, DISCARD, anonymous code blocks, and session-level SET of host-enforced settings (statement_timeout, tcp_keepalives_*; use SET LOCAL) are forbidden",
+            "not permitted on the plugin SQL capability: SET/RESET ROLE, SET SESSION AUTHORIZATION, set_config, ALTER ROLE/USER, DISCARD, anonymous code blocks, pg_settings, signalling a backend (pg_terminate_backend, pg_cancel_backend, pg_signal_backend), and changes to host-enforced settings (statement_timeout, tcp_keepalives_*, client_connection_check_interval) in any scope are forbidden",
         ));
     }
     Ok(())
@@ -580,6 +841,25 @@ fn statement_escapes_session(stmt: &str) -> bool {
     {
         return true;
     }
+    // Signalling a backend (its own, or a sibling's of its role) ends a
+    // connection mid-statement, which would read as the database lost: a
+    // plugin's own failure passed off as the platform's outage. A plugin
+    // never needs it, so a statement naming one in any form is refused.
+    if tokens.iter().any(|t| {
+        matches!(
+            *t,
+            "pg_terminate_backend" | "pg_cancel_backend" | "pg_signal_backend"
+        )
+    }) {
+        return true;
+    }
+    // `pg_settings` is `set_config` by another name: its update rule applies
+    // an `UPDATE` to the session, through the view itself or any view,
+    // rule or statement built on it. A plugin never needs it, so a statement
+    // naming it in any form is refused.
+    if tokens.contains(&"pg_settings") {
+        return true;
+    }
     // A SET/RESET changes the role or session authorization when, allowing an
     // optional SESSION/LOCAL scope keyword first, its command is ROLE, ALL
     // (RESET ALL), or the two-word SESSION AUTHORIZATION. Matching the target
@@ -587,7 +867,7 @@ fn statement_escapes_session(stmt: &str) -> bool {
     // (SET ROLE needs only role membership, not superuser -- a live escalation)
     // AND `SET LOCAL SESSION AUTHORIZATION` (whose command word SESSION collides
     // with the scope word), while leaving `SET role_id = $1` (target `role_id`,
-    // a distinct token) and `SET LOCAL statement_timeout = 5` untouched.
+    // a distinct token) untouched.
     tokens.iter().enumerate().any(|(i, &t)| {
         if t != "set" && t != "reset" {
             return false;
@@ -605,10 +885,10 @@ fn statement_escapes_session(stmt: &str) -> bool {
         } else {
             after.first().copied()
         };
-        // A session-scoped SET (plain or SESSION, not LOCAL) of a setting the
-        // host enforces at connect time would persist on the pooled connection.
+        // A SET of a setting the host enforces at connect time, in any scope:
+        // a session one would persist on the pooled connection, and a LOCAL
+        // one would lift the bound for the rest of the transaction.
         let lifts_bound = t == "set"
-            && after.first() != Some(&"local")
             && target.is_some_and(|t| common::db::ENFORCED_SESSION_SETTINGS.contains(&t));
         let changes = session_auth
             || lifts_bound
@@ -649,7 +929,7 @@ fn parse_args(args_json: &str) -> Result<Vec<sea_orm::Value>, extism::Error> {
         return Ok(vec![]);
     }
     let json_arr: Vec<JsonValue> = serde_json::from_str(args_json)
-        .map_err(|e| extism::Error::msg(format!("Invalid args JSON: {}", e)))?;
+        .map_err(|e| extism::Error::new(e).context("Invalid args JSON"))?;
 
     Ok(json_arr.into_iter().map(json_to_sea_value).collect())
 }
@@ -684,19 +964,15 @@ host_fn!(pub db_execute(user_data: Arc<(String, PluginSql)>; sql: String, args: 
     let values = parse_args(&args)?;
     let stmt = plugin_statement(&sql, values);
 
-    let call = plugin_core::executor::call_locals();
-    let exec_result = tokio::runtime::Handle::current().block_on(async {
-        let lease = pools.lease(plugin_id, call.as_deref()).await;
-        Ok(lease?.db.execute_raw(stmt).await)
-    }).map_err(unavailable)?;
+    let call = crate::plugin_db::SqlCall::current();
+    let exec_result = tokio::runtime::Handle::current().block_on(
+        pools.execute(plugin_id, &call, stmt),
+    ).map_err(|e| unavailable(pools.pools.confirmed(e)))?;
 
     match exec_result {
-        Ok(res) => HostDbResponse::ok(JsonValue::from(res.rows_affected())).to_json_string(),
+        Ok(rows) => HostDbResponse::ok(JsonValue::from(rows)).to_json_string(),
         Err(e) => {
-            let sql_preview: String = sql.chars().take(800).collect();
-            let args_preview: String = args.chars().take(800).collect();
-            error!(plugin_id = %plugin_id, sql_len = sql.len(), args_len = args.len(), sql = %sql_preview, args = %args_preview, "DB execution error: {}", e);
-            HostDbResponse::err(e.to_string()).to_json_string()
+            super::host_db::refused(plugin_id, &e)
         }
     }
 });
@@ -713,22 +989,20 @@ host_fn!(pub db_query(user_data: Arc<(String, PluginSql)>; sql: String, args: St
     );
     let stmt = plugin_statement(&wrapped_sql, values);
 
-    let call = plugin_core::executor::call_locals();
-    let query_result = tokio::runtime::Handle::current().block_on(async {
-        let lease = pools.lease(plugin_id, call.as_deref()).await;
-        Ok(lease?.db.query_one_raw(stmt).await)
-    }).map_err(unavailable)?;
+    let call = crate::plugin_db::SqlCall::current();
+    let query_result = tokio::runtime::Handle::current().block_on(
+        pools.query_one(plugin_id, &call, stmt),
+    ).map_err(|e| unavailable(pools.pools.confirmed(e)))?;
 
     match query_result {
-        Ok(Some(res)) => {
-            let json_val: serde_json::Value = res.try_get("", "json_data")
+        Ok(Some(row)) => {
+            let json_val: serde_json::Value = row.try_get("", "json_data")
                 .unwrap_or(serde_json::json!([]));
             HostDbResponse::ok(json_val).to_json_string()
         },
         Ok(None) => HostDbResponse::ok(serde_json::json!([])).to_json_string(),
         Err(e) => {
-            error!("DB query error: {}", e);
-            HostDbResponse::err(e.to_string()).to_json_string()
+            super::host_db::refused(plugin_id, &e)
         }
     }
 });
@@ -737,15 +1011,13 @@ host_fn!(pub db_begin(user_data: Arc<(String, PluginSql, TransactionMap)>; _inpu
     let call = super::HostCall::enter(&user_data, "db_begin")?;
     let (plugin_id, pools, txn_map) = &*call;
 
-    // Per-plugin cap on concurrently open transactions, checked BEFORE
-    // checking out a pool connection: each open transaction pins one plugin
-    // DB pool connection, so without a cap a plugin that keeps opening
+    // Per-plugin cap on concurrently open transactions, taken as a slot
+    // BEFORE checking out a pool connection: each open transaction pins one
+    // plugin DB pool connection, so without a cap a plugin that keeps opening
     // transactions (or trapping after db_begin) exhausts the pool for everyone.
-    {
-        let map_guard = txn_map.lock()
-            .map_err(|_| extism::Error::msg("Transaction map lock poisoned"))?;
-        let open = map_guard.values().filter(|t| t.plugin_id == *plugin_id).count();
-        if open >= MAX_OPEN_TXNS_PER_PLUGIN {
+    let slot = match TxnSlot::take(txn_map, plugin_id)? {
+        Ok(slot) => slot,
+        Err(open) => {
             tracing::warn!(
                 plugin_id = %plugin_id,
                 open,
@@ -756,33 +1028,50 @@ host_fn!(pub db_begin(user_data: Arc<(String, PluginSql, TransactionMap)>; _inpu
                 "Too many open transactions for this plugin (max {MAX_OPEN_TXNS_PER_PLUGIN}); commit or roll back existing transactions first"
             )).to_json_string();
         }
-    }
+    };
 
-    let call = plugin_core::executor::call_locals();
-    let lease = tokio::runtime::Handle::current()
-        .block_on(pools.lease(plugin_id, call.as_deref()))
-        .map_err(unavailable)?;
-    let txn = tokio::runtime::Handle::current()
-        .block_on(lease.db.begin())
+    let call = crate::plugin_db::SqlCall::current();
+    let opened = tokio::runtime::Handle::current().block_on(async {
+        let lease = pools.lease(plugin_id, &call).await?;
+        let reused = lease.reused;
+        let begun = by_deadline(call.deadline, async {
+            let txn = lease.db.begin().await?;
+            // The backend, so a statement past its deadline can be cancelled.
+            let pid = txn
+                .query_one_raw(Statement::from_string(DbBackend::Postgres, "SELECT pg_backend_pid()"))
+                .await?
+                .ok_or_else(|| sea_orm::DbErr::Custom("pg_backend_pid returned no row".into()))?
+                .try_get_by_index::<i32>(0)?;
+            Ok::<_, sea_orm::DbErr>((txn, pid))
+        })
+        .await?;
+        Ok::<_, crate::plugin_db::Unavailable>((
+            begun.map(|(txn, pid)| (txn, pid, lease.permit)),
+            reused,
+        ))
+    }).map_err(|e| unavailable(pools.pools.confirmed(e)))?;
+    let (opened, reused) = opened;
+    let (txn, pid, permit) = crate::plugin_db::Unavailable::settle_acquire(opened, reused)
+        .map_err(|e| unavailable(pools.pools.confirmed(e)))?
         .map_err(|e| {
             error!("DB begin error: {}", e);
-            extism::Error::msg(e.to_string())
+            extism::Error::new(e).context("db_begin")
         })?;
-    let permit = lease.permit;
 
     let txn_id = Uuid::new_v4().to_string();
-    txn_map.lock()
-        .map_err(|_| extism::Error::msg("Transaction map lock poisoned"))?
-        .insert(txn_id.clone(), Arc::new(PluginTransaction::new(txn, plugin_id.clone(), permit)));
-    // Guarantees cleanup if the guest traps before commit/rollback.
-    spawn_txn_reaper(txn_map.clone(), txn_id.clone());
+    slot.fill(txn_id.clone(), Arc::new(PluginTransaction::new(txn, plugin_id.clone(), pid, permit)));
+    // The transaction ends with the call tree that opened it.
+    match &call.locals {
+        Some(locals) => locals.with(|open: &mut OpenTxns| open.0.push((txn_map.clone(), txn_id.clone()))),
+        None => tracing::warn!(plugin_id = %plugin_id, "db_begin outside a plugin call"),
+    }
 
     HostDbResponse::ok(serde_json::json!({"txn_id": txn_id})).to_json_string()
 });
 
 host_fn!(pub db_query_in(user_data: Arc<(String, PluginSql, TransactionMap)>; txn_id: String, sql: String, args: String) -> String {
     let call = super::HostCall::enter(&user_data, "db_query_in")?;
-    let (plugin_id, _, txn_map) = &*call;
+    let (plugin_id, pools, txn_map) = &*call;
 
     reject_session_escape(plugin_id, &sql)?;
     let values = parse_args(&args)?;
@@ -792,8 +1081,9 @@ host_fn!(pub db_query_in(user_data: Arc<(String, PluginSql, TransactionMap)>; tx
     );
     let stmt = plugin_statement(&wrapped_sql, values);
 
-    let query_result = with_owned_txn(txn_map, &txn_id, plugin_id, "db_query_in", |txn| {
-        tokio::runtime::Handle::current().block_on(txn.query_one_raw(stmt))
+    let deadline = plugin_core::executor::current_deadline();
+    let query_result = with_owned_txn(pools, txn_map, &txn_id, plugin_id, "db_query_in", deadline, async |txn| {
+        txn.query_one_raw(stmt).await
     })?;
 
     match query_result {
@@ -804,36 +1094,35 @@ host_fn!(pub db_query_in(user_data: Arc<(String, PluginSql, TransactionMap)>; tx
         },
         Ok(None) => HostDbResponse::ok(serde_json::json!([])).to_json_string(),
         Err(e) => {
-            error!("DB query_in error: {}", e);
-            HostDbResponse::err(e.to_string()).to_json_string()
+            super::host_db::refused(plugin_id, &e)
         }
     }
 });
 
 host_fn!(pub db_execute_in(user_data: Arc<(String, PluginSql, TransactionMap)>; txn_id: String, sql: String, args: String) -> String {
     let call = super::HostCall::enter(&user_data, "db_execute_in")?;
-    let (plugin_id, _, txn_map) = &*call;
+    let (plugin_id, pools, txn_map) = &*call;
 
     reject_session_escape(plugin_id, &sql)?;
     let values = parse_args(&args)?;
     let stmt = plugin_statement(&sql, values);
 
-    let exec_result = with_owned_txn(txn_map, &txn_id, plugin_id, "db_execute_in", |txn| {
-        tokio::runtime::Handle::current().block_on(txn.execute_raw(stmt))
+    let deadline = plugin_core::executor::current_deadline();
+    let exec_result = with_owned_txn(pools, txn_map, &txn_id, plugin_id, "db_execute_in", deadline, async |txn| {
+        txn.execute_raw(stmt).await
     })?;
 
     match exec_result {
         Ok(res) => HostDbResponse::ok(JsonValue::from(res.rows_affected())).to_json_string(),
         Err(e) => {
-            error!("DB execute_in error: {}", e);
-            HostDbResponse::err(e.to_string()).to_json_string()
+            super::host_db::refused(plugin_id, &e)
         }
     }
 });
 
 host_fn!(pub db_commit(user_data: Arc<(String, PluginSql, TransactionMap)>; txn_id: String) -> String {
     let call = super::HostCall::enter(&user_data, "db_commit")?;
-    let (plugin_id, _, txn_map) = &*call;
+    let (plugin_id, sql, txn_map) = &*call;
 
     let entry = {
         let mut map_guard = txn_map.lock()
@@ -846,20 +1135,21 @@ host_fn!(pub db_commit(user_data: Arc<(String, PluginSql, TransactionMap)>; txn_
     let txn = entry.take()
         .ok_or_else(|| extism::Error::msg(format!("Transaction not found: {txn_id}")))?;
 
-    let result = tokio::runtime::Handle::current().block_on(txn.commit());
+    let result = settle(
+        tokio::runtime::Handle::current().block_on(txn.commit()),
+    ).map_err(|e| unavailable(sql.pools.confirmed(e)))?;
 
     match result {
         Ok(()) => HostDbResponse::ok(serde_json::json!({"ok": true})).to_json_string(),
         Err(e) => {
-            error!("DB commit error: {}", e);
-            HostDbResponse::err(e.to_string()).to_json_string()
+            super::host_db::refused(plugin_id, &e)
         }
     }
 });
 
 host_fn!(pub db_rollback(user_data: Arc<(String, PluginSql, TransactionMap)>; txn_id: String) -> String {
     let call = super::HostCall::enter(&user_data, "db_rollback")?;
-    let (plugin_id, _, txn_map) = &*call;
+    let (plugin_id, sql, txn_map) = &*call;
 
     let entry = {
         let mut map_guard = txn_map.lock()
@@ -884,12 +1174,13 @@ host_fn!(pub db_rollback(user_data: Arc<(String, PluginSql, TransactionMap)>; tx
 
     match entry.and_then(|entry| entry.take()) {
         Some(txn) => {
-            let result = tokio::runtime::Handle::current().block_on(txn.rollback());
+            let result = settle(
+                tokio::runtime::Handle::current().block_on(txn.rollback()),
+            ).map_err(|e| unavailable(sql.pools.confirmed(e)))?;
             match result {
                 Ok(()) => HostDbResponse::ok(serde_json::json!({"ok": true})).to_json_string(),
                 Err(e) => {
-                    error!("DB rollback error: {}", e);
-                    HostDbResponse::err(e.to_string()).to_json_string()
+                    super::host_db::refused(plugin_id, &e)
                 }
             }
         }
@@ -911,16 +1202,12 @@ pub(super) fn execute_on_pool(
     let values = parse_args(&args)?;
     let stmt = plugin_statement(&sql, values);
 
-    let exec_result = tokio::runtime::Handle::current().block_on(db.execute_raw(stmt));
+    let exec_result = settle(tokio::runtime::Handle::current().block_on(db.execute_raw(stmt)))
+        .map_err(unavailable)?;
 
     match exec_result {
         Ok(res) => HostDbResponse::ok(JsonValue::from(res.rows_affected())).to_json_string(),
-        Err(e) => {
-            let sql_preview: String = sql.chars().take(800).collect();
-            let args_preview: String = args.chars().take(800).collect();
-            error!(plugin_id = %plugin_id, sql_len = sql.len(), args_len = args.len(), sql = %sql_preview, args = %args_preview, "Submission DB execution error: {}", e);
-            HostDbResponse::err(e.to_string()).to_json_string()
-        }
+        Err(e) => super::host_db::refused(plugin_id, &e),
     }
 }
 
@@ -972,12 +1259,13 @@ pub(super) fn query_on_pool(
     let stmt = plugin_statement(&wrapped_sql, values);
 
     let through = ReadThrough::current()?;
-    let query_result = tokio::runtime::Handle::current().block_on(async {
+    let query_result = settle(tokio::runtime::Handle::current().block_on(async {
         match &through {
             Some(txn) => txn.query_one_raw(stmt).await,
             None => db.query_one_raw(stmt).await,
         }
-    });
+    }))
+    .map_err(unavailable)?;
 
     match query_result {
         Ok(Some(res)) => {
@@ -987,18 +1275,48 @@ pub(super) fn query_on_pool(
             HostDbResponse::ok(json_val).to_json_string()
         }
         Ok(None) => HostDbResponse::ok(serde_json::json!([])).to_json_string(),
-        Err(e) => {
-            error!(plugin_id, "Submission DB query error: {}", e);
-            HostDbResponse::err(e.to_string()).to_json_string()
-        }
+        Err(e) => super::host_db::refused(plugin_id, &e),
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use sea_orm::{ConnectOptions, Database};
 
     use super::*;
+
+    /// A `db_begin` holds its slot under the cap from the check until its
+    /// transaction is recorded, so begins that check together never pass the
+    /// cap; a begin that fails frees its slot.
+    #[test]
+    fn a_beginning_transaction_holds_its_slot_under_the_cap() {
+        let txn_map = TransactionMap::default();
+        let slots: Vec<_> = (0..MAX_OPEN_TXNS_PER_PLUGIN)
+            .map(|_| {
+                TxnSlot::take(&txn_map, "p")
+                    .unwrap()
+                    .expect("under the cap")
+            })
+            .collect();
+        assert_eq!(
+            TxnSlot::take(&txn_map, "p").unwrap().err(),
+            Some(MAX_OPEN_TXNS_PER_PLUGIN),
+            "every slot is held while its transactions begin"
+        );
+        assert!(
+            TxnSlot::take(&txn_map, "other").unwrap().is_ok(),
+            "another plugin's cap is its own"
+        );
+        drop(slots);
+        assert_eq!(
+            txn_map.lock().unwrap().held_by("p"),
+            0,
+            "failed begins free their slots"
+        );
+        assert!(TxnSlot::take(&txn_map, "p").unwrap().is_ok());
+    }
 
     fn permit() -> Arc<OwnedSemaphorePermit> {
         Arc::new(
@@ -1011,11 +1329,27 @@ mod tests {
     #[test]
     fn role_escalation_guard_blocks_every_escape_vector() {
         for sql in [
+            // signalling a backend, its own or a sibling of its role, would
+            // pass a plugin's own failure off as the database's outage
+            "SELECT pg_terminate_backend(pg_backend_pid())",
+            "SELECT pg_catalog.pg_cancel_backend(pid) FROM pg_stat_activity",
+            "select \"pg_terminate_backend\"(1)",
+            "GRANT pg_signal_backend TO me",
             "RESET ROLE",
-            // session-level SET of a host-enforced bound would persist on the
-            // pooled connection (`SET LOCAL` is allowed, see the allow list)
+            // a SET of a host-enforced bound, in any scope, lifts it: for the
+            // session on the pooled connection, or for the transaction
             "SET statement_timeout = 0",
+            "SET LOCAL statement_timeout = 0",
+            "SET LOCAL statement_timeout TO 5000",
+            "UPDATE pg_settings SET setting = '0' WHERE name = 'statement_timeout'",
+            "update pg_catalog.pg_settings set setting = '0'",
+            // any statement naming pg_settings: a view or rule over it
+            // carries its update rule to a statement that does not name it
+            "CREATE VIEW v AS SELECT name, setting FROM pg_settings",
+            "SELECT setting FROM \"pg_settings\" WHERE name = 'statement_timeout'",
             "SET SESSION statement_timeout TO 0",
+            "SET client_connection_check_interval = 0",
+            "SET LOCAL client_connection_check_interval TO 0",
             "set statement_timeout to default",
             "SELECT 1; SET tcp_keepalives_idle = 0",
             "reset role",
@@ -1131,7 +1465,7 @@ mod tests {
             "UPDATE t SET statement_timeout = 5 WHERE id = 1",
             "RESET statement_timeout",
             // scope keyword before a NON-role parameter must stay allowed
-            "SET LOCAL statement_timeout = 5000",
+            "SET LOCAL lock_timeout = 5000",
             "SET SESSION search_path TO my_schema",
             "SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY",
             // role keywords or ';' that appear INSIDE a string literal are data,
@@ -1171,13 +1505,13 @@ mod tests {
         }
     }
 
-    /// A transaction orphaned by a trapped guest (never committed or rolled
-    /// back) must be rolled back by the reaper and its pooled connection
-    /// returned. The pool is sized at ONE connection, so the second `begin`
-    /// can only succeed if the reaper actually released the orphan's
-    /// connection back to the pool.
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn orphaned_transaction_is_reaped_and_returns_its_pool_connection() {
+    /// A Postgres container, and a pool of one connection on it, so a
+    /// transaction that keeps its connection blocks every other use of it.
+    async fn one_connection() -> (
+        testcontainers::ContainerAsync<testcontainers_modules::postgres::Postgres>,
+        String,
+        DatabaseConnection,
+    ) {
         use testcontainers::ImageExt;
         use testcontainers::runners::AsyncRunner;
         use testcontainers_modules::postgres::Postgres;
@@ -1192,43 +1526,665 @@ mod tests {
             .await
             .expect("postgres host port");
         let url = format!("postgres://postgres:postgres@127.0.0.1:{port}/postgres");
-
-        let mut opt = ConnectOptions::new(url);
+        let mut opt = ConnectOptions::new(url.clone());
         opt.max_connections(1)
             .min_connections(1)
             .sqlx_logging(false);
         let db: DatabaseConnection = Database::connect(opt).await.expect("connect").into();
+        (container, url, db)
+    }
 
-        let txn = db.begin().await.expect("begin orphan txn");
-        let txn_map: TransactionMap = Arc::new(StdMutex::new(HashMap::new()));
-        let txn_id = "orphan-txn".to_string();
+    /// The plugin pools of the database at `url`, provisioning through a
+    /// connection of their own.
+    async fn plugin_sql(url: &str) -> PluginSql {
+        let host: DatabaseConnection = Database::connect(url).await.expect("connect").into();
+        PluginSql {
+            pools: PluginSqlPools::new(
+                host,
+                url,
+                2,
+                Duration::from_secs(20),
+                &crate::database::app_session(&crate::config::DatabaseConfig::default()),
+            ),
+            registry: Default::default(),
+        }
+    }
+
+    /// [`plugin_sql`], provisioning and cancelling through `host`.
+    fn plugin_sql_on(host: DatabaseConnection, url: &str) -> PluginSql {
+        PluginSql {
+            pools: PluginSqlPools::new(
+                host,
+                url,
+                2,
+                Duration::from_secs(20),
+                &crate::database::app_session(&crate::config::DatabaseConfig::default()),
+            ),
+            registry: Default::default(),
+        }
+    }
+
+    async fn migrate(url: &str) {
+        crate::database::BootSession::acquire(
+            url,
+            &crate::database::app_session(&crate::config::DatabaseConfig::default()),
+        )
+        .await
+        .expect("boot session")
+        .migrate()
+        .await
+        .expect("migrate");
+    }
+
+    /// Reading a connection's backend pid is the host's bookkeeping for the
+    /// cancel, not a statement of the caller's: the metric callback sees the
+    /// statements run on the connection and not the pid read.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_backend_pid_read_is_not_a_measured_statement() {
+        let (_container, _url, mut db) = one_connection().await;
+        let seen = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        db.set_metric_callback({
+            let seen = seen.clone();
+            move |_| {
+                seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+        });
+        let mut conn = db.acquire().await.expect("checked out");
+        assert!(conn.backend_pid().await.expect("pid") > 0);
+        assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 0);
+        conn.execute(Statement::from_string(DbBackend::Postgres, "SELECT 1"))
+            .await
+            .expect("ran");
+        assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    /// A database outage on a plugin's own statement is no answer about the
+    /// statement: the call fails as unavailable, which its caller answers
+    /// with a retryable 503, not as an error the plugin reads.
+    /// Under a dispatch, a database outage both fails the plugin's call as
+    /// unavailable and hands the attempt back; a statement's own error does
+    /// neither.
+    #[test]
+    fn an_outage_under_a_dispatch_fails_the_call_and_hands_the_attempt_back() {
+        use crate::services::judging::{
+            Dispatch, DispatchFault, DispatchFaults, DispatchedUnit, LiveDispatches,
+        };
+
+        let under = || {
+            let faults = DispatchFaults::default();
+            let dispatch = Dispatch::new(
+                "p",
+                LiveDispatches::default().enter(
+                    DispatchedUnit::Judgement {
+                        submission_id: 1,
+                        judgement_id: 1,
+                        judge_epoch: 1,
+                    },
+                    true,
+                ),
+                faults.clone(),
+            );
+            (dispatch, faults)
+        };
+        let (dispatch, faults) = under();
+        let own = settle::<()>(Err(sea_orm::DbErr::Custom("duplicate key".into())));
+        assert!(matches!(own, Ok(Err(_))), "the plugin's own error");
+        drop(dispatch);
+        assert!(faults.get().is_none());
+
+        // A lost database is the platform's: the attempt is handed back.
+        // No plugin SQL connection free for a call that held none is
+        // contention with the work beside it: handed back too, but only up
+        // to the unit's contention cap (`SqlContended`).
+        for (cause, fault) in [
+            (
+                settle::<()>(Err(sea_orm::DbErr::ConnectionAcquire(
+                    sea_orm::error::ConnAcquireErr::Timeout,
+                )))
+                .unwrap_err(),
+                DispatchFault::DatabaseUnavailable,
+            ),
+            (
+                crate::plugin_db::Unavailable::settle_acquire::<()>(
+                    Err(common::db::pool_busy()),
+                    false,
+                )
+                .unwrap_err(),
+                DispatchFault::SqlContended,
+            ),
+            (
+                crate::plugin_db::Unavailable::Busy,
+                DispatchFault::SqlContended,
+            ),
+            // A plugin connection lost while the host database answers is
+            // the platform's too: handed back up to the unit's loss cap.
+            (
+                crate::plugin_db::Unavailable::ConnectionLost("terminated".into()),
+                DispatchFault::ConnectionLost,
+            ),
+        ] {
+            let (dispatch, faults) = under();
+            let what = cause.to_string();
+            let _ = unavailable_under(Some(&dispatch), cause);
+            assert_eq!(faults.lost().map(|r| r.fault), Some(fault), "{what}");
+        }
+        let (dispatch, faults) = under();
+        let _ = unavailable_under(Some(&dispatch), crate::plugin_db::Unavailable::Deadline);
+        assert!(faults.get().is_none(), "a deadline cut is the call's own");
+
+        // A call that waits for a connection while it holds one of its own
+        // is the plugin failing on itself: nothing is the platform's, so the
+        // attempt spends the submission's budget as any plugin error does.
+        let held =
+            crate::plugin_db::Unavailable::settle_acquire::<()>(Err(common::db::pool_busy()), true)
+                .unwrap_err();
+        assert!(
+            matches!(held, crate::plugin_db::Unavailable::SelfHeld),
+            "{held}"
+        );
+        let (dispatch, faults) = under();
+        let _ = unavailable_under(Some(&dispatch), held);
+        assert!(faults.get().is_none(), "the plugin's own failure");
+    }
+
+    /// Plugin SQL that cannot run fails its call by one mapping: a lost
+    /// database as the database's outage, no connection free for a call that
+    /// held none as contention (answered as the database being busy), a wait
+    /// on a connection the call holds itself as the call's own error, and a
+    /// deadline cut, an unloaded plugin or an unprovisioned role as the
+    /// plugin's.
+    #[test]
+    fn unavailable_sql_fails_its_call_as_what_stopped_it() {
+        use crate::plugin_db::Unavailable;
+        let settled = |e| match Unavailable::settle::<()>(Err(e)) {
+            Err(unavailable) => Unanswered::of(&unavailable),
+            Ok(answer) => panic!("not an outage: {answer:?}"),
+        };
+        assert_eq!(
+            settled(sea_orm::DbErr::ConnectionAcquire(
+                sea_orm::error::ConnAcquireErr::Timeout
+            )),
+            Unanswered::DatabaseLost
+        );
+        assert_eq!(settled(common::db::pool_busy()), Unanswered::Contended);
+        assert_eq!(Unanswered::of(&Unavailable::Busy), Unanswered::Contended);
+        assert_eq!(Unanswered::of(&Unavailable::SelfHeld), Unanswered::Itself);
+        for plugin in [
+            Unavailable::Deadline,
+            Unavailable::Unloaded,
+            Unavailable::Unprovisioned("x".into()),
+        ] {
+            assert_eq!(Unanswered::of(&plugin), Unanswered::Plugin, "{plugin}");
+        }
+    }
+
+    /// A lease knows whether its call already held its permit: the first
+    /// lease of a call tree takes one, a lease while the call holds it (an
+    /// open transaction, a statement of its own) reuses it, and a wait for
+    /// a connection on that lease is the call waiting on itself.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_lease_knows_whether_its_call_already_held_a_permit() {
+        let (_container, url, _db) = one_connection().await;
+        migrate(&url).await;
+        let sql = plugin_sql(&url).await;
+        let call = crate::plugin_db::SqlCall {
+            locals: Some(Arc::new(plugin_core::executor::CallLocals::default())),
+            ..Default::default()
+        };
+        let first = sql.lease("p", &call).await.expect("leased");
+        assert!(!first.reused, "the call held no permit");
+        let second = sql.lease("p", &call).await.expect("leased");
+        assert!(second.reused, "the call holds the first lease's permit");
+        drop((first, second));
+        let again = sql.lease("p", &call).await.expect("leased");
+        assert!(!again.reused, "nothing held once both ended");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_outage_on_a_plugin_statement_fails_the_call_as_unavailable() {
+        let (container, url, _db) = one_connection().await;
+        migrate(&url).await;
+        let sql = plugin_sql(&url).await;
+        let call = crate::plugin_db::SqlCall::default();
+        let statement = || Statement::from_string(DbBackend::Postgres, "SELECT 1");
+        sql.execute("p", &call, statement())
+            .await
+            .expect("leased")
+            .expect("ran");
+        container.stop().await.expect("stop the database");
+        let answer = sql.execute("p", &call, statement()).await;
+        assert!(
+            matches!(
+                answer,
+                Err(crate::plugin_db::Unavailable::Outage(
+                    common::db::Outage::Lost,
+                    _
+                ))
+            ),
+            "{answer:?}"
+        );
+        // The probe finds the host database gone too: an outage it stays.
+        let confirmed = tokio::task::spawn_blocking({
+            let pools = sql.pools.clone();
+            move || pools.confirmed(answer.unwrap_err())
+        })
+        .await
+        .unwrap();
+        assert!(
+            matches!(
+                confirmed,
+                crate::plugin_db::Unavailable::Outage(common::db::Outage::Lost, _)
+            ),
+            "{confirmed}"
+        );
+    }
+
+    /// A plugin connection lost mid-statement while the host database still
+    /// answers (a fast restart, a failover or a connection reaper ending its
+    /// backend) is the platform's, never the plugin's: the probe tells it
+    /// from a lost database, and it fails the call as the database's
+    /// (`DATABASE_UNAVAILABLE`), handed back under a dispatch up to the
+    /// unit's loss cap (`DispatchFault::ConnectionLost`).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_connection_lost_mid_statement_is_the_platforms() {
+        let (_container, url, _db) = one_connection().await;
+        migrate(&url).await;
+        let sql = plugin_sql(&url).await;
+        let running = tokio::spawn({
+            let sql = sql.clone();
+            async move {
+                sql.execute(
+                    "p",
+                    &crate::plugin_db::SqlCall::default(),
+                    Statement::from_string(DbBackend::Postgres, "SELECT pg_sleep(30)"),
+                )
+                .await
+            }
+        });
+        let observer: DatabaseConnection = Database::connect(&url).await.expect("connect").into();
+        // End the statement's backend from outside, as a restart would.
+        loop {
+            let ended = observer
+                .query_one_raw(Statement::from_string(
+                    DbBackend::Postgres,
+                    "SELECT count(*) FILTER (WHERE pg_terminate_backend(pid)) \
+                       FROM pg_stat_activity \
+                      WHERE state = 'active' AND query = 'SELECT pg_sleep(30)'",
+                ))
+                .await
+                .expect("terminate")
+                .expect("row")
+                .try_get_by_index::<i64>(0)
+                .expect("count");
+            if ended > 0 {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        let lost = match running.await.expect("joined") {
+            Err(lost @ crate::plugin_db::Unavailable::Outage(common::db::Outage::Lost, _)) => lost,
+            other => panic!("the loss reads as a lost database: {other:?}"),
+        };
+        let confirmed = tokio::task::spawn_blocking({
+            let pools = sql.pools.clone();
+            move || pools.confirmed(lost)
+        })
+        .await
+        .unwrap();
+        assert!(
+            matches!(confirmed, crate::plugin_db::Unavailable::ConnectionLost(_)),
+            "{confirmed}"
+        );
+        assert_eq!(Unanswered::of(&confirmed), Unanswered::ConnectionLost);
+    }
+
+    /// A plugin's table `t` and an observer counting the statements that
+    /// still write to it.
+    async fn cut_fixture(
+        sql: &PluginSql,
+        url: &str,
+    ) -> (
+        DatabaseConnection,
+        impl AsyncFn() -> i64,
+        impl AsyncFn() -> i64,
+    ) {
+        sql.execute(
+            "p",
+            &crate::plugin_db::SqlCall::default(),
+            Statement::from_string(DbBackend::Postgres, "CREATE TABLE t (v text)"),
+        )
+        .await
+        .expect("leased")
+        .expect("created");
+        let observer: DatabaseConnection = Database::connect(url).await.expect("connect").into();
+        let count = |sql: &'static str| {
+            let observer = observer.clone();
+            async move || {
+                observer
+                    .query_one_raw(Statement::from_string(DbBackend::Postgres, sql))
+                    .await
+                    .expect("count")
+                    .expect("row")
+                    .try_get_by_index::<i64>(0)
+                    .expect("int")
+            }
+        };
+        (
+            observer.clone(),
+            count(
+                "SELECT count(*) FROM pg_stat_activity \
+                 WHERE state = 'active' AND query LIKE 'INSERT INTO t %'",
+            ),
+            count("SELECT count(*) FROM plugin_p.t"),
+        )
+    }
+
+    /// On a database that checks its clients, a statement runs with nothing
+    /// read before it, and one cut at its call's deadline is stopped by its
+    /// connection closing: it needs no other connection (the host's only one
+    /// stays busy throughout), and the write never applies.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_cut_statement_stops_when_its_connection_closes() {
+        let (_container, url, host) = one_connection().await;
+        migrate(&url).await;
+        let sql = plugin_sql_on(host.clone(), &url);
+        let (_observer, running, rows) = cut_fixture(&sql, &url).await;
+        let lease = sql
+            .lease("p", &crate::plugin_db::SqlCall::default())
+            .await
+            .expect("leased");
+        assert_eq!(lease.cut_by, crate::plugin_db::CutBy::Closing);
+        let (_conn, pid) = lease.connection().await.expect("connection");
+        assert_eq!(pid, None, "nothing is read before a statement");
+        drop((_conn, lease));
+
+        let holding = host.begin().await.expect("hold the host connection");
+        let cut = sql
+            .execute(
+                "p",
+                &crate::plugin_db::SqlCall {
+                    deadline: Some(Instant::now() + Duration::from_millis(300)),
+                    ..Default::default()
+                },
+                Statement::from_string(
+                    DbBackend::Postgres,
+                    "INSERT INTO t SELECT 'late' FROM pg_sleep(30)",
+                ),
+            )
+            .await;
+        assert!(
+            matches!(cut, Err(crate::plugin_db::Unavailable::Deadline)),
+            "{cut:?}"
+        );
+        while running().await > 0 {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(rows().await, 0, "the statement stopped and rolled back");
+        holding.rollback().await.expect("free the host connection");
+    }
+
+    /// Behind a pooler (PgBouncer), closing the host's connection leaves the
+    /// backend's own client, the pooler, connected: the host sends no startup
+    /// `options` there, and then cuts a statement by cancelling its backend,
+    /// never by closing its connection.
+    #[tokio::test]
+    async fn a_host_that_sends_no_startup_options_cuts_by_cancelling() {
+        let (_container, url, host) = one_connection().await;
+        migrate(&url).await;
+        let sql = PluginSql {
+            pools: PluginSqlPools::new(
+                host,
+                &url,
+                2,
+                Duration::from_secs(20),
+                &common::db::PgSession::new("broccoli-server", 0, false),
+            ),
+            registry: Default::default(),
+        };
+        let lease = sql
+            .lease("p", &crate::plugin_db::SqlCall::default())
+            .await
+            .expect("leased");
+        assert_eq!(lease.cut_by, crate::plugin_db::CutBy::Cancelling);
+        let (_conn, pid) = lease.connection().await.expect("connection");
+        assert!(pid.is_some(), "the backend to cancel is read at checkout");
+    }
+
+    /// On a database that cannot check its clients, a statement cut at its
+    /// call's deadline answers at once, whatever the cancel costs: here the
+    /// cancel cannot run until the host connection it needs is free, and the
+    /// cut is answered while the statement still runs. The cancel then
+    /// lands, so the write never applies.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_cut_statement_answers_before_its_cancel_lands() {
+        let (_container, url, host) = one_connection().await;
+        migrate(&url).await;
+        let mut sql = plugin_sql_on(host.clone(), &url);
+        sql.pools = sql.pools.cutting_by(crate::plugin_db::CutBy::Cancelling);
+        let call = |deadline: Option<Instant>| crate::plugin_db::SqlCall {
+            deadline,
+            ..Default::default()
+        };
+        sql.execute(
+            "p",
+            &call(None),
+            Statement::from_string(DbBackend::Postgres, "CREATE TABLE t (v text)"),
+        )
+        .await
+        .expect("leased")
+        .expect("created");
+
+        let observer: DatabaseConnection = Database::connect(&url).await.expect("connect").into();
+        let running = async || {
+            observer
+                .query_one_raw(Statement::from_string(
+                    DbBackend::Postgres,
+                    "SELECT count(*) FROM pg_stat_activity \
+                     WHERE state = 'active' AND query LIKE 'INSERT INTO t %'",
+                ))
+                .await
+                .expect("activity")
+                .expect("row")
+                .try_get_by_index::<i64>(0)
+                .expect("count")
+        };
+
+        // The host's only connection is busy: no cancel can be sent.
+        let holding = host.begin().await.expect("hold the host connection");
+        let cut = tokio::time::timeout(
+            Duration::from_secs(60),
+            sql.execute(
+                "p",
+                &call(Some(Instant::now() + Duration::from_millis(300))),
+                Statement::from_string(
+                    DbBackend::Postgres,
+                    "INSERT INTO t SELECT 'late' FROM pg_sleep(30)",
+                ),
+            ),
+        )
+        .await
+        .expect("the cut answers without waiting for its cancel");
+        assert!(
+            matches!(cut, Err(crate::plugin_db::Unavailable::Deadline)),
+            "{cut:?}"
+        );
+        assert_eq!(
+            running().await,
+            1,
+            "the call answered while its statement still ran, before any cancel"
+        );
+        holding.rollback().await.expect("free the host connection");
+        while running().await > 0 {
+            tokio::task::yield_now().await;
+        }
+        let rows = observer
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT count(*) FROM plugin_p.t",
+            ))
+            .await
+            .expect("count")
+            .expect("row")
+            .try_get_by_index::<i64>(0)
+            .expect("int");
+        assert_eq!(rows, 0, "the cancel landed once it could run");
+    }
+
+    /// A transaction on `db` as `db_begin` records it, under `txn_id`.
+    async fn open(db: &DatabaseConnection, txn_map: &TransactionMap, txn_id: &str, owner: &str) {
+        let txn = db.begin().await.expect("begin");
+        let pid = txn
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT pg_backend_pid()",
+            ))
+            .await
+            .expect("pid")
+            .expect("row")
+            .try_get_by_index::<i32>(0)
+            .expect("int");
         txn_map.lock().unwrap().insert(
-            txn_id.clone(),
+            txn_id.to_string(),
             Arc::new(PluginTransaction::new(
                 txn,
-                "trapped-plugin".to_string(),
+                owner.to_string(),
+                pid,
                 permit(),
             )),
         );
+    }
 
-        spawn_txn_reaper_with(
-            txn_map.clone(),
-            txn_id,
-            Duration::ZERO,
-            Duration::from_millis(50),
-        );
+    /// A statement still running at its call's deadline is cut there, its
+    /// backend cancelled and its transaction ended, so the connection is free
+    /// again long before the statement would have finished.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_statement_past_its_calls_deadline_is_cancelled_and_ends_its_transaction() {
+        let (_container, url, db) = one_connection().await;
+        let sql = plugin_sql(&url).await;
+        let txn_map: TransactionMap = TransactionMap::default();
+        open(&db, &txn_map, "slow", "p").await;
 
-        // The pool's only connection is pinned by the orphan until the reaper
-        // rolls it back; this begin succeeding proves it was returned.
-        let reclaimed = tokio::time::timeout(Duration::from_secs(20), db.begin())
+        let started = Instant::now();
+        let cut = tokio::task::spawn_blocking({
+            let txn_map = txn_map.clone();
+            move || {
+                let deadline = Some(Instant::now() + Duration::from_millis(300));
+                with_owned_txn(
+                    &sql,
+                    &txn_map,
+                    "slow",
+                    "p",
+                    "db_execute_in",
+                    deadline,
+                    async |txn| txn.execute_unprepared("SELECT pg_sleep(600)").await,
+                )
+                .map(drop)
+            }
+        })
+        .await
+        .expect("join");
+        assert!(cut.is_err(), "the statement is cut at the deadline");
+        assert!(started.elapsed() < Duration::from_secs(60));
+        assert!(txn_map.lock().unwrap().is_empty(), "the transaction ended");
+        let reclaimed = tokio::time::timeout(Duration::from_secs(60), db.begin())
             .await
-            .expect("reaper should return the orphaned connection to the pool")
-            .expect("begin after reap");
+            .expect("the cancelled statement returns the connection")
+            .expect("begin");
         reclaimed.rollback().await.expect("rollback");
+    }
+
+    /// A statement outside a transaction still running at its call's
+    /// deadline is cancelled on its backend: once the plugin's backends are
+    /// idle, the write the cut statement would have made is not there.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_standalone_statement_cut_at_its_deadline_never_applies() {
+        let (_container, url, db) = one_connection().await;
+        crate::database::BootSession::acquire(
+            &url,
+            &crate::database::app_session(&crate::config::DatabaseConfig::default()),
+        )
+        .await
+        .expect("boot session")
+        .migrate()
+        .await
+        .expect("migrate");
+        let sql = plugin_sql(&url).await;
+        let call = |deadline: Option<Instant>| crate::plugin_db::SqlCall {
+            deadline,
+            ..Default::default()
+        };
+        sql.execute(
+            "p",
+            &call(None),
+            Statement::from_string(DbBackend::Postgres, "CREATE TABLE t (v text)"),
+        )
+        .await
+        .expect("leased")
+        .expect("created");
+
+        let cut = sql
+            .execute(
+                "p",
+                &call(Some(Instant::now() + Duration::from_millis(300))),
+                Statement::from_string(
+                    DbBackend::Postgres,
+                    "INSERT INTO t SELECT 'late' FROM pg_sleep(3)",
+                ),
+            )
+            .await;
         assert!(
-            txn_map.lock().unwrap().is_empty(),
-            "reaper should remove the orphaned entry from the map"
+            matches!(cut, Err(crate::plugin_db::Unavailable::Deadline)),
+            "the statement is cut at the deadline"
         );
+
+        loop {
+            let active = db
+                .query_one_raw(Statement::from_string(
+                    DbBackend::Postgres,
+                    "SELECT count(*) FROM pg_stat_activity \
+                     WHERE state = 'active' AND query LIKE 'INSERT INTO t %'",
+                ))
+                .await
+                .expect("activity")
+                .expect("row")
+                .try_get_by_index::<i64>(0)
+                .expect("count");
+            if active == 0 {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        let rows = db
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT count(*) FROM plugin_p.t",
+            ))
+            .await
+            .expect("count")
+            .expect("row")
+            .try_get_by_index::<i64>(0)
+            .expect("int");
+        assert_eq!(rows, 0, "the cut statement never applied");
+    }
+
+    /// A transaction lives no longer than the call tree that opened it: one
+    /// left open when the tree ends is rolled back, and its connection freed.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_transaction_ends_with_the_call_that_opened_it() {
+        let (_container, _url, db) = one_connection().await;
+        let txn_map: TransactionMap = TransactionMap::default();
+        open(&db, &txn_map, "left-open", "p").await;
+        let call = Arc::<plugin_core::executor::CallLocals>::default();
+        call.with(|open: &mut OpenTxns| open.0.push((txn_map.clone(), "left-open".into())));
+
+        assert_eq!(txn_map.lock().unwrap().len(), 1, "open while the call runs");
+        drop(call);
+        assert!(txn_map.lock().unwrap().is_empty(), "ended with its call");
+        let reclaimed = tokio::time::timeout(Duration::from_secs(60), db.begin())
+            .await
+            .expect("the rolled-back transaction returns its connection")
+            .expect("begin");
+        reclaimed.rollback().await.expect("rollback");
     }
 
     /// A txn id owned by another plugin must be rejected exactly like a
@@ -1255,7 +2211,12 @@ mod tests {
         let mut map: HashMap<String, Arc<PluginTransaction>> = HashMap::new();
         map.insert(
             "txn-1".to_string(),
-            Arc::new(PluginTransaction::new(txn, "owner".to_string(), permit())),
+            Arc::new(PluginTransaction::new(
+                txn,
+                "owner".to_string(),
+                0,
+                permit(),
+            )),
         );
 
         let foreign = lookup_owned_txn(&map, "txn-1", "intruder", "db_query_in")
@@ -1298,27 +2259,37 @@ mod tests {
             .await
             .expect("postgres host port");
         let url = format!("postgres://postgres:postgres@127.0.0.1:{port}/postgres");
-        let db: DatabaseConnection = Database::connect(url).await.expect("connect").into();
+        let db: DatabaseConnection = Database::connect(url.clone())
+            .await
+            .expect("connect")
+            .into();
 
-        let txn_map: TransactionMap = Arc::new(StdMutex::new(HashMap::new()));
+        let txn_map: TransactionMap = TransactionMap::default();
         for (id, owner) in [("slow", "plugin-a"), ("fast", "plugin-b")] {
             let txn = db.begin().await.expect("begin");
             txn_map.lock().unwrap().insert(
                 id.to_string(),
-                Arc::new(PluginTransaction::new(txn, owner.to_string(), permit())),
+                Arc::new(PluginTransaction::new(txn, owner.to_string(), 0, permit())),
             );
         }
 
+        let plugin_sql = Arc::new(plugin_sql(&url).await);
         // Host fns run on blocking threads and block_on the runtime.
         let run =
             |txn_map: TransactionMap, id: &'static str, owner: &'static str, sql: &'static str| {
+                let plugin_sql = plugin_sql.clone();
                 tokio::task::spawn_blocking(move || {
-                    with_owned_txn(&txn_map, id, owner, "db_execute_in", |txn| {
-                        tokio::runtime::Handle::current()
-                            .block_on(txn.execute_unprepared(sql))
-                            .expect("statement")
-                    })
+                    with_owned_txn(
+                        &plugin_sql,
+                        &txn_map,
+                        id,
+                        owner,
+                        "db_execute_in",
+                        None,
+                        async |txn| txn.execute_unprepared(sql).await,
+                    )
                     .expect("owned transaction")
+                    .expect("statement")
                 })
             };
 
@@ -1344,6 +2315,67 @@ mod tests {
     /// One plugin statement bound with values of every JSON type in turn, on
     /// one connection: each execution binds its own types, whatever an earlier
     /// execution of the same SQL on that connection bound.
+    /// A plugin statement stores the same text whether it runs on its own
+    /// (`db_execute`) or in a transaction (`db_execute_in`): a NUL in a bound
+    /// string or JSON value is replaced by the one handle rule on both paths.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_nul_is_replaced_alike_in_and_outside_a_transaction() {
+        let (_container, url, db) = one_connection().await;
+        crate::database::BootSession::acquire(
+            &url,
+            &crate::database::app_session(&crate::config::DatabaseConfig::default()),
+        )
+        .await
+        .expect("boot session")
+        .migrate()
+        .await
+        .expect("migrate");
+        let sql = plugin_sql(&url).await;
+        let call = crate::plugin_db::SqlCall::default();
+        let statement = |text: &str, args: &str| plugin_statement(text, parse_args(args).unwrap());
+        sql.execute(
+            "p",
+            &call,
+            statement("CREATE TABLE t (v text, doc jsonb)", "[]"),
+        )
+        .await
+        .expect("leased")
+        .expect("created");
+
+        let insert = || {
+            statement(
+                "INSERT INTO t (v, doc) VALUES ($1, $2)",
+                r#"["a\u0000b", {"k": "c\u0000d"}]"#,
+            )
+        };
+        let standalone = sql.execute("p", &call, insert()).await.expect("leased");
+        assert_eq!(standalone.expect("standalone insert"), 1);
+        let lease = sql.lease("p", &call).await.expect("leased");
+        let txn = lease.db.begin().await.expect("begin");
+        txn.execute_raw(insert())
+            .await
+            .expect("insert in a transaction");
+        txn.commit().await.expect("commit");
+
+        let stored: Vec<(String, String)> = db
+            .query_all_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT v, doc->>'k' FROM plugin_p.t ORDER BY ctid",
+            ))
+            .await
+            .expect("select")
+            .iter()
+            .map(|row| {
+                (
+                    row.try_get_by_index(0).unwrap(),
+                    row.try_get_by_index(1).unwrap(),
+                )
+            })
+            .collect();
+        let replaced = ("a\u{FFFD}b".to_string(), "c\u{FFFD}d".to_string());
+        assert_eq!(stored, [replaced.clone(), replaced]);
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn one_statement_binds_each_json_type_on_one_connection() {
         use testcontainers::ImageExt;

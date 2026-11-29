@@ -9,64 +9,134 @@ use common::StatusPhase;
 
 use super::fault::{Recorded, SystemErrorClass};
 use super::unit::{Unit, cascade};
+use crate::error::HostCode;
+use crate::services::plugin_output::plugin_code;
 
-/// A plugin's error code as the host records it on a judgement or code run:
-/// `<plugin_id>.<code>`. A plugin id holds no `.`, so the UI reads the raising
-/// plugin off the code and looks its translation up in that plugin's pack
-/// (`<plugin_id>.apiError.<code>`), and two plugins' codes never collide. A
-/// recorded code without a plugin id is the host's own: a plugin never writes
-/// one, so it cannot pass for a platform fault or a code that stands (see
-/// [`super::fault`]).
-pub(crate) fn plugin_error_code(plugin_id: &str, code: &str) -> String {
-    format!("{plugin_id}.{code}")
+/// A plugin's write to the unit it was dispatched with: the parts of it
+/// [`as_recorded`] rules on, alike for a judgement and a code run.
+pub(crate) trait PluginWrite {
+    /// The write ends its unit.
+    fn finalizes(&self) -> bool;
+    /// The write ends its unit as a system error.
+    fn ends_in_system_error(&self) -> bool;
+    fn error_code(&mut self) -> &mut Option<Option<String>>;
+    fn error_message(&mut self) -> &mut Option<Option<String>>;
+    /// Records whether a system error the write ends its unit with stands. A
+    /// code run's always does: it is never retried.
+    fn set_stands(&mut self, stands: bool);
+    /// The plugin's word that its system error stands.
+    fn stands(&self) -> bool;
 }
 
-fn attributed(plugin_id: &str, code: Option<Option<String>>) -> Option<Option<String>> {
-    code.map(|code| code.map(|code| plugin_error_code(plugin_id, &code)))
+/// `status` and `verdict` end a unit as a system error. A plugin writes no
+/// `SystemError` status, so its system error is a terminal write with a
+/// `SystemError` verdict, whichever terminal status; the judging scans read
+/// a finished row by the same rule (`unit::system_error`).
+fn ends_in_system_error(
+    status: Option<SubmissionStatus>,
+    verdict: &Option<Option<Verdict>>,
+) -> bool {
+    status.is_some_and(|s| s.is_terminal()) && matches!(verdict, Some(Some(Verdict::SystemError)))
+}
+
+impl PluginWrite for SubmissionUpdate {
+    fn finalizes(&self) -> bool {
+        self.status.is_some_and(|s| s.is_terminal())
+    }
+    fn ends_in_system_error(&self) -> bool {
+        ends_in_system_error(self.status, &self.verdict)
+    }
+    fn error_code(&mut self) -> &mut Option<Option<String>> {
+        &mut self.error_code
+    }
+    fn error_message(&mut self) -> &mut Option<Option<String>> {
+        &mut self.error_message
+    }
+    fn set_stands(&mut self, stands: bool) {
+        self.stands = stands;
+    }
+    fn stands(&self) -> bool {
+        self.stands
+    }
+}
+
+impl PluginWrite for CodeRunUpdate {
+    fn finalizes(&self) -> bool {
+        self.status.is_some_and(|s| s.is_terminal())
+    }
+    fn ends_in_system_error(&self) -> bool {
+        ends_in_system_error(self.status, &self.verdict)
+    }
+    fn error_code(&mut self) -> &mut Option<Option<String>> {
+        &mut self.error_code
+    }
+    fn error_message(&mut self) -> &mut Option<Option<String>> {
+        &mut self.error_message
+    }
+    fn set_stands(&mut self, _: bool) {}
+    fn stands(&self) -> bool {
+        true
+    }
 }
 
 /// `update` from `plugin_id` as the host records it, the one rule for every
-/// error code a judgement write carries:
+/// error code a judgement or code run write carries:
 ///
-/// - the plugin's own code is recorded under its id ([`plugin_error_code`]);
+/// - the plugin's own code is recorded under its id ([`plugin_code`]);
+/// - an update that ends the unit as a system error states its code: one
+///   that names none is recorded as `PLUGIN_ERROR`, so no system error, one
+///   that stands least of all, is shown without a code;
+/// - the plugin's word that its system error stands
+///   ([`SubmissionUpdate::stands`]) counts only on the update that ends the
+///   unit in one;
 /// - an update that would finalize an attempt the platform lost (a fault of
 ///   the hand-back class, see [`super::DispatchFaults::lost`]) is `None`, a
 ///   write fenced out as a stale dispatch's is, whatever verdict the plugin
-///   computed from the lost operations: the dispatch hands the judgement back
+///   computed from the lost operations: the dispatch hands the unit back
 ///   when it ends;
-/// - under any other fault, an update that ends the judgement as a system
-///   error carries the fault's bare host code and description, whatever the
-///   plugin reported, so the system-error retry treats it by its cause.
+/// - under any other fault, an update that ends the unit as a system error
+///   carries the fault's bare host code and description, and stands as the
+///   fault's class says, whatever the plugin reported, so the system-error
+///   retry treats it by its cause.
 ///
 /// Any other update is unchanged.
-pub(crate) fn as_recorded(
+pub(crate) fn as_recorded<W: PluginWrite>(
     plugin_id: &str,
-    mut update: SubmissionUpdate,
+    mut update: W,
     fault: Option<Recorded>,
-) -> Option<SubmissionUpdate> {
-    update.error_code = attributed(plugin_id, update.error_code);
+) -> Option<W> {
+    let code = update.error_code();
+    *code = code
+        .take()
+        .map(|code| code.map(|code| plugin_code(plugin_id, &code)));
+    let ends_in_system_error = update.ends_in_system_error();
+    if ends_in_system_error && !matches!(update.error_code(), Some(Some(_))) {
+        *update.error_code() = Some(Some(HostCode::PluginError.as_str().to_string()));
+    }
+    update.set_stands(update.stands() && ends_in_system_error);
     let Some(fault) = fault else {
         return Some(update);
     };
-    let finalizes = update.status.is_some_and(|s| s.is_terminal());
-    if SystemErrorClass::of_fault(fault.fault) == SystemErrorClass::HandBack {
-        return (!finalizes).then_some(update);
+    let class = SystemErrorClass::of_fault(fault.fault);
+    if class.hands_back() {
+        return (!update.finalizes()).then_some(update);
     }
-    let ends_in_system_error =
-        finalizes && matches!(update.verdict, Some(Some(Verdict::SystemError)));
     if ends_in_system_error {
-        update.error_code = Some(Some(fault.fault.code().to_string()));
-        update.error_message = Some(Some(fault.message));
+        *update.error_code() = Some(Some(fault.fault.code().to_string()));
+        *update.error_message() = Some(Some(fault.message));
+        update.set_stands(class == SystemErrorClass::Stands);
     }
     Some(update)
 }
 
-/// The write fence every plugin write to a judgement goes through: the row
-/// (`alias`) is the judgement the caller names, of the submission it names,
-/// at the epoch the caller was dispatched with, and not finalized. Epochs are
-/// unique per submission and a judgement is finalized when it is superseded
-/// or requeued under a new epoch, so only the dispatch that owns an epoch can
-/// write, whether its judgement is current or a deferred rejudge.
+/// The database fence every plugin write to a judgement goes through, after
+/// the host checked that the judgement is the one the calling plugin's call
+/// was dispatched with ([`super::Dispatch::owned`]): the row (`alias`) is
+/// that judgement, of its submission, at the epoch of the dispatch, and not
+/// finalized. Epochs are unique per submission and a judgement is finalized
+/// when it is superseded or requeued under a new epoch, so a dispatch whose
+/// epoch has passed writes nothing, whether its judgement is current or a
+/// deferred rejudge.
 ///
 /// A statement that only reads the fenced row (a result insert or delete)
 /// must lock it `FOR SHARE`: the lock waits out a concurrent requeue and
@@ -112,6 +182,7 @@ pub(crate) fn judgement_write<P: SqlBindSink>(
     if update.status.as_ref().is_some_and(|s| s.is_terminal()) {
         sets.push("is_finalized = TRUE".to_string());
         sets.push("finalized_at = NOW()".to_string());
+        sets.push(format!("error_stands = {}", update.stands));
     }
     let judgement = p.bind_value(update.judgement_id.into());
     let submission = p.bind_value(update.submission_id.into());
@@ -129,8 +200,9 @@ pub(crate) fn judgement_write<P: SqlBindSink>(
     ))
 }
 
-/// The write fence every plugin write to a code run goes through: the run
-/// (`alias`) the caller names, at the epoch it was dispatched with, still in
+/// The database fence every plugin write to a code run goes through, after
+/// the host checked that the run is the one the calling plugin's call was
+/// dispatched with: the run (`alias`) at the epoch of the dispatch, still in
 /// flight. A requeue gives the run a new epoch, so a lost dispatch cannot
 /// write. A result insert locks the run `FOR SHARE`, as for [`write_fence`].
 pub(crate) fn code_run_write_fence(alias: &str, code_run: &str, epoch: &str) -> String {
@@ -141,16 +213,11 @@ pub(crate) fn code_run_write_fence(alias: &str, code_run: &str, epoch: &str) -> 
     )
 }
 
-/// The statement for `plugin_id`'s code-run progress or result update, behind
-/// [`code_run_write_fence`], its error code the plugin's
-/// ([`plugin_error_code`]); a terminal status stamps `judged_at`. Its row
-/// count is the number of runs written. `None` when the update sets nothing.
-pub(crate) fn code_run_write<P: SqlBindSink>(
-    p: &mut P,
-    plugin_id: &str,
-    mut update: CodeRunUpdate,
-) -> Option<String> {
-    update.error_code = attributed(plugin_id, update.error_code);
+/// The statement for a plugin's code-run progress or result update, as the
+/// host records it ([`as_recorded`]), behind [`code_run_write_fence`]; a
+/// terminal status stamps `judged_at`. Its row count is the number of runs
+/// written. `None` when the update sets nothing.
+pub(crate) fn code_run_write<P: SqlBindSink>(p: &mut P, update: &CodeRunUpdate) -> Option<String> {
     let mut sets = Vec::new();
     push_judge_sets(
         p,
@@ -261,7 +328,6 @@ fn push_double_opt_str<P: SqlBindSink>(
 mod tests {
     use super::*;
     use crate::services::judging::fault::DispatchFault;
-    use common::SubmissionDlqErrorCode;
     use common::worker::OperationFault;
 
     fn update(status: SubmissionStatus, verdict: Option<Verdict>) -> SubmissionUpdate {
@@ -325,6 +391,88 @@ mod tests {
         assert_eq!(u.error_message, Some(Some("signal 6".into())));
     }
 
+    /// A plugin's standing system error is recorded as standing; the word
+    /// counts on nothing else it writes. A fault that stands decides it
+    /// whatever the plugin said.
+    #[test]
+    fn a_system_error_stands_only_when_its_plugin_or_its_fault_says_so() {
+        let standing = SubmissionUpdate::standing_system_error(1, 1, 0, "NO_TEST_CASES", "none");
+        let recorded = as_recorded("judge", standing, None).unwrap();
+        assert!(recorded.stands);
+        assert_eq!(
+            recorded.error_code,
+            Some(Some("judge.NO_TEST_CASES".into()))
+        );
+        for u in [
+            update(SubmissionStatus::Judged, Some(Verdict::WrongAnswer)),
+            update(SubmissionStatus::Running, Some(Verdict::SystemError)),
+        ] {
+            let u = SubmissionUpdate { stands: true, ..u };
+            assert!(!as_recorded("judge", u, None).unwrap().stands);
+        }
+        let retried = update(SubmissionStatus::Judged, Some(Verdict::SystemError));
+        assert!(!as_recorded("judge", retried.clone(), None).unwrap().stands);
+        assert!(
+            as_recorded("judge", retried, checker_failed())
+                .unwrap()
+                .stands
+        );
+    }
+
+    /// A system error a plugin writes without a code is recorded with the
+    /// host's `PLUGIN_ERROR`, a judgement's and a code run's alike.
+    #[test]
+    fn a_system_error_without_a_code_is_recorded_as_a_plugin_error() {
+        for code in [None, Some(None)] {
+            let u = SubmissionUpdate {
+                error_code: code.clone(),
+                ..update(SubmissionStatus::Judged, Some(Verdict::SystemError))
+            };
+            assert_eq!(
+                as_recorded("judge", u, None).unwrap().error_code,
+                Some(Some("PLUGIN_ERROR".into()))
+            );
+            let run = CodeRunUpdate {
+                status: Some(SubmissionStatus::Judged),
+                verdict: Some(Some(Verdict::SystemError)),
+                error_code: code,
+                ..Default::default()
+            };
+            assert_eq!(
+                as_recorded("judge", run, None).unwrap().error_code,
+                Some(Some("PLUGIN_ERROR".into()))
+            );
+        }
+        let progress = SubmissionUpdate {
+            error_code: None,
+            ..update(SubmissionStatus::Running, Some(Verdict::SystemError))
+        };
+        assert_eq!(
+            as_recorded("judge", progress, None).unwrap().error_code,
+            None
+        );
+    }
+
+    /// A plugin's write has no `SystemError` status to send: its system
+    /// error is a terminal status with a `SystemError` verdict, the one shape
+    /// [`PluginWrite::ends_in_system_error`] reads.
+    #[test]
+    fn a_plugin_cannot_write_a_system_error_status() {
+        let refused = serde_json::from_value::<SubmissionUpdate>(serde_json::json!({
+            "submission_id": 1,
+            "judgement_id": 1,
+            "judge_epoch": 1,
+            "status": "SystemError",
+        }));
+        assert!(refused.is_err());
+        let refused = serde_json::from_value::<CodeRunUpdate>(serde_json::json!({
+            "code_run_id": 1,
+            "judge_epoch": 1,
+            "status": "SystemError",
+        }));
+        assert!(refused.is_err());
+    }
+
     #[test]
     fn other_updates_record_the_plugins_code_under_its_id() {
         for u in [
@@ -345,9 +493,9 @@ mod tests {
     /// one of the host's classes.
     #[test]
     fn a_plugin_writing_a_host_code_records_it_as_its_own() {
-        for code in [SubmissionDlqErrorCode::PLUGIN_REFUSED, "OPERATION_LOST"] {
+        for code in [HostCode::PluginRefused, HostCode::OperationLost] {
             let mut u = update(SubmissionStatus::Judged, Some(Verdict::SystemError));
-            u.error_code = Some(Some(code.into()));
+            u.error_code = Some(Some(code.as_str().into()));
             assert_eq!(
                 as_recorded("judge", u, None).unwrap().error_code,
                 Some(Some(format!("judge.{code}")))
@@ -365,9 +513,31 @@ mod tests {
             error_code: Some(Some("NO_TEST_CASES".into())),
             ..Default::default()
         };
-        let mut p = RecordingSink { args: Vec::new() };
-        code_run_write(&mut p, "judge", run).expect("sets");
-        assert_eq!(p.args[0], serde_json::json!("judge.NO_TEST_CASES"));
+        assert_eq!(
+            as_recorded("judge", run, None).unwrap().error_code,
+            Some(Some("judge.NO_TEST_CASES".into()))
+        );
+    }
+
+    /// A code run's write follows the judgement's rule: a lost attempt's
+    /// result is fenced out, and a system error under a fault carries the
+    /// fault's code.
+    #[test]
+    fn a_code_run_write_follows_the_same_fault_rule() {
+        let run = |verdict| CodeRunUpdate {
+            status: Some(SubmissionStatus::Judged),
+            verdict: Some(Some(verdict)),
+            error_code: Some(Some("PLUGIN_SAYS".into())),
+            ..Default::default()
+        };
+        assert!(as_recorded("judge", run(Verdict::Accepted), lost()).is_none());
+        let recorded = as_recorded("judge", run(Verdict::SystemError), checker_failed()).unwrap();
+        assert_eq!(recorded.error_code, Some(Some("CHECKER_FAILED".into())));
+        let progress = CodeRunUpdate {
+            status: Some(SubmissionStatus::Running),
+            ..Default::default()
+        };
+        assert!(as_recorded("judge", progress, lost()).is_some());
     }
 
     /// Records bound values and hands back sequential `$N` placeholders, so a

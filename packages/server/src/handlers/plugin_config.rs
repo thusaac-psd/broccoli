@@ -1,4 +1,4 @@
-use axum::{Json, extract::State, response::IntoResponse};
+use axum::{Json, extract::State, http::StatusCode, response::IntoResponse};
 use broccoli_server_sdk::permissions as perm;
 use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, TransactionTrait};
 use tracing::instrument;
@@ -22,13 +22,14 @@ use crate::extractors::auth::AuthUser;
 use crate::extractors::json::AppJson;
 use crate::extractors::path::AppPath;
 use crate::host_funcs::config::{extract_plugin_id, strip_namespace_prefix};
-use crate::models::plugin_config::{PluginConfigResponse, UpsertPluginConfigRequest};
-use crate::services::config_issues::{
-    clear_resolved_config_issues, recheck_problems_of_contest, recheck_problems_of_plugins,
+use crate::models::plugin_config::{
+    ConfigCascadeResponse, PluginConfigResponse, UpsertPluginConfigRequest,
 };
+use crate::services::config_issues::ConfigChecker;
+use crate::services::config_issues::{Subject, config_issues};
 use crate::services::plugin_config::{
-    ConfigScope, ConfigTarget, IncompatibleConfig, Reads, delete_config, get_config,
-    problem_config_issues, upsert_config,
+    ConfigScope, ConfigTarget, IncompatibleConfig, Readable, Reads, SchemaSource, cascade_view,
+    config_cascade, declared, delete_config, get_config, secret_refs, shown, write_config,
 };
 use crate::state::AppState;
 use crate::utils::contest::{find_contest, find_contest_problem};
@@ -92,9 +93,16 @@ fn collect_schemas_for_scope(
 
 async fn list_config_inner<C: ConnectionTrait>(
     db: &C,
+    schemas: SchemaSource<'_>,
     target: &ConfigTarget,
     available_schemas: &[AvailableSchema],
 ) -> Result<Json<Vec<PluginConfigResponse>>, AppError> {
+    // A plugin's own list is all of the plugin's: refused whole where it is
+    // not served. A resource's list shows each such plugin's stored rows
+    // withheld, with why.
+    if target.scope() == ConfigScope::Plugin {
+        schemas.served_here(target.ref_id())?;
+    }
     let rows = plugin_config::Entity::find()
         .filter(plugin_config::Column::Scope.eq(target.scope().as_str()))
         .filter(plugin_config::Column::RefId.eq(target.ref_id()))
@@ -121,10 +129,18 @@ async fn list_config_inner<C: ConnectionTrait>(
 
             seen_keys.insert((plugin_id.clone(), namespace.clone()));
 
+            let refs = secret_refs(&r.secret_refs);
+            let shown = shown(schemas, &plugin_id, &namespace, r.config, &refs);
+            let unavailable = schemas
+                .served_here(&plugin_id)
+                .err()
+                .map(|not_served| not_served.code().as_str().to_string());
             PluginConfigResponse {
                 plugin_id,
                 namespace,
-                config: r.config,
+                config: shown.config,
+                config_withheld: shown.withheld,
+                unavailable,
                 enabled: r.enabled,
                 position: r.position,
                 updated_at: Some(r.updated_at),
@@ -141,6 +157,8 @@ async fn list_config_inner<C: ConnectionTrait>(
                 plugin_id: schema.plugin_id.clone(),
                 namespace: schema.namespace.clone(),
                 config: serde_json::Value::Null,
+                config_withheld: false,
+                unavailable: None,
                 enabled: None,
                 position: 0,
                 updated_at: None,
@@ -152,6 +170,45 @@ async fn list_config_inner<C: ConnectionTrait>(
 
     Ok(Json(response))
 }
+
+/// The cascade of every namespace loaded plugins declare at `target`'s scope.
+async fn cascade_inner<C: ConnectionTrait>(
+    db: &C,
+    plugins: &dyn PluginManager,
+    schemas: SchemaSource<'_>,
+    target: &ConfigTarget,
+    readable: Readable,
+) -> Result<Json<Vec<ConfigCascadeResponse>>, AppError> {
+    let namespaces: Vec<(String, String)> = collect_schemas_for_scope(plugins, target.scope())
+        .into_iter()
+        .map(|s| (s.plugin_id, s.namespace))
+        .collect();
+    let cascades = config_cascade(db, plugins.get_registry(), target, &namespaces).await?;
+    Ok(Json(
+        cascades
+            .into_iter()
+            .map(|c| {
+                let ns = declared(plugins.get_registry(), &c.plugin_id, &c.namespace);
+                // A plugin whose published manifest this replica does not
+                // serve may mark secret what its local one does not: no
+                // scope of it shows here, each field named withheld.
+                let readable = if schemas.namespace(&c.plugin_id, &c.namespace).is_some() {
+                    readable
+                } else {
+                    Readable::NOTHING
+                };
+                ConfigCascadeResponse {
+                    effective: cascade_view(c.effective, readable, ns.as_ref()),
+                    inherited: cascade_view(c.inherited, readable, ns.as_ref()),
+                    plugin_id: c.plugin_id,
+                    namespace: c.namespace,
+                }
+            })
+            .collect(),
+    ))
+}
+
+const CASCADE_DESCRIPTION: &str = "For each config namespace loaded plugins declare at this scope: the config a plugin reads here (`effective`), and what the scopes above give it (`inherited`), with the scope each field comes from. Both come from the cascade rule the plugin SDK reads configs by: each scope that stores the namespace sets the fields it stores (contest problem, contest, problem, the plugin-wide row, then the schema's defaults), and the most specific scope whose row says decides whether it is on.";
 
 fn validate_plugin_id(id: &str) -> Result<(), AppError> {
     crate::plugin_id::PluginId::parse(id)
@@ -183,7 +240,7 @@ pub async fn list_plugin_global_config(
     auth_user.require_permission(perm::PLUGIN_MANAGE)?;
     validate_plugin_id(&plugin_id)?;
     let target = ConfigTarget::plugin(&plugin_id);
-    list_config_inner(&state.db, &target, &[]).await
+    list_config_inner(&state.db, SchemaSource::of(&state), &target, &[]).await
 }
 
 #[utoipa::path(
@@ -215,7 +272,14 @@ pub async fn get_plugin_global_config(
     validate_plugin_id(&plugin_id)?;
     validate_namespace(&namespace)?;
     let target = ConfigTarget::plugin(&plugin_id);
-    get_config(&state.db, &target, &plugin_id, &namespace).await
+    get_config(
+        &state.db,
+        SchemaSource::of(&state),
+        &target,
+        &plugin_id,
+        &namespace,
+    )
+    .await
 }
 
 #[utoipa::path(
@@ -224,7 +288,7 @@ pub async fn get_plugin_global_config(
     tag = "Plugin Config",
     operation_id = "upsertPluginGlobalConfig",
     summary = "Create or update config for a namespace on a plugin",
-    description = "Stores the config after checking it against the schema the plugin declares for this namespace at this scope, then against the namespace's validate function when the plugin declares one.",
+    description = "Stores the config after checking it against the schema the plugin declares for this namespace at this scope, then against the namespace's validate function when the plugin declares one. The validate function refuses what is wrong with the config itself; what the target's data does not meet yet is stored and listed on the config issues.",
     params(
         ("id" = String, Path, description = "Plugin ID"),
         ("namespace" = String, Path, description = "Config namespace"),
@@ -251,19 +315,23 @@ pub async fn upsert_plugin_global_config(
     validate_plugin_id(&plugin_id)?;
     validate_namespace(&namespace)?;
     let target = ConfigTarget::plugin(&plugin_id);
-    let result = upsert_config(
+    let settings = payload.row_settings();
+    let (result, change) = write_config(
         &state.db,
         state.plugins.as_ref(),
+        SchemaSource::of(&state),
+        Reads::Committed,
         &target,
         &plugin_id,
         &namespace,
         payload.config,
-        payload.enabled,
-        payload.position,
+        settings,
     )
     .await?;
-    recheck_problems_of_plugins(&state.db, state.plugins.as_ref(), &[&plugin_id]).await;
-    Ok(result)
+    change
+        .recheck(&state.db, &ConfigChecker::of(&state), Reads::Committed)
+        .await;
+    Ok(Json(result))
 }
 
 #[utoipa::path(
@@ -295,9 +363,18 @@ pub async fn delete_plugin_global_config(
     validate_plugin_id(&plugin_id)?;
     validate_namespace(&namespace)?;
     let target = ConfigTarget::plugin(&plugin_id);
-    let result = delete_config(&state.db, &target, &plugin_id, &namespace).await?;
-    recheck_problems_of_plugins(&state.db, state.plugins.as_ref(), &[&plugin_id]).await;
-    Ok(result)
+    let change = delete_config(
+        &state.db,
+        SchemaSource::of(&state),
+        &target,
+        &plugin_id,
+        &namespace,
+    )
+    .await?;
+    change
+        .recheck(&state.db, &ConfigChecker::of(&state), Reads::Committed)
+        .await;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[utoipa::path(
@@ -325,7 +402,7 @@ pub async fn list_problem_config(
     find_problem(&state.db, problem_id).await?;
     let target = ConfigTarget::problem(problem_id);
     let schemas = collect_schemas_for_scope(&*state.plugins, ConfigScope::Problem);
-    list_config_inner(&state.db, &target, &schemas).await
+    list_config_inner(&state.db, SchemaSource::of(&state), &target, &schemas).await
 }
 
 #[utoipa::path(
@@ -333,11 +410,11 @@ pub async fn list_problem_config(
     path = "/issues",
     tag = "Plugin Config",
     operation_id = "listProblemConfigIssues",
-    summary = "List the stored configs of a problem that their plugins now refuse",
-    description = "Checks every stored config of the problem again, as if an admin wrote it now: against its namespace's schema and the plugin's validate function. A config that names test cases the problem no longer has shows up here. Contest-problem configs are included when the caller may manage contests.",
+    summary = "List what the plugins find wrong with a problem's configs",
+    description = "Checks every stored config of the problem again, as if an admin wrote it now: against its namespace's schema and the plugin's validate function. The plugins that provide the problem's types, and the contest types of the contests that use it, also check each namespace with a validate function that has no stored config, with its defaults. Each issue lists what the plugin refuses in the config itself, such as a test case the problem no longer has, and what the problem's data does not meet yet, such as having no test cases. Contest-problem configs are included when the caller may manage contests.",
     params(("id" = i32, Path, description = "Problem ID")),
     responses(
-        (status = 200, description = "The refused configs; empty when every config is accepted", body = Vec<IncompatibleConfig>),
+        (status = 200, description = "The configs with issues; empty when there are none", body = Vec<IncompatibleConfig>),
         (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = crate::error::ErrorBody),
         (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = crate::error::ErrorBody),
         (status = 404, description = "Problem not found (NOT_FOUND)", body = crate::error::ErrorBody),
@@ -353,15 +430,53 @@ pub async fn list_problem_config_issues(
 ) -> Result<Json<Vec<IncompatibleConfig>>, AppError> {
     auth_user.require_permission(perm::PROBLEM_EDIT)?;
     find_problem(&state.db, problem_id).await?;
-    let issues = problem_config_issues(
-        &state.db,
-        state.plugins.as_ref(),
+    let subject = Subject::Problem {
         problem_id,
-        auth_user.has_permission(perm::CONTEST_MANAGE),
+        in_contests: auth_user.has_permission(perm::CONTEST_MANAGE),
+    };
+    let issues = config_issues(
+        &state.db,
+        &ConfigChecker::of(&state),
+        SchemaSource::of(&state),
+        subject,
         Reads::Committed,
     )
     .await?;
     Ok(Json(issues))
+}
+
+#[utoipa::path(
+    get,
+    path = "/cascade",
+    tag = "Plugin Config",
+    operation_id = "listProblemConfigCascade",
+    summary = "What each config namespace of a problem reads, and inherits",
+    description = CASCADE_DESCRIPTION,
+    params(("id" = i32, Path, description = "Problem ID")),
+    responses(
+        (status = 200, description = "One entry per namespace", body = Vec<ConfigCascadeResponse>),
+        (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = crate::error::ErrorBody),
+        (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = crate::error::ErrorBody),
+        (status = 404, description = "Problem not found (NOT_FOUND)", body = crate::error::ErrorBody),
+    ),
+    security(("jwt" = [])),
+)]
+#[instrument(skip(state, auth_user))]
+pub async fn list_problem_config_cascade(
+    auth_user: AuthUser,
+    State(state): State<AppState>,
+    AppPath(problem_id): AppPath<i32>,
+) -> Result<Json<Vec<ConfigCascadeResponse>>, AppError> {
+    auth_user.require_permission(perm::PROBLEM_EDIT)?;
+    find_problem(&state.db, problem_id).await?;
+    cascade_inner(
+        &state.db,
+        state.plugins.as_ref(),
+        SchemaSource::of(&state),
+        &ConfigTarget::problem(problem_id),
+        Readable::of(&auth_user),
+    )
+    .await
 }
 
 #[utoipa::path(
@@ -395,7 +510,14 @@ pub async fn get_problem_config(
     validate_namespace(&namespace)?;
     find_problem(&state.db, problem_id).await?;
     let target = ConfigTarget::problem(problem_id);
-    get_config(&state.db, &target, &plugin_id, &namespace).await
+    get_config(
+        &state.db,
+        SchemaSource::of(&state),
+        &target,
+        &plugin_id,
+        &namespace,
+    )
+    .await
 }
 
 #[utoipa::path(
@@ -404,7 +526,7 @@ pub async fn get_problem_config(
     tag = "Plugin Config",
     operation_id = "upsertProblemConfig",
     summary = "Create or update config for a namespace on a problem",
-    description = "Stores the config after checking it against the schema the plugin declares for this namespace at this scope, then against the namespace's validate function when the plugin declares one.",
+    description = "Stores the config after checking it against the schema the plugin declares for this namespace at this scope, then against the namespace's validate function when the plugin declares one. The validate function refuses what is wrong with the config itself; what the target's data does not meet yet is stored and listed on the config issues.",
     params(
         ("id" = i32, Path, description = "Problem ID"),
         ("plugin_id" = String, Path, description = "Plugin ID"),
@@ -437,20 +559,24 @@ pub async fn upsert_problem_config(
     let txn = state.db.begin().await?;
     find_problem(&txn, problem_id).await?;
     let target = ConfigTarget::problem(problem_id);
-    let result = upsert_config(
+    let settings = payload.row_settings();
+    let (result, change) = write_config(
         &txn,
         state.plugins.as_ref(),
+        SchemaSource::of(&state),
+        Reads::Committed,
         &target,
         &plugin_id,
         &namespace,
         payload.config,
-        payload.enabled,
-        payload.position,
+        settings,
     )
     .await?;
     txn.commit().await?;
-    clear_resolved_config_issues(&state.db, state.plugins.as_ref(), problem_id).await;
-    Ok(result)
+    change
+        .recheck(&state.db, &ConfigChecker::of(&state), Reads::Committed)
+        .await;
+    Ok(Json(result))
 }
 
 #[utoipa::path(
@@ -484,10 +610,19 @@ pub async fn delete_problem_config(
     let txn = state.db.begin().await?;
     find_problem(&txn, problem_id).await?;
     let target = ConfigTarget::problem(problem_id);
-    let result = delete_config(&txn, &target, &plugin_id, &namespace).await?;
+    let change = delete_config(
+        &txn,
+        SchemaSource::of(&state),
+        &target,
+        &plugin_id,
+        &namespace,
+    )
+    .await?;
     txn.commit().await?;
-    clear_resolved_config_issues(&state.db, state.plugins.as_ref(), problem_id).await;
-    Ok(result)
+    change
+        .recheck(&state.db, &ConfigChecker::of(&state), Reads::Committed)
+        .await;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[utoipa::path(
@@ -518,7 +653,42 @@ pub async fn list_contest_problem_config(
     find_contest_problem(&state.db, contest_id, problem_id).await?;
     let target = ConfigTarget::contest_problem(contest_id, problem_id);
     let schemas = collect_schemas_for_scope(&*state.plugins, ConfigScope::ContestProblem);
-    list_config_inner(&state.db, &target, &schemas).await
+    list_config_inner(&state.db, SchemaSource::of(&state), &target, &schemas).await
+}
+
+#[utoipa::path(
+    get,
+    path = "/cascade",
+    tag = "Plugin Config",
+    operation_id = "listContestProblemConfigCascade",
+    summary = "What each config namespace of a contest problem reads, and inherits",
+    description = CASCADE_DESCRIPTION,
+    params(("id" = i32, Path, description = "Contest ID"),
+        ("problem_id" = i32, Path, description = "Problem ID"),),
+    responses(
+        (status = 200, description = "One entry per namespace", body = Vec<ConfigCascadeResponse>),
+        (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = crate::error::ErrorBody),
+        (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = crate::error::ErrorBody),
+        (status = 404, description = "Contest problem not found (NOT_FOUND)", body = crate::error::ErrorBody),
+    ),
+    security(("jwt" = [])),
+)]
+#[instrument(skip(state, auth_user))]
+pub async fn list_contest_problem_config_cascade(
+    auth_user: AuthUser,
+    State(state): State<AppState>,
+    AppPath((contest_id, problem_id)): AppPath<(i32, i32)>,
+) -> Result<Json<Vec<ConfigCascadeResponse>>, AppError> {
+    auth_user.require_permission(perm::CONTEST_MANAGE)?;
+    find_contest_problem(&state.db, contest_id, problem_id).await?;
+    cascade_inner(
+        &state.db,
+        state.plugins.as_ref(),
+        SchemaSource::of(&state),
+        &ConfigTarget::contest_problem(contest_id, problem_id),
+        Readable::of(&auth_user),
+    )
+    .await
 }
 
 #[utoipa::path(
@@ -556,7 +726,14 @@ pub async fn get_contest_problem_config(
     validate_namespace(&namespace)?;
     find_contest_problem(&state.db, contest_id, problem_id).await?;
     let target = ConfigTarget::contest_problem(contest_id, problem_id);
-    get_config(&state.db, &target, &plugin_id, &namespace).await
+    get_config(
+        &state.db,
+        SchemaSource::of(&state),
+        &target,
+        &plugin_id,
+        &namespace,
+    )
+    .await
 }
 
 #[utoipa::path(
@@ -565,7 +742,7 @@ pub async fn get_contest_problem_config(
     tag = "Plugin Config",
     operation_id = "upsertContestProblemConfig",
     summary = "Create or update config for a namespace on a contest-problem",
-    description = "Stores the config after checking it against the schema the plugin declares for this namespace at this scope, then against the namespace's validate function when the plugin declares one.",
+    description = "Stores the config after checking it against the schema the plugin declares for this namespace at this scope, then against the namespace's validate function when the plugin declares one. The validate function refuses what is wrong with the config itself; what the target's data does not meet yet is stored and listed on the config issues.",
     params(
         ("id" = i32, Path, description = "Contest ID"),
         ("problem_id" = i32, Path, description = "Problem ID"),
@@ -599,20 +776,24 @@ pub async fn upsert_contest_problem_config(
     let txn = state.db.begin().await?;
     find_contest_problem(&txn, contest_id, problem_id).await?;
     let target = ConfigTarget::contest_problem(contest_id, problem_id);
-    let result = upsert_config(
+    let settings = payload.row_settings();
+    let (result, change) = write_config(
         &txn,
         state.plugins.as_ref(),
+        SchemaSource::of(&state),
+        Reads::Committed,
         &target,
         &plugin_id,
         &namespace,
         payload.config,
-        payload.enabled,
-        payload.position,
+        settings,
     )
     .await?;
     txn.commit().await?;
-    clear_resolved_config_issues(&state.db, state.plugins.as_ref(), problem_id).await;
-    Ok(result)
+    change
+        .recheck(&state.db, &ConfigChecker::of(&state), Reads::Committed)
+        .await;
+    Ok(Json(result))
 }
 
 #[utoipa::path(
@@ -650,10 +831,19 @@ pub async fn delete_contest_problem_config(
     let txn = state.db.begin().await?;
     find_contest_problem(&txn, contest_id, problem_id).await?;
     let target = ConfigTarget::contest_problem(contest_id, problem_id);
-    let result = delete_config(&txn, &target, &plugin_id, &namespace).await?;
+    let change = delete_config(
+        &txn,
+        SchemaSource::of(&state),
+        &target,
+        &plugin_id,
+        &namespace,
+    )
+    .await?;
     txn.commit().await?;
-    clear_resolved_config_issues(&state.db, state.plugins.as_ref(), problem_id).await;
-    Ok(result)
+    change
+        .recheck(&state.db, &ConfigChecker::of(&state), Reads::Committed)
+        .await;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[utoipa::path(
@@ -681,7 +871,77 @@ pub async fn list_contest_config(
     find_contest(&state.db, contest_id).await?;
     let target = ConfigTarget::contest(contest_id);
     let schemas = collect_schemas_for_scope(&*state.plugins, ConfigScope::Contest);
-    list_config_inner(&state.db, &target, &schemas).await
+    list_config_inner(&state.db, SchemaSource::of(&state), &target, &schemas).await
+}
+
+#[utoipa::path(
+    get,
+    path = "/issues",
+    tag = "Plugin Config",
+    operation_id = "listContestConfigIssues",
+    summary = "List what the plugins find wrong with a contest's configs",
+    description = "Checks the contest's own configs and those of its problems in it, as listProblemConfigIssues checks a problem's: every stored config, and, for the plugin that provides the contest's type, each namespace with a validate function that has no stored config, with its defaults. A contest config that the contest's problems have since outgrown, or a contest problem with no test cases yet, shows up here.",
+    params(("id" = i32, Path, description = "Contest ID")),
+    responses(
+        (status = 200, description = "The configs with issues; empty when there are none", body = Vec<IncompatibleConfig>),
+        (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = crate::error::ErrorBody),
+        (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = crate::error::ErrorBody),
+        (status = 404, description = "Contest not found (NOT_FOUND)", body = crate::error::ErrorBody),
+        (status = 503, description = "A plugin that checks one of the configs cannot answer right now (PLUGIN_UNAVAILABLE)", body = crate::error::ErrorBody),
+    ),
+    security(("jwt" = [])),
+)]
+#[instrument(skip(state, auth_user), fields(contest_id))]
+pub async fn list_contest_config_issues(
+    auth_user: AuthUser,
+    State(state): State<AppState>,
+    AppPath(contest_id): AppPath<i32>,
+) -> Result<Json<Vec<IncompatibleConfig>>, AppError> {
+    auth_user.require_permission(perm::CONTEST_MANAGE)?;
+    find_contest(&state.db, contest_id).await?;
+    let issues = config_issues(
+        &state.db,
+        &ConfigChecker::of(&state),
+        SchemaSource::of(&state),
+        Subject::Contest(contest_id),
+        Reads::Committed,
+    )
+    .await?;
+    Ok(Json(issues))
+}
+
+#[utoipa::path(
+    get,
+    path = "/cascade",
+    tag = "Plugin Config",
+    operation_id = "listContestConfigCascade",
+    summary = "What each config namespace of a contest reads, and inherits",
+    description = CASCADE_DESCRIPTION,
+    params(("id" = i32, Path, description = "Contest ID")),
+    responses(
+        (status = 200, description = "One entry per namespace", body = Vec<ConfigCascadeResponse>),
+        (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = crate::error::ErrorBody),
+        (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = crate::error::ErrorBody),
+        (status = 404, description = "Contest not found (NOT_FOUND)", body = crate::error::ErrorBody),
+    ),
+    security(("jwt" = [])),
+)]
+#[instrument(skip(state, auth_user))]
+pub async fn list_contest_config_cascade(
+    auth_user: AuthUser,
+    State(state): State<AppState>,
+    AppPath(contest_id): AppPath<i32>,
+) -> Result<Json<Vec<ConfigCascadeResponse>>, AppError> {
+    auth_user.require_permission(perm::CONTEST_MANAGE)?;
+    find_contest(&state.db, contest_id).await?;
+    cascade_inner(
+        &state.db,
+        state.plugins.as_ref(),
+        SchemaSource::of(&state),
+        &ConfigTarget::contest(contest_id),
+        Readable::of(&auth_user),
+    )
+    .await
 }
 
 #[utoipa::path(
@@ -715,7 +975,14 @@ pub async fn get_contest_config(
     validate_namespace(&namespace)?;
     find_contest(&state.db, contest_id).await?;
     let target = ConfigTarget::contest(contest_id);
-    get_config(&state.db, &target, &plugin_id, &namespace).await
+    get_config(
+        &state.db,
+        SchemaSource::of(&state),
+        &target,
+        &plugin_id,
+        &namespace,
+    )
+    .await
 }
 
 #[utoipa::path(
@@ -724,7 +991,7 @@ pub async fn get_contest_config(
     tag = "Plugin Config",
     operation_id = "upsertContestConfig",
     summary = "Create or update config for a namespace on a contest",
-    description = "Stores the config after checking it against the schema the plugin declares for this namespace at this scope, then against the namespace's validate function when the plugin declares one.",
+    description = "Stores the config after checking it against the schema the plugin declares for this namespace at this scope, then against the namespace's validate function when the plugin declares one. The validate function refuses what is wrong with the config itself; what the target's data does not meet yet is stored and listed on the config issues.",
     params(
         ("id" = i32, Path, description = "Contest ID"),
         ("plugin_id" = String, Path, description = "Plugin ID"),
@@ -757,20 +1024,24 @@ pub async fn upsert_contest_config(
     let txn = state.db.begin().await?;
     find_contest(&txn, contest_id).await?;
     let target = ConfigTarget::contest(contest_id);
-    let result = upsert_config(
+    let settings = payload.row_settings();
+    let (result, change) = write_config(
         &txn,
         state.plugins.as_ref(),
+        SchemaSource::of(&state),
+        Reads::Committed,
         &target,
         &plugin_id,
         &namespace,
         payload.config,
-        payload.enabled,
-        payload.position,
+        settings,
     )
     .await?;
     txn.commit().await?;
-    recheck_problems_of_contest(&state.db, state.plugins.as_ref(), contest_id).await;
-    Ok(result)
+    change
+        .recheck(&state.db, &ConfigChecker::of(&state), Reads::Committed)
+        .await;
+    Ok(Json(result))
 }
 
 #[utoipa::path(
@@ -804,8 +1075,17 @@ pub async fn delete_contest_config(
     let txn = state.db.begin().await?;
     find_contest(&txn, contest_id).await?;
     let target = ConfigTarget::contest(contest_id);
-    let result = delete_config(&txn, &target, &plugin_id, &namespace).await?;
+    let change = delete_config(
+        &txn,
+        SchemaSource::of(&state),
+        &target,
+        &plugin_id,
+        &namespace,
+    )
+    .await?;
     txn.commit().await?;
-    recheck_problems_of_contest(&state.db, state.plugins.as_ref(), contest_id).await;
-    Ok(result)
+    change
+        .recheck(&state.db, &ConfigChecker::of(&state), Reads::Committed)
+        .await;
+    Ok(StatusCode::NO_CONTENT)
 }

@@ -9,6 +9,7 @@ use broccoli_server_sdk::types::{ResolveLanguageInput, ResolveLanguageOutput};
 struct ResolveLanguageContext {
     caller_plugin_id: String,
     resolver_registry: LanguageResolverRegistry,
+    plugin_lifecycle: Arc<crate::plugin_lifecycle::PluginLifecycle>,
     plugin_manager: super::context::ManagerRef,
 }
 
@@ -21,6 +22,7 @@ impl super::HostFnContext for ResolveLanguageContext {
 pub fn create_resolve_language_function(
     plugin_id: String,
     resolver_registry: LanguageResolverRegistry,
+    plugin_lifecycle: Arc<crate::plugin_lifecycle::PluginLifecycle>,
     plugin_manager: super::context::ManagerRef,
 ) -> Function {
     super::host_function(
@@ -30,6 +32,7 @@ pub fn create_resolve_language_function(
         super::host_data(ResolveLanguageContext {
             caller_plugin_id: plugin_id,
             resolver_registry,
+            plugin_lifecycle,
             plugin_manager,
         }),
         super::Waits::Blocks,
@@ -46,17 +49,26 @@ fn resolve_language_fn(
     let input: ResolveLanguageInput = super::read_json(plugin, inputs, "input")?;
     let ctx = super::HostCall::enter(&user_data, "resolve_language")?;
 
+    let kind = crate::providers::Provided::Language;
     let resolver = tokio::runtime::Handle::current().block_on(async {
-        let registry = ctx.resolver_registry.read().await;
-        registry.get(&input.language_id).cloned()
+        crate::providers::resolve(
+            &*ctx.resolver_registry.read().await,
+            ctx.plugin_lifecycle.provider(kind, &input.language_id),
+            kind,
+            &input.language_id,
+        )
     });
-
-    let handler = resolver.ok_or_else(|| {
-        extism::Error::msg(format!(
-            "No language resolver registered for '{}'",
-            input.language_id
-        ))
-    })?;
+    let handler = match resolver {
+        Ok(handler) => handler,
+        Err(unresolved) => {
+            // Handed back or standing, by how the unit was claimed (see
+            // `Dispatch::missing_plugin`).
+            if let Some(dispatch) = crate::services::judging::Dispatch::of_current_call() {
+                dispatch.missing_plugin(&unresolved);
+            }
+            return Err(extism::Error::msg(unresolved.to_string()));
+        }
+    };
 
     if handler.plugin_id == ctx.caller_plugin_id {
         return Err(extism::Error::msg(
@@ -72,7 +84,7 @@ fn resolve_language_fn(
     );
 
     let input_bytes = serde_json::to_vec(&input)
-        .map_err(|e| extism::Error::msg(format!("Failed to serialize resolver input: {}", e)))?;
+        .map_err(|e| extism::Error::new(e).context("Failed to serialize resolver input"))?;
 
     let output_bytes = tokio::runtime::Handle::current()
         .block_on(async {
@@ -86,16 +98,16 @@ fn resolve_language_fn(
                 )
                 .await
         })
-        .map_err(|e| extism::Error::msg(format!("Language resolver plugin error: {}", e)))?;
+        .map_err(|e| extism::Error::new(e).context("Language resolver plugin error"))?;
 
     let result: ResolveLanguageOutput = serde_json::from_slice(&output_bytes)
-        .map_err(|e| extism::Error::msg(format!("Failed to deserialize resolver output: {}", e)))?;
+        .map_err(|e| extism::Error::new(e).context("Failed to deserialize resolver output"))?;
 
     if let Some(compile) = &result.compile {
         for output in &compile.outputs {
             output
                 .validate()
-                .map_err(|e| extism::Error::msg(format!("Invalid compile output: {}", e)))?;
+                .map_err(|why| extism::Error::msg(format!("Invalid compile output: {why}")))?;
         }
     }
 

@@ -32,7 +32,7 @@ use crate::utils::contest::{
 use crate::utils::diagnostics::{Diagnostics, is_system_error};
 use crate::utils::judging::{files_from_json, files_to_json, validate_run_language};
 use crate::utils::problem::find_problem;
-use crate::utils::rate_limit::check_rate_limit;
+use crate::utils::rate_limit;
 use crate::visibility::{Action, Resource, Subject, VisibilityKernel};
 
 async fn build_code_run_response(
@@ -150,7 +150,7 @@ async fn build_code_run_response(
         (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
         (status = 404, description = "Problem not found (NOT_FOUND)", body = ErrorBody),
         (status = 429, description = "Per-user rate limited (RATE_LIMITED)", body = ErrorBody),
-        (status = 503, description = "Durable queue depth exceeded (QUEUE_OVERLOADED), or this server cannot judge the contest type right now (CONTEST_TYPE_UNAVAILABLE); both carry Retry-After; or the plugin judging the contest type is disabled (CONTEST_TYPE_DISABLED, no Retry-After); or a plugin it needs is disabled (PLUGIN_DISABLED, no Retry-After) or could not answer in time (PLUGIN_UNAVAILABLE)", body = ErrorBody),
+        (status = 503, description = "Durable queue depth exceeded (QUEUE_OVERLOADED), or this server cannot judge the contest type right now (CONTEST_TYPE_UNAVAILABLE); both carry Retry-After; or the plugin judging the contest type is disabled (CONTEST_TYPE_DISABLED, carries Retry-After); or a plugin it needs is disabled (PLUGIN_DISABLED, carries Retry-After), loaded on no server (PLUGIN_NOT_LOADED, carries Retry-After), served by another server but not this one (PLUGIN_NOT_LOADED_HERE, carries Retry-After) or could not answer in time (PLUGIN_UNAVAILABLE); an answer about one plugin names it in details.plugin_id", body = ErrorBody),
     ),
     security(("jwt" = [])),
 )]
@@ -163,9 +163,8 @@ pub async fn run_code(
 ) -> Result<impl IntoResponse, AppError> {
     auth_user.require_permission(perm::SUBMISSION_SUBMIT)?;
     validate_run_code(&payload, state.config.submission.max_size)?;
-    check_rate_limit(
-        &state.db,
-        state.clock.now(),
+    rate_limit::admit_work(
+        &state.mq,
         auth_user.user_id,
         state.config.submission.rate_limit_per_minute,
     )
@@ -208,11 +207,21 @@ pub async fn run_code(
         return Err(AppError::NotFound("Problem not found".into()));
     }
 
-    let known_languages = state.registries.known_language_ids().await;
+    let known_languages = state.known_languages().await;
     validate_run_language(&payload.language, &known_languages)?;
 
     let contest_type = problem.default_contest_type.clone();
-    crate::plugin_lifecycle::accepting_handler(&state, &contest_type).await?;
+    let checker_language = crate::providers::checker_language_of(&state.db, problem.id).await?;
+    crate::plugin_lifecycle::accepting_handler(
+        &state,
+        state.plugin_lifecycle.needs_on(
+            &contest_type,
+            &problem,
+            Some(payload.language.trim()),
+            checker_language.as_deref(),
+        ),
+    )
+    .await?;
     let custom_tcs_json =
         serde_json::to_value(&payload.custom_test_cases).unwrap_or(serde_json::Value::Null);
 
@@ -263,7 +272,7 @@ pub async fn run_code(
         (status = 403, description = "Forbidden (PERMISSION_DENIED); or the caller has not registered for this public contest (CONTEST_NOT_REGISTERED)", body = ErrorBody),
         (status = 404, description = "Contest or problem not found (NOT_FOUND)", body = ErrorBody),
         (status = 429, description = "Per-user rate limited (RATE_LIMITED)", body = ErrorBody),
-        (status = 503, description = "Durable queue depth exceeded (QUEUE_OVERLOADED), or this server cannot judge the contest type right now (CONTEST_TYPE_UNAVAILABLE); both carry Retry-After; or the plugin judging the contest type is disabled (CONTEST_TYPE_DISABLED, no Retry-After); or a plugin it needs is disabled (PLUGIN_DISABLED, no Retry-After) or could not answer in time (PLUGIN_UNAVAILABLE)", body = ErrorBody),
+        (status = 503, description = "Durable queue depth exceeded (QUEUE_OVERLOADED), or this server cannot judge the contest type right now (CONTEST_TYPE_UNAVAILABLE); both carry Retry-After; or the plugin judging the contest type is disabled (CONTEST_TYPE_DISABLED, carries Retry-After); or a plugin it needs is disabled (PLUGIN_DISABLED, carries Retry-After), loaded on no server (PLUGIN_NOT_LOADED, carries Retry-After), served by another server but not this one (PLUGIN_NOT_LOADED_HERE, carries Retry-After) or could not answer in time (PLUGIN_UNAVAILABLE); an answer about one plugin names it in details.plugin_id", body = ErrorBody),
     ),
     security(("jwt" = [])),
 )]
@@ -276,9 +285,8 @@ pub async fn run_contest_code(
 ) -> Result<impl IntoResponse, AppError> {
     auth_user.require_permission(perm::SUBMISSION_SUBMIT)?;
     validate_run_code(&payload, state.config.submission.max_size)?;
-    check_rate_limit(
-        &state.db,
-        state.clock.now(),
+    rate_limit::admit_work(
+        &state.mq,
         auth_user.user_id,
         state.config.submission.rate_limit_per_minute,
     )
@@ -293,7 +301,7 @@ pub async fn run_contest_code(
     // pool under sustained load — see `submission::create_contest_submission`
     // for the full analysis. Each step runs on the pool directly.
     let contest_model = find_contest(&state.db, contest_id).await?;
-    let _problem = find_problem(&state.db, problem_id).await?;
+    let problem = find_problem(&state.db, problem_id).await?;
     if !is_problem_in_contest(&state.db, contest_id, problem_id).await? {
         return Err(AppError::NotFound(
             "Problem not found in this contest".into(),
@@ -304,7 +312,7 @@ pub async fn run_contest_code(
     require_contest_running(&auth_user, &contest_model, now)?;
     require_contest_participant(&state.db, &auth_user, &contest_model).await?;
 
-    let known_languages = state.registries.known_language_ids().await;
+    let known_languages = state.known_languages().await;
     validate_run_language(&payload.language, &known_languages)?;
 
     let custom_tcs_json =
@@ -312,7 +320,17 @@ pub async fn run_contest_code(
 
     let language = payload.language.trim().to_string();
     let contest_type = required_contest_type(&contest_model)?;
-    crate::plugin_lifecycle::accepting_handler(&state, &contest_type).await?;
+    let checker_language = crate::providers::checker_language_of(&state.db, problem.id).await?;
+    crate::plugin_lifecycle::accepting_handler(
+        &state,
+        state.plugin_lifecycle.needs_on(
+            &contest_type,
+            &problem,
+            Some(&language),
+            checker_language.as_deref(),
+        ),
+    )
+    .await?;
     let new_code_run = code_run::ActiveModel {
         files: Set(files_to_json(&payload.files)),
         language: Set(language),

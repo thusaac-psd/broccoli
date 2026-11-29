@@ -112,13 +112,14 @@ pub struct SubmissionResponseAfterMutation {
     pub problem_title: Option<String>,
     #[schema(example = 1)]
     pub contest_id: Option<i32>,
-    #[schema(example = "ioi")]
+    #[schema(example = "my-contest-type")]
     pub contest_type: Option<String>,
     #[schema(example = 0)]
     pub judge_epoch: Option<i32>,
-    /// When set, the submission has been pinned to this worker by an admin
-    /// and every operation it produces will run there. Shown only to callers
-    /// with `system:view`.
+    /// When set, the submission has been pinned to this worker by an admin:
+    /// every operation it produces runs there while that worker is live and
+    /// takes work, and on any worker otherwise. Shown only to callers with
+    /// `system:view`.
     #[schema(example = "worker-1")]
     pub target_worker_id: Option<String>,
     #[schema(example = "2025-10-01T14:30:00Z")]
@@ -174,6 +175,17 @@ pub struct SubmissionJudgementResponse {
     /// plugin refuses. `null` for everyone else.
     #[serde(default)]
     pub config_issues: Option<bool>,
+    /// For viewers who see every submission: whether this judgement was
+    /// applied, forced, after its problem's inputs changed (test data,
+    /// limits, checker or other files), so its verdicts show beside inputs
+    /// it was not judged with. `null` for everyone else.
+    #[serde(default)]
+    pub judged_on_earlier_inputs: Option<bool>,
+    /// The plugin that keeps this judgement waiting, and why, while it is
+    /// not finished and cannot run now: the same as its submission's
+    /// `parked_by`, so the history says what the submission row says.
+    #[serde(default)]
+    pub parked_by: Option<broccoli_api_types::visibility::ClosedBy>,
 }
 
 #[derive(Deserialize, utoipa::ToSchema)]
@@ -186,8 +198,8 @@ pub struct BulkRejudgeRequest {
     #[schema(default = true)]
     pub apply_immediately: bool,
     /// When set, every rejudged submission is pinned to this worker. The
-    /// caller must hold `system:admin` and the worker must have a live
-    /// heartbeat. An empty string clears existing pins and also requires
+    /// caller must hold `system:admin` and the worker must be live and take
+    /// work. An empty string clears existing pins and also requires
     /// `system:admin`.
     #[serde(default)]
     pub target_worker_id: Option<String>,
@@ -201,8 +213,8 @@ pub struct RejudgeRequest {
     #[serde(default = "default_true")]
     #[schema(default = true)]
     pub apply_immediately: bool,
-    /// Pin the rejudged submission to a specific worker. Requires
-    /// `system:admin`. An empty string clears an existing pin and also
+    /// Pin the rejudged submission to a specific worker, which must be live
+    /// and take work. Requires `system:admin`. An empty string clears an existing pin and also
     /// requires `system:admin`. When omitted, the submission is rejudged on the
     /// shared worker pool.
     #[serde(default)]
@@ -235,11 +247,11 @@ pub struct AdminFanOutSubmissionRequest {
     /// For a practice submission, the contest type that judges it instead of
     /// the problem's default. A contest submission is judged under its
     /// contest's type; naming another is a validation error.
-    #[schema(example = "ioi")]
+    #[schema(example = "my-contest-type")]
     #[serde(default)]
     pub contest_type: Option<String>,
     /// Workers to fan out to. One submission is created per worker. Each ID
-    /// must have a live heartbeat. Cannot be empty.
+    /// must be a live worker that takes work. Cannot be empty.
     pub target_worker_ids: Vec<String>,
 }
 

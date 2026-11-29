@@ -2,7 +2,10 @@
 //!
 //! Every replica keeps one `plugin_replica` row: a JSON map of its per-plugin
 //! [`ReplicaPluginState`], written by [`crate::plugin_lifecycle`] whenever it
-//! changes and touched periodically otherwise. Both timestamps are written
+//! changes, and a heartbeat its own task touches every
+//! [`HEARTBEAT_INTERVAL`] ([`heartbeat`]), apart from the lifecycle's lock,
+//! so a lifecycle operation that runs long never makes a live replica look
+//! dead to its peers. Both timestamps are written
 //! with the database clock, and liveness is decided in SQL against the same
 //! clock, so no two servers' clocks are ever compared. A replica that dies
 //! simply stops touching its row and drops out of [`read`]; a replica that
@@ -24,13 +27,19 @@ use crate::entity::plugin as plugin_entity;
 use crate::entity::plugin_replica;
 use crate::plugin_distribution::{PluginSource, PluginSourceKind};
 
-/// A replica's row counts as live while it was touched within this window.
-/// Replicas touch at least every [`TOUCH_INTERVAL`], so a live one is never
-/// missed and a dead one disappears within a minute.
-pub const LIVE_WINDOW_SECS: i64 = 60;
+/// How often a replica touches its row's heartbeat.
+pub const HEARTBEAT_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// How often a replica re-touches an unchanged row.
-pub const TOUCH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(15);
+/// A replica's row counts as live while it was touched within this window,
+/// the one window for every question of who serves what: readiness,
+/// admission, the admin overview, and which replicas can take judging work.
+/// Three heartbeats, so one late touch never drops a running replica, and
+/// about as long as the shipped gateways take to stop sending browsers to a
+/// server whose readiness fails (two failed probes five seconds apart): a
+/// replica that died stops counting about when the gateway stops sending it
+/// requests. A server counts by its heartbeat alone, so every server of the
+/// fleet runs behind the gateway.
+pub const LIVE_WINDOW_SECS: i64 = 3 * HEARTBEAT_INTERVAL.as_secs() as i64;
 
 /// One plugin's state on one replica.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -53,6 +62,17 @@ pub enum ReplicaPluginStatus {
 }
 
 impl ReplicaPluginStatus {
+    /// Whether the replica serves the plugin in this state: some version of
+    /// it is loaded there.
+    pub fn serves(self) -> bool {
+        matches!(
+            self,
+            ReplicaPluginStatus::Loaded
+                | ReplicaPluginStatus::Outdated
+                | ReplicaPluginStatus::Mismatched
+        )
+    }
+
     /// Whether this state means the replica is not running the plugin's
     /// latest version and will not converge without a retry.
     pub fn is_failure(self) -> bool {
@@ -89,28 +109,119 @@ pub type ReplicaReport = BTreeMap<String, ReplicaPluginState>;
 /// when the report actually changed, so a periodic touch does not shift the
 /// retry times derived from it.
 ///
-/// `contest_types` are the contest types this replica can judge (see
-/// `crate::dispatcher::prefer_local_handler`).
+/// `provides` is what this replica has loaded, which work it can run (see
+/// `crate::providers::runs_here`).
 pub async fn report(
     db: &DatabaseConnection,
     server_id: &str,
     report: &ReplicaReport,
-    contest_types: &[String],
+    provides: &crate::providers::Loaded,
 ) -> Result<(), DbErr> {
     let plugins = serde_json::to_value(report).map_err(|e| DbErr::Custom(e.to_string()))?;
-    let contest_types =
-        serde_json::to_value(contest_types).map_err(|e| DbErr::Custom(e.to_string()))?;
+    let provides = serde_json::to_value(provides).map_err(|e| DbErr::Custom(e.to_string()))?;
     db.execute_raw(Statement::from_sql_and_values(
         DbBackend::Postgres,
-        r#"INSERT INTO plugin_replica (server_id, plugins, contest_types, state_at, heartbeat_at)
+        r#"INSERT INTO plugin_replica (server_id, plugins, provides, state_at, heartbeat_at)
            VALUES ($1, $2, $3, NOW(), NOW())
            ON CONFLICT (server_id) DO UPDATE
              SET state_at = CASE WHEN plugin_replica.plugins = EXCLUDED.plugins
                                  THEN plugin_replica.state_at ELSE NOW() END,
                  plugins = EXCLUDED.plugins,
-                 contest_types = EXCLUDED.contest_types,
+                 provides = EXCLUDED.provides,
                  heartbeat_at = NOW()"#,
-        [server_id.into(), plugins.into(), contest_types.into()],
+        [server_id.into(), plugins.into(), provides.into()],
+    ))
+    .await?;
+    Ok(())
+}
+
+/// What the live replicas have loaded, live by their heartbeat on the
+/// database clock.
+#[derive(Debug, Default)]
+pub struct LiveLoaded {
+    /// Each key with every plugin that registered it on one of them: the
+    /// union of their reported `plugin_replica.provides`.
+    pub provides: crate::providers::Loaded,
+    /// The plugins one of them serves ([`ReplicaPluginStatus::serves`]), as
+    /// their reported `plugin_replica.plugins` say.
+    pub serving: std::collections::BTreeSet<String>,
+    /// Each of them, by server id, sorted.
+    pub replicas: Vec<LiveReplicaLoaded>,
+}
+
+/// What one live replica reported having loaded.
+#[derive(Debug, Default, Clone)]
+pub struct LiveReplicaLoaded {
+    pub server_id: String,
+    /// Its own reported `plugin_replica.provides`.
+    pub provides: crate::providers::Loaded,
+    /// The plugins it serves in some version ([`ReplicaPluginStatus::serves`]).
+    pub serving: std::collections::BTreeSet<String>,
+    /// Its latest report, which the fleet decision reads
+    /// (`crate::fleet_decision`).
+    pub report: ReplicaReport,
+}
+
+/// The plugins a report says its replica serves.
+pub fn serving(report: &ReplicaReport) -> std::collections::BTreeSet<String> {
+    report
+        .iter()
+        .filter(|(_, p)| p.status.serves())
+        .map(|(id, _)| id.clone())
+        .collect()
+}
+
+/// What the live replicas have loaded ([`LiveLoaded`]).
+pub async fn live_loaded(db: &DatabaseConnection) -> Result<LiveLoaded, DbErr> {
+    let rows = db
+        .query_all_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT server_id, provides, plugins FROM plugin_replica \
+              WHERE heartbeat_at > NOW() - make_interval(secs => $1) \
+              ORDER BY server_id",
+            [(LIVE_WINDOW_SECS as f64).into()],
+        ))
+        .await?;
+    let mut live = LiveLoaded::default();
+    for row in rows {
+        let server_id: String = row.try_get("", "server_id")?;
+        let unread = |e: serde_json::Error| tracing::warn!(server_id, error = %e, "A replica reported what it has loaded in a shape this build does not read");
+        let mut replica = LiveReplicaLoaded {
+            server_id: server_id.clone(),
+            ..LiveReplicaLoaded::default()
+        };
+        let provides: Option<serde_json::Value> = row.try_get("", "provides")?;
+        if let Some(provides) = provides {
+            match serde_json::from_value::<crate::providers::Loaded>(provides) {
+                Ok(theirs) => {
+                    live.provides.merge(&theirs);
+                    replica.provides = theirs;
+                }
+                Err(e) => unread(e),
+            }
+        }
+        let plugins: serde_json::Value = row.try_get("", "plugins")?;
+        match serde_json::from_value::<ReplicaReport>(plugins) {
+            Ok(report) => {
+                replica.serving = serving(&report);
+                live.serving.extend(replica.serving.iter().cloned());
+                replica.report = report;
+            }
+            Err(e) => unread(e),
+        }
+        live.replicas.push(replica);
+    }
+    Ok(live)
+}
+
+/// Touch this replica's heartbeat, leaving its report as it is. Only an
+/// existing row is touched: the first [`report`] creates it, and a row
+/// [`retire`] removed stays removed.
+pub async fn heartbeat(db: &DatabaseConnection, server_id: &str) -> Result<(), DbErr> {
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "UPDATE plugin_replica SET heartbeat_at = NOW() WHERE server_id = $1",
+        [server_id.into()],
     ))
     .await?;
     Ok(())
@@ -159,7 +270,7 @@ pub async fn read(db: &DatabaseConnection) -> Result<FleetView, DbErr> {
     let rows = plugin_replica::Entity::find()
         .from_raw_sql(Statement::from_sql_and_values(
             DbBackend::Postgres,
-            r#"SELECT server_id, plugins, contest_types, state_at, heartbeat_at FROM plugin_replica
+            r#"SELECT server_id, plugins, provides, state_at, heartbeat_at FROM plugin_replica
                WHERE heartbeat_at > NOW() - make_interval(secs => $1)
                ORDER BY server_id"#,
             [(LIVE_WINDOW_SECS as f64).into()],

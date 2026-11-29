@@ -99,10 +99,59 @@ pub struct SystemOverviewResponse {
     pub workers_stale: bool,
     /// Queue depths; empty while the queue is unreachable.
     pub queues: Vec<QueueInfo>,
-    /// Submissions currently in a non-terminal state (Pending, Compiling, Running).
+    /// Whether the fleet takes work, as this server's claim gate sees it.
+    pub intake: FleetIntake,
+    /// Submissions being judged: claimed and not finished (Pending,
+    /// Compiling, Running).
     #[schema(example = 0)]
     pub submissions_in_progress: u64,
+    /// Submissions waiting `Queued` for a server to claim them. None is
+    /// claimed unless `intake` is `accepting`.
+    #[schema(example = 0)]
+    pub submissions_queued: u64,
+    /// Submissions waiting `Queued` that a plugin they need keeps parked: a
+    /// kind of key they need (any `Provided` names) has no enabled provider,
+    /// so no server claims them until one is enabled again.
+    #[schema(example = 0)]
+    pub submissions_parked: u64,
     /// DLQ messages with `resolved = false`.
     #[schema(example = 0)]
     pub dlq_unresolved_count: u64,
+    /// Each live server, by id: whether it is ready (`GET /readyz`) and the
+    /// plugins it lacks while another serves them, as each last reported.
+    pub servers: Vec<ServerReadiness>,
+    /// Whether the servers serve different enabled plugins in their
+    /// published versions, once each has applied the newest publish: a
+    /// misconfigured fleet, since a browser pinned to one server loses what
+    /// it lacks.
+    pub servers_mixed: bool,
+}
+
+/// One server's readiness, with the reason `GET /readyz` leaves out.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct ServerReadiness {
+    pub server_id: String,
+    /// Whether it passes `GET /readyz`: it lacks no enabled plugin another
+    /// server serves, or, in a fleet where every server lacks one, it is
+    /// the one kept ready (the most plugins served, then the least id).
+    pub ready: bool,
+    /// The enabled plugins it does not serve in their published version
+    /// while another server does, sorted, leaving out those whose newest
+    /// publish it is still applying. Not empty while it is not ready; it can
+    /// be non-empty on the server a mixed fleet keeps ready.
+    pub missing: Vec<String>,
+}
+
+/// Whether the live workers take work, as the claim gate decides it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FleetIntake {
+    /// At least one live worker takes work.
+    Accepting,
+    /// Live workers exist and none takes work (each lacks a platform tool):
+    /// nothing is claimed, and submissions wait `Queued`.
+    NoneAccepting,
+    /// No live worker is known: nothing is claimed, and submissions wait
+    /// `Queued` for a worker to arrive.
+    NoWorkers,
 }

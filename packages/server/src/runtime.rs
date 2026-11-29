@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -6,7 +5,6 @@ use std::time::Duration;
 use anyhow::Context;
 use common::storage::config::create_blob_store;
 use dashmap::DashMap;
-use tokio::sync::RwLock;
 use tracing::{info, warn};
 
 use crate::build_router;
@@ -76,7 +74,11 @@ impl ServerRuntime {
         // Boot-time schema work runs on one session holding a cluster-wide
         // advisory lock, so replicas booting together serialize instead of
         // racing each other's DDL and check-then-insert seeding.
-        let boot = crate::database::BootSession::acquire(&app_config.database.url).await?;
+        let boot = crate::database::BootSession::acquire(
+            &app_config.database.url,
+            &crate::database::app_session(&app_config.database),
+        )
+        .await?;
         boot.migrate().await?;
         crate::seed::seed_role_permissions(boot.conn()).await?;
         crate::seed::ensure_bootstrap_admin(boot.conn(), &app_config.bootstrap).await?;
@@ -185,10 +187,10 @@ impl ServerRuntime {
         // built) so it can re-dispatch stuck rows via the same dispatcher
         // entry as the lease/steal scanner.
 
-        let contest_type_registry = Arc::new(RwLock::new(HashMap::new()));
-        let evaluator_registry = Arc::new(RwLock::new(HashMap::new()));
-        let checker_stage_registry = Arc::new(RwLock::new(HashMap::new()));
-        let language_resolver_registry = Arc::new(RwLock::new(HashMap::new()));
+        let contest_type_registry = crate::registry::ContestTypeRegistry::default();
+        let evaluator_registry = crate::registry::EvaluatorRegistry::default();
+        let checker_stage_registry = crate::registry::CheckerStageRegistry::default();
+        let language_resolver_registry = crate::registry::LanguageResolverRegistry::default();
         let operation_batches = crate::registry::OperationBatches::new(Some(metrics.clone()));
         let evaluate_batches = crate::registry::EvaluateBatches::new(Some(metrics.clone()));
 
@@ -234,7 +236,8 @@ impl ServerRuntime {
         ));
         info!("Operation result consumer started");
 
-        let hook_registry = crate::hooks::new_shared_registry();
+        let plugin_lifecycle: Arc<crate::plugin_lifecycle::PluginLifecycle> = Default::default();
+        let hook_registry = crate::hooks::shared_registry_for(plugin_lifecycle.clone());
         // Only a server whose claim fiber listens hears of config changes.
         let plugin_config_cache = if app_config.server.claim_fiber_enabled {
             crate::services::plugin_config_cache::PluginConfigCache::default()
@@ -258,6 +261,7 @@ impl ServerRuntime {
         let manager = ServerManager::new(
             app_config.plugin.clone(),
             HostFunctionSystemDeps {
+                plugin_lifecycle: plugin_lifecycle.clone(),
                 plugin_sql: plugin_sql.clone(),
                 host_db: host_fn_db,
                 mq: Some(mq.clone()),
@@ -328,18 +332,15 @@ impl ServerRuntime {
                 evaluate_batches: evaluate_batches.clone(),
                 hook_registry,
                 judging_sessions,
+                live_dispatches: Default::default(),
             },
             metrics,
             prometheus_registry,
             dispatcher_permits,
             worker_slots,
-            plugin_lifecycle: Default::default(),
+            plugin_lifecycle,
             plugin_sql,
             last_workers: Default::default(),
-            login_throttle: Arc::new(crate::utils::login_throttle::LoginThrottle::new(
-                app_config.auth.login_failure_limit,
-                Duration::from_secs(app_config.auth.login_failure_window_secs),
-            )),
         };
 
         crate::handlers::system::spawn_queue_depth_sampler(state.clone(), Duration::from_secs(5));
@@ -357,6 +358,7 @@ impl ServerRuntime {
         // Converge onto plugin lifecycle changes made through any replica,
         // and retry plugins that failed to load here.
         tokio::spawn(crate::plugin_lifecycle::run(state.clone()));
+        tokio::spawn(crate::plugin_lifecycle::heartbeat(state.clone()));
 
         // Boot-time orphan recovery: a restart leaves this server's in-flight
         // submissions/judgements/code-runs tagged with our own `server_id`,

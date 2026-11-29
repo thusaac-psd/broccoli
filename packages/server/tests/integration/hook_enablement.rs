@@ -7,14 +7,16 @@ use sea_orm::{ActiveModelTrait, Set};
 use server::entity::{contest, plugin_config};
 use server::hooks::resource_enablements;
 use server::registry::{ContestTypeHandlers, ContestTypeRegistry};
-use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::RwLock;
 
 const PROBLEM: i32 = 41;
 
-fn registry_owning(contest_type: &str, plugin_id: &str) -> ContestTypeRegistry {
-    let mut map = HashMap::new();
+/// The owners of a replica where `plugin_id` registered `contest_type` and
+/// the fleet has recorded nothing, so the key is owned by what is loaded
+/// here.
+fn registry_owning(contest_type: &str, plugin_id: &str) -> server::registry::TypeProviders {
+    let mut map = server::registry::Providers::default();
     map.insert(
         contest_type.to_string(),
         ContestTypeHandlers {
@@ -24,7 +26,13 @@ fn registry_owning(contest_type: &str, plugin_id: &str) -> ContestTypeRegistry {
             submission_admission: false,
         },
     );
-    Arc::new(RwLock::new(map))
+    let contest_types: ContestTypeRegistry = Arc::new(RwLock::new(map));
+    server::registry::TypeProviders::new(
+        contest_types,
+        Default::default(),
+        Default::default(),
+        Default::default(),
+    )
 }
 
 async fn contest_of_type(app: &TestApp, contest_type: Option<&str>) -> i32 {

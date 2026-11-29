@@ -1,4 +1,5 @@
 use super::*;
+use crate::error::HostCode;
 use crate::services::judging_sessions::RunningSession;
 
 pub fn start_detached_windowed_evaluate(
@@ -8,6 +9,26 @@ pub fn start_detached_windowed_evaluate(
 ) -> anyhow::Result<DetachedEvaluateSession> {
     if input.callback_fn.trim().is_empty() {
         return Err(anyhow!("Detached evaluate callback_fn cannot be empty"));
+    }
+    // A session finishes the judgement it names when it ends, so it may name
+    // only the judgement its caller was dispatched with.
+    if let Some(completion) = &input.submission_completion {
+        let unit = crate::services::judging::DispatchedUnit::Judgement {
+            submission_id: completion.submission_id,
+            judgement_id: completion.judgement_id,
+            judge_epoch: completion.judge_epoch,
+        };
+        let dispatch = deps
+            .operation_deps
+            .dispatch
+            .clone()
+            .ok_or(crate::services::judging::NotOwned::NoDispatch)
+            .and_then(|d| d.admits(&caller_plugin_id, unit));
+        if let Err(refused) = dispatch {
+            return Err(anyhow!(
+                "Detached evaluate cannot finish that judgement: {refused}"
+            ));
+        }
     }
 
     let session_id = Uuid::new_v4().to_string();
@@ -196,7 +217,7 @@ impl WindowedSession for EvaluateDriver {
             caller_plugin_id = %self.caller_plugin_id,
             session_id = %self.session_id,
             test_case_id = slot_id,
-            error = %error,
+            host_error = %error,
             "Failed to re-dispatch timed-out detached evaluate op; surfacing timeout"
         );
     }
@@ -210,8 +231,7 @@ impl WindowedSession for EvaluateDriver {
             && self
                 .deps
                 .operation_deps
-                .faults
-                .as_ref()
+                .faults()
                 .is_some_and(|faults| faults.lost().is_some())
     }
 
@@ -299,10 +319,10 @@ async fn run_detached_windowed_evaluate(
 
 /// `error_code` of a judgement whose judging session aborted before the
 /// plugin recorded a verdict.
-pub const SESSION_ABORTED: &str = "PLUGIN_SESSION_ABORTED";
+pub const SESSION_ABORTED: HostCode = HostCode::PluginSessionAborted;
 /// `error_code` of a judgement whose plugin ended its judging session without
 /// recording a verdict.
-pub const SESSION_ENDED_WITHOUT_VERDICT: &str = "PLUGIN_NO_VERDICT";
+pub const SESSION_ENDED_WITHOUT_VERDICT: HostCode = HostCode::PluginNoVerdict;
 
 /// Leave the judgement a session judged settled: finalize it as
 /// `SystemError` if the plugin did not (a no-op when it did, or when the
@@ -315,26 +335,21 @@ pub const SESSION_ENDED_WITHOUT_VERDICT: &str = "PLUGIN_NO_VERDICT";
 async fn finish_judgement(
     deps: &EvaluateHostDeps,
     completion: &DetachedSubmissionCompletion,
-    error_code: &str,
+    error_code: HostCode,
     error_message: &str,
 ) {
-    let fault = deps
-        .operation_deps
-        .faults
-        .as_ref()
-        .and_then(|faults| faults.get());
-    let (error_code, error_message) = match &fault {
-        Some(fault) => (fault.fault.code(), fault.message.as_str()),
-        None => (error_code, error_message),
-    };
-    use crate::services::judging::DispatchFailed;
+    use crate::services::judging::{DispatchFailed, DispatchFailure};
+    let mut failure = DispatchFailure::judging(error_code, error_message);
+    if let Some(faults) = deps.operation_deps.faults() {
+        failure = failure.unless_fault(faults);
+    }
+    let error_code = failure.code.as_str();
     match crate::services::judging::fail_dispatch(
         &deps.db,
         crate::services::judging::Unit::Judgement,
         completion.judgement_id,
         completion.judge_epoch,
-        error_code,
-        error_message,
+        &failure,
     )
     .await
     {
@@ -361,7 +376,7 @@ async fn finish_judgement(
     fire_after_judging_hooks_for_detached_completion(
         &deps.db,
         deps.hook_registry.clone(),
-        &deps.contest_type_registry,
+        &deps.owners,
         completion,
     )
     .await;
@@ -455,7 +470,7 @@ async fn set_evaluate_cancel_op_keys(
         tracing::warn!(
             plugin_id = %plugin_id,
             batch_id = %batch_id,
-            error = %e,
+            host_error = %e,
             "Failed to set Redis op cancel keys for detached evaluate cancellation"
         );
     }

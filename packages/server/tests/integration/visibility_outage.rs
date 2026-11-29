@@ -58,8 +58,16 @@ async fn fixture(app: &TestApp) -> Fixture {
     app.register_for_contest(governed, &contestant).await;
     for sql in [
         format!(
-            "UPDATE plugin SET governs = '{{\"visibility\": true, \"contest_types\": [\"{GOVERNED_TYPE}\"]}}' \
+            "UPDATE plugin SET governs = '{{\"visibility\": true, \"contest_types\": [\"{GOVERNED_TYPE}\"], \"problem_types\": [], \"checker_formats\": [], \"languages\": [], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": []}}' \
              WHERE id = '{PLUGIN}'"
+        ),
+        // The replica that loaded the plugin registered the type, so it
+        // reports the type loaded.
+        format!(
+            "UPDATE plugin_replica SET provides = jsonb_set(\
+               COALESCE(provides::jsonb, '{{\"contest_types\": {{}}}}'::jsonb), \
+               '{{contest_types,{GOVERNED_TYPE}}}', '[\"{PLUGIN}\"]') \
+             WHERE plugins::jsonb -> '{PLUGIN}' ->> 'status' = 'loaded'"
         ),
         format!("UPDATE contest SET contest_type = '{GOVERNED_TYPE}' WHERE id = {governed}"),
     ] {
@@ -163,7 +171,14 @@ async fn a_disabled_contest_plugin_withholds_only_what_it_governs() {
         .await;
     assert_eq!(res.status, 503, "{}", res.text);
     assert_eq!(res.body["code"], "PLUGIN_DISABLED");
-    assert!(!res.headers.contains_key("retry-after"));
+    assert_eq!(
+        res.headers.get("retry-after").map(|v| v.to_str().unwrap()),
+        Some(
+            server::error::DISABLED_RETRY_AFTER_SECS
+                .to_string()
+                .as_str()
+        )
+    );
 
     // The same problem read on its own is not governed by the contest plugin.
     let res = app
@@ -233,9 +248,9 @@ async fn staff_keep_the_full_view_while_a_contest_plugin_is_disabled() {
     assert_eq!(res.body["plugin_outage"], disabled());
 }
 
-/// An enabled plugin missing on this replica is a transient outage: the same
-/// rows, marked unavailable, and a retryable 503 where the whole answer is
-/// the plugin's.
+/// An enabled plugin missing on this replica while another serves it is
+/// named: the same rows, marked as missing here, and a retryable 503 naming
+/// it where the whole answer is the plugin's.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_missing_contest_plugin_marks_what_it_governs_unavailable() {
     let a = TestApp::spawn_with_plugins().await;
@@ -249,7 +264,8 @@ async fn a_missing_contest_plugin_marks_what_it_governs_unavailable() {
         })
         .await;
     plugin_lifecycle::reconcile(&b.state).await.unwrap();
-    let unavailable = json!({"state": "unavailable"});
+    // Replica a serves the plugin: b lacks it, by name.
+    let unavailable = json!({"state": "not_loaded_here", "plugin_id": "server-plugin"});
 
     let res = b
         .get_with_token(&routes::contest(fx.governed), &fx.contestant)
@@ -271,6 +287,7 @@ async fn a_missing_contest_plugin_marks_what_it_governs_unavailable() {
         )
         .await;
     assert_eq!(res.status, 503, "{}", res.text);
-    assert_eq!(res.body["code"], "PLUGIN_UNAVAILABLE");
+    assert_eq!(res.body["code"], "PLUGIN_NOT_LOADED_HERE");
+    assert_eq!(res.body["details"]["plugin_id"], "server-plugin");
     assert!(res.headers.contains_key("retry-after"));
 }
