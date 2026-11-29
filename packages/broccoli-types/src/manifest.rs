@@ -19,8 +19,22 @@ pub struct PluginManifest {
     #[serde(default)]
     pub translations: HashMap<String, String>,
 
+    /// Set on a language pack: the plugin that provides the host's own text
+    /// in one locale.
+    pub language_pack: Option<LanguagePack>,
+
     #[serde(default)]
     pub config: HashMap<String, ConfigNamespace>,
+}
+
+/// What a language pack declares: `[language_pack] locale = "<locale>"`. Its
+/// translation file for that locale holds the host's text in the locale;
+/// one enabled plugin at a time provides a locale's host text. A pack
+/// declares translations only: no `[server]`, `[web]` or `[config]`.
+#[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct LanguagePack {
+    pub locale: String,
 }
 
 impl PluginManifest {
@@ -34,6 +48,13 @@ impl PluginManifest {
 
     pub fn has_translations(&self) -> bool {
         !self.translations.is_empty()
+    }
+
+    /// The locale whose host text this plugin provides, when it is a
+    /// language pack ([`LanguagePack`]). Only its translation file for that
+    /// locale may carry keys outside the plugin's own.
+    pub fn host_locale(&self) -> Option<&str> {
+        self.language_pack.as_ref().map(|pack| pack.locale.as_str())
     }
 
     /// Paths, relative to the plugin directory, of the files and
@@ -111,7 +132,9 @@ pub struct ServerConfig {
 
 /// Host content columns, as `table.column`, that a plugin's SQL reads only
 /// when its manifest declares them under `[server.sql] read`: contestant
-/// source, test data, program output and message bodies. The other columns
+/// source, test data, program output, message bodies and the diagnostics of
+/// a failed judgement or run (`error_message`, which the host shows only to
+/// staff with `system:view`). The other columns
 /// of a plugin-readable host table are readable to every plugin with the
 /// `sql` permission. Credentials are in no table a plugin can read and are
 /// never grantable.
@@ -120,14 +143,17 @@ pub const SQL_READ_SCOPES: &[&str] = &[
     "clarification_reply.content",
     "code_run.compile_output",
     "code_run.custom_test_cases",
+    "code_run.error_message",
     "code_run.files",
     "code_run_result.checker_output",
     "code_run_result.stderr",
     "code_run_result.stdout",
     "problem.content",
     "submission.compile_output",
+    "submission.error_message",
     "submission.files",
     "submission_judgement.compile_output",
+    "submission_judgement.error_message",
     "test_case.expected_output",
     "test_case.expected_output_blob_hash",
     "test_case.expected_output_preview",
@@ -197,7 +223,7 @@ pub struct HookDeclaration {
     pub mode: HookMode,
 }
 
-#[derive(Debug, Deserialize, Serialize, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Deserialize, Serialize, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "lowercase")]
 pub enum HookScope {
     /// Runs where the plugin applies: for a problem, contest, or contest
@@ -441,8 +467,8 @@ pub struct WebSlotConfig {
     pub permission: Option<String>,
 
     /// Restrict rendering to contests of this type. When set, the host only
-    /// renders this slot entry on contest pages whose contest matches this
-    /// type (e.g. "ioi", "icpc"). When unset, the slot is rendered everywhere.
+    /// renders this slot entry on the pages of a contest of this type. When
+    /// unset, the slot is rendered everywhere.
     #[serde(default)]
     pub contest_type: Option<String>,
 }
@@ -495,6 +521,9 @@ impl ConfigScope {
 
 #[derive(Debug, Deserialize, Serialize, Clone)]
 pub struct ConfigNamespace {
+    /// A short name for the namespace, which the settings form labels its
+    /// tab by (the namespace's id when absent); `description` says more.
+    pub title: Option<String>,
     pub description: Option<String>,
     /// Where this namespace can be configured. The host refuses a config for
     /// it anywhere else.
@@ -510,6 +539,29 @@ pub struct ConfigNamespace {
     /// and nowhere else; a plugin declares at most one.
     #[serde(default)]
     pub checker_source: bool,
+    /// Whether judging reads this namespace: a change to one of its stored
+    /// configs changes what a problem is judged with, so it counts in the
+    /// inputs version of every problem the config reaches (a contest-scope
+    /// config each problem of the contest), and a plugin-scope one in the
+    /// plugin's own inputs epoch, which every judgement it judges records. A
+    /// `checker_source` namespace is one whether it says so or
+    /// not ([`ConfigNamespace::is_judging_input`]).
+    #[serde(default)]
+    pub judging_input: bool,
+    /// For a `checker_source` namespace: the checker formats whose checker
+    /// compiles the stored source. Work on a problem of one of these formats
+    /// needs the language its source compiles in ([`Self::checker_languages`]);
+    /// a format not listed compiles nothing, whatever its source holds.
+    #[serde(default)]
+    pub compiles: Vec<String>,
+    /// For a `checker_source` namespace: the languages its checker source
+    /// compiles in, each with the file extensions (without the dot) of a
+    /// primary file in that language. The primary file is the first stored
+    /// file whose extension, compared case-insensitively, is listed here
+    /// ([`checker_language`]); the host reads a problem's checker language
+    /// from it, and the plugin compiles the source by the same rule.
+    #[serde(default)]
+    pub checker_languages: std::collections::BTreeMap<String, Vec<String>>,
     /// The plugin function that checks an admin's write to this namespace
     /// beyond its schema (see `types::ConfigValidateInput`). The host stores
     /// nothing it refuses, and lists stored configs it now refuses on the
@@ -518,7 +570,505 @@ pub struct ConfigNamespace {
     pub validate: Option<String>,
 }
 
+/// A value that holds no secret: absent, `null` or the empty string.
+fn unset(value: &serde_json::Value) -> bool {
+    value.is_null() || value.as_str() == Some("")
+}
+
+/// What a write sends for a secret to clear it: `{"$clear": true}`.
+pub const CLEAR_SECRET: &str = "$clear";
+
+/// What a read shows for a secret that holds a value, and what a write sends
+/// back to keep it: `{"$secret": "<ref>"}`, the opaque ref the host minted
+/// when it stored that value ([`SecretRef`]).
+pub const SECRET_REF: &str = "$secret";
+
+/// Whether `value` is the marker that clears a secret ([`CLEAR_SECRET`]).
+fn clears(value: &serde_json::Value) -> bool {
+    value.as_object().is_some_and(|marker| {
+        marker.len() == 1 && marker.get(CLEAR_SECRET) == Some(&serde_json::Value::Bool(true))
+    })
+}
+
+/// The ref `value` echoes, when it is the marker a read shows a set secret
+/// as ([`SECRET_REF`]).
+fn echoed(value: &serde_json::Value) -> Option<&str> {
+    let marker = value.as_object()?;
+    (marker.len() == 1)
+        .then(|| marker.get(SECRET_REF)?.as_str())
+        .flatten()
+}
+
+/// The marker a read shows a secret holding ref `id` as ([`SECRET_REF`]).
+fn ref_marker(id: &str) -> serde_json::Value {
+    serde_json::json!({ SECRET_REF: id })
+}
+
+/// One step to a secret by identity: a field, or the item of an array whose
+/// key field (the array's `key`) holds `value`. A secret belongs to the item
+/// it was set on, never to a position.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SecretStep {
+    Field(String),
+    Item {
+        key: String,
+        value: serde_json::Value,
+    },
+}
+
+/// A secret field that holds a value: `path` names it in the config as it
+/// is (`stations[0].token`), `identity` by its items' keys.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SetSecret {
+    pub path: String,
+    pub identity: Vec<SecretStep>,
+}
+
+/// The opaque ref of one stored secret: minted each time a write sends a
+/// value for it at `identity`, kept while writes send the ref back. A read
+/// shows the ref in
+/// place of the value, and a write keeps the stored value only where it
+/// sends the ref back, so a secret is kept only for an item the writer
+/// read. A bundle carries the refs and never the values: an import keeps
+/// what the target stores only where the target's ref is the bundle's, the
+/// same stored secret.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SecretRef {
+    pub identity: Vec<SecretStep>,
+    #[serde(rename = "ref")]
+    pub id: String,
+}
+
+/// The ref `refs` holds for the secret at `identity`.
+fn ref_at<'a>(refs: &'a [SecretRef], identity: &[SecretStep]) -> Option<&'a str> {
+    refs.iter()
+        .find(|stored| stored.identity == identity)
+        .map(|stored| stored.id.as_str())
+}
+
+/// What a [`each_secret`] visitor gets for each secret field: its path, its
+/// identity, the object that holds it, its key there, and whether that
+/// object requires it.
+type SecretVisit<'a> = dyn FnMut(&str, &[SecretStep], &mut serde_json::Map<String, serde_json::Value>, &str, bool)
+    + 'a;
+
+/// Calls `visit` with each secret field of `value` that `properties`
+/// declare, inside nested objects and array items too, with its path
+/// (`stations[0].token`) and its identity, each item named by its array's
+/// key field.
+fn each_secret(
+    properties: &HashMap<String, SchemaProperty>,
+    required: &[String],
+    value: &mut serde_json::Value,
+    path: &str,
+    identity: &mut Vec<SecretStep>,
+    visit: &mut SecretVisit<'_>,
+) {
+    let serde_json::Value::Object(fields) = value else {
+        return;
+    };
+    let mut keys: Vec<&String> = properties.keys().collect();
+    keys.sort();
+    for key in keys {
+        let property = &properties[key];
+        let at = if path.is_empty() {
+            key.clone()
+        } else {
+            format!("{path}.{key}")
+        };
+        identity.push(SecretStep::Field(key.clone()));
+        if property.secret {
+            visit(&at, identity, fields, key, required.contains(key));
+        } else if let Some(child) = fields.get_mut(key) {
+            each_secret(
+                &property.properties,
+                property.required.as_deref().unwrap_or_default(),
+                child,
+                &at,
+                identity,
+                visit,
+            );
+            if let (Some(items), serde_json::Value::Array(elements)) = (&property.items, child) {
+                for (i, element) in elements.iter_mut().enumerate() {
+                    let item = SecretStep::Item {
+                        key: property.key.clone().unwrap_or_default(),
+                        value: property
+                            .key
+                            .as_ref()
+                            .and_then(|k| element.get(k))
+                            .cloned()
+                            .unwrap_or(serde_json::Value::Null),
+                    };
+                    identity.push(item);
+                    each_secret(
+                        &items.properties,
+                        items.required.as_deref().unwrap_or_default(),
+                        element,
+                        &format!("{at}[{i}]"),
+                        identity,
+                        visit,
+                    );
+                    identity.pop();
+                }
+            }
+        }
+        identity.pop();
+    }
+}
+
+/// The value `identity` names in `value`: an item step takes the one item
+/// whose key field holds the step's value, and no item when none or several
+/// do.
+fn at_identity<'a>(
+    value: &'a serde_json::Value,
+    identity: &[SecretStep],
+) -> Option<&'a serde_json::Value> {
+    identity.iter().try_fold(value, |value, step| match step {
+        SecretStep::Field(name) => value.get(name),
+        SecretStep::Item { key, value: wanted } => {
+            if wanted.is_null() {
+                return None;
+            }
+            let mut found = value
+                .as_array()?
+                .iter()
+                .filter(|item| item.get(key) == Some(wanted));
+            let item = found.next()?;
+            found.next().is_none().then_some(item)
+        }
+    })
+}
+
+/// [`at_identity`], for writing.
+fn at_identity_mut<'a>(
+    value: &'a mut serde_json::Value,
+    identity: &[SecretStep],
+) -> Option<&'a mut serde_json::Value> {
+    identity.iter().try_fold(value, |value, step| match step {
+        SecretStep::Field(name) => value.get_mut(name),
+        SecretStep::Item { key, value: wanted } => {
+            if wanted.is_null() {
+                return None;
+            }
+            let items = value.as_array_mut()?;
+            let found: Vec<usize> = (0..items.len())
+                .filter(|&i| items[i].get(key) == Some(wanted))
+                .collect();
+            match found[..] {
+                [index] => items.get_mut(index),
+                _ => None,
+            }
+        }
+    })
+}
+
+/// A stored config and the refs of the secrets it holds.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct StoredSecrets<'a> {
+    pub config: Option<&'a serde_json::Value>,
+    pub refs: &'a [SecretRef],
+}
+
+impl StoredSecrets<'_> {
+    /// The value and ref stored for the secret at `identity`, when it holds
+    /// a value.
+    fn at(&self, identity: &[SecretStep]) -> Option<(&serde_json::Value, Option<&str>)> {
+        let value = self
+            .config
+            .and_then(|stored| at_identity(stored, identity))
+            .filter(|value| !unset(value))?;
+        Some((value, ref_at(self.refs, identity)))
+    }
+}
+
+/// Why a write's secret field is refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SecretRefusal {
+    /// It keeps a secret it never read: it sends no secret (`null`, the
+    /// empty string, or nothing) where one is stored, or a ref the stored
+    /// secret at the same item does not hold.
+    NotStored(String),
+    /// It sends no secret, or clears the one stored, where its object
+    /// requires one.
+    Required(String),
+}
+
+/// What a write's secret field comes to: its ref, none, or a refusal.
+enum Kept {
+    Ref(String),
+    Unset,
+    NotStored,
+    Required,
+}
+
+/// The rule for one secret field of a write, at `key` of `fields`:
+///
+/// - a string sets the secret, with a new ref from `mint` whatever its
+///   value: a ref never says whether a value is the stored one;
+/// - the ref a read showed (`{"$secret": "<ref>"}`) keeps the stored value,
+///   only at the item the read showed it on and while that item still holds
+///   it;
+/// - `{"$clear": true}` clears it;
+/// - no secret (`null`, `""`, or the field left out) is refused where a
+///   secret is stored, since the writer never read it, and leaves the field
+///   unset elsewhere.
+///
+/// A secret the object requires (`required`) can be set or kept, never
+/// cleared or left without one.
+fn keep(
+    fields: &mut serde_json::Map<String, serde_json::Value>,
+    key: &str,
+    identity: &[SecretStep],
+    stored: StoredSecrets<'_>,
+    required: bool,
+    mint: &mut dyn FnMut() -> String,
+) -> Kept {
+    let at = stored.at(identity);
+    match fields.get(key) {
+        Some(marker) if clears(marker) => {
+            if required {
+                return Kept::Required;
+            }
+            fields.remove(key);
+            Kept::Unset
+        }
+        Some(marker) if echoed(marker).is_some() => {
+            let wanted = echoed(marker).map(str::to_string);
+            match at {
+                Some((value, Some(id))) if wanted.as_deref() == Some(id) => {
+                    let (value, id) = (value.clone(), id.to_string());
+                    fields.insert(key.to_string(), value);
+                    Kept::Ref(id)
+                }
+                _ => Kept::NotStored,
+            }
+        }
+        Some(value) if !unset(value) => Kept::Ref(mint()),
+        _ => {
+            fields.remove(key);
+            if required {
+                Kept::Required
+            } else if at.is_some() {
+                Kept::NotStored
+            } else {
+                Kept::Unset
+            }
+        }
+    }
+}
+
+/// Restores, in a config whose secrets were withheld where the schema is
+/// not at hand (a bundle's, the identities
+/// [`ConfigNamespace::withhold_secrets`] returned), each secret whose ref in
+/// `refs` (the bundle's) is the one `stored` (the target's) holds at the
+/// same item: the same stored secret. Every other one is left unset and its
+/// ref dropped from `refs`. Returns how many were left unset.
+pub fn keep_withheld(
+    value: &mut serde_json::Value,
+    refs: &mut Vec<SecretRef>,
+    stored: StoredSecrets<'_>,
+    identities: &[Vec<SecretStep>],
+) -> usize {
+    let mut unset_count = 0;
+    for identity in identities {
+        let Some((SecretStep::Field(key), parent)) = identity.split_last() else {
+            continue;
+        };
+        let restored = match (stored.at(identity), ref_at(refs, identity)) {
+            (Some((value, Some(target))), Some(bundled)) if target == bundled => {
+                Some(value.clone())
+            }
+            _ => None,
+        };
+        let fields = match at_identity_mut(value, parent) {
+            Some(serde_json::Value::Object(fields)) => Some(fields),
+            _ => None,
+        };
+        match (restored, fields) {
+            (Some(restored), Some(fields)) => {
+                fields.insert(key.clone(), restored);
+            }
+            (_, fields) => {
+                if let Some(fields) = fields {
+                    fields.remove(key);
+                }
+                refs.retain(|bundled| &bundled.identity != identity);
+                unset_count += 1;
+            }
+        }
+    }
+    unset_count
+}
+
+/// The language a checker source of `filenames` (in stored order) compiles
+/// in, by `languages` (language to the extensions of a primary file, without
+/// the dot): the language of the first file whose extension (the text after
+/// its last `.`) equals one of them lists, ASCII letters compared
+/// case-insensitively; when several languages list it, the first of them in
+/// `languages`' order, bytewise by name. `None` when no file's does. The one
+/// rule for a problem's checker language: the host derives it in SQL
+/// (`providers::checker_language_sql`) and the checker plugin compiles by it,
+/// both pinned to this function.
+pub fn checker_language<'a>(
+    languages: &'a std::collections::BTreeMap<String, Vec<String>>,
+    filenames: impl IntoIterator<Item = &'a str>,
+) -> Option<&'a str> {
+    filenames.into_iter().find_map(|filename| {
+        let (_, extension) = filename.rsplit_once('.')?;
+        languages
+            .iter()
+            .find(|(_, extensions)| {
+                extensions.iter().any(|listed| {
+                    listed
+                        .trim_start_matches('.')
+                        .eq_ignore_ascii_case(extension)
+                })
+            })
+            .map(|(language, _)| language.as_str())
+    })
+}
+
 impl ConfigNamespace {
+    /// Whether judging reads this namespace (see [`Self::judging_input`]).
+    pub fn is_judging_input(&self) -> bool {
+        self.judging_input || self.checker_source
+    }
+
+    /// Replaces each secret field of `value` that holds a value with `null`,
+    /// and returns those fields: a bundle's config, which carries no secret.
+    pub fn withhold_secrets(&self, value: &mut serde_json::Value) -> Vec<SetSecret> {
+        let mut set = Vec::new();
+        each_secret(
+            &self.properties,
+            &[],
+            value,
+            "",
+            &mut Vec::new(),
+            &mut |path, identity, fields, key, _| {
+                if let Some(secret) = fields.get_mut(key)
+                    && !unset(secret)
+                {
+                    *secret = serde_json::Value::Null;
+                    set.push(SetSecret {
+                        path: path.to_string(),
+                        identity: identity.to_vec(),
+                    });
+                }
+            },
+        );
+        set
+    }
+
+    /// Replaces each secret field of `value` that holds a value with the
+    /// marker of its ref in `refs` ([`SECRET_REF`]): what a read shows of a
+    /// secret, that it is set, and what a write sends back to keep it. A
+    /// secret with no ref shows an empty one, which keeps nothing.
+    pub fn show_secrets(&self, value: &mut serde_json::Value, refs: &[SecretRef]) {
+        each_secret(
+            &self.properties,
+            &[],
+            value,
+            "",
+            &mut Vec::new(),
+            &mut |_, identity, fields, key, _| {
+                if let Some(secret) = fields.get_mut(key)
+                    && !unset(secret)
+                {
+                    *secret = ref_marker(ref_at(refs, identity).unwrap_or_default());
+                }
+            },
+        );
+    }
+
+    /// The refs of `value` with one for each secret it holds a value for:
+    /// a stored secret's own ref in `refs`, else one from `mint`; `None`
+    /// when every set secret has one already. A set secret always has a
+    /// ref, so a read shows one a save sends back; a value stored before its
+    /// field was secret, or before refs were kept, gets its ref here.
+    pub fn ref_every_secret(
+        &self,
+        value: &serde_json::Value,
+        refs: &[SecretRef],
+        mint: &mut dyn FnMut() -> String,
+    ) -> Option<Vec<SecretRef>> {
+        let mut value = value.clone();
+        let mut complete = Vec::new();
+        let mut minted = false;
+        each_secret(
+            &self.properties,
+            &[],
+            &mut value,
+            "",
+            &mut Vec::new(),
+            &mut |_, identity, fields, key, _| {
+                if fields.get(key).is_none_or(unset) {
+                    return;
+                }
+                let id = match ref_at(refs, identity) {
+                    Some(id) if !id.is_empty() => id.to_string(),
+                    _ => {
+                        minted = true;
+                        mint()
+                    }
+                };
+                complete.push(SecretRef {
+                    identity: identity.to_vec(),
+                    id,
+                });
+            },
+        );
+        minted.then_some(complete)
+    }
+
+    /// Applies the secret rule to each secret field of a value a client
+    /// writes, against what is `stored`, and returns the refs of the
+    /// secrets the value holds once written, or every field refused. An
+    /// item is matched by its key field, never its position, so a client
+    /// that read the config writes it back unchanged whatever items it
+    /// moved; a new item, or one renamed, holds no secret a read showed it.
+    ///
+    /// A string sets a secret, with a new ref from `mint` whatever its value;
+    /// the ref a read showed
+    /// (`{"$secret": "<ref>"}`, [`SECRET_REF`]) keeps the stored value at
+    /// that item while the item still holds it; `{"$clear": true}`
+    /// ([`CLEAR_SECRET`]) clears it; no secret (`null`, `""`, or the field
+    /// left out) is refused where one is stored and leaves the field unset
+    /// elsewhere. A secret its object requires is never cleared or left
+    /// without one.
+    pub fn keep_secrets(
+        &self,
+        value: &mut serde_json::Value,
+        stored: StoredSecrets<'_>,
+        mint: &mut dyn FnMut() -> String,
+    ) -> Result<Vec<SecretRef>, Vec<SecretRefusal>> {
+        let mut refused = Vec::new();
+        let mut refs = Vec::new();
+        each_secret(
+            &self.properties,
+            &[],
+            value,
+            "",
+            &mut Vec::new(),
+            &mut |path, identity, fields, key, required| match keep(
+                fields, key, identity, stored, required, mint,
+            ) {
+                Kept::Ref(id) => refs.push(SecretRef {
+                    identity: identity.to_vec(),
+                    id,
+                }),
+                Kept::Unset => {}
+                Kept::NotStored => refused.push(SecretRefusal::NotStored(path.to_string())),
+                Kept::Required => refused.push(SecretRefusal::Required(path.to_string())),
+            },
+        );
+        if refused.is_empty() {
+            Ok(refs)
+        } else {
+            Err(refused)
+        }
+    }
+
     /// The config with nothing stored: every default the schema declares.
     pub fn defaults(&self) -> serde_json::Value {
         self.resolve(None)
@@ -540,6 +1090,9 @@ impl ConfigNamespace {
     pub fn to_json_schema(&self) -> serde_json::Value {
         let mut schema = serde_json::Map::new();
         schema.insert("type".into(), "object".into());
+        if let Some(ref title) = self.title {
+            schema.insert("title".into(), title.clone().into());
+        }
         if let Some(ref desc) = self.description {
             schema.insert("description".into(), desc.clone().into());
         }
@@ -601,6 +1154,11 @@ pub struct SchemaProperty {
     pub format: Option<String>,
     #[serde(rename = "enum")]
     pub enum_values: Option<Vec<serde_json::Value>>,
+    /// What each `enum` value reads as, in its order: the option's title in
+    /// the settings form, which the plugin's pack translates. The JSON
+    /// schema carries it as `x-enum-titles`.
+    #[serde(default)]
+    pub enum_titles: Option<Vec<String>>,
     pub items: Option<Box<SchemaProperty>>,
     #[serde(default)]
     pub properties: HashMap<String, SchemaProperty>,
@@ -610,9 +1168,31 @@ pub struct SchemaProperty {
     pub precision: Option<u32>,
     pub unit: Option<String>,
     pub span: Option<u8>,
+    /// The field holds a secret, such as a credential: the host never sends
+    /// its value back on any read, only its ref, and keeps the stored value
+    /// only for a write that sends that ref back (see
+    /// [`ConfigNamespace::show_secrets`], [`ConfigNamespace::keep_secrets`]).
+    /// The JSON schema marks it `writeOnly`.
+    #[serde(default)]
+    pub secret: bool,
+    /// For an array of objects: the field of its items that names each one
+    /// (a station's `name`). An array whose items hold a secret declares it,
+    /// so a secret belongs to the item it was set on whatever its position.
+    /// The JSON schema carries it as `x-key`.
+    pub key: Option<String>,
 }
 
 impl SchemaProperty {
+    /// Whether this property, or anything inside it, is a secret field.
+    pub fn holds_secret(&self) -> bool {
+        self.secret
+            || self.properties.values().any(SchemaProperty::holds_secret)
+            || self
+                .items
+                .as_ref()
+                .is_some_and(|items| items.holds_secret())
+    }
+
     pub fn default_value(&self) -> Option<serde_json::Value> {
         if let Some(ref d) = self.default {
             return Some(d.clone());
@@ -692,6 +1272,15 @@ impl SchemaProperty {
         if let Some(v) = self.step {
             schema.insert("multipleOf".into(), v.into());
         }
+        if self.secret {
+            schema.insert("writeOnly".into(), true.into());
+        }
+        if let Some(key) = &self.key {
+            schema.insert("x-key".into(), key.clone().into());
+        }
+        if let Some(titles) = &self.enum_titles {
+            schema.insert("x-enum-titles".into(), titles.clone().into());
+        }
         if let Some(v) = self.precision {
             schema.insert("x-precision".into(), v.into());
         }
@@ -710,6 +1299,328 @@ impl SchemaProperty {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// A namespace like print's: stations, each with a secret token.
+    fn stations() -> ConfigNamespace {
+        toml::from_str(
+            r#"
+            scopes = ["plugin"]
+            [properties.banner]
+            type = "string"
+            [properties.stations]
+            type = "array"
+            key = "name"
+            [properties.stations.items]
+            type = "object"
+            [properties.stations.items.properties.name]
+            type = "string"
+            [properties.stations.items.properties.token]
+            type = "string"
+            secret = true
+            "#,
+        )
+        .expect("namespace")
+    }
+
+    #[test]
+    fn a_bundle_withholds_each_set_secret_and_names_it() {
+        let mut value = json!({
+            "banner": "b",
+            "stations": [{"name": "a", "token": "s1"}, {"name": "b", "token": ""}],
+        });
+        let set = stations().withhold_secrets(&mut value);
+        assert_eq!(
+            set,
+            [SetSecret {
+                path: "stations[0].token".into(),
+                identity: identity("a"),
+            }]
+        );
+        assert_eq!(
+            value,
+            json!({
+                "banner": "b",
+                "stations": [{"name": "a", "token": null}, {"name": "b", "token": ""}],
+            })
+        );
+    }
+
+    /// The identity of station `name`'s token.
+    fn identity(name: &str) -> Vec<SecretStep> {
+        vec![
+            SecretStep::Field("stations".into()),
+            SecretStep::Item {
+                key: "name".into(),
+                value: json!(name),
+            },
+            SecretStep::Field("token".into()),
+        ]
+    }
+
+    fn secret_ref(name: &str, id: &str) -> SecretRef {
+        SecretRef {
+            identity: identity(name),
+            id: id.into(),
+        }
+    }
+
+    /// Two stations stored, alpha with token A (ref ra) and beta with token
+    /// B (ref rb).
+    fn stored_pair() -> (serde_json::Value, Vec<SecretRef>) {
+        (
+            json!({"stations": [{"name": "alpha", "token": "A"}, {"name": "beta", "token": "B"}]}),
+            vec![secret_ref("alpha", "ra"), secret_ref("beta", "rb")],
+        )
+    }
+
+    fn write_to(
+        ns: &ConfigNamespace,
+        write: serde_json::Value,
+        stored: Option<&(serde_json::Value, Vec<SecretRef>)>,
+    ) -> Result<(serde_json::Value, Vec<SecretRef>), Vec<SecretRefusal>> {
+        let mut write = write;
+        let stored = stored.map_or_else(StoredSecrets::default, |(config, refs)| StoredSecrets {
+            config: Some(config),
+            refs,
+        });
+        let mut minted = 0;
+        let mut mint = || {
+            minted += 1;
+            format!("new{minted}")
+        };
+        ns.keep_secrets(&mut write, stored, &mut mint)
+            .map(|refs| (write, refs))
+    }
+
+    fn kept(
+        write: serde_json::Value,
+    ) -> Result<(serde_json::Value, Vec<SecretRef>), Vec<SecretRefusal>> {
+        write_to(&stations(), write, Some(&stored_pair()))
+    }
+
+    #[test]
+    fn every_set_secret_gets_a_ref_and_one_that_has_its_own_keeps_it() {
+        let (config, _) = stored_pair();
+        let mut minted = 0;
+        let mut mint = || {
+            minted += 1;
+            format!("new{minted}")
+        };
+        assert_eq!(
+            stations().ref_every_secret(&config, &[secret_ref("beta", "rb")], &mut mint),
+            Some(vec![secret_ref("alpha", "new1"), secret_ref("beta", "rb")]),
+            "a secret stored without a ref gets one"
+        );
+        let (config, refs) = stored_pair();
+        assert_eq!(
+            stations().ref_every_secret(&config, &refs, &mut mint),
+            None,
+            "nothing to mint"
+        );
+    }
+
+    #[test]
+    fn a_read_shows_each_set_secret_as_its_ref() {
+        let (mut value, refs) = stored_pair();
+        value["stations"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"name": "gamma", "token": "G"}));
+        stations().show_secrets(&mut value, &refs);
+        assert_eq!(
+            value,
+            json!({"stations": [
+                {"name": "alpha", "token": {"$secret": "ra"}},
+                {"name": "beta", "token": {"$secret": "rb"}},
+                {"name": "gamma", "token": {"$secret": ""}},
+            ]}),
+            "a secret with no ref shows one that keeps nothing"
+        );
+    }
+
+    #[test]
+    fn a_write_that_echoes_a_ref_keeps_that_items_secret_wherever_it_moved() {
+        assert_eq!(
+            kept(json!({"stations": [
+                {"name": "new", "token": "N"},
+                {"name": "beta", "token": {"$secret": "rb"}},
+                {"name": "alpha", "token": {"$secret": "ra"}},
+            ]})),
+            Ok((
+                json!({"stations": [
+                    {"name": "new", "token": "N"},
+                    {"name": "beta", "token": "B"},
+                    {"name": "alpha", "token": "A"},
+                ]}),
+                vec![
+                    secret_ref("new", "new1"),
+                    secret_ref("beta", "rb"),
+                    secret_ref("alpha", "ra"),
+                ]
+            ))
+        );
+    }
+
+    #[test]
+    fn a_deleted_item_takes_its_secret_with_it() {
+        assert_eq!(
+            kept(json!({"stations": [{"name": "beta", "token": {"$secret": "rb"}}]})),
+            Ok((
+                json!({"stations": [{"name": "beta", "token": "B"}]}),
+                vec![secret_ref("beta", "rb")]
+            ))
+        );
+    }
+
+    #[test]
+    fn a_write_that_never_read_a_stored_secret_keeps_none() {
+        for (what, token) in [
+            ("null", Some(json!(null))),
+            ("the empty string", Some(json!(""))),
+            ("left out", None),
+            ("another item's ref", Some(json!({"$secret": "rb"}))),
+            ("an unknown ref", Some(json!({"$secret": "forged"}))),
+        ] {
+            let mut alpha = json!({"name": "alpha"});
+            if let Some(token) = token {
+                alpha["token"] = token;
+            }
+            assert_eq!(
+                kept(json!({"stations": [alpha]})),
+                Err(vec![SecretRefusal::NotStored("stations[0].token".into())]),
+                "{what}: a station deleted and added again by name has no secret to keep"
+            );
+        }
+    }
+
+    #[test]
+    fn a_ref_keeps_nothing_on_an_item_renamed_since_the_read() {
+        assert_eq!(
+            kept(json!({"stations": [{"name": "renamed", "token": {"$secret": "ra"}}]})),
+            Err(vec![SecretRefusal::NotStored("stations[0].token".into())])
+        );
+    }
+
+    #[test]
+    fn no_secret_where_none_is_stored_leaves_the_field_unset() {
+        assert_eq!(
+            kept(json!({"stations": [{"name": "new", "token": null}, {"name": "other"}]})),
+            Ok((
+                json!({"stations": [{"name": "new"}, {"name": "other"}]}),
+                vec![]
+            ))
+        );
+    }
+
+    /// A ref says nothing of the value: writing the stored value again gets
+    /// a new ref like any other, so no write can test a guess by the ref.
+    #[test]
+    fn every_string_a_write_sends_gets_a_new_ref_its_value_aside() {
+        assert_eq!(
+            kept(json!({"stations": [
+                {"name": "alpha", "token": "A"},
+                {"name": "beta", "token": "B2"},
+            ]})),
+            Ok((
+                json!({"stations": [
+                    {"name": "alpha", "token": "A"},
+                    {"name": "beta", "token": "B2"},
+                ]}),
+                vec![secret_ref("alpha", "new1"), secret_ref("beta", "new2")]
+            ))
+        );
+    }
+
+    #[test]
+    fn the_clear_marker_clears_a_secret() {
+        assert_eq!(
+            kept(json!({"stations": [
+                {"name": "alpha", "token": {"$clear": true}},
+                {"name": "beta", "token": {"$secret": "rb"}},
+            ]})),
+            Ok((
+                json!({"stations": [{"name": "alpha"}, {"name": "beta", "token": "B"}]}),
+                vec![secret_ref("beta", "rb")]
+            ))
+        );
+        let (extra, _) = kept(json!({"stations": [
+            {"name": "alpha", "token": {"$clear": true, "x": 1}},
+        ]}))
+        .expect("only the exact marker clears; the schema check refuses the rest");
+        assert_eq!(
+            extra["stations"][0]["token"],
+            json!({"$clear": true, "x": 1})
+        );
+    }
+
+    #[test]
+    fn a_secret_its_item_requires_is_never_cleared_or_left_out() {
+        let mut ns = stations();
+        ns.properties
+            .get_mut("stations")
+            .and_then(|stations| stations.items.as_mut())
+            .expect("items")
+            .required = Some(vec!["name".into(), "token".into()]);
+        for (what, token) in [
+            ("cleared", Some(json!({"$clear": true}))),
+            ("null", Some(json!(null))),
+            ("left out", None),
+        ] {
+            for stored in [Some(&stored_pair()), None] {
+                let mut alpha = json!({"name": "alpha"});
+                if let Some(token) = token.clone() {
+                    alpha["token"] = token;
+                }
+                assert_eq!(
+                    write_to(&ns, json!({"stations": [alpha]}), stored),
+                    Err(vec![SecretRefusal::Required("stations[0].token".into())]),
+                    "{what}, stored: {}",
+                    stored.is_some()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_bundle_keeps_the_targets_secret_only_where_it_holds_the_bundles_ref() {
+        let mut exported = json!({"stations": [
+            {"name": "alpha", "token": "source-A"},
+            {"name": "beta", "token": "source-B"},
+            {"name": "gamma", "token": "source-G"},
+        ]});
+        let identities: Vec<_> = stations()
+            .withhold_secrets(&mut exported)
+            .into_iter()
+            .map(|set| set.identity)
+            .collect();
+        let mut bundled = vec![
+            secret_ref("alpha", "ra"),
+            secret_ref("beta", "rotated"),
+            secret_ref("gamma", "rg"),
+        ];
+        let (target, target_refs) = stored_pair();
+        let unset = keep_withheld(
+            &mut exported,
+            &mut bundled,
+            StoredSecrets {
+                config: Some(&target),
+                refs: &target_refs,
+            },
+            &identities,
+        );
+        assert_eq!(
+            exported,
+            json!({"stations": [
+                {"name": "alpha", "token": "A"},
+                {"name": "beta"},
+                {"name": "gamma"},
+            ]}),
+            "alpha's ref is the target's; beta's secret was set again since; \
+             the target holds no gamma"
+        );
+        assert_eq!(bundled, vec![secret_ref("alpha", "ra")]);
+        assert_eq!(unset, 2);
+    }
 
     fn route(extra: &str) -> Result<RouteAccess, String> {
         let toml_str = format!(
@@ -851,6 +1762,7 @@ mod tests {
             pattern: Some("^[a-z]+$".into()),
             format: None,
             enum_values: None,
+            enum_titles: None,
             items: None,
             properties: HashMap::new(),
             required: None,
@@ -859,6 +1771,8 @@ mod tests {
             precision: None,
             unit: None,
             span: None,
+            secret: false,
+            key: None,
         };
 
         let schema = prop.to_json_schema();
@@ -929,6 +1843,7 @@ mod tests {
             pattern: None,
             format: None,
             enum_values: Some(vec![json!("fast"), json!("slow"), json!("balanced")]),
+            enum_titles: None,
             items: None,
             properties: HashMap::new(),
             required: None,
@@ -937,6 +1852,8 @@ mod tests {
             precision: None,
             unit: None,
             span: None,
+            secret: false,
+            key: None,
         };
 
         let schema = prop.to_json_schema();

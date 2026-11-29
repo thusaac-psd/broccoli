@@ -128,6 +128,11 @@ impl CallOptions {
             locals: None,
         }
     }
+
+    /// Whether this is a call from inside a host function of a running call.
+    pub(crate) fn is_nested(&self) -> bool {
+        matches!(self.admit, Admit::Nested)
+    }
 }
 
 /// The admission and memory state every call of one server shares.
@@ -208,18 +213,63 @@ impl CallLocals {
     }
 }
 
-/// Set on a call tree by [`fail_unavailable`].
-#[derive(Default)]
-pub(crate) struct MarkedUnavailable(pub bool);
+/// Why a call tree could not be served, as its host functions marked it
+/// ([`fail_unavailable`], [`fail_database_unavailable`]).
+#[derive(Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub(crate) enum MarkedUnavailable {
+    #[default]
+    No,
+    /// The host could not serve it right now (busy, cut at its deadline).
+    Busy,
+    /// The plugin's own SQL found no connection or permit free in time: the
+    /// plugin's contention, not the host database's. It outranks `Busy`.
+    SqlBusy,
+    /// The host's database answered, but every connection to it was in use.
+    /// It outranks `Busy`: the saturated pool is why the host could not serve.
+    DatabaseBusy,
+    /// The host's database was unreachable. It outranks the others: it is
+    /// the cause, whatever else the call then met.
+    Database,
+}
+
+impl MarkedUnavailable {
+    fn mark(cause: MarkedUnavailable) {
+        if let Some(locals) = call_locals() {
+            locals.with(|marked: &mut MarkedUnavailable| *marked = (*marked).max(cause));
+        }
+    }
+}
 
 /// Mark the call running on this thread as one the host could not serve right
 /// now. A host function calls this before it traps the guest; the call then
 /// fails with [`PluginError::Unavailable`] instead of an execution error, so
 /// callers answer it as "try again".
 pub fn fail_unavailable() {
-    if let Some(locals) = call_locals() {
-        locals.with(|marked: &mut MarkedUnavailable| marked.0 = true);
-    }
+    MarkedUnavailable::mark(MarkedUnavailable::Busy);
+}
+
+/// Mark the call running on this thread as one the host could not serve
+/// because its database is unreachable. The call then fails with
+/// [`PluginError::DatabaseUnavailable`], whatever else marked it, so callers
+/// answer it as the database's outage rather than the plugin's.
+pub fn fail_database_unavailable() {
+    MarkedUnavailable::mark(MarkedUnavailable::Database);
+}
+
+/// Mark the call running on this thread as one whose own SQL found no
+/// plugin SQL connection or permit free in time. The call then fails with
+/// [`PluginError::SqlBusy`] unless the host's database was found saturated or
+/// unreachable too: the plugin's contention, which is not a host outage.
+pub fn fail_sql_busy() {
+    MarkedUnavailable::mark(MarkedUnavailable::SqlBusy);
+}
+
+/// Mark the call running on this thread as one the host could not serve
+/// because every connection to its database was in use. The call then fails
+/// with [`PluginError::DatabaseBusy`], unless its database was also found
+/// unreachable, so callers answer it as the database's saturated pool.
+pub fn fail_database_busy() {
+    MarkedUnavailable::mark(MarkedUnavailable::DatabaseBusy);
 }
 
 /// The state shared by the call running on this thread and the calls nested
@@ -230,7 +280,11 @@ pub fn call_locals() -> Option<Arc<CallLocals>> {
 
 /// What the thread running a guest knows about its call.
 struct CallScope {
+    /// The plugin whose guest the call runs.
+    plugin_id: Arc<str>,
     admission: Option<Admission>,
+    /// The liveness of the instance pool the guest runs on.
+    instance: crate::pool::Liveness,
     class: Option<CallClass>,
     deadline: Instant,
     depth: u8,
@@ -265,6 +319,24 @@ pub(crate) fn current_parent() -> Option<Parent> {
     })
 }
 
+/// Whether the instance the call running on this thread runs on was retired
+/// since the call started: its plugin was unloaded. The host refuses every
+/// host function such a call makes. `false` outside a plugin call.
+pub fn instance_retired() -> bool {
+    current_instance().is_some_and(|instance| !instance.is_live())
+}
+
+/// The liveness of the instance the call running on this thread runs on;
+/// `None` outside a plugin call.
+pub fn current_instance() -> Option<crate::pool::Liveness> {
+    SCOPE.with(|scope| scope.borrow().as_ref().map(|s| s.instance.clone()))
+}
+
+/// The plugin whose guest the call running on this thread runs, if any.
+pub fn current_plugin_id() -> Option<Arc<str>> {
+    SCOPE.with(|scope| scope.borrow().as_ref().map(|s| s.plugin_id.clone()))
+}
+
 /// The deadline of the call running on this thread, if any. The host's result
 /// waits (`get_next_evaluate_result`, `get_next_operation_result`) end at it;
 /// its database waits are bounded by the statement timeout.
@@ -279,7 +351,9 @@ pub(crate) struct ScopeGuard {
 }
 
 pub(crate) struct NewScope {
+    pub plugin_id: Arc<str>,
     pub admission: Option<Admission>,
+    pub instance: crate::pool::Liveness,
     pub class: Option<CallClass>,
     pub deadline: Instant,
     pub depth: u8,
@@ -290,7 +364,9 @@ pub(crate) struct NewScope {
 impl ScopeGuard {
     pub(crate) fn enter(new: NewScope) -> Self {
         let scope = CallScope {
+            plugin_id: new.plugin_id,
             admission: new.admission,
+            instance: new.instance,
             class: new.class,
             deadline: new.deadline,
             depth: new.depth,
@@ -422,7 +498,9 @@ mod tests {
 
     fn scope(locals: Arc<CallLocals>, depth: u8) -> ScopeGuard {
         ScopeGuard::enter(NewScope {
+            plugin_id: "p".into(),
             admission: None,
+            instance: Default::default(),
             class: None,
             deadline: Instant::now() + Duration::from_secs(60),
             depth,

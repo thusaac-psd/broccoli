@@ -778,6 +778,7 @@ dependencies = [
  "sea-orm",
  "serde",
  "serde_json",
+ "toml 0.9.12+spec-1.1.0",
  "utoipa",
 ]
 
@@ -841,6 +842,7 @@ name = "broccoli-dev-cli"
 version = "0.1.2"
 dependencies = [
  "anyhow",
+ "broccoli-api-types",
  "broccoli-cli-core",
  "broccoli-types",
  "clap",
@@ -1150,6 +1152,7 @@ dependencies = [
  "redis",
  "reqwest",
  "sea-orm",
+ "sea-query-sqlx",
  "serde",
  "serde_ignored",
  "serde_json",
@@ -3694,6 +3697,7 @@ name = "mq"
 version = "0.1.0"
 dependencies = [
  "common",
+ "rand 0.9.5",
  "redis",
  "serde",
  "serde_json",
@@ -4342,6 +4346,8 @@ dependencies = [
  "tokio",
  "toml 0.9.12+spec-1.1.0",
  "tracing",
+ "tracing-subscriber",
+ "unicode-properties",
  "utoipa",
  "wasmtime",
 ]
@@ -5593,12 +5599,12 @@ dependencies = [
  "flume 0.11.1",
  "futures",
  "hex",
+ "hmac 0.12.1",
  "hostname",
  "hyper",
  "hyper-util",
  "ipnet",
  "jsonwebtoken",
- "lru 0.16.4",
  "matchit 0.9.2",
  "mime_guess",
  "mq",
@@ -7991,6 +7997,7 @@ dependencies = [
  "axum",
  "broccoli-types",
  "chrono",
+ "clap",
  "common",
  "config",
  "futures",

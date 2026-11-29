@@ -9,7 +9,7 @@
 //!
 //! - `statement_timeout` makes the *database* abort a statement that runs too
 //!   long, so a slow query or a lock pile-up surfaces as an error instead of a
-//!   stuck caller. Boot DDL opts out (see [`PgSession::unbounded`]).
+//!   stuck caller. Boot DDL opts out (see [`PgSession::unbounded`]), keeping every other setting.
 //! - `tcp_keepalives_*` make the *database* notice a client that vanished
 //!   without a FIN (power loss, cable pull) within about a minute, which frees
 //!   its connection slot and every lock it held, including the boot advisory
@@ -27,7 +27,8 @@ use sea_orm::sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sea_orm::{DbErr, RuntimeErr, SqlxPostgresConnector};
 
 mod handle;
-pub use handle::{DatabaseConnection, DatabaseTransaction};
+mod reachability;
+pub use handle::{DatabaseConnection, DatabaseTransaction, PoolConnections, PooledConnection};
 
 /// Default server-side `statement_timeout`. Matches the HTTP `TimeoutLayer`: a
 /// handler's statement cannot usefully outlive the request that issued it.
@@ -56,12 +57,17 @@ const TCP_KEEPALIVES: [(&str, &str); 3] = [
 /// would outlive the call on a pooled connection and silently lift the bound
 /// for whoever reuses it, so the plugin SQL guard refuses it (see
 /// `server::host_funcs::sql`).
-pub const ENFORCED_SESSION_SETTINGS: [&str; 4] = [
+pub const ENFORCED_SESSION_SETTINGS: [&str; 5] = [
     "statement_timeout",
     TCP_KEEPALIVES[0].0,
     TCP_KEEPALIVES[1].0,
     TCP_KEEPALIVES[2].0,
+    CLIENT_CHECK_INTERVAL,
 ];
+
+/// The session setting that has a backend running a statement check that its
+/// client is still connected ([`PgSession::client_check_interval`]).
+pub const CLIENT_CHECK_INTERVAL: &str = "client_connection_check_interval";
 
 /// Per-connection session settings applied at connect time (startup
 /// `options`), so they hold for every physical connection in the pool,
@@ -80,6 +86,11 @@ pub struct PgSession {
     pub statement_timeout: Option<Duration>,
     /// Send the server-side keepalive settings.
     pub tcp_keepalives: bool,
+    /// How often a backend running a statement checks that its client is
+    /// still connected (`client_connection_check_interval`), so a statement
+    /// whose connection the client closed stops and rolls back; `None` sends
+    /// none (the backend never checks). Only some platforms take it.
+    pub client_check_interval: Option<Duration>,
 }
 
 impl PgSession {
@@ -95,19 +106,27 @@ impl PgSession {
             statement_timeout: (statement_timeout_secs > 0)
                 .then(|| Duration::from_secs(statement_timeout_secs)),
             tcp_keepalives,
+            client_check_interval: None,
         }
     }
 
-    /// A session that sends no statement timeout, for known long statements
-    /// such as migrations and boot backfills. Callers that must
+    /// This session without its statement timeout, for known long statements
+    /// such as migrations and boot backfills; every other setting, the
+    /// keepalives the operator chose included, is kept. Callers that must
     /// also override a role-level default run `SET statement_timeout = 0`
     /// themselves (see the server's boot session).
-    pub fn unbounded(application_name: &'static str) -> Self {
+    pub fn unbounded(self) -> Self {
         Self {
-            application_name,
             statement_timeout: None,
-            tcp_keepalives: true,
+            ..self
         }
+    }
+
+    /// Whether the session sends startup `options` at all: an operator who
+    /// puts a pooler such as PgBouncer in front of Postgres turns every bound
+    /// off so it sends none.
+    pub fn sends_startup_options(&self) -> bool {
+        !self.startup_options().is_empty()
     }
 
     /// The startup `options` to send; empty when every bound is disabled.
@@ -119,7 +138,10 @@ impl PgSession {
         let timeout = self
             .statement_timeout
             .map(|d| ("statement_timeout".to_string(), d.as_millis().to_string()));
-        keepalives.chain(timeout).collect()
+        let check = self
+            .client_check_interval
+            .map(|d| (CLIENT_CHECK_INTERVAL.to_string(), d.as_millis().to_string()));
+        keepalives.chain(timeout).chain(check).collect()
     }
 }
 
@@ -263,6 +285,64 @@ pub fn connect_lazy_with(
         .into()
 }
 
+/// Whether `err` says the database cannot be reached or cannot serve
+/// connections right now, rather than refusing this statement: no pooled
+/// connection came free in time, the connection broke, or the server is
+/// shutting down, starting up or out of connection slots (SQLSTATE class 08,
+/// 57P01-57P03, 53300). A caller answers it as a retryable outage; every
+/// other error is about the statement.
+pub fn is_outage(err: &DbErr) -> bool {
+    outage(err).is_some()
+}
+
+/// Why the database cannot serve a statement right now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outage {
+    /// It cannot be reached or cannot serve connections.
+    Lost,
+    /// It answers, but every pooled connection is in use and none came free
+    /// in time: the pool is saturated, and a moment later serves again.
+    Busy,
+}
+
+/// The outage `err` reports, if it reports one ([`is_outage`]), and which
+/// kind. Only the handle's acquire decides a pool is busy (it knows whether a
+/// connection is checked out), and says so with the error this reads as
+/// [`Outage::Busy`].
+pub fn outage(err: &DbErr) -> Option<Outage> {
+    match err {
+        DbErr::Conn(RuntimeErr::Internal(message)) if message == POOL_BUSY => Some(Outage::Busy),
+        DbErr::ConnectionAcquire(_) => Some(Outage::Lost),
+        DbErr::Conn(RuntimeErr::SqlxError(e))
+        | DbErr::Exec(RuntimeErr::SqlxError(e))
+        | DbErr::Query(RuntimeErr::SqlxError(e)) => sqlx_outage(e).then_some(Outage::Lost),
+        _ => None,
+    }
+}
+
+/// The message of the error an acquire on a saturated pool fails with.
+const POOL_BUSY: &str = "every pooled database connection is in use";
+
+/// The error an acquire on a saturated pool fails with ([`Outage::Busy`]).
+pub fn pool_busy() -> DbErr {
+    DbErr::Conn(RuntimeErr::Internal(POOL_BUSY.to_owned()))
+}
+
+fn sqlx_outage(e: &sea_orm::sqlx::Error) -> bool {
+    use sea_orm::sqlx::Error;
+    match e {
+        Error::Io(_)
+        | Error::Tls(_)
+        | Error::PoolTimedOut
+        | Error::PoolClosed
+        | Error::WorkerCrashed => true,
+        Error::Database(db) => db.code().is_some_and(|code| {
+            code.starts_with("08") || matches!(&*code, "57P01" | "57P02" | "57P03" | "53300")
+        }),
+        _ => false,
+    }
+}
+
 fn sqlx_err(e: sea_orm::sqlx::Error) -> DbErr {
     DbErr::Conn(RuntimeErr::SqlxError(e.into()))
 }
@@ -270,6 +350,33 @@ fn sqlx_err(e: sea_orm::sqlx::Error) -> DbErr {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_lost_or_exhausted_database_is_an_outage() {
+        use sea_orm::ConnAcquireErr;
+        use sea_orm::sqlx::Error;
+        let io = || std::io::Error::from(std::io::ErrorKind::ConnectionRefused);
+        assert!(is_outage(&DbErr::ConnectionAcquire(
+            ConnAcquireErr::Timeout
+        )));
+        assert!(is_outage(&sqlx_err(Error::Io(io()))));
+        assert!(is_outage(&DbErr::Query(RuntimeErr::SqlxError(
+            Error::Io(io()).into()
+        ))));
+        assert!(is_outage(&DbErr::Exec(RuntimeErr::SqlxError(
+            Error::PoolTimedOut.into()
+        ))));
+    }
+
+    #[test]
+    fn a_refused_statement_is_not_an_outage() {
+        use sea_orm::sqlx::Error;
+        assert!(!is_outage(&DbErr::RecordNotFound("user".into())));
+        assert!(!is_outage(&DbErr::Query(RuntimeErr::SqlxError(
+            Error::RowNotFound.into()
+        ))));
+        assert!(!is_outage(&DbErr::Custom("bad".into())));
+    }
 
     fn startup_options(o: &PgConnectOptions) -> String {
         o.get_options().unwrap_or_default().to_string()
@@ -295,8 +402,18 @@ mod tests {
         let s = startup_options(&o);
         assert!(!s.contains("statement_timeout"), "{s}");
         assert!(s.contains("tcp_keepalives_idle=30"), "{s}");
-        let o = pg_connect_options("postgres://db/x", &PgSession::unbounded("t")).unwrap();
+        let o = pg_connect_options("postgres://db/x", &PgSession::new("t", 5, true).unbounded())
+            .unwrap();
         assert!(!startup_options(&o).contains("statement_timeout"));
+    }
+
+    /// An unbounded session drops only its statement timeout: keepalives the
+    /// operator turned off stay off.
+    #[test]
+    fn unbounded_keeps_the_configured_keepalives() {
+        let session = PgSession::new("t", 5, false).unbounded();
+        assert!(!session.sends_startup_options(), "{session:?}");
+        assert!(PgSession::new("t", 5, true).unbounded().tcp_keepalives);
     }
 
     /// With every bound disabled no `options` startup parameter is sent, so a

@@ -34,7 +34,7 @@ pub struct RegistriesResponse {
     #[schema(example = "lines")]
     pub default_checker_format: Option<String>,
 
-    #[schema(example = json!(["icpc", "ioi"]))]
+    #[schema(example = json!(["my-contest-type"]))]
     pub contest_types: Vec<String>,
 
     pub languages: Vec<LanguageRegistryItem>,
@@ -69,11 +69,11 @@ pub struct EvaluatorEntry {
 /// part of it: plugins govern visibility through their `visibility` queries.
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct ContestTypeEntry {
-    /// Contest type identifier (e.g. "icpc", "ioi").
-    #[schema(example = "icpc")]
+    /// Contest type identifier, as the plugin that registered it names it.
+    #[schema(example = "my-contest-type")]
     pub contest_type: String,
     /// Plugin that registered this contest type.
-    #[schema(example = "icpc")]
+    #[schema(example = "my-plugin")]
     pub plugin_id: String,
     /// Function name invoked on submission.
     #[schema(example = "on_submission")]
@@ -152,6 +152,20 @@ pub struct PluginArchiveSummary {
     /// refuse. Publishing it leaves them in place, and the plugin reports an
     /// error wherever it reads one, so fix or delete them.
     pub incompatible_configs: Vec<IncompatibleConfig>,
+    /// The enabled language pack that already provides the locale this
+    /// archive's language pack declares. One enabled pack provides a locale,
+    /// so publishing it is refused (`LANGUAGE_PACK_TAKEN`) until that pack
+    /// is disabled.
+    pub language_pack_taken: Option<LanguagePackHolder>,
+}
+
+/// An enabled language pack and the locale it provides.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct LanguagePackHolder {
+    #[schema(example = "en")]
+    pub locale: String,
+    #[schema(example = "broccoli-en")]
+    pub plugin_id: String,
 }
 
 impl PluginArchiveSummary {
@@ -264,6 +278,19 @@ pub enum FieldErrorKind {
     Pattern { pattern: String },
     /// The plugin no longer declares the config's namespace at its scope.
     NamespaceUndeclared { scope: String },
+    /// A write sends no secret (`null`, the empty string, or nothing) where
+    /// one is stored, or a ref (`KeptSecret`) the stored secret at the same
+    /// item does not hold: it keeps a secret it never read, as a client that
+    /// deleted an item and added one of the same name. The secret is entered
+    /// again, or cleared.
+    SecretNotStored,
+    /// A write sends no secret, or clears the stored one
+    /// (`{"$clear": true}`), where its item requires one. A secret is
+    /// entered instead.
+    SecretRequired,
+    /// Another item of the array already has this value in the array's key
+    /// field, which names one item.
+    DuplicateKey { value: serde_json::Value },
     /// The plugin's own `validate` function refuses the value. `key`, when
     /// present, is a key of that plugin's language pack and `params` the
     /// values its message names; without it, `message` is all there is.
@@ -290,6 +317,13 @@ impl std::fmt::Display for FieldErrorKind {
             Self::MinLength { limit } => write!(f, "must be at least {limit} characters"),
             Self::MaxLength { limit } => write!(f, "must be at most {limit} characters"),
             Self::Pattern { pattern } => write!(f, "must match the pattern {pattern}"),
+            Self::DuplicateKey { value } => {
+                write!(f, "another item already has the key {value}")
+            }
+            Self::SecretRequired => f.write_str("this secret is required: enter one"),
+            Self::SecretNotStored => f.write_str(
+                "this write never read the secret stored for this item: enter it again or clear it",
+            ),
             Self::NamespaceUndeclared { scope } => write!(
                 f,
                 "the plugin no longer declares this namespace at the {scope} scope"
@@ -302,27 +336,118 @@ impl std::fmt::Display for FieldErrorKind {
     }
 }
 
-/// A stored config that its plugin would no longer accept.
+/// What a config write sends in place of a secret field's value to clear
+/// it: `{"$clear": true}`. A string replaces the secret, and the ref a read
+/// showed (`KeptSecret`) keeps it. Clients build the marker from this
+/// schema, so its shape has one source.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct ClearSecret {
+    #[serde(rename = "$clear")]
+    pub clear: bool,
+}
+
+/// What a config read shows in place of a set secret field's value, and
+/// what a write sends back at the same item to keep the stored secret:
+/// `{"$secret": "<ref>"}`, the opaque ref the server minted when it stored
+/// that value. A ref keeps nothing on another item, or once the secret was
+/// set again.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct KeptSecret {
+    #[serde(rename = "$secret")]
+    pub secret: String,
+}
+
+/// A config its plugin finds something wrong with: a stored config it would
+/// no longer accept, or the defaults a namespace's `validate` function
+/// checks where no config is stored.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct IncompatibleConfig {
-    #[schema(example = "ioi")]
+    #[schema(example = "my-plugin")]
     pub plugin_id: String,
     pub scope: broccoli_types::manifest::ConfigScope,
     /// What the config belongs to: the problem id, contest id or
     /// `contest_id:problem_id`; the plugin id at the plugin scope.
     #[schema(example = "12")]
     pub ref_id: String,
+    /// The contest the config belongs to, at the contest and contest
+    /// problem scopes.
+    pub contest_id: Option<i32>,
+    /// The problem the config belongs to, at the problem and contest
+    /// problem scopes.
+    pub problem_id: Option<i32>,
+    /// The problem's label in its contest (`A`), at the contest problem
+    /// scope.
+    #[schema(example = "A")]
+    pub label: Option<String>,
     #[schema(example = "contest")]
     pub namespace: String,
-    /// Why the plugin refuses it: its schema, or its namespace's validate
-    /// function. A namespace the plugin no longer declares at this scope has
-    /// one error with an empty path.
+    /// The namespace's JSON schema as this server knows it, which names the
+    /// config (its `title`) and the fields `errors` point at; `None` when
+    /// the plugin no longer declares the namespace.
+    pub json_schema: Option<serde_json::Value>,
+    /// What the plugin finds: what its schema or its namespace's validate
+    /// function refuses in the config itself, then what the target's data
+    /// does not meet yet. A namespace the plugin no longer declares at this
+    /// scope has one error with an empty path.
     pub errors: Vec<FieldError>,
+}
+
+impl IncompatibleConfig {
+    /// The issue of the config stored at `scope` and `ref_id`, with the ids
+    /// `ref_id` names, named by `json_schema` (see [`Self::json_schema`]).
+    /// The label is the server's to fill in.
+    pub fn new(
+        plugin_id: String,
+        scope: broccoli_types::manifest::ConfigScope,
+        ref_id: String,
+        namespace: String,
+        json_schema: Option<serde_json::Value>,
+        errors: Vec<FieldError>,
+    ) -> Self {
+        use broccoli_types::manifest::ConfigScope;
+        let id = |part: Option<&str>| part.and_then(|part| part.parse().ok());
+        let (contest_id, problem_id) = match scope {
+            ConfigScope::Contest => (id(Some(&ref_id)), None),
+            ConfigScope::Problem => (None, id(Some(&ref_id))),
+            ConfigScope::ContestProblem => {
+                let mut parts = ref_id.splitn(2, ':');
+                (id(parts.next()), id(parts.next()))
+            }
+            ConfigScope::Plugin => (None, None),
+        };
+        Self {
+            plugin_id,
+            scope,
+            ref_id,
+            contest_id,
+            problem_id,
+            label: None,
+            namespace,
+            json_schema,
+            errors,
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_kept_secret_schema_is_the_marker_the_host_reads() {
+        assert_eq!(
+            serde_json::to_value(KeptSecret { secret: "r".into() }).unwrap(),
+            serde_json::json!({ broccoli_types::manifest::SECRET_REF: "r" })
+        );
+    }
+
+    #[test]
+    fn the_clear_marker_schema_is_the_marker_the_host_reads() {
+        assert_eq!(
+            serde_json::to_value(ClearSecret { clear: true }).unwrap(),
+            serde_json::json!({ broccoli_types::manifest::CLEAR_SECRET: true })
+        );
+    }
 
     fn summary(current: Option<PublishedPluginResponse>) -> PluginArchiveSummary {
         PluginArchiveSummary {
@@ -338,6 +463,7 @@ mod tests {
             size_bytes: 1,
             current,
             incompatible_configs: vec![],
+            language_pack_taken: None,
         }
     }
 

@@ -5,11 +5,13 @@ mod contest;
 mod evaluate;
 mod hook;
 pub mod hook_events;
+pub mod host_io;
 mod http;
 mod lifecycle;
 mod operation;
 mod persistence;
 mod query;
+mod refusal;
 mod submission;
 mod submission_admission;
 mod user;
@@ -23,7 +25,7 @@ pub use checker::{
 pub use code_run::{OnCodeRunInput, OnCodeRunOutput};
 pub use config::{
     CascadeLevel, CascadeLevels, ConfigResult, ConfigSource, ConfigValidateInput,
-    ConfigValidateOutput, ConfigViolation, EffectiveConfig,
+    ConfigValidateOutput, ConfigViolation, EffectiveConfig, decides_enabled, resolve_cascade,
 };
 pub use contest::{ContestPhase, RouteContest};
 pub use evaluate::{
@@ -41,7 +43,9 @@ pub use hook_events::{
     AfterJudgingEvent, AfterSubmissionEvent, BeforeSubmissionEvent, HookEvent,
     SubmissionAttemptAbandonedEvent,
 };
-pub use http::{PluginHttpAuth, PluginHttpRequest, PluginHttpResponse, error_code_for_status};
+pub use http::{
+    PluginHttpAuth, PluginHttpRequest, PluginHttpResponse, RefusalDetail, error_code_for_status,
+};
 pub use lifecycle::{ParseStatusError, StatusPhase, SubmissionLifecycle};
 pub use operation::{
     COMPARE_TOOL, Channel, DirectoryOptions, DirectoryRule, EnvRule, Environment, ExecutionResult,
@@ -54,6 +58,7 @@ pub use persistence::{
     sanitize_result_text_field, sanitize_text_field,
 };
 pub use query::{ProblemCheckerInfo, TestCaseData, TestCaseRow};
+pub use refusal::{RefusalCode, SdkRefusal};
 pub use submission::{OnSubmissionInput, OnSubmissionOutput, SourceFile};
 pub use submission_admission::*;
 pub use user::UserIdentity;

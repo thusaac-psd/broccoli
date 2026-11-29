@@ -10,7 +10,7 @@ pub use broccoli_types::manifest::*;
 use crate::error::PluginError;
 
 /// Parses a `plugin.toml`. Config schema includes are left unresolved (see
-/// [`resolve_schema_includes`]).
+/// [`resolve_schema_includes_with`]).
 pub fn parse_manifest(toml_content: &str) -> Result<PluginManifest, PluginError> {
     let manifest: PluginManifest = toml::from_str(toml_content)
         .map_err(|e| PluginError::LoadFailed(format!("Invalid manifest syntax: {}", e)))?;
@@ -52,13 +52,12 @@ pub fn parse_manifest(toml_content: &str) -> Result<PluginManifest, PluginError>
     Ok(manifest)
 }
 
-/// Replaces the properties of every config namespace that names an external
-/// `schema` file with the properties read from that file. Schema paths are
-/// resolved against `root_dir` and must stay inside it.
-pub fn resolve_schema_includes(
-    manifest: &mut PluginManifest,
+/// A reader of the files in plugin directory `root_dir`, given each path
+/// as the manifest names it, relative to the directory. A path that leaves
+/// the directory (through `..` or a link) is refused.
+pub fn dir_reader(
     root_dir: &Path,
-) -> Result<(), PluginError> {
+) -> Result<impl FnMut(&str) -> Result<String, String> + use<'_>, PluginError> {
     let canonical_root = root_dir.canonicalize().map_err(|e| {
         PluginError::LoadFailed(format!(
             "Failed to canonicalize plugin root '{}': {}",
@@ -66,39 +65,39 @@ pub fn resolve_schema_includes(
             e
         ))
     })?;
+    Ok(move |path: &str| {
+        let full_path = root_dir.join(path);
+        let canonical_path = full_path
+            .canonicalize()
+            .map_err(|e| format!("Failed to resolve '{}': {e}", full_path.display()))?;
+        if !canonical_path.starts_with(&canonical_root) {
+            return Err(format!("'{path}' escapes plugin directory"));
+        }
+        std::fs::read_to_string(&canonical_path)
+            .map_err(|e| format!("Failed to read '{}': {e}", full_path.display()))
+    })
+}
 
+/// Replaces the properties of every config namespace that names an external
+/// `schema` file with the properties read from that file, through `read`
+/// (given each `schema` path as the manifest names it), so a plugin that is
+/// not on disk yet (an uploaded archive) resolves its includes exactly as
+/// loading it will.
+pub fn resolve_schema_includes_with(
+    manifest: &mut PluginManifest,
+    mut read: impl FnMut(&str) -> Result<String, String>,
+) -> Result<(), PluginError> {
     for (ns_name, ns) in &mut manifest.config {
         if let Some(ref schema_path) = ns.schema {
-            let full_path = root_dir.join(schema_path);
-            let canonical_path = full_path.canonicalize().map_err(|e| {
+            let content = read(schema_path).map_err(|e| {
                 PluginError::LoadFailed(format!(
-                    "Failed to resolve schema file '{}' for config namespace '{}': {}",
-                    full_path.display(),
-                    ns_name,
-                    e
-                ))
-            })?;
-            if !canonical_path.starts_with(&canonical_root) {
-                return Err(PluginError::LoadFailed(format!(
-                    "Schema path '{}' for config namespace '{}' escapes plugin directory",
-                    schema_path, ns_name
-                )));
-            }
-            let content = std::fs::read_to_string(&canonical_path).map_err(|e| {
-                PluginError::LoadFailed(format!(
-                    "Failed to read schema file '{}' for config namespace '{}': {}",
-                    full_path.display(),
-                    ns_name,
-                    e
+                    "Schema file for config namespace '{ns_name}': {e}"
                 ))
             })?;
             let properties: HashMap<String, SchemaProperty> =
                 toml::from_str(&content).map_err(|e| {
                     PluginError::LoadFailed(format!(
-                        "Invalid schema file '{}' for config namespace '{}': {}",
-                        full_path.display(),
-                        ns_name,
-                        e
+                        "Invalid schema file '{schema_path}' for config namespace '{ns_name}': {e}"
                     ))
                 })?;
             ns.properties = properties;
@@ -106,12 +105,13 @@ pub fn resolve_schema_includes(
     }
     Ok(())
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn resolve_schema_includes_loads_external_file() {
+    fn a_schema_include_loads_its_file() {
         let dir = tempfile::tempdir().unwrap();
         let schema_dir = dir.path().join("config");
         std::fs::create_dir_all(&schema_dir).unwrap();
@@ -137,20 +137,25 @@ mod tests {
             server: None,
             web: None,
             translations: HashMap::new(),
+            language_pack: None,
             config: HashMap::from([(
                 "settings".into(),
                 ConfigNamespace {
+                    title: None,
                     description: Some("External".into()),
                     scopes: vec![ConfigScope::Plugin],
                     schema: Some("config/settings.schema.toml".into()),
                     properties: HashMap::new(),
                     checker_source: false,
+                    judging_input: false,
+                    checker_languages: Default::default(),
+                    compiles: Vec::new(),
                     validate: None,
                 },
             )]),
         };
 
-        resolve_schema_includes(&mut manifest, dir.path()).unwrap();
+        resolve_schema_includes_with(&mut manifest, dir_reader(dir.path()).unwrap()).unwrap();
 
         let ns = &manifest.config["settings"];
         assert_eq!(ns.properties.len(), 2);
@@ -159,7 +164,7 @@ mod tests {
     }
 
     #[test]
-    fn resolve_schema_includes_rejects_path_traversal() {
+    fn a_schema_include_outside_the_plugin_is_refused() {
         let dir = tempfile::tempdir().unwrap();
         let outside_file = dir.path().join("secret.toml");
         std::fs::write(
@@ -181,20 +186,26 @@ mod tests {
             server: None,
             web: None,
             translations: HashMap::new(),
+            language_pack: None,
             config: HashMap::from([(
                 "evil".into(),
                 ConfigNamespace {
+                    title: None,
                     description: None,
                     scopes: vec![ConfigScope::Plugin],
                     schema: Some("../secret.toml".into()),
                     properties: HashMap::new(),
                     checker_source: false,
+                    judging_input: false,
+                    checker_languages: Default::default(),
+                    compiles: Vec::new(),
                     validate: None,
                 },
             )]),
         };
 
-        let err = resolve_schema_includes(&mut manifest, &plugin_dir).unwrap_err();
+        let err = resolve_schema_includes_with(&mut manifest, dir_reader(&plugin_dir).unwrap())
+            .unwrap_err();
         let msg = err.to_string();
         assert!(
             msg.contains("escapes plugin directory"),

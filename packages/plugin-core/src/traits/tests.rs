@@ -26,7 +26,35 @@ fn guest(version: i64) -> String {
         (import "extism:host/user" "mark" (func $mark (param i64) (result i64)))
         (import "extism:host/user" "await_child" (func $await_child (param i64) (result i64)))
         (import "extism:host/user" "busy" (func $busy (param i64) (result i64)))
+        (import "extism:host/user" "db_down" (func $db_down (param i64) (result i64)))
+        (import "extism:host/user" "db_busy" (func $db_busy (param i64) (result i64)))
+        (import "extism:host/user" "nest_hold" (func $nest_hold (param i64) (result i64)))
+        (import "extism:host/user" "nest_spin" (func $nest_spin (param i64) (result i64)))
+        (import "extism:host/user" "broken" (func $broken (param i64) (result i64)))
+        (import "extism:host/env" "alloc" (func $alloc (param i64) (result i64)))
+        (import "extism:host/env" "store_u64" (func $store_u64 (param i64 i64)))
+        (import "extism:host/env" "log_error" (func $log_error (param i64)))
+        (func (export "log_lines") (result i32)
+            (local $line i32) (local $offset i64) (local $at i64)
+            (loop $lines
+                (local.set $offset (call $alloc (i64.const 4000)))
+                (local.set $at (i64.const 0))
+                (loop $words
+                    (call $store_u64
+                        (i64.add (local.get $offset) (local.get $at))
+                        (i64.const 0x7878787878787878))
+                    (local.set $at (i64.add (local.get $at) (i64.const 8)))
+                    (br_if $words (i64.lt_u (local.get $at) (i64.const 4000))))
+                (call $log_error (local.get $offset))
+                (local.set $line (i32.add (local.get $line) (i32.const 1)))
+                (br_if $lines (i32.lt_u (local.get $line) (i32.const 3))))
+            (i32.const 0))
+        (func (export "broken") (result i32) (drop (call $broken (i64.const 0))) (i32.const 0))
+        (func (export "nest_spin") (result i32) (drop (call $nest_spin (i64.const 0))) (i32.const 0))
         (func (export "busy") (result i32) (drop (call $busy (i64.const 0))) (i32.const 0))
+        (func (export "db_down") (result i32) (drop (call $db_down (i64.const 0))) (i32.const 0))
+        (func (export "db_busy") (result i32) (drop (call $db_busy (i64.const 0))) (i32.const 0))
+        (func (export "nest_hold") (result i32) (drop (call $nest_hold (i64.const 0))) (i32.const 0))
         (func (export "parent") (result i32) (drop (call $await_child (i64.const 0))) (i32.const 0))
         (func (export "hold") (result i32) (drop (call $hold (i64.const 0))) (i32.const 0))
         (func (export "park") (result i32) (drop (call $park (i64.const 0))) (i32.const 0))
@@ -48,6 +76,10 @@ struct Counts {
     max_nest_depth: usize,
     nest_errors: Vec<String>,
     marks: Vec<i64>,
+    /// Whether each `hold` found its instance retired once released.
+    retired: Vec<bool>,
+    /// Opened by the test to let `nest_hold` make its nested call.
+    nest_open: bool,
 }
 
 /// What the host functions report to the test, and the gate they wait on.
@@ -72,6 +104,13 @@ impl Fixture {
 
     fn release(&self) {
         self.update(|c| c.released = true);
+    }
+
+    fn wait_nest_open(&self) {
+        let mut counts = self.counts.lock();
+        while !counts.nest_open {
+            self.changed.wait(&mut counts);
+        }
     }
 
     fn read<R>(&self, f: impl FnOnce(&Counts) -> R) -> R {
@@ -144,7 +183,11 @@ fn hold(ctx: &Ctx, _: i64) -> Result<(), extism::Error> {
         c.max_running = c.max_running.max(c.running);
     });
     fixture.wait_released();
-    fixture.update(|c| c.running -= 1);
+    let retired = crate::executor::instance_retired();
+    fixture.update(|c| {
+        c.running -= 1;
+        c.retired.push(retired);
+    });
     Ok(())
 }
 
@@ -180,6 +223,26 @@ fn nest(ctx: &Ctx, _: i64) -> Result<(), extism::Error> {
     })
 }
 
+/// Parks, waits until the test opens it, then calls `hold` as a nested
+/// call.
+fn nest_hold(ctx: &Ctx, _: i64) -> Result<(), extism::Error> {
+    let (fixture, manager) = ctx;
+    let manager = manager.upgrade().expect("manager alive");
+    crate::executor::parked(|| {
+        fixture.update(|c| c.parked += 1);
+        fixture.wait_nest_open();
+        fixture.update(|c| c.parked -= 1);
+        tokio::runtime::Handle::current().block_on(manager.call_raw(
+            PLUGIN,
+            "hold",
+            vec![],
+            CallOptions::nested(),
+        ))
+    })
+    .map(|_| ())
+    .map_err(|e| extism::Error::msg(e.to_string()))
+}
+
 /// A contest call waiting for its verdicts: parks and waits for a separate
 /// top-level background call, as `on_submission` waits for the evaluator
 /// calls it started.
@@ -197,12 +260,51 @@ fn await_child(ctx: &Ctx, _: i64) -> Result<(), extism::Error> {
     .map_err(|e| extism::Error::msg(e.to_string()))
 }
 
+/// A host function that calls back into a guest that never returns, so the
+/// nested call ends at its own deadline, and reports its failure as any host
+/// function does, without marking the call.
+fn nest_spin(ctx: &Ctx, _: i64) -> Result<(), extism::Error> {
+    let manager = ctx.1.upgrade().expect("manager alive");
+    crate::executor::parked(|| {
+        tokio::runtime::Handle::current().block_on(manager.call_raw(
+            PLUGIN,
+            "spin",
+            vec![],
+            CallOptions::nested(),
+        ))
+    })
+    .map(|_| ())
+    .map_err(|e| extism::Error::msg(e.to_string()))
+}
+
 /// A host function that cannot serve the call right now.
 fn busy(_: &Ctx, _: i64) -> Result<(), extism::Error> {
     crate::executor::fail_unavailable();
     Err(extism::Error::msg(
         "the host cannot serve this call right now",
     ))
+}
+
+/// A host function whose database is unreachable. It marks the call busy
+/// first, as a host function deeper in the same call might: the database
+/// outage is the cause the call reports.
+fn db_down(_: &Ctx, _: i64) -> Result<(), extism::Error> {
+    crate::executor::fail_database_unavailable();
+    crate::executor::fail_unavailable();
+    Err(extism::Error::msg("the database is unreachable"))
+}
+
+/// A host function whose database pool has no connection free. It marks the
+/// call busy too: the saturated pool is the cause the call reports.
+fn db_busy(_: &Ctx, _: i64) -> Result<(), extism::Error> {
+    crate::executor::fail_unavailable();
+    crate::executor::fail_database_busy();
+    Err(extism::Error::msg("every database connection is in use"))
+}
+
+/// A host function that fails for a reason no retry changes.
+fn broken(_: &Ctx, _: i64) -> Result<(), extism::Error> {
+    Err(extism::Error::msg("the host function is broken"))
 }
 
 fn mark(ctx: &Ctx, version: i64) -> Result<(), extism::Error> {
@@ -226,12 +328,20 @@ impl Harness {
     }
 
     fn build(capacity: Capacity, metrics: Option<common::metrics::Metrics>) -> Self {
+        Self::build_with(capacity, metrics, PluginConfig::default())
+    }
+
+    fn build_with(
+        capacity: Capacity,
+        metrics: Option<common::metrics::Metrics>,
+        config: PluginConfig,
+    ) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let fixture = Arc::new(Fixture::default());
         let config = PluginConfig {
             plugins_dir: dir.path().to_path_buf(),
             cache_dir: dir.path().join(".cache"),
-            ..PluginConfig::default()
+            ..config
         };
         let executor = Executor::new(capacity, MemoryBudget::new(u64::MAX, Box::new(|| 0)));
         let manager = Arc::new_cyclic(|weak: &Weak<TestManager>| {
@@ -245,6 +355,11 @@ impl Harness {
                     host_fn("mark", ctx.clone(), mark),
                     host_fn("await_child", ctx.clone(), await_child),
                     host_fn("busy", ctx.clone(), busy),
+                    host_fn("db_down", ctx.clone(), db_down),
+                    host_fn("db_busy", ctx.clone(), db_busy),
+                    host_fn("nest_hold", ctx.clone(), nest_hold),
+                    host_fn("nest_spin", ctx.clone(), nest_spin),
+                    host_fn("broken", ctx.clone(), broken),
                 ]
             });
             TestManager {
@@ -276,6 +391,22 @@ impl Harness {
         std::fs::write(root.join("guest.wat"), guest(version)).unwrap();
     }
 
+    /// Load the guest a second time, as plugin `id`, so a test whose
+    /// assertions read per-plugin state (its log budget) has a plugin of its
+    /// own.
+    fn load_also(&self, id: &str) {
+        let root = self.dir.path().join(id);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(
+            root.join("plugin.toml"),
+            format!("name = \"{id}\"\nversion = \"0.1.0\"\n\n[server]\nentry = \"guest.wat\"\npermissions = [\"test\"]\n"),
+        )
+        .unwrap();
+        std::fs::write(root.join("guest.wat"), guest(1)).unwrap();
+        self.manager.discover_plugins().unwrap();
+        self.manager.load_plugin(id).unwrap();
+    }
+
     fn admission(&self) -> &crate::admission::Admission {
         self.manager.executor().admission()
     }
@@ -292,6 +423,32 @@ impl Harness {
     fn pool_count(&self) -> usize {
         let registry = self.manager.get_registry().read().unwrap();
         registry[PLUGIN].runtime.as_ref().unwrap().count()
+    }
+
+    /// A reload as the host's lifecycle does it: a fresh entry, a load, and
+    /// the fresh version taking over from the one it replaced.
+    fn reload(&self) {
+        let fresh = crate::registry::PluginEntry::from_dir(&self.dir.path().join(PLUGIN)).unwrap();
+        let previous = self
+            .manager
+            .get_registry()
+            .write()
+            .unwrap()
+            .insert(PLUGIN.to_string(), fresh)
+            .unwrap();
+        self.manager.load_plugin(PLUGIN).unwrap();
+        self.manager
+            .get_registry()
+            .write()
+            .unwrap()
+            .get_mut(PLUGIN)
+            .unwrap()
+            .succeed(&previous);
+    }
+
+    /// How many replaced pools the plugin's entry keeps.
+    fn superseded(&self) -> usize {
+        self.manager.get_registry().read().unwrap()[PLUGIN].superseded_count()
     }
 }
 
@@ -589,13 +746,156 @@ async fn a_call_queued_across_a_reload_runs_on_the_new_version() {
     let queued = h.spawn("mark", CallOptions::background(later()));
     until(|| h.admission().queued(CallClass::Background) == 1).await;
     h.write_guest(2);
-    h.manager.reload_plugin(PLUGIN).unwrap();
+    // A reload as the host's lifecycle does it: a fresh entry, then a load.
+    let fresh = crate::registry::PluginEntry::from_dir(&h.dir.path().join(PLUGIN)).unwrap();
+    h.manager
+        .get_registry()
+        .write()
+        .unwrap()
+        .insert(PLUGIN.to_string(), fresh);
+    h.manager.load_plugin(PLUGIN).unwrap();
     h.fixture.release();
     queued.await.unwrap().unwrap();
     for call in holders {
         call.await.unwrap().unwrap();
     }
     assert_eq!(h.fixture.read(|c| c.marks.clone()), vec![2]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unload_retires_the_instance_a_running_call_holds() {
+    let h = Harness::new(2);
+    let running = h.spawn("hold", CallOptions::background(later()));
+    until(|| h.fixture.read(|c| c.running) == 1).await;
+    h.manager.unload_plugin(PLUGIN).unwrap();
+    h.fixture.release();
+    running.await.unwrap().unwrap();
+    assert_eq!(h.fixture.read(|c| c.retired.clone()), vec![true]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_reload_keeps_the_instance_a_running_call_holds_live() {
+    let h = Harness::new(2);
+    let running = h.spawn("hold", CallOptions::background(later()));
+    until(|| h.fixture.read(|c| c.running) == 1).await;
+    h.write_guest(2);
+    // A reload as the host's lifecycle does it: a fresh entry, then a load.
+    let fresh = crate::registry::PluginEntry::from_dir(&h.dir.path().join(PLUGIN)).unwrap();
+    h.manager
+        .get_registry()
+        .write()
+        .unwrap()
+        .insert(PLUGIN.to_string(), fresh);
+    h.manager.load_plugin(PLUGIN).unwrap();
+    h.fixture.release();
+    running.await.unwrap().unwrap();
+    assert_eq!(h.fixture.read(|c| c.retired.clone()), vec![false]);
+}
+
+/// A call that started before a reload still runs on the version the
+/// reload replaced; the plugin's unload retires it all the same.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unload_retires_a_call_still_running_on_a_version_a_reload_replaced() {
+    let h = Harness::new(2);
+    let running = h.spawn("hold", CallOptions::background(later()));
+    until(|| h.fixture.read(|c| c.running) == 1).await;
+    h.write_guest(2);
+    h.reload();
+    h.manager.unload_plugin(PLUGIN).unwrap();
+    h.fixture.release();
+    running.await.unwrap().unwrap();
+    assert_eq!(h.fixture.read(|c| c.retired.clone()), vec![true]);
+}
+
+/// A reload keeps only the replaced pools a call still runs on: with no
+/// call running nothing is kept, and a pool whose last call ended is
+/// dropped at the next reload.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_reload_keeps_only_the_replaced_pools_a_call_still_runs_on() {
+    let h = Harness::new(2);
+    h.reload();
+    assert_eq!(h.superseded(), 0, "no call ran on the replaced pool");
+    let running = h.spawn("hold", CallOptions::background(later()));
+    until(|| h.fixture.read(|c| c.running) == 1).await;
+    h.reload();
+    assert_eq!(h.superseded(), 1, "a call still runs on the replaced pool");
+    h.fixture.release();
+    running.await.unwrap().unwrap();
+    h.reload();
+    assert_eq!(h.superseded(), 0, "its call ended");
+}
+
+/// A call holds its version from the moment it looks the pool up, before
+/// its guest thread enters the call: a reload in between keeps that version
+/// with the plugin, and the unload that follows retires it. The nested call
+/// here has looked up v2 and waits for a token when v2 is replaced and the
+/// plugin unloaded; it never runs on v2 un-retired.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_call_between_its_lookup_and_its_guest_is_retired_by_a_later_unload() {
+    let h = Harness::new(crate::admission::MIN_TOKENS);
+    // v1: a parent call parks in a host function, giving its token up.
+    let parent = h.spawn("nest_hold", CallOptions::background(later()));
+    until(|| h.fixture.read(|c| c.parked) == 1).await;
+    // Other calls take every token and hold them.
+    let holding = [
+        h.spawn("hold", CallOptions::background(later())),
+        h.spawn("hold", CallOptions::interactive(later())),
+    ];
+    until(|| h.fixture.read(|c| c.running) == 2).await;
+    // v2, then the parent's nested call looks v2 up and waits for the token.
+    h.write_guest(2);
+    h.reload();
+    h.fixture.update(|c| c.nest_open = true);
+    until(|| h.admission().resuming(CallClass::Background) == 1).await;
+    // v3 replaces v2 while the nested call waits, then the plugin unloads.
+    h.write_guest(3);
+    h.reload();
+    h.manager.unload_plugin(PLUGIN).unwrap();
+    h.fixture.release();
+    for call in holding {
+        call.await.unwrap().unwrap();
+    }
+    let _ = parent.await.unwrap();
+    assert!(
+        !h.fixture.read(|c| c.retired.clone()).contains(&false),
+        "a call ran on a replaced version the unload did not retire: {:?}",
+        h.fixture.read(|c| c.retired.clone())
+    );
+}
+
+/// A reload that does not take is dropped alone: a call running on it is
+/// retired, and the version put back keeps serving.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_discarded_version_retires_its_calls_and_spares_the_one_put_back() {
+    let h = Harness::new(2);
+    h.write_guest(2);
+    let fresh = crate::registry::PluginEntry::from_dir(&h.dir.path().join(PLUGIN)).unwrap();
+    let previous = h
+        .manager
+        .get_registry()
+        .write()
+        .unwrap()
+        .insert(PLUGIN.to_string(), fresh)
+        .unwrap();
+    h.manager.load_plugin(PLUGIN).unwrap();
+    let running = h.spawn("hold", CallOptions::background(later()));
+    until(|| h.fixture.read(|c| c.running) == 1).await;
+    let refused = h
+        .manager
+        .get_registry()
+        .write()
+        .unwrap()
+        .insert(PLUGIN.to_string(), previous)
+        .unwrap();
+    refused.discard();
+    h.fixture.release();
+    running.await.unwrap().unwrap();
+    assert_eq!(h.fixture.read(|c| c.retired.clone()), vec![true]);
+    h.spawn("mark", CallOptions::background(later()))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(h.fixture.read(|c| c.marks.clone()), vec![1]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -619,20 +919,28 @@ async fn a_dropped_request_is_counted_in_flight_until_its_guest_returns() {
     until(|| in_flight() == 0.0).await;
 }
 
+/// A nested call the host cannot serve (here: it reached its own deadline,
+/// which the call timeout bounds below the caller's) fails the call that made
+/// it as unavailable too, whatever the host function in between reports, so
+/// callers answer the whole call as "try again".
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_failed_reload_leaves_the_loaded_version_serving() {
-    let h = Harness::new(2);
-    std::fs::write(
-        h.dir.path().join(PLUGIN).join("plugin.toml"),
-        "name = \"p\"\nversion = \"0.2.0\"\n\n[server]\nentry = \"missing.wat\"\npermissions = [\"test\"]\n",
-    )
-    .unwrap();
-    assert!(h.manager.reload_plugin(PLUGIN).is_err());
-    h.spawn("mark", CallOptions::background(later()))
+async fn a_call_whose_nested_call_is_unavailable_is_unavailable() {
+    let config = PluginConfig {
+        call_timeout_secs: 1,
+        ..PluginConfig::default()
+    };
+    let h = Harness::build_with(Capacity::new(2), None, config);
+    let err = h
+        .manager
+        .call_raw(
+            PLUGIN,
+            "nest_spin",
+            vec![],
+            CallOptions::background(later()),
+        )
         .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(h.fixture.read(|c| c.marks.clone()), vec![1]);
+        .unwrap_err();
+    assert!(matches!(err, PluginError::Unavailable { .. }), "{err:?}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -644,9 +952,104 @@ async fn a_host_function_can_fail_its_call_as_unavailable() {
         .await
         .unwrap_err();
     assert!(matches!(err, PluginError::Unavailable { .. }), "{err:?}");
+    // A call that could not run for its database's outage says so.
+    let err = h
+        .manager
+        .call_raw(PLUGIN, "db_down", vec![], CallOptions::interactive(later()))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, PluginError::DatabaseUnavailable { .. }),
+        "{err:?}"
+    );
+    assert!(err.is_unavailable());
+    // A call that could not run for its database's saturated pool says so.
+    let err = h
+        .manager
+        .call_raw(PLUGIN, "db_busy", vec![], CallOptions::interactive(later()))
+        .await
+        .unwrap_err();
+    assert!(matches!(err, PluginError::DatabaseBusy { .. }), "{err:?}");
+    assert!(err.is_unavailable());
     // The mark belongs to that call alone.
     h.manager
         .call_raw(PLUGIN, "mark", vec![], CallOptions::interactive(later()))
         .await
         .expect("the next call runs");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_failed_call_logs_one_line_and_an_unavailable_one_logs_nothing() {
+    let logs = crate::test_logs::captured();
+    let h = Harness::new(2);
+    // A plugin of its own: the failure line spends the plugin's log budget.
+    h.load_also("fails");
+    for func in ["busy", "db_down", "db_busy", "broken"] {
+        h.manager
+            .call_raw("fails", func, vec![], CallOptions::interactive(later()))
+            .await
+            .unwrap_err();
+    }
+    // Other tests log too, so only the events naming these calls count, at
+    // the levels a deployment logs.
+    let logs = logs.lock();
+    let naming = |func: &str| -> Vec<crate::test_logs::Logged> {
+        logs.iter()
+            .filter(|l| {
+                l.level <= tracing::Level::INFO
+                    && l.text.contains("plugin_id=fails")
+                    && l.text.contains(func)
+            })
+            .cloned()
+            .collect()
+    };
+    // A call the host could not serve now is the caller's answer, not a fault.
+    for func in ["busy", "db_down", "db_busy"] {
+        assert_eq!(naming(func), vec![], "{func}");
+    }
+    // A failure is one line, without the wasm backtrace.
+    let broken = naming("broken");
+    assert_eq!(broken.len(), 1, "{broken:#?}");
+    let line = &broken[0];
+    assert_eq!(line.level, tracing::Level::WARN);
+    assert!(!line.text.contains('\n'), "{}", line.text);
+    assert!(
+        line.text.contains("the host function is broken"),
+        "{}",
+        line.text
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_guests_log_lines_name_the_plugin_are_bounded_and_never_read_as_the_hosts_errors() {
+    let logs = crate::test_logs::captured();
+    let h = Harness::new(2);
+    h.load_also("chatty");
+    h.manager
+        .call_raw(
+            "chatty",
+            "log_lines",
+            vec![],
+            CallOptions::interactive(later()),
+        )
+        .await
+        .expect("the guest logs and returns");
+    let logs = logs.lock();
+    let lines: Vec<_> = logs
+        .iter()
+        .filter(|l| l.text.contains("plugin_id=chatty") && l.text.contains("guest_level"))
+        .collect();
+    // The guest logged three lines through extism's `log_error`.
+    assert_eq!(lines.len(), 3, "{lines:#?}");
+    for line in lines {
+        assert_eq!(line.target, crate::guest_log::TARGET);
+        assert_eq!(line.level, tracing::Level::WARN, "never the host's ERROR");
+        assert!(line.text.contains("guest_level=error"), "{}", line.text);
+        assert!(
+            line.text.len() < crate::guest_log::MAX_LINE_BYTES + 200,
+            "{}",
+            line.text.len()
+        );
+        assert!(line.text.contains("more bytes]"), "{}", &line.text[..80]);
+    }
 }
