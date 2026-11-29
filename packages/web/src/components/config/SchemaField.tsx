@@ -33,6 +33,7 @@ import {
   isClearMarker,
   isNewItem,
   isSecretRef,
+  showsDefault,
   storedRef,
   valueText,
 } from './utils';
@@ -172,7 +173,7 @@ export function SchemaField({
     if (isFieldExplicit || isFieldDirty) return null;
     if (inheritedResult)
       return <InheritedBadge source={inheritedResult.source} />;
-    return <DefaultBadge />;
+    return showsDefault(prop) ? <DefaultBadge /> : null;
   })();
 
   const annotation = (() => {

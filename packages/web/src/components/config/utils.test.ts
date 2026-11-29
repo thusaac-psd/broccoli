@@ -14,6 +14,7 @@ import {
   pathSteps,
   serverFieldErrors,
   setAtPath,
+  showsDefault,
   storedRef,
   validateAll,
   validateField,
@@ -385,4 +386,13 @@ test('a secret the server says a write never read has no stored value to keep', 
   assert.deepEqual(serverFieldErrors(refusal)['stations.0.token'], {
     key: 'config.validation.secretNotStoredRequired',
   });
+});
+
+test('an unset secret with no default does not say it holds its default', () => {
+  assert.equal(showsDefault({ type: 'string', writeOnly: true }), false);
+  assert.equal(
+    showsDefault({ type: 'string', writeOnly: true, default: 'x' }),
+    true,
+  );
+  assert.equal(showsDefault({ type: 'string' }), true);
 });

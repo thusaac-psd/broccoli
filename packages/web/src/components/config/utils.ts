@@ -406,6 +406,14 @@ export function defaultText(
 }
 
 /**
+ * Whether an unset field that inherits nothing says it holds its default. A
+ * secret with no default has none to hold: unset, it holds nothing.
+ */
+export function showsDefault(prop: JsonSchemaProperty): boolean {
+  return prop.writeOnly !== true || prop.default !== undefined;
+}
+
+/**
  * The field of a loaded array item that records the key it was saved
  * under. A keyed array's secret belongs to the item, so the form tells the
  * items it read from the server from those added since: an item whose key
