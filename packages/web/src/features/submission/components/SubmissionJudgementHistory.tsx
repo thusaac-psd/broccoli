@@ -1,9 +1,10 @@
 import {
-  judgeErrorText,
+  errorCodeText,
   useApiClient,
   useErrorMessage,
 } from '@broccoli/web-sdk/api';
 import { useAuth } from '@broccoli/web-sdk/auth';
+import { useQueryState } from '@broccoli/web-sdk/hooks';
 import { useFormat, useTranslation } from '@broccoli/web-sdk/i18n';
 import {
   SUBMISSION_REJUDGE,
@@ -11,10 +12,15 @@ import {
 } from '@broccoli/web-sdk/permissions';
 import type { SubmissionJudgement } from '@broccoli/web-sdk/submission';
 import {
+  getVerdictBadge,
+  submissionViewKeys,
+} from '@broccoli/web-sdk/submission';
+import {
   Badge,
   Button,
   QueryErrorState,
   TextPreview,
+  useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -31,13 +37,14 @@ import { toast } from 'sonner';
 
 import { useSystemOverview } from '@/features/system/hooks/useSystemOverview';
 
-import { getVerdictBadge } from '../utils/verdict';
 import { SubmissionTestCases } from './SubmissionTestCases';
 import { testCaseDiffStatus } from './testCaseDiff';
 
 const NO_JUDGEMENTS: SubmissionJudgement[] = [];
 
 const PRESERVE_TARGET_WORKER = '__preserve__';
+/** The note, never a choice, that the live workers could not load. */
+const WORKERS_FAILED = '__workers-failed__';
 
 interface Props {
   submissionId: number;
@@ -49,6 +56,7 @@ export function SubmissionJudgementHistory({ submissionId }: Props) {
   const { user } = useAuth();
   const apiClient = useApiClient();
   const queryClient = useQueryClient();
+  const [confirm, confirmDialog] = useConfirmDialog();
   const canRejudge = !!user?.permissions.includes(SUBMISSION_REJUDGE);
   // Judgement version history (including pending regrade candidates) is a
   // judging-operations view. Contestants must only ever see the current
@@ -63,11 +71,11 @@ export function SubmissionJudgementHistory({ submissionId }: Props) {
   // Worker list only feeds the admin worker-pin dropdown below, so only fetch
   // (and poll) it for system admins. Without this gate the admin-only overview
   // endpoint 403-loops for every contestant viewing a submission.
-  const { data: systemOverview } = useSystemOverview({ enabled: canPinWorker });
-  const liveWorkers = systemOverview?.workers ?? [];
+  const overview = useSystemOverview({ enabled: canPinWorker });
+  const liveWorkers = overview.data?.workers;
 
   const judgementsQuery = useQuery({
-    queryKey: ['submission-judgements', submissionId],
+    queryKey: submissionViewKeys.judgements(submissionId),
     enabled: canViewHistory,
     queryFn: async () => {
       const { data, error } = await apiClient.GET(
@@ -80,7 +88,8 @@ export function SubmissionJudgementHistory({ submissionId }: Props) {
       return data;
     },
   });
-  const isLoading = judgementsQuery.isLoading;
+  const judgementsState = useQueryState(judgementsQuery);
+  const isLoading = judgementsState.status === 'loading';
   const judgements = judgementsQuery.data ?? NO_JUDGEMENTS;
 
   const currentJudgement = useMemo(
@@ -102,10 +111,10 @@ export function SubmissionJudgementHistory({ submissionId }: Props) {
 
   const invalidate = async () => {
     await queryClient.invalidateQueries({
-      queryKey: ['submission', submissionId],
+      queryKey: submissionViewKeys.detail(submissionId),
     });
     await queryClient.invalidateQueries({
-      queryKey: ['submission-judgements', submissionId],
+      queryKey: submissionViewKeys.judgements(submissionId),
     });
   };
 
@@ -136,22 +145,39 @@ export function SubmissionJudgementHistory({ submissionId }: Props) {
     },
   });
 
-  const applyMutation = useMutation({
-    mutationFn: async (judgementId: number) => {
-      const { data, error } = await apiClient.POST(
-        '/submissions/{id}/judgements/{judgement_id}/apply',
-        {
-          params: { path: { id: submissionId, judgement_id: judgementId } },
+  const apply = async (judgementId: number, force: boolean) => {
+    const { data, error } = await apiClient.POST(
+      '/submissions/{id}/judgements/{judgement_id}/apply',
+      {
+        params: {
+          path: { id: submissionId, judgement_id: judgementId },
+          query: { force },
         },
-      );
-      if (error) throw error;
-      return data;
-    },
-    onSuccess: async () => {
-      toast.success(t('submissionDetail.judgementApplied'));
-      await invalidate();
-    },
-    onError: (error) => {
+      },
+    );
+    if (error) throw error;
+    toast.success(t('submissionDetail.judgementApplied'));
+    await invalidate();
+    return data;
+  };
+
+  const applyMutation = useMutation({
+    mutationFn: (judgementId: number) => apply(judgementId, false),
+    onError: (error, judgementId) => {
+      // Judged against inputs the problem has changed since: applied only
+      // once the user confirms it.
+      if (
+        (error as { code?: string } | null)?.code === 'JUDGED_ON_OTHER_INPUTS'
+      ) {
+        confirm({
+          title: t('submissionDetail.applyOtherInputs'),
+          description: errorMessage(error, t('submissionDetail.applyError')),
+          confirmLabel: t('submissionDetail.applyVersion'),
+          failureMessage: t('submissionDetail.applyError'),
+          onConfirm: () => apply(judgementId, true),
+        });
+        return;
+      }
       toast.error(errorMessage(error, t('submissionDetail.applyError')));
     },
   });
@@ -179,6 +205,7 @@ export function SubmissionJudgementHistory({ submissionId }: Props) {
 
   return (
     <div className="rounded-lg border bg-card px-6 py-5">
+      {confirmDialog}
       <div className="flex flex-wrap items-center gap-3">
         <h2 className="text-sm font-semibold">
           {t('submissionDetail.versions')}
@@ -201,11 +228,16 @@ export function SubmissionJudgementHistory({ submissionId }: Props) {
                 <option value="">
                   {t('submissionDetail.workerSharedPool')}
                 </option>
-                {liveWorkers.map((worker) => (
+                {liveWorkers?.map((worker) => (
                   <option key={worker.id} value={worker.id}>
                     {worker.id}
                   </option>
                 ))}
+                {overview.isError && (
+                  <option value={WORKERS_FAILED} disabled>
+                    {t('submissionDetail.workersUnavailable')}
+                  </option>
+                )}
               </select>
             )}
             <Button
@@ -233,12 +265,10 @@ export function SubmissionJudgementHistory({ submissionId }: Props) {
         )}
       </div>
 
-      {judgementsQuery.isError && !judgementsQuery.data && (
+      {judgementsState.status === 'error' && (
         <QueryErrorState
           className="py-6"
-          error={judgementsQuery.error}
-          retry={() => void judgementsQuery.refetch()}
-          retrying={judgementsQuery.isFetching}
+          state={judgementsState}
           failure={t('submissionDetail.versionsLoadFailed')}
         />
       )}
@@ -285,11 +315,11 @@ function JudgementRow({
 }) {
   const { t, lookup } = useTranslation();
   const format = useFormat();
-  const { label, variant } = getVerdictBadge(judgement, t);
+  const { label, variant } = getVerdictBadge(judgement, { t, lookup });
 
   // The code's translation, when the packs have one.
-  const errorCodeText = judgement.error_code
-    ? judgeErrorText(judgement.error_code, { lookup })
+  const errorText = judgement.error_code
+    ? errorCodeText(judgement.error_code, { lookup })
     : undefined;
 
   const detailsVisible =
@@ -352,6 +382,16 @@ function JudgementRow({
             {t('submissionDetail.configIssues.badge')}
           </Badge>
         )}
+        {judgement.judged_on_earlier_inputs && (
+          <Badge
+            variant="outline"
+            className="gap-1 border-amber-500/60 text-amber-700 dark:text-amber-300"
+            title={t('submissionDetail.earlierInputs.judged')}
+          >
+            <AlertTriangle className="h-3 w-3" />
+            {t('submissionDetail.earlierInputs.badge')}
+          </Badge>
+        )}
         {judgement.target_worker_id && (
           <Badge variant="outline" className="font-mono">
             {judgement.target_worker_id}
@@ -365,17 +405,21 @@ function JudgementRow({
             {formatNumber(judgement.score)} {t('result.pointsUnit')}
           </span>
         )}
-        {canManage && !judgement.is_current && judgement.is_finalized && (
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={applying}
-            onClick={onApply}
-          >
-            <Check className="mr-1 h-4 w-4" />
-            {t('submissionDetail.applyVersion')}
-          </Button>
-        )}
+        {canManage &&
+          !judgement.is_current &&
+          judgement.is_finalized &&
+          // A superseded judgement never got a result to apply.
+          judgement.status !== 'Superseded' && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={applying}
+              onClick={onApply}
+            >
+              <Check className="mr-1 h-4 w-4" />
+              {t('submissionDetail.applyVersion')}
+            </Button>
+          )}
         {canManage && !judgement.is_current && judgement.is_finalized && (
           <Button
             size="sm"
@@ -404,7 +448,7 @@ function JudgementRow({
               {judgement.error_code && (
                 <div className="text-xs text-muted-foreground">
                   {t('submissionDetail.errorCode')}: {judgement.error_code}
-                  {errorCodeText && <> ({errorCodeText})</>}
+                  {errorText && <> ({errorText})</>}
                 </div>
               )}
               {judgement.error_message && (

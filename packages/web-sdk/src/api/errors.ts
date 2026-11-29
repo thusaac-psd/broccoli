@@ -1,5 +1,8 @@
 import type { components } from '@/api/schema';
 
+import { formatList } from '../i18n/format.ts';
+import { pluginName } from '../i18n/labels.ts';
+
 /**
  * The `{ code, message, details? }` error envelope returned by every API
  * endpoint on failure. Mirrors the server's `ErrorBody` schema component.
@@ -21,28 +24,48 @@ export const HTTP_ERROR = 'HTTP_ERROR';
  * request failed: `status` is the HTTP status, or null when no answer came
  * (`code` is then `NETWORK_ERROR`). `message` is the server's own text, for
  * logs and as secondary detail; what the user reads comes from
- * `describeError`.
+ * `describeError`. `retryAfterMs` is the answer's `Retry-After`, the
+ * soonest the server asks to be asked again, or null without one.
  */
 export class RequestError extends Error implements ApiError {
   readonly status: number | null;
   readonly code: string;
   readonly details?: unknown;
+  readonly retryAfterMs: number | null;
 
   constructor(
     status: number | null,
     code: string,
     message = '',
     details?: unknown,
+    retryAfterMs: number | null = null,
   ) {
     super(message);
     this.name = 'RequestError';
     this.status = status;
     this.code = code;
     this.details = details;
+    this.retryAfterMs = retryAfterMs;
   }
 
-  /** The error for an answer with `status` and the parsed `body`. */
-  static fromBody(status: number, body: unknown): RequestError {
+  /** The error for the error answer `response`, whose parsed body is `body`. */
+  static fromResponse(response: Response, body: unknown): RequestError {
+    return RequestError.fromBody(
+      response.status,
+      body,
+      parseRetryAfter(response.headers.get('retry-after')),
+    );
+  }
+
+  /**
+   * The error for an answer with `status` and the parsed `body`, and the
+   * `retryAfterMs` its `Retry-After` asks for.
+   */
+  static fromBody(
+    status: number,
+    body: unknown,
+    retryAfterMs: number | null = null,
+  ): RequestError {
     const fields =
       typeof body === 'object' && body !== null
         ? (body as Record<string, unknown>)
@@ -55,6 +78,7 @@ export class RequestError extends Error implements ApiError {
       typeof fields.code === 'string' ? fields.code : HTTP_ERROR,
       message ?? '',
       fields.details,
+      retryAfterMs,
     );
   }
 
@@ -64,6 +88,21 @@ export class RequestError extends Error implements ApiError {
     if (cause !== undefined) (error as { cause?: unknown }).cause = cause;
     return error;
   }
+}
+
+/**
+ * A `Retry-After` header in milliseconds. The server sends whole seconds; an
+ * HTTP date names an instant on the server's clock, which the browser's
+ * cannot be compared with, so it counts as no header.
+ */
+function parseRetryAfter(header: string | null): number | null {
+  if (header === null || !/^\s*\d+\s*$/.test(header)) return null;
+  return Number(header) * 1_000;
+}
+
+/** The `Retry-After` of a failure in milliseconds, or null without one. */
+export function retryAfterOf(err: unknown): number | null {
+  return err instanceof RequestError ? err.retryAfterMs : null;
 }
 
 /**
@@ -86,7 +125,7 @@ export async function toRequestError(
     .clone()
     .json()
     .catch(() => undefined);
-  return RequestError.fromBody(response.status, body);
+  return RequestError.fromResponse(response, body);
 }
 
 /**
@@ -165,6 +204,18 @@ export function errorKind(err: unknown): ErrorKind {
 }
 
 /**
+ * `null` for a failure that refuses this viewer the resource (403, 404): the
+ * view has nothing to show them, such as a participant's panel on the page
+ * of a contest they do not take part in. Any other failure is rethrown, as
+ * `promise.catch(nothingForThisViewer)` keeps it.
+ */
+export function nothingForThisViewer(err: unknown): null {
+  const kind = errorKind(err);
+  if (kind === 'forbidden' || kind === 'notFound') return null;
+  throw err;
+}
+
+/**
  * Whether `err` is a temporary error: show it as "busy, retrying" and retry,
  * never as a failure of the request.
  */
@@ -174,45 +225,38 @@ export function isTemporaryApiError(err: unknown): boolean {
 
 /** The translation lookups `describeError` needs (from `useTranslation`). */
 export interface ErrorTranslator {
+  /** The UI language, for the lists a message names. */
+  locale: string;
   lookup: (
     key: string,
     params?: Record<string, string | number>,
   ) => string | undefined;
 }
 
-/** The catalog key that translates the error code `code`. */
+/**
+ * The catalog key that translates the error code `code`. The host sends a
+ * plugin's code as `<plugin id>.<CODE>` (a plugin id holds no `.`), whether a
+ * plugin route or hook refused the request or a judgement or code run
+ * records it: its translation is `<plugin id>.apiError.<CODE>` in that
+ * plugin's pack, and only there, so a plugin's code never reads as the
+ * host's condition of the same name. A code without a plugin id is the
+ * host's own, translated by `apiError.<CODE>`.
+ */
 export function errorCodeKey(code: string): string {
-  return `apiError.${code}`;
-}
-
-/**
- * The catalog keys that translate the error code a judgement or code run
- * records. The host records a plugin's code as `<plugin id>.<CODE>` (a plugin
- * id holds no `.`): its translation is `<plugin id>.apiError.<CODE>` in that
- * plugin's pack, and only there, so a plugin's code never reads as the host's
- * fault of the same name. A code without a plugin id is the host's own,
- * translated by `apiError.<CODE>`.
- */
-export function judgeErrorCodeKeys(code: string): string[] {
   const dot = code.indexOf('.');
-  if (dot <= 0) return [errorCodeKey(code)];
-  return [`${code.slice(0, dot)}.${errorCodeKey(code.slice(dot + 1))}`];
+  if (dot <= 0) return `apiError.${code}`;
+  return `${code.slice(0, dot)}.apiError.${code.slice(dot + 1)}`;
 }
 
 /**
- * The translation of the error code a judgement or code run records
- * (`judgeErrorCodeKeys`), or `undefined` when no pack has one, for the
- * caller's generic message.
+ * The translation of the error code `code` (`errorCodeKey`), or `undefined`
+ * when no pack has one, for the caller's generic message.
  */
-export function judgeErrorText(
+export function errorCodeText(
   code: string,
-  { lookup }: ErrorTranslator,
+  { lookup }: Pick<ErrorTranslator, 'lookup'>,
 ): string | undefined {
-  for (const key of judgeErrorCodeKeys(code)) {
-    const text = lookup(key);
-    if (text) return text;
-  }
-  return undefined;
+  return lookup(errorCodeKey(code)) || undefined;
 }
 
 /** The catalog key of the generic message for an `ErrorKind`. */
@@ -222,17 +266,25 @@ export function errorKindKey(kind: ErrorKind): string {
 
 /**
  * `details` as message parameters: its top-level strings and numbers, and its
- * lists of them (such as the `usernames` a conflict names) joined by commas.
+ * lists of them (such as the `usernames` a conflict names) joined as the
+ * UI language lists names (`formatList`).
+ * A `plugin_id` is also given as `plugin`, the plugin's name (`pluginName`).
  */
-function detailParams(details: unknown): Record<string, string | number> {
+function detailParams(
+  details: unknown,
+  { lookup, locale }: ErrorTranslator,
+): Record<string, string | number> {
   const params: Record<string, string | number> = {};
   if (typeof details !== 'object' || details === null) return params;
   for (const [key, value] of Object.entries(details)) {
     if (typeof value === 'string' || typeof value === 'number') {
       params[key] = value;
     } else if (Array.isArray(value) && value.every(isScalar)) {
-      params[key] = value.join(', ');
+      params[key] = formatList(value.map(String), locale);
     }
+  }
+  if (typeof params.plugin_id === 'string') {
+    params.plugin = pluginName(lookup, params.plugin_id);
   }
   return params;
 }
@@ -248,39 +300,82 @@ export interface ErrorDescription {
   message: string;
 }
 
+/** Whether `kind` is a refusal: the server answered, and said no. */
+function isRefusal(kind: ErrorKind): boolean {
+  switch (kind) {
+    case 'unauthenticated':
+    case 'forbidden':
+    case 'notFound':
+    case 'rateLimited':
+    case 'conflict':
+    case 'invalid':
+      return true;
+    case 'network':
+    case 'temporary':
+    case 'server':
+      return false;
+  }
+}
+
 /**
- * Describe `err` for the user, in their language, never in the server's
- * English:
+ * Whether asking again, as it is, can succeed: no answer, a busy or broken
+ * server, a rate limit that lapses. Only these offer the user a retry.
+ */
+export function retryCanFix(kind: ErrorKind): boolean {
+  switch (kind) {
+    case 'network':
+    case 'temporary':
+    case 'rateLimited':
+    case 'server':
+      return true;
+    case 'unauthenticated':
+    case 'forbidden':
+    case 'notFound':
+    case 'conflict':
+    case 'invalid':
+      return false;
+  }
+}
+
+/**
+ * Describe `err` for the user, in their language:
  *
- * 1. The translation of its code (`apiError.<CODE>`), from the host catalog
- *    or the pack of the plugin that sent it, with the error's `details` as
- *    parameters.
- * 2. For a refusal without one (`invalid`, `conflict`), `failure`: what the
- *    caller was doing went wrong ("Could not save the problem"), followed by
- *    the server's own text as detail, which helps whoever set things up.
- * 3. Otherwise the generic message for its kind ("The server cannot be
- *    reached"), which says more than `failure` would.
+ * 1. The translation of its code (`errorCodeKey`): a host code from the
+ *    host catalog, a plugin's only from that plugin's pack, with the error's
+ *    `details` as parameters.
+ * 2. For a refusal without one (any 4xx) where the server said why,
+ *    `failure`, what the caller was doing ("Could not print"), followed by
+ *    the server's own words ("Print limit reached"): they are specific, and
+ *    a generic text for the kind could only guess.
+ * 3. For a refusal the server said nothing about, the generic message for
+ *    its kind ("You do not have permission to do this"), or `failure` for a
+ *    bad request or a conflict, which their kind says nothing more about.
+ * 4. For no answer or a server failure, the generic message for its kind
+ *    ("The server cannot be reached"), never the server's internal text.
  */
 export function describeError(
   err: unknown,
   failure: string,
-  { lookup }: ErrorTranslator,
+  translator: ErrorTranslator,
 ): ErrorDescription {
+  const { lookup } = translator;
   const kind = errorKind(err);
   if (err instanceof TranslatedError) return { kind, message: err.message };
   const parsed = parseApiError(err);
   const byCode =
-    parsed && lookup(errorCodeKey(parsed.code), detailParams(parsed.details));
+    parsed &&
+    lookup(errorCodeKey(parsed.code), detailParams(parsed.details, translator));
   if (byCode) return { kind, message: byCode };
-  if (kind === 'invalid' || kind === 'conflict') {
-    const detail = parsed?.message;
+  const detail = parsed?.message;
+  if (isRefusal(kind) && detail) {
     return {
       kind,
-      message: detail
-        ? (lookup('apiError.withDetail', { message: failure, detail }) ??
-          `${failure} (${detail})`)
-        : failure,
+      message:
+        lookup('apiError.withDetail', { message: failure, detail }) ??
+        `${failure} (${detail})`,
     };
   }
+  if (kind === 'invalid' || kind === 'conflict')
+    return { kind, message: failure };
   return { kind, message: lookup(errorKindKey(kind)) ?? failure };
 }

@@ -1,13 +1,10 @@
-import type { I18nContextValue } from '@broccoli/web-sdk/i18n';
-import {
-  getStatusLabel,
-  type PluginOutage,
-  type ShownStatus,
-  type Verdict,
-  type Withheld,
-  withheldLabel,
-} from '@broccoli/web-sdk/submission';
-import type { BadgeProps } from '@broccoli/web-sdk/ui';
+import type { I18nContextValue } from '@/i18n';
+import type { SubmissionOutcome } from '@/submission/progress';
+import type { ShownStatus, Verdict } from '@/submission/types';
+import type { BadgeProps } from '@/ui/badge';
+
+import { closedByText } from './closed-by.ts';
+import { getStatusLabel, withheldLabel } from './utils.ts';
 
 type BadgeVariant = NonNullable<BadgeProps['variant']>;
 
@@ -58,35 +55,39 @@ function getVerdictVariant(verdict: Verdict): BadgeVariant {
 }
 
 /** What decides the badge of a submission's outcome, as its responses carry it. */
-export interface VerdictOutcome {
+export interface VerdictOutcome extends SubmissionOutcome {
   verdict?: Verdict | null;
-  status?: ShownStatus;
-  withheld?: Withheld | null;
-  /** Set while the submission waits for its contest type's provider. */
-  plugin_outage?: PluginOutage | null;
 }
+
+/**
+ * A `VerdictOutcome` copied into a row of a list: every field is required, so
+ * a row built from a response cannot leave one out (and show a parked or
+ * withheld submission as being judged).
+ */
+export type RowOutcome = {
+  [K in keyof Required<VerdictOutcome>]: VerdictOutcome[K];
+};
 
 /**
  * The badge of a submission's outcome. A withheld outcome (`status` `null`)
  * says why it is withheld (`withheld`), never that it is still running; a
- * submission waiting for its contest's plugin says so, never just "Queued".
+ * parked submission names the plugin that parks it and its role
+ * (`closedByText`), never just "Queued".
  */
 export function getVerdictBadge(
-  { verdict, status, withheld, plugin_outage }: VerdictOutcome,
-  t: I18nContextValue['t'],
+  { verdict, status, withheld, parked_by }: VerdictOutcome,
+  i18n: Pick<I18nContextValue, 't' | 'lookup'>,
 ): {
   label: string;
   variant: BadgeVariant;
 } {
+  const { t } = i18n;
   if (status == null) {
-    return { label: withheldLabel(withheld, t), variant: 'outline' };
+    return { label: withheldLabel(withheld, i18n), variant: 'outline' };
   }
-  if (plugin_outage) {
+  if (parked_by) {
     return {
-      label:
-        plugin_outage.state === 'disabled'
-          ? t('submissions.waitingForPlugin.disabled')
-          : t('submissions.waitingForPlugin.unavailable'),
+      label: closedByText(parked_by, 'parked', i18n),
       variant: 'outline',
     };
   }
@@ -99,6 +100,9 @@ export function getVerdictBadge(
   if (status === 'SystemError') {
     return { label: t('result.systemError'), variant: 'secondary' };
   }
+  if (status === 'Superseded') {
+    return { label: t('result.superseded'), variant: 'outline' };
+  }
   if (!verdict) {
     return { label: getStatusLabel(status, t), variant: 'outline' };
   }
@@ -106,6 +110,32 @@ export function getVerdictBadge(
     label: getVerdictLabel(verdict, t),
     variant: getVerdictVariant(verdict),
   };
+}
+
+/**
+ * What a submission being judged shows beside its spinner. A queued one
+ * waits for a judge (no worker may be taking work at all), so it never
+ * reads as being judged.
+ */
+export function progressLabel(
+  status: ShownStatus,
+  t: I18nContextValue['t'],
+): string {
+  switch (status) {
+    case 'Queued':
+      return t('result.waitingForJudge');
+    case 'Compiling':
+      return t('result.compiling');
+    case 'Pending':
+    case 'Running':
+    case 'Judged':
+    case 'CompilationError':
+    case 'SystemError':
+    case 'Superseded':
+    case null:
+    case undefined:
+      return t('result.judging');
+  }
 }
 
 export function verdictToString(verdict: Verdict): string;

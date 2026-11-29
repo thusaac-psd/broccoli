@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { RequestError } from '../api/errors.ts';
-import { POLL_BACKOFF_MAX_MS, pollInterval } from './poll.ts';
+import { nextPollDelay, POLL_BACKOFF_MAX_MS, pollInterval } from './poll.ts';
 
 interface Data {
   done: boolean;
@@ -106,4 +106,101 @@ test('a failure asking again cannot change stops polling, loaded or not', () => 
     );
     assert.equal(every(polled({ error, errorUpdateCount: 1 })), false);
   }
+});
+
+test('a failing poll waits a jittered backoff, never less than its pace', () => {
+  assert.equal(nextPollDelay(1_000, 0, { random: () => 0 }), 1_000);
+  // Equal jitter: somewhere in the upper half of the doubled wait.
+  assert.equal(nextPollDelay(1_000, 3, { random: () => 0 }), 4_000);
+  assert.equal(nextPollDelay(1_000, 3, { random: () => 1 }), 8_000);
+  assert.equal(
+    nextPollDelay(1_000, 20, { random: () => 1 }),
+    POLL_BACKOFF_MAX_MS,
+  );
+  assert.equal(
+    nextPollDelay(1_000, 20, { random: () => 0 }),
+    POLL_BACKOFF_MAX_MS / 2,
+  );
+  assert.equal(nextPollDelay(60_000, 5, { random: () => 0 }), 60_000);
+});
+
+test('a failing poll keeps its jittered wait however often it is asked', () => {
+  // TanStack asks for the interval on every render and restarts its timer
+  // whenever the answer changes: a wait drawn anew each time would never end.
+  let draws = 0;
+  const jittered = pollInterval<Data>(1_000, {
+    random: () => [0, 1][draws++ % 2],
+  });
+  const query = polled({
+    data: { done: false },
+    error: serverError,
+    dataUpdateCount: 1,
+    errorUpdateCount: 3,
+  });
+  const first = jittered(query);
+  assert.equal(jittered(query), first);
+  assert.equal(jittered(query), first);
+  // The next failure draws its wait afresh.
+  const drawn = draws;
+  query.state.errorUpdateCount += 1;
+  jittered(query);
+  assert.equal(draws, drawn + 1);
+});
+
+test('a poll that has never loaded keeps asking whatever its pace says', () => {
+  // Every caller's pace, whether a number or a function of the data, may
+  // say `false` while there is no data ("not yet"): with nothing on screen
+  // and a failure, the poll asks again by the shared backoff all the same.
+  const stops = pollInterval<Data>(() => false, { random: () => 1 });
+  const temporary = new RequestError(503, 'PLUGIN_UNAVAILABLE');
+  for (const error of [serverError, temporary, RequestError.network()]) {
+    const query = polled({});
+    const fail = () => {
+      query.state.error = error;
+      query.state.errorUpdateCount += 1;
+      return stops(query);
+    };
+    const waits = Array.from({ length: 12 }, fail);
+    assert.ok(
+      waits.every((wait) => typeof wait === 'number' && wait > 0),
+      String(waits),
+    );
+    assert.equal(waits.at(-1), POLL_BACKOFF_MAX_MS);
+  }
+  // A refusal asking again cannot change still stops.
+  assert.equal(
+    stops(
+      polled({ error: RequestError.fromBody(403, {}), errorUpdateCount: 1 }),
+    ),
+    false,
+  );
+  // With data on screen, the caller's `false` stops as before.
+  assert.equal(
+    stops(
+      polled({
+        data: { done: true },
+        error: serverError,
+        dataUpdateCount: 1,
+        errorUpdateCount: 1,
+      }),
+    ),
+    false,
+  );
+});
+
+test("a failing poll waits at least the server's Retry-After, spread across seats", () => {
+  const busy = new RequestError(503, 'QUEUE_OVERLOADED', '', undefined, 10_000);
+  assert.equal(
+    nextPollDelay(1_000, 1, { random: () => 0, error: busy }),
+    10_000,
+  );
+  assert.equal(
+    nextPollDelay(1_000, 1, { random: () => 1, error: busy }),
+    20_000,
+  );
+  // A backoff already longer than Retry-After stands.
+  assert.equal(
+    nextPollDelay(1_000, 20, { random: () => 1, error: busy }),
+    POLL_BACKOFF_MAX_MS,
+  );
 });

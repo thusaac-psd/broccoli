@@ -1,3 +1,8 @@
+import type {
+  QueryFailure,
+  QueryState,
+  RegistryChoice,
+} from '@broccoli/web-sdk/hooks';
 import { Slot } from '@broccoli/web-sdk/slot';
 import type {
   Submission,
@@ -5,6 +10,7 @@ import type {
 } from '@broccoli/web-sdk/submission';
 
 import { CodeEditor, type EditorFile } from '@/components/CodeEditor';
+import type { ProblemLanguages } from '@/features/problem/utils/submit-closure';
 import { RecentSubmissionOverview } from '@/features/submission/components/RecentSubmissionOverview';
 import { TargetWorkerSelector } from '@/features/submission/components/TargetWorkerSelector';
 import type { SubmissionEntry } from '@/features/submission/hooks/use-submissions';
@@ -22,11 +28,13 @@ interface ProblemCodingTabProps {
   storageKey: string;
   contestType: string;
   onContestTypeChange?: (value: string) => void;
-  contestTypes?: string[];
+  /** The contest types to judge a practice submission as, the chosen one kept. */
+  contestTypes?: RegistryChoice[];
   submissionFormat?: Record<string, string[]> | null;
+  languages: QueryState<ProblemLanguages>;
   latestSubmission: Submission | null;
   submissionHistory: SubmissionSummary[];
-  submissionHistoryError: { error: unknown; retry: () => void } | null;
+  submissionHistoryError: QueryFailure | null;
   submissions?: SubmissionEntry[];
   isSubmitting: boolean;
   overviewVisibleCount?: number;
@@ -52,6 +60,7 @@ export function ProblemCodingTab({
   onContestTypeChange,
   contestTypes,
   submissionFormat,
+  languages,
   latestSubmission,
   submissionHistory,
   submissionHistoryError,
@@ -93,6 +102,7 @@ export function ProblemCodingTab({
           onContestTypeChange={onContestTypeChange}
           contestTypes={contestTypes}
           submissionFormat={submissionFormat}
+          languages={languages}
         />
       </div>
 

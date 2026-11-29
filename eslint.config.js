@@ -13,6 +13,7 @@ import reactX from 'eslint-plugin-react-x';
 import globals from 'globals';
 
 import a11y from './eslint-rules/a11y.js';
+import query from './eslint-rules/query.js';
 
 export default defineConfig([
   // Base config for all files
@@ -57,6 +58,18 @@ export default defineConfig([
       'import/newline-after-import': 'warn',
       'import/no-duplicates': 'warn',
       'tsdoc/syntax': 'warn',
+      // A switch over a union names every member, a default included: a
+      // member the API or a plugin adds to a generated union fails the lint
+      // where it would otherwise fall to a default silently. A default that
+      // stays (for a value from a newer server) asserts `satisfies never`.
+      '@typescript-eslint/switch-exhaustiveness-check': [
+        'error',
+        {
+          considerDefaultExhaustiveForUnions: false,
+          allowDefaultCaseForExhaustiveSwitch: true,
+          requireDefaultForNonUnion: false,
+        },
+      ],
     },
   },
 
@@ -162,6 +175,19 @@ export default defineConfig([
       'a11y/input-label': 'error',
       'a11y/select-label': 'error',
       'a11y/text-token-opacity': 'error',
+    },
+  },
+
+  // A query's data is read with a fallback only where its state is shown.
+  {
+    files: [
+      'packages/web/src/**/*.{ts,tsx}',
+      'packages/web-sdk/src/**/*.{ts,tsx}',
+      'plugins/*/frontend/src/**/*.{ts,tsx}',
+    ],
+    plugins: { query },
+    rules: {
+      'query/no-defaulted-query-data': 'error',
     },
   },
 
@@ -290,6 +316,23 @@ export default defineConfig([
             "ObjectExpression > Property[key.name='refetchInterval']:not([value.type='CallExpression'][value.callee.name='pollInterval'])",
           message:
             'Poll through pollInterval() from @broccoli/web-sdk/hooks, which backs off while polls fail.',
+        },
+        {
+          // A timer that calls refetch() polls beside the query: every
+          // component that mounts it starts its own, each refetch cancels
+          // the one still in flight, and nothing backs off or spreads seats.
+          selector:
+            "CallExpression[callee.name=/^set(Interval|Timeout)$/] CallExpression:matches([callee.name='refetch'], [callee.property.name='refetch'])",
+          message:
+            "Poll through the query's own refetchInterval with pollInterval() from @broccoli/web-sdk/hooks, never a timer that calls refetch().",
+        },
+        {
+          // A list a user reads is joined the way their language lists
+          // names ("a, b and c", "a、b和c"), never with an English comma.
+          selector:
+            "CallExpression[callee.property.name='join'] > Literal[value=/^(, |; |、|，|；)$/]",
+          message:
+            'Join a list a user reads with useFormat().list (or formatList) from @broccoli/web-sdk/i18n.',
         },
         {
           // A server's `message` is English detail for logs; what the user

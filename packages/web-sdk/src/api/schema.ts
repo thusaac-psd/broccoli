@@ -79,7 +79,7 @@ export interface paths {
     put?: never;
     /**
      * Check a plugin archive without publishing it
-     * @description Validates a tar.gz plugin archive exactly as an upload would and reports what it would publish: the plugin id, version, the host permissions it requests, what the fleet runs under that id now, and the stored configs of the plugin that the archive's config schemas would refuse. Publishes nothing. Requires `plugin:manage` permission.
+     * @description Validates a tar.gz plugin archive exactly as an upload would and reports what it would publish: the plugin id, version, the host permissions it requests, what the fleet runs under that id now, and the stored configs of the plugin that the archive's config schemas would refuse, and, for a language pack, the enabled pack that already provides its locale (publishing it would be refused with LANGUAGE_PACK_TAKEN). Publishes nothing. Requires `plugin:manage` permission.
      */
     post: operations['inspectPluginArchive'];
     delete?: never;
@@ -136,7 +136,7 @@ export interface paths {
     get: operations['getPluginGlobalConfig'];
     /**
      * Create or update config for a namespace on a plugin
-     * @description Stores the config after checking it against the schema the plugin declares for this namespace at this scope, then against the namespace's validate function when the plugin declares one.
+     * @description Stores the config after checking it against the schema the plugin declares for this namespace at this scope, then against the namespace's validate function when the plugin declares one. The validate function refuses what is wrong with the config itself; what the target's data does not meet yet is stored and listed on the config issues.
      */
     put: operations['upsertPluginGlobalConfig'];
     post?: never;
@@ -156,7 +156,7 @@ export interface paths {
     };
     /**
      * List what depends on a plugin right now
-     * @description Returns the contests running now (started, not yet ended, not deleted) whose contest type the plugin registered when it last loaded, so an admin can see what disabling it would stop. The answer is the same whether the plugin is enabled or disabled. Requires `plugin:manage` permission.
+     * @description Returns the contests running now (in their running phase and not deleted) whose contest type the plugin registered when it last loaded, so an admin can see what disabling it would stop. The answer is the same whether the plugin is enabled or disabled. Requires `plugin:manage` permission.
      */
     get: operations['getPluginDependents'];
     put?: never;
@@ -198,7 +198,7 @@ export interface paths {
     put?: never;
     /**
      * Enable a plugin
-     * @description Enables a plugin by its ID on every server replica. Loads it on the serving replica first and records it as enabled only if that succeeds; the other replicas follow within a few seconds. Requires `plugin:manage` permission.
+     * @description Enables a plugin by its ID on every server replica. A replica that has the plugin's files loads it first and records it as enabled only if that succeeds; one that lacks them records it for the replicas that have them. The other replicas follow within a few seconds. Requires `plugin:manage` permission.
      */
     post: operations['enablePlugin'];
     delete?: never;
@@ -296,7 +296,7 @@ export interface paths {
     };
     /**
      * Aggregated system health
-     * @description Returns workers, queue depths, in-progress submissions, and unresolved DLQ count in a single response. While the message queue is unreachable, `queue_state` is `unreachable`, `queues` is empty and `workers` is the list last read, marked by `workers_stale`. Requires `system:view` permission.
+     * @description Returns workers, queue depths, whether the fleet takes work (`intake`), submissions in flight, queued and parked (waiting until every plugin they need, of any kind `Provided` names, has an enabled provider), the unresolved DLQ count, and each server's readiness (`servers`: whether it passes `GET /readyz`, and the plugins it lacks while another server serves them) in a single response. While the message queue is unreachable, `queue_state` is `unreachable`, `queues` is empty and `workers` is the list last read, marked by `workers_stale`. Requires `system:view` permission.
      */
     get: operations['getSystemOverview'];
     put?: never;
@@ -398,7 +398,7 @@ export interface paths {
     put?: never;
     /**
      * Authorize a device code
-     * @description Authorizes a pending device code by entering the user code. Requires the user to be logged in via JWT. The CLI will receive a fresh JWT on its next poll.
+     * @description Authorizes a pending device code by entering the user code. Requires the user to be logged in via JWT. The approval belongs to the caller's sign-in session: if that session ends before the CLI collects the code (a logout, a password reset, a role change, the account's deletion), the approval ends with it. Otherwise the CLI receives a fresh JWT on its next poll.
      */
     post: operations['authorizeDevice'];
     delete?: never;
@@ -438,7 +438,7 @@ export interface paths {
     put?: never;
     /**
      * Poll for device authorization token
-     * @description Polling endpoint for the device code flow. Returns a JWT minted from the approving user's current roles once the device is authorized, consuming the code. Otherwise returns 400 with `error` set to 'authorization_pending' (waiting), 'slow_down' (polled faster than the interval), 'expired_token' (unknown, expired or already collected) or 'access_denied' (the approving user was deleted).
+     * @description Polling endpoint for the device code flow. Returns a JWT minted from the approving user's current roles once the device is authorized, consuming the code. Otherwise returns 400 with `error` set to 'authorization_pending' (waiting), 'slow_down' (polled faster than the interval), 'expired_token' (unknown, expired, already collected, or the sign-in session that approved it has ended) or 'access_denied' (the approval no longer holds when the code is collected).
      */
     post: operations['pollDeviceToken'];
     delete?: never;
@@ -458,7 +458,7 @@ export interface paths {
     put?: never;
     /**
      * Log in and obtain a JWT token
-     * @description Authenticates the user and returns a short-lived JWT access token. Sets a long-lived HttpOnly cookie containing a refresh token. Returns 401 INVALID_CREDENTIALS on wrong username or password.
+     * @description Authenticates the user and returns a short-lived JWT access token. Sets a long-lived HttpOnly cookie containing a refresh token. Returns 401 INVALID_CREDENTIALS on wrong username or password, including a password that was replaced while the sign-in was being checked.
      */
     post: operations['loginUser'];
     delete?: never;
@@ -518,7 +518,7 @@ export interface paths {
     put?: never;
     /**
      * Refresh access token
-     * @description Exchanges a valid HttpOnly refresh token cookie for a new short-lived access token and rotates the cookie. Fails if the user is banned or the token is expired/revoked. A token presented again within 30 seconds of its rotation (a concurrent refresh, or a retry after a lost response) is answered once with a new token pair, provided the token that replaced it has not been used yet (a further replay gets TOKEN_INVALID); presented later, or after its replacement was used, it revokes every refresh token of the user.
+     * @description Exchanges a valid HttpOnly refresh token cookie for a new short-lived access token and rotates the cookie. Fails if the user is banned or the token is expired/revoked. A token presented again within 30 seconds of its rotation (a concurrent refresh, or a retry after a lost response) is answered once with a new token pair, provided the token that replaced it has not been used yet (a further replay gets TOKEN_INVALID); presented later, or after its replacement was used, it is taken as stolen and ends the sign-in session it belongs to: every refresh token of that session is deleted and its access tokens are refused from then on. The user's other sessions stay signed in.
      */
     post: operations['refreshToken'];
     delete?: never;
@@ -674,7 +674,7 @@ export interface paths {
     put?: never;
     /**
      * Create a clarification
-     * @description Users can create questions. Users with `contest:manage` permission can also create announcements and direct messages to specific participants.
+     * @description Participants can ask questions, at most 10 questions and replies a minute each. Users with `contest:manage` permission can also create announcements and direct messages to specific participants.
      */
     post: operations['createClarification'];
     delete?: never;
@@ -714,7 +714,7 @@ export interface paths {
     put?: never;
     /**
      * Reply to a clarification
-     * @description Users with `contest:manage` permission, the question author, or the DM recipient can reply. Multiple replies are allowed. When an admin sets `is_public`, the reply and its question become visible to every participant; `is_public` from anyone else is ignored.
+     * @description Users with `contest:manage` permission, the question author, or the DM recipient can reply. Multiple replies are allowed; a participant's replies count toward the same 10 a minute as their questions. When an admin sets `is_public`, the reply and its question become visible to every participant; `is_public` from anyone else is ignored.
      */
     post: operations['replyClarification'];
     delete?: never;
@@ -760,6 +760,46 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/contests/{id}/config/cascade': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * What each config namespace of a contest reads, and inherits
+     * @description For each config namespace loaded plugins declare at this scope: the config a plugin reads here (`effective`), and what the scopes above give it (`inherited`), with the scope each field comes from. Both come from the cascade rule the plugin SDK reads configs by: each scope that stores the namespace sets the fields it stores (contest problem, contest, problem, the plugin-wide row, then the schema's defaults), and the most specific scope whose row says decides whether it is on.
+     */
+    get: operations['listContestConfigCascade'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/contests/{id}/config/issues': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List what the plugins find wrong with a contest's configs
+     * @description Checks the contest's own configs and those of its problems in it, as listProblemConfigIssues checks a problem's: every stored config, and, for the plugin that provides the contest's type, each namespace with a validate function that has no stored config, with its defaults. A contest config that the contest's problems have since outgrown, or a contest problem with no test cases yet, shows up here.
+     */
+    get: operations['listContestConfigIssues'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/contests/{id}/config/{plugin_id}/{namespace}': {
     parameters: {
       query?: never;
@@ -771,7 +811,7 @@ export interface paths {
     get: operations['getContestConfig'];
     /**
      * Create or update config for a namespace on a contest
-     * @description Stores the config after checking it against the schema the plugin declares for this namespace at this scope, then against the namespace's validate function when the plugin declares one.
+     * @description Stores the config after checking it against the schema the plugin declares for this namespace at this scope, then against the namespace's validate function when the plugin declares one. The validate function refuses what is wrong with the config itself; what the target's data does not meet yet is stored and listed on the config issues.
      */
     put: operations['upsertContestConfig'];
     post?: never;
@@ -1069,6 +1109,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/contests/{id}/problems/{problem_id}/config/cascade': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * What each config namespace of a contest problem reads, and inherits
+     * @description For each config namespace loaded plugins declare at this scope: the config a plugin reads here (`effective`), and what the scopes above give it (`inherited`), with the scope each field comes from. Both come from the cascade rule the plugin SDK reads configs by: each scope that stores the namespace sets the fields it stores (contest problem, contest, problem, the plugin-wide row, then the schema's defaults), and the most specific scope whose row says decides whether it is on.
+     */
+    get: operations['listContestProblemConfigCascade'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/contests/{id}/problems/{problem_id}/config/{plugin_id}/{namespace}': {
     parameters: {
       query?: never;
@@ -1080,7 +1140,7 @@ export interface paths {
     get: operations['getContestProblemConfig'];
     /**
      * Create or update config for a namespace on a contest-problem
-     * @description Stores the config after checking it against the schema the plugin declares for this namespace at this scope, then against the namespace's validate function when the plugin declares one.
+     * @description Stores the config after checking it against the schema the plugin declares for this namespace at this scope, then against the namespace's validate function when the plugin declares one. The validate function refuses what is wrong with the config itself; what the target's data does not meet yet is stored and listed on the config issues.
      */
     put: operations['upsertContestProblemConfig'];
     post?: never;
@@ -1246,7 +1306,7 @@ export interface paths {
     put?: never;
     /**
      * Bulk-retry DLQ messages
-     * @description Retries multiple dead letter messages by resetting their submissions to Queued (the claim fiber then promotes each to Pending) and re-dispatching to the plugin-based judging system. Supports either specific message IDs or filter-based selection. Only stuck_submission messages with a known submission_id in SystemError state are retryable; other message types are skipped. Requires `dlq:manage` permission.
+     * @description Retries multiple dead letter messages by resetting their submissions to Queued (the claim fiber then promotes each to Pending) and re-dispatching to the plugin-based judging system. Supports either specific message IDs or filter-based selection. Only stuck_submission messages with a known submission_id in SystemError state, and hook_event messages whose event is dead, are retryable; other message types are skipped. Requires `dlq:manage` permission.
      */
     post: operations['bulkRetryDlq'];
     delete?: never;
@@ -1310,7 +1370,7 @@ export interface paths {
     put?: never;
     /**
      * Retry a DLQ message
-     * @description Retries a dead letter message by resetting the submission to Queued (the claim fiber then promotes it to Pending) and re-dispatching it to the plugin-based judging system. Only stuck_submission messages can be retried; operation_task, stuck_code_run, and stuck_submission_judgement messages are visibility-only from here. The message stays unresolved with the retry recorded in its history until the rejudge ends with a verdict other than a system error, which resolves it. Requires `dlq:manage` permission.
+     * @description Retries a dead letter message by resetting the submission to Queued (the claim fiber then promotes it to Pending) and re-dispatching it to the plugin-based judging system. A hook_event message gives its event a fresh run: its attempts start over and it is delivered to the hook plugins still owed it; the message stays unresolved until the event completes, which resolves it. Only stuck_submission and hook_event messages can be retried; operation_task, stuck_code_run and stuck_submission_judgement messages are visibility-only from here. A stuck_submission message stays unresolved with the retry recorded in its history until the rejudge ends with a verdict other than a system error, which resolves it. Requires `dlq:manage` permission.
      */
     post: operations['retryDlqMessage'];
     delete?: never;
@@ -1327,8 +1387,8 @@ export interface paths {
       cookie?: never;
     };
     /**
-     * Server readiness and dependency health
-     * @description Public, unauthenticated. Pings the database, message queue and blob storage concurrently, within a 1.5s total budget. Returns 200 with `status: "ok"` when all probed components are healthy; 503 with `status: "degraded"` otherwise. This is the deep readiness check; load balancers should probe the shallow `GET /livez`, which makes no dependency calls.
+     * Server dependency health
+     * @description Public, unauthenticated. Pings the database, message queue and blob storage concurrently, within a 1.5s total budget. Returns 200 with `status: "ok"` when no probed component is down (a database whose pool is saturated reads `db: "busy"` and is not down); 503 with `status: "degraded"` otherwise. This is the deep check for monitoring; load balancers should probe `GET /readyz`, which makes no dependency calls.
      */
     get: operations['getHealth'];
     put?: never;
@@ -1388,42 +1448,42 @@ export interface paths {
     };
     /**
      * GET proxy to plugin route
-     * @description Handles HTTP requests for plugin-defined routes. The plugin and route are determined by the path parameters. Before the request is forwarded to the plugin's Wasm handler, the host checks the access the route declares in the plugin manifest (sign-in, permission, contest participation) and resolves the contest and problem it addresses with the same visibility rules as the core routes. Errors use the host error shape; a plugin failure is a 500 INTERNAL_ERROR without detail.
+     * @description Handles HTTP requests for plugin-defined routes. The plugin and route are determined by the path parameters. Before the request is forwarded to the plugin's Wasm handler, the host checks the access the route declares in the plugin manifest (sign-in, permission, contest participation) and resolves the contest and problem it addresses with the same visibility rules as the core routes. The plugin answers only a status and a JSON body; the host writes every header. Errors use the host error shape: a plugin's client error carries the plugin's code as `<plugin_id>.<CODE>` with status 400, 403, 404, 409, 413 or 429, and a plugin failure is a 500 INTERNAL_ERROR without detail.
      */
     get: operations['getPluginRequest'];
     /**
      * PUT proxy to plugin route
-     * @description Handles HTTP requests for plugin-defined routes. The plugin and route are determined by the path parameters. Before the request is forwarded to the plugin's Wasm handler, the host checks the access the route declares in the plugin manifest (sign-in, permission, contest participation) and resolves the contest and problem it addresses with the same visibility rules as the core routes. Errors use the host error shape; a plugin failure is a 500 INTERNAL_ERROR without detail.
+     * @description Handles HTTP requests for plugin-defined routes. The plugin and route are determined by the path parameters. Before the request is forwarded to the plugin's Wasm handler, the host checks the access the route declares in the plugin manifest (sign-in, permission, contest participation) and resolves the contest and problem it addresses with the same visibility rules as the core routes. The plugin answers only a status and a JSON body; the host writes every header. Errors use the host error shape: a plugin's client error carries the plugin's code as `<plugin_id>.<CODE>` with status 400, 403, 404, 409, 413 or 429, and a plugin failure is a 500 INTERNAL_ERROR without detail.
      */
     put: operations['putPluginRequest'];
     /**
      * POST proxy to plugin route
-     * @description Handles HTTP requests for plugin-defined routes. The plugin and route are determined by the path parameters. Before the request is forwarded to the plugin's Wasm handler, the host checks the access the route declares in the plugin manifest (sign-in, permission, contest participation) and resolves the contest and problem it addresses with the same visibility rules as the core routes. Errors use the host error shape; a plugin failure is a 500 INTERNAL_ERROR without detail.
+     * @description Handles HTTP requests for plugin-defined routes. The plugin and route are determined by the path parameters. Before the request is forwarded to the plugin's Wasm handler, the host checks the access the route declares in the plugin manifest (sign-in, permission, contest participation) and resolves the contest and problem it addresses with the same visibility rules as the core routes. The plugin answers only a status and a JSON body; the host writes every header. Errors use the host error shape: a plugin's client error carries the plugin's code as `<plugin_id>.<CODE>` with status 400, 403, 404, 409, 413 or 429, and a plugin failure is a 500 INTERNAL_ERROR without detail.
      */
     post: operations['postPluginRequest'];
     /**
      * DELETE proxy to plugin route
-     * @description Handles HTTP requests for plugin-defined routes. The plugin and route are determined by the path parameters. Before the request is forwarded to the plugin's Wasm handler, the host checks the access the route declares in the plugin manifest (sign-in, permission, contest participation) and resolves the contest and problem it addresses with the same visibility rules as the core routes. Errors use the host error shape; a plugin failure is a 500 INTERNAL_ERROR without detail.
+     * @description Handles HTTP requests for plugin-defined routes. The plugin and route are determined by the path parameters. Before the request is forwarded to the plugin's Wasm handler, the host checks the access the route declares in the plugin manifest (sign-in, permission, contest participation) and resolves the contest and problem it addresses with the same visibility rules as the core routes. The plugin answers only a status and a JSON body; the host writes every header. Errors use the host error shape: a plugin's client error carries the plugin's code as `<plugin_id>.<CODE>` with status 400, 403, 404, 409, 413 or 429, and a plugin failure is a 500 INTERNAL_ERROR without detail.
      */
     delete: operations['deletePluginRequest'];
     /**
      * OPTIONS proxy to plugin route
-     * @description Handles HTTP requests for plugin-defined routes. The plugin and route are determined by the path parameters. Before the request is forwarded to the plugin's Wasm handler, the host checks the access the route declares in the plugin manifest (sign-in, permission, contest participation) and resolves the contest and problem it addresses with the same visibility rules as the core routes. Errors use the host error shape; a plugin failure is a 500 INTERNAL_ERROR without detail.
+     * @description Handles HTTP requests for plugin-defined routes. The plugin and route are determined by the path parameters. Before the request is forwarded to the plugin's Wasm handler, the host checks the access the route declares in the plugin manifest (sign-in, permission, contest participation) and resolves the contest and problem it addresses with the same visibility rules as the core routes. The plugin answers only a status and a JSON body; the host writes every header. Errors use the host error shape: a plugin's client error carries the plugin's code as `<plugin_id>.<CODE>` with status 400, 403, 404, 409, 413 or 429, and a plugin failure is a 500 INTERNAL_ERROR without detail.
      */
     options: operations['optionsPluginRequest'];
     /**
      * HEAD proxy to plugin route
-     * @description Handles HTTP requests for plugin-defined routes. The plugin and route are determined by the path parameters. Before the request is forwarded to the plugin's Wasm handler, the host checks the access the route declares in the plugin manifest (sign-in, permission, contest participation) and resolves the contest and problem it addresses with the same visibility rules as the core routes. Errors use the host error shape; a plugin failure is a 500 INTERNAL_ERROR without detail.
+     * @description Handles HTTP requests for plugin-defined routes. The plugin and route are determined by the path parameters. Before the request is forwarded to the plugin's Wasm handler, the host checks the access the route declares in the plugin manifest (sign-in, permission, contest participation) and resolves the contest and problem it addresses with the same visibility rules as the core routes. The plugin answers only a status and a JSON body; the host writes every header. Errors use the host error shape: a plugin's client error carries the plugin's code as `<plugin_id>.<CODE>` with status 400, 403, 404, 409, 413 or 429, and a plugin failure is a 500 INTERNAL_ERROR without detail.
      */
     head: operations['headPluginRequest'];
     /**
      * PATCH proxy to plugin route
-     * @description Handles HTTP requests for plugin-defined routes. The plugin and route are determined by the path parameters. Before the request is forwarded to the plugin's Wasm handler, the host checks the access the route declares in the plugin manifest (sign-in, permission, contest participation) and resolves the contest and problem it addresses with the same visibility rules as the core routes. Errors use the host error shape; a plugin failure is a 500 INTERNAL_ERROR without detail.
+     * @description Handles HTTP requests for plugin-defined routes. The plugin and route are determined by the path parameters. Before the request is forwarded to the plugin's Wasm handler, the host checks the access the route declares in the plugin manifest (sign-in, permission, contest participation) and resolves the contest and problem it addresses with the same visibility rules as the core routes. The plugin answers only a status and a JSON body; the host writes every header. Errors use the host error shape: a plugin's client error carries the plugin's code as `<plugin_id>.<CODE>` with status 400, 403, 404, 409, 413 or 429, and a plugin failure is a 500 INTERNAL_ERROR without detail.
      */
     patch: operations['patchPluginRequest'];
     /**
      * TRACE proxy to plugin route
-     * @description Handles HTTP requests for plugin-defined routes. The plugin and route are determined by the path parameters. Before the request is forwarded to the plugin's Wasm handler, the host checks the access the route declares in the plugin manifest (sign-in, permission, contest participation) and resolves the contest and problem it addresses with the same visibility rules as the core routes. Errors use the host error shape; a plugin failure is a 500 INTERNAL_ERROR without detail.
+     * @description Handles HTTP requests for plugin-defined routes. The plugin and route are determined by the path parameters. Before the request is forwarded to the plugin's Wasm handler, the host checks the access the route declares in the plugin manifest (sign-in, permission, contest participation) and resolves the contest and problem it addresses with the same visibility rules as the core routes. The plugin answers only a status and a JSON body; the host writes every header. Errors use the host error shape: a plugin's client error carries the plugin's code as `<plugin_id>.<CODE>` with status 400, 403, 404, 409, 413 or 429, and a plugin failure is a 500 INTERNAL_ERROR without detail.
      */
     trace: operations['tracePluginRequest'];
   };
@@ -1680,6 +1740,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/problems/{id}/config/cascade': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * What each config namespace of a problem reads, and inherits
+     * @description For each config namespace loaded plugins declare at this scope: the config a plugin reads here (`effective`), and what the scopes above give it (`inherited`), with the scope each field comes from. Both come from the cascade rule the plugin SDK reads configs by: each scope that stores the namespace sets the fields it stores (contest problem, contest, problem, the plugin-wide row, then the schema's defaults), and the most specific scope whose row says decides whether it is on.
+     */
+    get: operations['listProblemConfigCascade'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/problems/{id}/config/issues': {
     parameters: {
       query?: never;
@@ -1688,8 +1768,8 @@ export interface paths {
       cookie?: never;
     };
     /**
-     * List the stored configs of a problem that their plugins now refuse
-     * @description Checks every stored config of the problem again, as if an admin wrote it now: against its namespace's schema and the plugin's validate function. A config that names test cases the problem no longer has shows up here. Contest-problem configs are included when the caller may manage contests.
+     * List what the plugins find wrong with a problem's configs
+     * @description Checks every stored config of the problem again, as if an admin wrote it now: against its namespace's schema and the plugin's validate function. The plugins that provide the problem's types, and the contest types of the contests that use it, also check each namespace with a validate function that has no stored config, with its defaults. Each issue lists what the plugin refuses in the config itself, such as a test case the problem no longer has, and what the problem's data does not meet yet, such as having no test cases. Contest-problem configs are included when the caller may manage contests.
      */
     get: operations['listProblemConfigIssues'];
     put?: never;
@@ -1711,7 +1791,7 @@ export interface paths {
     get: operations['getProblemConfig'];
     /**
      * Create or update config for a namespace on a problem
-     * @description Stores the config after checking it against the schema the plugin declares for this namespace at this scope, then against the namespace's validate function when the plugin declares one.
+     * @description Stores the config after checking it against the schema the plugin declares for this namespace at this scope, then against the namespace's validate function when the plugin declares one. The validate function refuses what is wrong with the config itself; what the target's data does not meet yet is stored and listed on the config issues.
      */
     put: operations['upsertProblemConfig'];
     post?: never;
@@ -2028,7 +2108,7 @@ export interface paths {
     put?: never;
     /**
      * Apply a finalized submission judgement
-     * @description Makes a finalized judgement the current version and copies its cached result fields onto the submission. Requires `submission:rejudge` permission.
+     * @description Makes a finalized judgement the current version and copies its cached result fields onto the submission. A judgement judged against inputs the problem has changed since (test data, limits, checker or other files) is applied only with `force=true`, which marks it `judged_on_earlier_inputs`. Requires `submission:rejudge` permission.
      */
     post: operations['applySubmissionJudgement'];
     delete?: never;
@@ -2349,7 +2429,7 @@ export interface components {
        * @description For a practice submission, the contest type that judges it instead of
        *     the problem's default. A contest submission is judged under its
        *     contest's type; naming another is a validation error.
-       * @example ioi
+       * @example my-contest-type
        */
       contest_type?: string | null;
       files: components['schemas']['SubmissionFileDto'][];
@@ -2362,7 +2442,7 @@ export interface components {
       problem_id: number;
       /**
        * @description Workers to fan out to. One submission is created per worker. Each ID
-       *     must have a live heartbeat. Cannot be empty.
+       *     must be a live worker that takes work. Cannot be empty.
        */
       target_worker_ids: string[];
     };
@@ -2481,8 +2561,8 @@ export interface components {
       submission_ids: number[];
       /**
        * @description When set, every rejudged submission is pinned to this worker. The
-       *     caller must hold `system:admin` and the worker must have a live
-       *     heartbeat. An empty string clears existing pins and also requires
+       *     caller must hold `system:admin` and the worker must be live and take
+       *     work. An empty string clears existing pins and also requires
        *     `system:admin`.
        */
       target_worker_id?: string | null;
@@ -2516,6 +2596,25 @@ export interface components {
        * @example 7
        */
       id: number;
+    };
+    /** @description One scope's row of a namespace, as the cascade read it. */
+    CascadeLevel: {
+      /**
+       * @description The row with its schema's defaults filled in; the defaults alone when
+       *     nothing is stored.
+       */
+      config: unknown;
+      enabled?: boolean | null;
+      is_default: boolean;
+      /** @description The row as stored, without defaults; `None` when nothing is stored. */
+      stored?: unknown;
+    };
+    /** @description [`ConfigCascadeView::levels`]. */
+    CascadeLevelsView: {
+      contest?: components['schemas']['CascadeLevel'] | null;
+      contest_problem?: components['schemas']['CascadeLevel'] | null;
+      plugin?: components['schemas']['CascadeLevel'] | null;
+      problem?: components['schemas']['CascadeLevel'] | null;
     };
     CheckerSourceFile: {
       /**
@@ -2589,6 +2688,15 @@ export interface components {
       /** Format: date-time */
       updated_at: string;
     };
+    /**
+     * @description What a config write sends in place of a secret field's value to clear
+     *     it: `{"$clear": true}`. A string replaces the secret, and the ref a read
+     *     showed (`KeptSecret`) keeps it. Clients build the marker from this
+     *     schema, so its shape has one source.
+     */
+    ClearSecret: {
+      $clear: boolean;
+    };
     CliRefreshRequest: {
       /** @example a1b2c3...:d4e5f6... */
       refresh_token: string;
@@ -2610,6 +2718,35 @@ export interface components {
       /** @example https://app.example.com/problems/1 */
       url?: string | null;
     };
+    /**
+     * @description The plugin that keeps new work of a resource from running, and why
+     *     (`reason`): every plugin that provides what the work needs (`provides`)
+     *     is disabled fleet-wide, and this is the first of them by id; or this is
+     *     the key's provider, enabled but loaded on no live replica. A submission it
+     *     closes is accepted by no submit path and, if already queued, waits
+     *     (parked) until a provider can run it.
+     */
+    ClosedBy: {
+      /** @example my-plugin */
+      plugin_id: string;
+      provides: components['schemas']['Provided'];
+      reason: components['schemas']['ClosedReason'];
+    };
+    /**
+     * @description A language new work may be written in that no enabled plugin provides
+     *     now: work in it is refused, and what is queued in it waits, until
+     *     `closed_by` (or another provider) is enabled.
+     */
+    ClosedLanguage: {
+      closed_by: components['schemas']['ClosedBy'];
+      /** @example cpp */
+      language: string;
+    };
+    /**
+     * @description Why a plugin keeps work from running ([`ClosedBy`]).
+     * @enum {string}
+     */
+    ClosedReason: 'disabled' | 'not_loaded';
     CodeRunJudgeResult: {
       compile_output?: string | null;
       error_message?: string | null;
@@ -2640,7 +2777,7 @@ export interface components {
        * @example 1
        */
       contest_id?: number | null;
-      /** @example ioi */
+      /** @example my-contest-type */
       contest_type: string;
       /**
        * Format: date-time
@@ -2724,6 +2861,57 @@ export interface components {
        */
       size: number;
     };
+    /**
+     * @description A namespace's config at a problem, contest or contest problem as its
+     *     plugin reads it, and what the scopes above give it: what the admin form
+     *     shows as inherited. Both come from the cascade rule the plugin SDK reads
+     *     configs by, shown as far as the caller may read the scopes involved.
+     */
+    ConfigCascadeResponse: {
+      /**
+       * @description The config a problem reads that stores nothing narrower than this
+       *     target, this target's own row included.
+       */
+      effective: components['schemas']['ConfigCascadeView'];
+      /**
+       * @description The same without this target's own row: what it inherits, and from
+       *     which scope each field comes (`fields`).
+       */
+      inherited: components['schemas']['ConfigCascadeView'];
+      /** @example compilation */
+      namespace: string;
+      /** @example standard-languages */
+      plugin_id: string;
+    };
+    /**
+     * @description An effective config as a caller may see it. A scope's row is shown only to
+     *     a caller who may read it directly: the plugin-wide row needs
+     *     `plugin:manage`, a problem's `problem:edit`, a contest's or contest
+     *     problem's `contest:manage`. A top-level field a hidden row sets is named in
+     *     `withheld` and left out of `config`.
+     */
+    ConfigCascadeView: {
+      config: unknown;
+      /**
+       * @description Where each top-level field comes from: the scope whose row sets it,
+       *     else the plugin-wide row, else the schema's defaults.
+       */
+      fields: {
+        [key: string]: components['schemas']['ConfigSource'];
+      };
+      is_enabled: boolean;
+      /**
+       * @description Each scope's row the caller may read; `null` for a scope that does not
+       *     apply here or that the caller may not read.
+       */
+      levels: components['schemas']['CascadeLevelsView'];
+      source: components['schemas']['ConfigSource'];
+      /**
+       * @description The top-level fields left out of `config` because a scope the caller
+       *     may not read sets them.
+       */
+      withheld: string[];
+    };
     ConfigSchemaResponse: {
       /** @example Testlib checker compiler settings */
       description?: string | null;
@@ -2737,6 +2925,17 @@ export interface components {
      * @enum {string}
      */
     ConfigScope: 'plugin' | 'problem' | 'contest' | 'contest_problem';
+    /**
+     * @description The most specific scope whose row an effective config takes fields from.
+     * @enum {string}
+     */
+    ConfigSource:
+      | 'contest_problem'
+      | 'contest'
+      | 'problem'
+      | 'plugin'
+      | 'default'
+      | 'disabled';
     /** @description One contest in a contest list. */
     ContestListItem: {
       /**
@@ -2744,7 +2943,7 @@ export interface components {
        * @example 2025-09-30T12:00:00Z
        */
       activate_time?: string | null;
-      /** @example ioi */
+      /** @example my-contest-type */
       contest_type?: string | null;
       /**
        * Format: date-time
@@ -2863,7 +3062,7 @@ export interface components {
        * @example 2025-09-30T12:00:00Z
        */
       activate_time?: string | null;
-      /** @example ioi */
+      /** @example my-contest-type */
       contest_type?: string | null;
       /**
        * Format: date-time
@@ -2925,13 +3124,13 @@ export interface components {
        */
       code_run_fn: string;
       /**
-       * @description Contest type identifier (e.g. "icpc", "ioi").
-       * @example icpc
+       * @description Contest type identifier, as the plugin that registered it names it.
+       * @example my-contest-type
        */
       contest_type: string;
       /**
        * @description Plugin that registered this contest type.
-       * @example icpc
+       * @example my-plugin
        */
       plugin_id: string;
       /**
@@ -2982,7 +3181,7 @@ export interface components {
        * @description The contest type (format) that judges this contest's submissions.
        *     Required: the server never picks one, because any "first registered"
        *     choice depends on plugin names.
-       * @example ioi
+       * @example my-contest-type
        */
       contest_type: string;
       /**
@@ -3029,7 +3228,7 @@ export interface components {
        *     Required: the server never picks one, because any "first registered"
        *     choice depends on plugin names and can land on a tournament format that
        *     makes no sense for practice.
-       * @example ioi
+       * @example my-contest-type
        */
       default_contest_type: string;
       /** @example false */
@@ -3065,7 +3264,7 @@ export interface components {
       title: string;
     };
     CreateSubmissionRequest: {
-      /** @example ioi */
+      /** @example my-contest-type */
       contest_type?: string | null;
       files: components['schemas']['SubmissionFileDto'][];
       /** @example cpp */
@@ -3297,7 +3496,10 @@ export interface components {
      *     API, the same whatever `Accept-Language` says. A client shows the user its
      *     own text for `code` (the web app's `apiError.<code>` keys) and, for a
      *     refused config, for each `details.fields[]` entry (its `kind` and
-     *     parameters, or the plugin's translation `key`).
+     *     parameters, or the plugin's translation `key`). A code a plugin sent (a
+     *     plugin route's client error, a hook's rejection) is `<plugin id>.<CODE>`,
+     *     translated only by `<plugin id>.apiError.<CODE>` in that plugin's pack; a
+     *     code without a plugin id is the server's own.
      */
     ErrorBody: {
       /**
@@ -3421,6 +3623,19 @@ export interface components {
           scope: string;
         }
       | {
+          /** @enum {string} */
+          kind: 'secret_not_stored';
+        }
+      | {
+          /** @enum {string} */
+          kind: 'secret_required';
+        }
+      | {
+          /** @enum {string} */
+          kind: 'duplicate_key';
+          value: unknown;
+        }
+      | {
           key?: string | null;
           /** @enum {string} */
           kind: 'plugin';
@@ -3429,13 +3644,19 @@ export interface components {
           };
         };
     /**
+     * @description Whether the live workers take work, as the claim gate decides it.
+     * @enum {string}
+     */
+    FleetIntake: 'accepting' | 'none_accepting' | 'no_workers';
+    /**
      * @description Fleet-wide state of one plugin.
      * @enum {string}
      */
     FleetPluginState: 'loaded' | 'failed' | 'pending' | 'disabled';
     HealthResponse: {
       /**
-       * @description Database probe result: `"ok"` or `"down"`.
+       * @description Database probe result: `"ok"`, `"busy"` when every pooled connection
+       *     is in use (the API answers `DATABASE_BUSY` meanwhile), or `"down"`.
        * @example ok
        */
       db: string;
@@ -3463,8 +3684,8 @@ export interface components {
        */
       plugins: string;
       /**
-       * @description Aggregate status: `"ok"` when every probed component is healthy,
-       *     `"degraded"` otherwise.
+       * @description Aggregate status: `"ok"` when no probed component is down,
+       *     `"degraded"` otherwise. A busy database is not down.
        * @example ok
        */
       status: string;
@@ -3504,18 +3725,47 @@ export interface components {
        */
       topic: string;
     };
-    /** @description A stored config that its plugin would no longer accept. */
+    /**
+     * @description A config its plugin finds something wrong with: a stored config it would
+     *     no longer accept, or the defaults a namespace's `validate` function
+     *     checks where no config is stored.
+     */
     IncompatibleConfig: {
       /**
-       * @description Why the plugin refuses it: its schema, or its namespace's validate
-       *     function. A namespace the plugin no longer declares at this scope has
-       *     one error with an empty path.
+       * Format: int32
+       * @description The contest the config belongs to, at the contest and contest
+       *     problem scopes.
+       */
+      contest_id?: number | null;
+      /**
+       * @description What the plugin finds: what its schema or its namespace's validate
+       *     function refuses in the config itself, then what the target's data
+       *     does not meet yet. A namespace the plugin no longer declares at this
+       *     scope has one error with an empty path.
        */
       errors: components['schemas']['FieldError'][];
+      /**
+       * @description The namespace's JSON schema as this server knows it, which names the
+       *     config (its `title`) and the fields `errors` point at; `None` when
+       *     the plugin no longer declares the namespace.
+       */
+      json_schema?: unknown;
+      /**
+       * @description The problem's label in its contest (`A`), at the contest problem
+       *     scope.
+       * @example A
+       */
+      label?: string | null;
       /** @example contest */
       namespace: string;
-      /** @example ioi */
+      /** @example my-plugin */
       plugin_id: string;
+      /**
+       * Format: int32
+       * @description The problem the config belongs to, at the problem and contest
+       *     problem scopes.
+       */
+      problem_id?: number | null;
       /**
        * @description What the config belongs to: the problem id, contest id or
        *     `contest_id:problem_id`; the plugin id at the plugin scope.
@@ -3557,6 +3807,23 @@ export interface components {
       time_used?: number | null;
       /** @example Accepted */
       verdict?: string | null;
+    };
+    /**
+     * @description What a config read shows in place of a set secret field's value, and
+     *     what a write sends back at the same item to keep the stored secret:
+     *     `{"$secret": "<ref>"}`, the opaque ref the server minted when it stored
+     *     that value. A ref keeps nothing on another item, or once the secret was
+     *     set again.
+     */
+    KeptSecret: {
+      $secret: string;
+    };
+    /** @description An enabled language pack and the locale it provides. */
+    LanguagePackHolder: {
+      /** @example en */
+      locale: string;
+      /** @example broccoli-en */
+      plugin_id: string;
     };
     LanguageRegistryItem: {
       /** @example solution.cpp */
@@ -3672,6 +3939,11 @@ export interface components {
     MessageTypeCounts: {
       /**
        * Format: int64
+       * @example 0
+       */
+      hook_event: number;
+      /**
+       * Format: int64
        * @example 1
        */
       operation_task: number;
@@ -3755,6 +4027,7 @@ export interface components {
        *     error wherever it reads one, so fix or delete them.
        */
       incompatible_configs: components['schemas']['IncompatibleConfig'][];
+      language_pack_taken?: components['schemas']['LanguagePackHolder'] | null;
       /** @example My Plugin */
       name: string;
       /**
@@ -3779,7 +4052,19 @@ export interface components {
       version: string;
     };
     PluginConfigResponse: {
+      /**
+       * @description The stored config, each set secret field (`writeOnly` in
+       *     `json_schema`) its ref, `{"$secret": "<ref>"}` (`KeptSecret`): a
+       *     secret never leaves the server. Writing the ref back at the same item
+       *     keeps the stored secret.
+       */
       config: unknown;
+      /**
+       * @description Whether `config` is withheld whole (`null`): this server knows no
+       *     schema for the namespace (its plugin is not installed here, or no
+       *     longer declares it), so it cannot tell which fields are secret.
+       */
+      config_withheld: boolean;
       description?: string | null;
       enabled?: boolean | null;
       json_schema?: unknown;
@@ -3789,15 +4074,24 @@ export interface components {
       plugin_id: string;
       /** Format: int32 */
       position: number;
+      /**
+       * @description Why `config` is withheld when this server does not serve the plugin
+       *     (it is disabled, loaded on no server, served by another server, or
+       *     loaded here at another version than the fleet published): the code
+       *     every route of the namespace answers here, whose text names the
+       *     plugin. `None` while the plugin is served here.
+       * @example PLUGIN_NOT_LOADED_HERE
+       */
+      unavailable?: string | null;
       /** Format: date-time */
       updated_at?: string | null;
     };
     /** @description What depends on a plugin right now. */
     PluginDependentsResponse: {
       /**
-       * @description Contests running now (started, not ended) whose contest type this
-       *     plugin provides on the serving replica. Disabling the plugin stops
-       *     their submissions from being accepted and judged.
+       * @description Contests in their running phase now whose contest type this plugin
+       *     recorded when it last loaded. Disabling the plugin stops their
+       *     submissions from being accepted and judged.
        */
       running_contests: components['schemas']['RunningContestRef'][];
     };
@@ -3892,10 +4186,22 @@ export interface components {
     /** @description Why a plugin cannot serve what it provides right now. */
     PluginOutage:
       | {
-          /** @example ioi */
+          /** @example my-plugin */
           plugin_id: string;
           /** @enum {string} */
           state: 'disabled';
+        }
+      | {
+          /** @example my-plugin */
+          plugin_id: string;
+          /** @enum {string} */
+          state: 'not_loaded';
+        }
+      | {
+          /** @example my-plugin */
+          plugin_id: string;
+          /** @enum {string} */
+          state: 'not_loaded_here';
         }
       | {
           /** @enum {string} */
@@ -3996,7 +4302,7 @@ export interface components {
        * @example 2025-09-01T08:00:00Z
        */
       created_at: string;
-      /** @example ioi */
+      /** @example my-contest-type */
       default_contest_type: string;
       /**
        * Format: int32
@@ -4034,6 +4340,12 @@ export interface components {
     ProblemResponse: {
       /** @example lines */
       checker_format: string;
+      closed_by?: components['schemas']['ClosedBy'] | null;
+      /**
+       * @description The languages whose work is refused while the rest stay open, each
+       *     with the plugin that closes it, sorted by language.
+       */
+      closed_languages: components['schemas']['ClosedLanguage'][];
       /** @example Given an array of integers... */
       content: string;
       /**
@@ -4041,7 +4353,7 @@ export interface components {
        * @example 2025-09-01T08:00:00Z
        */
       created_at: string;
-      /** @example ioi */
+      /** @example my-contest-type */
       default_contest_type: string;
       /**
        * Format: int32
@@ -4090,6 +4402,17 @@ export interface components {
     ProblemSamplesResponse: {
       samples: components['schemas']['SampleCase'][];
     };
+    /**
+     * @description What a unit of work (a submission or a code run) needs a plugin to
+     *     provide to run.
+     * @enum {string}
+     */
+    Provided:
+      | 'contest_type'
+      | 'problem_type'
+      | 'checker_format'
+      | 'language'
+      | 'checker_language';
     /** @description What the fleet currently publishes for a plugin id. */
     PublishedPluginResponse: {
       /**
@@ -4164,8 +4487,7 @@ export interface components {
       contest_type_handlers: components['schemas']['ContestTypeEntry'][];
       /**
        * @example [
-       *       "icpc",
-       *       "ioi"
+       *       "my-contest-type"
        *     ]
        */
       contest_types: string[];
@@ -4196,8 +4518,8 @@ export interface components {
        */
       apply_immediately: boolean;
       /**
-       * @description Pin the rejudged submission to a specific worker. Requires
-       *     `system:admin`. An empty string clears an existing pin and also
+       * @description Pin the rejudged submission to a specific worker, which must be live
+       *     and take work. Requires `system:admin`. An empty string clears an existing pin and also
        *     requires `system:admin`. When omitted, the submission is rejudged on the
        *     shared worker pool.
        */
@@ -4274,7 +4596,7 @@ export interface components {
     };
     /** @description A running contest whose format a plugin provides. */
     RunningContestRef: {
-      /** @example icpc */
+      /** @example my-contest-type */
       contest_type: string;
       /** Format: date-time */
       end_time: string;
@@ -4316,6 +4638,23 @@ export interface components {
        *     ]
        */
       sql_read: string[];
+    };
+    /** @description One server's readiness, with the reason `GET /readyz` leaves out. */
+    ServerReadiness: {
+      /**
+       * @description The enabled plugins it does not serve in their published version
+       *     while another server does, sorted, leaving out those whose newest
+       *     publish it is still applying. Not empty while it is not ready; it can
+       *     be non-empty on the server a mixed fleet keeps ready.
+       */
+      missing: string[];
+      /**
+       * @description Whether it passes `GET /readyz`: it lacks no enabled plugin another
+       *     server serves, or, in a fleet where every server lacks one, it is
+       *     the one kept ready (the most plugins served, then the least id).
+       */
+      ready: boolean;
+      server_id: string;
     };
     /**
      * @description A `[[server.routes]]` entry, as written in `plugin.toml`. The host checks
@@ -4393,10 +4732,18 @@ export interface components {
        */
       judge_epoch: number;
       /**
+       * @description For viewers who see every submission: whether this judgement was
+       *     applied, forced, after its problem's inputs changed (test data,
+       *     limits, checker or other files), so its verdicts show beside inputs
+       *     it was not judged with. `null` for everyone else.
+       */
+      judged_on_earlier_inputs?: boolean | null;
+      /**
        * Format: int32
        * @example 1024
        */
       memory_used?: number | null;
+      parked_by?: components['schemas']['ClosedBy'] | null;
       /**
        * Format: double
        * @example 100
@@ -4433,7 +4780,7 @@ export interface components {
     SubmissionListItem: {
       /** Format: int32 */
       contest_id?: number | null;
-      /** @example ioi */
+      /** @example my-contest-type */
       contest_type: string;
       /**
        * Format: date-time
@@ -4462,7 +4809,7 @@ export interface components {
        * @example 1024
        */
       memory_used?: number | null;
-      plugin_outage?: components['schemas']['PluginOutage'] | null;
+      parked_by?: components['schemas']['ClosedBy'] | null;
       /**
        * Format: int32
        * @example 1
@@ -4504,7 +4851,7 @@ export interface components {
        * @example 1
        */
       contest_id?: number | null;
-      /** @example ioi */
+      /** @example my-contest-type */
       contest_type: string;
       /**
        * Format: date-time
@@ -4524,7 +4871,7 @@ export interface components {
       judge_epoch: number;
       /** @example cpp */
       language: string;
-      plugin_outage?: components['schemas']['PluginOutage'] | null;
+      parked_by?: components['schemas']['ClosedBy'] | null;
       /**
        * Format: int32
        * @example 1
@@ -4535,8 +4882,9 @@ export interface components {
       result?: components['schemas']['JudgeResultResponse'] | null;
       status?: components['schemas']['SubmissionStatus'] | null;
       /**
-       * @description When set, the submission has been pinned to this worker by an admin
-       *     and every operation it produces will run there.
+       * @description When set, the submission has been pinned to this worker by an admin:
+       *     every operation it produces runs there while that worker is live and
+       *     takes work, and on any worker otherwise.
        * @example worker-1
        */
       target_worker_id?: string | null;
@@ -4577,7 +4925,7 @@ export interface components {
        * @example 1
        */
       contest_id?: number | null;
-      /** @example ioi */
+      /** @example my-contest-type */
       contest_type?: string | null;
       /**
        * Format: date-time
@@ -4607,9 +4955,10 @@ export interface components {
       result?: components['schemas']['JudgeResultResponse'] | null;
       status?: components['schemas']['SubmissionStatus'] | null;
       /**
-       * @description When set, the submission has been pinned to this worker by an admin
-       *     and every operation it produces will run there. Shown only to callers
-       *     with `system:view`.
+       * @description When set, the submission has been pinned to this worker by an admin:
+       *     every operation it produces runs there while that worker is live and
+       *     takes work, and on any worker otherwise. Shown only to callers with
+       *     `system:view`.
        * @example worker-1
        */
       target_worker_id?: string | null;
@@ -4632,7 +4981,8 @@ export interface components {
       | 'Running'
       | 'Judged'
       | 'CompilationError'
-      | 'SystemError';
+      | 'SystemError'
+      | 'Superseded';
     SystemOverviewResponse: {
       /**
        * Format: int64
@@ -4640,16 +4990,46 @@ export interface components {
        * @example 0
        */
       dlq_unresolved_count: number;
+      /** @description Whether the fleet takes work, as this server's claim gate sees it. */
+      intake: components['schemas']['FleetIntake'];
       /** @description Whether the worker list and queue depths below were read just now. */
       queue_state: components['schemas']['QueueState'];
       /** @description Queue depths; empty while the queue is unreachable. */
       queues: components['schemas']['QueueInfo'][];
       /**
+       * @description Each live server, by id: whether it is ready (`GET /readyz`) and the
+       *     plugins it lacks while another serves them, as each last reported.
+       */
+      servers: components['schemas']['ServerReadiness'][];
+      /**
+       * @description Whether the servers serve different enabled plugins in their
+       *     published versions, once each has applied the newest publish: a
+       *     misconfigured fleet, since a browser pinned to one server loses what
+       *     it lacks.
+       */
+      servers_mixed: boolean;
+      /**
        * Format: int64
-       * @description Submissions currently in a non-terminal state (Pending, Compiling, Running).
+       * @description Submissions being judged: claimed and not finished (Pending,
+       *     Compiling, Running).
        * @example 0
        */
       submissions_in_progress: number;
+      /**
+       * Format: int64
+       * @description Submissions waiting `Queued` that a plugin they need keeps parked: a
+       *     kind of key they need (any `Provided` names) has no enabled provider,
+       *     so no server claims them until one is enabled again.
+       * @example 0
+       */
+      submissions_parked: number;
+      /**
+       * Format: int64
+       * @description Submissions waiting `Queued` for a server to claim them. None is
+       *     claimed unless `intake` is `accepting`.
+       * @example 0
+       */
+      submissions_queued: number;
       /**
        * @description The live workers. While the queue is unreachable: the list this server
        *     last read, and `workers_stale` is true.
@@ -4834,7 +5214,7 @@ export interface components {
       activate_time?: string | null;
       /**
        * @description Omit to keep the current type. A contest type cannot be removed.
-       * @example icpc
+       * @example my-contest-type
        */
       contest_type?: string | null;
       /**
@@ -4870,7 +5250,7 @@ export interface components {
       checker_format?: string | null;
       /** @example Updated problem statement... */
       content?: string | null;
-      /** @example ioi */
+      /** @example my-contest-type */
       default_contest_type?: string | null;
       /** @example true */
       is_public?: boolean | null;
@@ -4967,9 +5347,18 @@ export interface components {
     };
     UpsertPluginConfigRequest: {
       config: unknown;
+      /**
+       * @description The row's toggle: `true` or `false` decides whether the plugin runs
+       *     here, `null` leaves it to the scope above. Left out, a stored row
+       *     keeps its toggle.
+       */
       enabled?: boolean | null;
-      /** Format: int32 */
-      position?: number;
+      /**
+       * Format: int32
+       * @description The row's position. Left out, a stored row keeps its position and a
+       *     new row gets 0.
+       */
+      position?: number | null;
     };
     UserResponse: {
       /**
@@ -5049,8 +5438,8 @@ export interface components {
       component: string;
       /**
        * @description Restrict rendering to contests of this type. When set, the host only
-       *     renders this slot entry on contest pages whose contest matches this
-       *     type (e.g. "ioi", "icpc"). When unset, the slot is rendered everywhere.
+       *     renders this slot entry on the pages of a contest of this type. When
+       *     unset, the slot is rendered everywhere.
        */
       contest_type?: string | null;
       name: string;
@@ -5383,7 +5772,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description What the archive replaces (`replaces`) is no longer what is published: another change landed since the archive was inspected (CONFLICT); or `replaces` is `new` but a plugin with this id exists (PLUGIN_EXISTS) */
+      /** @description What the archive replaces (`replaces`) is no longer what is published: another change landed since the archive was inspected (CONFLICT); or `replaces` is `new` but a plugin with this id exists (PLUGIN_EXISTS); or the archive is a language pack for a locale another enabled language pack provides (LANGUAGE_PACK_TAKEN) */
       409: {
         headers: {
           [name: string]: unknown;
@@ -5905,7 +6294,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description Plugin not found (NOT_FOUND) */
+      /** @description No server of the fleet knows the plugin (NOT_FOUND) */
       404: {
         headers: {
           [name: string]: unknown;
@@ -5914,7 +6303,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description Plugin already enabled (CONFLICT) */
+      /** @description Plugin already enabled (CONFLICT); or it is a language pack for a locale another enabled language pack provides (LANGUAGE_PACK_TAKEN) */
       409: {
         headers: {
           [name: string]: unknown;
@@ -5973,7 +6362,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description Plugin not enabled, or changed through another replica meanwhile (CONFLICT) */
+      /** @description Plugin not enabled, or changed through another replica meanwhile (CONFLICT); or it is a language pack for a locale another enabled language pack provides (LANGUAGE_PACK_TAKEN) */
       409: {
         headers: {
           [name: string]: unknown;
@@ -6035,7 +6424,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description The plugin has no uploaded version, it changed through another replica meanwhile, or this replica would do something other than `expect` (CONFLICT) */
+      /** @description The plugin has no uploaded version, it changed through another replica meanwhile, or this replica would do something other than `expect` (CONFLICT); or the bundled copy is a language pack for a locale another enabled language pack provides (LANGUAGE_PACK_TAKEN) */
       409: {
         headers: {
           [name: string]: unknown;
@@ -6415,7 +6804,7 @@ export interface operations {
           'application/json': components['schemas']['DeviceCodeResponse'];
         };
       };
-      /** @description Too many device codes requested from this address (30 a minute) or pending (RATE_LIMITED). Includes Retry-After. */
+      /** @description Too many device codes that a CLI is still polling for this address (RATE_LIMITED). A code stops counting a minute after its last poll; Retry-After is the wait until the first place opens. */
       429: {
         headers: {
           [name: string]: unknown;
@@ -6499,7 +6888,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description Rate limited (RATE_LIMITED): too many sign-ins from this address (10 a minute, with `server.rate_limit_auth`) or failed ones for this account. Includes Retry-After. */
+      /** @description Rate limited (RATE_LIMITED): too many failed sign-ins for this account from this address (`auth.login_failure_limit`, 10 a minute by default, counted across every server). Other accounts' failures never refuse a sign-in, and a successful sign-in clears the account's count. Includes Retry-After. */
       429: {
         headers: {
           [name: string]: unknown;
@@ -7143,7 +7532,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description Forbidden (PERMISSION_DENIED) */
+      /** @description Forbidden (PERMISSION_DENIED), or the caller is not registered for this public contest (CONTEST_NOT_REGISTERED) */
       403: {
         headers: {
           [name: string]: unknown;
@@ -7152,8 +7541,17 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description Contest or recipient not found (NOT_FOUND) */
+      /** @description Contest not found, or the recipient is not an active participant of it (NOT_FOUND) */
       404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Too many clarifications and replies from this user in the last minute (RATE_LIMITED); carries Retry-After */
+      429: {
         headers: {
           [name: string]: unknown;
         };
@@ -7289,6 +7687,15 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
+      /** @description Too many clarifications and replies from this user in the last minute (RATE_LIMITED); carries Retry-After. Staff replies are not counted. */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
       /** @description A plugin this request needs could not answer in time (PLUGIN_UNAVAILABLE); carries Retry-After */
       503: {
         headers: {
@@ -7406,6 +7813,115 @@ export interface operations {
       };
       /** @description Contest not found (NOT_FOUND) */
       404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  listContestConfigCascade: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description One entry per namespace */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ConfigCascadeResponse'][];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  listContestConfigIssues: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The configs with issues; empty when there are none */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['IncompatibleConfig'][];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description A plugin that checks one of the configs cannot answer right now (PLUGIN_UNAVAILABLE) */
+      503: {
         headers: {
           [name: string]: unknown;
         };
@@ -7906,6 +8422,13 @@ export interface operations {
         };
         content?: never;
       };
+      /** @description Message queue unavailable (QUEUE_UNAVAILABLE) */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
     };
   };
   getPrewarmStatus: {
@@ -7948,6 +8471,13 @@ export interface operations {
       };
       /** @description Contest not found (NOT_FOUND) */
       404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Message queue unavailable (QUEUE_UNAVAILABLE) */
+      503: {
         headers: {
           [name: string]: unknown;
         };
@@ -8251,7 +8781,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description The plugin that decides who may read the problem is disabled (PLUGIN_DISABLED, no Retry-After) or cannot answer right now (PLUGIN_UNAVAILABLE, carries Retry-After) */
+      /** @description The plugin that decides who may read the problem is disabled (PLUGIN_DISABLED, carries Retry-After) or cannot answer right now (PLUGIN_UNAVAILABLE, carries Retry-After) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -8436,7 +8966,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description The plugin that decides who may read the problem is disabled (PLUGIN_DISABLED, no Retry-After) or cannot answer right now (PLUGIN_UNAVAILABLE, carries Retry-After) */
+      /** @description The plugin that decides who may read the problem is disabled (PLUGIN_DISABLED, carries Retry-After) or cannot answer right now (PLUGIN_UNAVAILABLE, carries Retry-After) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -8504,7 +9034,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description The plugin that decides who may read the problem is disabled (PLUGIN_DISABLED, no Retry-After) or cannot answer right now (PLUGIN_UNAVAILABLE, carries Retry-After) */
+      /** @description The plugin that decides who may read the problem is disabled (PLUGIN_DISABLED, carries Retry-After) or cannot answer right now (PLUGIN_UNAVAILABLE, carries Retry-After) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -8596,7 +9126,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description Durable queue depth exceeded (QUEUE_OVERLOADED), or this server cannot judge the contest type right now (CONTEST_TYPE_UNAVAILABLE); both carry Retry-After; or the plugin judging the contest type is disabled (CONTEST_TYPE_DISABLED, no Retry-After); or a plugin it needs is disabled (PLUGIN_DISABLED, no Retry-After) or could not answer in time (PLUGIN_UNAVAILABLE) */
+      /** @description Durable queue depth exceeded (QUEUE_OVERLOADED), or this server cannot judge the contest type right now (CONTEST_TYPE_UNAVAILABLE); both carry Retry-After; or the plugin judging the contest type is disabled (CONTEST_TYPE_DISABLED, carries Retry-After); or a plugin it needs is disabled (PLUGIN_DISABLED, carries Retry-After), loaded on no server (PLUGIN_NOT_LOADED, carries Retry-After), served by another server but not this one (PLUGIN_NOT_LOADED_HERE, carries Retry-After) or could not answer in time (PLUGIN_UNAVAILABLE); an answer about one plugin names it in details.plugin_id */
       503: {
         headers: {
           [name: string]: unknown;
@@ -8628,6 +9158,58 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['PluginConfigResponse'][];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest problem not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  listContestProblemConfigCascade: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+        /** @description Problem ID */
+        problem_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description One entry per namespace */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ConfigCascadeResponse'][];
         };
       };
       /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
@@ -8897,7 +9479,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description The plugin that decides who may read the problem is disabled (PLUGIN_DISABLED, no Retry-After) or cannot answer right now (PLUGIN_UNAVAILABLE, carries Retry-After) */
+      /** @description The plugin that decides who may read the problem is disabled (PLUGIN_DISABLED, carries Retry-After) or cannot answer right now (PLUGIN_UNAVAILABLE, carries Retry-After) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -8960,7 +9542,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description The plugin that decides who may read the problem is disabled (PLUGIN_DISABLED, no Retry-After) or cannot answer right now (PLUGIN_UNAVAILABLE, carries Retry-After) */
+      /** @description The plugin that decides who may read the problem is disabled (PLUGIN_DISABLED, carries Retry-After) or cannot answer right now (PLUGIN_UNAVAILABLE, carries Retry-After) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -9034,6 +9616,15 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
+      /** @description What the contest's plugin admitted the submission against changed before it was stored (SUBMISSION_IN_FLIGHT, SUBMISSION_STATE_CHANGED, SUBMISSION_TOO_LATE) */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
       /** @description Request body over the endpoint's limit (PAYLOAD_TOO_LARGE) */
       413: {
         headers: {
@@ -9043,7 +9634,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description Per-user rate limit or plugin rejection (RATE_LIMITED, PLUGIN_REJECTED) */
+      /** @description Per-user rate limit (RATE_LIMITED), or a submission hook refused the submission (`<plugin_id>.<CODE>`; a hook may also refuse with 400, 403, 404, 409 or 413) */
       429: {
         headers: {
           [name: string]: unknown;
@@ -9052,7 +9643,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description Durable queue depth exceeded (QUEUE_OVERLOADED), or this server cannot judge the contest's type right now (CONTEST_TYPE_UNAVAILABLE); both carry Retry-After; or the plugin judging the contest's type is disabled (CONTEST_TYPE_DISABLED, no Retry-After); or a plugin it needs could not answer in time (PLUGIN_UNAVAILABLE) */
+      /** @description Durable queue depth exceeded (QUEUE_OVERLOADED), or this server cannot judge the contest's type right now (CONTEST_TYPE_UNAVAILABLE); both carry Retry-After; or the plugin judging the contest's type is disabled (CONTEST_TYPE_DISABLED, carries Retry-After); or a plugin it needs is disabled (PLUGIN_DISABLED, carries Retry-After), loaded on no server (PLUGIN_NOT_LOADED, carries Retry-After), served by another server but not this one (PLUGIN_NOT_LOADED_HERE, carries Retry-After) or could not answer in time (PLUGIN_UNAVAILABLE); an answer about one plugin names it in details.plugin_id */
       503: {
         headers: {
           [name: string]: unknown;
@@ -9566,7 +10157,7 @@ export interface operations {
           'application/json': components['schemas']['DlqRetryResponse'];
         };
       };
-      /** @description Only stuck_submission messages can be retried, or submission is not in a retryable state (VALIDATION_ERROR) */
+      /** @description Only stuck_submission and hook_event messages can be retried, or submission is not in a retryable state (VALIDATION_ERROR) */
       400: {
         headers: {
           [name: string]: unknown;
@@ -9602,7 +10193,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description Message already resolved (CONFLICT) */
+      /** @description Message already resolved, or its hook event is no longer dead (CONFLICT) */
       409: {
         headers: {
           [name: string]: unknown;
@@ -9729,7 +10320,7 @@ export interface operations {
           'application/json': unknown;
         };
       };
-      /** @description A path parameter the route declares as an id is not one (VALIDATION_ERROR), or the plugin rejected the request */
+      /** @description A path parameter the route declares as an id is not one (VALIDATION_ERROR), or the plugin refused the request (`<plugin_id>.<CODE>`) */
       400: {
         headers: {
           [name: string]: unknown;
@@ -9747,7 +10338,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description Forbidden */
+      /** @description The caller lacks the route's permission (PERMISSION_DENIED), is not registered for its contest (CONTEST_NOT_REGISTERED), or the plugin refused the request (`<plugin_id>.<CODE>`) */
       403: {
         headers: {
           [name: string]: unknown;
@@ -9756,7 +10347,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description Plugin, route, or the contest or problem the route addresses not found (NOT_FOUND) */
+      /** @description Plugin, route, or the contest or problem the route addresses not found (NOT_FOUND), or the plugin found nothing (`<plugin_id>.<CODE>`) */
       404: {
         headers: {
           [name: string]: unknown;
@@ -9774,6 +10365,33 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
+      /** @description The plugin refused the request (`<plugin_id>.<CODE>`) */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description The plugin refused the request (`<plugin_id>.<CODE>`) */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description The plugin refused the request (`<plugin_id>.<CODE>`) */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
       /** @description The plugin failed (INTERNAL_ERROR); the detail is logged, never returned */
       500: {
         headers: {
@@ -9783,7 +10401,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description The plugin is disabled (PLUGIN_DISABLED, no Retry-After), or it or a plugin this request needs could not answer in time (PLUGIN_UNAVAILABLE, carries Retry-After) */
+      /** @description The plugin is disabled (PLUGIN_DISABLED), loaded on no server (PLUGIN_NOT_LOADED), or served by another server but not this one (PLUGIN_NOT_LOADED_HERE), each naming it in details.plugin_id and carrying Retry-After; or it or a plugin this request needs could not answer in time (PLUGIN_UNAVAILABLE, carries Retry-After) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -9821,7 +10439,7 @@ export interface operations {
           'application/json': unknown;
         };
       };
-      /** @description A path parameter the route declares as an id is not one (VALIDATION_ERROR), or the plugin rejected the request */
+      /** @description A path parameter the route declares as an id is not one (VALIDATION_ERROR), or the plugin refused the request (`<plugin_id>.<CODE>`) */
       400: {
         headers: {
           [name: string]: unknown;
@@ -9839,7 +10457,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description Forbidden */
+      /** @description The caller lacks the route's permission (PERMISSION_DENIED), is not registered for its contest (CONTEST_NOT_REGISTERED), or the plugin refused the request (`<plugin_id>.<CODE>`) */
       403: {
         headers: {
           [name: string]: unknown;
@@ -9848,7 +10466,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description Plugin, route, or the contest or problem the route addresses not found (NOT_FOUND) */
+      /** @description Plugin, route, or the contest or problem the route addresses not found (NOT_FOUND), or the plugin found nothing (`<plugin_id>.<CODE>`) */
       404: {
         headers: {
           [name: string]: unknown;
@@ -9866,6 +10484,33 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
+      /** @description The plugin refused the request (`<plugin_id>.<CODE>`) */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description The plugin refused the request (`<plugin_id>.<CODE>`) */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description The plugin refused the request (`<plugin_id>.<CODE>`) */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
       /** @description The plugin failed (INTERNAL_ERROR); the detail is logged, never returned */
       500: {
         headers: {
@@ -9875,7 +10520,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description The plugin is disabled (PLUGIN_DISABLED, no Retry-After), or it or a plugin this request needs could not answer in time (PLUGIN_UNAVAILABLE, carries Retry-After) */
+      /** @description The plugin is disabled (PLUGIN_DISABLED), loaded on no server (PLUGIN_NOT_LOADED), or served by another server but not this one (PLUGIN_NOT_LOADED_HERE), each naming it in details.plugin_id and carrying Retry-After; or it or a plugin this request needs could not answer in time (PLUGIN_UNAVAILABLE, carries Retry-After) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -9913,7 +10558,7 @@ export interface operations {
           'application/json': unknown;
         };
       };
-      /** @description A path parameter the route declares as an id is not one (VALIDATION_ERROR), or the plugin rejected the request */
+      /** @description A path parameter the route declares as an id is not one (VALIDATION_ERROR), or the plugin refused the request (`<plugin_id>.<CODE>`) */
       400: {
         headers: {
           [name: string]: unknown;
@@ -9931,7 +10576,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description Forbidden */
+      /** @description The caller lacks the route's permission (PERMISSION_DENIED), is not registered for its contest (CONTEST_NOT_REGISTERED), or the plugin refused the request (`<plugin_id>.<CODE>`) */
       403: {
         headers: {
           [name: string]: unknown;
@@ -9940,7 +10585,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description Plugin, route, or the contest or problem the route addresses not found (NOT_FOUND) */
+      /** @description Plugin, route, or the contest or problem the route addresses not found (NOT_FOUND), or the plugin found nothing (`<plugin_id>.<CODE>`) */
       404: {
         headers: {
           [name: string]: unknown;
@@ -9958,6 +10603,33 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
+      /** @description The plugin refused the request (`<plugin_id>.<CODE>`) */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description The plugin refused the request (`<plugin_id>.<CODE>`) */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description The plugin refused the request (`<plugin_id>.<CODE>`) */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
       /** @description The plugin failed (INTERNAL_ERROR); the detail is logged, never returned */
       500: {
         headers: {
@@ -9967,7 +10639,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description The plugin is disabled (PLUGIN_DISABLED, no Retry-After), or it or a plugin this request needs could not answer in time (PLUGIN_UNAVAILABLE, carries Retry-After) */
+      /** @description The plugin is disabled (PLUGIN_DISABLED), loaded on no server (PLUGIN_NOT_LOADED), or served by another server but not this one (PLUGIN_NOT_LOADED_HERE), each naming it in details.plugin_id and carrying Retry-After; or it or a plugin this request needs could not answer in time (PLUGIN_UNAVAILABLE, carries Retry-After) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -10005,7 +10677,7 @@ export interface operations {
           'application/json': unknown;
         };
       };
-      /** @description A path parameter the route declares as an id is not one (VALIDATION_ERROR), or the plugin rejected the request */
+      /** @description A path parameter the route declares as an id is not one (VALIDATION_ERROR), or the plugin refused the request (`<plugin_id>.<CODE>`) */
       400: {
         headers: {
           [name: string]: unknown;
@@ -10023,7 +10695,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description Forbidden */
+      /** @description The caller lacks the route's permission (PERMISSION_DENIED), is not registered for its contest (CONTEST_NOT_REGISTERED), or the plugin refused the request (`<plugin_id>.<CODE>`) */
       403: {
         headers: {
           [name: string]: unknown;
@@ -10032,7 +10704,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description Plugin, route, or the contest or problem the route addresses not found (NOT_FOUND) */
+      /** @description Plugin, route, or the contest or problem the route addresses not found (NOT_FOUND), or the plugin found nothing (`<plugin_id>.<CODE>`) */
       404: {
         headers: {
           [name: string]: unknown;
@@ -10050,6 +10722,33 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
+      /** @description The plugin refused the request (`<plugin_id>.<CODE>`) */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description The plugin refused the request (`<plugin_id>.<CODE>`) */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description The plugin refused the request (`<plugin_id>.<CODE>`) */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
       /** @description The plugin failed (INTERNAL_ERROR); the detail is logged, never returned */
       500: {
         headers: {
@@ -10059,7 +10758,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description The plugin is disabled (PLUGIN_DISABLED, no Retry-After), or it or a plugin this request needs could not answer in time (PLUGIN_UNAVAILABLE, carries Retry-After) */
+      /** @description The plugin is disabled (PLUGIN_DISABLED), loaded on no server (PLUGIN_NOT_LOADED), or served by another server but not this one (PLUGIN_NOT_LOADED_HERE), each naming it in details.plugin_id and carrying Retry-After; or it or a plugin this request needs could not answer in time (PLUGIN_UNAVAILABLE, carries Retry-After) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -10093,7 +10792,7 @@ export interface operations {
           'application/json': unknown;
         };
       };
-      /** @description A path parameter the route declares as an id is not one (VALIDATION_ERROR), or the plugin rejected the request */
+      /** @description A path parameter the route declares as an id is not one (VALIDATION_ERROR), or the plugin refused the request (`<plugin_id>.<CODE>`) */
       400: {
         headers: {
           [name: string]: unknown;
@@ -10111,7 +10810,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description Forbidden */
+      /** @description The caller lacks the route's permission (PERMISSION_DENIED), is not registered for its contest (CONTEST_NOT_REGISTERED), or the plugin refused the request (`<plugin_id>.<CODE>`) */
       403: {
         headers: {
           [name: string]: unknown;
@@ -10120,7 +10819,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description Plugin, route, or the contest or problem the route addresses not found (NOT_FOUND) */
+      /** @description Plugin, route, or the contest or problem the route addresses not found (NOT_FOUND), or the plugin found nothing (`<plugin_id>.<CODE>`) */
       404: {
         headers: {
           [name: string]: unknown;
@@ -10138,6 +10837,33 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
+      /** @description The plugin refused the request (`<plugin_id>.<CODE>`) */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description The plugin refused the request (`<plugin_id>.<CODE>`) */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description The plugin refused the request (`<plugin_id>.<CODE>`) */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
       /** @description The plugin failed (INTERNAL_ERROR); the detail is logged, never returned */
       500: {
         headers: {
@@ -10147,7 +10873,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description The plugin is disabled (PLUGIN_DISABLED, no Retry-After), or it or a plugin this request needs could not answer in time (PLUGIN_UNAVAILABLE, carries Retry-After) */
+      /** @description The plugin is disabled (PLUGIN_DISABLED), loaded on no server (PLUGIN_NOT_LOADED), or served by another server but not this one (PLUGIN_NOT_LOADED_HERE), each naming it in details.plugin_id and carrying Retry-After; or it or a plugin this request needs could not answer in time (PLUGIN_UNAVAILABLE, carries Retry-After) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -10181,7 +10907,7 @@ export interface operations {
           'application/json': unknown;
         };
       };
-      /** @description A path parameter the route declares as an id is not one (VALIDATION_ERROR), or the plugin rejected the request */
+      /** @description A path parameter the route declares as an id is not one (VALIDATION_ERROR), or the plugin refused the request (`<plugin_id>.<CODE>`) */
       400: {
         headers: {
           [name: string]: unknown;
@@ -10199,7 +10925,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description Forbidden */
+      /** @description The caller lacks the route's permission (PERMISSION_DENIED), is not registered for its contest (CONTEST_NOT_REGISTERED), or the plugin refused the request (`<plugin_id>.<CODE>`) */
       403: {
         headers: {
           [name: string]: unknown;
@@ -10208,7 +10934,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description Plugin, route, or the contest or problem the route addresses not found (NOT_FOUND) */
+      /** @description Plugin, route, or the contest or problem the route addresses not found (NOT_FOUND), or the plugin found nothing (`<plugin_id>.<CODE>`) */
       404: {
         headers: {
           [name: string]: unknown;
@@ -10226,6 +10952,33 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
+      /** @description The plugin refused the request (`<plugin_id>.<CODE>`) */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description The plugin refused the request (`<plugin_id>.<CODE>`) */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description The plugin refused the request (`<plugin_id>.<CODE>`) */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
       /** @description The plugin failed (INTERNAL_ERROR); the detail is logged, never returned */
       500: {
         headers: {
@@ -10235,7 +10988,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description The plugin is disabled (PLUGIN_DISABLED, no Retry-After), or it or a plugin this request needs could not answer in time (PLUGIN_UNAVAILABLE, carries Retry-After) */
+      /** @description The plugin is disabled (PLUGIN_DISABLED), loaded on no server (PLUGIN_NOT_LOADED), or served by another server but not this one (PLUGIN_NOT_LOADED_HERE), each naming it in details.plugin_id and carrying Retry-After; or it or a plugin this request needs could not answer in time (PLUGIN_UNAVAILABLE, carries Retry-After) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -10273,7 +11026,7 @@ export interface operations {
           'application/json': unknown;
         };
       };
-      /** @description A path parameter the route declares as an id is not one (VALIDATION_ERROR), or the plugin rejected the request */
+      /** @description A path parameter the route declares as an id is not one (VALIDATION_ERROR), or the plugin refused the request (`<plugin_id>.<CODE>`) */
       400: {
         headers: {
           [name: string]: unknown;
@@ -10291,7 +11044,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description Forbidden */
+      /** @description The caller lacks the route's permission (PERMISSION_DENIED), is not registered for its contest (CONTEST_NOT_REGISTERED), or the plugin refused the request (`<plugin_id>.<CODE>`) */
       403: {
         headers: {
           [name: string]: unknown;
@@ -10300,7 +11053,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description Plugin, route, or the contest or problem the route addresses not found (NOT_FOUND) */
+      /** @description Plugin, route, or the contest or problem the route addresses not found (NOT_FOUND), or the plugin found nothing (`<plugin_id>.<CODE>`) */
       404: {
         headers: {
           [name: string]: unknown;
@@ -10318,6 +11071,33 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
+      /** @description The plugin refused the request (`<plugin_id>.<CODE>`) */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description The plugin refused the request (`<plugin_id>.<CODE>`) */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description The plugin refused the request (`<plugin_id>.<CODE>`) */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
       /** @description The plugin failed (INTERNAL_ERROR); the detail is logged, never returned */
       500: {
         headers: {
@@ -10327,7 +11107,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description The plugin is disabled (PLUGIN_DISABLED, no Retry-After), or it or a plugin this request needs could not answer in time (PLUGIN_UNAVAILABLE, carries Retry-After) */
+      /** @description The plugin is disabled (PLUGIN_DISABLED), loaded on no server (PLUGIN_NOT_LOADED), or served by another server but not this one (PLUGIN_NOT_LOADED_HERE), each naming it in details.plugin_id and carrying Retry-After; or it or a plugin this request needs could not answer in time (PLUGIN_UNAVAILABLE, carries Retry-After) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -10361,7 +11141,7 @@ export interface operations {
           'application/json': unknown;
         };
       };
-      /** @description A path parameter the route declares as an id is not one (VALIDATION_ERROR), or the plugin rejected the request */
+      /** @description A path parameter the route declares as an id is not one (VALIDATION_ERROR), or the plugin refused the request (`<plugin_id>.<CODE>`) */
       400: {
         headers: {
           [name: string]: unknown;
@@ -10379,7 +11159,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description Forbidden */
+      /** @description The caller lacks the route's permission (PERMISSION_DENIED), is not registered for its contest (CONTEST_NOT_REGISTERED), or the plugin refused the request (`<plugin_id>.<CODE>`) */
       403: {
         headers: {
           [name: string]: unknown;
@@ -10388,7 +11168,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description Plugin, route, or the contest or problem the route addresses not found (NOT_FOUND) */
+      /** @description Plugin, route, or the contest or problem the route addresses not found (NOT_FOUND), or the plugin found nothing (`<plugin_id>.<CODE>`) */
       404: {
         headers: {
           [name: string]: unknown;
@@ -10406,6 +11186,33 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
+      /** @description The plugin refused the request (`<plugin_id>.<CODE>`) */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description The plugin refused the request (`<plugin_id>.<CODE>`) */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description The plugin refused the request (`<plugin_id>.<CODE>`) */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
       /** @description The plugin failed (INTERNAL_ERROR); the detail is logged, never returned */
       500: {
         headers: {
@@ -10415,7 +11222,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description The plugin is disabled (PLUGIN_DISABLED, no Retry-After), or it or a plugin this request needs could not answer in time (PLUGIN_UNAVAILABLE, carries Retry-After) */
+      /** @description The plugin is disabled (PLUGIN_DISABLED), loaded on no server (PLUGIN_NOT_LOADED), or served by another server but not this one (PLUGIN_NOT_LOADED_HERE), each naming it in details.plugin_id and carrying Retry-After; or it or a plugin this request needs could not answer in time (PLUGIN_UNAVAILABLE, carries Retry-After) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -11253,7 +12060,7 @@ export interface operations {
           'application/json': components['schemas']['CheckerSourceResponse'];
         };
       };
-      /** @description Validation error */
+      /** @description Validation error (VALIDATION_ERROR): the files break the checker source namespace's schema, or its plugin's validate function refuses them; `details.fields` lists each broken field */
       400: {
         headers: {
           [name: string]: unknown;
@@ -11300,6 +12107,15 @@ export interface operations {
       };
       /** @description Request body over the endpoint's limit (PAYLOAD_TOO_LARGE) */
       413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description The plugin that checks the checker source cannot answer right now (PLUGIN_UNAVAILABLE) */
+      503: {
         headers: {
           [name: string]: unknown;
         };
@@ -11436,7 +12252,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description Durable queue depth exceeded (QUEUE_OVERLOADED), or this server cannot judge the contest type right now (CONTEST_TYPE_UNAVAILABLE); both carry Retry-After; or the plugin judging the contest type is disabled (CONTEST_TYPE_DISABLED, no Retry-After); or a plugin it needs is disabled (PLUGIN_DISABLED, no Retry-After) or could not answer in time (PLUGIN_UNAVAILABLE) */
+      /** @description Durable queue depth exceeded (QUEUE_OVERLOADED), or this server cannot judge the contest type right now (CONTEST_TYPE_UNAVAILABLE); both carry Retry-After; or the plugin judging the contest type is disabled (CONTEST_TYPE_DISABLED, carries Retry-After); or a plugin it needs is disabled (PLUGIN_DISABLED, carries Retry-After), loaded on no server (PLUGIN_NOT_LOADED, carries Retry-After), served by another server but not this one (PLUGIN_NOT_LOADED_HERE, carries Retry-After) or could not answer in time (PLUGIN_UNAVAILABLE); an answer about one plugin names it in details.plugin_id */
       503: {
         headers: {
           [name: string]: unknown;
@@ -11497,6 +12313,56 @@ export interface operations {
       };
     };
   };
+  listProblemConfigCascade: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Problem ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description One entry per namespace */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ConfigCascadeResponse'][];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Problem not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
   listProblemConfigIssues: {
     parameters: {
       query?: never;
@@ -11509,7 +12375,7 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description The refused configs; empty when every config is accepted */
+      /** @description The configs with issues; empty when there are none */
       200: {
         headers: {
           [name: string]: unknown;
@@ -11808,7 +12674,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description Per-user rate limit or plugin rejection (RATE_LIMITED, PLUGIN_REJECTED) */
+      /** @description Per-user rate limit (RATE_LIMITED), or a submission hook refused the submission (`<plugin_id>.<CODE>`; a hook may also refuse with 400, 403, 404, 409 or 413) */
       429: {
         headers: {
           [name: string]: unknown;
@@ -11817,7 +12683,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description Durable queue depth exceeded (QUEUE_OVERLOADED), or this server cannot judge the contest type right now (CONTEST_TYPE_UNAVAILABLE); both carry Retry-After; or the plugin judging the contest type is disabled (CONTEST_TYPE_DISABLED, no Retry-After); or a plugin it needs is disabled (PLUGIN_DISABLED, no Retry-After) or could not answer in time (PLUGIN_UNAVAILABLE) */
+      /** @description Durable queue depth exceeded (QUEUE_OVERLOADED), or this server cannot judge the contest type right now (CONTEST_TYPE_UNAVAILABLE); both carry Retry-After; or the plugin judging the contest type is disabled (CONTEST_TYPE_DISABLED, carries Retry-After); or a plugin it needs is disabled (PLUGIN_DISABLED, carries Retry-After), loaded on no server (PLUGIN_NOT_LOADED, carries Retry-After), served by another server but not this one (PLUGIN_NOT_LOADED_HERE, carries Retry-After) or could not answer in time (PLUGIN_UNAVAILABLE); an answer about one plugin names it in details.plugin_id */
       503: {
         headers: {
           [name: string]: unknown;
@@ -12913,7 +13779,15 @@ export interface operations {
   };
   applySubmissionJudgement: {
     parameters: {
-      query?: never;
+      query?: {
+        /**
+         * @description Apply it even if it was judged against inputs the problem has changed
+         *     since (test data, limits, checker or other files), which is otherwise
+         *     refused with `JUDGED_ON_OTHER_INPUTS`; the judgement is then marked
+         *     `judged_on_earlier_inputs`.
+         */
+        force?: boolean;
+      };
       header?: never;
       path: {
         /** @description Submission ID */
@@ -12934,7 +13808,7 @@ export interface operations {
           'application/json': components['schemas']['SubmissionResponseAfterMutation'];
         };
       };
-      /** @description Judgement is not finalized (VALIDATION_ERROR) */
+      /** @description Judgement is not finalized, or was superseded before it got a result (VALIDATION_ERROR) */
       400: {
         headers: {
           [name: string]: unknown;
@@ -12963,6 +13837,15 @@ export interface operations {
       };
       /** @description Submission or judgement not found (NOT_FOUND) */
       404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description The judgement was judged against inputs the problem has changed since (its test data, limits, checker or other files), which `force=true` applies anyway, marking it `judged_on_earlier_inputs` (JUDGED_ON_OTHER_INPUTS) */
+      409: {
         headers: {
           [name: string]: unknown;
         };

@@ -27,6 +27,23 @@ const ZH_CN = readToml('plugins/broccoli-zh-cn/locales/zh-CN.toml') as Record<
   string
 >;
 
+/**
+ * The headers the server sets on every `/api` response
+ * (`API_CONTENT_SECURITY_POLICY` in `packages/server/src/lib.rs`), read from
+ * the server's source so the app is checked under exactly what it serves.
+ */
+export const API_HEADERS: Record<string, string> = (() => {
+  const source = readFileSync(join(REPO, 'packages/server/src/lib.rs'), 'utf8');
+  const csp = /pub const API_CONTENT_SECURITY_POLICY: &str =\s*"([^"]+)";/.exec(
+    source,
+  )?.[1];
+  if (!csp) throw new Error('API_CONTENT_SECURITY_POLICY not found');
+  return {
+    'content-security-policy': csp,
+    'x-content-type-options': 'nosniff',
+  };
+})();
+
 interface PluginWeb {
   root: string;
   entry: string;
@@ -109,7 +126,7 @@ const USERS = {
   },
 };
 
-const contest = (
+export const contest = (
   id: number,
   title: string,
   startMinutes: number,
@@ -166,6 +183,9 @@ const PROBLEM_TITLES = [
   'Shortest Path on a Very Long Named Grid Problem',
   'Matrix',
 ];
+
+/** The id that ends `url`'s path (`/api/v1/problems/2` to 2). */
+const trailingId = (url: URL) => Number(/(\d+)$/.exec(url.pathname)![1]);
 
 export const problem = (id: number) => ({
   id,
@@ -263,6 +283,13 @@ const SUBMISSION_DETAIL = {
   },
 };
 
+/** The withheld submission of the disabled contest, as its page reads it. */
+const WITHHELD_DETAIL = {
+  ...WITHHELD_SUBMISSION,
+  files: SUBMISSION_DETAIL.files,
+  result: null,
+};
+
 /** A submission that failed to judge, with the operator's diagnostics. */
 export const SYSTEM_ERROR_DETAIL = {
   ...submission(5, 2, 'SystemError'),
@@ -313,6 +340,53 @@ const PRINT_JOB = {
 };
 
 /** Answers for the plugins of this repository that the browser suite serves. */
+/** What `GET /admin/system/overview` answers. */
+export const SYSTEM_OVERVIEW = {
+  queue_state: 'reachable',
+  workers_stale: false,
+  // A live worker that lacks a platform tool: the fleet takes no work.
+  workers: [
+    {
+      id: 'lab-pc-07',
+      started_at: '2025-10-01T14:00:00Z',
+      last_seen: '2025-10-01T14:30:00Z',
+      seconds_since_last_seen: 1,
+      in_flight: 0,
+      max_concurrency: 1,
+      fairness_mode: 'pinned',
+      sandbox_backend: 'isolate',
+      version: '0.1.0',
+      hostname: 'lab-pc-07',
+      ip_addresses: ['192.168.1.17'],
+      os: 'linux',
+      arch: 'x86_64',
+      cpu_count: 8,
+      pid: 4242,
+      missing_platform_tools: ['broccoli-compare'],
+      accepting_work: false,
+    },
+  ],
+  intake: 'none_accepting',
+  queues: [
+    {
+      name: 'operation_tasks',
+      depth: 0,
+      breakdown: { unread: 0, pending: 0 },
+    },
+    {
+      name: 'operation_tasks:reply:server-8f3a2c1d9e7b4a6f',
+      depth: 0,
+      breakdown: { unread: 0, pending: 0 },
+    },
+  ],
+  servers: [{ server_id: 'server-8f3a2c1d9e7b4a6f', ready: true, missing: [] }],
+  servers_mixed: false,
+  submissions_in_progress: 0,
+  submissions_queued: 3,
+  submissions_parked: 0,
+  dlq_unresolved_count: 0,
+};
+
 export const PLUGIN_ROUTES: [string, RegExp, Handler][] = [
   [
     'GET',
@@ -341,6 +415,7 @@ export const PLUGIN_ROUTES: [string, RegExp, Handler][] = [
     /^\/p\/icpc\/api\/plugins\/icpc\/contests\/1\/standings$/,
     () => ({
       phase: 'during',
+      live: true,
       penalty_minutes: 20,
       problem_labels: ['A', 'B', 'C'],
       full_board: true,
@@ -352,7 +427,18 @@ export const PLUGIN_ROUTES: [string, RegExp, Handler][] = [
           display_name: 'Alice',
           solved: 1,
           penalty: 23,
-          problems: { A: { attempts: 2, solved: true, time: 3, penalty: 23 } },
+          // A cell of every kind: first solve, attempts, frozen attempts.
+          problems: {
+            A: {
+              attempts: 2,
+              solved: true,
+              time: 3,
+              penalty: 23,
+              first_solve: true,
+            },
+            B: { attempts: 3, solved: false },
+            C: { attempts: 1, solved: false, pending: 2 },
+          },
         },
       ],
     }),
@@ -373,11 +459,13 @@ export const PLUGIN_ROUTES: [string, RegExp, Handler][] = [
     /^\/p\/ioi\/api\/plugins\/ioi\/contests\/4\/scoreboard$/,
     () => ({
       phase: 'during',
+      live: true,
       scoring_mode: 'sum_best_subtask',
       feedback_level: 'full',
       scoreboard_visibility: 'all_contest_viewers',
       scoreboard_tiebreaker: 'equal_rank',
       max_scores: { '1': 100 },
+      problems: [{ problem_id: 1, label: 'C' }],
       full_board: true,
       rankings: [
         {
@@ -387,7 +475,7 @@ export const PLUGIN_ROUTES: [string, RegExp, Handler][] = [
           display_name: 'Alice',
           total_score: 40,
           total_time_seconds: 600,
-          problems: [{ problem_id: 1, score: 40 }],
+          problems: [{ problem_id: 1, score: 40, max_score: 100 }],
         },
       ],
     }),
@@ -479,21 +567,19 @@ const ROUTES: [string, RegExp, Handler][] = [
   [
     'GET',
     /^\/contests\/1\/problems\/(\d+)$/,
-    (url) => problem(Number(url.pathname.split('/')[4])),
+    (url) => problem(trailingId(url)),
   ],
   ['GET', /^\/contests\/1\/submissions$/, () => cursorPage(SUBMISSIONS)],
   ['GET', /^\/contests\/\d+\/clarifications$/, () => ({ data: [] })],
   ['GET', /^\/problems$/, () => numberedPage([3, 2, 1].map(problem))],
-  [
-    'GET',
-    /^\/problems\/(\d+)$/,
-    (url) => problem(Number(url.pathname.split('/')[2])),
-  ],
+  ['GET', /^\/problems\/(\d+)$/, (url) => problem(trailingId(url))],
   ['GET', /^\/submissions$/, () => cursorPage(SUBMISSIONS)],
   ['GET', /^\/submissions\/1$/, () => SUBMISSION_DETAIL],
   ['GET', /^\/submissions\/1\/judgements$/, () => []],
   ['GET', /^\/submissions\/5$/, () => SYSTEM_ERROR_DETAIL],
   ['GET', /^\/submissions\/5\/judgements$/, () => []],
+  ['GET', /^\/submissions\/4$/, () => WITHHELD_DETAIL],
+  ['GET', /^\/submissions\/4\/judgements$/, () => []],
   [
     'GET',
     /^\/submissions\/\d+\/judgements\/(\d+)$/,
@@ -502,29 +588,7 @@ const ROUTES: [string, RegExp, Handler][] = [
       config_issues: false,
     }),
   ],
-  [
-    'GET',
-    /^\/admin\/system\/overview$/,
-    () => ({
-      queue_state: 'reachable',
-      workers_stale: false,
-      workers: [],
-      queues: [
-        {
-          name: 'operation_tasks',
-          depth: 0,
-          breakdown: { unread: 0, pending: 0 },
-        },
-        {
-          name: 'operation_tasks:reply:server-8f3a2c1d9e7b4a6f',
-          depth: 0,
-          breakdown: { unread: 0, pending: 0 },
-        },
-      ],
-      submissions_in_progress: 0,
-      dlq_unresolved_count: 0,
-    }),
-  ],
+  ['GET', /^\/admin\/system\/overview$/, () => SYSTEM_OVERVIEW],
   [
     'GET',
     /^\/admin\/plugins$/,
@@ -611,7 +675,7 @@ export async function mockApi(
     const request = route.request();
     const url = new URL(request.url());
     const path = url.pathname.replace(/^\/api\/v1/, '');
-    const headers = { date: new Date(NOW).toUTCString() };
+    const headers = { ...API_HEADERS, date: new Date(NOW).toUTCString() };
     if (request.method() === 'POST' && path === '/auth/refresh') {
       if (viewer === 'guest') {
         return route.fulfill({

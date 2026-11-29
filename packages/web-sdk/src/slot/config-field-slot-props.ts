@@ -4,17 +4,18 @@
  * or wraps a config form field via the `config.field.*` slot.
  */
 
-/** Inherited config from a parent scope in the cascade. */
-export interface ParentScopeConfig {
-  values: Record<string, unknown> | null;
-  enabled: boolean;
-}
+import type { ApiSchemas } from '@/api/types';
 
-/** Inherited config from parent scopes (contest and/or problem). */
-export interface InheritedConfig {
-  contest?: ParentScopeConfig;
-  problem?: ParentScopeConfig;
-}
+/**
+ * What a config form's scope inherits from the scopes above it, as the
+ * server resolves it (`GET …/config/cascade`) with the cascade rule plugins
+ * read configs by: the config a problem would read with nothing stored at
+ * this scope, every field filled, the scope each field comes from
+ * (`fields`), and each scope's row as stored (`levels`). A scope the viewer
+ * may not read is left out (`null`), and so is each field it sets, named in
+ * `withheld`.
+ */
+export type InheritedConfig = ApiSchemas['ConfigCascadeView'];
 
 export type ConfigScope =
   | { scope: 'plugin'; pluginId: string }
@@ -43,7 +44,7 @@ export interface ConfigFormSlotProps {
   schema: Record<string, unknown>;
   /** Whether no explicit values are stored (all values are schema defaults). */
   isUsingDefaultsOnly: boolean;
-  /** Inherited config from parent scopes. */
+  /** What this scope inherits from the scopes above it. */
   inherited?: InheritedConfig;
   /** Check whether a field path has an explicit value in the DB. */
   hasExplicitValue: (path: string | string[]) => boolean;
@@ -58,6 +59,15 @@ export interface ConfigFormSlotProps {
 export interface ConfigFieldSlotProps {
   /** Current field value (from the form state). */
   value: unknown;
+  /**
+   * The field's title in the user's language: the plugin pack's
+   * translation of the field (`pluginKeys.configField`), else the schema's
+   * `title`, else the field's name. Show this, never `schema.title`, which
+   * is the text the plugin wrote in one language.
+   */
+  label: string;
+  /** The field's description, chosen the same way as `label`. */
+  description?: string;
   /** JSON schema for this field. */
   schema: {
     type?: string;
@@ -83,7 +93,7 @@ export interface ConfigFieldSlotProps {
   hasExplicitDescendant: boolean;
   /** Whether the user has modified this field in the current editing session. */
   isDirty: boolean;
-  /** Full inherited config from parent scopes (raw). */
+  /** What this scope inherits from the scopes above it. */
   inherited?: InheritedConfig;
   /**
    * Whether this field should render as a placeholder (not explicitly set
@@ -96,40 +106,34 @@ export interface ConfigFieldSlotProps {
    */
   inheritedValue?: unknown;
   /**
-   * The human-readable source label for the inherited value
-   * (e.g., "Contest", "Problem"). `undefined` when no inherited value.
+   * The name of the scope the inherited value comes from, in the user's
+   * language (e.g., "Contest", "Problem"). `undefined` when no inherited
+   * value.
    */
   inheritedSource?: string;
 }
 
-/** Resolved inherited value for a field. */
+/** The value a field inherits, and the scope that sets it. */
 export interface InheritedValue {
+  /** `undefined` when the value is withheld from the viewer. */
   value: unknown;
-  source: string;
+  source: Exclude<ApiSchemas['ConfigSource'], 'default' | 'disabled'>;
+  /** Whether a scope the viewer may not read sets the value. */
+  withheld: boolean;
 }
 
 /**
- * Resolve the effective inherited value for a field key from parent scopes.
- *
- * Mirrors the backend cascade (`resolve_cascade` in the server SDK): the most
- * specific scope with a stored config wins with its WHOLE config. Contest is
- * more specific than Problem. Fields the winning scope does not set fall back
- * to schema defaults; they are never filled in per field from a less specific
- * scope, so this never falls through to the next level. A disabled winning
- * scope contributes no effective values (the plugin does not run).
+ * The value top-level field `fieldKey` inherits and the scope that sets it,
+ * read from what the server resolved; `null` when no scope sets it and the
+ * schema's default stands.
  */
-export function resolveInheritedValue(
+export function inheritedValueOf(
   fieldKey: string,
   inherited: InheritedConfig | undefined,
 ): InheritedValue | null {
-  if (!inherited) return null;
-  const winner = inherited.contest?.values
-    ? { scope: inherited.contest, source: 'Contest' }
-    : inherited.problem?.values
-      ? { scope: inherited.problem, source: 'Problem' }
-      : null;
-  if (!winner || winner.scope.enabled === false) return null;
-  const value = winner.scope.values?.[fieldKey];
-  if (value === undefined) return null;
-  return { value, source: winner.source };
+  const source = inherited?.fields?.[fieldKey];
+  if (!source || source === 'default' || source === 'disabled') return null;
+  const config = inherited?.config as Record<string, unknown> | null;
+  const withheld = inherited?.withheld.includes(fieldKey) ?? false;
+  return { value: withheld ? undefined : config?.[fieldKey], source, withheld };
 }

@@ -5,6 +5,10 @@ import type {
   Submission,
   SubmissionSummary,
 } from '@broccoli/web-sdk/submission';
+import {
+  getVerdictBadge,
+  submissionViewKeys,
+} from '@broccoli/web-sdk/submission';
 import { Badge, Button, QueryView } from '@broccoli/web-sdk/ui';
 import { formatKibibytes, getUserDisplayName } from '@broccoli/web-sdk/utils';
 import { useQuery } from '@tanstack/react-query';
@@ -24,7 +28,6 @@ import {
   useRestoreSubmissionScroll,
   useSubmissionNavigation,
 } from '@/features/submission/hooks/use-submission-navigation';
-import { getVerdictBadge } from '@/features/submission/utils/verdict';
 import type { MessageKey } from '@/lib/i18n/catalog';
 
 import { SubmissionResult } from './SubmissionResult';
@@ -287,13 +290,13 @@ function SubmissionRow({
   colSpan: number;
   rowClassName?: string;
 }) {
-  const { t } = useTranslation();
+  const { t, lookup } = useTranslation();
   const languageName = useLanguageName();
   const format = useFormat();
   const { onSubmissionClick } = useSubmissionNavigation();
   const { label: verdictLabel, variant: verdictVariant } = getVerdictBadge(
     submission,
-    t,
+    { t, lookup },
   );
 
   const px = compact ? 'px-2' : 'px-4';
@@ -540,7 +543,7 @@ function ExpandedDetail({ submissionId }: { submissionId: number }) {
   const apiClient = useApiClient();
 
   const query = useQuery<Submission>({
-    queryKey: ['submission', submissionId],
+    queryKey: submissionViewKeys.detail(submissionId),
     queryFn: async () => {
       const { data, error } = await apiClient.GET('/submissions/{id}', {
         params: { path: { id: submissionId } },

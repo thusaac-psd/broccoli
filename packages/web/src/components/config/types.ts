@@ -10,6 +10,8 @@ export interface JsonSchemaProperty {
   minLength?: number;
   maxLength?: number;
   enum?: unknown[];
+  /** What each `enum` value reads as, in order (`enum_titles`). */
+  'x-enum-titles'?: string[];
   format?: string;
   items?: JsonSchemaProperty;
   properties?: Record<string, JsonSchemaProperty>;
@@ -18,6 +20,10 @@ export interface JsonSchemaProperty {
   'x-precision'?: number;
   'x-unit'?: string;
   'x-span'?: number;
+  /** For an array of objects: the field that names each item. */
+  'x-key'?: string;
+  /** A secret: the server never sends its value back (it reads `null`). */
+  writeOnly?: boolean;
 }
 
 export interface JsonSchema extends JsonSchemaProperty {
@@ -31,11 +37,7 @@ export type ConfigScope =
   | { scope: 'problem'; problemId: number }
   | { scope: 'contest_problem'; contestId: number; problemId: number };
 
-export type {
-  InheritedConfig,
-  InheritedValue,
-  ParentScopeConfig,
-} from '@broccoli/web-sdk/slot';
+export type { InheritedConfig, InheritedValue } from '@broccoli/web-sdk/slot';
 
 /**
  * A field's validation problem: a host i18n key and its parameters, or what a

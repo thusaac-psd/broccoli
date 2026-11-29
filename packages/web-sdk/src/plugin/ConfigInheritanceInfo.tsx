@@ -6,29 +6,24 @@
  * displays the full cascade hierarchy.
  */
 import { useTranslation } from '@/i18n';
-import type { InheritedConfig } from '@/slot/config-field-slot-props';
-import { resolveInheritedValue } from '@/slot/config-field-slot-props';
+import { configSourceName } from '@/plugin/config-source';
+import {
+  type ConfigFormSlotProps,
+  inheritedValueOf,
+} from '@/slot/config-field-slot-props';
 import { cn } from '@/utils';
 
-type ConfigScope =
-  | { scope: 'plugin'; pluginId: string }
-  | { scope: 'contest'; contestId: number }
-  | { scope: 'problem'; problemId: number }
-  | { scope: 'contest_problem'; contestId: number; problemId: number };
-
-export interface ConfigInheritanceInfoProps {
-  scope?: ConfigScope;
-  pluginId?: string;
-  namespace?: string;
-  schema?: { properties?: Record<string, { default?: unknown }> };
-  hasExplicitValue?: (path: string | string[]) => boolean;
-  /**
-   * Whether the current scope stores no explicit values at all. The cascade
-   * is wholesale: storing ANY field at this scope makes the whole local
-   * config effective, so no field inherits from parent scopes.
-   */
-  isUsingDefaultsOnly?: boolean;
-  inherited?: InheritedConfig;
+/**
+ * The `config.form.*` slot's props, which a wrapper passes through as they
+ * come, and the one field the display is about.
+ */
+export interface ConfigInheritanceInfoProps
+  extends Partial<
+    Pick<
+      ConfigFormSlotProps,
+      'scope' | 'schema' | 'hasExplicitValue' | 'inherited'
+    >
+  > {
   fieldKey: string;
   formatValue: (value: unknown) => string;
   labels: {
@@ -43,19 +38,16 @@ export interface ConfigInheritanceInfoProps {
   };
 }
 
-function extractField(
-  config: Record<string, unknown> | null | undefined,
-  key: string,
-): unknown | undefined {
-  if (!config) return undefined;
-  const v = config[key];
+/** The value a scope's row stores for `key`, if it stores one. */
+function storedField(stored: unknown, key: string): unknown | undefined {
+  if (typeof stored !== 'object' || stored === null) return undefined;
+  const v = (stored as Record<string, unknown>)[key];
   return v !== undefined && v !== null ? v : undefined;
 }
 
 export function ConfigInheritanceInfo({
   scope,
   hasExplicitValue,
-  isUsingDefaultsOnly,
   inherited,
   schema,
   fieldKey,
@@ -74,31 +66,37 @@ export function ConfigInheritanceInfo({
     );
   }
 
-  const rawEffective = resolveInheritedValue(fieldKey, inherited);
-  const effective = rawEffective
+  const inheritedValue = inheritedValueOf(fieldKey, inherited);
+  const effective = inheritedValue
     ? {
-        value: rawEffective.value,
+        value: inheritedValue.value,
         source:
-          rawEffective.source === 'Contest' ? labels.contest : labels.problem,
+          inheritedValue.source === 'contest'
+            ? labels.contest
+            : inheritedValue.source === 'problem'
+              ? labels.problem
+              : configSourceName(inheritedValue.source, t),
       }
     : null;
 
+  // A field this scope stores overrides the parent scopes; one it does not
+  // store inherits from them.
   const hasLocalOverride = hasExplicitValue?.(fieldKey) ?? false;
-  // The judging cascade is wholesale: if ANY field is stored at this scope,
-  // the whole local config is effective and no field inherits from a parent
-  // scope (unset local fields resolve to the schema default instead).
-  const localConfigWins =
-    isUsingDefaultsOnly === undefined ? hasLocalOverride : !isUsingDefaultsOnly;
-  const activeInherited = localConfigWins ? null : effective;
+  const activeInherited = hasLocalOverride ? null : effective;
 
-  const schemaDefault = schema?.properties?.[fieldKey]?.default;
+  const properties = schema?.properties as
+    | Record<string, { default?: unknown }>
+    | undefined;
+  const schemaDefault = properties?.[fieldKey]?.default;
   const defaultLabel =
     schemaDefault !== undefined ? formatValue(schemaDefault) : null;
 
-  const contestValue = extractField(inherited?.contest?.values, fieldKey);
-  const problemValue = extractField(inherited?.problem?.values, fieldKey);
-  const contestDisabled = inherited?.contest?.enabled === false;
-  const problemDisabled = inherited?.problem?.enabled === false;
+  const contest = inherited?.levels.contest;
+  const problem = inherited?.levels.problem;
+  const contestValue = storedField(contest?.stored, fieldKey);
+  const problemValue = storedField(problem?.stored, fieldKey);
+  const contestDisabled = contest?.enabled === false;
+  const problemDisabled = problem?.enabled === false;
 
   const rows: {
     label: string;
@@ -131,7 +129,9 @@ export function ConfigInheritanceInfo({
           ? labels.overrideInfo
           : activeInherited
             ? labels.inheritInfo(
-                formatValue(activeInherited.value),
+                inheritedValue?.withheld
+                  ? t('config.withheldValue')
+                  : formatValue(activeInherited.value),
                 activeInherited.source,
               )
             : defaultLabel

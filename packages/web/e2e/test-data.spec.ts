@@ -6,7 +6,30 @@ const ISSUE = {
   plugin_id: 'ioi',
   scope: 'contest_problem',
   ref_id: '1:1',
+  contest_id: 1,
+  problem_id: 1,
+  label: 'B',
   namespace: 'task',
+  json_schema: {
+    type: 'object',
+    title: 'Subtasks',
+    properties: {
+      subtasks: {
+        type: 'array',
+        title: 'Subtask list',
+        items: {
+          type: 'object',
+          properties: {
+            test_cases: {
+              type: 'array',
+              title: 'Test cases',
+              items: { type: 'string' },
+            },
+          },
+        },
+      },
+    },
+  },
   errors: [
     {
       path: 'subtasks[1].test_cases[0]',
@@ -73,11 +96,79 @@ test('deleting a test case a config names lists the configs it breaks and delete
 
   const prompt = page.getByRole('dialog', { name: 'Save this change anyway?' });
   await expect(prompt).toBeVisible();
-  await expect(prompt.getByText('ioi/task in contest 1')).toBeVisible();
-  await expect(prompt.getByText('subtasks[1].test_cases[0]')).toBeVisible();
+  // The config reads as its plugin and its tab, each field by its title.
+  await expect(prompt.getByText('ioi › Subtasks in contest 1')).toBeVisible();
+  await expect(
+    prompt.getByText('Subtask list › Item 2 › Test cases › Item 1'),
+  ).toBeVisible();
   await prompt.getByRole('button', { name: 'Save anyway' }).click();
 
   await expect(prompt).toHaveCount(0);
   await expect(page.getByText('Test case deleted')).toBeVisible();
   expect(deletes).toEqual(['?force=false', '?force=true']);
+});
+
+// A contest's problems dialog lists what the plugins find wrong with the
+// contest's configs and its problems' configs in it, naming each problem by
+// its label in the contest.
+test("the contest's problems dialog shows the contest's config issues", async ({
+  page,
+}) => {
+  await mockApi(page, 'admin');
+  await page.route('**/api/v1/contests/1/problems', (route) =>
+    route.fulfill({
+      json: [
+        {
+          contest_id: 1,
+          problem_id: 1,
+          label: 'B',
+          position: 0,
+          problem_title: 'A + B',
+        },
+      ],
+    }),
+  );
+  await page.route('**/api/v1/contests/1/config/issues', (route) =>
+    route.fulfill({
+      json: [
+        {
+          plugin_id: 'codelink-qualifier',
+          scope: 'contest',
+          ref_id: '1',
+          contest_id: 1,
+          problem_id: null,
+          label: null,
+          namespace: 'contest',
+          json_schema: null,
+          errors: [
+            {
+              path: 'advancement_slots',
+              message:
+                'up to 4 contestants can qualify directly, more than the 2 advancement places',
+              kind: 'plugin',
+              key: null,
+              params: {},
+            },
+          ],
+        },
+        { ...ISSUE, errors: [{ ...ISSUE.errors[0], path: 'subtasks' }] },
+      ],
+    }),
+  );
+  await page.goto('/contests');
+  await page
+    .getByRole('row', { name: /Spring Training Contest 2026/ })
+    .getByRole('button', { name: 'Actions' })
+    .click();
+  await page.getByRole('menuitem', { name: 'Contest Problems' }).click();
+
+  const alert = page.getByRole('dialog').getByRole('alert');
+  // A namespace this server knows no schema for reads by its id, each field
+  // by its path.
+  await expect(alert).toContainText(
+    'codelink-qualifier › contest on this contest',
+  );
+  await expect(alert).toContainText('advancement_slots');
+  await expect(alert).toContainText('ioi › Subtasks for problem B');
+  await expect(alert).toContainText('Subtask list:');
 });

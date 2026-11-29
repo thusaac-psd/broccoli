@@ -1,4 +1,4 @@
-import type { SupportedLanguage } from '../features/problem/api/fetch-supported-languages';
+import type { SupportedLanguage } from '../features/problem/utils/supported-languages.ts';
 
 export interface EditorFile {
   filename: string;

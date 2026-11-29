@@ -4,6 +4,7 @@ import {
   getStatusLabel,
   SUBMISSION_STATUS_FILTER_OPTIONS,
   type SubmissionStatusFilterValue,
+  submissionViewKeys,
   toSubmissionStatus,
 } from '@broccoli/web-sdk/submission';
 import { FilterDropdown, Input, QueryView } from '@broccoli/web-sdk/ui';
@@ -12,7 +13,7 @@ import { Code2, ListFilter, Search } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 
-import { fetchSupportedLanguages } from '@/features/problem/api/fetch-supported-languages';
+import { useSupportedLanguages } from '@/features/problem/hooks/use-supported-languages';
 import {
   fetchAllPages,
   MAX_PER_PAGE,
@@ -20,6 +21,7 @@ import {
 import { fetchSubmissions } from '@/features/submission/api/fetch-submissions';
 import { useBulkRejudge } from '@/features/submission/hooks/use-bulk-rejudge';
 import { useCursorPages } from '@/features/submission/hooks/use-cursor-pages';
+import { filterOptions } from '@/features/submission/utils/filter-options';
 
 import { BulkRejudgeBar, BulkRejudgeToggle } from './BulkRejudge';
 import { SubmissionListPager } from './SubmissionListPager';
@@ -100,11 +102,7 @@ export function AllSubmissions() {
     return () => clearTimeout(handle);
   }, [appliedQ, searchInput, updateSearchParams]);
 
-  const { data: supportedLanguages } = useQuery({
-    queryKey: ['supported-languages'],
-    queryFn: () => fetchSupportedLanguages(apiClient),
-    staleTime: 5 * 60 * 1000,
-  });
+  const languages = useSupportedLanguages();
 
   const filters = {
     q: appliedQ || null,
@@ -112,13 +110,13 @@ export function AllSubmissions() {
     status: toSubmissionStatus(appliedStatus),
   };
   const submissionsQuery = useQuery({
-    queryKey: [
-      'admin-submissions-table',
+    queryKey: submissionViewKeys.list(
+      'admin',
       appliedQ,
       String(appliedLanguage ?? 'all'),
       appliedStatus,
       pages.cursor,
-    ],
+    ),
     queryFn: () =>
       fetchSubmissions(apiClient, {
         ...filters,
@@ -130,7 +128,7 @@ export function AllSubmissions() {
   });
 
   const bulk = useBulkRejudge({
-    listKey: ['admin-submissions-table'],
+    listKey: submissionViewKeys.list('admin'),
     filterKey: ['all', filters],
     fetchMatching: () =>
       fetchAllPages((cursor) =>
@@ -147,14 +145,17 @@ export function AllSubmissions() {
   const pagination = submissionsQuery.data?.pagination;
 
   const languageOptions = useMemo(
-    () => [
-      { value: 'all', label: t('submissions.filters.allLanguages') },
-      ...(supportedLanguages ?? []).map((l) => ({
-        value: l.id,
-        label: l.name,
-      })),
-    ],
-    [supportedLanguages, t],
+    () =>
+      filterOptions(
+        {
+          all: t('submissions.filters.allLanguages'),
+          allUnavailable: t('submissions.filters.allLanguagesUnavailable'),
+        },
+        languages.data?.map((l) => ({ value: l.id, label: l.name })),
+        languages.isError,
+        appliedLanguage ?? null,
+      ),
+    [languages.data, languages.isError, appliedLanguage, t],
   );
 
   const statusOptions = useMemo(

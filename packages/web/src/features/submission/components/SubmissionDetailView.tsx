@@ -1,5 +1,6 @@
 import { useLanguageName, useQueryState } from '@broccoli/web-sdk/hooks';
 import { useFormat, useTranslation } from '@broccoli/web-sdk/i18n';
+import { getVerdictBadge, submissionPhase } from '@broccoli/web-sdk/submission';
 import {
   Badge,
   QueryErrorState,
@@ -19,9 +20,7 @@ import {
   submissionReturnState,
   type SubmissionReturnTarget,
 } from '@/features/submission/utils/navigation';
-import { submissionPhase } from '@/features/submission/utils/phase';
 import { getSubmissionScoreDisplay } from '@/features/submission/utils/score-display';
-import { getVerdictBadge } from '@/features/submission/utils/verdict';
 
 import { JudgementConfigIssuesNotice } from './JudgementConfigIssuesNotice';
 import { SubmissionJudgementHistory } from './SubmissionJudgementHistory';
@@ -37,7 +36,7 @@ export function SubmissionDetailView({
   submissionId,
   contestId,
 }: SubmissionDetailViewProps) {
-  const { t } = useTranslation();
+  const { t, lookup } = useTranslation();
   const languageName = useLanguageName();
   const format = useFormat();
   const detail = useQueryState(useSubmissionDetail(submissionId));
@@ -71,9 +70,7 @@ export function SubmissionDetailView({
         {detail.status === 'error' && (
           <QueryErrorState
             className="py-20"
-            error={detail.error}
-            retry={detail.retry}
-            retrying={detail.retrying}
+            state={detail}
             notFound={t('submissionDetail.notFound')}
             failure={t('submissionDetail.loadFailed')}
           />
@@ -90,9 +87,9 @@ export function SubmissionDetailView({
       verdict: result?.verdict,
       status,
       withheld: submission.withheld,
-      plugin_outage: submission.plugin_outage,
+      parked_by: submission.parked_by,
     },
-    t,
+    { t, lookup },
   );
   const phase = submissionPhase(submission);
   const scoreDisplay = getSubmissionScoreDisplay(submission, result?.score, t);

@@ -1,5 +1,12 @@
-import type { CodeRun, Submission } from '@broccoli/web-sdk/submission';
-import { backoffDelay, type BackoffPolicy } from '@broccoli/web-sdk/utils';
+import { parseApiError } from '@broccoli/web-sdk/api';
+import { nextPollDelay } from '@broccoli/web-sdk/hooks';
+import {
+  type CodeRun,
+  JUDGING_POLL_MS,
+  type Submission,
+  submissionPhase,
+  submissionPollPace,
+} from '@broccoli/web-sdk/submission';
 
 // The submissions and code runs started from one problem page, each moving
 // through `submitting -> polling -> done`. From `submitting` the server may
@@ -46,11 +53,18 @@ export interface SubmissionEntry {
   targetWorkerId?: string;
 }
 
-/** What the server reported for an entry, and whether it is final. */
-export type EntryResult = (
+/** What the server reported for an entry. */
+export type EntryResult =
   | { submission: Submission; codeRun?: never }
-  | { codeRun: CodeRun; submission?: never }
-) & { terminal: boolean };
+  | { codeRun: CodeRun; submission?: never };
+
+/**
+ * How often an entry with this result is polled (`submissionPollPace`):
+ * `false` once nothing more can change, which makes the entry `done`.
+ */
+export function resultPace(result: EntryResult): number | false {
+  return submissionPollPace(result.codeRun ?? result.submission);
+}
 
 export type EntryAction =
   | { type: 'added'; entries: SubmissionEntry[] }
@@ -62,13 +76,18 @@ export type EntryAction =
   /** The server refused the submit or run: nothing was created. */
   | { type: 'rejected'; id: number; error: unknown }
   | { type: 'failed'; id: number; error: unknown }
+  /**
+   * What the viewer may see of a settled submission changed (a plugin
+   * unlocked its hidden outcome): every `done` entry of it takes `result`.
+   */
+  | { type: 'reread'; submissionId: number; result: EntryResult }
   /** The entry has nothing to show here (it is in the submissions list). */
   | { type: 'withdrawn'; id: number }
   | { type: 'reset' };
 
 /** The statuses each action may move an entry out of. */
 const FROM: Record<
-  Exclude<EntryAction['type'], 'added' | 'withdrawn' | 'reset'>,
+  Exclude<EntryAction['type'], 'added' | 'withdrawn' | 'reset' | 'reread'>,
   ReadonlySet<EntryStatus>
 > = {
   accepted: new Set(['submitting']),
@@ -79,14 +98,14 @@ const FROM: Record<
 
 function withResult(
   entry: SubmissionEntry,
-  { terminal, ...result }: EntryResult,
+  result: EntryResult,
 ): SubmissionEntry {
   return {
     ...entry,
     ...(result.codeRun
       ? { codeRun: result.codeRun }
       : { submission: result.submission }),
-    status: terminal ? 'done' : 'polling',
+    status: resultPace(result) === false ? 'done' : 'polling',
   };
 }
 
@@ -106,7 +125,19 @@ export function entriesReducer(
         : entries;
     case 'reset':
       return entries.length === 0 ? entries : [];
-    default: {
+    case 'reread': {
+      const rereads = (e: SubmissionEntry) =>
+        e.status === 'done' &&
+        !e.isRun &&
+        e.submission?.id === action.submissionId;
+      return entries.some(rereads)
+        ? entries.map((e) => (rereads(e) ? withResult(e, action.result) : e))
+        : entries;
+    }
+    case 'accepted':
+    case 'polled':
+    case 'rejected':
+    case 'failed': {
       const index = entries.findIndex((e) => e.id === action.id);
       const entry = entries[index];
       if (!entry || !FROM[action.type].has(entry.status)) return entries;
@@ -127,20 +158,68 @@ export function entriesReducer(
   }
 }
 
-/** What an entry in `polling` polls: its submission or its code run. */
-export function pollTarget(
-  entry: SubmissionEntry,
-): { kind: 'submission' | 'codeRun'; id: number } | null {
-  if (entry.status !== 'polling') return null;
-  if (entry.isRun) {
-    return entry.codeRun ? { kind: 'codeRun', id: entry.codeRun.id } : null;
-  }
-  const id = entry.submission?.id ?? entry.submissionId;
-  return id === undefined ? null : { kind: 'submission', id };
+/** The submission or code run an entry last heard of, if any. */
+function lastResult(entry: SubmissionEntry): Submission | CodeRun | null {
+  return entry.isRun ? entry.codeRun : entry.submission;
 }
 
-export const POLL_INTERVAL_MS = 1_000;
-const POLL_BACKOFF: BackoffPolicy = { baseMs: POLL_INTERVAL_MS, maxMs: 15_000 };
+/**
+ * Whether an entry shows as in progress (a spinner, a busy submit button):
+ * while it is sent, and while its submission is being judged
+ * (`submissionPhase`). One its contest's plugin parks is polled but not in
+ * progress.
+ */
+export function entryInProgress(entry: SubmissionEntry): boolean {
+  if (entry.status === 'submitting') return true;
+  if (entry.status !== 'polling') return false;
+  const last = lastResult(entry);
+  return !last || submissionPhase(last) === 'judging';
+}
+
+/** What an entry in `polling` polls: its submission or its code run. */
+export interface PollTarget {
+  kind: 'submission' | 'codeRun';
+  id: number;
+  /** The pace the entry's last result asks for. */
+  pace: number;
+}
+
+export function pollTarget(entry: SubmissionEntry): PollTarget | null {
+  if (entry.status !== 'polling') return null;
+  const last = lastResult(entry);
+  // An entry in `polling` never holds a result that settles it; one known
+  // only by id is being judged until its first poll says otherwise.
+  const pace = last ? submissionPollPace(last) : JUDGING_POLL_MS;
+  if (pace === false) return null;
+  if (entry.isRun) {
+    return entry.codeRun
+      ? { kind: 'codeRun', id: entry.codeRun.id, pace }
+      : null;
+  }
+  const id = entry.submission?.id ?? entry.submissionId;
+  return id === undefined ? null : { kind: 'submission', id, pace };
+}
+
+/**
+ * The codes of a refusal that says a plugin the work needs is out (its
+ * contest type's, its evaluator, its checker, its language's): disabled,
+ * loaded on no server or not on this one, or not answering. Whatever the
+ * page shows of what is open (the contest's or problem's outage, the
+ * problem's closed languages, the registries) is stale, so it is read again.
+ */
+const OUTAGE_REFUSALS: ReadonlySet<string> = new Set([
+  'CONTEST_TYPE_DISABLED',
+  'CONTEST_TYPE_UNAVAILABLE',
+  'PLUGIN_DISABLED',
+  'PLUGIN_NOT_LOADED',
+  'PLUGIN_NOT_LOADED_HERE',
+  'PLUGIN_UNAVAILABLE',
+]);
+
+export function isOutageRefusal(error: unknown): boolean {
+  const code = parseApiError(error)?.code;
+  return code !== undefined && OUTAGE_REFUSALS.has(code);
+}
 
 /** One poll: the result, or the HTTP status and body of a failed request. */
 export type PollResponse =
@@ -153,6 +232,8 @@ export interface PollDeps {
   dispatch: (action: EntryAction) => void;
   /** Whether nobody is signed in (as opposed to a token being renewed). */
   isSignedOut: () => boolean;
+  /** Spreads the backoff of seats that failed together (`Math.random`). */
+  random?: () => number;
 }
 
 /**
@@ -171,19 +252,24 @@ export function isPermanentPollFailure(
 /**
  * Poll one entry until it is final, one request at a time: the next poll is
  * scheduled only once the previous one has answered, so responses can never
- * arrive out of order. Transient failures back off; a permanent one fails the
- * entry. Stops when `signal` aborts.
+ * arrive out of order. Each wait is `nextPollDelay` at the pace the last
+ * result asks for (`resultPace`), starting from `pace`: transient failures
+ * back off with jitter; a permanent one fails the entry. Stops when `signal`
+ * aborts.
  */
 export async function pollEntry(
   entryId: number,
+  initialPace: number,
   signal: AbortSignal,
   deps: PollDeps,
 ): Promise<void> {
-  // Consecutive transient failures.
+  let pace = initialPace;
+  // Consecutive transient failures, and the latest of them.
   let failures = 0;
+  let lastError: unknown = null;
   while (!signal.aborted) {
     await deps.sleep(
-      failures === 0 ? POLL_INTERVAL_MS : backoffDelay(failures, POLL_BACKOFF),
+      nextPollDelay(pace, failures, { random: deps.random, error: lastError }),
       signal,
     );
     if (signal.aborted) return;
@@ -196,8 +282,11 @@ export async function pollEntry(
     if (signal.aborted) return;
     if (response.ok) {
       deps.dispatch({ type: 'polled', id: entryId, result: response.result });
-      if (response.result.terminal) return;
+      const next = resultPace(response.result);
+      if (next === false) return;
+      pace = next;
       failures = 0;
+      lastError = null;
     } else if (isPermanentPollFailure(response.status, deps.isSignedOut())) {
       deps.dispatch({
         type: 'failed',
@@ -207,6 +296,7 @@ export async function pollEntry(
       return;
     } else {
       failures += 1;
+      lastError = response.error;
     }
   }
 }

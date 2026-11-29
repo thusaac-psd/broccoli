@@ -7,9 +7,13 @@ import {
 import type { ContestProblem, ContestSummary } from '@broccoli/web-sdk/contest';
 import {
   isAlreadyDone,
+  loadedData,
+  registryChoiceLabel,
+  registryChoices,
   type ServerTableParams,
   useAsyncDialog,
   useIdempotentRequest,
+  useQueryState,
   useRegistries,
 } from '@broccoli/web-sdk/hooks';
 import {
@@ -65,8 +69,10 @@ import { ResourceConfigDialog } from '@/components/config';
 import { Markdown } from '@/components/Markdown';
 import { MarkdownEditor } from '@/components/MarkdownEditor';
 import { RecordLoader } from '@/components/RecordLoader';
+import { ContestConfigIssues } from '@/features/admin/components/ContestConfigIssues';
 import { ManageParticipantsDialog } from '@/features/admin/components/ManageParticipantsDialog';
 import { SwitchField } from '@/features/admin/components/SwitchField';
+import { contestConfigIssuesQueryKey } from '@/features/admin/hooks/use-contest-config-issues';
 import { ContestSlotProvider } from '@/features/contest/components/ContestSlotProvider';
 import { nextProblemLabel } from '@/features/contest/utils/problem-label';
 import { getContestStatus } from '@/features/contest/utils/status';
@@ -305,7 +311,11 @@ function ContestForm({
   const queryClient = useQueryClient();
   const apiClient = useApiClient();
   const sendIdempotent = useIdempotentRequest();
-  const { data: registries } = useRegistries();
+  const registriesQuery = useRegistries();
+  // A stored contest type this server does not register stays chosen,
+  // shown as unavailable, and nothing is cleared while the registries load.
+  const registries = useQueryState(registriesQuery);
+  const registeredTypes = loadedData(registries)?.contest_types;
   const [values, setValues] = useState(initial);
   const isEdit = contestId !== undefined;
   // The server fixes a contest's type at its first submission
@@ -470,12 +480,21 @@ function ContestForm({
             <option value="" disabled>
               {t('admin.field.selectPlaceholder')}
             </option>
-            {(registries?.contest_types ?? []).map((opt) => (
-              <option key={opt} value={opt}>
-                {label('contestType', opt)}
-              </option>
-            ))}
+            {registryChoices(registeredTypes, values.contestType).map(
+              (choice) => (
+                <option key={choice.value} value={choice.value}>
+                  {registryChoiceLabel(
+                    choice,
+                    label('contestType', choice.value),
+                    t,
+                  )}
+                </option>
+              ),
+            )}
           </select>
+          {registries.status === 'error' && (
+            <QueryErrorState state={registries} className="py-4" />
+          )}
           {contestTypeLocked && (
             <p
               id="contest-type-locked"
@@ -585,6 +604,14 @@ export function ContestProblemsDialog({
   const [previewProblemId, setPreviewProblemId] = useState<number | null>(null);
   const [configCPOpen, setConfigCPOpen] = useState(false);
   const [configProblemId, setConfigProblemId] = useState<number | null>(null);
+  // Adding or removing a problem, or saving one of its configs, changes
+  // what the contest's configs are checked against.
+  const refetchContestProblems = () => {
+    queryClient.invalidateQueries({ queryKey: contestProblemsKey });
+    queryClient.invalidateQueries({
+      queryKey: contestConfigIssuesQueryKey(contest.id),
+    });
+  };
 
   useEffect(() => {
     if (open) {
@@ -635,8 +662,7 @@ export function ContestProblemsDialog({
     setAddingId(null);
     if (
       toastUnsettled(apiError, t, {
-        refetch: () =>
-          queryClient.invalidateQueries({ queryKey: contestProblemsKey }),
+        refetch: refetchContestProblems,
       })
     ) {
       return;
@@ -645,7 +671,7 @@ export function ContestProblemsDialog({
       toast.error(errorMessage(apiError, t('toast.problem.addError')));
     } else {
       toast.success(t('toast.problem.added'));
-      queryClient.invalidateQueries({ queryKey: contestProblemsKey });
+      refetchContestProblems();
     }
   }
 
@@ -667,16 +693,19 @@ export function ContestProblemsDialog({
         );
         if (error) throw error;
         toast.success(t('toast.problem.removed'));
-        queryClient.invalidateQueries({ queryKey: contestProblemsKey });
+        refetchContestProblems();
       },
     });
   }
 
+  const contestProblemsState = useQueryState(contestProblemsQuery);
+  const allProblemsState = useQueryState(allProblemsQuery);
   const isLoading =
-    contestProblemsQuery.isLoading || allProblemsQuery.isLoading;
+    contestProblemsState.status === 'loading' ||
+    allProblemsState.status === 'loading';
   // Either list failing leaves the dialog unable to show what is added.
-  const failedQuery = [contestProblemsQuery, allProblemsQuery].find(
-    (query) => query.isError && query.data === undefined,
+  const failed = [contestProblemsState, allProblemsState].find(
+    (state) => state.status === 'error',
   );
 
   return (
@@ -686,6 +715,8 @@ export function ContestProblemsDialog({
           <DialogTitle>{t('admin.contestProblems')}</DialogTitle>
           <DialogDescription>{contest.title}</DialogDescription>
         </DialogHeader>
+
+        <ContestConfigIssues contestId={contest.id} enabled={open} />
 
         {!isLoading && contestProblems.length > 0 && (
           <div className="rounded-md border overflow-y-auto max-h-60">
@@ -774,11 +805,9 @@ export function ContestProblemsDialog({
           {errorMsg && <p className="text-sm text-destructive">{errorMsg}</p>}
 
           <div className="overflow-y-auto max-h-64 rounded-md border">
-            {failedQuery ? (
+            {failed ? (
               <QueryErrorState
-                error={failedQuery.error}
-                retry={() => void failedQuery.refetch()}
-                retrying={failedQuery.isFetching}
+                state={failed}
                 failure={t('admin.contestProblemsLoadFailed')}
               />
             ) : isLoading ? (
@@ -867,7 +896,10 @@ export function ContestProblemsDialog({
               t('admin.problemFallbackLabel', { id: configProblemId })
             }
             open={configCPOpen}
-            onOpenChange={setConfigCPOpen}
+            onOpenChange={(next) => {
+              setConfigCPOpen(next);
+              if (!next) refetchContestProblems();
+            }}
           />
         )}
         {confirmDialog}
@@ -1059,6 +1091,7 @@ export function useDeleteContestConfirm(): [
 
 export function AdminContestsTab() {
   const { t } = useTranslation();
+  const queryClient = useQueryClient();
   const [confirmDelete, deleteDialog] = useDeleteContestConfirm();
   const table = useTableSearchParams({
     defaultSortBy: 'created_at',
@@ -1163,7 +1196,14 @@ export function AdminContestsTab() {
           scope={{ scope: 'contest', contestId: configContest.id }}
           resourceLabel={configContest.title}
           open={configDialogOpen}
-          onOpenChange={setConfigDialogOpen}
+          onOpenChange={(next) => {
+            setConfigDialogOpen(next);
+            if (!next) {
+              queryClient.invalidateQueries({
+                queryKey: contestConfigIssuesQueryKey(configContest.id),
+              });
+            }
+          }}
         />
       )}
       {deleteDialog}

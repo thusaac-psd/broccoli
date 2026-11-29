@@ -1,37 +1,58 @@
 import type { I18nContextValue } from '@/i18n';
 import type {
-  ShownStatus,
   SubmissionError,
   SubmissionStatus,
   SubmissionStatusFilterValue,
   Withheld,
 } from '@/submission/types';
 
-/**
- * Statuses after which a submission or code run will never change again.
- * Pollers should stop once one of these is reached.
- */
+import { pluginName } from '../i18n/labels.ts';
+
+/** Statuses after which a submission, judgement or code run will never change again. */
 export const TERMINAL_STATUSES: ReadonlySet<SubmissionStatus> =
-  new Set<SubmissionStatus>(['Judged', 'CompilationError', 'SystemError']);
+  new Set<SubmissionStatus>([
+    'Judged',
+    'CompilationError',
+    'SystemError',
+    'Superseded',
+  ]);
 
 /**
- * Whether a status will never change again for this viewer. A withheld
- * status is: the server says when it is released, and asking again in the
- * meantime only shows it withheld again, so pollers stop.
+ * Whether a status will never change again. It takes a status the server
+ * showed: whether a withheld one (`null`) can still change depends on why it
+ * is withheld, which `submissionPhase` decides.
  */
-export function isTerminalStatus(status: ShownStatus): boolean {
-  return status == null || TERMINAL_STATUSES.has(status);
+export function isTerminalStatus(status: SubmissionStatus): boolean {
+  return TERMINAL_STATUSES.has(status);
 }
 
-/** What a submission whose outcome is withheld shows in place of it. */
+/**
+ * What a submission whose outcome is withheld shows in place of it. An
+ * outage that names its plugin says which (`pluginName`), as a parked
+ * submission does.
+ */
 export function withheldLabel(
   withheld: Withheld | null | undefined,
-  t: I18nContextValue['t'],
+  { t, lookup }: Pick<I18nContextValue, 't' | 'lookup'>,
 ): string {
   if (withheld?.reason !== 'plugin_outage') return t('submission.resultHidden');
-  return withheld.outage.state === 'disabled'
-    ? t('submission.resultUnavailableDisabled')
-    : t('submission.resultUnavailable');
+  const { outage } = withheld;
+  switch (outage.state) {
+    case 'disabled':
+      return t('submission.resultUnavailableDisabled', {
+        plugin: pluginName(lookup, outage.plugin_id),
+      });
+    case 'not_loaded':
+      return t('submission.resultUnavailableNotLoaded', {
+        plugin: pluginName(lookup, outage.plugin_id),
+      });
+    case 'not_loaded_here':
+      return t('submission.resultUnavailableNotLoadedHere', {
+        plugin: pluginName(lookup, outage.plugin_id),
+      });
+    case 'unavailable':
+      return t('submission.resultUnavailable');
+  }
 }
 
 function parseSubmissionErrorValue(value: unknown): SubmissionError | null {
@@ -84,12 +105,16 @@ const STATUS_LABEL_KEYS = {
   Judged: 'result.judged',
   CompilationError: 'result.compilationError',
   SystemError: 'result.systemError',
+  Superseded: 'result.superseded',
 } as const satisfies Record<SubmissionStatus, string>;
 
-/** Every submission status, in lifecycle order. */
-const SUBMISSION_STATUSES = Object.keys(
-  STATUS_LABEL_KEYS,
-) as SubmissionStatus[];
+/**
+ * Every status a submission shows, in lifecycle order: all but `Superseded`,
+ * which only a judgement a newer one replaced has.
+ */
+const SUBMISSION_STATUSES = (
+  Object.keys(STATUS_LABEL_KEYS) as SubmissionStatus[]
+).filter((status) => status !== 'Superseded');
 
 export const SUBMISSION_STATUS_FILTER_OPTIONS: readonly SubmissionStatusFilterValue[] =
   ['all', ...SUBMISSION_STATUSES];

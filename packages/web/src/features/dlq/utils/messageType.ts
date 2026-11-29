@@ -4,6 +4,7 @@ import {
   FileText,
   History,
   type LucideIcon,
+  Webhook,
 } from 'lucide-react';
 
 import type { MessageKey } from '@/lib/i18n/catalog';
@@ -42,6 +43,13 @@ export function messageTypeMeta(type: string): MessageTypeMeta {
       labelKey: 'dlq.type.stuckSubmissionJudgement',
       icon: History,
       retryable: false,
+    };
+  }
+  if (type === 'hook_event') {
+    return {
+      labelKey: 'dlq.type.hookEvent',
+      icon: Webhook,
+      retryable: true,
     };
   }
   return { labelKey: null, icon: Cog, retryable: false };
