@@ -213,6 +213,11 @@ pub struct Governs {
     /// problem's checker language is derived from them and its stored source
     /// wherever it is needed (`providers::checker_language_sql`).
     pub checker_languages: Vec<CheckerLanguage>,
+    /// The contest types its manifest declares judge practice
+    /// (`[server] practice_contest_types`), sorted: a type judges a problem
+    /// outside any contest only when its fleet-wide provider lists it here
+    /// ([`PluginLifecycle::judges_practice`]).
+    pub practice_contest_types: Vec<String>,
 }
 
 /// One extension a plugin's checker source compiles in a language, for one
@@ -702,6 +707,29 @@ impl PluginLifecycle {
     /// recorded it is disabled; `Unknown` when none ever recorded it. The
     /// one rule every replica resolves a key by (see `providers::resolve`);
     /// `providers::provider` states it in SQL.
+    /// Whether `contest_type` judges practice, a submission to a problem
+    /// outside any contest: its fleet-wide provider's manifest declares it
+    /// (`Governs::practice_contest_types`). While every provider is disabled,
+    /// whether the plugins that record it declare it; a type no plugin
+    /// records is not refused here (an unknown key is never closed: whoever
+    /// takes its work fails it visibly).
+    pub fn judges_practice(&self, contest_type: &str) -> bool {
+        use crate::providers::FleetProvider;
+        let provider = self.provider(Provided::ContestType, contest_type);
+        let Ok(governs) = self.governs.read() else {
+            return true;
+        };
+        let declares = |g: &Governs| g.practice_contest_types.iter().any(|t| t == contest_type);
+        match provider {
+            FleetProvider::Plugin(id) => governs.get(&id).is_some_and(declares),
+            FleetProvider::Closed => governs
+                .values()
+                .filter(|g| g.provides.provides(Provided::ContestType, contest_type))
+                .any(declares),
+            FleetProvider::Unknown => true,
+        }
+    }
+
     pub fn provider(&self, kind: Provided, key: &str) -> crate::providers::FleetProvider {
         use crate::providers::FleetProvider;
         let Ok(governs) = self.governs.read() else {
@@ -1789,6 +1817,7 @@ async fn loaded_governs(state: &AppState, plugin_id: &str) -> Governs {
         hooks: declared.hooks,
         judging_inputs: declared.judging_inputs,
         checker_languages: declared.checker_languages,
+        practice_contest_types: declared.practice_contest_types,
     }
 }
 
@@ -1800,15 +1829,24 @@ struct Declared {
     hooks: Vec<HookTopic>,
     judging_inputs: Vec<String>,
     checker_languages: Vec<CheckerLanguage>,
+    practice_contest_types: Vec<String>,
 }
 
 impl Declared {
     fn of(manifest: &plugin_core::manifest::PluginManifest) -> Self {
+        let mut practice_contest_types: Vec<String> = manifest
+            .server
+            .as_ref()
+            .map(|server| server.practice_contest_types.clone())
+            .unwrap_or_default();
+        practice_contest_types.sort();
+        practice_contest_types.dedup();
         Self {
             visibility: declares_visibility(manifest),
             hooks: declared_hooks(manifest),
             judging_inputs: declared_judging_inputs(manifest),
             checker_languages: declared_checker_languages(manifest),
+            practice_contest_types,
         }
     }
 }
@@ -2834,11 +2872,11 @@ mod tests {
             serde_json::json!({"visibility": false, "contest_types": ["x"]}),
             serde_json::json!({
                 "visibility": false, "contest_types": [], "problem_types": [], "checker_formats": [],
-                "languages": [], "unchecked_problem_types": [], "hooks": [], "judging_inputs": [], "checker_languages": [], "host_locale": null,
+                "languages": [], "unchecked_problem_types": [], "hooks": [], "judging_inputs": [], "checker_languages": [], "practice_contest_types": [], "host_locale": null,
             }),
             serde_json::json!({
                 "visibility": "no", "contest_types": [], "problem_types": [], "checker_formats": [],
-                "languages": [], "unchecked_problem_types": [], "hooks": [], "judging_inputs": [], "checker_languages": [],
+                "languages": [], "unchecked_problem_types": [], "hooks": [], "judging_inputs": [], "checker_languages": [], "practice_contest_types": [],
             }),
             serde_json::json!([]),
         ] {
@@ -2862,6 +2900,7 @@ mod tests {
             }],
             judging_inputs: vec!["checker".into()],
             checker_languages: vec![],
+            practice_contest_types: vec!["t".into()],
         };
         write(serde_json::to_value(&whole).unwrap())
             .await
@@ -3172,6 +3211,40 @@ mod tests {
                 plugin_id: "p".into()
             }
         );
+    }
+
+    /// A contest type judges practice exactly when its fleet-wide provider
+    /// declares it: another plugin's declaration for the same type does not
+    /// count while that plugin is not the provider, every provider disabled
+    /// goes by what the recording plugins declare, and a type no plugin
+    /// records is not refused.
+    #[test]
+    fn a_contest_type_judges_practice_by_its_fleet_providers_declaration() {
+        let lifecycle = PluginLifecycle::default();
+        let governs = |practice: bool| Governs {
+            provides: Provides {
+                contest_types: vec!["t".into()],
+                ..Provides::default()
+            },
+            practice_contest_types: if practice { vec!["t".into()] } else { vec![] },
+            ..Governs::default()
+        };
+        lifecycle.set_governs("a-contest", governs(false));
+        lifecycle.set_governs("b-contest", governs(true));
+        lifecycle.set_desired("a-contest", true);
+        lifecycle.set_desired("b-contest", true);
+        assert!(!lifecycle.judges_practice("t"), "the provider sorts first");
+        lifecycle.set_desired("a-contest", false);
+        assert!(
+            lifecycle.judges_practice("t"),
+            "the next provider declares it"
+        );
+        lifecycle.set_desired("b-contest", false);
+        assert!(
+            lifecycle.judges_practice("t"),
+            "closed: a recording plugin declares it"
+        );
+        assert!(lifecycle.judges_practice("unknown"));
     }
 
     /// A language whose fleet-wide provider is enabled but loaded on no live

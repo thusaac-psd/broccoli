@@ -624,7 +624,7 @@ async fn the_checker_language_is_derived_by_the_one_rule() {
             "visibility": false, "contest_types": [], "problem_types": [],
             "checker_formats": ["testlib", "other"], "languages": [],
             "unchecked_problem_types": [], "hooks": [], "judging_inputs": [],
-            "checker_languages": languages,
+            "checker_languages": languages, "practice_contest_types": [],
         })
         .to_string()
     };
@@ -763,7 +763,7 @@ async fn work_whose_checker_language_plugin_is_disabled_is_parked_until_it_is_en
                 "visibility": false, "contest_types": [], "problem_types": [],
                 "checker_formats": ["lines"], "languages": [],
                 "unchecked_problem_types": [], "hooks": [], "judging_inputs": [],
-                "checker_languages": languages,
+                "checker_languages": languages, "practice_contest_types": [],
             })
         )
     };
@@ -776,7 +776,7 @@ async fn work_whose_checker_language_plugin_is_disabled_is_parked_until_it_is_en
                 "visibility": false, "contest_types": [], "problem_types": [],
                 "checker_formats": [], "languages": ["checker-cpp"],
                 "unchecked_problem_types": [], "hooks": [], "judging_inputs": [],
-                "checker_languages": [],
+                "checker_languages": [], "practice_contest_types": [],
             })
         )
     };
@@ -863,12 +863,12 @@ async fn every_change_to_a_problems_judging_inputs_counts_in_its_version() {
         governs = serde_json::json!({
             "visibility": false, "contest_types": ["judge"], "problem_types": [],
             "checker_formats": [], "languages": [], "unchecked_problem_types": [],
-            "hooks": [], "judging_inputs": ["checker"], "checker_languages": [],
+            "hooks": [], "judging_inputs": ["checker"], "checker_languages": [], "practice_contest_types": [],
         }),
         display = serde_json::json!({
             "visibility": false, "contest_types": [], "problem_types": [],
             "checker_formats": [], "languages": [], "unchecked_problem_types": [],
-            "hooks": [], "judging_inputs": [], "checker_languages": [],
+            "hooks": [], "judging_inputs": [], "checker_languages": [], "practice_contest_types": [],
         }),
     ))
     .await;

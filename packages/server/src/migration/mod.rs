@@ -56,6 +56,7 @@ mod m0021_plugin_timer_backoff;
 mod m0022_secret_refs;
 mod m0023_dispatch_contention;
 mod m0024_plugin_names;
+mod m0025_practice_contest_types;
 
 pub use m0001_baseline::{PLUGIN_READABLE, PLUGIN_READABLE_COLUMNS};
 
@@ -211,6 +212,7 @@ impl MigratorTrait for Migrator {
             Box::new(m0022_secret_refs::Migration),
             Box::new(m0023_dispatch_contention::Migration),
             Box::new(m0024_plugin_names::Migration),
+            Box::new(m0025_practice_contest_types::Migration),
         ]
     }
 }

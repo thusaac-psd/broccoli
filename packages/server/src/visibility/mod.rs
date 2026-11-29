@@ -682,6 +682,7 @@ mod tests {
                 timers: vec![],
                 sql: Default::default(),
                 default_checker_format: None,
+                practice_contest_types: Vec::new(),
             }),
             web: None,
             translations: HashMap::new(),

@@ -373,7 +373,7 @@ async fn a_submission_whose_plugin_is_loaded_nowhere_is_refused_until_one_loads_
             "INSERT INTO plugin (id, is_enabled, generation, updated_at, governs) VALUES \
              ('absent-checker', TRUE, 1, NOW(), '{\"visibility\": false, \"contest_types\": [], \
                \"problem_types\": [], \"checker_formats\": [\"absent-format\"], \
-               \"languages\": [], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": []}')"
+               \"languages\": [], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": [], \"practice_contest_types\": []}')"
                 .to_string(),
         ))
         .await
@@ -436,7 +436,7 @@ async fn a_contest_whose_plugin_is_loaded_nowhere_names_it_wherever_it_is_out() 
             "INSERT INTO plugin (id, is_enabled, generation, updated_at, governs) VALUES \
              ('aaa-judge', TRUE, 1, NOW(), '{\"visibility\": true, \"contest_types\": [\"icpc\"], \
                \"problem_types\": [], \"checker_formats\": [], \
-               \"languages\": [], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": []}')"
+               \"languages\": [], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": [], \"practice_contest_types\": []}')"
                 .to_string(),
         ))
         .await
@@ -497,7 +497,7 @@ async fn a_practice_type_whose_only_plugin_is_loaded_nowhere_names_it() {
             "INSERT INTO plugin (id, is_enabled, generation, updated_at, governs) VALUES \
              ('elsewhere-judge', TRUE, 1, NOW(), '{\"visibility\": false, \"contest_types\": [\"elsewhere\"], \
                \"problem_types\": [], \"checker_formats\": [], \
-               \"languages\": [], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": []}')"
+               \"languages\": [], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": [], \"practice_contest_types\": []}')"
                 .to_string(),
         ))
         .await
@@ -546,7 +546,7 @@ async fn record_plugin_elsewhere(
         "unchecked_problem_types": [],
         "hooks": [],
         "judging_inputs": [],
-        "checker_languages": [],
+        "checker_languages": [], "practice_contest_types": [],
     });
     app.db
         .execute_raw(Statement::from_sql_and_values(

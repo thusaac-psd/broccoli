@@ -144,6 +144,10 @@ pub enum AppError {
         contest_type: String,
         plugin_id: String,
     },
+    /// A practice submission (outside any contest) under a contest type that
+    /// judges only contests: its provider's manifest does not declare it in
+    /// `practice_contest_types`.
+    PracticeNotJudged(String),
     /// The judgement to apply was judged against inputs its problem has
     /// changed since; `force=true` applies it anyway.
     JudgedOnOtherInputs,
@@ -387,6 +391,16 @@ impl AppError {
                 simple(
                     HostCode::CheckerSourceUnsupported,
                     format!("Problem {id}'s checker format takes no checker source"),
+                ),
+            ),
+            AppError::PracticeNotJudged(contest_type) => (
+                StatusCode::CONFLICT,
+                simple(
+                    HostCode::PracticeNotJudged,
+                    format!(
+                        "'{contest_type}' judges only contest submissions: this problem takes \
+                         no practice submission"
+                    ),
                 ),
             ),
             AppError::ContestTypeLocked => (

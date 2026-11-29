@@ -1349,7 +1349,7 @@ async fn a_disabled_provider_still_names_the_contest_types_it_provided() {
                 "unchecked_problem_types": [],
                 "hooks": [],
                 "judging_inputs": [],
-                "checker_languages": [],
+                "checker_languages": [], "practice_contest_types": [],
             })
             .into(),
             UPLOAD_ONLY.into(),

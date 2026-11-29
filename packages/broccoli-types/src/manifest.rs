@@ -128,6 +128,14 @@ pub struct ServerConfig {
     /// name its checker format.
     #[serde(default)]
     pub default_checker_format: Option<String>,
+
+    /// The contest types this plugin registers that judge practice: a
+    /// submission to a problem outside any contest. A type not listed judges
+    /// only inside a contest, so the host neither offers nor accepts it as a
+    /// problem's default contest type and refuses a practice submission
+    /// under it before it is queued.
+    #[serde(default)]
+    pub practice_contest_types: Vec<String>,
 }
 
 /// Host content columns, as `table.column`, that a plugin's SQL reads only

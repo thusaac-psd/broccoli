@@ -323,6 +323,50 @@ pub async fn validate_key(
     check_known_key(field, value, &state.known_keys(kind).await)
 }
 
+/// Check that `value`, a problem's default contest type (`field`), is one a
+/// provider can judge now or a closed one, and one that judges practice
+/// ([`crate::plugin_lifecycle::PluginLifecycle::judges_practice`]): a problem
+/// outside any contest is judged by it, so a type that judges only contests
+/// is refused as the field's error, naming the types that judge practice.
+pub async fn validate_default_contest_type(
+    state: &crate::state::AppState,
+    field: &str,
+    value: &str,
+) -> Result<(), AppError> {
+    validate_key(
+        state,
+        broccoli_api_types::visibility::Provided::ContestType,
+        field,
+        value,
+    )
+    .await?;
+    if state.plugin_lifecycle.judges_practice(value) {
+        return Ok(());
+    }
+    let practice = practice_contest_types(state).await;
+    Err(AppError::Validation(format!(
+        "{field} '{value}' judges no practice submissions; it must be one of: {}",
+        practice.join(", ")
+    )))
+}
+
+/// The contest types this server registers that judge practice
+/// ([`crate::plugin_lifecycle::PluginLifecycle::judges_practice`]), sorted:
+/// what a problem may default to.
+pub async fn practice_contest_types(state: &crate::state::AppState) -> Vec<String> {
+    let mut types: Vec<String> = state
+        .registries
+        .contest_type_registry
+        .read()
+        .await
+        .keys()
+        .filter(|t| state.plugin_lifecycle.judges_practice(t))
+        .cloned()
+        .collect();
+    types.sort();
+    types
+}
+
 /// Check that `value` is one of `known`, listing them when it is not.
 pub fn check_known_key(
     field: &str,
