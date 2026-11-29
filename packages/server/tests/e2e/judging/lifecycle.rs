@@ -497,7 +497,7 @@ async fn a_practice_type_whose_only_plugin_is_loaded_nowhere_names_it() {
             "INSERT INTO plugin (id, is_enabled, generation, updated_at, governs) VALUES \
              ('elsewhere-judge', TRUE, 1, NOW(), '{\"visibility\": false, \"contest_types\": [\"elsewhere\"], \
                \"problem_types\": [], \"checker_formats\": [], \
-               \"languages\": [], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": [], \"practice_contest_types\": []}')"
+               \"languages\": [], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": [], \"practice_contest_types\": [\"elsewhere\"]}')"
                 .to_string(),
         ))
         .await
@@ -527,8 +527,8 @@ async fn a_practice_type_whose_only_plugin_is_loaded_nowhere_names_it() {
     );
 }
 
-/// Records `plugin_id` enabled fleet-wide, providing `contest_type` and
-/// `language`, with files on no replica this test runs.
+/// Records `plugin_id` enabled fleet-wide, providing `contest_type` (which
+/// judges practice) and `language`, with files on no replica this test runs.
 async fn record_plugin_elsewhere(
     app: &E2eTestApp,
     plugin_id: &str,
@@ -546,7 +546,8 @@ async fn record_plugin_elsewhere(
         "unchecked_problem_types": [],
         "hooks": [],
         "judging_inputs": [],
-        "checker_languages": [], "practice_contest_types": [],
+        "checker_languages": [],
+        "practice_contest_types": [contest_type],
     });
     app.db
         .execute_raw(Statement::from_sql_and_values(
