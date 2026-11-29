@@ -194,6 +194,7 @@ impl NotServed {
         match self {
             NotServed::Outage(PluginOutage::Disabled { .. }) => HostCode::PluginDisabled,
             NotServed::Outage(PluginOutage::NotLoaded { .. }) => HostCode::PluginNotLoaded,
+            NotServed::Outage(PluginOutage::ServedUnready { .. }) => HostCode::PluginServedUnready,
             NotServed::Outage(PluginOutage::NotLoadedHere { .. }) => HostCode::PluginNotLoadedHere,
             NotServed::Outage(PluginOutage::Unavailable) => HostCode::PluginUnavailable,
             NotServed::Outdated(_) => HostCode::PluginOutdatedHere,

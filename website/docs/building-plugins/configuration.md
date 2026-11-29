@@ -135,6 +135,7 @@ does not serve (read, write, delete, the plugin's own list, the config
 issues) answers one retryable 503 that names the plugin:
 
 - `PLUGIN_NOT_LOADED_HERE` while another live server serves it;
+- `PLUGIN_SERVED_UNREADY` while only servers that are not ready serve it;
 - `PLUGIN_NOT_LOADED` while no live server loads it;
 - `PLUGIN_OUTDATED_HERE` while this server runs another version;
 - `PLUGIN_DISABLED` while an administrator has disabled it.

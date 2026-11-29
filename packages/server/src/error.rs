@@ -168,6 +168,11 @@ pub enum AppError {
     /// it serves once a replica loads the plugin.
     PluginNotLoaded(String),
     /// What the request needs is provided by plugin `id`, enabled and served
+    /// only by live replicas that are not ready, so the gateway sends no
+    /// browser there. A client asks again after
+    /// [`DISABLED_RETRY_AFTER_SECS`]: it serves once one of them is ready.
+    PluginServedUnready(String),
+    /// What the request needs is provided by plugin `id`, enabled and served
     /// by another live replica but not loaded on this one. A client asks
     /// again after [`NOT_LOADED_HERE_RETRY_AFTER_SECS`], by when the gateway
     /// sends it to a replica that serves the plugin.
@@ -462,6 +467,17 @@ impl AppError {
                     plugin_id,
                 ),
             ),
+            AppError::PluginServedUnready(plugin_id) => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                naming_plugin(
+                    HostCode::PluginServedUnready,
+                    format!(
+                        "The plugin '{plugin_id}' is loaded only on servers that are not ready, \
+                         so what it provides is unavailable until one of them is ready"
+                    ),
+                    plugin_id,
+                ),
+            ),
             AppError::PluginNotLoadedHere(plugin_id) => (
                 StatusCode::SERVICE_UNAVAILABLE,
                 naming_plugin(
@@ -603,6 +619,7 @@ impl IntoResponse for AppError {
             AppError::PluginUnavailable => Some(PLUGIN_RETRY_AFTER_SECS),
             AppError::PluginDisabled(_)
             | AppError::PluginNotLoaded(_)
+            | AppError::PluginServedUnready(_)
             | AppError::ContestTypeDisabled { .. } => Some(DISABLED_RETRY_AFTER_SECS),
             AppError::PluginNotLoadedHere(_) => Some(NOT_LOADED_HERE_RETRY_AFTER_SECS),
             AppError::PluginOutdatedHere(_) => Some(OUTDATED_RETRY_AFTER_SECS),
@@ -805,6 +822,7 @@ impl From<broccoli_api_types::visibility::PluginOutage> for AppError {
         match outage {
             PluginOutage::Disabled { plugin_id } => AppError::PluginDisabled(plugin_id),
             PluginOutage::NotLoaded { plugin_id } => AppError::PluginNotLoaded(plugin_id),
+            PluginOutage::ServedUnready { plugin_id } => AppError::PluginServedUnready(plugin_id),
             PluginOutage::NotLoadedHere { plugin_id } => AppError::PluginNotLoadedHere(plugin_id),
             PluginOutage::Unavailable => AppError::PluginUnavailable,
         }
@@ -873,6 +891,7 @@ mod tests {
             AppError::PluginUnavailable,
             AppError::PluginDisabled("ioi".into()),
             AppError::PluginNotLoaded("ioi".into()),
+            AppError::PluginServedUnready("ioi".into()),
             AppError::PluginNotLoadedHere("ioi".into()),
             AppError::PluginOutdatedHere("ioi".into()),
             AppError::StorageUnavailable,
@@ -1125,6 +1144,7 @@ mod tests {
             },
             AppError::PluginDisabled("ioi".into()),
             AppError::PluginNotLoaded("ioi".into()),
+            AppError::PluginServedUnready("ioi".into()),
             AppError::PluginNotLoadedHere("ioi".into()),
             AppError::PluginOutdatedHere("ioi".into()),
         ];

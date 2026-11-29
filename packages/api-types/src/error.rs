@@ -204,6 +204,10 @@ host_codes! {
     /// A plugin the request needs is enabled and loaded on no live replica:
     /// what it provides waits for a replica to load it; retried.
     PluginNotLoaded = "PLUGIN_NOT_LOADED", names_plugin, retryable;
+    /// A plugin the request needs is enabled and served only by live
+    /// replicas that are not ready, so the gateway sends no browser to one:
+    /// it waits for one of them to be ready; retried.
+    PluginServedUnready = "PLUGIN_SERVED_UNREADY", names_plugin, retryable;
     /// This server does not run a plugin at the version the fleet published
     /// (it still runs the previous one, or files that are not the published
     /// ones), so it writes none of that plugin's configs: the schema it

@@ -19,6 +19,14 @@ pub enum PluginOutage {
         #[schema(example = "my-plugin")]
         plugin_id: String,
     },
+    /// The plugin is enabled and served only by live servers that are not
+    /// ready (each lacks another plugin the fleet serves), so the gateway
+    /// sends no browser there. Nothing changes until a server that serves it
+    /// is ready: the fleet is misconfigured.
+    ServedUnready {
+        #[schema(example = "my-plugin")]
+        plugin_id: String,
+    },
     /// The plugin is enabled and served by another live server, but not
     /// loaded on this one (it failed to load here, or this server is behind
     /// the fleet). The gateway moves this server's browsers to one that
@@ -35,15 +43,17 @@ pub enum PluginOutage {
 
 impl PluginOutage {
     /// How long the outage lasts, longest first: a disabled plugin waits for
-    /// an administrator, a plugin loaded nowhere for a server to load it, a
-    /// plugin missing here for the gateway to move the browser, and an
-    /// unavailable one for this server.
+    /// an administrator, a plugin loaded nowhere for a server to load it, one
+    /// served only by unready servers for one of them to be ready, a plugin
+    /// missing here for the gateway to move the browser, and an unavailable
+    /// one for this server.
     fn rank(&self) -> u8 {
         match self {
             PluginOutage::Disabled { .. } => 0,
             PluginOutage::NotLoaded { .. } => 1,
-            PluginOutage::NotLoadedHere { .. } => 2,
-            PluginOutage::Unavailable => 3,
+            PluginOutage::ServedUnready { .. } => 2,
+            PluginOutage::NotLoadedHere { .. } => 3,
+            PluginOutage::Unavailable => 4,
         }
     }
 
@@ -52,14 +62,15 @@ impl PluginOutage {
         match self {
             PluginOutage::Disabled { plugin_id }
             | PluginOutage::NotLoaded { plugin_id }
+            | PluginOutage::ServedUnready { plugin_id }
             | PluginOutage::NotLoadedHere { plugin_id } => Some(plugin_id),
             PluginOutage::Unavailable => None,
         }
     }
 
     /// The outage of two plugins at once: the one that lasts longer (a
-    /// disabled plugin, then one loaded nowhere, then one missing here, then
-    /// an unavailable one),
+    /// disabled plugin, then one loaded nowhere, then one served only by
+    /// unready servers, then one missing here, then an unavailable one),
     /// and of two alike the plugin whose id sorts first.
     /// Commutative.
     pub fn worst(self, other: PluginOutage) -> PluginOutage {

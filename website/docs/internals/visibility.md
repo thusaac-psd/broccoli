@@ -124,17 +124,21 @@ Degrading is per resource and per field, never per batch:
   keeps the row. A shape with no host-decided fields (a problem statement, its
   samples, its attachments) fails the request with the outage, and so does
   every action other than reading.
-- An outage is one of four (`PluginLifecycle::outage`, the one place they
+- An outage is one of five (`PluginLifecycle::outage`, the one place they
   are told apart), decided by the one fleet decision readiness reads
   (`fleet_decision::Decision`): the plugin is disabled (`disabled`); a ready
   replica serves its published version but this one does not
-  (`not_loaded_here`), so the gateway sends the retry there; this replica is
-  still applying its newest publish (`unavailable`), so a retry here may
-  serve; or no ready replica serves it (`not_loaded`), the fleet's state
-  rather than this replica's. They answer `503 PLUGIN_DISABLED`,
-  `503 PLUGIN_NOT_LOADED_HERE`, `503 PLUGIN_UNAVAILABLE` and
+  (`not_loaded_here`), so the gateway sends the retry there; a replica, this
+  one or a peer, is still applying its newest publish (`unavailable`), so a
+  retry soon may serve, even while the fleet read predates an enable; only
+  replicas that are not ready serve it (`served_unready`), a misconfigured
+  fleet whose gateway sends no browser there; or no replica serves it
+  (`not_loaded`), the fleet's state rather than this replica's. They answer
+  `503 PLUGIN_DISABLED`, `503 PLUGIN_NOT_LOADED_HERE`,
+  `503 PLUGIN_UNAVAILABLE`, `503 PLUGIN_SERVED_UNREADY` and
   `503 PLUGIN_NOT_LOADED`, each with `Retry-After`: every 503 is retryable. A
-  disabled plugin's or a loaded-nowhere plugin's answer asks again after 30
+  disabled plugin's, an unready-served plugin's or a loaded-nowhere plugin's
+  answer asks again after 30
   seconds (`DISABLED_RETRY_AFTER_SECS`), since what needs it is parked and
   serves once an administrator enables it or a replica loads it; a plugin
   missing here asks again after 10 seconds
@@ -144,7 +148,7 @@ Degrading is per resource and per field, never per batch:
   its published version and only once the replica has applied its newest
   publish; when that leaves none ready, the one serving the most plugins,
   then the least server id, stays ready, and the admin overview shows the
-  fleet as misconfigured. All three
+  fleet as misconfigured. All four
   name the plugin in `details.plugin_id`. A plugin's own routes answer the
   same, on a replica that lacks the plugin's files too (only a plugin no
   replica knows is `404`); a submission to a contest whose type its disabled

@@ -872,23 +872,30 @@ impl PluginLifecycle {
     /// Why plugin `plugin_id`, known not to be loaded here, cannot serve,
     /// by the one fleet decision ([`Self::decision`]): the fleet disabled it;
     /// it is enabled and a ready replica serves its published version, to
-    /// which the gateway sends the retry (`NotLoadedHere`); this replica is
-    /// still applying its newest publish, or the fleet is not read yet, so a
-    /// retry here may serve (`Unavailable`); or no ready replica serves it,
-    /// which is the fleet's state, not this replica's (`NotLoaded`). This is
+    /// which the gateway sends the retry (`NotLoadedHere`); a replica, this
+    /// one or a peer, is still applying its newest publish, or the fleet is
+    /// not read yet, so a retry soon may serve (`Unavailable`); only replicas
+    /// that are not ready serve it, so the gateway sends no browser there
+    /// (`ServedUnready`); or no replica serves it, which is the fleet's
+    /// state, not this replica's (`NotLoaded`). This is
     /// the one place they are told apart, so every answer about a plugin
     /// that is out (`AppError::from`) names the plugin unless a retry here
     /// may serve.
     pub fn outage(&self, plugin_id: &str) -> PluginOutage {
         let plugin_id = plugin_id.to_string();
         if !self.is_desired_enabled(&plugin_id) {
-            PluginOutage::Disabled { plugin_id }
-        } else if self.loaded_nowhere(&plugin_id) {
-            PluginOutage::NotLoaded { plugin_id }
-        } else if self.served_by_ready_peer(&plugin_id) {
-            PluginOutage::NotLoadedHere { plugin_id }
-        } else if self.settling_here(&plugin_id) || self.decision().is_none() {
+            return PluginOutage::Disabled { plugin_id };
+        }
+        if self.served_by_ready_peer(&plugin_id) {
+            return PluginOutage::NotLoadedHere { plugin_id };
+        }
+        let Some(decision) = self.decision() else {
+            return PluginOutage::Unavailable;
+        };
+        if self.settling_here(&plugin_id) || decision.settling(&plugin_id) {
             PluginOutage::Unavailable
+        } else if decision.served(&plugin_id) {
+            PluginOutage::ServedUnready { plugin_id }
         } else {
             PluginOutage::NotLoaded { plugin_id }
         }
@@ -3082,8 +3089,8 @@ mod tests {
         );
 
         // A peer serves only b: each lacks the other's, and the tie-break
-        // keeps "here" ("here" < "there") ready, so b is refused as the
-        // fleet's state, not as routed elsewhere.
+        // keeps "here" ("here" < "there") ready, so b is refused as served
+        // only by a server that is not ready, not as routed elsewhere.
         lifecycle.set_fleet_peers(FleetPeers {
             server_id: "here".into(),
             peers: vec![peer(
@@ -3097,7 +3104,7 @@ mod tests {
         assert!(lifecycle.ready());
         assert_eq!(
             lifecycle.outage("b"),
-            PluginOutage::NotLoaded {
+            PluginOutage::ServedUnready {
                 plugin_id: "b".into()
             }
         );
@@ -3228,23 +3235,53 @@ mod tests {
     }
 
     /// A plugin is out as loaded nowhere only while no live replica serves
-    /// it, whatever keys it last recorded: one a live replica serves is out
-    /// on this replica alone, which a retry elsewhere may serve.
+    /// it and none is still applying its newest publish: just after an
+    /// enable, while the fleet read predates it, a retry soon may serve, so
+    /// the answer is the short `Unavailable`, never loaded nowhere.
     #[test]
-    fn a_plugin_is_loaded_nowhere_only_while_no_live_replica_serves_it() {
-        let lifecycle = PluginLifecycle::default();
+    fn a_plugin_is_loaded_nowhere_only_once_the_fleet_has_applied_its_publish() {
+        let lifecycle = PluginLifecycle::reporting(
+            [("p".to_string(), state(ReplicaPluginStatus::NotInstalled))].into(),
+        );
         lifecycle.set_desired("p", true);
+        lifecycle.set_generation("p", 1);
         // Before the fleet is read nothing is out as loaded nowhere.
         assert_eq!(lifecycle.outage("p"), PluginOutage::Unavailable);
+        let peer = |generation: i64, status: ReplicaPluginStatus| FleetPeers {
+            server_id: "here".into(),
+            peers: vec![(
+                "there".into(),
+                [(
+                    "p".to_string(),
+                    ReplicaPluginState {
+                        generation,
+                        ..state(status)
+                    },
+                )]
+                .into(),
+            )],
+        };
+        // The enable is newer than the peer's last report, and the fleet's
+        // serving snapshot lacks p: the peer is still applying it.
         lifecycle.set_fleet_serving(["q".to_string()].into());
+        lifecycle.set_fleet_peers(peer(0, ReplicaPluginStatus::NotInstalled));
+        assert_eq!(lifecycle.outage("p"), PluginOutage::Unavailable);
+        // The peer has applied it and serves it: this replica sends it there.
+        lifecycle.set_fleet_peers(peer(1, ReplicaPluginStatus::Loaded));
+        assert_eq!(
+            lifecycle.outage("p"),
+            PluginOutage::NotLoadedHere {
+                plugin_id: "p".into()
+            }
+        );
+        // The peer has applied it and failed: no server serves it.
+        lifecycle.set_fleet_peers(peer(1, ReplicaPluginStatus::Failed));
         assert_eq!(
             lifecycle.outage("p"),
             PluginOutage::NotLoaded {
                 plugin_id: "p".into()
             }
         );
-        lifecycle.set_fleet_serving(["p".to_string()].into());
-        assert_eq!(lifecycle.outage("p"), PluginOutage::Unavailable);
         lifecycle.set_desired("p", false);
         assert_eq!(
             lifecycle.outage("p"),

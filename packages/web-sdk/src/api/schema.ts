@@ -4211,6 +4211,12 @@ export interface components {
           /** @example my-plugin */
           plugin_id: string;
           /** @enum {string} */
+          state: 'served_unready';
+        }
+      | {
+          /** @example my-plugin */
+          plugin_id: string;
+          /** @enum {string} */
           state: 'not_loaded_here';
         }
       | {

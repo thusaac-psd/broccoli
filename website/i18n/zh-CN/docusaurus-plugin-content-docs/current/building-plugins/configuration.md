@@ -108,6 +108,7 @@ JSON schema 会把该字段标记为 `writeOnly`，并把数组标记为 `x-key`
 应答，并指明该插件：
 
 - 另一台在线服务器提供它时，为 `PLUGIN_NOT_LOADED_HERE`；
+- 只有未就绪的服务器提供它时，为 `PLUGIN_SERVED_UNREADY`；
 - 没有在线服务器加载它时，为 `PLUGIN_NOT_LOADED`；
 - 这台服务器运行的是其他版本时，为 `PLUGIN_OUTDATED_HERE`；
 - 管理员已禁用它时，为 `PLUGIN_DISABLED`。
