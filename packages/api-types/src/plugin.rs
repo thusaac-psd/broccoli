@@ -37,6 +37,12 @@ pub struct RegistriesResponse {
     #[schema(example = json!(["my-contest-type"]))]
     pub contest_types: Vec<String>,
 
+    /// The contest types that judge practice, a submission outside any
+    /// contest: what a problem may default to (its provider's manifest
+    /// declares it in `practice_contest_types`).
+    #[schema(example = json!(["icpc"]))]
+    pub practice_contest_types: Vec<String>,
+
     pub languages: Vec<LanguageRegistryItem>,
 
     pub evaluators: Vec<EvaluatorEntry>,
@@ -282,8 +288,8 @@ pub enum FieldErrorKind {
     /// one is stored, or a ref (`KeptSecret`) the stored secret at the same
     /// item does not hold: it keeps a secret it never read, as a client that
     /// deleted an item and added one of the same name. The secret is entered
-    /// again, or cleared.
-    SecretNotStored,
+    /// again, or cleared unless its object requires it (`required`).
+    SecretNotStored { required: bool },
     /// A write sends no secret, or clears the stored one
     /// (`{"$clear": true}`), where its item requires one. A secret is
     /// entered instead.
@@ -321,7 +327,10 @@ impl std::fmt::Display for FieldErrorKind {
                 write!(f, "another item already has the key {value}")
             }
             Self::SecretRequired => f.write_str("this secret is required: enter one"),
-            Self::SecretNotStored => f.write_str(
+            Self::SecretNotStored { required: true } => {
+                f.write_str("this write never read the secret stored for this item: enter it again")
+            }
+            Self::SecretNotStored { required: false } => f.write_str(
                 "this write never read the secret stored for this item: enter it again or clear it",
             ),
             Self::NamespaceUndeclared { scope } => write!(
