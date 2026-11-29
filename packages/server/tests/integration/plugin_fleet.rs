@@ -1539,3 +1539,57 @@ async fn a_replica_lacking_a_plugin_a_fresh_peer_serves_is_not_ready() {
         res.text
     );
 }
+
+/// A problem's checker source belongs to its checker format's fleet-wide
+/// provider, found through the `checker_source` namespace the fleet recorded
+/// for it: a server that does not serve that plugin refuses every route of
+/// the source by the plugin's name, never as a format without a source.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_checker_source_routes_by_its_fleet_wide_provider() {
+    use sea_orm::{ConnectionTrait, DbBackend, Statement};
+    let app = TestApp::spawn().await;
+    let token = admin(&app).await;
+    let problem = app.create_problem(&token, "Checked elsewhere").await;
+    for sql in [
+        "INSERT INTO plugin (id, is_enabled, generation, updated_at, governs) VALUES \
+         ('far-checkers', TRUE, 1, NOW(), \
+          '{\"visibility\": false, \"contest_types\": [], \"problem_types\": [], \"checker_formats\": [\"far-format\"], \"languages\": [], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": [], \
+            \"config_namespaces\": [{\"namespace\": \"source\", \"scopes\": [\"problem\"], \"checker_source\": true}], \"outside_contest\": []}')"
+            .to_string(),
+        "INSERT INTO plugin_replica (server_id, plugins, provides, state_at, heartbeat_at) \
+         VALUES ('a-peer', '{\"far-checkers\": {\"status\": \"loaded\", \"generation\": 1}}', \
+                 '{\"checker_formats\": {\"far-format\": [\"far-checkers\"]}}', NOW(), NOW())"
+            .to_string(),
+        format!("UPDATE problem SET checker_format = 'far-format' WHERE id = {problem}"),
+    ] {
+        app.db
+            .execute_raw(Statement::from_string(DbBackend::Postgres, sql))
+            .await
+            .unwrap();
+    }
+    let path = format!("{}/checker-source", routes::problem(problem));
+    let refused = |res: &crate::common::TestResponse, code: &str, what: &str| {
+        assert_eq!(res.status, 503, "{what}: {}", res.text);
+        assert_eq!(res.body["code"], code, "{what}: {}", res.text);
+        assert_eq!(
+            res.body["details"]["plugin_id"], "far-checkers",
+            "{what}: {}",
+            res.text
+        );
+    };
+    let body = json!({ "files": [{ "filename": "checker.cpp", "content": "int main() {}" }] });
+    for (code, retire) in [
+        ("PLUGIN_NOT_LOADED_HERE", false),
+        ("PLUGIN_NOT_LOADED", true),
+    ] {
+        if retire {
+            server::plugin_fleet::retire(&app.db, "a-peer")
+                .await
+                .unwrap();
+        }
+        plugin_lifecycle::reconcile(&app.state).await.unwrap();
+        refused(&app.put_with_token(&path, &body, &token).await, code, "PUT");
+        refused(&app.get_with_token(&path, &token).await, code, "GET");
+        refused(&app.delete_with_token(&path, &token).await, code, "DELETE");
+    }
+}
