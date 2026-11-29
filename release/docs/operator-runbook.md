@@ -366,12 +366,21 @@ docker compose --env-file .env.infra -f docker-compose.infra.yaml logs -f db red
 ```
 
 Designed retryable answers, every answer that carries `Retry-After` and a
-`/readyz` that is not ready, are not ERRORs: the client retries them. An outage
-of what every request needs (`DATABASE_UNAVAILABLE`, `QUEUE_UNAVAILABLE`,
-`STORAGE_UNAVAILABLE`) logs at WARN, at most once every 10 s per code, with how
-many answers it stood for (`skipped`). Every other one (a plugin not loaded
-here, a busy pool, a full queue) logs at DEBUG. An ERROR line is worth an alert,
-and so is a WARN that keeps coming.
+`/readyz` that is not ready, are not ERRORs: the client retries them. Requests
+and background passes (claiming, lease refresh, stealing, plugin timers, the
+system-error retry) log a database or infrastructure problem by one rule:
+
+- an outage of what every request needs (`DATABASE_UNAVAILABLE`,
+  `QUEUE_UNAVAILABLE`, `STORAGE_UNAVAILABLE`, a lost database in a background
+  pass) at WARN, at most once every 10 s per kind, with how many it stood for
+  (`skipped`);
+- a busy pool (`DATABASE_BUSY`) at DEBUG each time, and at WARN at most once
+  every 10 s while it lasts;
+- every other designed state (a plugin not loaded here, a full queue) at DEBUG;
+- a statement that failed for any other reason at ERROR.
+
+An ERROR line is worth an alert, and so is a WARN that keeps coming; a busy pool
+that comes and goes does not page.
 
 For worker sandbox failures, first confirm the worker service is privileged and
 that the worker host uses cgroup v2.

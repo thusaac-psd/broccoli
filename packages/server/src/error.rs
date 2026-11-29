@@ -664,7 +664,7 @@ pub fn is_host_failure<B>(response: &axum::http::Response<B>) -> bool {
 
 /// Marks a designed-state answer that says infrastructure every request needs
 /// is down ([`HostCode::is_infrastructure_down`]): the access log warns of it,
-/// at most once per [`OUTAGE_WARN_EVERY`] for each code ([`OutageWarnings`]).
+/// at most once a window for each code ([`OUTAGE_WARNINGS`]).
 #[derive(Debug, Clone, Copy)]
 pub struct InfrastructureDown(pub HostCode);
 
@@ -677,47 +677,10 @@ pub fn infrastructure_down<B>(response: &axum::http::Response<B>) -> Option<Host
         .map(|down| down.0)
 }
 
-/// How often the access log warns of one infrastructure outage code: an
-/// outage answers every request, so one warning per window, with how many
-/// answers it stood for, reaches an operator without flooding the log.
-pub const OUTAGE_WARN_EVERY: std::time::Duration = std::time::Duration::from_secs(10);
-
-/// When the access log last warned of each infrastructure outage code, and
-/// how many answers it has not warned of since. Per process: each server
-/// warns of what it answers itself.
-#[derive(Debug, Default)]
-pub struct OutageWarnings {
-    last: std::sync::Mutex<std::collections::HashMap<HostCode, (std::time::Instant, u64)>>,
-}
-
-impl OutageWarnings {
-    /// Whether to warn of an answer with `code` at `now`: `Some(n)` with the
-    /// `n` answers since the last warning that it did not warn of, once
-    /// [`OUTAGE_WARN_EVERY`] has passed (or on the first); `None` otherwise,
-    /// counting this answer for the next warning.
-    pub fn admit(&self, code: HostCode, now: std::time::Instant) -> Option<u64> {
-        let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
-        match last.get_mut(&code) {
-            Some((at, skipped)) if now.duration_since(*at) < OUTAGE_WARN_EVERY => {
-                *skipped += 1;
-                None
-            }
-            Some((at, skipped)) => {
-                let since = std::mem::take(skipped);
-                *at = now;
-                Some(since)
-            }
-            None => {
-                last.insert(code, (now, 0));
-                Some(0)
-            }
-        }
-    }
-}
-
-/// The access log's [`OutageWarnings`].
-pub static OUTAGE_WARNINGS: std::sync::LazyLock<OutageWarnings> =
-    std::sync::LazyLock::new(OutageWarnings::default);
+/// The access log's window for infrastructure outage warnings, one per
+/// code ([`common::log_window`]).
+pub static OUTAGE_WARNINGS: std::sync::LazyLock<common::log_window::Warnings<HostCode>> =
+    std::sync::LazyLock::new(Default::default);
 
 /// Whether `response` answers a designed state ([`DesignedState`]).
 pub fn is_designed_state<B>(response: &axum::http::Response<B>) -> bool {
@@ -727,12 +690,15 @@ pub fn is_designed_state<B>(response: &axum::http::Response<B>) -> bool {
 impl From<DbErr> for AppError {
     fn from(err: DbErr) -> Self {
         match common::db::outage(&err) {
+            // The access log warns of the answer, once a window
+            // (`InfrastructureDown`).
             Some(common::db::Outage::Lost) => {
-                tracing::warn!("Database unavailable: {err}");
+                tracing::debug!("Database unavailable: {err}");
                 AppError::DatabaseUnavailable
             }
+            // A designed state: debug each time, a warning once a window.
             Some(common::db::Outage::Busy) => {
-                tracing::warn!("Database busy: {err}");
+                common::db::log_failure("request", &err);
                 AppError::DatabaseBusy
             }
             None => AppError::Internal(err.to_string()),
@@ -996,34 +962,6 @@ mod tests {
                 HostCode::StorageUnavailable
             ]
         );
-    }
-
-    /// One warning per code per window, carrying how many answers it stood
-    /// for; each code has its own window.
-    #[test]
-    fn an_outage_warns_once_per_window_with_what_it_skipped() {
-        let warnings = OutageWarnings::default();
-        let t0 = std::time::Instant::now();
-        let db = HostCode::DatabaseUnavailable;
-        assert_eq!(warnings.admit(db, t0), Some(0));
-        assert_eq!(
-            warnings.admit(db, t0 + std::time::Duration::from_secs(1)),
-            None
-        );
-        assert_eq!(
-            warnings.admit(db, t0 + std::time::Duration::from_secs(9)),
-            None
-        );
-        assert_eq!(
-            warnings.admit(
-                HostCode::QueueUnavailable,
-                t0 + std::time::Duration::from_secs(9)
-            ),
-            Some(0),
-            "another code has its own window"
-        );
-        assert_eq!(warnings.admit(db, t0 + OUTAGE_WARN_EVERY), Some(2));
-        assert_eq!(warnings.admit(db, t0 + OUTAGE_WARN_EVERY), None);
     }
 
     /// A plugin's failure is a 500 the host does not log as its own: the

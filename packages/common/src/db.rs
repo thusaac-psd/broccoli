@@ -285,6 +285,78 @@ pub fn connect_lazy_with(
         .into()
 }
 
+/// How bad a database error is, for the one rule every caller logs it by
+/// ([`log_failure`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Severity {
+    /// The pool is saturated ([`Outage::Busy`]): a designed state that
+    /// serves again a moment later.
+    Busy,
+    /// The database cannot be reached or cannot serve ([`Outage::Lost`]).
+    Down,
+    /// Anything else: the statement failed.
+    Failure,
+}
+
+/// The [`Severity`] of `err`, by the one outage rule ([`outage`]).
+pub fn severity(err: &DbErr) -> Severity {
+    match outage(err) {
+        Some(Outage::Busy) => Severity::Busy,
+        Some(Outage::Lost) => Severity::Down,
+        None => Severity::Failure,
+    }
+}
+
+/// The process's window for the warnings [`log_failure`] gives.
+static WARNINGS: std::sync::LazyLock<crate::log_window::Warnings<Severity>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// Log that `context` (a request, a background pass) met `err`, by its
+/// [`Severity`]: a busy pool at debug each time, and at warn at most once a
+/// window while it lasts; a database that is down at warn, at most once a
+/// window; any other failure at error, which is worth an alert. Every caller
+/// that meets a database error and logs it goes through this one rule.
+pub fn log_failure(context: &'static str, err: &DbErr) {
+    log_failure_in(&WARNINGS, std::time::Instant::now(), context, err);
+}
+
+/// [`log_failure`] for an error that may wrap a database error: one that
+/// does is logged by its [`Severity`], any other as a failure.
+pub fn log_any_failure(context: &'static str, err: &anyhow::Error) {
+    match err.downcast_ref::<DbErr>() {
+        Some(db) => log_failure(context, db),
+        None => tracing::error!(context, error = %err, "failed"),
+    }
+}
+
+fn log_failure_in(
+    warnings: &crate::log_window::Warnings<Severity>,
+    now: std::time::Instant,
+    context: &'static str,
+    err: &DbErr,
+) {
+    match severity(err) {
+        Severity::Busy => {
+            tracing::debug!(context, error = %err, "database busy");
+            if let Some(skipped) = warnings.admit(Severity::Busy, now) {
+                tracing::warn!(
+                    context,
+                    skipped,
+                    "database busy: every connection of a pool is in use"
+                );
+            }
+        }
+        Severity::Down => {
+            if let Some(skipped) = warnings.admit(Severity::Down, now) {
+                tracing::warn!(context, skipped, error = %err, "database unavailable");
+            } else {
+                tracing::debug!(context, error = %err, "database unavailable");
+            }
+        }
+        Severity::Failure => tracing::error!(context, error = %err, "database statement failed"),
+    }
+}
+
 /// Whether `err` says the database cannot be reached or cannot serve
 /// connections right now, rather than refusing this statement: no pooled
 /// connection came free in time, the connection broke, or the server is
@@ -394,6 +466,56 @@ mod tests {
         assert!(s.contains("tcp_keepalives_idle=30"), "{s}");
         assert!(s.contains("tcp_keepalives_count=3"), "{s}");
         assert_eq!(o.get_application_name(), Some("broccoli-test"));
+    }
+
+    /// Every database error is logged by its severity: a busy pool at debug
+    /// with one warning a window, a lost database at warn once a window, a
+    /// failed statement at error every time.
+    #[test]
+    fn a_database_error_logs_at_the_level_its_severity_gives() {
+        use std::sync::{Arc, Mutex};
+        use tracing_subscriber::layer::SubscriberExt;
+
+        #[derive(Clone, Default)]
+        struct Levels(Arc<Mutex<Vec<tracing::Level>>>);
+        impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Levels {
+            fn on_event(
+                &self,
+                event: &tracing::Event<'_>,
+                _: tracing_subscriber::layer::Context<'_, S>,
+            ) {
+                self.0.lock().unwrap().push(*event.metadata().level());
+            }
+        }
+        let busy = DbErr::Conn(RuntimeErr::Internal(POOL_BUSY.into()));
+        let lost = DbErr::ConnectionAcquire(sea_orm::ConnAcquireErr::Timeout);
+        let failed = DbErr::Custom("syntax error".into());
+        assert_eq!(severity(&busy), Severity::Busy);
+        assert_eq!(severity(&lost), Severity::Down);
+        assert_eq!(severity(&failed), Severity::Failure);
+
+        let levels = Levels::default();
+        let subscriber = tracing_subscriber::registry().with(levels.clone());
+        let warnings = crate::log_window::Warnings::default();
+        let now = std::time::Instant::now();
+        tracing::subscriber::with_default(subscriber, || {
+            for err in [&busy, &busy, &lost, &lost, &failed, &failed] {
+                log_failure_in(&warnings, now, "test", err);
+            }
+        });
+        use tracing::Level;
+        assert_eq!(
+            *levels.0.lock().unwrap(),
+            [
+                Level::DEBUG,
+                Level::WARN,
+                Level::DEBUG,
+                Level::WARN,
+                Level::DEBUG,
+                Level::ERROR,
+                Level::ERROR
+            ]
+        );
     }
 
     #[test]
