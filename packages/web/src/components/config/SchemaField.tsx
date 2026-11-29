@@ -556,6 +556,9 @@ export function SchemaField({
             <div className="flex gap-1.5">
               <Input
                 id={fieldId}
+                // A secret its object requires with none stored to keep is
+                // entered before the form saves.
+                required={secret && required === true && !keeps}
                 value={
                   showAsPlaceholder
                     ? ''

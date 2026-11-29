@@ -43,6 +43,7 @@ use broccoli_server_sdk::types::{
     WireDecision,
 };
 use plugin_core::error::PluginError;
+use plugin_core::manifest::VisibilityKind;
 use plugin_core::registry::PluginStatus;
 
 use crate::error::AppError;
@@ -118,13 +119,15 @@ struct Blind {
     /// Resources in contests of these types (the contest types the missing
     /// plugins registered when they last loaded anywhere).
     types: std::collections::BTreeMap<String, PluginOutage>,
-    /// Of `types`, those an enabled missing plugin governs, with that
-    /// plugin's outage: they blind what is read outside their contests too,
-    /// since a plugin that cannot answer (loaded nowhere, not here, loading)
-    /// may hide what it governs wherever it is read, and its failing never
-    /// shows it. Only a plugin an administrator disabled governs no more than
+    /// Of `types`, each with a kind of resource an enabled missing plugin
+    /// declares deciding outside any contest (`Governs::outside_contest`),
+    /// with that plugin's outage: a read of that kind outside their contests
+    /// is withheld too, since a plugin that cannot answer (loaded nowhere,
+    /// not here, loading) may hide it wherever it is read, and its failing
+    /// never shows it. A kind it does not declare follows the host's rules
+    /// alone, and a plugin an administrator disabled governs no more than
     /// what is read through its own contests.
-    enabled: std::collections::BTreeMap<String, PluginOutage>,
+    outside: std::collections::BTreeMap<(String, VisibilityKind), PluginOutage>,
     /// Every resource: a missing plugin's scope is unknown, or it governs
     /// more than its contest types (it registered none).
     everything: Option<PluginOutage>,
@@ -135,7 +138,12 @@ impl Blind {
         self.types.is_empty() && self.everything.is_none()
     }
 
-    fn add(&mut self, scope: Option<Vec<String>>, outage: PluginOutage) {
+    fn add(
+        &mut self,
+        scope: Option<Vec<String>>,
+        outage: PluginOutage,
+        outside_contest: &[VisibilityKind],
+    ) {
         let worst = |slot: &mut Option<PluginOutage>| {
             *slot = Some(match slot.take() {
                 Some(current) => current.worst(outage.clone()),
@@ -147,9 +155,12 @@ impl Blind {
             Some(types) => {
                 for t in types {
                     if !matches!(outage, PluginOutage::Disabled { .. }) {
-                        let mut slot = self.enabled.remove(&t);
-                        worst(&mut slot);
-                        self.enabled.extend(slot.map(|o| (t.clone(), o)));
+                        for &kind in outside_contest {
+                            let key = (t.clone(), kind);
+                            let mut slot = self.outside.remove(&key);
+                            worst(&mut slot);
+                            self.outside.extend(slot.map(|o| (key, o)));
+                        }
                     }
                     let mut slot = self.types.remove(&t);
                     worst(&mut slot);
@@ -239,6 +250,10 @@ fn visibility_queriers(state: &AppState) -> Result<(Vec<VisibilityQuerier>, Blin
             continue;
         }
         let recorded = state.plugin_lifecycle.governs(&id);
+        let outside_contest = recorded
+            .as_ref()
+            .map(|g| g.outside_contest.clone())
+            .unwrap_or_default();
         let scope = if enabled {
             let declares = match entry {
                 Some(e) => crate::plugin_lifecycle::declares_visibility(&e.manifest),
@@ -279,7 +294,7 @@ fn visibility_queriers(state: &AppState) -> Result<(Vec<VisibilityQuerier>, Blin
             "a visibility plugin is not Loaded on this replica; what it governs \
              is withheld until it loads"
         );
-        blind.add(scope, state.plugin_lifecycle.outage(&id));
+        blind.add(scope, state.plugin_lifecycle.outage(&id), &outside_contest);
     }
     Ok((queriers, blind))
 }
@@ -316,10 +331,12 @@ pub(super) fn scoped_querier_loaded(state: &AppState) -> bool {
 /// - with a contest (`resource_contests`): that contest's type;
 /// - a problem, sample or attachment reached outside a contest, or a
 ///   submission outside a contest: the contests its problem belongs to, but
-///   only for an enabled plugin (`Blind::enabled`), which fails closed
-///   wherever the problem is read, loaded nowhere included: a plugin's
-///   failure never shows what it hides. A plugin an administrator disabled
-///   governs only what is read through its own contests. A practice
+///   only for an enabled plugin that declares deciding that kind outside a
+///   contest (`Blind::outside`), which fails closed wherever the resource is
+///   read, loaded nowhere included: a plugin's failure never shows what it
+///   hides. A kind it does not declare follows the host's rules, and a
+///   plugin an administrator disabled governs only what is read through its
+///   own contests. A practice
 ///   submission is judged under its problem's own
 ///   default contest type, so submitting outside a contest is never blind
 ///   to another contest's type;
@@ -342,7 +359,13 @@ async fn blind_outages(
         return Ok(outages);
     }
     let all_types: Vec<String> = blind.types.keys().cloned().collect();
-    let enabled_types: Vec<String> = blind.enabled.keys().cloned().collect();
+    let outside_types: Vec<String> = blind
+        .outside
+        .keys()
+        .map(|(t, _)| t.clone())
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
     let mut contests = Vec::new();
     let mut problems = Vec::new();
     let mut submissions = Vec::new();
@@ -391,7 +414,7 @@ async fn blind_outages(
            JOIN contest c ON c.id = cp.contest_id \
           WHERE cp.problem_id = ANY($1) AND c.contest_type = ANY($2)",
         problems,
-        &enabled_types,
+        &outside_types,
     )
     .await?;
     let submissions = typed(
@@ -400,7 +423,7 @@ async fn blind_outages(
            JOIN contest c ON c.id = cp.contest_id \
           WHERE s.id = ANY($1) AND c.contest_type = ANY($2)",
         submissions,
-        &enabled_types,
+        &outside_types,
     )
     .await?;
     for ((outage, resource), contest) in outages.iter_mut().zip(resources).zip(resource_contests) {
@@ -409,13 +432,16 @@ async fn blind_outages(
         }
         let by_type = match (&contest.id, resource) {
             (Some(c), _) => contests.get(c).and_then(|t| blind.types.get(t)),
-            (None, Resource::Submission(id)) => {
-                submissions.get(id).and_then(|t| blind.enabled.get(t))
-            }
+            (None, Resource::Submission(id)) => submissions
+                .get(id)
+                .and_then(|t| blind.outside.get(&(t.clone(), VisibilityKind::Submission))),
             (None, r) => r
                 .wire_problem_id()
                 .and_then(|p| problems.get(&p))
-                .and_then(|t| blind.enabled.get(t)),
+                .and_then(|t| {
+                    let kind = VisibilityKind::of(r.wire_kind())?;
+                    blind.outside.get(&(t.clone(), kind))
+                }),
         };
         if let Some(by_type) = by_type {
             *outage = Some(match outage.take() {
@@ -817,7 +843,7 @@ mod tests {
         };
         let mut blind = Blind::default();
         assert!(blind.covers(&ResourceScope::Unknown).is_none());
-        blind.add(Some(vec!["icpc".into()]), disabled.clone());
+        blind.add(Some(vec!["icpc".into()]), disabled.clone(), &[]);
         assert_eq!(
             blind.covers(&in_contest(Some("icpc"))),
             Some(disabled.clone())
@@ -827,7 +853,7 @@ mod tests {
             blind.covers(&ResourceScope::Unknown),
             Some(disabled.clone())
         );
-        blind.add(None, PluginOutage::Unavailable);
+        blind.add(None, PluginOutage::Unavailable, &[]);
         assert_eq!(
             blind.covers(&in_contest(None)),
             Some(PluginOutage::Unavailable)
@@ -1069,6 +1095,7 @@ mod tests {
                 queries: vec![ServerQuery {
                     topic: "visibility".to_string(),
                     function: "decide_visibility".to_string(),
+                    outside_contest: vec![],
                 }],
                 timers: vec![],
                 sql: Default::default(),

@@ -137,12 +137,14 @@ export const OUTAGE_TEXT = {
   contest: {
     disabled: 'contests.pluginOutage.disabled',
     not_loaded: 'contests.pluginOutage.notLoaded',
+    served_unready: 'contests.pluginOutage.servedUnready',
     not_loaded_here: 'contests.pluginOutage.notLoadedHere',
     unavailable: 'contests.pluginOutage.unavailable',
   },
   practice: {
     disabled: 'problem.pluginOutage.disabled',
     not_loaded: 'problem.pluginOutage.notLoaded',
+    served_unready: 'problem.pluginOutage.servedUnready',
     not_loaded_here: 'problem.pluginOutage.notLoadedHere',
     unavailable: 'problem.pluginOutage.unavailable',
   },

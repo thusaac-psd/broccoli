@@ -373,7 +373,7 @@ async fn a_submission_whose_plugin_is_loaded_nowhere_is_refused_until_one_loads_
             "INSERT INTO plugin (id, is_enabled, generation, updated_at, governs) VALUES \
              ('absent-checker', TRUE, 1, NOW(), '{\"visibility\": false, \"contest_types\": [], \
                \"problem_types\": [], \"checker_formats\": [\"absent-format\"], \
-               \"languages\": [], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": []}')"
+               \"languages\": [], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": [], \"config_namespaces\": [], \"outside_contest\": []}')"
                 .to_string(),
         ))
         .await
@@ -436,7 +436,7 @@ async fn a_contest_whose_plugin_is_loaded_nowhere_names_it_wherever_it_is_out() 
             "INSERT INTO plugin (id, is_enabled, generation, updated_at, governs) VALUES \
              ('aaa-judge', TRUE, 1, NOW(), '{\"visibility\": true, \"contest_types\": [\"icpc\"], \
                \"problem_types\": [], \"checker_formats\": [], \
-               \"languages\": [], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": []}')"
+               \"languages\": [], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": [], \"config_namespaces\": [], \"outside_contest\": []}')"
                 .to_string(),
         ))
         .await
@@ -497,7 +497,7 @@ async fn a_practice_type_whose_only_plugin_is_loaded_nowhere_names_it() {
             "INSERT INTO plugin (id, is_enabled, generation, updated_at, governs) VALUES \
              ('elsewhere-judge', TRUE, 1, NOW(), '{\"visibility\": false, \"contest_types\": [\"elsewhere\"], \
                \"problem_types\": [], \"checker_formats\": [], \
-               \"languages\": [], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": []}')"
+               \"languages\": [], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": [], \"config_namespaces\": [], \"outside_contest\": []}')"
                 .to_string(),
         ))
         .await
@@ -547,6 +547,8 @@ async fn record_plugin_elsewhere(
         "hooks": [],
         "judging_inputs": [],
         "checker_languages": [],
+        "config_namespaces": [],
+        "outside_contest": [],
     });
     app.db
         .execute_raw(Statement::from_sql_and_values(
@@ -587,12 +589,12 @@ async fn peer_serving(app: &E2eTestApp, plugin_id: &str, contest_type: &str, lan
 }
 
 /// A public problem that belongs to a contest whose visibility plugin is
-/// enabled but out is unread outside the contest, by the plugin's name, both
-/// while the plugin is loaded nowhere (a plugin's failure never opens what it
-/// hides) and while a peer serves it. A practice submission, judged under the
-/// problem's own default type, is taken either way.
+/// enabled but out, a plugin that declares deciding no reads outside its
+/// contests (as icpc and ioi), reads by the host's rules both while the plugin
+/// is loaded nowhere and while a peer serves it. A practice submission, judged
+/// under the problem's own default type, is taken either way.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_practice_problem_in_a_contest_reads_unless_a_peer_enforces_its_plugin() {
+async fn a_public_problem_reads_outside_its_contest_while_an_undeclaring_plugin_is_out() {
     use sea_orm::{ConnectionTrait, DbBackend, Statement};
     let app = E2eTestApp::spawn().await;
     let admin = app
@@ -629,15 +631,9 @@ async fn a_practice_problem_in_a_contest_reads_unless_a_peer_enforces_its_plugin
     let read = || app.get_with_token(&problem, &contestant);
     let submit = || app.post_with_token(&submissions, &body, &contestant);
 
-    // Loaded nowhere: the read fails closed, naming the plugin.
+    // Loaded nowhere: the host's rules decide the read.
     let res = read().await;
-    assert_eq!(res.status, 503, "{}", res.text);
-    assert_eq!(res.body["code"], "PLUGIN_NOT_LOADED", "{}", res.text);
-    assert_eq!(
-        res.body["details"]["plugin_id"], "blind-viz",
-        "{}",
-        res.text
-    );
+    assert_eq!(res.status, 200, "{}", res.text);
     let res = submit().await;
     assert!(res.status < 300, "{}", res.text);
 
@@ -645,13 +641,7 @@ async fn a_practice_problem_in_a_contest_reads_unless_a_peer_enforces_its_plugin
     peer_serving(&app, "blind-viz", "blind-type", "blind-lang").await;
     app.reconcile_plugins_failing().await;
     let res = read().await;
-    assert_eq!(res.status, 503, "{}", res.text);
-    assert_eq!(res.body["code"], "PLUGIN_NOT_LOADED_HERE", "{}", res.text);
-    assert_eq!(
-        res.body["details"]["plugin_id"], "blind-viz",
-        "{}",
-        res.text
-    );
+    assert_eq!(res.status, 200, "{}", res.text);
     let res = submit().await;
     assert!(res.status < 300, "{}", res.text);
 }
@@ -677,6 +667,14 @@ async fn a_hidden_problem_stays_blind_outside_its_contest_while_its_plugin_is_lo
     app.add_problem_to_contest(contest_id, problem_id, &admin)
         .await;
     record_plugin_elsewhere(&app, "hide-viz", true, "hide-type", "hide-lang").await;
+    // It decides a problem's reads outside its contests, as codelink-bracket does.
+    app.db
+        .execute_raw(Statement::from_string(
+            DbBackend::Postgres,
+            r#"UPDATE plugin SET governs = jsonb_set(governs, '{outside_contest}', '["problem", "sample", "attachment"]') WHERE id = 'hide-viz'"#,
+        ))
+        .await
+        .unwrap();
     app.db
         .execute_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,

@@ -769,7 +769,7 @@ export interface paths {
     };
     /**
      * What each config namespace of a contest reads, and inherits
-     * @description For each config namespace loaded plugins declare at this scope: the config a plugin reads here (`effective`), and what the scopes above give it (`inherited`), with the scope each field comes from. Both come from the cascade rule the plugin SDK reads configs by: each scope that stores the namespace sets the fields it stores (contest problem, contest, problem, the plugin-wide row, then the schema's defaults), and the most specific scope whose row says decides whether it is on.
+     * @description For each config namespace a plugin declares at this scope: the config a plugin reads here (`effective`), and what the scopes above give it (`inherited`), with the scope each field comes from. Both come from the cascade rule the plugin SDK reads configs by: each scope that stores the namespace sets the fields it stores (contest problem, contest, problem, the plugin-wide row, then the schema's defaults), and the most specific scope whose row says decides whether it is on.
      */
     get: operations['listContestConfigCascade'];
     put?: never;
@@ -1118,7 +1118,7 @@ export interface paths {
     };
     /**
      * What each config namespace of a contest problem reads, and inherits
-     * @description For each config namespace loaded plugins declare at this scope: the config a plugin reads here (`effective`), and what the scopes above give it (`inherited`), with the scope each field comes from. Both come from the cascade rule the plugin SDK reads configs by: each scope that stores the namespace sets the fields it stores (contest problem, contest, problem, the plugin-wide row, then the schema's defaults), and the most specific scope whose row says decides whether it is on.
+     * @description For each config namespace a plugin declares at this scope: the config a plugin reads here (`effective`), and what the scopes above give it (`inherited`), with the scope each field comes from. Both come from the cascade rule the plugin SDK reads configs by: each scope that stores the namespace sets the fields it stores (contest problem, contest, problem, the plugin-wide row, then the schema's defaults), and the most specific scope whose row says decides whether it is on.
      */
     get: operations['listContestProblemConfigCascade'];
     put?: never;
@@ -1749,7 +1749,7 @@ export interface paths {
     };
     /**
      * What each config namespace of a problem reads, and inherits
-     * @description For each config namespace loaded plugins declare at this scope: the config a plugin reads here (`effective`), and what the scopes above give it (`inherited`), with the scope each field comes from. Both come from the cascade rule the plugin SDK reads configs by: each scope that stores the namespace sets the fields it stores (contest problem, contest, problem, the plugin-wide row, then the schema's defaults), and the most specific scope whose row says decides whether it is on.
+     * @description For each config namespace a plugin declares at this scope: the config a plugin reads here (`effective`), and what the scopes above give it (`inherited`), with the scope each field comes from. Both come from the cascade rule the plugin SDK reads configs by: each scope that stores the namespace sets the fields it stores (contest problem, contest, problem, the plugin-wide row, then the schema's defaults), and the most specific scope whose row says decides whether it is on.
      */
     get: operations['listProblemConfigCascade'];
     put?: never;
@@ -2882,6 +2882,15 @@ export interface components {
       namespace: string;
       /** @example standard-languages */
       plugin_id: string;
+      /**
+       * @description Why every field is withheld when this server does not serve the
+       *     plugin (it is disabled, loaded on no server, served by another server,
+       *     or loaded here at another version than the fleet published): the code
+       *     the namespace's routes answer here, whose text names the plugin.
+       *     `None` while the plugin is served here.
+       * @example PLUGIN_NOT_LOADED_HERE
+       */
+      unavailable?: string | null;
     };
     /**
      * @description An effective config as a caller may see it. A scope's row is shown only to
@@ -3625,6 +3634,7 @@ export interface components {
       | {
           /** @enum {string} */
           kind: 'secret_not_stored';
+          required: boolean;
         }
       | {
           /** @enum {string} */
@@ -4196,6 +4206,12 @@ export interface components {
           plugin_id: string;
           /** @enum {string} */
           state: 'not_loaded';
+        }
+      | {
+          /** @example my-plugin */
+          plugin_id: string;
+          /** @enum {string} */
+          state: 'served_unready';
         }
       | {
           /** @example my-plugin */
@@ -12033,6 +12049,15 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
+      /** @description This server does not serve the plugin providing the problem's checker format (PLUGIN_DISABLED, PLUGIN_NOT_LOADED, PLUGIN_NOT_LOADED_HERE, PLUGIN_OUTDATED_HERE); `details.plugin_id` names it */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
     };
   };
   uploadCheckerSource: {
@@ -12114,7 +12139,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description The plugin that checks the checker source cannot answer right now (PLUGIN_UNAVAILABLE) */
+      /** @description This server does not serve the plugin providing the problem's checker format (PLUGIN_DISABLED, PLUGIN_NOT_LOADED, PLUGIN_NOT_LOADED_HERE, PLUGIN_OUTDATED_HERE), `details.plugin_id` naming it, or that plugin cannot answer right now (PLUGIN_UNAVAILABLE) */
       503: {
         headers: {
           [name: string]: unknown;
@@ -12164,6 +12189,15 @@ export interface operations {
       };
       /** @description Problem not found */
       404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description This server does not serve the plugin providing the problem's checker format (PLUGIN_DISABLED, PLUGIN_NOT_LOADED, PLUGIN_NOT_LOADED_HERE, PLUGIN_OUTDATED_HERE); `details.plugin_id` names it */
+      503: {
         headers: {
           [name: string]: unknown;
         };

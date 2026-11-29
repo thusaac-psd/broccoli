@@ -25,10 +25,12 @@ import { useFieldProblemText } from './use-field-problem-text';
 import {
   deepMerge,
   extractDefaults,
+  forgetStoredSecrets,
   forWrite,
   hasOwnDescendantValue,
   hasOwnValueAtPath,
   markSaved,
+  notStoredSecrets,
   serverFieldErrors,
   setAtPath,
   unmarked,
@@ -222,6 +224,23 @@ function ConfigFormFields({
     setLoading(false);
     if (error) {
       const fieldErrors = serverFieldErrors(error);
+      // A secret the write never read the stored value of has none to keep:
+      // its field is entered again.
+      const forgotten = notStoredSecrets(error);
+      if (forgotten.length > 0) {
+        setStoredValues(
+          (prev) =>
+            forgetStoredSecrets(prev, values, forgotten) as Record<
+              string,
+              unknown
+            >,
+        );
+        setEdits((prev) => {
+          const next = new Map(prev);
+          for (const path of forgotten) next.delete(path.join('.'));
+          return next;
+        });
+      }
       setErrors(fieldErrors);
       setMessage({
         type: 'error',

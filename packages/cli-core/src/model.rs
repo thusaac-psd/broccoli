@@ -143,6 +143,13 @@ impl Standing {
                 reason_text(ClosedReason::NotLoaded),
                 names,
             )),
+            Self::WaitingForPlugin(PluginOutage::ServedUnready { plugin_id }) => {
+                Some(contest_plugin(
+                    plugin_id,
+                    "loaded only on servers that are not ready",
+                    names,
+                ))
+            }
             Self::WaitingForPlugin(PluginOutage::NotLoadedHere { plugin_id }) => Some(
                 contest_plugin(plugin_id, "loaded on another server, not this one", names),
             ),

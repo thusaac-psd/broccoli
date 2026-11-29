@@ -678,6 +678,7 @@ mod tests {
                 queries: vec![ServerQuery {
                     topic: "visibility".to_string(),
                     function: "decide_visibility".to_string(),
+                    outside_contest: vec![],
                 }],
                 timers: vec![],
                 sql: Default::default(),

@@ -22,6 +22,9 @@ permissions = [
 [[server.queries]]
 topic = "visibility"
 function = "decide_visibility"
+# A problem of a bracket stays hidden from the problemset until its match
+# opens, so the host withholds these reads while the plugin cannot answer.
+outside_contest = ["problem", "sample", "attachment"]
 
 [[server.hooks]]
 topic = "before_submission"

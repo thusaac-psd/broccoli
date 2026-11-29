@@ -131,6 +131,17 @@ impl Decision {
             .any(|r| r.server_id != server_id && r.ready && r.serves.contains(plugin_id))
     }
 
+    /// Whether a replica is still applying `plugin_id`'s newest publish.
+    pub fn settling(&self, plugin_id: &str) -> bool {
+        self.replicas.iter().any(|r| r.settling.contains(plugin_id))
+    }
+
+    /// Whether any replica, ready or not, serves `plugin_id` in its published
+    /// version.
+    pub fn served(&self, plugin_id: &str) -> bool {
+        self.replicas.iter().any(|r| r.serves.contains(plugin_id))
+    }
+
     /// Whether the replicas serve different enabled plugins, settled: a
     /// misconfigured fleet, since a browser pinned to one loses what it
     /// lacks.

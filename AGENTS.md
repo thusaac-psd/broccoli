@@ -394,12 +394,14 @@ binaries warn about every key they do not read.
   while it lacks an enabled plugin another server serves; when that leaves none
   ready, the one serving the most plugins, then the least id, stays ready.
   Admission reads the same decision (`PluginLifecycle::outage`):
-  `PLUGIN_NOT_LOADED_HERE` only while a ready server serves the plugin, the
-  fleet's `PLUGIN_NOT_LOADED` while none does; every path that needs a plugin
-  here asks `PluginLifecycle::served_here`; the admin system overview shows each
-  server's verdict, what it lacks, and a mixed fleet as misconfigured; `/readyz`
-  names no plugin. `/livez` is liveness and `/healthz` the deep check for
-  monitoring; no gateway probe makes a dependency call.
+  `PLUGIN_NOT_LOADED_HERE` only while a ready server serves the plugin,
+  `PLUGIN_UNAVAILABLE` while a server is still applying its newest publish,
+  `PLUGIN_SERVED_UNREADY` while only unready servers serve it, the fleet's
+  `PLUGIN_NOT_LOADED` while none does; every path that needs a plugin here asks
+  `PluginLifecycle::served_here`; the admin system overview shows each server's
+  verdict, what it lacks, and a mixed fleet as misconfigured; `/readyz` names no
+  plugin. `/livez` is liveness and `/healthz` the deep check for monitoring; no
+  gateway probe makes a dependency call.
 - Every submit path (practice and contest submissions, code runs) accepts work
   through one rule, `plugin_lifecycle::accepting_handler`, which refuses a
   contest type no provider can judge now; a new submit path calls it too.

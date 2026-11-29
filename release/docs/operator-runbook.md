@@ -75,8 +75,11 @@ the rest. Fix the load and click Reload.
 A request on a server that lacks a plugin answers `503 PLUGIN_NOT_LOADED_HERE`
 (`Retry-After: 10`, naming the plugin in `details.plugin_id`; a result the
 plugin governs reads as withheld, `not_loaded_here`) only while a ready server
-has it, so the retry reaches that server once the gateway has moved the browser;
-otherwise it answers `PLUGIN_NOT_LOADED`, naming the plugin.
+has it, so the retry reaches that server once the gateway has moved the browser.
+While only servers that are not ready have it, it answers
+`PLUGIN_SERVED_UNREADY`, naming the plugin: those servers each lack another
+plugin, so load the same plugins on every server. While no server has it, it
+answers `PLUGIN_NOT_LOADED`.
 
 A server is live while it touched its heartbeat in the last 15 s (it touches it
 every 5 s), about as long as the gateway takes to eject a failing server. The
@@ -338,6 +341,8 @@ plugin, and changes or removes nothing:
 
 - `PLUGIN_NOT_LOADED_HERE`: another live server serves it. The gateway moves the
   browser there; retry in a moment.
+- `PLUGIN_SERVED_UNREADY`: only servers that are not ready load it; load the
+  same plugins on every server.
 - `PLUGIN_NOT_LOADED`: no live server loads it.
 - `PLUGIN_OUTDATED_HERE`: this server runs another version; it serves once it
   reconciles, within seconds.

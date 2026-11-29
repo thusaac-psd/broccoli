@@ -253,6 +253,48 @@ pub enum HookMode {
 pub struct ServerQuery {
     pub topic: String,
     pub function: String,
+    /// For a `visibility` query: the kinds of resource it decides when they
+    /// are read outside any contest, through the problemset (a problem part
+    /// of a problem one of its contests holds, a submission made outside a
+    /// contest). While the plugin cannot answer, such a read of a declared
+    /// kind is withheld, failing closed; a read of a kind it does not declare
+    /// follows the host's rules alone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub outside_contest: Vec<VisibilityKind>,
+}
+
+/// A kind of resource the visibility kernel decides ([`ServerQuery::outside_contest`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VisibilityKind {
+    Problem,
+    Sample,
+    Attachment,
+    Submission,
+}
+
+impl VisibilityKind {
+    /// The kind a visibility query names `kind`, if it names one.
+    pub fn of(kind: &str) -> Option<Self> {
+        [
+            Self::Problem,
+            Self::Sample,
+            Self::Attachment,
+            Self::Submission,
+        ]
+        .into_iter()
+        .find(|k| k.as_str() == kind)
+    }
+
+    /// The kind as the visibility query names a resource's `kind`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Problem => "problem",
+            Self::Sample => "sample",
+            Self::Attachment => "attachment",
+            Self::Submission => "submission",
+        }
+    }
 }
 
 /// A `[[server.timers]]` declaration: the function invoked when one of this
@@ -787,8 +829,9 @@ impl StoredSecrets<'_> {
 pub enum SecretRefusal {
     /// It keeps a secret it never read: it sends no secret (`null`, the
     /// empty string, or nothing) where one is stored, or a ref the stored
-    /// secret at the same item does not hold.
-    NotStored(String),
+    /// secret at the same item does not hold. `required` says whether its
+    /// object requires the secret, so it is entered again, never cleared.
+    NotStored { path: String, required: bool },
     /// It sends no secret, or clears the one stored, where its object
     /// requires one.
     Required(String),
@@ -1058,7 +1101,10 @@ impl ConfigNamespace {
                     id,
                 }),
                 Kept::Unset => {}
-                Kept::NotStored => refused.push(SecretRefusal::NotStored(path.to_string())),
+                Kept::NotStored => refused.push(SecretRefusal::NotStored {
+                    path: path.to_string(),
+                    required,
+                }),
                 Kept::Required => refused.push(SecretRefusal::Required(path.to_string())),
             },
         );
@@ -1487,7 +1533,10 @@ mod tests {
             }
             assert_eq!(
                 kept(json!({"stations": [alpha]})),
-                Err(vec![SecretRefusal::NotStored("stations[0].token".into())]),
+                Err(vec![SecretRefusal::NotStored {
+                    path: "stations[0].token".into(),
+                    required: false,
+                }]),
                 "{what}: a station deleted and added again by name has no secret to keep"
             );
         }
@@ -1497,7 +1546,10 @@ mod tests {
     fn a_ref_keeps_nothing_on_an_item_renamed_since_the_read() {
         assert_eq!(
             kept(json!({"stations": [{"name": "renamed", "token": {"$secret": "ra"}}]})),
-            Err(vec![SecretRefusal::NotStored("stations[0].token".into())])
+            Err(vec![SecretRefusal::NotStored {
+                path: "stations[0].token".into(),
+                required: false,
+            }])
         );
     }
 
