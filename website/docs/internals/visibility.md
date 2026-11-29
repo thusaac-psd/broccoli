@@ -101,9 +101,9 @@ with the `PluginOutage` that says why
 - An enabled plugin that is not loaded here (it failed to load, its files are
   missing, the replica has not converged): `unavailable`, for the contest types
   its last load recorded in `Governs`, or for everything when it recorded none.
-  This also covers problems and submissions read outside a contest whose
-  problem sits in one of those contests, since every other replica enforces the
-  plugin there.
+  Read outside a contest, it covers only the kinds of resource its
+  visibility query declares deciding there (`outside_contest`, recorded in
+  `Governs`) for a problem that sits in one of those contests.
 - A disabled plugin that last loaded as the visibility plugin of some contest
   types: `disabled`, for what is read through those contests only, and only
   for the types it keeps closed. A type another enabled plugin provides is
@@ -154,14 +154,27 @@ Degrading is per resource and per field, never per batch:
   (`AppState::known_keys`), never this replica's registries alone: a key
   whose plugin is out is refused by why, as above, never as unknown, and a
   refusal of an unknown key lists closed keys apart from the supported ones.
-- Outside a contest, a problem part or a submission is blind to every
-  enabled plugin that cannot answer (loaded nowhere, missing here, loading)
-  that governs one of its problem's contests: such a plugin may hide the
-  problem there, and its failing never shows it, so the read fails closed,
-  naming the plugin. Only a plugin an administrator disabled governs no more
-  than what is read through its own contests. A practice submission, judged
-  under its problem's own default contest type, is never blind to another
-  contest's type.
+- Outside a contest, a problem part or a submission is blind to an enabled
+  plugin that cannot answer (loaded nowhere, missing here, loading) and
+  governs one of its problem's contests only when the plugin's visibility
+  query declares deciding that kind there:
+
+  ```toml
+  [[server.queries]]
+  topic = "visibility"
+  function = "decide_visibility"
+  outside_contest = ["problem", "sample", "attachment"]
+  ```
+
+  The kinds are `problem`, `sample`, `attachment` and `submission`, recorded
+  in `Governs::outside_contest` at every publish. A declared kind fails
+  closed, naming the plugin: such a plugin may hide the problem until a
+  contest opens it, and its failing never shows it. A kind it does not
+  declare follows the host's rules, since the plugin never decides it
+  outside its contests. Only a plugin an administrator disabled governs no
+  more than what is read through its own contests. A practice submission,
+  judged under its problem's own default contest type, is never blind to
+  another contest's type.
 
 `ContestResponse.plugin_outage` and `ContestListItem.plugin_outage` come from
 `plugin_lifecycle::contest_type_outage`: the contest's type is closed
