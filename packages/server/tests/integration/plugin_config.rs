@@ -968,6 +968,89 @@ mod not_served_here {
             assert_eq!(entry["config_withheld"], true, "{path}: {entry}");
             assert_eq!(entry["unavailable"], code, "{path}: {entry}");
         }
+
+        // It lists every namespace the plugin declares at the scope, stored
+        // or not, withheld the same way, and none it does not declare there.
+        for (path, declared, undeclared) in [
+            (
+                routes::problem_config(fx.problem),
+                &["anywhere", "bundled", "checked", "judged", "keyed"][..],
+                &[][..],
+            ),
+            (
+                routes::contest_config(fx.contest),
+                &["anywhere", "bundled", "judged"][..],
+                &["checked", "keyed"][..],
+            ),
+            (
+                routes::contest_problem_config(fx.contest, fx.problem),
+                &["anywhere"][..],
+                &["bundled", "checked"][..],
+            ),
+        ] {
+            let res = b.get_with_token(&path, &fx.admin).await;
+            assert_eq!(res.status, 200, "{path}: {}", res.text);
+            let listed = |namespace: &str| {
+                res.body
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|e| e["plugin_id"] == "server-plugin" && e["namespace"] == namespace)
+                    .cloned()
+            };
+            for namespace in declared {
+                let entry = listed(namespace)
+                    .unwrap_or_else(|| panic!("{path} lists {namespace}: {}", res.text));
+                assert_eq!(entry["config_withheld"], true, "{path}: {entry}");
+                assert_eq!(entry["unavailable"], code, "{path}: {entry}");
+            }
+            for namespace in undeclared {
+                assert!(listed(namespace).is_none(), "{path} lists {namespace}");
+            }
+        }
+
+        // The cascade of each resource names each namespace the plugin
+        // declares at its scope, withheld by the same answer.
+        for (path, declared) in [
+            (
+                format!("/api/v1/problems/{}/config/cascade", fx.problem),
+                &["anywhere", "bundled", "checked", "judged", "keyed"][..],
+            ),
+            (
+                format!("/api/v1/contests/{}/config/cascade", fx.contest),
+                &["anywhere", "bundled", "judged"][..],
+            ),
+            (
+                format!(
+                    "/api/v1/contests/{}/problems/{}/config/cascade",
+                    fx.contest, fx.problem
+                ),
+                &["anywhere"][..],
+            ),
+        ] {
+            let res = b.get_with_token(&path, &fx.admin).await;
+            assert_eq!(res.status, 200, "{path}: {}", res.text);
+            let mine: Vec<&serde_json::Value> = res
+                .body
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|e| e["plugin_id"] == "server-plugin")
+                .collect();
+            let names: Vec<&str> = mine
+                .iter()
+                .map(|e| e["namespace"].as_str().unwrap())
+                .collect();
+            assert_eq!(names, declared, "{path}: {}", res.text);
+            for entry in mine {
+                assert_eq!(entry["unavailable"], code, "{path}: {entry}");
+                assert_eq!(
+                    entry["effective"]["levels"],
+                    json!({"contest": null, "contest_problem": null, "plugin": null, "problem": null}),
+                    "no stored row shows: {path}: {entry}"
+                );
+            }
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]

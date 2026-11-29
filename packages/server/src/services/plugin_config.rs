@@ -249,6 +249,26 @@ impl<'a> SchemaSource<'a> {
         }
     }
 
+    /// Each config namespace a plugin this replica does not serve declares
+    /// at `scope`, as the fleet recorded it at the plugin's last publish
+    /// (`Governs::config_namespaces`), with why it is not served: a
+    /// resource's lists name these, withheld, though this replica has no
+    /// schema for them and nothing may be stored.
+    pub(crate) fn declared_unserved(&self, scope: ConfigScope) -> Vec<(String, String, NotServed)> {
+        let mut declared = Vec::new();
+        for (plugin_id, governs) in self.lifecycle.recorded_governs() {
+            let Err(not_served) = self.served_here(&plugin_id) else {
+                continue;
+            };
+            for ns in governs.config_namespaces {
+                if ns.scopes.iter().any(|s| s == scope.as_str()) {
+                    declared.push((plugin_id.clone(), ns.namespace, not_served.clone()));
+                }
+            }
+        }
+        declared
+    }
+
     /// The namespace a read may show `plugin_id`'s configs of `namespace`
     /// by; `None` when no schema for it is known here, or this replica does
     /// not serve the plugin ([`Self::served_here`]).
