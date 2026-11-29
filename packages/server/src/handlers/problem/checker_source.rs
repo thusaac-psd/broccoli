@@ -9,6 +9,7 @@ use crate::extractors::auth::{AuthUser, Authorized, ProblemEdit};
 use crate::extractors::json::AppJson;
 use crate::extractors::path::AppPath;
 use crate::models::problem::*;
+use crate::providers::Provided;
 use crate::services::config_issues::ConfigChecker;
 use crate::services::plugin_config::{
     ConfigTarget, Reads, RowSettings, SchemaSource, delete_config, get_config, write_config,
@@ -33,7 +34,7 @@ use crate::utils::problem::find_problem;
         (status = 403, description = "Forbidden", body = ErrorBody),
         (status = 404, description = "Problem not found", body = ErrorBody),
         (status = 409, description = "The plugin providing the problem's checker format declares no checker source (CHECKER_SOURCE_UNSUPPORTED)", body = ErrorBody),
-        (status = 503, description = "The plugin that checks the checker source cannot answer right now (PLUGIN_UNAVAILABLE)", body = ErrorBody),
+        (status = 503, description = "This server does not serve the plugin providing the problem's checker format (PLUGIN_DISABLED, PLUGIN_NOT_LOADED, PLUGIN_NOT_LOADED_HERE, PLUGIN_OUTDATED_HERE), `details.plugin_id` naming it, or that plugin cannot answer right now (PLUGIN_UNAVAILABLE)", body = ErrorBody),
     ),
     security(("jwt" = [])),
 )]
@@ -69,44 +70,71 @@ pub async fn upload_checker_source(
 }
 
 /// Where a problem's checker source lives: the config namespace that the
-/// plugin providing the problem's checker format declares `checker_source`
-/// in its manifest. The host knows the record only through that declaration.
+/// fleet-wide provider of the problem's checker format declares
+/// `checker_source` in its manifest. The host knows the record only through
+/// that declaration, as the fleet recorded it, so every server finds the same
+/// owner whether or not it loads the plugin.
 struct CheckerSourceOwner {
     plugin_id: String,
     namespace: String,
 }
 
 impl CheckerSourceOwner {
-    /// The owner for problem `id`, or `None` when its checker format's plugin
-    /// declares no checker source (or is not loaded here). 404 for a missing
-    /// problem.
+    /// The owner for problem `id`, or `None` when its checker format's
+    /// provider declares no checker source. A provider this server does not
+    /// serve answers why (`SchemaSource::served_here`), naming the plugin.
+    /// 404 for a missing problem.
     async fn of_problem(state: &AppState, id: i32) -> Result<Option<Self>, AppError> {
+        use crate::providers::FleetProvider;
         let problem = find_problem(&state.db, id).await?;
-        let Some(plugin_id) = state
-            .registries
-            .checker_stage_registry
-            .read()
-            .await
-            .get(&problem.checker_format)
-            .map(|handlers| handlers.plugin_id.clone())
-        else {
+        let lifecycle = &state.plugin_lifecycle;
+        let format = &problem.checker_format;
+        let plugin_id = match lifecycle.provider(Provided::CheckerFormat, format) {
+            FleetProvider::Plugin(plugin_id) => Some(plugin_id),
+            FleetProvider::Closed => lifecycle.disabled_provider(Provided::CheckerFormat, format),
+            FleetProvider::Unknown => state
+                .registries
+                .checker_stage_registry
+                .read()
+                .await
+                .get(format)
+                .map(|handlers| handlers.plugin_id.clone()),
+        };
+        let Some(plugin_id) = plugin_id else {
             return Ok(None);
         };
-        let registry = state
-            .plugins
-            .get_registry()
-            .read()
-            .map_err(|_| AppError::Internal("plugin registry lock poisoned".into()))?;
-        Ok(registry.get(&plugin_id).and_then(|entry| {
-            entry
-                .manifest
-                .config
-                .iter()
-                .find(|(_, ns)| ns.checker_source)
-                .map(|(namespace, _)| Self {
-                    plugin_id: plugin_id.clone(),
-                    namespace: namespace.clone(),
+        let recorded = lifecycle.governs(&plugin_id).map(|governs| {
+            governs
+                .config_namespaces
+                .into_iter()
+                .find(|ns| ns.checker_source)
+                .map(|ns| ns.namespace)
+        });
+        let namespace = match recorded {
+            Some(namespace) => namespace,
+            None => {
+                let registry = state
+                    .plugins
+                    .get_registry()
+                    .read()
+                    .map_err(|_| AppError::Internal("plugin registry lock poisoned".into()))?;
+                registry.get(&plugin_id).and_then(|entry| {
+                    entry
+                        .manifest
+                        .config
+                        .iter()
+                        .find(|(_, ns)| ns.checker_source)
+                        .map(|(namespace, _)| namespace.clone())
                 })
+            }
+        };
+        let Some(namespace) = namespace else {
+            return Ok(None);
+        };
+        SchemaSource::of(state).served_here(&plugin_id)?;
+        Ok(Some(Self {
+            plugin_id,
+            namespace,
         }))
     }
 }
@@ -130,6 +158,7 @@ struct StoredCheckerSource {
         (status = 401, description = "Unauthorized", body = ErrorBody),
         (status = 403, description = "Forbidden", body = ErrorBody),
         (status = 404, description = "Problem not found", body = ErrorBody),
+        (status = 503, description = "This server does not serve the plugin providing the problem's checker format (PLUGIN_DISABLED, PLUGIN_NOT_LOADED, PLUGIN_NOT_LOADED_HERE, PLUGIN_OUTDATED_HERE); `details.plugin_id` names it", body = ErrorBody),
     ),
     security(("jwt" = [])),
 )]
@@ -176,6 +205,7 @@ pub async fn get_checker_source(
         (status = 401, description = "Unauthorized", body = ErrorBody),
         (status = 403, description = "Forbidden", body = ErrorBody),
         (status = 404, description = "Problem not found", body = ErrorBody),
+        (status = 503, description = "This server does not serve the plugin providing the problem's checker format (PLUGIN_DISABLED, PLUGIN_NOT_LOADED, PLUGIN_NOT_LOADED_HERE, PLUGIN_OUTDATED_HERE); `details.plugin_id` names it", body = ErrorBody),
     ),
     security(("jwt" = [])),
 )]

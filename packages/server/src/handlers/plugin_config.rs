@@ -150,9 +150,31 @@ async fn list_config_inner<C: ConnectionTrait>(
         })
         .collect();
 
+    // A resource's list names every namespace a plugin it does not serve
+    // declares here, stored or not, withheld with why.
+    if target.scope() != ConfigScope::Plugin {
+        for (plugin_id, namespace, not_served) in schemas.declared_unserved(target.scope()) {
+            if seen_keys.insert((plugin_id.clone(), namespace.clone())) {
+                response.push(PluginConfigResponse {
+                    plugin_id,
+                    namespace,
+                    config: serde_json::Value::Null,
+                    config_withheld: true,
+                    unavailable: Some(not_served.code().as_str().to_string()),
+                    enabled: None,
+                    position: 0,
+                    updated_at: None,
+                    json_schema: None,
+                    description: None,
+                });
+            }
+        }
+    }
+
+    // A local schema of a plugin not served here is not the published one.
     for schema in available_schemas {
         let key = (schema.plugin_id.clone(), schema.namespace.clone());
-        if !seen_keys.contains(&key) {
+        if !seen_keys.contains(&key) && schemas.served_here(&schema.plugin_id).is_ok() {
             response.push(PluginConfigResponse {
                 plugin_id: schema.plugin_id.clone(),
                 namespace: schema.namespace.clone(),
@@ -171,7 +193,8 @@ async fn list_config_inner<C: ConnectionTrait>(
     Ok(Json(response))
 }
 
-/// The cascade of every namespace loaded plugins declare at `target`'s scope.
+/// The cascade of every namespace a plugin declares at `target`'s scope:
+/// those of a plugin this replica does not serve are withheld, naming why.
 async fn cascade_inner<C: ConnectionTrait>(
     db: &C,
     plugins: &dyn PluginManager,
@@ -179,10 +202,18 @@ async fn cascade_inner<C: ConnectionTrait>(
     target: &ConfigTarget,
     readable: Readable,
 ) -> Result<Json<Vec<ConfigCascadeResponse>>, AppError> {
-    let namespaces: Vec<(String, String)> = collect_schemas_for_scope(plugins, target.scope())
+    let mut namespaces: Vec<(String, String)> = collect_schemas_for_scope(plugins, target.scope())
         .into_iter()
         .map(|s| (s.plugin_id, s.namespace))
         .collect();
+    // A plugin this replica does not serve still names what it declares
+    // here, withheld, so the cascade never drops a namespace silently.
+    for (plugin_id, namespace, _) in schemas.declared_unserved(target.scope()) {
+        let key = (plugin_id, namespace);
+        if !namespaces.contains(&key) {
+            namespaces.push(key);
+        }
+    }
     let cascades = config_cascade(db, plugins.get_registry(), target, &namespaces).await?;
     Ok(Json(
         cascades
@@ -197,7 +228,12 @@ async fn cascade_inner<C: ConnectionTrait>(
                 } else {
                     Readable::NOTHING
                 };
+                let unavailable = schemas
+                    .served_here(&c.plugin_id)
+                    .err()
+                    .map(|not_served| not_served.code().as_str().to_string());
                 ConfigCascadeResponse {
+                    unavailable,
                     effective: cascade_view(c.effective, readable, ns.as_ref()),
                     inherited: cascade_view(c.inherited, readable, ns.as_ref()),
                     plugin_id: c.plugin_id,
@@ -208,7 +244,7 @@ async fn cascade_inner<C: ConnectionTrait>(
     ))
 }
 
-const CASCADE_DESCRIPTION: &str = "For each config namespace loaded plugins declare at this scope: the config a plugin reads here (`effective`), and what the scopes above give it (`inherited`), with the scope each field comes from. Both come from the cascade rule the plugin SDK reads configs by: each scope that stores the namespace sets the fields it stores (contest problem, contest, problem, the plugin-wide row, then the schema's defaults), and the most specific scope whose row says decides whether it is on.";
+const CASCADE_DESCRIPTION: &str = "For each config namespace a plugin declares at this scope: the config a plugin reads here (`effective`), and what the scopes above give it (`inherited`), with the scope each field comes from. Both come from the cascade rule the plugin SDK reads configs by: each scope that stores the namespace sets the fields it stores (contest problem, contest, problem, the plugin-wide row, then the schema's defaults), and the most specific scope whose row says decides whether it is on.";
 
 fn validate_plugin_id(id: &str) -> Result<(), AppError> {
     crate::plugin_id::PluginId::parse(id)

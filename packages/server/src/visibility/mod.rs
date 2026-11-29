@@ -678,10 +678,12 @@ mod tests {
                 queries: vec![ServerQuery {
                     topic: "visibility".to_string(),
                     function: "decide_visibility".to_string(),
+                    outside_contest: vec![],
                 }],
                 timers: vec![],
                 sql: Default::default(),
                 default_checker_format: None,
+                practice_contest_types: Vec::new(),
             }),
             web: None,
             translations: HashMap::new(),

@@ -43,6 +43,13 @@ pub struct ConfigCascadeResponse {
     pub plugin_id: String,
     #[schema(example = "compilation")]
     pub namespace: String,
+    /// Why every field is withheld when this server does not serve the
+    /// plugin (it is disabled, loaded on no server, served by another server,
+    /// or loaded here at another version than the fleet published): the code
+    /// the namespace's routes answer here, whose text names the plugin.
+    /// `None` while the plugin is served here.
+    #[schema(example = "PLUGIN_NOT_LOADED_HERE")]
+    pub unavailable: Option<String>,
     /// The config a problem reads that stores nothing narrower than this
     /// target, this target's own row included.
     pub effective: ConfigCascadeView,

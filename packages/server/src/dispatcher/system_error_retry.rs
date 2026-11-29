@@ -16,7 +16,7 @@
 use std::time::Duration;
 
 use tokio::sync::watch;
-use tracing::{error, info};
+use tracing::info;
 
 use crate::services::judging::{self, RetryBudget};
 use crate::state::AppState;
@@ -57,7 +57,7 @@ pub async fn run(
                             );
                         }
                     }
-                    Some(Err(e)) => error!(server_id = %server_id, error = %e, "SystemError-retry scan failed"),
+                    Some(Err(e)) => common::db::log_any_failure("system-error retry scan", &e),
                 }
             }
             changed = cancel.changed() => {
