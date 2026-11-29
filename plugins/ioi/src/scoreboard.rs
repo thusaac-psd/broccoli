@@ -13,6 +13,8 @@ use serde::Deserialize;
 // are also used directly by the #[cfg(test)] unit tests, so gate the latter
 // two more broadly.
 #[cfg(target_arch = "wasm32")]
+use crate::case_ratios::{CaseRatios, JOIN_JUDGED_RATIOS, JUDGED_MAX_SCORE};
+#[cfg(target_arch = "wasm32")]
 use crate::config::{ContestConfig, ScoringMode, SubtaskDef};
 #[cfg(any(target_arch = "wasm32", test))]
 use crate::config::{ScoreboardTiebreaker, ScoreboardVisibility};
@@ -24,6 +26,8 @@ use crate::subtasks::score_all_subtasks;
 use crate::tokens::TokenState;
 #[cfg(target_arch = "wasm32")]
 use crate::{load_effective_subtasks, load_task_config};
+#[cfg(target_arch = "wasm32")]
+use broccoli_server_sdk::contest::standing_result;
 
 // Used by `scoreboard_entries_tied` (wasm32+test) and the wasm32-only cell
 // loaders below; gate broadly enough to cover both.
@@ -109,6 +113,7 @@ struct MaxSubmissionScoreboardRow {
     problem_id: i32,
     score: f64,
     score_time_seconds: i64,
+    max_score: Option<f64>,
 }
 
 // Only constructed by the wasm32-gated cell loaders below.
@@ -117,6 +122,11 @@ struct MaxSubmissionScoreboardRow {
 pub(crate) struct ScoreboardCell {
     pub(crate) score: f64,
     pub(crate) score_time_seconds: i64,
+    /// The maximum the cell's score was judged against, when the cell holds
+    /// one judged result (`JUDGED_MAX_SCORE`). `None` for a cell scored now
+    /// against the problem's current subtasks, or holding nothing: its
+    /// maximum is the problem's current one.
+    pub(crate) judged_max_score: Option<f64>,
 }
 
 // Only constructed by the wasm32-gated
@@ -128,19 +138,17 @@ struct ScoreboardSubmissionRow {
     problem_id: i32,
     score: f64,
     elapsed_seconds: i64,
+    max_score: Option<f64>,
 }
 
 // Only constructed by the wasm32-gated `load_sum_best_subtask_scoreboard_cells`
 // below.
 #[cfg(target_arch = "wasm32")]
 #[derive(Deserialize)]
-struct ScoreboardTcScoreRow {
+struct ScoreboardRatiosRow {
     user_id: i32,
     problem_id: i32,
-    submission_id: i32,
-    test_case_id: i32,
-    score: f64,
-    verdict: Verdict,
+    ratios: CaseRatios,
     elapsed_seconds: i64,
 }
 
@@ -164,17 +172,20 @@ fn load_max_submission_scoreboard_cells(
         "WITH scored AS ( \
              SELECT s.user_id, s.problem_id, sj.score as score, \
                     GREATEST(EXTRACT(EPOCH FROM (s.created_at - c.start_time))::bigint, 0) \
-                      as elapsed_seconds \
+                      as elapsed_seconds, \
+                    {JUDGED_MAX_SCORE} as max_score, s.id \
              FROM submission s \
              JOIN contest c ON c.id = s.contest_id \
              JOIN submission_judgement sj \
                ON sj.submission_id = s.id \
               AND sj.is_current = TRUE \
               AND sj.judge_epoch = s.judge_epoch \
+             LEFT {JOIN_JUDGED_RATIOS} \
              WHERE s.contest_id = {} \
                AND s.user_id IN ({}) \
                AND s.problem_id IN ({}) \
                AND sj.score IS NOT NULL \
+               AND {standing} \
          ), maxes AS ( \
              SELECT user_id, problem_id, MAX(score) as score \
              FROM scored \
@@ -182,15 +193,18 @@ fn load_max_submission_scoreboard_cells(
          ) \
          SELECT m.user_id, m.problem_id, m.score, \
                 COALESCE(MIN(s.elapsed_seconds) FILTER \
-                    (WHERE m.score > 0.0 AND s.score >= m.score - {}), 0) \
-                    as score_time_seconds \
+                    (WHERE m.score > 0.0 AND s.score >= m.score - {eps}), 0) \
+                    as score_time_seconds, \
+                (ARRAY_AGG(s.max_score ORDER BY s.elapsed_seconds, s.id) \
+                    FILTER (WHERE s.score >= m.score - {eps}))[1] as max_score \
          FROM maxes m \
          JOIN scored s ON s.user_id = m.user_id AND s.problem_id = m.problem_id \
          GROUP BY m.user_id, m.problem_id, m.score",
         contest_placeholder,
         user_placeholders.join(","),
         problem_placeholders.join(","),
-        score_epsilon_placeholder,
+        eps = score_epsilon_placeholder,
+        standing = standing_result("s"),
     );
     let rows: Vec<MaxSubmissionScoreboardRow> = host.db.query_with_args(&sql, &p.into_args())?;
     Ok(rows
@@ -201,6 +215,7 @@ fn load_max_submission_scoreboard_cells(
                 ScoreboardCell {
                     score: r.score,
                     score_time_seconds: r.score_time_seconds,
+                    judged_max_score: r.max_score,
                 },
             )
         })
@@ -239,36 +254,34 @@ fn load_best_tokened_or_last_scoreboard_cells(
     let user_placeholders: Vec<String> = user_ids.iter().map(|id| p.bind(*id)).collect();
     let problem_placeholders: Vec<String> = problem_ids.iter().map(|id| p.bind(*id)).collect();
     let sql = format!(
-        // Gate `is_finalized = TRUE`: a dispatched-but-unjudged submission carries
-        // a current judgement with score NULL, which COALESCE would read as 0.0.
-        // Without the gate, DISTINCT ON picks that in-flight submission as "last"
-        // and the cell flips to 0 the instant a contestant submits again, then
-        // restores when judging completes -- a live-standings flicker that wrongly
-        // drops their score. Gated, "last" is the last FINALIZED submission, so a
-        // cell holds its known score until the newer one actually finishes. This
-        // also covers a rejudge whose new current judgement may carry a stale
-        // non-NULL score before finalizing. Mirrors the SumBestSubtask gate and
-        // the MaxSubmission `score IS NOT NULL` gate. `s.id DESC` breaks a
-        // same-created_at tie deterministically (highest id = truly last).
+        // Only a submission's standing result counts (`standing_result`): one
+        // in flight, or a system error the retry may still take back, would
+        // read as 0 and drop the cell until it is judged again. Gated, "last"
+        // is the last submission that stands, so a cell keeps its known score
+        // until the newer one does. `s.id DESC` breaks a same-created_at tie
+        // deterministically (highest id = truly last).
         "SELECT DISTINCT ON (s.user_id, s.problem_id) \
                 s.user_id, s.problem_id, \
                 COALESCE(sj.score, 0.0) as score, \
                 GREATEST(EXTRACT(EPOCH FROM (s.created_at - c.start_time))::bigint, 0) \
-                  as elapsed_seconds \
+                  as elapsed_seconds, \
+                {JUDGED_MAX_SCORE} as max_score \
          FROM submission s \
          JOIN contest c ON c.id = s.contest_id \
          JOIN submission_judgement sj \
            ON sj.submission_id = s.id \
           AND sj.is_current = TRUE \
-          AND sj.is_finalized = TRUE \
           AND sj.judge_epoch = s.judge_epoch \
+         LEFT {JOIN_JUDGED_RATIOS} \
          WHERE s.contest_id = {} \
            AND s.user_id IN ({}) \
            AND s.problem_id IN ({}) \
+           AND {standing} \
          ORDER BY s.user_id, s.problem_id, s.created_at DESC, s.id DESC",
         contest_placeholder,
         user_placeholders.join(","),
         problem_placeholders.join(","),
+        standing = standing_result("s"),
     );
     let last_rows: Vec<ScoreboardSubmissionRow> = host.db.query_with_args(&sql, &p.into_args())?;
 
@@ -284,29 +297,30 @@ fn load_best_tokened_or_last_scoreboard_cells(
             .map(|id| p.bind(*id))
             .collect();
         let sql = format!(
-            // Same `is_finalized = TRUE` gate as the "last" query above: a tokened
-            // submission that is in-flight (fresh) or rejudging must not fold a
-            // COALESCE-0 / stale score into the Rust-side max below. Only its
-            // finalized score should count toward the best tokened result.
+            // The same standing gate as the "last" query above: only a
+            // tokened submission's standing result counts toward its best.
             "SELECT s.user_id, s.problem_id, \
                     COALESCE(sj.score, 0.0) as score, \
                     GREATEST(EXTRACT(EPOCH FROM (s.created_at - c.start_time))::bigint, 0) \
-                      as elapsed_seconds \
+                      as elapsed_seconds, \
+                    {JUDGED_MAX_SCORE} as max_score \
              FROM submission s \
              JOIN contest c ON c.id = s.contest_id \
              JOIN submission_judgement sj \
                ON sj.submission_id = s.id \
               AND sj.is_current = TRUE \
-              AND sj.is_finalized = TRUE \
               AND sj.judge_epoch = s.judge_epoch \
+             LEFT {JOIN_JUDGED_RATIOS} \
              WHERE s.contest_id = {} \
                AND s.user_id IN ({}) \
                AND s.problem_id IN ({}) \
-               AND s.id IN ({})",
+               AND s.id IN ({}) \
+               AND {standing}",
             contest_placeholder,
             user_placeholders.join(","),
             problem_placeholders.join(","),
             tokened_placeholders.join(","),
+            standing = standing_result("s"),
         );
         host.db
             .query_with_args::<ScoreboardSubmissionRow>(&sql, &p.into_args())?
@@ -335,28 +349,23 @@ fn load_best_tokened_or_last_scoreboard_cells(
                 .unwrap_or(0.0);
             let last_score = last_by_cell.get(&key).map(|row| row.score).unwrap_or(0.0);
             let score = score_best_tokened_or_last(tokened_best, last_score);
-            let mut score_time_seconds = 0;
-            if score > 0.0 {
-                let mut eligible_times = Vec::new();
-                if let Some(rows) = tokened_by_cell.get(&key) {
-                    eligible_times.extend(
-                        rows.iter()
-                            .filter(|row| row.score >= score - SCORE_EPSILON)
-                            .map(|row| row.elapsed_seconds),
-                    );
-                }
-                if let Some(row) = last_by_cell.get(&key)
-                    && row.score >= score - SCORE_EPSILON
-                {
-                    eligible_times.push(row.elapsed_seconds);
-                }
-                score_time_seconds = eligible_times.into_iter().min().unwrap_or(0);
-            }
+            // The earliest submission holding the cell's score gives its
+            // score time and the maximum it was judged against.
+            let holder = tokened_by_cell
+                .get(&key)
+                .into_iter()
+                .flatten()
+                .chain(last_by_cell.get(&key))
+                .filter(|row| row.score >= score - SCORE_EPSILON)
+                .min_by_key(|row| row.elapsed_seconds);
             cells.insert(
                 key,
                 ScoreboardCell {
                     score,
-                    score_time_seconds,
+                    score_time_seconds: holder
+                        .filter(|_| score > 0.0)
+                        .map_or(0, |row| row.elapsed_seconds),
+                    judged_max_score: holder.and_then(|row| row.max_score),
                 },
             );
         }
@@ -368,7 +377,7 @@ fn load_best_tokened_or_last_scoreboard_cells(
 /// One submission's earliest elapsed seconds and its raw score per test case
 /// id, the unit `load_sum_best_subtask_scoreboard_cells` picks the best of.
 #[cfg(target_arch = "wasm32")]
-type SubmissionScores = (i64, HashMap<i32, f64>);
+type SubmissionScores = (i64, CaseRatios);
 
 #[cfg(target_arch = "wasm32")]
 fn load_sum_best_subtask_scoreboard_cells(
@@ -382,14 +391,12 @@ fn load_sum_best_subtask_scoreboard_cells(
     }
 
     let mut problem_subtasks: HashMap<i32, (Vec<TestCaseRow>, Vec<SubtaskDef>)> = HashMap::new();
-    let mut test_case_max: HashMap<(i32, i32), f64> = HashMap::new();
     for &problem_id in problem_ids {
         let task_config = load_task_config(host, contest_id, problem_id)?;
-        let (test_cases, subtask_defs) = load_effective_subtasks(host, problem_id, &task_config)?;
-        for test_case in &test_cases {
-            test_case_max.insert((problem_id, test_case.id), test_case.score);
-        }
-        problem_subtasks.insert(problem_id, (test_cases, subtask_defs));
+        problem_subtasks.insert(
+            problem_id,
+            load_effective_subtasks(host, problem_id, &task_config)?,
+        );
     }
 
     let mut p = Params::new();
@@ -397,48 +404,31 @@ fn load_sum_best_subtask_scoreboard_cells(
     let user_placeholders: Vec<String> = user_ids.iter().map(|id| p.bind(*id)).collect();
     let problem_placeholders: Vec<String> = problem_ids.iter().map(|id| p.bind(*id)).collect();
     let sql = format!(
-        "SELECT s.user_id, s.problem_id, s.id as submission_id, \
-                tcr.test_case_id, tcr.score, tcr.verdict, \
+        "SELECT s.user_id, s.problem_id, cr.ratios, \
                 GREATEST(EXTRACT(EPOCH FROM (s.created_at - c.start_time))::bigint, 0) \
                   as elapsed_seconds \
          FROM submission s \
          JOIN contest c ON c.id = s.contest_id \
-         JOIN test_case_result tcr ON tcr.submission_id = s.id \
-         JOIN submission_judgement sj \
-           ON sj.id = tcr.judgement_id \
-          AND sj.submission_id = tcr.submission_id \
-          AND sj.judge_epoch = tcr.judge_epoch \
+         JOIN submission_judgement sj ON sj.submission_id = s.id \
+         {JOIN_JUDGED_RATIOS} \
          WHERE s.contest_id = {} \
            AND s.user_id IN ({}) \
            AND s.problem_id IN ({}) \
-           AND tcr.test_case_id IS NOT NULL \
-           AND sj.is_current = TRUE AND sj.is_finalized = TRUE \
+           AND sj.is_current = TRUE AND {standing} \
          ORDER BY s.created_at ASC",
         contest_placeholder,
         user_placeholders.join(","),
         problem_placeholders.join(","),
+        standing = standing_result("s"),
     );
-    let rows: Vec<ScoreboardTcScoreRow> = host.db.query_with_args(&sql, &p.into_args())?;
-
-    let mut by_submission: HashMap<(i32, i32, i32), SubmissionScores> = HashMap::new();
-    for row in rows {
-        let Some(max_score) = test_case_max.get(&(row.problem_id, row.test_case_id)) else {
-            continue;
-        };
-        let raw_score = crate::score::normalized_raw_score(&row.verdict, row.score, *max_score);
-        let (elapsed, scores) = by_submission
-            .entry((row.user_id, row.problem_id, row.submission_id))
-            .or_insert_with(|| (row.elapsed_seconds, HashMap::new()));
-        *elapsed = (*elapsed).min(row.elapsed_seconds);
-        scores.insert(row.test_case_id, raw_score);
-    }
+    let rows: Vec<ScoreboardRatiosRow> = host.db.query_with_args(&sql, &p.into_args())?;
 
     let mut submissions_by_cell: HashMap<(i32, i32), Vec<SubmissionScores>> = HashMap::new();
-    for ((user_id, problem_id, _submission_id), submission_scores) in by_submission {
+    for row in rows {
         submissions_by_cell
-            .entry((user_id, problem_id))
+            .entry((row.user_id, row.problem_id))
             .or_default()
-            .push(submission_scores);
+            .push((row.elapsed_seconds, row.ratios));
     }
 
     let mut cells = HashMap::new();
@@ -497,6 +487,8 @@ fn load_sum_best_subtask_scoreboard_cells(
                 ScoreboardCell {
                     score,
                     score_time_seconds,
+                    // Scored now, against the problem's current subtasks.
+                    judged_max_score: None,
                 },
             );
         }

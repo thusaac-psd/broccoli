@@ -24,6 +24,8 @@ position = "replace"
 component = "ManagerLanguageSelector"
 
 [config.communication]
+title = "Communication"
+judging_input = true
 description = "Communication evaluator settings"
 scopes = ["problem"]
 validate = "validate_communication_config"
@@ -41,6 +43,7 @@ type = "string"
 title = "Communication Mode"
 description = "redirect: contestant uses stdin/stdout (FIFOs redirected). fifo_args: contestant receives FIFO paths as arguments."
 enum = ["redirect", "fifo_args"]
+enum_titles = ["Standard input and output", "FIFO paths as arguments"]
 default = "redirect"
 
 [config.communication.properties.manager_language]
@@ -91,6 +94,8 @@ step = 1024
 unit = "KB"
 
 [config.sandbox]
+title = "Sandbox"
+judging_input = true
 description = "Sandbox resource limits for compilation and execution steps"
 scopes = ["plugin"]
 
@@ -126,6 +131,15 @@ type = "integer"
 title = "Compile Memory Limit"
 default = 524288
 min = 1024
+step = 1024
+unit = "KB"
+
+[config.sandbox.properties.compile_stack_limit_kb]
+type = "integer"
+title = "Compile Stack Limit"
+description = "Maximum compilation stack size in KB. Set to 0 to leave isolate's default stack limit unchanged."
+default = 0
+min = 0
 step = 1024
 unit = "KB"
 
@@ -169,6 +183,15 @@ default = 5.0
 min = 1.0
 step = 0.5
 precision = 1
+
+[config.sandbox.properties.exec_stack_limit_kb]
+type = "integer"
+title = "Exec Stack Limit"
+description = "Maximum contestant and manager stack size in KB. Set to 0 to leave isolate's default stack limit unchanged."
+default = 0
+min = 0
+step = 1024
+unit = "KB"
 
 [config.sandbox.properties.exec_process_limit]
 type = "integer"

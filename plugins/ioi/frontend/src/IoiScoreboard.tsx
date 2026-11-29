@@ -1,11 +1,15 @@
+import { serverNow } from '@broccoli/web-sdk/api';
+import { liveBoardPace } from '@broccoli/web-sdk/contest';
 import { pollInterval } from '@broccoli/web-sdk/hooks';
 import { formatRelativeSeconds, useTranslation } from '@broccoli/web-sdk/i18n';
+import { useContestSlotContext } from '@broccoli/web-sdk/slot';
 import { Label, QueryView, Switch } from '@broccoli/web-sdk/ui';
 import { cn, getUserDisplayName } from '@broccoli/web-sdk/utils';
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 
 import { useIoiApi } from './hooks/useIoiApi';
+import { ioiKeys } from './query-keys';
 import type { ScoreboardEntry, ScoreboardResponse } from './types';
 
 interface IoiScoreboardProps {
@@ -13,6 +17,9 @@ interface IoiScoreboardProps {
 }
 
 const MEDAL_COLORS = ['#D4AF37', '#A8A8A8', '#CD7F32'] as const;
+
+/** What a cell shows for a score the viewer's feedback level withholds. */
+const WITHHELD = '—';
 
 function scoreColor(score: number, maxPossible: number): string {
   if (maxPossible <= 0) return 'transparent';
@@ -165,6 +172,7 @@ function ScoreCell({ score, max }: { score: number; max: number }) {
 // Mounted only on IOI contests: the slot declares `contest_type = "ioi"`.
 export function IoiScoreboard({ contestId }: IoiScoreboardProps) {
   const api = useIoiApi();
+  const contest = useContestSlotContext()?.contest ?? null;
   const { t, locale } = useTranslation();
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [phaseBanner, setPhaseBanner] = useState<'started' | 'ended' | null>(
@@ -175,13 +183,19 @@ export function IoiScoreboard({ contestId }: IoiScoreboardProps) {
   const [now, setNow] = useState(Date.now());
 
   const query = useQuery<ScoreboardResponse>({
-    queryKey: ['ioi-scoreboard', contestId],
+    queryKey: ioiKeys.scoreboard(contestId),
     enabled: contestId !== undefined,
     queryFn: () => api.getScoreboard(contestId!),
     retry: 2,
-    refetchInterval: pollInterval<ScoreboardResponse>((scoreboard) =>
-      autoRefresh && scoreboard?.phase === 'during' ? 30000 : false,
-    ),
+    // A board refreshes while the server says it may still change (`live`:
+    // the contest runs or a submission is still being judged; one opened
+    // before the start learns from the server that it has started), and
+    // every board turns over when the contest's phase does
+    // (`contestPollPace`).
+    refetchInterval: pollInterval<ScoreboardResponse>((scoreboard) => {
+      if (!autoRefresh || scoreboard === undefined) return false;
+      return liveBoardPace(contest, scoreboard.live, serverNow());
+    }),
   });
   const { data: scoreboard, dataUpdatedAt } = query;
 
@@ -265,24 +279,18 @@ function Rankings({
   const { phase, rankings } = scoreboard;
   const showTimeTiebreaker = scoreboard.scoreboard_tiebreaker !== 'equal_rank';
 
-  // Determine problem labels from the first entry that has problems
-  const sampleEntry = rankings.find(
-    (r: ScoreboardEntry) => r.problems && r.problems.length > 0,
-  );
-  const problemIds =
-    sampleEntry?.problems?.map((p: { problem_id: number }) => p.problem_id) ??
-    [];
-  const problemLabels = problemIds.map((_: number, i: number) =>
-    String.fromCharCode(65 + i),
-  );
+  // One column per contest problem, named as the contest labels it, when
+  // the viewer's level shows per-problem scores.
+  const columns = rankings.some((r: ScoreboardEntry) => r.problems?.length)
+    ? scoreboard.problems
+    : [];
+  const problemIds = columns.map((p) => p.problem_id);
 
-  // Per-problem max scores from backend (sum of subtask max_scores or test case scores)
-  const maxPerProblem: Record<number, number> = {};
-  for (const pid of problemIds) {
-    maxPerProblem[pid] = scoreboard.max_scores?.[String(pid)] ?? 100;
-  }
-  const maxTotal =
-    Object.values(maxPerProblem).reduce((sum, v) => sum + v, 0) || 1;
+  // A row without cells is shown against the problems' current maximums.
+  const currentMaxTotal = Object.values(scoreboard.max_scores).reduce(
+    (sum, v) => sum + v,
+    0,
+  );
 
   // The board never widens its container: a narrow screen scrolls the
   // table inside its border instead of clipping its last columns.
@@ -353,9 +361,9 @@ function Rankings({
                 >
                   {t('ioi.scoreboard.header.user')}
                 </th>
-                {problemLabels.map((label: string, i: number) => (
+                {columns.map(({ problem_id, label }) => (
                   <th
-                    key={problemIds[i]}
+                    key={problem_id}
                     className="py-2 px-3 text-center font-semibold text-xs uppercase tracking-wide text-muted-foreground border-b-2 border-border bg-muted whitespace-nowrap"
                     style={{ width: 80 }}
                   >
@@ -384,8 +392,7 @@ function Rankings({
                   key={entry.user_id}
                   entry={entry}
                   problemIds={problemIds}
-                  maxPerProblem={maxPerProblem}
-                  maxTotal={maxTotal}
+                  currentMaxTotal={currentMaxTotal}
                   showTimeTiebreaker={showTimeTiebreaker}
                 />
               ))}
@@ -400,22 +407,23 @@ function Rankings({
 function RankRow({
   entry,
   problemIds,
-  maxPerProblem,
-  maxTotal,
+  currentMaxTotal,
   showTimeTiebreaker,
 }: {
   entry: ScoreboardEntry;
   problemIds: number[];
-  maxPerProblem: Record<number, number>;
-  maxTotal: number;
+  currentMaxTotal: number;
   showTimeTiebreaker: boolean;
 }) {
-  const problemScoreMap: Record<number, number> = {};
-  if (entry.problems) {
-    for (const p of entry.problems) {
-      problemScoreMap[p.problem_id] = p.score;
-    }
-  }
+  // Each cell comes with the maximum its score was judged against, so a
+  // result judged before the problem's subtasks changed keeps its colour.
+  const cells = new Map(
+    (entry.problems ?? []).map((cell) => [cell.problem_id, cell]),
+  );
+  const maxTotal =
+    (entry.problems
+      ? entry.problems.reduce((sum, cell) => sum + cell.max_score, 0)
+      : currentMaxTotal) || 1;
 
   return (
     <tr className="transition-colors duration-150">
@@ -433,23 +441,36 @@ function RankRow({
         {getUserDisplayName(entry)}
       </td>
       {problemIds.map((pid) => {
-        const score = problemScoreMap[pid] ?? 0;
-        const max = maxPerProblem[pid] ?? 100;
-        return <ScoreCell key={pid} score={score} max={max} />;
+        const cell = cells.get(pid);
+        return (
+          <ScoreCell
+            key={pid}
+            score={cell?.score ?? 0}
+            max={cell?.max_score ?? 0}
+          />
+        );
       })}
       {showTimeTiebreaker && (
         <td className="py-1.5 px-3 text-center font-mono tabular-nums text-[13px] border-b border-border text-muted-foreground whitespace-nowrap">
-          {formatElapsedTime(entry.total_time_seconds)}
+          {entry.total_time_seconds === undefined
+            ? WITHHELD
+            : formatElapsedTime(entry.total_time_seconds)}
         </td>
       )}
-      <td
-        className="py-1.5 px-3 text-center font-bold font-mono tabular-nums border-b border-border"
-        style={{ background: scoreColor(entry.total_score, maxTotal) }}
-      >
-        {entry.total_score.toFixed(
-          entry.total_score === Math.floor(entry.total_score) ? 0 : 2,
-        )}
-      </td>
+      {entry.total_score === undefined ? (
+        <td className="py-1.5 px-3 text-center font-mono border-b border-border text-muted-foreground">
+          {WITHHELD}
+        </td>
+      ) : (
+        <td
+          className="py-1.5 px-3 text-center font-bold font-mono tabular-nums border-b border-border"
+          style={{ background: scoreColor(entry.total_score, maxTotal) }}
+        >
+          {entry.total_score.toFixed(
+            entry.total_score === Math.floor(entry.total_score) ? 0 : 2,
+          )}
+        </td>
+      )}
     </tr>
   );
 }

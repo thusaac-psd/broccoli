@@ -16,14 +16,12 @@
 'print.dialog.dropFile' = 'Drop a file to load it'
 'print.dialog.cancel' = 'Cancel'
 'print.dialog.submit' = 'Print'
-'print.dialog.empty' = 'Nothing to print'
 'print.dialog.tooManyPages' = 'Too long to print (estimated {pages} pages, limit {max}).'
 'print.dialog.plainText' = 'Plain text'
 
 # Submission print confirmation
 'print.submission.title' = 'Print this submission?'
 'print.submission.files' = '{count} file(s), ~{pages} page(s)'
-'print.submission.estimatedPages' = '~{count}p'
 
 # Queue page (staff)
 'print.queue.title' = 'Print Queue'
@@ -84,7 +82,6 @@
 'print.stations.online' = 'Online'
 'print.stations.offline' = 'Offline'
 'print.stations.col.name' = 'Station'
-'print.stations.col.location' = 'Location'
 'print.stations.col.printers' = 'Printers'
 'print.stations.col.queue' = 'Queue seen'
 'print.stations.col.version' = 'Version'
@@ -96,3 +93,19 @@
 # Print config refusals (validate)
 'print.config.stationNameTaken' = 'Another station is already named “{name}”.'
 'print.config.stationTokenTaken' = 'Another station already uses this token.'
+'print.apiError.STATION_TOKEN_MISSING' = 'This print station sent no token. Check its configuration.'
+'print.apiError.STATION_TOKEN_INVALID' = 'The token of this print station is not valid. Check its configuration.'
+'print.apiError.INVALID_REQUEST_BODY' = 'The print request is malformed.'
+'print.apiError.INVALID_STATUS_FILTER' = 'This status filter is not valid.'
+'print.apiError.JOB_NOT_FOUND' = 'This print job does not exist.'
+'print.apiError.JOB_STATE_CONFLICT' = 'This print job can no longer be changed this way.'
+'print.apiError.PRINTING_DISABLED' = 'Printing is switched off for this contest.'
+'print.apiError.PASTED_CODE_DISABLED' = 'This contest does not print pasted code.'
+'print.apiError.NOT_A_CONTESTANT' = 'Only contestants of this contest can print in it.'
+'print.apiError.SUBMISSION_NOT_FOUND' = 'This submission does not exist.'
+'print.apiError.NOTHING_TO_PRINT' = 'There is nothing to print.'
+'print.apiError.DOCUMENT_TOO_LARGE' = 'This document is too large to print.'
+'print.apiError.TOO_MANY_PAGES' = 'This document has {pages} pages; this contest prints at most {limit} pages.'
+'print.apiError.PRINT_LIMIT_REACHED' = 'You have used all {limit} printouts this contest allows.'
+'print.apiError.INVALID_PATH_PARAMETER' = 'This link is not valid.'
+'print.apiError.SIGN_IN_REQUIRED' = 'Sign in to do this.'

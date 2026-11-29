@@ -2,7 +2,7 @@
  * Replaces the `mode` dropdown with a visual card selector.
  * Each mode gets a card with an icon, name, and description.
  *
- * Receives slot props: { value, schema, onChange, showAsPlaceholder, inheritedValue, inheritedSource, ... }
+ * Receives slot props: { value, label, description, schema, onChange, showAsPlaceholder, inheritedValue, inheritedSource, ... }
  */
 
 import { useTranslation } from '@broccoli/web-sdk/i18n';
@@ -15,19 +15,19 @@ import { cn } from '@broccoli/web-sdk/utils';
 const MODE_INFO: Record<string, { icon: string; descriptionKey: string }> = {
   fast: {
     icon: '\u26A1',
-    descriptionKey: 'configUiTest.modeCard.fast.description',
+    descriptionKey: 'config-ui-test.modeCard.fast.description',
   },
   balanced: {
     icon: '\u2696\uFE0F',
-    descriptionKey: 'configUiTest.modeCard.balanced.description',
+    descriptionKey: 'config-ui-test.modeCard.balanced.description',
   },
   thorough: {
     icon: '\uD83D\uDD0D',
-    descriptionKey: 'configUiTest.modeCard.thorough.description',
+    descriptionKey: 'config-ui-test.modeCard.thorough.description',
   },
   experimental: {
     icon: '\uD83E\uDDEA',
-    descriptionKey: 'configUiTest.modeCard.experimental.description',
+    descriptionKey: 'config-ui-test.modeCard.experimental.description',
   },
 };
 
@@ -37,6 +37,8 @@ const UNKNOWN_MODE_ICON = '\u2753';
 export function ModeCardSelector({
   value,
   schema,
+  label,
+  description,
   onChange,
   showAsPlaceholder,
   inheritedValue,
@@ -60,18 +62,16 @@ export function ModeCardSelector({
     <div className="flex flex-col gap-1.5 col-span-2">
       <div className="flex items-center gap-2">
         <Label className="text-[11px] font-medium uppercase tracking-wide opacity-60">
-          {schema.title ?? t('configUiTest.modeCard.defaultTitle')}
+          {label}
           <span className="ml-1.5 text-[10px] font-normal normal-case tracking-normal text-amber-600">
-            {t('configUiTest.pluginOverrideBadge')}
+            {t('config-ui-test.pluginOverrideBadge')}
           </span>
         </Label>
         {showAsPlaceholder && inheritedSource && (
           <InheritedBadge source={inheritedSource} />
         )}
       </div>
-      {schema.description && (
-        <p className="text-xs opacity-60 m-0">{schema.description}</p>
-      )}
+      {description && <p className="text-xs opacity-60 m-0">{description}</p>}
       <div className="grid grid-cols-2 gap-2">
         {modes.map((mode) => {
           const info = MODE_INFO[mode];

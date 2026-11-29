@@ -1,7 +1,6 @@
 //! HTTP handler logic, kept off wasm so it unit-tests on the host. The
 //! `#[plugin_fn]` wrappers in `lib.rs` adapt these to the WASM ABI.
 
-use broccoli_server_sdk::permissions as perm;
 use broccoli_server_sdk::prelude::*;
 use serde::de::DeserializeOwned;
 
@@ -10,6 +9,7 @@ use crate::config;
 use crate::jobs::{self, JobFilters, NewJob};
 use crate::lifecycle::{Change, JobStatus};
 use crate::models::{self, ArbitraryJobRequest, ClaimRequest, HeartbeatRequest, StatusRequest};
+use crate::refusal::Refusal;
 use crate::stations;
 
 const MAX_FILENAME_LEN: usize = 200;
@@ -17,7 +17,6 @@ const MAX_FILENAME_LEN: usize = 200;
 fn ok(body: serde_json::Value) -> Result<PluginHttpResponse, ApiError> {
     Ok(PluginHttpResponse {
         status: 200,
-        headers: None,
         body: Some(body),
     })
 }
@@ -25,28 +24,30 @@ fn ok(body: serde_json::Value) -> Result<PluginHttpResponse, ApiError> {
 fn created(body: serde_json::Value) -> Result<PluginHttpResponse, ApiError> {
     Ok(PluginHttpResponse {
         status: 201,
-        headers: None,
         body: Some(body),
     })
 }
 
 fn parse_body<T: DeserializeOwned>(req: &PluginHttpRequest) -> Result<T, ApiError> {
-    let value = req
-        .body
-        .clone()
-        .ok_or_else(|| PluginHttpResponse::error(400, "Missing request body"))?;
-    serde_json::from_value(value)
-        .map_err(|e| PluginHttpResponse::error(400, format!("Invalid request body: {e}")).into())
+    let value = req.body.clone().ok_or_else(|| {
+        PluginHttpResponse::refuse(400, Refusal::InvalidRequestBody, "Missing request body")
+    })?;
+    serde_json::from_value(value).map_err(|e| {
+        PluginHttpResponse::refuse(
+            400,
+            Refusal::InvalidRequestBody,
+            format!("Invalid request body: {e}"),
+        )
+        .into()
+    })
 }
 
 fn path_i32(req: &PluginHttpRequest, name: &str) -> Result<i32, ApiError> {
-    req.param(name)
-        .map_err(|_| PluginHttpResponse::error(400, format!("Invalid {name}")).into())
+    Ok(req.param(name)?)
 }
 
 fn path_i64(req: &PluginHttpRequest, name: &str) -> Result<i64, ApiError> {
-    req.param(name)
-        .map_err(|_| PluginHttpResponse::error(400, format!("Invalid {name}")).into())
+    Ok(req.param(name)?)
 }
 
 fn query_i32(req: &PluginHttpRequest, name: &str) -> Option<i32> {
@@ -54,8 +55,7 @@ fn query_i32(req: &PluginHttpRequest, name: &str) -> Option<i32> {
 }
 
 fn require_login(req: &PluginHttpRequest) -> Result<i32, ApiError> {
-    req.require_user_id()
-        .map_err(|_| PluginHttpResponse::error(401, "Authentication required").into())
+    req.require_user_id().map_err(ApiError::from)
 }
 
 fn caller_username(req: &PluginHttpRequest) -> String {
@@ -97,19 +97,22 @@ fn move_job(
         return ok(serde_json::json!({ "ok": true }));
     }
     match jobs::job_status(host, id, contest_filter)? {
-        None => Err(PluginHttpResponse::error(404, "Job not found").into()),
-        Some(status) => Err(PluginHttpResponse::error(
+        None => Err(PluginHttpResponse::refuse(404, Refusal::JobNotFound, "Job not found").into()),
+        Some(status) => Err(PluginHttpResponse::refuse(
             409,
+            Refusal::JobStateConflict,
             format!(
                 "A {} job cannot be {}",
                 status.as_str(),
                 match change {
-                    Change::Approve => "approved",
-                    Change::Cancel => "canceled",
-                    Change::Reprint => "reprinted",
-                    Change::Pin { .. } => "pinned",
-                    Change::Claim { .. } => "claimed",
-                    Change::Report { .. } => "reported on by a station that does not hold it",
+                    Change::Approve => "approved".to_string(),
+                    Change::Cancel => "canceled".to_string(),
+                    Change::Reprint => "reprinted".to_string(),
+                    Change::Pin { .. } => "pinned".to_string(),
+                    Change::Claim { printer, .. } => format!("claimed onto printer '{printer}'"),
+                    Change::Report { .. } => {
+                        "reported on by a station that does not hold it".to_string()
+                    }
                 }
             ),
         )
@@ -127,50 +130,64 @@ pub fn handle_print_submission(
 
     let cfg = config::load_contest_config(host, contest_id)?;
     if !cfg.enabled {
-        return Err(PluginHttpResponse::error(403, "Printing is disabled for this contest").into());
+        return Err(PluginHttpResponse::refuse(
+            403,
+            Refusal::PrintingDisabled,
+            "Printing is disabled for this contest",
+        )
+        .into());
     }
 
-    let sub = jobs::fetch_submission(host, submission_id)?
-        .ok_or_else(|| PluginHttpResponse::error(404, "Submission not found"))?;
+    let sub = jobs::fetch_submission(host, submission_id)?.ok_or_else(|| {
+        PluginHttpResponse::refuse(404, Refusal::SubmissionNotFound, "Submission not found")
+    })?;
 
     // Someone else's submission is not found, exactly like one that does
     // not exist, so the route cannot tell which ids are taken.
-    if (sub.user_id != user_id && !is_staff(req)) || sub.contest_id != Some(contest_id) {
-        return Err(PluginHttpResponse::error(404, "Submission not found").into());
+    if (sub.user_id != user_id && !req.is_staff()) || sub.contest_id != Some(contest_id) {
+        return Err(PluginHttpResponse::refuse(
+            404,
+            Refusal::SubmissionNotFound,
+            "Submission not found",
+        )
+        .into());
     }
 
-    let label = jobs::fetch_problem_label(host, contest_id, sub.problem_id)?.map(|r| {
-        if r.label.trim().is_empty() {
-            models::problem_letter(r.position)
-        } else {
-            r.label
-        }
-    });
+    let label = jobs::fetch_problem_label(host, contest_id, sub.problem_id)?;
 
     let files: Vec<SourceFile> = serde_json::from_value(sub.files.clone()).unwrap_or_default();
     if files.is_empty() {
-        return Err(PluginHttpResponse::error(400, "Submission has no files to print").into());
+        return Err(PluginHttpResponse::refuse(
+            400,
+            Refusal::NothingToPrint,
+            "Submission has no files to print",
+        )
+        .into());
     }
 
     // Validate every file up front so we never insert a partial set.
     let mut planned = Vec::with_capacity(files.len());
     for f in &files {
         if f.content.chars().count() > models::MAX_SOURCE_CHARS {
-            return Err(PluginHttpResponse::error(
+            return Err(PluginHttpResponse::refuse(
                 413,
+                Refusal::DocumentTooLarge,
                 format!("{} is too large to print", f.filename),
             )
             .into());
         }
         let pages = models::estimate_pages(&f.content);
         if pages > cfg.max_pages {
-            return Err(PluginHttpResponse::error(
+            return Err(PluginHttpResponse::refuse(
                 413,
+                Refusal::TooManyPages,
                 format!(
                     "{} is too long ({pages} pages, limit {})",
                     f.filename, cfg.max_pages
                 ),
             )
+            .detail("pages", pages)
+            .detail("limit", cfg.max_pages)
             .into());
         }
         planned.push((f, pages));
@@ -212,10 +229,17 @@ pub fn handle_print_arbitrary(
     let body: ArbitraryJobRequest = parse_body(req)?;
 
     if body.source.trim().is_empty() {
-        return Err(PluginHttpResponse::error(400, "Nothing to print").into());
+        return Err(
+            PluginHttpResponse::refuse(400, Refusal::NothingToPrint, "Nothing to print").into(),
+        );
     }
     if body.source.chars().count() > models::MAX_SOURCE_CHARS {
-        return Err(PluginHttpResponse::error(413, "Document is too large to print").into());
+        return Err(PluginHttpResponse::refuse(
+            413,
+            Refusal::DocumentTooLarge,
+            "Document is too large to print",
+        )
+        .into());
     }
 
     // Pasted code prints only inside a contest: the route's contest, checked
@@ -224,27 +248,39 @@ pub fn handle_print_arbitrary(
     let contest_id = contest.id;
     let cfg = config::load_contest_config(host, contest_id)?;
     if !cfg.enabled {
-        return Err(PluginHttpResponse::error(403, "Printing is disabled for this contest").into());
+        return Err(PluginHttpResponse::refuse(
+            403,
+            Refusal::PrintingDisabled,
+            "Printing is disabled for this contest",
+        )
+        .into());
     }
     if !cfg.allow_arbitrary {
-        return Err(PluginHttpResponse::error(
+        return Err(PluginHttpResponse::refuse(
             403,
+            Refusal::PastedCodeDisabled,
             "Printing pasted code is disabled for this contest",
         )
         .into());
     }
-    if !is_staff(req) && !contest.participant {
-        return Err(
-            PluginHttpResponse::error(403, "Only contestants can print in this contest").into(),
-        );
+    if !req.is_staff() && !contest.participant {
+        return Err(PluginHttpResponse::refuse(
+            403,
+            Refusal::NotAContestant,
+            "Only contestants can print in this contest",
+        )
+        .into());
     }
 
     let pages = models::estimate_pages(&body.source);
     if pages > cfg.max_pages {
-        return Err(PluginHttpResponse::error(
+        return Err(PluginHttpResponse::refuse(
             413,
+            Refusal::TooManyPages,
             format!("Too long to print ({pages} pages, limit {})", cfg.max_pages),
         )
+        .detail("pages", pages)
+        .detail("limit", cfg.max_pages)
         .into());
     }
 
@@ -252,13 +288,7 @@ pub fn handle_print_arbitrary(
     // Scoped by (contest_id, problem_id), so an unrelated problem id yields no
     // label rather than leaking one; contest access is already checked above.
     let problem_label = match body.problem_id {
-        Some(pid) => jobs::fetch_problem_label(host, contest_id, pid)?.map(|r| {
-            if r.label.trim().is_empty() {
-                models::problem_letter(r.position)
-            } else {
-                r.label
-            }
-        }),
+        Some(pid) => jobs::fetch_problem_label(host, contest_id, pid)?,
         None => None,
     };
 
@@ -297,11 +327,6 @@ pub fn handle_print_arbitrary(
     created(serde_json::json!({ "ok": true, "jobs": 1, "pages": pages, "status": status.as_str() }))
 }
 
-/// Staff print for others and do not draw on a contestant's quota.
-fn is_staff(req: &PluginHttpRequest) -> bool {
-    req.has_permission(perm::CONTEST_MANAGE) || req.has_permission(perm::SUBMISSION_VIEW_ALL)
-}
-
 /// Queue `new_jobs`, all or none, for `user_id` in `contest_id`, taking them
 /// from the user's quota unless the caller is staff.
 fn queue_jobs(
@@ -312,16 +337,18 @@ fn queue_jobs(
     user_id: i32,
     new_jobs: &[NewJob],
 ) -> Result<(), ApiError> {
-    let counted = cfg.max_jobs_per_user > 0 && !is_staff(req);
+    let counted = cfg.max_jobs_per_user > 0 && !req.is_staff();
     let count = new_jobs.len() as i32;
     if counted && !jobs::claim_quota(host, contest_id, user_id, count, cfg.max_jobs_per_user)? {
-        return Err(PluginHttpResponse::error(
+        return Err(PluginHttpResponse::refuse(
             429,
+            Refusal::PrintLimitReached,
             format!(
                 "Print limit reached ({} jobs per contestant)",
                 cfg.max_jobs_per_user
             ),
         )
+        .detail("limit", cfg.max_jobs_per_user)
         .into());
     }
     if let Err(e) = jobs::insert_jobs(host, new_jobs) {
@@ -361,10 +388,9 @@ pub fn handle_admin_list_jobs(
         .clamp(1, 200);
     let status = match req.query.get("status").map(String::as_str) {
         None | Some("") => None,
-        Some(raw) => Some(
-            JobStatus::parse(raw)
-                .ok_or_else(|| PluginHttpResponse::error(400, "Invalid status filter"))?,
-        ),
+        Some(raw) => Some(JobStatus::parse(raw).ok_or_else(|| {
+            PluginHttpResponse::refuse(400, Refusal::InvalidStatusFilter, "Invalid status filter")
+        })?),
     };
     let filters = JobFilters {
         status,
@@ -441,7 +467,7 @@ pub fn handle_admin_get_job(
     let id = path_i64(req, "id")?;
     match jobs::fetch_job_source(host, id)? {
         Some(j) => ok(serde_json::json!({ "data": j })),
-        None => Err(PluginHttpResponse::error(404, "Job not found").into()),
+        None => Err(PluginHttpResponse::refuse(404, Refusal::JobNotFound, "Job not found").into()),
     }
 }
 
@@ -460,7 +486,7 @@ pub fn handle_station_heartbeat(
     let station = auth::authenticate_station(host, req)?;
     let body: HeartbeatRequest = parse_body(req)?;
     stations::heartbeat(host, &station.name, &body)?;
-    ok(serde_json::json!({ "ok": true }))
+    ok(serde_json::json!({ "station": station.name }))
 }
 
 pub fn handle_station_jobs(
@@ -468,13 +494,12 @@ pub fn handle_station_jobs(
     req: &PluginHttpRequest,
 ) -> Result<PluginHttpResponse, ApiError> {
     let auth = auth::authenticate_station(host, req)?;
-    let location = req.query.get("location").map(|s| s.as_str());
     let limit = req
         .query
         .get("limit")
         .and_then(|s| s.parse::<i64>().ok())
         .unwrap_or(20);
-    let jobs = jobs::list_station_jobs(host, auth.contest_filter, location, limit)?;
+    let jobs = jobs::list_station_jobs(host, &auth.name, auth.contest_filter, limit)?;
     ok(serde_json::json!({ "data": jobs }))
 }
 
@@ -487,7 +512,7 @@ pub fn handle_station_claim(
     let body: ClaimRequest = parse_body(req)?;
     let change = Change::Claim {
         station: &station.name,
-        printer: body.printer.as_deref(),
+        printer: &body.printer,
     };
     move_job(host, id, change, station.contest_filter)
 }
@@ -550,7 +575,7 @@ mod tests {
     fn my_jobs_requires_login() {
         let host = Host::mock();
         let err = handle_my_jobs(&host, &request()).unwrap_err();
-        assert_eq!(err.into_response().status, 401);
+        assert_eq!(err.into_response().status, 403);
     }
 
     #[test]
@@ -666,7 +691,7 @@ mod tests {
     fn station_endpoints_require_token() {
         let host = Host::mock();
         let err = handle_station_jobs(&host, &request()).unwrap_err();
-        assert_eq!(err.into_response().status, 401);
+        assert_eq!(err.into_response().status, 403);
     }
 
     #[test]
@@ -703,8 +728,15 @@ mod tests {
             .insert("authorization".into(), "PrintStation G".into());
         req.params.insert("id".into(), "5".into());
         req.body = Some(json!({ "printer": "main" }));
-        let err = handle_station_claim(&host, &req).unwrap_err();
-        assert_eq!(err.into_response().status, 409);
+        let err = handle_station_claim(&host, &req)
+            .unwrap_err()
+            .into_response();
+        assert_eq!(err.status, 409);
+        let message = err.body.unwrap()["message"].as_str().unwrap().to_string();
+        assert_eq!(
+            message,
+            "A claimed job cannot be claimed onto printer 'main'"
+        );
     }
 
     fn station_request(id: i64, body: serde_json::Value) -> (Host, PluginHttpRequest) {

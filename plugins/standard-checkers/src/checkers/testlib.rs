@@ -40,13 +40,31 @@ impl TestlibConfig {
     }
 }
 
+/// The languages a checker source compiles in, each with the extensions of
+/// its compile units: exactly the manifest's `checker_languages` (pinned by
+/// `the_manifest_maps_checker_languages_as_the_code_does`), so the host and
+/// this plugin read a problem's checker language alike.
+pub const CHECKER_LANGUAGES: &[(&str, &[&str])] = &[("c", &["c"]), ("cpp", &["cpp", "cc", "cxx"])];
+
+fn checker_languages() -> std::collections::BTreeMap<String, Vec<String>> {
+    CHECKER_LANGUAGES
+        .iter()
+        .map(|(language, extensions)| {
+            (
+                language.to_string(),
+                extensions.iter().map(|e| e.to_string()).collect(),
+            )
+        })
+        .collect()
+}
+
 /// True for a C/C++ compile unit - the only files that belong on the compiler
-/// command line. Everything else in a checker bundle (headers like testlib.h,
-/// and any auxiliary data files) is mounted for `#include`/runtime use but never
-/// compiled.
+/// command line: a file the checker language rule reads a language from
+/// (`broccoli_server_sdk::checker_language`). Everything else in a checker
+/// bundle (headers like testlib.h, and any auxiliary data files) is mounted
+/// for `#include`/runtime use but never compiled.
 pub fn is_checker_source(filename: &str) -> bool {
-    let f = filename.to_ascii_lowercase();
-    f.ends_with(".cpp") || f.ends_with(".cc") || f.ends_with(".cxx") || f.ends_with(".c")
+    broccoli_server_sdk::checker_language(&checker_languages(), [filename]).is_some()
 }
 
 /// Split a checker bundle into compile units (`.c`/`.cpp`/`.cc`/`.cxx`) and
@@ -72,21 +90,19 @@ pub fn partition_checker_sources(
     Ok((sources, others))
 }
 
-/// Map checker source file extension to a language ID for the resolver.
-pub fn checker_language_id(primary_filename: &str) -> Result<&str, String> {
-    if primary_filename.ends_with(".cpp")
-        || primary_filename.ends_with(".cc")
-        || primary_filename.ends_with(".cxx")
-    {
-        Ok("cpp")
-    } else if primary_filename.ends_with(".c") {
-        Ok("c")
-    } else {
-        Err(format!(
-            "Unsupported checker source language for '{}'. Only C (.c) and C++ (.cpp/.cc/.cxx) are supported.",
-            primary_filename
-        ))
-    }
+/// The language the checker source of `filenames` (in stored order) compiles
+/// in, by the one rule the host reads it by
+/// (`broccoli_server_sdk::checker_language`): the first file whose extension,
+/// compared case-insensitively, `CHECKER_LANGUAGES` lists.
+pub fn checker_language_id(filenames: &[String]) -> Result<String, String> {
+    broccoli_server_sdk::checker_language(&checker_languages(), filenames.iter().map(String::as_str))
+        .map(str::to_string)
+        .ok_or_else(|| {
+            format!(
+                "Unsupported checker source language for '{}'. Only C (.c) and C++ (.cpp/.cc/.cxx) are supported.",
+                filenames.join(", ")
+            )
+        })
 }
 
 /// Fold every file of the checker bundle into the compile cache inputs. The
@@ -139,6 +155,8 @@ pub fn interpret_testlib_exit_code(exit_code: i32, stderr: &str) -> CheckerVerdi
             score: 0.0,
             message: extract_testlib_message(stderr).or_else(|| Some("Presentation error".into())),
         },
+        // testlib _fail also covers a file the checker could not open, which
+        // the platform can cause, so it is judged again rather than standing.
         3 => CheckerVerdict {
             checker_failure: None,
             verdict: Verdict::SystemError,
@@ -175,20 +193,23 @@ pub fn interpret_testlib_exit_code(exit_code: i32, stderr: &str) -> CheckerVerdi
             message: extract_testlib_message(stderr)
                 .or_else(|| Some("Unexpected end of the participant output".into())),
         },
-        7 => {
-            let (score, msg) = parse_testlib_partial(stderr);
-            let verdict = if score >= 1.0 {
-                Verdict::Accepted
-            } else {
-                Verdict::WrongAnswer
-            };
-            CheckerVerdict {
+        // A partial score; a checker that names no finite score fails itself.
+        7 => match parse_testlib_partial(stderr) {
+            Some((score, msg)) => CheckerVerdict {
                 checker_failure: None,
-                verdict,
+                verdict: if score >= 1.0 {
+                    Verdict::Accepted
+                } else {
+                    Verdict::WrongAnswer
+                },
                 score,
                 message: msg,
-            }
-        }
+            },
+            None => checker_failure(format!(
+                "Checker exited with code 7 without a finite score: {}",
+                truncate(stderr.trim(), 1024)
+            )),
+        },
         // Any other code is not a recognized testlib verdict. This deliberately
         // INCLUDES the _partially band (PARTIALLY_EXIT_CODE = 16 plus a pctype
         // offset): broccoli's partial-credit path is exit 7 (`points X`), and the
@@ -196,18 +217,14 @@ pub fn interpret_testlib_exit_code(exit_code: i32, stderr: &str) -> CheckerVerdi
         // not guess a partial score here. Treat it as a judge failure (SystemError
         // self-heals) rather than silently minting a wrong partial verdict.
         // The checker program itself failed, which every attempt repeats.
-        other => {
-            let failure =
-                format!("Checker exited with code {other}, which testlib gives no meaning");
-            CheckerVerdict {
-                checker_failure: Some(failure.clone()),
-                verdict: Verdict::SystemError,
-                score: 0.0,
-                message: Some(failure),
-            }
-        }
+        other => checker_failure(format!(
+            "Checker exited with code {other}, which testlib gives no meaning"
+        )),
     }
 }
+
+/// The id of the step that compiles a testlib checker.
+pub(crate) const COMPILE_CHECKER_STEP_ID: &str = "compile_checker";
 
 /// Build the cached `compile_checker` step for a testlib checker, or `None` when
 /// the language needs no compile. Used by the fused stage builder; `env_id` is
@@ -232,7 +249,7 @@ pub(crate) fn build_compile_checker_step(
     collect.push("checker_compile_err.log".to_string());
 
     Some(Step {
-        id: "compile_checker".to_string(),
+        id: COMPILE_CHECKER_STEP_ID.to_string(),
         kind: StepKind::CheckerCompile,
         env_ref: env_id.to_string(),
         argv: compile.command.clone(),
@@ -299,9 +316,9 @@ pub(crate) fn resolve_testlib_compile(
     // checker env for #include but must not appear on the compile command line and
     // must not drive language detection.
     let (sources, _headers) = partition_checker_sources(&filenames)?;
-    let lang_id = checker_language_id(&sources[0])?;
+    let lang_id = checker_language_id(&filenames)?;
     let config = load_testlib_config(host)?;
-    let checker_compiler = match lang_id {
+    let checker_compiler = match lang_id.as_str() {
         "cpp" => &config.cpp,
         "c" => &config.c,
         _ => &config.cpp, // unreachable for testlib (always C/C++)
@@ -332,6 +349,17 @@ pub(crate) fn resolve_testlib_compile(
     Ok((resolved, config))
 }
 
+/// A system error that is the checker's own failure, which every attempt
+/// repeats, so it stands.
+fn checker_failure(failure: String) -> CheckerVerdict {
+    CheckerVerdict {
+        checker_failure: Some(failure.clone()),
+        verdict: Verdict::SystemError,
+        score: 0.0,
+        message: Some(failure),
+    }
+}
+
 fn extract_testlib_message(stderr: &str) -> Option<String> {
     let msg = stderr.trim();
     if msg.is_empty() {
@@ -341,43 +369,18 @@ fn extract_testlib_message(stderr: &str) -> Option<String> {
     }
 }
 
-pub fn parse_testlib_partial(stderr: &str) -> (f64, Option<String>) {
+pub fn parse_testlib_partial(stderr: &str) -> Option<(f64, Option<String>)> {
     let line = stderr.lines().next().unwrap_or("").trim();
-
-    if let Some(rest) = line
+    let rest = line
         .strip_prefix("points ")
         .or_else(|| line.strip_prefix("points\t"))
-    {
-        let parts: Vec<&str> = rest.splitn(2, |c: char| c.is_whitespace()).collect();
-        if let Some(score) = parts.first().and_then(|s| s.parse::<f64>().ok()) {
-            let score = if score.is_finite() {
-                score.clamp(0.0, 1.0)
-            } else {
-                0.0
-            };
-            let message = parts.get(1).map(|m| truncate(m.trim(), 1024));
-            return (score, message);
-        }
-    }
-
-    if let Some(first_token) = line.split_whitespace().next()
-        && let Ok(score) = first_token.parse::<f64>()
-    {
-        let score = if score.is_finite() {
-            score.clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        let rest = line.get(first_token.len()..).unwrap_or("").trim();
-        let message = if rest.is_empty() {
-            None
-        } else {
-            Some(truncate(rest, 1024))
-        };
-        return (score, message);
-    }
-
-    (0.0, extract_testlib_message(stderr))
+        .unwrap_or(line)
+        .trim_start();
+    let token = rest.split_whitespace().next()?;
+    let score = token.parse::<f64>().ok().filter(|s| s.is_finite())?;
+    let message = rest[token.len()..].trim();
+    let message = (!message.is_empty()).then(|| truncate(message, 1024));
+    Some((score.clamp(0.0, 1.0), message))
 }
 
 #[cfg(test)]
@@ -404,6 +407,20 @@ mod tests {
         let v = interpret_testlib_exit_code(2, "");
         assert_eq!(v.verdict, Verdict::WrongAnswer);
         assert!(v.message.unwrap().contains("Presentation error"));
+    }
+
+    /// A checker that exits 7 without a finite score misbehaves on its own:
+    /// every attempt repeats it, so the checker failure stands.
+    #[test]
+    fn a_partial_score_exit_without_a_finite_score_is_a_checker_failure() {
+        for stderr in ["points abc\n", "points nan\n", ""] {
+            let v = interpret_testlib_exit_code(7, stderr);
+            assert_eq!(v.verdict, Verdict::SystemError, "{stderr:?}");
+            assert!(v.checker_failure.is_some(), "{stderr:?}: {v:?}");
+        }
+        let v = interpret_testlib_exit_code(7, "points 0.25 close\n");
+        assert_eq!(v.verdict, Verdict::WrongAnswer);
+        assert_eq!(v.checker_failure, None);
     }
 
     #[test]
@@ -470,21 +487,79 @@ mod tests {
         assert_eq!(v.score, 1.0);
     }
 
+    /// The host reads a problem's checker language from the manifest's
+    /// `checker_languages`; it must name the language this module compiles
+    /// each extension in, and only the extensions it compiles.
+    #[test]
+    fn the_manifest_maps_checker_languages_as_the_code_does() {
+        let manifest: toml::Value =
+            toml::from_str(include_str!("../../plugin.toml")).expect("plugin.toml");
+        let namespace = &manifest["config"]["checker_source"];
+        let declared: std::collections::BTreeMap<String, Vec<String>> =
+            namespace["checker_languages"]
+                .as_table()
+                .expect("checker_languages")
+                .iter()
+                .map(|(language, extensions)| {
+                    let extensions = extensions
+                        .as_array()
+                        .expect("extensions")
+                        .iter()
+                        .map(|e| e.as_str().expect("an extension").to_string())
+                        .collect();
+                    (language.clone(), extensions)
+                })
+                .collect();
+        assert_eq!(
+            declared,
+            checker_languages(),
+            "the manifest declares the code's table"
+        );
+        assert_eq!(
+            namespace["compiles"].as_array().expect("compiles"),
+            &vec![toml::Value::String("testlib".into())],
+            "the testlib format compiles its source"
+        );
+    }
+
+    /// The primary file is the first one whose extension, in any case, the
+    /// table lists, whatever comes before it: the rule the host reads a
+    /// problem's checker language by.
+    #[test]
+    fn the_checker_language_is_the_first_listed_files_in_any_case() {
+        let files = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        for (names, language) in [
+            (&["Checker.CPP"][..], "cpp"),
+            (&["testlib.h", "check.c", "other.cpp"][..], "c"),
+            (&["README", "x.Cxx"][..], "cpp"),
+        ] {
+            assert_eq!(
+                checker_language_id(&files(names)).unwrap(),
+                language,
+                "{names:?}"
+            );
+        }
+        assert!(checker_language_id(&files(&["testlib.h"])).is_err());
+    }
+
     #[test]
     fn checker_language_id_cpp() {
-        assert_eq!(checker_language_id("checker.cpp").unwrap(), "cpp");
-        assert_eq!(checker_language_id("checker.cc").unwrap(), "cpp");
-        assert_eq!(checker_language_id("checker.cxx").unwrap(), "cpp");
+        for file in ["checker.cpp", "checker.cc", "checker.cxx"] {
+            assert_eq!(checker_language_id(&[file.to_string()]).unwrap(), "cpp");
+        }
     }
 
     #[test]
     fn checker_language_id_c() {
-        assert_eq!(checker_language_id("checker.c").unwrap(), "c");
+        assert_eq!(
+            checker_language_id(&["checker.c".to_string()]).unwrap(),
+            "c"
+        );
     }
 
     #[test]
     fn checker_language_id_unsupported() {
-        let err = checker_language_id("checker.py").unwrap_err();
+        let err = checker_language_id(&["checker.py".to_string()]).unwrap_err();
         assert!(err.contains("Unsupported"));
     }
 
@@ -508,7 +583,7 @@ mod tests {
         let (sources, others) = partition_checker_sources(&files).unwrap();
         assert_eq!(sources, vec!["checker.cpp".to_string()]);
         assert_eq!(others, vec!["testlib.h".to_string()]);
-        assert_eq!(checker_language_id(&sources[0]).unwrap(), "cpp");
+        assert_eq!(checker_language_id(&sources).unwrap(), "cpp");
     }
 
     #[test]
