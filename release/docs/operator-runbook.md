@@ -42,17 +42,64 @@ docker compose --env-file .env.gateway -f docker-compose.gateway.yaml logs --tai
 
 ### Health probes and metrics
 
-Each server answers `/livez` (the process is up), `/healthz` (it can also reach
-Postgres, Redis and blob storage) and `/metrics` on its main HTTP port. These
-share the runtime that serves API requests and judging, so a server saturated by
-a submission burst can answer a probe slowly and fail it even though it is still
-working. The gateway probes `/livez` every 5 s with a 2 s timeout and ejects a
-server after 2 misses (`health_interval`, `health_timeout` and `health_fails` in
-`examples/Caddyfile.gateway`, and in `airgap/caddy/Caddyfile.airgap` for an
-airgap install). If servers are ejected under load while their logs show them
-still serving, raise `health_timeout` or `health_fails` there and restart the
-gateway. A Prometheus scrape of `/metrics` can likewise time out under load;
-give it a scrape timeout of a few seconds.
+Each server answers three probes and `/metrics` on its main HTTP port:
+
+- `/livez`, liveness: the process is up and serving HTTP. It calls nothing else.
+- `/readyz`, readiness: this server should take browsers. A server is ready
+  unless it lacks an enabled plugin that another live server serves, whatever
+  the plugin provides (a contest type, a language, an evaluator, a checker, a
+  page or route). A server counts as serving a plugin only in the version the
+  fleet published, not an outdated or mismatched copy. Its absence counts only
+  once the server has applied the plugin's newest publish, so an enable, reload
+  or upload never takes the servers still loading it out of rotation. If every
+  server lacks something another has, the fleet is misconfigured and the System
+  page says so; the gateway keeps one server ready, the one serving the most
+  plugins (then the lowest server id). It answers 503 `"not_ready"` otherwise,
+  makes no database or Redis call, and its body never names a plugin.
+- `/healthz`, the deep check for monitoring: it also reaches Postgres, Redis and
+  blob storage (below). It is never a gateway probe: the servers share those, so
+  one blip would fail it on every server at once.
+
+These share the runtime that serves API requests and judging, so a server
+saturated by a submission burst can answer a probe slowly and fail it even
+though it is still working. The gateway probes `/readyz` every 5 s with a 2 s
+timeout and ejects a server after 2 misses (`health_interval`, `health_timeout`
+and `health_fails` in `examples/Caddyfile.gateway`, and in
+`airgap/caddy/Caddyfile.airgap` for an airgap install). An ejected server's
+browsers are pinned to a ready one on their next request, and come back to it
+only if that one goes away. The admin System page lists each server, whether it
+is ready, and the plugins it lacks while another server serves them; the admin
+plugin page shows each server's load state and error, and the server's logs have
+the rest. Fix the load and click Reload.
+
+A request on a server that lacks a plugin answers `503 PLUGIN_NOT_LOADED_HERE`
+(`Retry-After: 10`, naming the plugin in `details.plugin_id`; a result the
+plugin governs reads as withheld, `not_loaded_here`) only while a ready server
+has it, so the retry reaches that server once the gateway has moved the browser;
+otherwise it answers `PLUGIN_NOT_LOADED`, naming the plugin.
+
+A server is live while it touched its heartbeat in the last 15 s (it touches it
+every 5 s), about as long as the gateway takes to eject a failing server, so a
+server that died, or stopped without leaving cleanly, stops counting within that
+window. Every server on one database belongs behind the same gateway: a server
+outside it still counts, and can keep the gateway's servers not ready for a
+plugin only it serves while the gateway cannot send it a browser. If servers are
+ejected under load while their logs show them still serving, raise
+`health_timeout` or `health_fails` there and restart the gateway. A Prometheus
+scrape of `/metrics` can likewise time out under load; give it a scrape timeout
+of a few seconds.
+
+`/healthz` answers 200 with `"status": "ok"` while no dependency is down, and
+503 with `"status": "degraded"` and the component that is (`"db"`, `"mq"` or
+`"storage"` reads `"down"`) otherwise. `"db": "busy"` means every connection of
+this server's pool is in use: the API answers requests that find no connection
+with the retryable `DATABASE_BUSY` (503 with `Retry-After`) and serves the rest
+as connections come free, so the check stays 200 and an alert on `"down"` does
+not page for it. A server that stays busy needs a larger pool, which comes from
+Postgres `max_connections` and the CPU count (see Database connections below),
+or more servers; a database that is down needs Postgres looked at.
+`"plugins": "degraded"` means a plugin enabled for the fleet is not loaded on
+this server; it does not change the status code.
 
 `/metrics` and the API documentation (`/swagger-ui`, `/scalar`,
 `/api-docs/openapi.json`) answer without authentication, so they are for the
@@ -73,6 +120,17 @@ docker compose --env-file .env.gateway -f docker-compose.gateway.yaml restart ga
 For server redundancy, restart one server machine at a time and confirm the
 gateway stays healthy before moving to the next server. Avoid restarting infra
 during a contest window.
+
+### Command lines
+
+Both binaries refuse any argument they do not know, positional ones included,
+and exit with status 2 and a usage message. `broccoli-worker` takes only
+`--healthcheck`, `--node-id`, `--help` and `--version`; with none it runs the
+worker, which reads every setting from its config file and environment.
+`broccoli-server` also takes `serve`, `bundle`, `--openapi` and
+`--plugin-group-role`. A compose `command:` override that passes anything else,
+such as a config path or a word after the binary's name, stops the container at
+start instead of being ignored, so set settings through the role's env file.
 
 ## Plugin Updates
 
@@ -103,6 +161,16 @@ To roll back, upload the previous archive again, or open the plugin's details
 and select **Remove upload**: every server returns to the bundled version, or,
 for a plugin that is not bundled, the plugin is removed from every server (its
 configuration is kept for a later upload).
+
+### Removing a plugin
+
+An uploaded plugin is removed through its upload: open the plugin's details on
+the admin Plugins page and select **Remove upload** (the API is
+`DELETE /api/v1/admin/plugins/{id}/upload?expect=removed`, or
+`expect=bundle_restored` for a plugin a server also bundles). A plugin with no
+bundled copy is then removed from every server; one with a bundled copy runs the
+bundled version again. A bundled plugin has no upload to remove: select
+**Disable** to switch it off on every server.
 
 Set `BROCCOLI__PLUGIN__UPLOADS_ENABLED=false` on every server to switch uploads
 off. Upload requests are then refused, and a server refuses to load an uploaded
@@ -169,6 +237,126 @@ API or UI persists across restarts. A permission that a later release adds to a
 built-in role is granted once on the first boot of that release. The recovery
 above re-grants the `admin` role's built-in permissions.
 
+## Moving Problems and Contests Between Servers
+
+`broccoli-server bundle export` writes a server's problems, or a whole contest,
+as one `.tar.gz`, and `broccoli-server bundle import` restores it onto another
+server. Both run with the server's own configuration, so they reach the database
+and blob storage exactly as the server does. Progress and the summary go to
+stderr; the archive goes to stdout or comes from stdin unless a file is named,
+so the commands run through `docker compose exec -T` with no shared directory:
+
+```bash
+docker compose --env-file .env.server -f docker-compose.server.yaml \
+  exec -T server broccoli-server bundle export --contest 3 > contest-3.tar.gz
+docker compose --env-file .env.server -f docker-compose.server.yaml \
+  exec -T server broccoli-server bundle import < contest-3.tar.gz
+```
+
+Export takes one selection:
+
+| Flag                                | The bundle carries                                                                                                              |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| none                                | Every problem that is not deleted                                                                                               |
+| `--problems 1,2,5`                  | Those problems                                                                                                                  |
+| `--contest <id>`                    | The contest, its problems, its roster, and the roster's active accounts with their roles                                        |
+| `--with-secrets` (with `--contest`) | The accounts' password hashes too. Without it the archive holds no credentials. Secret plugin config fields stay out either way |
+| `--out <file>`                      | Writes the archive to the file instead of stdout                                                                                |
+
+Import restores every row in one transaction, committed after every blob is
+stored, so a failed import changes nothing. It refuses:
+
+- a bundle from a schema this build does not know: import it with a build at
+  least as new as the source;
+- a database this build has not migrated yet: start this build's server once
+  first;
+- a database that already has problems, unless `--replace-problems`, which
+  removes every problem the database has (the import summary names, by id and
+  title, those the bundle does not carry); and, with `--replace-problems`,
+  problems that submissions, code runs or contests still reference, unless
+  `--wipe-dependents` deletes those too;
+- a contest bundle onto a database that has a contest with the bundle's contest
+  id, unless `--replace-contest`. The bundle's contest replaces that one: its
+  roster, problem links and contest configs go, and so do its clarifications,
+  submissions and code runs, which needs `--wipe-dependents` too. A contest is
+  never merged with another one that happens to share its id.
+
+Accounts merge by username, ignoring case:
+
+- An account the target already has, active, stays as it is: its id, password,
+  display name and roles are unchanged, whatever the bundle says. It joins the
+  imported contest's roster. A bundle never changes what an existing account may
+  do.
+- An account the target lacks is created with a new id, the bundle's display
+  name and the bundle's roles. Without `--with-secrets` it has no password and
+  cannot sign in until an admin sets one.
+- A role the target lacks is created with the bundle's permissions. A role the
+  target has keeps its own permissions.
+
+Plugin configs travel by the rules in the plugin configuration guide's _Move it
+with a bundle_ section (`website/docs/building-plugins/configuration.md`,
+"Configuration" under "Building plugins" on the documentation site): a bundle
+carries its problems' and contest's configs, never a plugin-wide one, and an
+import replaces the configs of every problem it replaces. A config field its
+plugin marks secret, such as a print station's token, never travels, with or
+without `--with-secrets`: the bundle carries an opaque ref in its place.
+
+- An import keeps the target's stored secret only where the target holds the
+  bundle's ref for the same item, which means the same stored secret,
+  `--replace-problems` included.
+- Every other secret is left unset, and the import summary counts them
+  (`secrets_unset`): enter them again on the target, such as a contest's print
+  station tokens, before the stations can sign in.
+- A copy restored from a database dump shares refs with its source only for
+  secrets neither side has set again since.
+- A problem that replaces another at its id keeps none of that problem's
+  secrets.
+
+A secret belongs to its item by key (a print station by its name). A renamed
+station, or one deleted and added again under the same name, is a new station:
+enter its token again. Two stations cannot share a name.
+
+No read ever shows a secret's value: a set secret reads as an opaque ref,
+`{"$secret": "<ref>"}`. When an admin saves a config, the stored secret is kept
+only when the save sends that ref back on the same item; the settings form does
+this when the field is left empty. A save that leaves a stored secret out, null
+or empty, or sends a ref the item does not hold (or one read before the secret
+was set again), is refused with `secret_not_stored`: re-enter the secret, or
+clear it on purpose. A station's token is required, so it can never be cleared
+or left empty (`secret_required`): enter one. Every new value typed for a secret
+gets a new ref, even the value already stored. A secret stored before this
+release gets its ref when its plugin loads, so saving the settings unchanged
+keeps it.
+
+A server reads, saves or deletes a plugin's settings only while it serves that
+plugin: it has the plugin loaded at the version the fleet published. Otherwise
+every settings route (read, save, delete, the plugin's own settings list, the
+config issues) answers a retryable 503, with `Retry-After`, that names the
+plugin, and changes or removes nothing:
+
+- `PLUGIN_NOT_LOADED_HERE`: another live server serves it. The gateway moves the
+  browser there; retry in a moment.
+- `PLUGIN_NOT_LOADED`: no live server loads it.
+- `PLUGIN_OUTDATED_HERE`: this server runs another version; it serves once it
+  reconciles, within seconds.
+- `PLUGIN_DISABLED`: an administrator disabled it.
+
+A problem's, contest's or contest problem's settings dialog shows such a
+plugin's saved settings as unavailable, with the reason in place of the form.
+
+The export reads each plugin's schema from its published upload or the server's
+plugin directory. The configs of a plugin with neither (removed, or never
+installed on the source), and a config whose namespace its plugin no longer
+declares, stay out of the bundle, and the export's summary names them. An import
+runs without the plugin runtime, so it checks none of the configs it restores.
+Until a server checks them, the imported problems count as having config issues:
+they land flagged and marked, and a submission judged meanwhile is marked as
+judged with config issues. A running server checks the marked problems within a
+few seconds (on its next plugin reconcile pass), without a restart, and a server
+that is down checks them when it starts. A problem whose plugins no running
+server loads stays marked until one does; its config issues page asks to try
+again meanwhile.
+
 ## Logs
 
 ```bash
@@ -176,6 +364,11 @@ docker compose --env-file .env.server -f docker-compose.server.yaml logs -f serv
 docker compose --env-file .env.worker -f docker-compose.worker.yaml logs -f worker
 docker compose --env-file .env.infra -f docker-compose.infra.yaml logs -f db redis seaweedfs
 ```
+
+Designed retryable answers, every answer that carries `Retry-After` and a
+`/readyz` that is not ready, log at DEBUG, not ERROR: they say a dependency or a
+plugin is not available here yet, which the client retries, not that something
+broke. An ERROR line is worth an alert.
 
 For worker sandbox failures, first confirm the worker service is privileged and
 that the worker host uses cgroup v2.
@@ -270,6 +463,62 @@ size:
 Raise `POSTGRES_MAX_CONNECTIONS` in `.env.infra` for a larger fleet. The native
 installer sets 500 too, and the development `docker-compose.yaml` 200.
 
+**Behind PgBouncer**
+
+The shipped installs talk to Postgres directly. A PgBouncer in front of it needs
+four things, all checked by `release/test/pgbouncer_boot_test.sh` against
+PgBouncer 1.26:
+
+1. **Session pooling** (`pool_mode = session`). The boot lock is a session
+   advisory lock, the claim loop listens on a channel and the driver prepares
+   its statements, none of which survive transaction pooling.
+2. **No startup options from the server.** Set
+   `database.statement_timeout_secs = 0` and `database.tcp_keepalives = false`
+   (see the configuration reference): every session the server opens, its pools,
+   the boot lock's and the bundle tool's, then sends none. PgBouncer refuses a
+   connection that sends one it does not know ("unsupported startup parameter in
+   options").
+3. **`ignore_startup_parameters = extra_float_digits`**, which the driver sends
+   on every connection. The `edoburu/pgbouncer` image sets this by default; a
+   hand-written `pgbouncer.ini` lists it.
+4. **A password lookup that covers the plugin roles.** The server gives each
+   plugin that uses SQL its own database role, with a password it generates, and
+   that role logs in through PgBouncer too, so no `auth_file` can list it.
+   PgBouncer looks it up with `auth_query`, run as its `auth_user`, the app
+   role; its default query reads `pg_authid`, which only a superuser may, so the
+   plugin fails to load with "bouncer config error". Run `user-lookup.sql`
+   (`release/pgbouncer/` in the repository, `pgbouncer/` in the airgap bundle)
+   once, as the superuser, in Broccoli's database:
+
+   ```bash
+   psql -v ON_ERROR_STOP=1 -v app=broccoli -U postgres -d broccoli \
+     -f pgbouncer/user-lookup.sql
+   ```
+
+   It creates `pgbouncer.user_lookup`, which only the app role may call and
+   which answers only for login roles that are not superusers. Then set:
+
+   ```ini
+   auth_type = scram-sha-256
+   auth_user = broccoli
+   auth_query = SELECT uname, phash FROM pgbouncer.user_lookup($1)
+   ```
+
+In session mode each client connection holds a server connection, so give
+PgBouncer room for the whole fleet: `default_pool_size` at least the most
+connections one role opens (the app role's share across every server, see
+Database connections above) and `max_client_conn` at least the fleet's total.
+
+A plugin statement that runs past its call's deadline is cut. Talking to
+Postgres directly, the server cuts it by closing its connection, which Postgres
+notices within 100 ms (`client_connection_check_interval`, which plugin SQL may
+not change). That needs a startup option, so behind PgBouncer, with none sent,
+the server cuts a statement by cancelling its backend instead
+(`pg_cancel_backend`, by the pid it read when it checked the connection out). It
+closes only when it sends startup options and a probe connection reads the check
+interval back as set, so a pooler that ignores the options is cut by cancelling
+too.
+
 **Sizing Redis memory**
 
 The tuned infra template defaults `--maxmemory 6gb`, sized for a 1000-submission
@@ -300,14 +549,13 @@ Redis every 10 seconds, so an operation lost in that second fails within about
 without spending one of its system-error retries; so does a submission whose
 operation could not be published while Redis was down. The same holds for a
 Redis restored from an older snapshot. While a server cannot reach Redis it
-claims no new submissions; they stay queued for a server that can. The
-per-address quotas on sign-in, registration and device codes are counted in
-Redis, so while it is down they admit every request: they guard against scripted
-abuse, and an outage must not lock a venue out of signing in. The per-account
-failed-login throttle (`auth.login_failure_limit`) is kept by each server in
-memory and still applies. A worker that crashes loses nothing: the tasks it held
-are redelivered to another worker 30 to 35 seconds after it stopped refreshing
-them.
+claims no new submissions; they stay queued for a server that can. The failed
+sign-in quota (`auth.login_failure_limit`) and the registration quota are
+counted in Redis, so while it is down they admit every request: they guard
+against scripted abuse, and an outage must not lock a venue out of signing in.
+The bound on device codes is counted in the database and still applies. A worker
+that crashes loses nothing: the tasks it held are redelivered to another worker
+30 to 35 seconds after it stopped refreshing them.
 
 Useful checks on the infra node (`operation_tasks` is
 `mq.operation_queue_name`):
@@ -373,21 +621,31 @@ value left in `.env.server` shows up in that warning: delete it.
 
 Every server replica and every worker needs an id of its own. Left unset,
 `BROCCOLI__SERVER__ID` and `BROCCOLI__WORKER__ID` are derived by the binary
-itself, by one rule (`common::node_identity`), and `broccoli-server --node-id`
-or `broccoli-worker --node-id` prints the id it would take:
+itself, by one rule, and `broccoli-server --node-id` or
+`broccoli-worker --node-id` prints the id it would take:
 
 - The id is `ROLE-HOST-HASH`, for example `worker-ubuntu-3f9c2a1b`: the first
   label of the hostname, then the first 8 hex digits of
   `sha256("broccoli-node-id:" + MACHINE_ID + ":" + MAC)`.
 - `MACHINE_ID` is `/etc/machine-id` (or `/var/lib/dbus/machine-id`). Inside a
   container it is read only from `/run/broccoli/host/machine-id`, the host's
-  file mounted there, since an image can bake one in.
+  file mounted there, since an image can bake one in. The server and worker
+  compose templates mount it.
+- A container with a network of its own also has a hostname of its own, which
+  changes whenever it is recreated, so there the id is `ROLE-HASH`, without the
+  hostname.
 - `MAC` is the address of the first physical network card, by interface name.
   Virtual interfaces (bridges, veths) do not count, so disk-cloned or live-boot
   machines that share a machine id and a hostname still get distinct ids, and
   starting Docker leaves the id alone.
 - With no machine id, the hostname alone is used; with neither, a random id, and
   the process warns at boot.
+- A container on a bridge network sees no physical card, so its id is
+  `ROLE-HASH` of the machine id alone: disk clones that share a machine id get
+  the same id there. The installers record the id they ask the image for in the
+  host's network, where the card counts; an id left blank in a container relies
+  on the machine id alone, so give cloned machines distinct machine ids
+  (`systemd-machine-id-setup` after clearing `/etc/machine-id`) or set the id.
 
 The installers never derive an id. A container's hostname and network change
 whenever it is recreated, so `install.sh server` and `install.sh worker` (and
@@ -395,16 +653,25 @@ the air-gapped `install.sh`, for an id `setup.sh` left blank) ask the image
 once: they run its binary with `--node-id` in the host's network with the host's
 machine id mounted, and record the answer in `.env.server` or `.env.worker`,
 where re-runs keep it. The native worker leaves the id unset and derives it at
-every boot, which gives the same answer on the same machine. Set the id yourself
-only when two replicas share one machine, or when you write env files by hand
-(`.env.server.example` ships `server-1`): then give each replica a unique stable
-value.
+every boot, which gives the same answer on the same machine. The env examples
+leave the id blank, so an env file copied from one derives its id at boot. Set
+the id yourself only when two replicas share one machine: then give each replica
+a unique stable value.
 
 **Why it matters:** each server reads its own reply stream
 (`operation_tasks:reply:<server_id>`) and owns in-flight work under its ID. A
 second process with the same ID refuses to start. A replica whose ID changes at
 every restart (the random fallback when no stable ID can be derived) leaves its
 old reply stream behind until it expires, 10 minutes later.
+
+A running node renews its claim on its id every few seconds. If another live
+process holds the id (two nodes were started with one id, or one booted while
+Redis was down and its twin was already running), the node loses its renewals
+and, after about 15 seconds of losing them, exits at once with status 75. A
+supervisor restarts it (the compose templates use `restart: unless-stopped`),
+and the restarted node refuses to start while the twin is alive, naming the id.
+An exit with status 75 therefore means two nodes share an id: give one of them
+its own.
 
 If you bypass the installer, check that no two replicas' env files name the same
 id before starting them.

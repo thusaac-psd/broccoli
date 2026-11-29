@@ -100,7 +100,9 @@ the problems on the server box:
 ```bash
 cd contest
 ./import-problems.sh ../broccoli-problems-*.tar.gz
-#   --replace-problems  replace problems if the target already has some
+#   --replace-problems  remove every problem the database has and load the
+#                       bundle's; the summary names, by id and title, those
+#                       the bundle does not carry
 #   --wipe-dependents   with --replace-problems, also delete the submissions,
 #                       code runs and contest links that reference them
 ```
@@ -156,6 +158,38 @@ to another server.
 - **Secrets travel only with `--with-secrets`.** Without it every password in
   the archive is blank, so the archive carries no credentials and a new account
   cannot log in until an admin sets its password.
+- **Secret plugin settings never travel.** A print station's token, or any
+  setting a plugin marks secret, stays out of the archive even with
+  `--with-secrets`: the archive carries an opaque ref in its place. An import
+  keeps the target's stored secret only where the target holds the bundle's ref
+  for the same item, which means the same stored secret. Every other secret is
+  left unset, and the import summary counts them (`secrets_unset`): enter them
+  again on the target before the stations can sign in. A copy restored from a
+  database dump shares refs only for secrets neither side has set again since,
+  and a problem that replaces another at its id keeps none of that problem's
+  secrets.
+- **A secret is never shown.** A set secret reads as an opaque ref
+  (`{"$secret": "<ref>"}`), and a save keeps the stored secret only when it
+  sends that ref back on the same item; the settings form does this when the
+  field is left empty. A save that leaves a stored secret out, null or empty, or
+  sends a ref the item does not hold (or one read before the secret was set
+  again), is refused with `secret_not_stored`: re-enter the secret, or clear it
+  on purpose. A station's token is required, so it can never be cleared or left
+  empty (`secret_required`): enter one. Every new value typed for a secret gets
+  a new ref, even the value already stored, and a secret stored before this
+  release gets its ref when its plugin loads, so saving unchanged keeps it.
+- **A secret belongs to its item by key** (a print station by its name). A
+  renamed station, or one deleted and added again under the same name, is a new
+  station: enter its token again. Two stations cannot share a name.
+- **Settings are served only where their plugin is.** A server reads, saves or
+  deletes a plugin's settings only while it has the plugin loaded at the version
+  the fleet published; otherwise every settings route answers a retryable 503
+  that names the plugin and changes nothing: `PLUGIN_NOT_LOADED_HERE` (another
+  server serves it; the gateway moves you there), `PLUGIN_NOT_LOADED` (no live
+  server loads it), `PLUGIN_OUTDATED_HERE` (this server runs another version and
+  serves once it reconciles, within seconds) or `PLUGIN_DISABLED`. A settings
+  dialog shows such a plugin's saved settings as unavailable, with the reason in
+  place of the form.
 - **Schema versions.** The archive records the source database's schema version
   and each table's columns. It restores onto a server of the same or a newer
   build, which has started once (so its database is migrated); a column the

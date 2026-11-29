@@ -7,11 +7,22 @@
 	respond @internal 404
 
 	reverse_proxy {$BROCCOLI_UPSTREAMS} {
-		lb_policy round_robin
-		# /livez checks only that the server process answers; /healthz also
-		# pings Postgres and Redis, so probing it would eject every server at
-		# once whenever the shared infra blips. Two misses eject an upstream.
-		health_uri /livez
+		# Each browser sticks to one server (the broccoli_upstream cookie), so
+		# during a rolling upgrade it loads the page and its chunks from one
+		# build. A client without the cookie, or whose server is down, is sent
+		# round robin and pinned to the server it reaches. The cookie has no
+		# secret: its value is a hash of the server's address alone, so a
+		# restarted gateway, or another gateway in front of the same servers,
+		# keeps every browser on its server.
+		lb_policy cookie broccoli_upstream {
+			fallback round_robin
+		}
+		# /readyz fails while another server can take submissions this one
+		# would refuse (it lacks a contest type's plugin a peer has loaded), so
+		# its browsers are re-pinned to a ready server. It makes no database
+		# or Redis call; /healthz does, so probing it would eject every server
+		# at once whenever the shared infra blips. Two misses eject an upstream.
+		health_uri /readyz
 		health_interval 5s
 		health_timeout 2s
 		health_fails 2
