@@ -1133,6 +1133,7 @@
 'config.validation.unknownField' = "不存在此设置"
 'config.validation.required' = "必填"
 'config.validation.secretNotStored' = "此项已保存的密钥未在本次保存前读取，或此后已被更改。请重新输入，或将其清除。"
+'config.validation.secretNotStoredRequired' = "此项已保存的密钥未在本次保存前读取，或此后已被更改。请重新输入。"
 'config.validation.secretRequired' = "此密钥为必填项，请输入。"
 'config.validation.namespaceUndeclared' = "该插件没有在此级别提供这些设置"
 'config.validation.duplicateKey' = "已有另一项名为 {value}。"

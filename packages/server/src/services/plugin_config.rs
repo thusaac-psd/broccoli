@@ -842,8 +842,8 @@ pub(crate) async fn write_config<C: ConnectionTrait + TransactionTrait>(
                     refused
                         .into_iter()
                         .map(|refusal| match refusal {
-                            SecretRefusal::NotStored(path) => {
-                                FieldError::new(path, FieldErrorKind::SecretNotStored)
+                            SecretRefusal::NotStored { path, required } => {
+                                FieldError::new(path, FieldErrorKind::SecretNotStored { required })
                             }
                             SecretRefusal::Required(path) => {
                                 FieldError::new(path, FieldErrorKind::SecretRequired)

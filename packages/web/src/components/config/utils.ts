@@ -285,7 +285,11 @@ export function serverProblem(field: ServerFieldError): FieldProblem {
     case 'missing':
       return { key: 'config.validation.required' };
     case 'secret_not_stored':
-      return { key: 'config.validation.secretNotStored' };
+      return {
+        key: field.required
+          ? 'config.validation.secretNotStoredRequired'
+          : 'config.validation.secretNotStored',
+      };
     case 'secret_required':
       return { key: 'config.validation.secretRequired' };
     case 'namespace_undeclared':
@@ -471,6 +475,60 @@ export function storedRef(
     }
   }
   return isSecretRef(at) ? at : null;
+}
+
+/**
+ * The paths of the form's values whose secret a refused write never read
+ * (`secret_not_stored`), as `storedRef` takes them.
+ */
+export function notStoredSecrets(error: unknown): string[][] {
+  const fields = (error as { details?: { fields?: unknown } } | null)?.details
+    ?.fields;
+  if (!Array.isArray(fields)) return [];
+  return (fields as ServerFieldError[])
+    .filter(
+      (field) =>
+        field?.kind === 'secret_not_stored' && typeof field.path === 'string',
+    )
+    .map((field) => field.path.replace(/\[(\d+)\]/g, '.$1').split('.'));
+}
+
+/**
+ * `stored` without the secret at each of `paths` of the form's `values`,
+ * found by item identity as `storedRef` finds it: once the server answers
+ * that a write never read the secret stored there, the field has none to
+ * keep, so it is entered again (or cleared, when optional).
+ */
+export function forgetStoredSecrets(
+  stored: unknown,
+  values: unknown,
+  paths: readonly (readonly string[])[],
+): unknown {
+  const copy: unknown = structuredClone(stored);
+  for (const path of paths) {
+    let at: unknown = copy;
+    let value: unknown = values;
+    for (const segment of path.slice(0, -1)) {
+      if (Array.isArray(value)) {
+        const item: unknown = value[Number(segment)];
+        const saved = isRecord(item) ? item[SAVED] : undefined;
+        at =
+          saved === undefined || !Array.isArray(at)
+            ? undefined
+            : at.find(
+                (candidate) =>
+                  isRecord(candidate) && candidate[SAVED] === saved,
+              );
+        value = item;
+      } else {
+        at = isRecord(at) ? at[segment] : undefined;
+        value = isRecord(value) ? value[segment] : undefined;
+      }
+    }
+    const last = path.at(-1);
+    if (last !== undefined && isRecord(at)) delete at[last];
+  }
+  return copy;
 }
 
 /** Whether a secret field holds a value typed into the form. */

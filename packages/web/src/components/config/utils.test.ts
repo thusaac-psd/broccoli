@@ -5,10 +5,12 @@ import type { JsonSchema } from './types.ts';
 import {
   defaultText,
   extractDefaults,
+  forgetStoredSecrets,
   forWrite,
   hasOwnDescendantValue,
   isSecretRef,
   markSaved,
+  notStoredSecrets,
   pathSteps,
   serverFieldErrors,
   setAtPath,
@@ -339,4 +341,48 @@ test("a field's stored secret is its own item's, by the key it was saved under",
     null,
     'an item added since the read has no stored secret',
   );
+});
+
+test('a secret the server says a write never read has no stored value to keep', () => {
+  const stored = markSaved(
+    {
+      stations: [
+        { name: 'alpha', token: { $secret: 'ra' } },
+        { name: 'beta', token: { $secret: 'rb' } },
+      ],
+    },
+    stations,
+  ) as { stations: Record<string, unknown>[] };
+  // The form shows beta first; the server refuses its token.
+  const values = { stations: [stored.stations[1], stored.stations[0]] };
+  const refusal = {
+    code: 'INVALID_CONFIG',
+    details: {
+      fields: [
+        {
+          path: 'stations[0].token',
+          kind: 'secret_not_stored',
+          required: true,
+          message: 'm',
+        },
+        { path: 'stations[1].name', kind: 'missing', message: 'm' },
+      ],
+    },
+  };
+  const paths = notStoredSecrets(refusal);
+  assert.deepEqual(paths, [['stations', '0', 'token']]);
+  const forgotten = forgetStoredSecrets(stored, values, paths);
+  const field = ['stations', '0', 'token'];
+  assert.equal(storedRef(forgotten, values, field), null, 'beta keeps nothing');
+  assert.deepEqual(storedRef(forgotten, values, ['stations', '1', 'token']), {
+    $secret: 'ra',
+  });
+  assert.deepEqual(
+    storedRef(stored, values, field),
+    { $secret: 'rb' },
+    'the stored values the form read are left as they were',
+  );
+  assert.deepEqual(serverFieldErrors(refusal)['stations.0.token'], {
+    key: 'config.validation.secretNotStoredRequired',
+  });
 });

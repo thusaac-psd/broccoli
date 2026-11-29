@@ -3634,6 +3634,7 @@ export interface components {
       | {
           /** @enum {string} */
           kind: 'secret_not_stored';
+          required: boolean;
         }
       | {
           /** @enum {string} */

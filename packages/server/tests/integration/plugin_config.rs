@@ -345,6 +345,8 @@ mod secret_ref {
                 ("token".to_string(), "secret_not_stored".to_string()),
                 "{what}: {body}"
             );
+            // An optional secret may be cleared instead.
+            assert_eq!(body["details"]["fields"][0]["required"], false, "{body}");
         }
 
         let (status, rotated) = save(&app, &admin, &path, json!({ "token": "second" })).await;
@@ -451,6 +453,8 @@ mod secret_ref {
         .await;
         assert_eq!(status, 400, "a renamed station keeps nothing: {body}");
         assert_eq!(refused(&body).1, "secret_not_stored", "{body}");
+        // A required secret is entered again, never cleared.
+        assert_eq!(body["details"]["fields"][0]["required"], true, "{body}");
 
         let (status, kept) = save(
             &app,

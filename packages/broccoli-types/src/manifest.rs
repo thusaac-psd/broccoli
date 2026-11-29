@@ -829,8 +829,9 @@ impl StoredSecrets<'_> {
 pub enum SecretRefusal {
     /// It keeps a secret it never read: it sends no secret (`null`, the
     /// empty string, or nothing) where one is stored, or a ref the stored
-    /// secret at the same item does not hold.
-    NotStored(String),
+    /// secret at the same item does not hold. `required` says whether its
+    /// object requires the secret, so it is entered again, never cleared.
+    NotStored { path: String, required: bool },
     /// It sends no secret, or clears the one stored, where its object
     /// requires one.
     Required(String),
@@ -1100,7 +1101,10 @@ impl ConfigNamespace {
                     id,
                 }),
                 Kept::Unset => {}
-                Kept::NotStored => refused.push(SecretRefusal::NotStored(path.to_string())),
+                Kept::NotStored => refused.push(SecretRefusal::NotStored {
+                    path: path.to_string(),
+                    required,
+                }),
                 Kept::Required => refused.push(SecretRefusal::Required(path.to_string())),
             },
         );
@@ -1529,7 +1533,10 @@ mod tests {
             }
             assert_eq!(
                 kept(json!({"stations": [alpha]})),
-                Err(vec![SecretRefusal::NotStored("stations[0].token".into())]),
+                Err(vec![SecretRefusal::NotStored {
+                    path: "stations[0].token".into(),
+                    required: false,
+                }]),
                 "{what}: a station deleted and added again by name has no secret to keep"
             );
         }
@@ -1539,7 +1546,10 @@ mod tests {
     fn a_ref_keeps_nothing_on_an_item_renamed_since_the_read() {
         assert_eq!(
             kept(json!({"stations": [{"name": "renamed", "token": {"$secret": "ra"}}]})),
-            Err(vec![SecretRefusal::NotStored("stations[0].token".into())])
+            Err(vec![SecretRefusal::NotStored {
+                path: "stations[0].token".into(),
+                required: false,
+            }])
         );
     }
 
