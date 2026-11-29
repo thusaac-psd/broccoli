@@ -9,7 +9,8 @@ use broccoli_api_types::clarification::{
 };
 use broccoli_api_types::code_run::{CodeRunResponse, CustomTestCaseInput, RunCodeRequest};
 use broccoli_api_types::contest::{
-    ContestListResponse, ContestProblemResponse, ContestResponse, ContestUserContextResponse,
+    ContestListItem, ContestListResponse, ContestProblemResponse, ContestResponse,
+    ContestUserContextResponse,
 };
 use broccoli_api_types::error::ErrorBody;
 use broccoli_api_types::plugin::{
@@ -54,6 +55,18 @@ pub enum ClientError {
          Check the address: it is the URL you open the judge at in a browser."
     )]
     NotBroccoli { server: ServerUrl, detail: String },
+    /// The API answered a route it has with JSON this client cannot read:
+    /// a field it needs is missing or of another type. The server is a
+    /// Broccoli server, of a version that answers differently.
+    #[error(
+        "{server} gave an unexpected answer to {route} ({detail}). \
+         The server may run a different version of Broccoli than this client."
+    )]
+    UnexpectedAnswer {
+        server: ServerUrl,
+        route: String,
+        detail: String,
+    },
     /// The server answered with an error.
     #[error(transparent)]
     Api(#[from] ApiError),
@@ -108,6 +121,10 @@ impl NetworkCause {
 pub type ClientResult<T> = Result<T, ClientError>;
 
 type Response = http::Response<ureq::Body>;
+
+/// How many contests one page of [`Client::contests`] asks for: the most the
+/// server serves in one page.
+const CONTEST_PAGE: &str = "100";
 
 /// The cookie the server reads a refresh token from.
 const REFRESH_COOKIE: &str = "broccoli_refresh";
@@ -236,9 +253,18 @@ impl Client {
     }
 
     fn get(&self, path: &str) -> ClientResult<Response> {
+        self.get_query(path, &[])
+    }
+
+    /// GET `path` with `query` appended, each value percent-encoded.
+    fn get_query(&self, path: &str, query: &[(&str, &str)]) -> ClientResult<Response> {
         let url = self.url(path);
         self.authorized(&url, |bearer| {
-            self.agent.get(&url).header("Authorization", bearer).call()
+            self.agent
+                .get(&url)
+                .query_pairs(query.iter().copied())
+                .header("Authorization", bearer)
+                .call()
         })
     }
 
@@ -293,13 +319,29 @@ impl Client {
     }
 
     fn parse_response<T: DeserializeOwned>(&self, resp: Response) -> ClientResult<T> {
-        self.check_status(resp)?
+        let resp = self.check_status(resp)?;
+        self.read_answer(resp)
+    }
+
+    /// Read a success's body as `T`. A body that is not JSON comes from
+    /// something other than the API; JSON that is not a `T` is the API's
+    /// answer in a shape this client does not know.
+    fn read_answer<T: DeserializeOwned>(&self, resp: Response) -> ClientResult<T> {
+        use ureq::ResponseExt;
+        let route = resp.get_uri().path().to_owned();
+        let not_api = |detail: String| ClientError::NotBroccoli {
+            server: self.server().clone(),
+            detail,
+        };
+        let value: serde_json::Value = resp
             .into_body()
-            .read_json::<T>()
-            .map_err(|e| ClientError::NotBroccoli {
-                server: self.server().clone(),
-                detail: format!("its answer is not the API's: {e}"),
-            })
+            .read_json()
+            .map_err(|e| not_api(format!("its answer is not the API's: {e}")))?;
+        serde_json::from_value(value).map_err(|e| ClientError::UnexpectedAnswer {
+            server: self.server().clone(),
+            route,
+            detail: e.to_string(),
+        })
     }
 
     fn parse_empty(&self, resp: Response) -> ClientResult<()> {
@@ -428,13 +470,7 @@ impl Client {
         };
         let resp = self.post_anonymous("/api/v1/auth/device-token", &body)?;
         match resp.status().as_u16() {
-            200 | 400 => resp
-                .into_body()
-                .read_json()
-                .map_err(|e| ClientError::NotBroccoli {
-                    server: self.server().clone(),
-                    detail: format!("its answer is not the API's: {e}"),
-                }),
+            200 | 400 => self.read_answer(resp),
             _ => Err(self.failure(resp)),
         }
     }
@@ -450,6 +486,17 @@ impl Client {
         self.parse_response(resp)
     }
 
+    /// Plugin names as the server's English catalog gives them, read the
+    /// first time one is named. A catalog that cannot be read names every
+    /// plugin by its id.
+    pub fn plugin_names(&self) -> crate::model::PluginNames<'_> {
+        crate::model::PluginNames::new(move || {
+            self.get("/api/v1/i18n/translations/en")
+                .and_then(|resp| self.parse_response(resp))
+                .unwrap_or_default()
+        })
+    }
+
     /// The languages the server's plugins registered, with the file
     /// extensions each one claims.
     pub fn languages(&self) -> ClientResult<Vec<LanguageRegistryItem>> {
@@ -458,9 +505,24 @@ impl Client {
         Ok(registries.languages)
     }
 
-    pub fn list_contests(&self) -> ClientResult<ContestListResponse> {
-        let resp = self.get("/api/v1/contests")?;
-        self.parse_response(resp)
+    /// Every contest the caller can see, newest first, or only those whose
+    /// title contains `search` (ignoring case, as the server matches it).
+    /// The server pages its answer; this reads every page.
+    pub fn contests(&self, search: Option<&str>) -> ClientResult<Vec<ContestListItem>> {
+        let search = search.map(str::trim).filter(|s| !s.is_empty());
+        let mut contests = Vec::new();
+        for page in 1.. {
+            let page = page.to_string();
+            let mut query = vec![("page", page.as_str()), ("per_page", CONTEST_PAGE)];
+            query.extend(search.map(|s| ("search", s)));
+            let resp = self.get_query("/api/v1/contests", &query)?;
+            let answer: ContestListResponse = self.parse_response(resp)?;
+            contests.extend(answer.data);
+            if answer.pagination.page >= answer.pagination.total_pages {
+                break;
+            }
+        }
+        Ok(contests)
     }
 
     pub fn get_contest(&self, id: ContestId) -> ClientResult<ContestResponse> {
@@ -823,11 +885,20 @@ mod tests {
     /// A server that answers one request with `status` and returns the
     /// request line and headers it received.
     fn answer_once(status: &str) -> (ServerUrl, std::thread::JoinHandle<Vec<String>>) {
+        answer_once_with(status, "")
+    }
+
+    /// A server that answers one request with `status` and the JSON `body`.
+    fn answer_once_with(
+        status: &str,
+        body: &str,
+    ) -> (ServerUrl, std::thread::JoinHandle<Vec<String>>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url: ServerUrl = format!("http://{}", listener.local_addr().unwrap())
             .parse()
             .unwrap();
         let status = status.to_string();
+        let body = body.to_string();
         let handle = std::thread::spawn(move || {
             let (stream, _) = listener.accept().unwrap();
             let mut reader = BufReader::new(stream.try_clone().unwrap());
@@ -844,13 +915,35 @@ mod tests {
             let mut stream = stream;
             write!(
                 stream,
-                "HTTP/1.1 {status}\r\nDate: {SERVER_DATE}\r\nContent-Length: 0\r\n\
-                 Connection: close\r\n\r\n"
+                "HTTP/1.1 {status}\r\nDate: {SERVER_DATE}\r\nContent-Length: {}\r\n\
+                 Content-Type: application/json\r\nConnection: close\r\n\r\n{body}",
+                body.len()
             )
             .unwrap();
             head
         });
         (url, handle)
+    }
+
+    #[test]
+    fn json_a_route_does_not_answer_is_unexpected_not_a_foreign_server() {
+        let (url, server) = answer_once_with("200 OK", r#"{"data": [{"id": 1}]}"#);
+        let err = Client::new(Session::explicit(url, "token".into()))
+            .me()
+            .unwrap_err();
+        server.join().unwrap();
+        assert!(
+            matches!(&err, ClientError::UnexpectedAnswer { route, .. } if route == "/api/v1/auth/me"),
+            "{err:?}"
+        );
+        assert!(err.to_string().contains("unexpected answer"), "{err}");
+
+        let (url, server) = answer_once_with("200 OK", "<html>hello</html>");
+        let err = Client::new(Session::explicit(url, "token".into()))
+            .me()
+            .unwrap_err();
+        server.join().unwrap();
+        assert!(matches!(err, ClientError::NotBroccoli { .. }), "{err:?}");
     }
 
     #[test]

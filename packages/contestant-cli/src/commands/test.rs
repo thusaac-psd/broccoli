@@ -12,10 +12,10 @@ use broccoli_cli_core::api::submission::SubmissionFileDto;
 use broccoli_cli_core::client::Client;
 use broccoli_cli_core::config::{self, load_user_config};
 use broccoli_cli_core::ids::{ContestId, ProblemId};
-use broccoli_cli_core::model::{StatusDisplay, SubmissionStatus, VerdictDisplay};
+use broccoli_cli_core::model::{Standing, StatusDisplay, SubmissionStatus, VerdictDisplay};
 use broccoli_cli_core::resolve;
-use broccoli_cli_core::tui::progress::Progress;
 
+use super::wait;
 use super::{Rejected, context};
 
 #[derive(Args)]
@@ -51,9 +51,26 @@ pub fn run(args: TestArgs) -> anyhow::Result<()> {
     let user_config = load_user_config();
     let ctx = context::discover_context();
 
-    let language = context::resolve_language(&args.files, args.language.as_deref(), || {
-        context::server_languages(&client)
-    })?;
+    let language = context::resolve_language(
+        &args.files,
+        args.language.as_deref(),
+        || context::server_languages(&client),
+        // The problem is resolved here only when detection fails, to say
+        // which plugin closes a language; a run resolves it again below.
+        || {
+            let problem_ref = args
+                .problem
+                .as_deref()
+                .or(ctx.as_ref().and_then(|c| c.problem.as_deref()));
+            let ids = problem_ref.zip(context::contest_ref(args.contest.as_deref()).ok());
+            ids.and_then(|(problem_ref, contest_ref)| {
+                let contest_id = resolve::contest_id(&client, &contest_ref).ok()?;
+                let problem = resolve::problem(&client, contest_id, problem_ref).ok()?;
+                Some(context::Closed::of(&client, Some(contest_id), problem.id))
+            })
+            .unwrap_or_default()
+        },
+    )?;
 
     let mut files = Vec::new();
     for path in &args.files {
@@ -206,28 +223,17 @@ fn load_cached_samples(
     if cases.is_empty() { None } else { Some(cases) }
 }
 
-fn poll_code_run(client: &Client, run_id: i32) -> anyhow::Result<CodeRunResponse> {
-    use std::time::{Duration, Instant};
-    let mut progress = Progress::stderr();
-    let start = Instant::now();
+/// How long a remote `test` waits for its code run before it gives up.
+const RUN_WAIT: std::time::Duration = std::time::Duration::from_secs(120);
 
-    loop {
-        let cr = client.get_code_run(run_id)?;
-        let status = cr.status;
-        if !status.is_in_progress() {
-            return Ok(cr);
-        }
-        if start.elapsed() > Duration::from_secs(120) {
-            progress.clear();
-            bail!("Timed out waiting for the code run to finish.");
-        }
-        progress.tick(format_args!(
-            "Running... {} ({:.0}s)",
-            status.human(),
-            start.elapsed().as_secs_f64()
-        ));
-        std::thread::sleep(Duration::from_millis(300));
-    }
+fn poll_code_run(client: &Client, run_id: i32) -> anyhow::Result<CodeRunResponse> {
+    let check_later = "run the test again later, or test with --local.";
+    let names = client.plugin_names();
+    let (run, _) = wait::until_final(RUN_WAIT, check_later, &names, || {
+        let run = client.get_code_run(run_id)?;
+        Ok((Standing::Status(run.status), run))
+    })?;
+    Ok(run)
 }
 
 fn run_samples_locally(
