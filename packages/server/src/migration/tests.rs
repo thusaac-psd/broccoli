@@ -1088,3 +1088,59 @@ async fn every_change_to_a_problems_judging_inputs_counts_in_its_version() {
     txn.commit().await.unwrap();
     assert_eq!(version().await, last, "a restore counts nothing");
 }
+
+/// `plugin_governs_declarations` fails closed on a row recorded before it: a
+/// plugin that decides visibility withholds every kind of read outside its
+/// contests until its manifest is recorded again and narrows that to what it
+/// declares, so a plugin that never loads again keeps its problems hidden; a
+/// plugin that decides no visibility withholds nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn governs_declarations_withhold_every_read_outside_a_contest_of_a_visibility_plugin() {
+    use sea_orm_migration::MigratorTrait;
+
+    let (_pg, port) = postgres().await;
+    let db = connect(&url(port, "postgres")).await;
+    let before = super::Migrator::migrations()
+        .iter()
+        .position(|m| m.name() == "m0025_plugin_governs_declarations")
+        .expect("m0025 is known");
+    super::Migrator::up(db.as_sea_orm(), Some(before as u32))
+        .await
+        .expect("migrate up to m0025");
+    let governs = |visibility: bool| {
+        serde_json::json!({
+            "visibility": visibility, "contest_types": ["t"], "problem_types": [],
+            "checker_formats": [], "languages": [], "unchecked_problem_types": [],
+            "hooks": [], "judging_inputs": [], "checker_languages": [],
+        })
+        .to_string()
+    };
+    db.execute_unprepared(&format!(
+        "INSERT INTO plugin (id, is_enabled, generation, updated_at, governs) VALUES \
+             ('decides', TRUE, 0, NOW(), '{}'), ('judges', TRUE, 0, NOW(), '{}')",
+        governs(true),
+        governs(false)
+    ))
+    .await
+    .expect("seed plugins recorded before m0025");
+    super::Migrator::up(db.as_sea_orm(), Some(1))
+        .await
+        .expect("run m0025");
+
+    let outside = rows(
+        &db,
+        "SELECT id || ':' || (governs -> 'outside_contest')::text AS fact FROM plugin",
+    )
+    .await;
+    let every: Vec<String> = plugin_core::manifest::VisibilityKind::ALL
+        .iter()
+        .map(|k| format!("\"{}\"", k.as_str()))
+        .collect();
+    assert_eq!(
+        outside,
+        BTreeSet::from([
+            format!("decides:[{}]", every.join(", ")),
+            "judges:[]".to_string(),
+        ])
+    );
+}

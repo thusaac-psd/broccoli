@@ -11,10 +11,15 @@ use sea_orm_migration::prelude::*;
 /// judges a problem outside any contest only when its fleet-wide provider
 /// lists it. The shape check holds exactly these keys too.
 ///
-/// A row recorded earlier gains all three as empty arrays: until the
-/// plugin's manifest is recorded again (at the next start of a replica with
-/// its bundled copy, or its next publish), it lists no namespace it has no
-/// row for, withholds no read outside its contests and judges no practice.
+/// A row recorded earlier gains `config_namespaces` and
+/// `practice_contest_types` as empty arrays, and `outside_contest` as every
+/// kind for a plugin that decides visibility and as an empty array for one
+/// that does not. Until the plugin's manifest is recorded again (at the next
+/// start of a replica with its bundled copy, or its next publish), it lists no
+/// namespace it has no row for and judges no practice, and a visibility plugin
+/// that cannot answer withholds every read outside its contests: a plugin that
+/// never loads again fails closed, and the next record narrows it to what the
+/// plugin declares.
 ///
 /// Not additive (release/docs/upgrade.md): the rows servers of the previous
 /// release write lack the new keys, so they stop before it runs.
@@ -61,7 +66,10 @@ fn up() -> String {
 ALTER TABLE public.plugin DROP CONSTRAINT plugin_governs_shape;
 UPDATE public.plugin
    SET governs = governs
-       || '{{"config_namespaces": [], "outside_contest": [], "practice_contest_types": []}}'::jsonb
+       || '{{"config_namespaces": [], "practice_contest_types": []}}'::jsonb
+       || jsonb_build_object('outside_contest', CASE WHEN (governs -> 'visibility')::boolean
+              THEN '["problem", "sample", "attachment", "submission"]'::jsonb
+              ELSE '[]'::jsonb END)
  WHERE governs IS NOT NULL;
 ALTER TABLE public.plugin ADD CONSTRAINT plugin_governs_shape CHECK (
     governs IS NULL OR (

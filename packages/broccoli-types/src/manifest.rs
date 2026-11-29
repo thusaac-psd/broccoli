@@ -282,16 +282,17 @@ pub enum VisibilityKind {
 }
 
 impl VisibilityKind {
+    /// Every kind, in declaration order.
+    pub const ALL: [Self; 4] = [
+        Self::Problem,
+        Self::Sample,
+        Self::Attachment,
+        Self::Submission,
+    ];
+
     /// The kind a visibility query names `kind`, if it names one.
     pub fn of(kind: &str) -> Option<Self> {
-        [
-            Self::Problem,
-            Self::Sample,
-            Self::Attachment,
-            Self::Submission,
-        ]
-        .into_iter()
-        .find(|k| k.as_str() == kind)
+        Self::ALL.into_iter().find(|k| k.as_str() == kind)
     }
 
     /// The kind as the visibility query names a resource's `kind`.
