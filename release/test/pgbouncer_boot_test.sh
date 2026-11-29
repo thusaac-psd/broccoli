@@ -140,6 +140,17 @@ plugin_role="$(docker exec "$pg" psql -U postgres -d broccoli -Atc \
 [ -n "$plugin_role" ] || fail "no plugin role was provisioned"
 [ "$(lookup "$plugin_role")" = "$plugin_role" ] || fail "the lookup does not answer for $plugin_role"
 [ -z "$(lookup foreign_login)" ] || fail "the lookup answers for a foreign role once the server runs"
+# The app role's own temporary relations never stand in for the catalogs: a
+# temp pg_auth_members that makes foreign_login a plugin group member, in the
+# session that calls the lookup, still gets no row.
+shadowed="$(docker exec -i -e PGPASSWORD=app_secret "$pg" psql -h 127.0.0.1 -U broccoli -d broccoli -Atq <<'SQL'
+CREATE TEMP TABLE pg_auth_members (roleid oid, member oid);
+INSERT INTO pg_temp.pg_auth_members
+  SELECT g.name::regrole::oid, 'foreign_login'::regrole::oid FROM plugin_group_role g;
+SELECT uname FROM pgbouncer.user_lookup('foreign_login') WHERE uname IS NOT NULL;
+SQL
+)" || fail "could not shadow pg_auth_members as the app role"
+[ -z "$shadowed" ] || fail "the lookup reads a temporary table the app role made"
 if grep -q 'unsupported startup parameter' "$T/server.log"; then
   fail "a session sent a startup parameter PgBouncer refuses"
 fi

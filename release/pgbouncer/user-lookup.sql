@@ -10,20 +10,24 @@
 -- calls it (session_user, since PgBouncer runs auth_query as its auth_user)
 -- and the members of the plugin group role the server records in
 -- public.plugin_group_role. Any other role in the cluster, a superuser above
--- all, gets no row, and only the app role may call it.
+-- all, gets no row, and only the app role may call it. It runs with the
+-- definer's rights, so nothing the caller makes may stand in for what it
+-- reads: every catalog it names is qualified, and pg_temp comes last on its
+-- search_path, since Postgres otherwise searches the caller's temporary
+-- relations first.
 CREATE SCHEMA IF NOT EXISTS pgbouncer;
 REVOKE ALL ON SCHEMA pgbouncer FROM PUBLIC;
 CREATE OR REPLACE FUNCTION pgbouncer.user_lookup(username text, OUT uname text, OUT phash text)
   RETURNS record
   LANGUAGE plpgsql STABLE SECURITY DEFINER
-  SET search_path = pg_catalog
+  SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE
   candidate oid;
   ours boolean;
 BEGIN
   SELECT a.oid, a.rolname::text, a.rolpassword::text INTO candidate, uname, phash
-    FROM pg_authid a
+    FROM pg_catalog.pg_authid a
    WHERE a.rolname = username
      AND a.rolcanlogin
      AND NOT a.rolsuper
@@ -32,7 +36,7 @@ BEGIN
   -- The plugin group's table exists once the server first migrated the
   -- database, so the file applies before that.
   IF uname IS NOT NULL AND NOT ours AND to_regclass('public.plugin_group_role') IS NOT NULL THEN
-    EXECUTE 'SELECT EXISTS (SELECT 1 FROM pg_auth_members m
+    EXECUTE 'SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_auth_members m
                JOIN public.plugin_group_role g ON m.roleid = g.name::regrole
               WHERE m.member = $1)'
       INTO ours USING candidate;
