@@ -183,7 +183,7 @@ fn mismatch(published: Option<&Fingerprint>, local: Option<&Fingerprint>) -> Opt
 ///
 /// One shape on both sides: Rust needs every key (`visibility` and each
 /// kind's list, named by `providers::field`), and the `plugin_governs_shape`
-/// check (migration m0017) stores only rows with exactly those keys, so the
+/// check (migrations m0017, m0025) stores only rows with exactly those keys, so the
 /// SQL that reads `plugin.governs` and this struct never see different rows.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Governs {
@@ -213,6 +213,67 @@ pub struct Governs {
     /// problem's checker language is derived from them and its stored source
     /// wherever it is needed (`providers::checker_language_sql`).
     pub checker_languages: Vec<CheckerLanguage>,
+    /// The config namespaces its manifest declares, each with the scopes it
+    /// is configured at, sorted: a replica that does not serve it still lists
+    /// each of them at a target, withheld, with why.
+    pub config_namespaces: Vec<DeclaredNamespace>,
+    /// The kinds of resource its visibility query declares deciding outside
+    /// any contest (`[[server.queries]] outside_contest`), sorted: while it
+    /// cannot answer, only these stay withheld when read outside its
+    /// contests.
+    pub outside_contest: Vec<plugin_core::manifest::VisibilityKind>,
+}
+
+/// One config namespace a manifest declares, with the scopes it is
+/// configured at ([`Governs::config_namespaces`]).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+pub struct DeclaredNamespace {
+    pub namespace: String,
+    /// The scopes, each as `ConfigScope::as_str` names it, sorted.
+    pub scopes: Vec<String>,
+}
+
+/// The config namespaces `manifest` declares, as [`Governs::config_namespaces`]
+/// records them.
+pub fn declared_config_namespaces(
+    manifest: &plugin_core::manifest::PluginManifest,
+) -> Vec<DeclaredNamespace> {
+    let mut namespaces: Vec<DeclaredNamespace> = manifest
+        .config
+        .iter()
+        .map(|(namespace, declared)| {
+            let mut scopes: Vec<String> = declared
+                .scopes
+                .iter()
+                .map(|s| s.as_str().to_string())
+                .collect();
+            scopes.sort();
+            scopes.dedup();
+            DeclaredNamespace {
+                namespace: namespace.clone(),
+                scopes,
+            }
+        })
+        .collect();
+    namespaces.sort();
+    namespaces
+}
+
+/// The kinds `manifest`'s visibility query declares deciding outside any
+/// contest, as [`Governs::outside_contest`] records them.
+pub fn declared_outside_contest(
+    manifest: &plugin_core::manifest::PluginManifest,
+) -> Vec<plugin_core::manifest::VisibilityKind> {
+    let mut kinds: Vec<_> = manifest
+        .server
+        .iter()
+        .flat_map(|server| &server.queries)
+        .filter(|query| query.topic == "visibility")
+        .flat_map(|query| query.outside_contest.iter().copied())
+        .collect();
+    kinds.sort();
+    kinds.dedup();
+    kinds
 }
 
 /// One extension a plugin's checker source compiles in a language, for one
@@ -1789,6 +1850,8 @@ async fn loaded_governs(state: &AppState, plugin_id: &str) -> Governs {
         hooks: declared.hooks,
         judging_inputs: declared.judging_inputs,
         checker_languages: declared.checker_languages,
+        config_namespaces: declared.config_namespaces,
+        outside_contest: declared.outside_contest,
     }
 }
 
@@ -1800,6 +1863,8 @@ struct Declared {
     hooks: Vec<HookTopic>,
     judging_inputs: Vec<String>,
     checker_languages: Vec<CheckerLanguage>,
+    config_namespaces: Vec<DeclaredNamespace>,
+    outside_contest: Vec<plugin_core::manifest::VisibilityKind>,
 }
 
 impl Declared {
@@ -1809,6 +1874,8 @@ impl Declared {
             hooks: declared_hooks(manifest),
             judging_inputs: declared_judging_inputs(manifest),
             checker_languages: declared_checker_languages(manifest),
+            config_namespaces: declared_config_namespaces(manifest),
+            outside_contest: declared_outside_contest(manifest),
         }
     }
 }
@@ -2834,11 +2901,13 @@ mod tests {
             serde_json::json!({"visibility": false, "contest_types": ["x"]}),
             serde_json::json!({
                 "visibility": false, "contest_types": [], "problem_types": [], "checker_formats": [],
-                "languages": [], "unchecked_problem_types": [], "hooks": [], "judging_inputs": [], "checker_languages": [], "host_locale": null,
+                "languages": [], "unchecked_problem_types": [], "hooks": [], "judging_inputs": [], "checker_languages": [], "config_namespaces": [], "outside_contest": [], "host_locale": null,
             }),
             serde_json::json!({
                 "visibility": "no", "contest_types": [], "problem_types": [], "checker_formats": [],
                 "languages": [], "unchecked_problem_types": [], "hooks": [], "judging_inputs": [], "checker_languages": [],
+            "config_namespaces": [],
+            "outside_contest": [],
             }),
             serde_json::json!([]),
         ] {
@@ -2862,6 +2931,11 @@ mod tests {
             }],
             judging_inputs: vec!["checker".into()],
             checker_languages: vec![],
+            config_namespaces: vec![DeclaredNamespace {
+                namespace: "x".into(),
+                scopes: vec!["problem".into()],
+            }],
+            outside_contest: vec![plugin_core::manifest::VisibilityKind::Problem],
         };
         write(serde_json::to_value(&whole).unwrap())
             .await

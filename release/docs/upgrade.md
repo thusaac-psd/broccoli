@@ -64,6 +64,8 @@ This release is one of them. Its migrations that are not additive:
 - `m0017_plugin_governs_shape`: adds a check on what a plugin governs, which
   rows the previous release writes do not meet.
 - `m0019_replica_provides`: renames a column of the server replica table.
+- `m0025_plugin_governs_declarations`: adds two keys to what a plugin governs,
+  which rows the previous release writes lack.
 
 Stop every server before the first one of this release starts.
 

@@ -547,6 +547,8 @@ async fn record_plugin_elsewhere(
         "hooks": [],
         "judging_inputs": [],
         "checker_languages": [],
+        "config_namespaces": [],
+        "outside_contest": [],
     });
     app.db
         .execute_raw(Statement::from_sql_and_values(

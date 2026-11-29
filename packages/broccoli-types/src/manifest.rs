@@ -253,6 +253,48 @@ pub enum HookMode {
 pub struct ServerQuery {
     pub topic: String,
     pub function: String,
+    /// For a `visibility` query: the kinds of resource it decides when they
+    /// are read outside any contest, through the problemset (a problem part
+    /// of a problem one of its contests holds, a submission made outside a
+    /// contest). While the plugin cannot answer, such a read of a declared
+    /// kind is withheld, failing closed; a read of a kind it does not declare
+    /// follows the host's rules alone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub outside_contest: Vec<VisibilityKind>,
+}
+
+/// A kind of resource the visibility kernel decides ([`ServerQuery::outside_contest`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VisibilityKind {
+    Problem,
+    Sample,
+    Attachment,
+    Submission,
+}
+
+impl VisibilityKind {
+    /// The kind a visibility query names `kind`, if it names one.
+    pub fn of(kind: &str) -> Option<Self> {
+        [
+            Self::Problem,
+            Self::Sample,
+            Self::Attachment,
+            Self::Submission,
+        ]
+        .into_iter()
+        .find(|k| k.as_str() == kind)
+    }
+
+    /// The kind as the visibility query names a resource's `kind`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Problem => "problem",
+            Self::Sample => "sample",
+            Self::Attachment => "attachment",
+            Self::Submission => "submission",
+        }
+    }
 }
 
 /// A `[[server.timers]]` declaration: the function invoked when one of this

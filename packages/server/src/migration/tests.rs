@@ -625,6 +625,8 @@ async fn the_checker_language_is_derived_by_the_one_rule() {
             "checker_formats": ["testlib", "other"], "languages": [],
             "unchecked_problem_types": [], "hooks": [], "judging_inputs": [],
             "checker_languages": languages,
+        "config_namespaces": [],
+        "outside_contest": [],
         })
         .to_string()
     };
@@ -764,6 +766,8 @@ async fn work_whose_checker_language_plugin_is_disabled_is_parked_until_it_is_en
                 "checker_formats": ["lines"], "languages": [],
                 "unchecked_problem_types": [], "hooks": [], "judging_inputs": [],
                 "checker_languages": languages,
+            "config_namespaces": [],
+            "outside_contest": [],
             })
         )
     };
@@ -777,6 +781,8 @@ async fn work_whose_checker_language_plugin_is_disabled_is_parked_until_it_is_en
                 "checker_formats": [], "languages": ["checker-cpp"],
                 "unchecked_problem_types": [], "hooks": [], "judging_inputs": [],
                 "checker_languages": [],
+            "config_namespaces": [],
+            "outside_contest": [],
             })
         )
     };
@@ -864,11 +870,15 @@ async fn every_change_to_a_problems_judging_inputs_counts_in_its_version() {
             "visibility": false, "contest_types": ["judge"], "problem_types": [],
             "checker_formats": [], "languages": [], "unchecked_problem_types": [],
             "hooks": [], "judging_inputs": ["checker"], "checker_languages": [],
+        "config_namespaces": [],
+        "outside_contest": [],
         }),
         display = serde_json::json!({
             "visibility": false, "contest_types": [], "problem_types": [],
             "checker_formats": [], "languages": [], "unchecked_problem_types": [],
             "hooks": [], "judging_inputs": [], "checker_languages": [],
+        "config_namespaces": [],
+        "outside_contest": [],
         }),
     ))
     .await;
