@@ -5,6 +5,7 @@ import {
   getStatusLabel,
   SUBMISSION_STATUS_FILTER_OPTIONS,
   type SubmissionStatusFilterValue,
+  submissionViewKeys,
   toSubmissionStatus,
 } from '@broccoli/web-sdk/submission';
 import {
@@ -19,7 +20,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router';
 
 import { useContestProblems } from '@/features/contest/hooks/use-contest-problems';
-import { fetchSupportedLanguages } from '@/features/problem/api/fetch-supported-languages';
+import { useSupportedLanguages } from '@/features/problem/hooks/use-supported-languages';
 import {
   fetchAllPages,
   MAX_PER_PAGE,
@@ -27,6 +28,7 @@ import {
 import { fetchContestSubmissions } from '@/features/submission/api/fetch-contest-submissions';
 import { useBulkRejudge } from '@/features/submission/hooks/use-bulk-rejudge';
 import { useCursorPages } from '@/features/submission/hooks/use-cursor-pages';
+import { filterOptions } from '@/features/submission/utils/filter-options';
 
 import { BulkRejudgeBar, BulkRejudgeToggle } from './BulkRejudge';
 import { SubmissionListPager } from './SubmissionListPager';
@@ -127,13 +129,9 @@ export function ContestSubmissions({ contestId }: { contestId: number }) {
   );
 
   // Filter options only; the list itself reports its own failure.
-  const problems = useContestProblems(contestId).data;
+  const problems = useContestProblems(contestId);
 
-  const { data: supportedLanguages } = useQuery({
-    queryKey: ['supported-languages'],
-    queryFn: () => fetchSupportedLanguages(apiClient),
-    staleTime: 5 * 60 * 1000,
-  });
+  const languages = useSupportedLanguages();
 
   const filters = {
     contestId,
@@ -142,15 +140,15 @@ export function ContestSubmissions({ contestId }: { contestId: number }) {
     status: toSubmissionStatus(appliedStatus),
   };
   const submissionsQuery = useQuery({
-    queryKey: [
-      'contest-submissions-table',
+    queryKey: submissionViewKeys.list(
+      'contest',
       String(contestId),
       String(appliedProblemId ?? 'all'),
       String(appliedLanguage ?? 'all'),
       appliedStatus,
       pages.cursor,
       viewerKey,
-    ],
+    ),
     enabled: !!user,
     queryFn: () =>
       fetchContestSubmissions(apiClient, {
@@ -163,7 +161,7 @@ export function ContestSubmissions({ contestId }: { contestId: number }) {
   });
 
   const bulk = useBulkRejudge({
-    listKey: ['contest-submissions-table', String(contestId)],
+    listKey: submissionViewKeys.list('contest', String(contestId)),
     filterKey: ['contest', filters],
     fetchMatching: () =>
       fetchAllPages((cursor) =>
@@ -180,25 +178,34 @@ export function ContestSubmissions({ contestId }: { contestId: number }) {
   const pagination = submissionsQuery.data?.pagination;
 
   const problemOptions = useMemo(
-    () => [
-      { value: 'all', label: t('submissions.filters.allProblems') },
-      ...(problems ?? []).map((p) => ({
-        value: String(p.problem_id),
-        label: `${p.label}. ${p.problem_title}`,
-      })),
-    ],
-    [problems, t],
+    () =>
+      filterOptions(
+        {
+          all: t('submissions.filters.allProblems'),
+          allUnavailable: t('submissions.filters.allProblemsUnavailable'),
+        },
+        problems.data?.map((p) => ({
+          value: String(p.problem_id),
+          label: `${p.label}. ${p.problem_title}`,
+        })),
+        problems.isError,
+        appliedProblemId ? String(appliedProblemId) : null,
+      ),
+    [problems.data, problems.isError, appliedProblemId, t],
   );
 
   const languageOptions = useMemo(
-    () => [
-      { value: 'all', label: t('submissions.filters.allLanguages') },
-      ...(supportedLanguages ?? []).map((l) => ({
-        value: l.id,
-        label: l.name,
-      })),
-    ],
-    [supportedLanguages, t],
+    () =>
+      filterOptions(
+        {
+          all: t('submissions.filters.allLanguages'),
+          allUnavailable: t('submissions.filters.allLanguagesUnavailable'),
+        },
+        languages.data?.map((l) => ({ value: l.id, label: l.name })),
+        languages.isError,
+        appliedLanguage ?? null,
+      ),
+    [languages.data, languages.isError, appliedLanguage, t],
   );
 
   const statusOptions = useMemo(

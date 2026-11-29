@@ -1,6 +1,6 @@
 import { expect, type Page, test } from '@playwright/test';
 
-import { mockApi, NOW, runClockUntil } from './api';
+import { mockApi, NOW, PLUGIN_ROUTES, runClockUntil } from './api';
 
 // A contest-format plugin's scoreboard and contest card say when they cannot
 // load or refresh: a failed call never reads as "this contest has no
@@ -19,6 +19,19 @@ async function open(page: Page, plugin: 'icpc' | 'ioi' | 'codelink-bracket') {
   await page.clock.install({ time: NOW });
   await mockApi(page, 'contestant', { plugins: [plugin] });
 }
+
+test('an IOI scoreboard names its columns as the contest labels its problems', async ({
+  page,
+}) => {
+  await open(page, 'ioi');
+  await page.goto('/contests/4/rankings');
+  await expect(
+    page.getByRole('columnheader', { name: 'C', exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole('columnheader', { name: 'A', exact: true }),
+  ).toHaveCount(0);
+});
 
 test('an ICPC scoreboard whose contest info fails still shows the board', async ({
   page,
@@ -51,9 +64,9 @@ test('an IOI scoreboard that cannot load says so, with a retry', async ({
   await page.route(`${IOI}/**`, (route) => route.fulfill(UNAVAILABLE));
   await page.goto('/contests/4/rankings');
   await runClockUntil(page, () =>
-    expect(page.getByRole('button', { name: 'Retry' })).toBeVisible({
-      timeout: 500,
-    }),
+    expect(
+      page.getByRole('button', { name: 'Retry', exact: true }),
+    ).toBeVisible({ timeout: 500 }),
   );
   await expect(page.getByText(NO_SCOREBOARD)).toHaveCount(0);
 });
@@ -78,9 +91,9 @@ test('the IOI contest card whose info cannot load says so, with a retry', async 
   await page.route(`${IOI}/info`, (route) => route.fulfill(UNAVAILABLE));
   await page.goto('/contests/4');
   await runClockUntil(page, () =>
-    expect(page.getByRole('button', { name: 'Retry' })).toBeVisible({
-      timeout: 500,
-    }),
+    expect(
+      page.getByRole('button', { name: 'Retry', exact: true }),
+    ).toBeVisible({ timeout: 500 }),
   );
 });
 
@@ -122,3 +135,36 @@ test('a Codelink bracket whose refreshes fail keeps the bracket and says it is n
   );
   await expect(bracket).toBeVisible();
 });
+
+for (const [plugin, path, url] of [
+  ['icpc', '/contests/1/rankings', `${ICPC}/standings`],
+  ['ioi', '/contests/4/rankings', `${IOI}/scoreboard`],
+] as const) {
+  test(`an ${plugin.toUpperCase()} scoreboard opened before the start shows the contest once it starts`, async ({
+    page,
+  }) => {
+    await open(page, plugin);
+    let started = false;
+    await page.route(url, (route) => {
+      if (started) return route.fallback();
+      const path = new URL(route.request().url()).pathname.replace(
+        /^\/api\/v1/,
+        '',
+      );
+      const live = PLUGIN_ROUTES.find(([, pattern]) => pattern.test(path));
+      const board = live?.[2](new URL(route.request().url()), 'contestant', []);
+      return route.fulfill({
+        json: { ...(board as object), phase: 'before', rows: [], rankings: [] },
+      });
+    });
+    await page.goto(path);
+    await expect(page.getByText(/not started/i).first()).toBeVisible();
+
+    started = true;
+    await runClockUntil(page, () =>
+      expect(page.getByRole('cell', { name: 'Alice' })).toBeVisible({
+        timeout: 500,
+      }),
+    );
+  });
+}

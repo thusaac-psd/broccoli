@@ -1,19 +1,20 @@
 import {
+  errorCodeText,
   errorKind,
-  judgeErrorText,
   useErrorMessage,
 } from '@broccoli/web-sdk/api';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { Slot } from '@broccoli/web-sdk/slot';
 import {
   parseSubmissionError,
+  progressLabel,
   type Submission,
+  submissionPhase,
   withheldLabel,
 } from '@broccoli/web-sdk/submission';
 import { TextPreview } from '@broccoli/web-sdk/ui';
 import { Timer, XCircle } from 'lucide-react';
 
-import { submissionPhase } from '../utils/phase';
 import { ReadOnlyCodeViewer } from './ReadOnlyCodeViewer';
 import { SubmissionTestCases } from './SubmissionTestCases';
 
@@ -46,8 +47,7 @@ export function SubmissionResult({
     (!submission && isSubmitting) ||
     (phase === 'judging' && status !== 'Running')
   ) {
-    const statusLabel =
-      status === 'Compiling' ? t('result.compiling') : t('result.judging');
+    const statusLabel = progressLabel(status, t);
 
     return (
       <div className="flex items-center justify-center h-32">
@@ -83,7 +83,7 @@ export function SubmissionResult({
           role="status"
           className="py-6 text-center text-sm text-muted-foreground"
         >
-          {withheldLabel(submission.withheld, t)}
+          {withheldLabel(submission.withheld, { t, lookup })}
         </div>
       )}
 
@@ -111,7 +111,7 @@ export function SubmissionResult({
           </div>
           <p className="text-destructive">
             {(result.error_code &&
-              judgeErrorText(result.error_code, { lookup })) ||
+              errorCodeText(result.error_code, { lookup })) ||
               t('result.systemErrorGeneric', {
                 reference: result.judgement_id ?? submission.id,
               })}

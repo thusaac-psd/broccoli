@@ -4,22 +4,30 @@ import {
   useErrorMessage,
 } from '@broccoli/web-sdk/api';
 import { useSessionView } from '@broccoli/web-sdk/auth';
-import { isAlreadyDone, useIdempotentRequest } from '@broccoli/web-sdk/hooks';
+import {
+  isAlreadyDone,
+  REGISTRIES_QUERY_KEY,
+  useIdempotentRequest,
+} from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import {
   type CodeRun,
-  isTerminalStatus,
   type Submission,
+  submissionViewKeys,
+  useSubmissionVisibilityChange,
 } from '@broccoli/web-sdk/submission';
 import { sleep } from '@broccoli/web-sdk/utils';
 import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
+import { contestQueryKey } from '@/features/contest/hooks/use-contest-info';
 import { pairFanOutSubmissions } from '@/features/submission/hooks/fan-out-response';
 import {
   entriesReducer,
+  entryInProgress,
   type EntryResult,
+  isOutageRefusal,
   pollEntry,
   type PollResponse,
   pollTarget,
@@ -31,13 +39,9 @@ export type { SubmissionEntry } from '@/features/submission/hooks/submission-ent
 
 const submissionResult = (submission: Submission): EntryResult => ({
   submission,
-  terminal: isTerminalStatus(submission.status),
 });
 
-const codeRunResult = (codeRun: CodeRun): EntryResult => ({
-  codeRun,
-  terminal: isTerminalStatus(codeRun.status),
-});
+const codeRunResult = (codeRun: CodeRun): EntryResult => ({ codeRun });
 
 interface SubmissionFile {
   filename: string;
@@ -135,7 +139,7 @@ export function useSubmissions({
           ? { ok: false, status: res.response.status, error: res.error }
           : { ok: true, result: submissionResult(res.data) };
       };
-      void pollEntry(entryId, poller.signal, {
+      void pollEntry(entryId, target.pace, poller.signal, {
         fetch: fetchOnce,
         sleep,
         dispatch,
@@ -152,6 +156,50 @@ export function useSubmissions({
     };
   }, []);
 
+  // A settled entry stops polling, a hidden one too: when a plugin says what
+  // the viewer may see of its submission changed (a token unlocked it), read
+  // it once more.
+  useSubmissionVisibilityChange((submissionId) => {
+    const settled = entries.some(
+      (e) =>
+        e.status === 'done' && !e.isRun && e.submission?.id === submissionId,
+    );
+    if (!settled) return;
+    void apiClient
+      .GET('/submissions/{id}', { params: { path: { id: submissionId } } })
+      .then((res) => {
+        if (res.data) {
+          dispatch({
+            type: 'reread',
+            submissionId,
+            result: submissionResult(res.data),
+          });
+        }
+      })
+      // A read that fails leaves the entry as it was; the submission's own
+      // page and lists read it again too.
+      .catch(() => {});
+  });
+
+  // A submit or run refused because a plugin it needs is out means the
+  // page's view of what is open is stale (opened before a disable, say):
+  // the contest, the problem (its closure and closed languages) and the
+  // registries are read again, so the page closes submissions, with the
+  // plugin named, or shows them open.
+  const rereadOutage = useCallback(
+    (err: unknown) => {
+      if (!isOutageRefusal(err)) return;
+      if (contestId) {
+        void queryClient.invalidateQueries({
+          queryKey: contestQueryKey(contestId),
+        });
+      }
+      void queryClient.invalidateQueries({ queryKey: ['problem', problemId] });
+      void queryClient.invalidateQueries({ queryKey: REGISTRIES_QUERY_KEY });
+    },
+    [contestId, problemId, queryClient],
+  );
+
   const submit = useCallback(
     async (
       files: SubmissionFile[],
@@ -163,14 +211,18 @@ export function useSubmissions({
       const invalidateSubmissionLists = () => {
         if (contestId) {
           queryClient.invalidateQueries({
-            queryKey: ['contest-submissions-table', String(contestId)],
+            queryKey: submissionViewKeys.list('contest', String(contestId)),
           });
         }
         queryClient.invalidateQueries({
-          queryKey: ['problem-recent-submissions', contestId, problemId],
+          queryKey: submissionViewKeys.list(
+            'problem-recent',
+            contestId,
+            problemId,
+          ),
         });
         queryClient.invalidateQueries({
-          queryKey: ['admin-submissions-table'],
+          queryKey: submissionViewKeys.list('admin'),
         });
       };
 
@@ -285,6 +337,7 @@ export function useSubmissions({
           placeholderEntries.forEach((placeholder) =>
             dispatch({ type: 'rejected', id: placeholder.id, error: err }),
           );
+          rereadOutage(err);
           toast.error(errorMessage(err, t('toast.submission.error')));
         }
         return;
@@ -375,6 +428,7 @@ export function useSubmissions({
           return;
         }
         dispatch({ type: 'rejected', id: entryId, error: err });
+        rereadOutage(err);
         toast.error(errorMessage(err, t('toast.submission.error')));
       }
     },
@@ -384,6 +438,7 @@ export function useSubmissions({
       errorMessage,
       problemId,
       queryClient,
+      rereadOutage,
       sendIdempotent,
       t,
     ],
@@ -446,18 +501,17 @@ export function useSubmissions({
         toast.success(t('toast.submission.running'));
       } catch (err) {
         dispatch({ type: 'rejected', id: entryId, error: err });
+        rereadOutage(err);
         toast.error(errorMessage(err, t('toast.submission.runError')));
       }
     },
-    [apiClient, contestId, errorMessage, problemId, t],
+    [apiClient, contestId, errorMessage, problemId, rereadOutage, t],
   );
 
   const submissionEntries = entries.filter((e) => !e.isRun);
   const latestRun = entries.find((e) => e.isRun) ?? null;
 
-  const isAnySubmitting = entries.some(
-    (e) => e.status === 'submitting' || e.status === 'polling',
-  );
+  const isAnySubmitting = entries.some(entryInProgress);
 
   // A new problem starts with no entries; their pollers stop with them.
   useEffect(() => {

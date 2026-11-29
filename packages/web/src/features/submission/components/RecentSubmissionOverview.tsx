@@ -1,10 +1,11 @@
 import { useErrorMessage } from '@broccoli/web-sdk/api';
+import type { QueryFailure } from '@broccoli/web-sdk/hooks';
 import { useFormat, useTranslation } from '@broccoli/web-sdk/i18n';
-import type {
-  ShownStatus,
-  SubmissionSummary,
-  Verdict,
-  Withheld,
+import {
+  getVerdictBadge,
+  type RowOutcome,
+  type ShownStatus,
+  type SubmissionSummary,
 } from '@broccoli/web-sdk/submission';
 import { Badge, QueryErrorState } from '@broccoli/web-sdk/ui';
 import { formatKibibytes } from '@broccoli/web-sdk/utils';
@@ -13,7 +14,6 @@ import { useSubmissionNavigation } from '@/features/submission/hooks/use-submiss
 import type { SubmissionEntry } from '@/features/submission/hooks/use-submissions';
 
 import { getSubmissionScoreDisplay } from '../utils/score-display';
-import { getVerdictBadge } from '../utils/verdict';
 import { PinnedSubmissionGroup } from './PinnedSubmissionGroup';
 import { SubmissionRejection } from './SubmissionResult';
 
@@ -23,7 +23,7 @@ interface RecentSubmissionOverviewProps {
   entries: SubmissionEntry[];
   history: SubmissionSummary[];
   /** Set when the earlier submissions could not be loaded. */
-  historyError?: { error: unknown; retry: () => void } | null;
+  historyError?: QueryFailure | null;
   isSubmitting?: boolean;
   visibleCount?: number;
   linkBuilder?: (submissionId: number) => string;
@@ -33,9 +33,7 @@ interface OverviewRow {
   key: string;
   submissionId: number | null;
   pendingOrder: number;
-  status: ShownStatus;
-  withheld: Withheld | null;
-  verdict: Verdict | null;
+  outcome: RowOutcome;
   score: number | null;
   createdAt: string | null;
   timeUsed: number | null;
@@ -52,7 +50,9 @@ function getEntryStatus(entry: SubmissionEntry): ShownStatus {
       return 'Pending';
     case 'polling':
       return 'Running';
-    default:
+    case 'done':
+    case 'error':
+    case 'rejected':
       return 'Pending';
   }
 }
@@ -82,7 +82,7 @@ export function RecentSubmissionOverview({
   visibleCount = DEFAULT_VISIBLE_COUNT,
   linkBuilder,
 }: RecentSubmissionOverviewProps) {
-  const { t } = useTranslation();
+  const { t, lookup } = useTranslation();
   const errorMessage = useErrorMessage();
   const format = useFormat();
   const { openSubmission } = useSubmissionNavigation();
@@ -116,9 +116,12 @@ export function RecentSubmissionOverview({
       key: `history-${item.id}`,
       submissionId: item.id,
       pendingOrder: 0,
-      status: item.status,
-      withheld: item.withheld ?? null,
-      verdict: (item.verdict as Verdict | null) ?? null,
+      outcome: {
+        status: item.status,
+        withheld: item.withheld ?? null,
+        parked_by: item.parked_by ?? null,
+        verdict: item.verdict ?? null,
+      },
       score: item.score ?? null,
       createdAt: item.created_at,
       timeUsed: item.time_used ?? null,
@@ -157,9 +160,12 @@ export function RecentSubmissionOverview({
         key: `entry-${entry.id}`,
         submissionId: null,
         pendingOrder: entry.id,
-        status: getEntryStatus(entry),
-        withheld: null,
-        verdict: null,
+        outcome: {
+          status: getEntryStatus(entry),
+          withheld: null,
+          parked_by: null,
+          verdict: null,
+        },
         score: null,
         createdAt: null,
         timeUsed: null,
@@ -173,9 +179,12 @@ export function RecentSubmissionOverview({
       key: `submission-${sub.id}`,
       submissionId: sub.id,
       pendingOrder: 0,
-      status: sub.status,
-      withheld: sub.withheld ?? null,
-      verdict: sub.result?.verdict ?? null,
+      outcome: {
+        status: sub.status,
+        withheld: sub.withheld ?? null,
+        parked_by: sub.parked_by ?? null,
+        verdict: sub.result?.verdict ?? null,
+      },
       score: sub.result?.score ?? null,
       createdAt: sub.created_at,
       timeUsed: sub.result?.time_used ?? null,
@@ -208,8 +217,7 @@ export function RecentSubmissionOverview({
         {historyError && !isSubmitting ? (
           <QueryErrorState
             className="py-4"
-            error={historyError.error}
-            retry={historyError.retry}
+            state={historyError}
             failure={t('submissions.loadFailed')}
           />
         ) : (
@@ -242,9 +250,16 @@ export function RecentSubmissionOverview({
           />
         ))}
         {mergedRows.map((row) => {
-          const { label, variant } = getVerdictBadge(row, t);
+          const { label, variant } = getVerdictBadge(row.outcome, {
+            t,
+            lookup,
+          });
           const scoreToneClass = getScoreToneClass(variant);
-          const scoreDisplay = getSubmissionScoreDisplay(row, row.score, t);
+          const scoreDisplay = getSubmissionScoreDisplay(
+            row.outcome,
+            row.score,
+            t,
+          );
           const canOpen = row.submissionId != null && !!linkBuilder;
 
           return (

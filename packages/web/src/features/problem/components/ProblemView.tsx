@@ -1,6 +1,13 @@
 import { useApiClient, useErrorMessage } from '@broccoli/web-sdk/api';
 import { useAuth, useAuthReady, viewerCacheKey } from '@broccoli/web-sdk/auth';
-import { useRegistries } from '@broccoli/web-sdk/hooks';
+import {
+  loadedData,
+  PLUGIN_OUTAGE_POLL_MS,
+  pollInterval,
+  registryChoices,
+  useQueryState,
+  useRegistries,
+} from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { PROBLEM_EDIT, SYSTEM_ADMIN } from '@broccoli/web-sdk/permissions';
 import {
@@ -8,7 +15,11 @@ import {
   useProblemPresentation,
 } from '@broccoli/web-sdk/problem';
 import type { SubmissionSummary } from '@broccoli/web-sdk/submission';
-import { SubmitGatingProvider } from '@broccoli/web-sdk/submission';
+import {
+  submissionViewKeys,
+  SubmitGatingProvider,
+  useSubmitGate,
+} from '@broccoli/web-sdk/submission';
 import { QueryErrorState } from '@broccoli/web-sdk/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useState } from 'react';
@@ -17,13 +28,15 @@ import { toast } from 'sonner';
 
 import type { EditorFile } from '@/components/CodeEditor';
 import { ContestRegisterGate } from '@/features/contest/components/ContestRegisterGate';
-import { PluginOutageNotice } from '@/features/contest/components/PluginOutageNotice';
+import { SubmitClosureNotice } from '@/features/contest/components/PluginOutageNotice';
 import { useContestInfo } from '@/features/contest/hooks/use-contest-info';
 import { useContestProblems } from '@/features/contest/hooks/use-contest-problems';
+import { useProblemLanguages } from '@/features/problem/hooks/use-supported-languages';
 import { useRestoreSubmissionScroll } from '@/features/submission/hooks/use-submission-navigation';
 import { useSubmissions } from '@/features/submission/hooks/use-submissions';
 
 import { fetchProblem, fetchSampleCase } from '../api/problem-scope';
+import { problemClosed, submitClosure } from '../utils/submit-closure';
 import { ProblemCodingTab } from './ProblemCodingTab';
 import { ProblemContentTabs, type ProblemViewTab } from './ProblemContentTabs';
 import { ProblemDescriptionTab } from './ProblemDescriptionTab';
@@ -60,6 +73,7 @@ export default function ProblemView({
     presentation.allowedProblemIds === null ||
     presentation.allowedProblemIds.includes(problemId);
   const queryClient = useQueryClient();
+  const scope = contestId ? 'contest' : 'practice';
   const viewerKey = viewerCacheKey(user);
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -69,7 +83,7 @@ export default function ProblemView({
   const [contestType, setContestType] = useState<string | undefined>(undefined);
   const [targetWorkers, setTargetWorkers] = useState<string[]>([]);
   const apiClient = useApiClient();
-  const { data: registries } = useRegistries();
+  const registries = useQueryState(useRegistries());
   const canPinWorker = !!user?.permissions.includes(SYSTEM_ADMIN);
 
   const rawTab = searchParams.get('tab');
@@ -102,17 +116,48 @@ export default function ProblemView({
     setTargetWorkers([]);
   }, [problemId]);
 
+  // What the server serves of a contest problem depends on whether the
+  // contest's plugin is out (it withholds what the plugin governs), so the
+  // problem is read again whenever the polled contest says that changed. A
+  // problem on its own keeps the key the submission page shares.
+  const problemKey = contestId
+    ? [
+        'problem',
+        problemId,
+        contestId,
+        viewerKey,
+        contest?.plugin_outage?.state ?? null,
+      ]
+    : ['problem', problemId, null, viewerKey];
   const problemQuery = useQuery({
-    queryKey: ['problem', problemId, contestId ?? null, viewerKey],
+    queryKey: problemKey,
     enabled: authReady && allowed && Number.isFinite(problemId),
     queryFn: ({ signal }) =>
       fetchProblem(apiClient, problemId, contestId, signal),
+    // While a plugin its submissions need is out, asked whether it is back,
+    // so the page opens submissions again once it is (a contest's own
+    // outage is polled by `useContestInfo`).
+    refetchInterval: pollInterval<Awaited<ReturnType<typeof fetchProblem>>>(
+      (problem) =>
+        problemClosed(scope, problem) ? PLUGIN_OUTAGE_POLL_MS : false,
+    ),
   });
-  const { data: problem, isLoading, error } = problemQuery;
-  // A contest problem is out with its contest's plugin; a problem on its own
-  // with the plugin of the contest type its practice submit uses.
-  const outage = contestId ? contest?.plugin_outage : problem?.plugin_outage;
-  const outageOf = contestId ? 'contest' : 'problem';
+  const { data: problem, error } = problemQuery;
+  // A first load that failed shows its failure while it is asked again.
+  const problemState = useQueryState(problemQuery);
+  const isLoading = problemState.status === 'loading';
+  // The languages open to write in, which the editor offers, read from the
+  // same answers as the closure: with none open there is nothing to submit.
+  const languagesQuery = useProblemLanguages(problem);
+  const languages = useQueryState(languagesQuery);
+  const closure = submitClosure(
+    scope,
+    contest?.plugin_outage,
+    problem,
+    languagesQuery.data,
+  );
+  // What the contest's plugin governs of the problem is withheld with it.
+  const contestOutage = closure?.kind === 'contest' ? closure.outage : null;
 
   useEffect(() => {
     if (allowed || !user) return;
@@ -127,10 +172,15 @@ export default function ProblemView({
 
   useRestoreSubmissionScroll(!isLoading);
   // Only for the problem's label; the page does not depend on it.
-  const contestProblems = useContestProblems(contestId).data ?? [];
+  const contestProblems = useContestProblems(contestId).data;
 
   const historyQuery = useQuery<SubmissionSummary[]>({
-    queryKey: ['problem-recent-submissions', contestId, problemId, user?.id],
+    queryKey: submissionViewKeys.list(
+      'problem-recent',
+      contestId,
+      problemId,
+      user?.id,
+    ),
     enabled: Number.isFinite(problemId) && !!user,
     queryFn: async () => {
       if (!user) return [];
@@ -171,10 +221,9 @@ export default function ProblemView({
     },
   });
   const submissionHistory = historyQuery.data ?? [];
+  const historyState = useQueryState(historyQuery);
   const submissionHistoryError =
-    historyQuery.isError && !historyQuery.data
-      ? { error: historyQuery.error, retry: () => void historyQuery.refetch() }
-      : null;
+    historyState.status === 'error' ? historyState : null;
 
   const samplesQuery = useQuery<SampleContentMap>({
     queryKey: [
@@ -223,7 +272,9 @@ export default function ProblemView({
   });
   // A sample without inline content offers a download instead, so samples
   // still work when their content could not be loaded here.
-  const sampleContents = samplesQuery.data ?? NO_SAMPLE_CONTENTS;
+  const sampleContents = samplesQuery.isSuccess
+    ? samplesQuery.data
+    : NO_SAMPLE_CONTENTS;
 
   const submissions = useSubmissions({ problemId, contestId });
 
@@ -342,10 +393,14 @@ export default function ProblemView({
     ? `contest-${contestId}-problem-${problemId}`
     : `problem-${problemId}`;
 
-  const contestProblemLabel = contestId
-    ? contestProblems.find((item) => item.problem_id === problemId)?.label
-    : undefined;
-  const headerId = contestProblemLabel ?? (problem ? String(problem.id) : '—');
+  // In a contest the header names the problem by its label once the
+  // contest's problems load, and never by its id in the meantime.
+  const headerId = contestId
+    ? (contestProblems?.find((item) => item.problem_id === problemId)?.label ??
+      '—')
+    : problem
+      ? String(problem.id)
+      : '—';
   const submissionDetailLinkBuilder = useCallback(
     (submissionId: number) =>
       contestId
@@ -383,26 +438,24 @@ export default function ProblemView({
 
   // The contest says its plugin is out: what that plugin governs of the
   // problem is withheld, so there is nothing to wait for.
-  if (outage && !problem) {
+  if (contestOutage && !problem) {
     return (
       <div className="flex flex-col flex-1 min-h-0">
         <ProblemViewHeader
           problem={undefined}
           headerId={headerId}
           contestId={contestId}
-          withheld={<PluginOutageNotice outage={outage} of={outageOf} />}
+          withheld={<SubmitClosureNotice closure={closure} />}
         />
       </div>
     );
   }
 
-  if (error && !problem) {
+  if (problemState.status === 'error') {
     return (
       <QueryErrorState
         className="p-6"
-        error={error}
-        retry={() => void problemQuery.refetch()}
-        retrying={problemQuery.isFetching}
+        state={problemState}
         notFound={t('problem.notFound')}
         failure={t('problem.loadFailed')}
       />
@@ -429,6 +482,7 @@ export default function ProblemView({
 
   return (
     <SubmitGatingProvider>
+      <ProblemLoadedGate loaded={!!problem} />
       <div className="flex flex-col flex-1 min-h-0">
         {copiedNotice && (
           <div
@@ -444,11 +498,7 @@ export default function ProblemView({
           headerId={headerId}
           contestId={contestId}
         />
-        <PluginOutageNotice
-          outage={outage}
-          of={outageOf}
-          className="mx-4 mb-4 md:mx-6"
-        />
+        <SubmitClosureNotice closure={closure} className="mx-4 mb-4 md:mx-6" />
 
         <ProblemContentTabs
           activeTab={activeTab}
@@ -472,8 +522,8 @@ export default function ProblemView({
             </div>
           }
           codingContent={
-            // Submissions are refused while the contest's plugin is out.
-            outage ? null : (
+            // Submissions are refused while a plugin they need is out.
+            closure ? null : (
               <ContestRegisterGate contestId={contestId}>
                 <ProblemCodingTab
                   isCodeFullscreen={isCodeFullscreen}
@@ -487,9 +537,15 @@ export default function ProblemView({
                   contestType={effectiveContestType}
                   onContestTypeChange={!contestId ? setContestType : undefined}
                   contestTypes={
-                    !contestId ? (registries?.contest_types ?? []) : undefined
+                    !contestId
+                      ? registryChoices(
+                          loadedData(registries)?.contest_types,
+                          effectiveContestType,
+                        )
+                      : undefined
                   }
                   submissionFormat={problem?.submission_format}
+                  languages={languages}
                   latestSubmission={latestSubmission}
                   submissionHistory={submissionHistory}
                   submissionHistoryError={submissionHistoryError}
@@ -511,4 +567,10 @@ export default function ProblemView({
       </div>
     </SubmitGatingProvider>
   );
+}
+
+/** Holds Submit back until the problem it submits to has loaded. */
+function ProblemLoadedGate({ loaded }: { loaded: boolean }) {
+  useSubmitGate('problem-loaded', !loaded);
+  return null;
 }

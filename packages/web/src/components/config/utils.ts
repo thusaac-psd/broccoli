@@ -2,9 +2,38 @@ import type { ApiSchemas } from '@broccoli/web-sdk/api';
 
 import type { MessageKey } from '@/lib/i18n/catalog';
 
-import type { FieldProblem, JsonSchema, JsonSchemaProperty } from './types';
+import type {
+  FieldProblem,
+  InheritedConfig,
+  JsonSchema,
+  JsonSchemaProperty,
+} from './types';
 
-export { resolveInheritedValue } from '@broccoli/web-sdk/slot';
+export { inheritedValueOf } from '@broccoli/web-sdk/slot';
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * `override` laid over `base`, as the form shows its scope's own row over
+ * what the scope inherits while it is edited: a field `override` sets
+ * replaces the one in `base`, except that two objects merge field by field;
+ * a field it does not set keeps `base`'s. What a scope inherits is the
+ * server's to resolve (`InheritedConfig`); this only lays one row over it.
+ */
+export function deepMerge(
+  base: Record<string, unknown>,
+  override: Record<string, unknown>,
+): Record<string, unknown> {
+  const result = { ...base };
+  for (const [key, val] of Object.entries(override)) {
+    const below = result[key];
+    result[key] =
+      isObject(val) && isObject(below) ? deepMerge(below, val) : val;
+  }
+  return result;
+}
 
 export function extractDefaults(schema: JsonSchema): Record<string, unknown> {
   const result: Record<string, unknown> = {};
@@ -14,31 +43,6 @@ export function extractDefaults(schema: JsonSchema): Record<string, unknown> {
       result[key] = prop.default;
     } else if (prop.type === 'object' && prop.properties) {
       result[key] = extractDefaults(prop as JsonSchema);
-    }
-  }
-  return result;
-}
-
-export function deepMerge(
-  base: Record<string, unknown>,
-  override: Record<string, unknown>,
-): Record<string, unknown> {
-  const result = { ...base };
-  for (const [key, val] of Object.entries(override)) {
-    if (
-      val &&
-      typeof val === 'object' &&
-      !Array.isArray(val) &&
-      result[key] &&
-      typeof result[key] === 'object' &&
-      !Array.isArray(result[key])
-    ) {
-      result[key] = deepMerge(
-        result[key] as Record<string, unknown>,
-        val as Record<string, unknown>,
-      );
-    } else {
-      result[key] = val;
     }
   }
   return result;
@@ -151,11 +155,24 @@ function validateItems(
   itemSchema: JsonSchemaProperty,
   parentPath: string[],
   errors: Record<string, FieldProblem>,
+  key?: string,
 ): void {
   for (let i = 0; i < items.length; i++) {
     const itemPath = [...parentPath, String(i)];
     const item = items[i];
     if (itemSchema.type === 'object' && itemSchema.properties) {
+      // A new item has no stored secret to keep: one it requires is entered.
+      if (isNewItem(item, key)) {
+        for (const name of itemSchema.required ?? []) {
+          const field = itemSchema.properties[name];
+          const value = (item as Record<string, unknown>)[name];
+          if (field?.writeOnly && !isEntered(value)) {
+            errors[[...itemPath, name].join('.')] = {
+              key: 'config.validation.required',
+            };
+          }
+        }
+      }
       Object.assign(
         errors,
         validateAll(
@@ -204,7 +221,7 @@ export function validateAll(
       );
       Object.assign(errors, nested);
     } else if (prop.type === 'array' && prop.items && Array.isArray(value)) {
-      validateItems(value, prop.items, path, errors);
+      validateItems(value, prop.items, path, errors, prop['x-key']);
     } else {
       const err = validateField(value, prop);
       if (err) errors[dotPath] = err;
@@ -241,9 +258,10 @@ function messageParams(
 /** What a server field error says, in the UI language when its kind is known. */
 export function serverProblem(field: ServerFieldError): FieldProblem {
   switch (field.kind) {
-    case 'type':
-      if (TYPE_KEYS[field.expected]) return { key: TYPE_KEYS[field.expected] };
-      break;
+    case 'type': {
+      const key = TYPE_KEYS[field.expected];
+      return key ? { key } : serverWords(field);
+    }
     case 'min':
       return { key: 'config.validation.min', params: { min: field.limit } };
     case 'max':
@@ -266,14 +284,33 @@ export function serverProblem(field: ServerFieldError): FieldProblem {
       return { key: 'config.validation.unknownField' };
     case 'missing':
       return { key: 'config.validation.required' };
+    case 'secret_not_stored':
+      return { key: 'config.validation.secretNotStored' };
+    case 'secret_required':
+      return { key: 'config.validation.secretRequired' };
+    case 'namespace_undeclared':
+      return { key: 'config.validation.namespaceUndeclared' };
+    case 'duplicate_key':
+      return {
+        key: 'config.validation.duplicateKey',
+        params: { value: String(field.value) },
+      };
     case 'plugin':
       return {
         pluginKey: field.key ?? null,
         params: messageParams(field.params),
         message: field.message,
       };
+    default:
+      // Every kind the API names is said above, so a kind added to it fails
+      // the build here; one from a newer server reads in its own words.
+      field satisfies never;
+      return serverWords(field as ServerFieldError);
   }
-  // A kind this build does not know yet: the server's own words.
+}
+
+/** A field error said in the server's own words. */
+function serverWords(field: ServerFieldError): FieldProblem {
   return {
     key: 'plugins.config.serverFieldError',
     params: { message: field.message },
@@ -317,7 +354,251 @@ export function defaultForType(prop: JsonSchemaProperty): unknown {
       return prop.properties ? extractDefaults(prop as JsonSchema) : {};
     case 'array':
       return [];
-    default:
+    case undefined:
       return '';
   }
+}
+
+/** The words a boolean value reads as. */
+export interface BooleanWords {
+  yes: string;
+  no: string;
+}
+
+/**
+ * A config value as the form shows it wherever it names one (an option, an
+ * inherited value, a default): a boolean in words, anything else as text.
+ * `undefined` for a value with no such text (none, an object, a list).
+ */
+export function valueText(
+  value: unknown,
+  words: BooleanWords,
+): string | undefined {
+  if (value === undefined || value === null || typeof value === 'object') {
+    return undefined;
+  }
+  if (typeof value === 'boolean') return value ? words.yes : words.no;
+  return String(value);
+}
+
+/**
+ * What a field left at its default reads, as placeholder text: the default
+ * the server resolved for a top-level field (`inherited`), else the
+ * schema's, as [`valueText`] shows it.
+ */
+export function defaultText(
+  prop: JsonSchemaProperty,
+  path: readonly string[],
+  say: (value: unknown) => string | undefined,
+  inherited?: InheritedConfig,
+): string | undefined {
+  const [field] = path;
+  const resolved =
+    path.length === 1 && inherited?.fields?.[field] === 'default'
+      ? (inherited.config as Record<string, unknown> | null)?.[field]
+      : undefined;
+  const shown = resolved ?? prop.default;
+  return shown === undefined ? undefined : say(shown);
+}
+
+/**
+ * The field of a loaded array item that records the key it was saved
+ * under. A keyed array's secret belongs to the item, so the form tells the
+ * items it read from the server from those added since: an item whose key
+ * no longer matches (renamed, or removed and added again) is new, and none
+ * of a stored item's secrets is its own. Stripped before a write.
+ */
+export const SAVED = '$saved';
+
+/**
+ * What a write sends in place of a secret to clear it, typed by the API's
+ * `ClearSecret` schema, which the server's marker generates: a change on
+ * either side fails the build rather than silently clearing nothing.
+ */
+export const CLEAR_SECRET_MARKER: ApiSchemas['ClearSecret'] = { $clear: true };
+
+/** Whether `value` is the marker that clears a secret. */
+export function isClearMarker(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    Object.keys(value).length === 1 &&
+    Object.entries(CLEAR_SECRET_MARKER).every(([k, v]) => value[k] === v)
+  );
+}
+
+/** The field of the marker a read shows a set secret as. */
+const SECRET_REF: keyof ApiSchemas['KeptSecret'] = '$secret';
+
+/**
+ * Whether `value` is what a read shows a set secret as, typed by the API's
+ * `KeptSecret` schema: the stored secret's ref, which a write sends back at
+ * the same item to keep it.
+ */
+export function isSecretRef(value: unknown): value is ApiSchemas['KeptSecret'] {
+  return (
+    isRecord(value) &&
+    Object.keys(value).length === 1 &&
+    typeof value[SECRET_REF] === 'string'
+  );
+}
+
+/**
+ * The ref the stored secret at `path` of the form's `values` reads as, found
+ * in `stored` by identity: each item of a keyed array by the key it was
+ * saved under (`SAVED`), never by its row, so a field keeps its own item's
+ * secret wherever the item moved. `null` for an item added since the form
+ * read the config, or a secret none is stored for.
+ */
+export function storedRef(
+  stored: unknown,
+  values: unknown,
+  path: readonly string[],
+): ApiSchemas['KeptSecret'] | null {
+  let at: unknown = stored;
+  let value: unknown = values;
+  for (const segment of path) {
+    if (Array.isArray(value)) {
+      const item: unknown = value[Number(segment)];
+      const saved = isRecord(item) ? item[SAVED] : undefined;
+      if (saved === undefined || !Array.isArray(at)) return null;
+      at = at.find(
+        (candidate) => isRecord(candidate) && candidate[SAVED] === saved,
+      );
+      value = item;
+    } else {
+      at = isRecord(at) ? at[segment] : undefined;
+      value = isRecord(value) ? value[segment] : undefined;
+    }
+  }
+  return isSecretRef(at) ? at : null;
+}
+
+/** Whether a secret field holds a value typed into the form. */
+function isEntered(value: unknown): boolean {
+  return typeof value === 'string' && value !== '';
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** Whether `item` of a keyed array is new: not saved under its key. */
+export function isNewItem(item: unknown, key: string | undefined): boolean {
+  if (!key || !isRecord(item)) return false;
+  return item[SAVED] === undefined || item[SAVED] !== item[key];
+}
+
+/**
+ * `value` with every item of each keyed array `prop` holds marked as saved
+ * under its key ([`SAVED`]): what the form reads, or has just saved.
+ */
+export function markSaved(value: unknown, prop: JsonSchemaProperty): unknown {
+  if (Array.isArray(value)) {
+    const key = prop['x-key'];
+    return value.map((item) => {
+      const marked = prop.items ? markSaved(item, prop.items) : item;
+      return key && isRecord(marked) && typeof marked[key] === 'string'
+        ? { ...marked, [SAVED]: marked[key] }
+        : marked;
+    });
+  }
+  if (!isRecord(value) || !prop.properties) return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([name, field]) => {
+      const child = prop.properties?.[name];
+      return [name, child ? markSaved(field, child) : field];
+    }),
+  );
+}
+
+/**
+ * `value` as a write sends it: without the saved marks, and with each
+ * secret of a new item that holds nothing typed (blank, or the ref of the
+ * item it was renamed from) cleared: a ref keeps a secret only at the item
+ * a read showed it on, and a stored item of the same key holds none of the
+ * new item's.
+ */
+export function forWrite(
+  value: unknown,
+  prop: JsonSchemaProperty,
+  inNewItem = false,
+): unknown {
+  if (Array.isArray(value)) {
+    const key = prop['x-key'];
+    return value.map((item) =>
+      prop.items
+        ? forWrite(item, prop.items, inNewItem || isNewItem(item, key))
+        : item,
+    );
+  }
+  if (!isRecord(value) || !prop.properties) return value;
+  const out: Record<string, unknown> = {};
+  for (const [name, child] of Object.entries(prop.properties)) {
+    const field = value[name];
+    if (child.writeOnly && inNewItem && !isEntered(field)) {
+      out[name] = { ...CLEAR_SECRET_MARKER };
+    } else if (field !== undefined) {
+      out[name] = forWrite(field, child, inNewItem);
+    }
+  }
+  for (const [name, field] of Object.entries(value)) {
+    if (name !== SAVED && !(name in prop.properties)) out[name] = field;
+  }
+  return out;
+}
+
+/** `value` without the saved marks, as a plugin's slot component reads it. */
+export function unmarked(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(unmarked);
+  if (!isRecord(value)) return value;
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([name]) => name !== SAVED)
+      .map(([name, field]) => [name, unmarked(field)]),
+  );
+}
+
+/** One step of a field's path, as the form names it. */
+export type PathStep =
+  | { kind: 'field'; path: string[]; title: string }
+  | { kind: 'item'; label: string | null; index: number };
+
+/**
+ * The steps of the dot path `path` (`stations.0.token`) through `schema`
+ * and `values`: each field with its schema title (else its name), and each
+ * array item by its key field's value, `null` when it has none.
+ */
+export function pathSteps(
+  path: string,
+  schema: JsonSchemaProperty,
+  values: unknown,
+): PathStep[] {
+  const steps: PathStep[] = [];
+  const at: string[] = [];
+  let prop: JsonSchemaProperty | undefined = schema;
+  let value: unknown = values;
+  for (const segment of path.split('.').filter(Boolean)) {
+    at.push(segment);
+    if (/^\d+$/.test(segment) && prop?.type === 'array') {
+      const index = Number(segment);
+      value = Array.isArray(value) ? value[index] : undefined;
+      const key = prop['x-key'];
+      const named = key && isRecord(value) ? value[key] : undefined;
+      steps.push({
+        kind: 'item',
+        label: typeof named === 'string' && named !== '' ? named : null,
+        index,
+      });
+      prop = prop.items;
+    } else {
+      prop = prop?.properties?.[segment];
+      value = isRecord(value) ? value[segment] : undefined;
+      steps.push({
+        kind: 'field',
+        path: [...at],
+        title: prop?.title ?? segment,
+      });
+    }
+  }
+  return steps;
 }

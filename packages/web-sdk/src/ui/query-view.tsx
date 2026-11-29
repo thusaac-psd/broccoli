@@ -7,21 +7,25 @@ import {
 } from 'lucide-react';
 import type { ReactNode } from 'react';
 
-import { errorKind } from '@/api/errors';
+import { retryCanFix } from '@/api/errors';
 import { useErrorMessage } from '@/api/use-error-message';
 import { useSignIn } from '@/auth/sign-in';
-import { type QueryLike, useQueryState } from '@/hooks/query-state';
+import {
+  type QueryFailure,
+  type QueryLike,
+  useQueryState,
+} from '@/hooks/query-state';
 import { useTranslation } from '@/i18n';
 import { Button } from '@/ui/button';
 import { Skeleton } from '@/ui/skeleton';
 import { cn } from '@/utils';
 
 export interface QueryErrorStateProps {
-  error: unknown;
-  /** Fetch again; offered for failures a retry can fix. */
-  retry?: () => void;
-  /** A retry is under way. */
-  retrying?: boolean;
+  /**
+   * The failure, from `useQueryState`: shown from the first failed attempt,
+   * with its retry offered where one can help.
+   */
+  state: QueryFailure;
   /** What to say for a 404, e.g. "This submission does not exist". */
   notFound?: string;
   /** What failed, e.g. "Could not load the submissions". */
@@ -30,22 +34,20 @@ export interface QueryErrorStateProps {
 }
 
 /**
- * A failed fetch, said for what it is: a 401 asks the user to sign in and
- * comes back here afterwards, a 403 says they may not see it, a 404 says it
- * does not exist, and anything else (no connection, a busy or broken
- * server) says so and offers a retry.
+ * A failed fetch, said for what it is (`describeError`, so in the server's
+ * words where it gave a reason no pack translates): a 401 asks the user to
+ * sign in and comes back here afterwards, a 403 says they may not see it, a
+ * 404 says it does not exist, and anything else says so, offering a retry
+ * only where one can help (`retryCanFix`).
  */
 export function QueryErrorState({
-  error,
-  retry,
-  retrying = false,
+  state: { error, kind, retry, retrying },
   notFound,
   failure,
   className,
 }: QueryErrorStateProps) {
   const { t } = useTranslation();
   const errorMessage = useErrorMessage();
-  const kind = errorKind(error);
 
   const box = (icon: ReactNode, text: string, action?: ReactNode) => (
     <div
@@ -61,25 +63,28 @@ export function QueryErrorState({
     </div>
   );
   const iconClass = 'h-8 w-8 text-muted-foreground';
+  const described = errorMessage(error, failure ?? t('common.loadFailed'));
 
   switch (kind) {
     case 'unauthenticated':
       return <SignInPrompt className={className} />;
     case 'forbidden':
-      return box(
-        <Ban className={iconClass} aria-hidden />,
-        t('apiError.kind.forbidden'),
-      );
+      return box(<Ban className={iconClass} aria-hidden />, described);
     case 'notFound':
       return box(
         <FileQuestion className={iconClass} aria-hidden />,
-        notFound ?? t('apiError.kind.notFound'),
+        notFound ?? described,
       );
-    default:
+    case 'conflict':
+    case 'invalid':
+    case 'network':
+    case 'rateLimited':
+    case 'server':
+    case 'temporary':
       return box(
         <AlertTriangle className={iconClass} aria-hidden />,
-        errorMessage(error, failure ?? t('common.loadFailed')),
-        retry && (
+        described,
+        retryCanFix(kind) && (
           <Button
             variant="outline"
             size="sm"
@@ -231,13 +236,7 @@ export function QueryView<T>({
       return loading ?? <QueryLoading />;
     case 'error':
       return (
-        <QueryErrorState
-          error={state.error}
-          retry={state.retry}
-          retrying={state.retrying}
-          notFound={notFound}
-          failure={failure}
-        />
+        <QueryErrorState state={state} notFound={notFound} failure={failure} />
       );
     case 'empty':
       return (

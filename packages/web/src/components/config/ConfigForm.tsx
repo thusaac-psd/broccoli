@@ -13,21 +13,25 @@ import { useCallback, useMemo, useState } from 'react';
 import { RecordLoader } from '@/components/RecordLoader';
 
 import { SchemaFields } from './SchemaFields';
+import { StoredValues } from './stored-values';
 import type {
   ConfigScope,
   FieldProblem,
   InheritedConfig,
   JsonSchema,
 } from './types';
+import { useFieldName } from './use-field-name';
 import { useFieldProblemText } from './use-field-problem-text';
 import {
   deepMerge,
   extractDefaults,
+  forWrite,
   hasOwnDescendantValue,
   hasOwnValueAtPath,
-  resolveInheritedValue,
+  markSaved,
   serverFieldErrors,
   setAtPath,
+  unmarked,
   validateAll,
 } from './utils';
 
@@ -40,7 +44,11 @@ export interface ConfigFormProps {
   scope?: ConfigScope;
   inherited?: InheritedConfig;
   getConfig: () => Promise<Record<string, unknown>>;
-  putConfig: (config: Record<string, unknown>) => Promise<{ error?: unknown }>;
+  /** Writes `config`, answering the stored config as the server shows it
+   * (each set secret its ref) or the error. */
+  putConfig: (
+    config: Record<string, unknown>,
+  ) => Promise<{ error?: unknown; config?: Record<string, unknown> }>;
   deleteConfig: () => Promise<{ error?: unknown }>;
   invalidateQueryKeys?: string[][];
 }
@@ -93,17 +101,24 @@ function ConfigFormFields({
     [jsonSchema],
   );
 
-  const defaults = useMemo(() => {
-    if (!inherited) return schemaDefaults;
-    const merged = { ...schemaDefaults };
-    for (const key of Object.keys(merged)) {
-      const iv = resolveInheritedValue(key, inherited);
-      if (iv !== null) merged[key] = iv.value;
-    }
-    return merged;
-  }, [schemaDefaults, inherited]);
+  // What the scope shows where it stores nothing: what it inherits, as the
+  // server resolved it, else (the plugin-wide scope) the schema's defaults.
+  const defaults = useMemo(
+    () =>
+      inherited
+        ? {
+            ...schemaDefaults,
+            ...((inherited.config as Record<string, unknown> | null) ?? {}),
+          }
+        : schemaDefaults,
+    [schemaDefaults, inherited],
+  );
 
-  const [storedValues, setStoredValues] = useState(initialStored);
+  // Each item of a keyed array is marked with the key it was read under, so
+  // the form tells a saved item from one added (or renamed) since.
+  const [storedValues, setStoredValues] = useState(
+    () => markSaved(initialStored, jsonSchema) as Record<string, unknown>,
+  );
   // The form shows the stored config over the defaults (or the defaults
   // alone after "Defaults"), with the user's edits on top. Derived rather
   // than copied, so defaults that arrive later (inherited values) show up in
@@ -167,6 +182,16 @@ function ConfigFormFields({
     });
   }, []);
 
+  /** A refused field as the form names it: its titles and its items. */
+  const nameField = useFieldName();
+  function fieldName(path: string): string {
+    return nameField(
+      { pluginId, namespace: schema.namespace, schema: jsonSchema },
+      path,
+      values,
+    );
+  }
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
 
@@ -191,7 +216,8 @@ function ConfigFormFields({
       }
     }
 
-    const { error } = await putConfig(payload);
+    const written = forWrite(payload, jsonSchema) as Record<string, unknown>;
+    const { error, config: saved } = await putConfig(written);
 
     setLoading(false);
     if (error) {
@@ -203,7 +229,11 @@ function ConfigFormFields({
         fields: Object.entries(fieldErrors),
       });
     } else {
-      setStoredValues(payload);
+      // The server's answer: each secret it stores shows the ref it now
+      // holds, which the next save sends back to keep it.
+      setStoredValues(
+        markSaved(saved ?? {}, jsonSchema) as Record<string, unknown>,
+      );
       setFromDefaults(false);
       setEdits(new Map());
       setMessage({ type: 'success', text: t('plugins.config.saveSuccess') });
@@ -249,115 +279,117 @@ function ConfigFormFields({
   }
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-5">
-      {schema.description && (
-        <p className="text-sm text-muted-foreground leading-relaxed">
-          {pluginId
-            ? pluginText(
-                pluginKeys.configDescription(pluginId, schema.namespace),
-                schema.description,
-              )
-            : schema.description}
-        </p>
-      )}
+    <StoredValues value={storedValues}>
+      <form onSubmit={handleSubmit} className="space-y-5">
+        {schema.description && (
+          <p className="text-sm text-muted-foreground leading-relaxed">
+            {pluginId
+              ? pluginText(
+                  pluginKeys.configDescription(pluginId, schema.namespace),
+                  schema.description,
+                )
+              : schema.description}
+          </p>
+        )}
 
-      {pluginId && (
-        <Slot
-          name={`config.form.${pluginId}.${schema.namespace}`}
-          as="div"
-          slotProps={{
-            scope,
-            pluginId,
-            namespace: schema.namespace,
-            values,
-            storedValues,
-            schema: jsonSchema,
-            isUsingDefaultsOnly,
-            inherited,
-            hasExplicitValue: (path: string | string[]) =>
-              isExplicitValue(Array.isArray(path) ? path : [path]),
-          }}
-        />
-      )}
+        {pluginId && (
+          <Slot
+            name={`config.form.${pluginId}.${schema.namespace}`}
+            as="div"
+            slotProps={{
+              scope,
+              pluginId,
+              namespace: schema.namespace,
+              values: unmarked(values),
+              storedValues: unmarked(storedValues),
+              schema: jsonSchema,
+              isUsingDefaultsOnly,
+              inherited,
+              hasExplicitValue: (path: string | string[]) =>
+                isExplicitValue(Array.isArray(path) ? path : [path]),
+            }}
+          />
+        )}
 
-      {isUsingDefaultsOnly && (
-        <div className="rounded-lg border border-dashed bg-muted/40 px-4 py-3 text-sm text-muted-foreground">
-          {t('plugins.config.unsetNotice')}
+        {isUsingDefaultsOnly && (
+          <div className="rounded-lg border border-dashed bg-muted/40 px-4 py-3 text-sm text-muted-foreground">
+            {t('plugins.config.unsetNotice')}
+          </div>
+        )}
+
+        <div className="space-y-5">
+          <SchemaFields
+            schema={jsonSchema}
+            values={values}
+            rootValues={values}
+            path={[]}
+            updateValue={updateValue}
+            errors={errors}
+            pluginId={pluginId}
+            namespace={schema.namespace}
+            scope={scope}
+            isExplicitValue={isExplicitValue}
+            hasExplicitDescendant={hasExplicitDescendant}
+            isDirty={isDirty}
+            inherited={inherited}
+          />
         </div>
-      )}
 
-      <div className="space-y-5">
-        <SchemaFields
-          schema={jsonSchema}
-          values={values}
-          rootValues={values}
-          path={[]}
-          updateValue={updateValue}
-          errors={errors}
-          pluginId={pluginId}
-          namespace={schema.namespace}
-          scope={scope}
-          isExplicitValue={isExplicitValue}
-          hasExplicitDescendant={hasExplicitDescendant}
-          isDirty={isDirty}
-          inherited={inherited}
-        />
-      </div>
-
-      {message && (
-        <div
-          className={`rounded-lg px-4 py-3 text-sm ${
-            message.type === 'success'
-              ? 'bg-green-500/10 text-green-600 dark:text-green-400 border border-green-500/20'
-              : 'bg-destructive/10 text-destructive border border-destructive/20'
-          }`}
-        >
-          {message.text}
-          {message.fields && message.fields.length > 0 && (
-            <ul className="mt-1 list-disc pl-5">
-              {message.fields.map(([path, problem]) => (
-                <li key={path}>
-                  {path ? (
-                    <code className="font-mono text-xs">{path}</code>
-                  ) : null}
-                  {path ? ': ' : null}
-                  {problemText(problem)}
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      )}
-
-      <SheetFooter className="gap-2 sm:gap-0 pt-2">
-        <div className="flex gap-2 mr-auto">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={handleReset}
-            disabled={loading}
+        {message && (
+          <div
+            className={`rounded-lg px-4 py-3 text-sm ${
+              message.type === 'success'
+                ? 'bg-green-500/10 text-green-600 dark:text-green-400 border border-green-500/20'
+                : 'bg-destructive/10 text-destructive border border-destructive/20'
+            }`}
           >
-            <RotateCcw className="h-3.5 w-3.5 mr-1.5" />
-            {t('plugins.config.defaults')}
+            {message.text}
+            {message.fields && message.fields.length > 0 && (
+              <ul className="mt-1 list-disc pl-5">
+                {message.fields.map(([path, problem]) => (
+                  <li key={path}>
+                    {path ? (
+                      <span className="font-medium">{fieldName(path)}</span>
+                    ) : null}
+                    {path ? ': ' : null}
+                    {problemText(problem)}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+
+        <SheetFooter className="gap-2 sm:gap-0 pt-2">
+          <div className="flex gap-2 mr-auto">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={handleReset}
+              disabled={loading}
+            >
+              <RotateCcw className="h-3.5 w-3.5 mr-1.5" />
+              {t('plugins.config.defaults')}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={handleDelete}
+              disabled={loading}
+              className="text-destructive hover:text-destructive"
+              title={t('plugins.config.deleteHint')}
+            >
+              <Trash2 className="h-3.5 w-3.5 mr-1.5" />
+              {t('plugins.config.delete')}
+            </Button>
+          </div>
+          <Button type="submit" disabled={loading}>
+            {loading ? t('plugins.config.saving') : t('plugins.config.save')}
           </Button>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={handleDelete}
-            disabled={loading}
-            className="text-destructive hover:text-destructive"
-            title={t('plugins.config.deleteHint')}
-          >
-            <Trash2 className="h-3.5 w-3.5 mr-1.5" />
-            {t('plugins.config.delete')}
-          </Button>
-        </div>
-        <Button type="submit" disabled={loading}>
-          {loading ? t('plugins.config.saving') : t('plugins.config.save')}
-        </Button>
-      </SheetFooter>
-    </form>
+        </SheetFooter>
+      </form>
+    </StoredValues>
   );
 }

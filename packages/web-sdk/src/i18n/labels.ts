@@ -34,16 +34,47 @@ export function identifierLabel(
   return lookup(identifierKey(kind, id)) ?? id;
 }
 
+/**
+ * What the user calls plugin `pluginId`: its translated name
+ * (`plugin.<id>.name`), or the id where no catalog names it. Every text that
+ * names a plugin (a parked submission, a closed submit, an outage, an error
+ * that names one) names it through this, so whoever can act on it sees the
+ * same name everywhere.
+ */
+export function pluginName(lookup: Lookup, pluginId: string): string {
+  return lookup(pluginKeys.name(pluginId)) ?? pluginId;
+}
+
 /** The catalog keys of a plugin's manifest text. */
 export const pluginKeys = {
   name: (pluginId: string) => `plugin.${pluginId}.name`,
   description: (pluginId: string) => `plugin.${pluginId}.description`,
   configDescription: (pluginId: string, namespace: string) =>
     `config.${pluginId}.${namespace}.description`,
+  /** A config namespace's short title, which labels its tab. */
+  configTitle: (pluginId: string, namespace: string) =>
+    `config.${pluginId}.${namespace}.title`,
+  /**
+   * The title of option `value` of a schema field's enum. Like a field's
+   * own text, the key names the field as the schema declares it.
+   */
+  configOption: (
+    pluginId: string,
+    namespace: string,
+    path: readonly string[],
+    value: string,
+  ) =>
+    `config.${pluginId}.${namespace}.${path.filter((segment) => !/^\d+$/.test(segment)).join('.')}.options.${value}`,
+  /**
+   * A schema field's title, description or unit. The key names the field as the
+   * schema declares it, so the fields of every item of an array share one
+   * key: the item positions in `path` are left out.
+   */
   configField: (
     pluginId: string,
     namespace: string,
     path: readonly string[],
-    part: 'title' | 'description',
-  ) => `config.${pluginId}.${namespace}.${path.join('.')}.${part}`,
+    part: 'title' | 'description' | 'unit',
+  ) =>
+    `config.${pluginId}.${namespace}.${path.filter((segment) => !/^\d+$/.test(segment)).join('.')}.${part}`,
 };

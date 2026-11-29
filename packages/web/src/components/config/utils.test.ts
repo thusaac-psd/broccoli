@@ -3,13 +3,19 @@ import { test } from 'node:test';
 
 import type { JsonSchema } from './types.ts';
 import {
-  deepMerge,
+  defaultText,
   extractDefaults,
+  forWrite,
   hasOwnDescendantValue,
+  isSecretRef,
+  markSaved,
+  pathSteps,
   serverFieldErrors,
   setAtPath,
+  storedRef,
   validateAll,
   validateField,
+  valueText,
 } from './utils.ts';
 
 const schema: JsonSchema = {
@@ -30,16 +36,6 @@ test('extractDefaults collects defaults, nested objects included', () => {
     limit: 3,
     nested: { ratio: 0.5 },
   });
-});
-
-test('deepMerge merges objects recursively and replaces arrays', () => {
-  assert.deepEqual(
-    deepMerge(
-      { a: 1, nested: { x: 1, y: 2 }, list: [1, 2] },
-      { nested: { y: 3 }, list: [9] },
-    ),
-    { a: 1, nested: { x: 1, y: 3 }, list: [9] },
-  );
 });
 
 test('setAtPath copies and creates missing containers', () => {
@@ -172,4 +168,175 @@ test("a plugin's refusal keeps its pack key, its parameters and its words", () =
     params: {},
     message: 'taken',
   });
+});
+
+const words = { yes: 'Yes', no: 'No' };
+const say = (value: unknown) => valueText(value, words);
+
+test('a boolean reads in words, other values as text', () => {
+  assert.equal(
+    defaultText({ type: 'boolean', default: false }, ['on'], say),
+    'No',
+  );
+  assert.equal(valueText(true, { yes: '是', no: '否' }), '是');
+  assert.equal(valueText('fast', words), 'fast');
+  assert.equal(valueText(['x'], words), undefined);
+});
+
+test('a field left at its default reads its default, the resolved one first', () => {
+  const limit = schema.properties!.limit;
+  assert.equal(defaultText(limit, ['limit'], say), '3');
+  assert.equal(
+    defaultText({ type: 'integer', default: 0 }, ['retries'], say),
+    '0',
+    'a default of zero is a default',
+  );
+  assert.equal(defaultText({ type: 'integer' }, ['free'], say), undefined);
+  assert.equal(
+    defaultText(limit, ['limit'], say, {
+      config: { limit: 7 },
+      source: 'default',
+      is_enabled: true,
+      fields: { limit: 'default' },
+      withheld: [],
+      levels: {
+        contest_problem: null,
+        contest: null,
+        problem: null,
+        plugin: null,
+      },
+    }),
+    '7',
+    'the default the server resolved',
+  );
+  assert.equal(
+    defaultText(
+      schema.properties!.nested.properties!.ratio,
+      ['nested', 'ratio'],
+      say,
+    ),
+    '0.5',
+  );
+  assert.equal(
+    defaultText(schema.properties!.weights, ['weights'], say),
+    undefined,
+  );
+});
+
+const stations: JsonSchema = {
+  type: 'object',
+  properties: {
+    stations: {
+      type: 'array',
+      title: 'Print stations',
+      'x-key': 'name',
+      items: {
+        type: 'object',
+        required: ['name', 'token'],
+        properties: {
+          name: { type: 'string', title: 'Station name' },
+          token: { type: 'string', title: 'Token', writeOnly: true },
+        },
+      },
+    },
+  },
+};
+
+test('a saved item sends its ref back, and a new or renamed one clears what it holds untyped', () => {
+  const loaded = markSaved(
+    {
+      stations: [
+        { name: 'alpha', token: { $secret: 'ra' } },
+        { name: 'beta', token: { $secret: 'rb' } },
+      ],
+    },
+    stations,
+  ) as { stations: Record<string, unknown>[] };
+  const [alpha, beta] = loaded.stations;
+  const edited = {
+    stations: [
+      beta,
+      { ...alpha, name: 'renamed' },
+      { name: 'alpha', token: '' },
+      { name: 'typed', token: 'new' },
+    ],
+  };
+  assert.deepEqual(forWrite(edited, stations), {
+    stations: [
+      { name: 'beta', token: { $secret: 'rb' } },
+      { name: 'renamed', token: { $clear: true } },
+      { name: 'alpha', token: { $clear: true } },
+      { name: 'typed', token: 'new' },
+    ],
+  });
+});
+
+test('a set secret reads as the marker of its ref, and nothing else does', () => {
+  assert.equal(isSecretRef({ $secret: 'r' }), true);
+  assert.equal(isSecretRef({ $secret: 'r', x: 1 }), false);
+  assert.equal(isSecretRef({ $clear: true }), false);
+  assert.equal(isSecretRef(null), false);
+  assert.equal(isSecretRef('r'), false);
+});
+
+test('a new item that requires its secret has one entered before it is saved', () => {
+  const values = markSaved(
+    { stations: [{ name: 'alpha', token: { $secret: 'ra' } }] },
+    stations,
+  ) as { stations: Record<string, unknown>[] };
+  const [alpha] = values.stations;
+  const errors = validateAll(
+    {
+      stations: [
+        alpha,
+        { name: 'new', token: '' },
+        { ...alpha, name: 'renamed' },
+      ],
+    },
+    stations,
+  );
+  assert.deepEqual(Object.keys(errors), [
+    'stations.1.token',
+    'stations.2.token',
+  ]);
+});
+
+test('a field path reads as its titles and its items by their key', () => {
+  const values = { stations: [{ name: 'desk' }, { name: '' }] };
+  assert.deepEqual(pathSteps('stations.0.token', stations, values), [
+    { kind: 'field', path: ['stations'], title: 'Print stations' },
+    { kind: 'item', label: 'desk', index: 0 },
+    { kind: 'field', path: ['stations', '0', 'token'], title: 'Token' },
+  ]);
+  assert.deepEqual(pathSteps('stations.1', stations, values)[1], {
+    kind: 'item',
+    label: null,
+    index: 1,
+  });
+});
+
+test("a field's stored secret is its own item's, by the key it was saved under", () => {
+  const stored = markSaved(
+    {
+      stations: [
+        { name: 'alpha', token: { $secret: 'ra' } },
+        { name: 'beta', token: { $secret: 'rb' } },
+      ],
+    },
+    stations,
+  ) as { stations: Record<string, unknown>[] };
+  const [, beta] = stored.stations;
+  const moved = { stations: [{ ...beta, token: 'typed' }] };
+  assert.deepEqual(storedRef(stored, moved, ['stations', '0', 'token']), {
+    $secret: 'rb',
+  });
+  assert.equal(
+    storedRef(stored, { stations: [{ name: 'new', token: '' }] }, [
+      'stations',
+      '0',
+      'token',
+    ]),
+    null,
+    'an item added since the read has no stored secret',
+  );
 });
