@@ -133,6 +133,15 @@ impl std::fmt::Display for ResolvedProblem {
     }
 }
 
+/// The reference to print for problem `id` where a user will pass it back
+/// (`-p`): `#<id>`, which [`problem`] resolves to exactly that problem
+/// whatever the contest's labels and positions, and which
+/// [`explicit_problem_id`] reads with no server, for `--local`. Quote it in
+/// a shell command, where `#` starts a comment.
+pub fn problem_reference(id: ProblemId) -> String {
+    format!("#{id}")
+}
+
 /// The problem id an explicit `#<id>` reference names.
 pub fn explicit_problem_id(input: &str) -> Option<ProblemId> {
     input
@@ -368,6 +377,33 @@ mod tests {
         let problems = vec![p(2, "A", 0, "Two Sum"), p(1, "B", 1, "Subarrays")];
         assert_eq!(id(&problems, "1"), 2, "1 is the first problem, A");
         assert_eq!(id(&problems, "#1"), 1, "#1 is the problem with id 1");
+    }
+
+    /// The reference a hint prints for a problem names that problem back,
+    /// online by the matcher and offline by its id, even where the problem's
+    /// id is another problem's position.
+    #[test]
+    fn a_problems_reference_resolves_to_that_problem_online_and_offline() {
+        let problems = vec![
+            p(2, "A", 0, "Two Sum"),
+            p(1, "B", 1, "Subarrays"),
+            p(7, "3", 2, "Labelled by a number"),
+        ];
+        for problem in &problems {
+            let id = crate::ids::ProblemId::from_server(problem.problem_id);
+            let reference = super::problem_reference(id);
+            assert_eq!(
+                super::match_problem(&problems, &reference)
+                    .unwrap()
+                    .problem_id,
+                id.get()
+            );
+            assert_eq!(
+                super::explicit_problem_id(&reference),
+                Some(id),
+                "{reference} offline"
+            );
+        }
     }
 
     #[test]

@@ -281,11 +281,12 @@ async fn setup(
     let registries = client.list_registries().await?;
     let problem_type =
         crate::bootstrap::resolve_problem_type(&registries, args.problem_type.as_deref())?;
+    let practice_type = crate::bootstrap::resolve_practice_type(&registries, &args.contest_type)?;
     let contest = create_scratch_contest(client, &args.contest_type).await?;
     let problem = client
         .create_problem(&build_create_problem_request(
             scenario,
-            &args.contest_type,
+            &practice_type,
             &problem_type,
         ))
         .await?;
