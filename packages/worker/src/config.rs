@@ -260,6 +260,26 @@ impl WorkerAppConfig {
         }
     }
 
+    /// Log what each URL the worker reaches leaves open on the way
+    /// ([`common::tls::check_transport`]): a lab worker crosses networks the
+    /// contest does not own.
+    pub fn check_transports(&self) {
+        common::tls::check_transport("mq.url", &self.mq.url);
+        if let Some(endpoint) = self
+            .storage
+            .blob_store
+            .object_storage
+            .as_ref()
+            .and_then(|s| s.endpoint.as_deref())
+            .filter(|_| self.storage.blob_store.backend == "object_storage")
+        {
+            common::tls::check_transport("storage.object_storage.endpoint", endpoint);
+        }
+        if self.database_blobs() {
+            common::tls::check_transport("database.url", &self.database.url);
+        }
+    }
+
     /// Whether the worker keeps its blobs in the database, the one thing it
     /// reaches Postgres for.
     pub fn database_blobs(&self) -> bool {

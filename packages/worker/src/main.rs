@@ -49,6 +49,7 @@ async fn main() -> anyhow::Result<()> {
     common::config::warn_misnamed_env_settings();
     config.resolve_worker_id()?;
     nofile.log();
+    config.check_transports();
     let runtime = WorkerRuntime::build(config).await?;
     runtime.run().await
 }
