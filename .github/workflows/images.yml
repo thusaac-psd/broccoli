@@ -1,0 +1,66 @@
+name: Images
+
+# Builds the release images on every change that can break them, so a broken
+# image turns its pull request red instead of failing the release on a tag.
+# It builds for linux/amd64 without pushing; release.yml builds both
+# platforms, with plugins and the embedded stress-test downloads, and
+# publishes them.
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+    paths:
+      - "Dockerfile.*"
+      - ".dockerignore"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "**/Cargo.toml"
+      - "rust-toolchain.toml"
+      - "third_party/**"
+      - "release/**"
+      - "docker-entrypoint*.sh"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - ".github/workflows/images.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: images-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
+
+jobs:
+  build:
+    name: Image ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The server's runtime stage builds its Rust, web and plugin stages.
+          - name: server
+            file: Dockerfile.server
+            target: runtime
+          # runtime-full is built on runtime-icpc, built on runtime-base, so
+          # one build covers every worker target the release matrix ships.
+          - name: worker
+            file: Dockerfile.worker
+            target: runtime-full
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+
+      - name: Build
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          file: ${{ matrix.file }}
+          target: ${{ matrix.target }}
+          platforms: linux/amd64
+          push: false
+          cache-from: type=gha,scope=images-${{ matrix.name }}
+          cache-to: type=gha,scope=images-${{ matrix.name }},mode=max
