@@ -6,7 +6,7 @@ export interface ContestSlotContextValue {
   /** Numeric id of the current contest. */
   contestId: number;
   /**
-   * Contest type identifier (e.g. "ioi", "icpc"). Slot entries declared with
+   * Contest type identifier, as the contest names it. Slot entries declared with
    * `contest_type = "x"` in plugin.toml are only rendered when this value
    * matches.
    */

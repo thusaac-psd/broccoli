@@ -11,13 +11,14 @@ interface ContestSlotProviderProps {
 /**
  * Populates the ContestSlotContext with the current contest's id, type and
  * contest record, so the SDK's <Slot> component can filter plugin slot entries
- * declared with a `contest_type` (e.g. only render IOI slots on IOI contests),
+ * declared with a `contest_type` (a slot for one contest type renders only on
+ * contests of that type),
  * and a plugin view of the contest can pace itself on the contest's phase.
  *
  * While the contest info is still loading, we render children with a null
  * contestType - slots with a non-empty contest_type will be skipped until the
- * real type is known. This avoids briefly mounting an IOI scoreboard on an
- * ICPC contest while the contest fetch is in flight.
+ * real type is known. This avoids briefly mounting one contest type's
+ * scoreboard on a contest of another while the contest fetch is in flight.
  */
 export function ContestSlotProvider({
   contestId,

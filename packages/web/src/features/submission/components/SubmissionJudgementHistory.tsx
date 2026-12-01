@@ -590,7 +590,7 @@ function TestCaseDiffNote({
 
   if (status === 'unknown') {
     // Both this version's and the current version's fields are masked by a
-    // visibility rule (ICPC freeze, IOI feedback level, ...) for this
+    // visibility rule (a freeze, a feedback level, ...) for this
     // viewer: we genuinely cannot tell whether the result changed. That is
     // a different fact from "it did not change" and must say so rather
     // than staying silent.
