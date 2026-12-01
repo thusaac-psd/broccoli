@@ -57,6 +57,8 @@ impl WorkerRuntime {
         )
         .map_err(|e| anyhow::anyhow!("sandbox startup refused: {e}"))?;
 
+        let box_ids = OperationTaskExecutor::box_ids_from_config(&config)?;
+
         if crate::sandbox_preflight::uses_isolate(&config.worker.sandbox_backend)
             && config.worker.enable_cgroups
         {
@@ -74,15 +76,15 @@ impl WorkerRuntime {
             // batch evaluator would silently misclassify MemoryLimitExceeded as
             // RuntimeError (it derives MLE solely from `cg_oom_killed`), so we
             // refuse to consume jobs rather than mis-judge every over-limit run.
-            // The probe needs nothing from the built `Worker`, so it runs here
-            // (fail fast, before executors are constructed) against a dedicated
-            // manager built from config with cgroups ENABLED — `cg-oom-killed` is
-            // only emitted under `--cg`.
+            // The probe needs nothing from the built `Worker` but a box id from
+            // the host's allocator, so it runs here (fail fast, before executors
+            // are constructed) against a dedicated manager built from config with
+            // cgroups ENABLED: `cg-oom-killed` is only emitted under `--cg`.
             let probe_mgr = crate::models::operation::sandbox::isolate::IsolateSandboxManager::new(
                 config.worker.isolate_bin.clone(),
                 config.worker.enable_cgroups,
             );
-            let outcome = crate::sandbox_preflight::probe_isolate_oom(&probe_mgr).await;
+            let outcome = crate::sandbox_preflight::probe_isolate_oom(&probe_mgr, &box_ids).await;
             crate::sandbox_preflight::gate_on_probe(outcome)
                 .map_err(|e| anyhow::anyhow!("sandbox startup refused: {e}"))?;
         }
@@ -198,7 +200,7 @@ impl WorkerRuntime {
             redis::Client::open(config.mq.url.as_str()).context("Invalid MQ URL")?,
         )));
 
-        let operation = OperationTaskExecutor::from_app_config(&config, metrics.clone())
+        let operation = OperationTaskExecutor::from_app_config(&config, metrics.clone(), box_ids)
             .await
             .context("Failed to initialize the operation executor")?;
 
