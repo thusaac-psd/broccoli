@@ -807,6 +807,50 @@ async fn a_replacement_judged_on_changed_inputs_is_judged_again() {
     );
 }
 
+/// A replacement whose system error stands judged nothing, whatever inputs
+/// version it carries (one that failed before its dispatch read the inputs
+/// carries none): it is applied as that error once final, never queued
+/// again outside the retry budget it spent.
+#[tokio::test]
+async fn a_replacement_whose_system_error_stands_is_applied_not_judged_again() {
+    let (_pg, db) = crate::test_support::postgres().await;
+    let (s, j1) = new_submission(&db).await;
+    claim_one(&db, "srv-a").await;
+    finish(&db, &j1, Verdict::Accepted).await;
+    mirror_status(&db, s.id).await;
+    let replacement = rejudge(&db, s.id, true).await;
+    claim_one(&db, "srv-a").await;
+    exec(
+        &db,
+        &format!(
+            "UPDATE problem SET time_limit = time_limit + 1 WHERE id = {}",
+            s.problem_id
+        ),
+    )
+    .await;
+    exec(
+        &db,
+        &format!(
+            "UPDATE submission_judgement SET status = 'SystemError', error_stands = TRUE, \
+             is_finalized = TRUE, finalized_at = NOW(), inputs_version = 0 WHERE id = {}",
+            replacement.id
+        ),
+    )
+    .await;
+
+    assert_eq!(
+        apply_when_final(&db, replacement.id)
+            .await
+            .unwrap()
+            .map(|(sid, _)| sid),
+        Some(s.id)
+    );
+    let applied = judgement(&db, replacement.id).await;
+    assert!(applied.is_current && applied.is_finalized);
+    assert_eq!(applied.status, SubmissionStatus::SystemError);
+    assert!(!applied.apply_when_final);
+}
+
 /// A submission's result may still change while a replacement of it
 /// waits, though the result it shows is terminal: a board after the contest
 /// keeps reading it as live until the replacement is applied.
@@ -818,8 +862,8 @@ async fn a_result_a_replacement_waits_to_replace_may_still_change() {
         db.query_one_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
             format!(
-                "SELECT {} AS c FROM submission s WHERE s.id = $1",
-                broccoli_server_sdk::contest::result_may_change("s")
+                "SELECT {} AS c",
+                broccoli_server_sdk::contest::results_may_change_in("s.id = $1")
             ),
             [s.id.into()],
         ))

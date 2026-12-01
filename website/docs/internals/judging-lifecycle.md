@@ -263,7 +263,9 @@ A later rejudge supersedes a replacement still waiting, and so does an
 admin's apply of another judgement; a replacement an admin applies no longer
 waits. A replacement judged on inputs the problem has changed since is queued
 again at a fresh epoch, to be judged on the current inputs, and still replaces
-the result once it is final. Applying a replacement resolves its own dead
+the result once it is final. A system error judged nothing, so it is never
+judged on other inputs: a replacement whose system error stands, even one that
+failed before its dispatch read the inputs, is applied as it is. Applying a replacement resolves its own dead
 letter, filed if it spent its retries before it was judged. A rejudge of a
 submission still being judged has no result to keep: it becomes current at
 once and supersedes the attempt in flight.
@@ -274,8 +276,10 @@ before deferred rejudges (`idx_submission_judgement_claim` is on
 busy contest is judged as soon as a new submission would be.
 
 While a replacement waits, the result it replaces may still change: the
-server SDK's `contest::result_may_change` holds for the submission, so a board
-after the contest keeps reporting itself live until the replacement applies.
+server SDK's `contest::results_may_change_in` holds for it, so a board after
+the contest keeps reporting itself live until the replacement applies. It finds
+the waiting replacements through the partial index on `apply_when_final`, so
+it reads only those, not every submission of the contest.
 
 A deferred rejudge (`apply_immediately: false`) runs beside the current
 judgement in the same way until an admin applies it.

@@ -298,7 +298,8 @@ pub(crate) enum ApplyJudgement {
 /// nothing to apply; a superseded judgement never had a result and is
 /// refused, and so, unless `force`, is one judged against inputs the problem
 /// has changed since (`judging::inputs`); a forced one is marked
-/// `judged_on_earlier_inputs`. The applied judgement is the submission's
+/// `judged_on_earlier_inputs`. A system error judged nothing and is never
+/// judged against other inputs. The applied judgement is the submission's
 /// result from then on: a replacement still waiting to replace it is
 /// withdrawn, and the applied one no longer waits.
 ///
@@ -354,22 +355,30 @@ pub(crate) async fn apply_judgement(
         .one(txn)
         .await?;
     // The plugins it is judged by as they are now: a plugin-scope
-    // judging-input config changed since moves its plugin's epoch.
-    let epochs_now: Option<serde_json::Value> = txn
+    // judging-input config changed since moves its plugin's epoch. A
+    // judgement that ended in a system error judged nothing, so no inputs are
+    // its: one that failed before its dispatch read them carries none.
+    let Some(now) = txn
         .query_one_raw(sea_orm::Statement::from_sql_and_values(
             sea_orm::DbBackend::Postgres,
             format!(
-                "SELECT {epochs} AS epochs FROM {from} WHERE u.id = $1",
+                "SELECT {epochs} AS epochs, {system_error} AS judged_nothing \
+                 FROM {from} WHERE u.id = $1",
                 epochs = super::Unit::plugin_epochs(),
+                system_error = super::unit::system_error("u"),
                 from = super::Unit::Judgement.scan_from(),
             ),
             [judgement.id.into()],
         ))
         .await?
-        .map(|row| row.try_get("", "epochs"))
-        .transpose()?;
-    let earlier_inputs = inputs_version != Some(judgement.inputs_version)
-        || epochs_moved(&judgement.plugin_epochs, epochs_now.as_ref());
+    else {
+        return Ok(ApplyJudgement::JudgementNotFound);
+    };
+    let epochs_now: Option<serde_json::Value> = now.try_get("", "epochs")?;
+    let judged_nothing: bool = now.try_get("", "judged_nothing")?;
+    let earlier_inputs = !judged_nothing
+        && (inputs_version != Some(judgement.inputs_version)
+            || epochs_moved(&judgement.plugin_epochs, epochs_now.as_ref()));
     if earlier_inputs && !force {
         return Ok(ApplyJudgement::OtherInputs);
     }
@@ -408,7 +417,8 @@ pub(crate) async fn apply_judgement(
 ///
 /// A replacement judged against inputs the problem has changed since is
 /// judged again on the current ones, still replacing the result once it is
-/// final. A superseded one no longer waits: the result it would replace
+/// final. One that ended in a system error judged nothing and is applied as
+/// it is: its retries are spent, so it is never queued again here. A superseded one no longer waits: the result it would replace
 /// stays.
 pub(crate) async fn apply_when_final(
     db: &DatabaseConnection,
