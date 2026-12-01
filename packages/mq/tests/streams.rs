@@ -158,12 +158,13 @@ async fn a_dead_consumers_tasks_are_redelivered_and_a_live_ones_are_not() {
     mq.publish_task(&task("held"), None).await.unwrap();
     let held = dead.reader().read(1).await.unwrap();
     assert_eq!(held.len(), 1);
+    dead.mark_started(&held[0].entry).await.unwrap();
 
     // Under the default threshold the entry still belongs to its owner.
     let survivor = mq.task_consumer("survivor");
     assert!(survivor.reclaim(10).await.unwrap().is_empty());
 
-    // Past the threshold it is taken over, with the delivery counted.
+    // Past the threshold it is taken over, with the started delivery counted.
     let mut conn = admin(&url).await;
     age(&mut conn, "dead", &held[0].entry, CLAIM_IDLE * 2).await;
     let eager = survivor;
@@ -240,6 +241,189 @@ async fn a_stale_owner_cannot_settle_an_entry_taken_over() {
     assert_eq!(xlen(&mut conn, &shared).await, 0);
 }
 
+/// A task consumer counts an attempt only for a delivery it started: an entry
+/// read ahead by one consumer after another, each lost before it ran (lab
+/// machines switching off), is never a poison message. Its first start
+/// counts once it is lost too.
+#[tokio::test]
+async fn an_entry_read_ahead_and_lost_unrun_counts_no_attempt() {
+    let (_c, url) = redis().await;
+    let mq = Mq::connect(&url, BASE).await.unwrap();
+    let mut conn = admin(&url).await;
+    let first = mq.task_consumer("c0");
+    first.ensure_groups().await.unwrap();
+    mq.publish_task(&task("read-ahead"), None).await.unwrap();
+    let mut last = first.reader().read(1).await.unwrap().remove(0);
+    assert_eq!(last.deliveries, 1);
+    let mut owner = "c0".to_string();
+    for n in 1..=MAX_DELIVERIES + 2 {
+        age(&mut conn, &owner, &last.entry, CLAIM_IDLE * 2).await;
+        owner = format!("c{n}");
+        // Every other consumer takes it back after a restart instead.
+        last = if n % 2 == 0 {
+            mq.task_consumer(&owner).reclaim(1).await.unwrap().remove(0)
+        } else {
+            age(&mut conn, &owner, &last.entry, Duration::ZERO).await;
+            mq.task_consumer(&owner)
+                .adopt_own(1, &[])
+                .await
+                .unwrap()
+                .remove(0)
+        };
+        assert_eq!(last.deliveries, 1, "lost unrun {n} times, never started");
+    }
+    assert!(!last.is_poison());
+
+    let runner = mq.task_consumer(&owner);
+    runner.mark_started(&last.entry).await.unwrap();
+    age(&mut conn, &owner, &last.entry, CLAIM_IDLE * 2).await;
+    let next = mq.task_consumer("next").reclaim(1).await.unwrap().remove(0);
+    assert_eq!(next.deliveries, 2, "the started delivery counts");
+    age(&mut conn, "next", &next.entry, CLAIM_IDLE * 2).await;
+    let after = mq
+        .task_consumer("after")
+        .reclaim(1)
+        .await
+        .unwrap()
+        .remove(0);
+    assert_eq!(
+        after.deliveries, 2,
+        "the next owner's unstarted read does not"
+    );
+}
+
+/// A start mark lands only while its consumer owns the entry: a mark sent
+/// beside a run that arrives after a takeover or a settle changes nothing,
+/// and leaves no key behind.
+#[tokio::test]
+async fn a_start_mark_after_a_takeover_or_settle_is_dropped() {
+    let (_c, url) = redis().await;
+    let mq = Mq::connect(&url, BASE).await.unwrap();
+    let mut conn = admin(&url).await;
+    let stale = mq.task_consumer("stale");
+    stale.ensure_groups().await.unwrap();
+    mq.publish_task(&task("contested"), None).await.unwrap();
+    let mine = stale.reader().read(1).await.unwrap().remove(0);
+    age(&mut conn, "stale", &mine.entry, CLAIM_IDLE * 2).await;
+    let fresh = mq.task_consumer("fresh");
+    let theirs = fresh.reclaim(1).await.unwrap().remove(0);
+    stale.mark_started(&mine.entry).await.unwrap();
+    age(&mut conn, "fresh", &theirs.entry, CLAIM_IDLE * 2).await;
+    let third = mq
+        .task_consumer("third")
+        .reclaim(1)
+        .await
+        .unwrap()
+        .remove(0);
+    assert_eq!(
+        third.deliveries, 1,
+        "the stale owner's mark is not fresh's start"
+    );
+
+    let third_consumer = mq.task_consumer("third");
+    assert_eq!(
+        third_consumer.ack(&third.entry).await.unwrap(),
+        Settled::Done
+    );
+    third_consumer.mark_started(&third.entry).await.unwrap();
+    let started_keys: Vec<String> = redis::cmd("KEYS")
+        .arg(format!("{BASE}*:started"))
+        .query_async(&mut conn)
+        .await
+        .unwrap();
+    assert!(started_keys.is_empty(), "left behind: {started_keys:?}");
+}
+
+/// A pinned task its dead worker read but never started moves to the shared
+/// stream without an attempt counted.
+#[tokio::test]
+async fn a_pinned_task_read_ahead_by_a_dead_worker_moves_without_an_attempt() {
+    let (_c, url) = redis().await;
+    let mq = Mq::connect(&url, BASE).await.unwrap();
+    let mut conn = admin(&url).await;
+    set_live(&mut conn, NodeRole::Worker, "w1").await;
+    let w1 = mq.task_consumer("w1");
+    w1.ensure_groups().await.unwrap();
+    for id in ["unrun", "started"] {
+        assert_eq!(
+            mq.publish_task(&task(id), Some("w1")).await.unwrap(),
+            Route::Pinned
+        );
+    }
+    let taken = w1.reader().read(2).await.unwrap();
+    let started = taken
+        .iter()
+        .find(|d| d.payload.as_ref().unwrap().id == "started")
+        .unwrap();
+    w1.mark_started(&started.entry).await.unwrap();
+    let _: () = redis::cmd("DEL")
+        .arg(NodeRole::Worker.key(BASE, "w1"))
+        .query_async(&mut conn)
+        .await
+        .unwrap();
+    assert_eq!(mq.drain_unread_private_streams().await.unwrap(), 2);
+
+    let w2 = mq.task_consumer("w2");
+    w2.ensure_groups().await.unwrap();
+    let mut got: Vec<(String, u32)> = w2
+        .reader()
+        .read(10)
+        .await
+        .unwrap()
+        .iter()
+        .map(|d| (d.payload.as_ref().unwrap().id.clone(), d.deliveries))
+        .collect();
+    got.sort();
+    assert_eq!(got, [("started".into(), 2), ("unrun".into(), 1)]);
+    let started_hash: bool = redis::cmd("EXISTS")
+        .arg(format!("{}:started", mq.topology().private("w1")))
+        .query_async(&mut conn)
+        .await
+        .unwrap();
+    assert!(!started_hash, "the drained stream's marks go with it");
+}
+
+/// The dead-letter consumer handles what it reads at once, so every
+/// delivery is an attempt, started or not.
+#[tokio::test]
+async fn a_dead_letter_consumer_counts_every_delivery() {
+    let (_c, url) = redis().await;
+    let mq = Mq::connect(&url, BASE).await.unwrap();
+    let mut conn = admin(&url).await;
+    let dlq = mq.dead_letter_consumer("s0");
+    dlq.ensure_groups().await.unwrap();
+    let _: String = redis::cmd("XADD")
+        .arg(mq.topology().dead_letter())
+        .arg("*")
+        .arg("p")
+        .arg(serde_json::to_string(&envelope("letter")).unwrap())
+        .query_async(&mut conn)
+        .await
+        .unwrap();
+    let mut last = dlq.reader().read(1).await.unwrap().remove(0);
+    let mut owner = "s0".to_string();
+    for n in 1..=MAX_DELIVERIES {
+        common::test_util::age_entry(
+            &mut conn,
+            &last.entry.stream,
+            mq::SERVERS_GROUP,
+            &owner,
+            &last.entry.id,
+            CLAIM_IDLE * 2,
+        )
+        .await;
+        owner = format!("s{n}");
+        last = mq
+            .dead_letter_consumer(&owner)
+            .reclaim(1)
+            .await
+            .unwrap()
+            .remove(0);
+        assert_eq!(last.deliveries, n + 1);
+    }
+    assert!(last.is_poison());
+}
+
 #[tokio::test]
 async fn refreshing_an_entry_keeps_it_from_being_reclaimed() {
     let (_c, url) = redis().await;
@@ -278,8 +462,9 @@ async fn poison_and_undecodable_entries_end_in_the_dead_letter_stream() {
     mq.publish_task(&task("poison"), None).await.unwrap();
     let mut last = first.reader().read(1).await.unwrap().remove(0);
     let mut owner = first.clone();
-    // Each consumer takes it and dies holding it.
+    // Each consumer takes it, starts it and dies running it.
     for n in 1..=MAX_DELIVERIES {
+        owner.mark_started(&last.entry).await.unwrap();
         age(
             &mut conn,
             &format!("c{}", n - 1),
@@ -597,9 +782,13 @@ async fn pinned_tasks_follow_their_worker_and_move_to_the_shared_stream_when_it_
         Route::Shared,
         "a dead worker gets no pinned task"
     );
-    // w1 takes one entry of each stream (COUNT applies per stream) and dies.
+    // w1 takes one entry of each stream (COUNT applies per stream), starts
+    // them, and dies.
     let taken = w1.reader().read(1).await.unwrap();
     assert_eq!(ids(&taken), BTreeSet::from(["p0".into(), "to-dead".into()]));
+    for delivery in &taken {
+        w1.mark_started(&delivery.entry).await.unwrap();
+    }
     assert_eq!(
         mq.drain_unread_private_streams().await.unwrap(),
         0,

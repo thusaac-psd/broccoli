@@ -301,6 +301,11 @@ impl Held {
         self.0.lock().unwrap().remove(entry);
     }
 
+    /// Whether `entry` is held and not being settled: still this worker's.
+    fn is_running(&self, entry: &EntryRef) -> bool {
+        self.0.lock().unwrap().get(entry) == Some(&Phase::Running)
+    }
+
     /// The worker is about to settle `entry`: from here on the entry may
     /// leave the group by the worker's own hand.
     fn settling(&self, entry: &EntryRef) {
@@ -346,6 +351,10 @@ impl Drop for HeldGuard {
         self.held.remove(&self.entry);
     }
 }
+
+/// How often a worker whose every slot is busy reads ahead again, without
+/// blocking, for a task published since its last read.
+const READ_AHEAD_POLL: Duration = Duration::from_millis(250);
 
 /// What the consume loop does with the tasks it reads.
 pub trait TaskHandler: Clone + Send + Sync + 'static {
@@ -405,13 +414,19 @@ impl Slot {
 ///
 /// It starts by taking back the entries it held before a restart, and does
 /// so again after a failed read, whose reply may have delivered entries that
-/// never arrived. It reads from the worker's private and shared streams with one blocking
-/// read for as many tasks as it has free slots, and every
-/// [`mq::REFRESH_INTERVAL`] reclaims tasks other workers abandoned and drains
-/// the private streams of workers that take no work (dead, or lacking a
-/// platform tool), so a task pinned to such a worker runs elsewhere. Entries it reads beyond its free slots wait
-/// in a local buffer. A task is run by `handle`, which says how to settle it.
-/// Every held entry, running or buffered, is refreshed until it is settled.
+/// never arrived. It reads from the worker's private and shared streams: with
+/// a free slot, one blocking read for as many tasks as it has free slots plus
+/// [`READ_AHEAD`]; with every slot busy, the tasks waiting now, without
+/// blocking, every [`READ_AHEAD_POLL`], so idle workers' blocked reads are
+/// served first. A task counts as an attempt once it starts
+/// ([`GroupConsumer::mark_started`]), not when it is read. Every
+/// [`mq::REFRESH_INTERVAL`] it reclaims tasks other workers abandoned and
+/// drains the private streams of workers that take no work (dead, or lacking
+/// a platform tool), so a task pinned to such a worker runs elsewhere.
+/// Entries it reads beyond its free slots wait in a local buffer, until a
+/// slot frees or another worker takes them over. A task is run by `handle`,
+/// which says how to settle it. Every held entry, running or buffered, is
+/// refreshed until it is settled.
 ///
 /// Once `shutdown` is set it reads nothing more, gives buffered tasks back to
 /// their stream, and waits up to `drain_timeout` for running ones.
@@ -438,11 +453,17 @@ pub async fn run_consume_loop(
     let mut adopt = true;
     let mut refusing = false;
 
+    // A free slot taken but not yet given a task.
+    let mut slot: Option<tokio::sync::OwnedSemaphorePermit> = None;
     while !shutdown.load(Ordering::Relaxed) {
+        if slot.is_none() {
+            slot = Arc::clone(&permits).try_acquire_owned().ok();
+        }
+        let free = permits.available_permits() + usize::from(slot.is_some());
         // Keep READ_AHEAD tasks waiting beyond the free slots, so a slot that
         // frees finds its next task here: the read, and what `prepare`
         // starts, overlap the task running now instead of preceding the next.
-        let want = permits.available_permits() + READ_AHEAD;
+        let want = free + READ_AHEAD;
         if buffer.len() < want {
             let missing = tools.missing();
             if !missing.is_empty() {
@@ -455,6 +476,7 @@ pub async fn run_consume_loop(
                     refusing = true;
                 }
                 if buffer.is_empty() {
+                    slot = None;
                     tokio::select! {
                         _ = tokio::time::sleep(mq::REFRESH_INTERVAL) => {}
                         _ = wait_for_shutdown(&shutdown) => break,
@@ -477,15 +499,25 @@ pub async fn run_consume_loop(
                         warn!(error = %e, "Draining the private streams nobody reads failed");
                     }
                     tasks.reclaim(room).await
-                } else if buffer.is_empty() {
+                } else if slot.is_some() && buffer.is_empty() {
                     reader.read(room).await
                 } else {
-                    // A task is in hand: take what waits, but never wait, so
-                    // a slot that frees meanwhile runs it at once.
+                    // Every slot is busy, or a task is in hand: take what
+                    // waits, never wait. A blocked read would queue this
+                    // busy worker ahead of idle ones (Redis serves blocked
+                    // readers first come, first served).
                     reader.read_now(room).await
                 };
                 match fetched {
-                    Ok(batch) => {
+                    Ok(mut batch) => {
+                        // A read across several streams counts per stream, so
+                        // it can bring more than `room`: give the rest back.
+                        let extra = batch.split_off(room.min(batch.len()));
+                        for delivery in extra {
+                            if let Err(e) = tasks.requeue(&delivery).await {
+                                warn!(entry = %delivery.entry.id, error = %e, "Giving back a task read beyond room failed; it is redelivered once idle");
+                            }
+                        }
                         for delivery in batch {
                             held.insert(&delivery.entry);
                             handler.prepare(&delivery);
@@ -496,6 +528,7 @@ pub async fn run_consume_loop(
                         warn!(error = %e, "Operation consume error; backing off");
                         adopt = true;
                         if buffer.is_empty() {
+                            slot = None;
                             tokio::select! {
                                 _ = tokio::time::sleep(Duration::from_secs(1)) => {}
                                 _ = wait_for_shutdown(&shutdown) => break,
@@ -506,18 +539,25 @@ pub async fn run_consume_loop(
                 }
             }
         }
-        if buffer.is_empty() {
-            continue;
-        }
-        let permit = tokio::select! {
-            biased;
-            _ = wait_for_shutdown(&shutdown) => break,
-            permit = Arc::clone(&permits).acquire_owned() => match permit {
-                Ok(p) => p,
-                Err(_) => break,
+        // A task another worker took over while it waited here is no longer
+        // this worker's to run.
+        buffer.retain(|delivery| held.is_running(&delivery.entry));
+        let Some(permit) = slot.take() else {
+            // Every slot is busy: wait for one, reading ahead again now and
+            // then without blocking.
+            tokio::select! {
+                biased;
+                _ = wait_for_shutdown(&shutdown) => break,
+                permit = Arc::clone(&permits).acquire_owned() => match permit {
+                    Ok(p) => slot = Some(p),
+                    Err(_) => break,
+                },
+                _ = tokio::time::sleep(READ_AHEAD_POLL) => {}
             }
+            continue;
         };
         let Some(delivery) = buffer.pop_front() else {
+            slot = Some(permit);
             continue;
         };
 
@@ -531,6 +571,16 @@ pub async fn run_consume_loop(
             let _in_flight = in_flight_guard;
             let entry = delivery.entry.clone();
             let _held = held.release_on_drop(entry.clone());
+            // The task starts: a worker that claims it after this one is
+            // lost counts a delivery. Sent beside the run, not before it.
+            tokio::spawn({
+                let (tasks, entry) = (tasks.clone(), entry.clone());
+                async move {
+                    if let Err(e) = tasks.mark_started(&entry).await {
+                        warn!(entry = %entry.id, error = %e, "Marking a task started failed");
+                    }
+                }
+            });
             // A panicking handler abandons the task: it is redelivered once
             // idle, and dead-lettered once it has failed MAX_DELIVERIES times.
             let settlement = std::panic::AssertUnwindSafe(handler.run(
@@ -549,6 +599,7 @@ pub async fn run_consume_loop(
             settle(&tasks, &entry, settlement).await;
         });
     }
+    drop(slot);
 
     info!("Shutdown signaled; no longer consuming. Draining in-flight tasks");
     for delivery in buffer.drain(..) {
@@ -860,11 +911,12 @@ mod tests {
         );
     }
 
-    /// A handler that records what it prepares and runs each task only once
-    /// the test opens its gate.
+    /// A handler that records what it prepares and runs, and runs each task
+    /// only once the test opens its gate.
     #[derive(Clone)]
     struct Gated {
         prepared: Arc<StdMutex<Vec<String>>>,
+        ran: Arc<StdMutex<Vec<String>>>,
         changed: Arc<tokio::sync::Notify>,
         gate: tokio::sync::watch::Receiver<bool>,
     }
@@ -878,9 +930,12 @@ mod tests {
 
         fn run(
             &self,
-            _delivery: Delivery<Task>,
+            delivery: Delivery<Task>,
             slot: Slot,
         ) -> impl std::future::Future<Output = Settlement> + Send + 'static {
+            let id = delivery.payload.as_ref().unwrap().id.clone();
+            self.ran.lock().unwrap().push(id);
+            self.changed.notify_one();
             let mut gate = self.gate.clone();
             async move {
                 let _ = gate.wait_for(|open| *open).await;
@@ -902,6 +957,7 @@ mod tests {
         let (gate_tx, gate) = tokio::sync::watch::channel(false);
         let handler = Gated {
             prepared: Arc::default(),
+            ran: Arc::default(),
             changed: Arc::default(),
             gate,
         };
@@ -993,14 +1049,18 @@ mod tests {
     }
 
     /// A worker that restarts takes back what it held before at once,
-    /// without waiting out the claim threshold.
+    /// without waiting out the claim threshold. The task it was running
+    /// counts that run as an attempt.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_restarted_worker_takes_back_its_own_pending_tasks() {
         let (mq, _container) = redis_mq().await;
         let before_crash = mq.task_consumer("w");
         before_crash.ensure_groups().await.unwrap();
-        mq.publish_task(&task("held-at-crash"), None).await.unwrap();
-        assert_eq!(before_crash.reader().read(1).await.unwrap().len(), 1);
+        mq.publish_task(&task("running-at-crash"), None)
+            .await
+            .unwrap();
+        let running = before_crash.reader().read(1).await.unwrap().remove(0);
+        before_crash.mark_started(&running.entry).await.unwrap();
 
         let (seen_tx, seen_rx) = tokio::sync::oneshot::channel::<u32>();
         let seen_tx = Arc::new(StdMutex::new(Some(seen_tx)));
@@ -1030,7 +1090,7 @@ mod tests {
                 .await;
             }
         });
-        assert_eq!(seen_rx.await.unwrap(), 2, "taken back as a second delivery");
+        assert_eq!(seen_rx.await.unwrap(), 2, "taken back as a second attempt");
         shutdown.store(true, Ordering::Relaxed);
         join.await.unwrap();
         let depths = mq.depths(&[mq.topology().shared()]).await.unwrap();
@@ -1253,6 +1313,292 @@ mod tests {
         container.start().await.expect("restart redis");
         settling.await.expect("the settle lands once Redis is back");
 
+        let depths = mq.depths(&[mq.topology().shared()]).await.unwrap();
+        assert_eq!((depths[0].unread, depths[0].pending), (0, 0));
+    }
+
+    /// A worker that dies (its machine switched off) while it runs one task
+    /// and holds the next read ahead: the running task's delivery is an
+    /// attempt, the one read ahead is not, so a lab's machines switching off
+    /// one after another never turn a case none of them ran into a poison
+    /// message.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_dead_worker_counts_the_task_it_ran_but_not_the_one_it_read_ahead() {
+        let (mq, container) = redis_mq().await;
+        let url = mq_url(&container).await;
+        for id in ["running", "ahead"] {
+            mq.publish_task(&task(id), None).await.unwrap();
+        }
+        let (_gate_tx, gate) = tokio::sync::watch::channel(false);
+        let handler = Gated {
+            prepared: Arc::default(),
+            ran: Arc::default(),
+            changed: Arc::default(),
+            gate,
+        };
+        // The worker runs on a runtime of its own, shut down to kill it with
+        // everything it spawned, its refresher included.
+        let machine = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        machine.spawn({
+            let (url, handler) = (url.clone(), handler.clone());
+            async move {
+                let mq = Mq::connect(&url, "ops").await.unwrap();
+                run_consume_loop(
+                    mq.clone(),
+                    mq.task_consumer("w"),
+                    1,
+                    equipped(),
+                    InFlightCounter::new(),
+                    Arc::new(AtomicBool::new(false)),
+                    Duration::from_secs(5),
+                    handler,
+                )
+                .await;
+            }
+        });
+        while handler.prepared.lock().unwrap().len() < 2 {
+            handler.changed.notified().await;
+        }
+        let mut conn = redis::Client::open(url.as_str())
+            .unwrap()
+            .get_multiplexed_async_connection()
+            .await
+            .unwrap();
+        let started = format!("{}:started", mq.topology().shared());
+        // The start mark is sent beside the run.
+        loop {
+            let marked: usize = redis::cmd("HLEN")
+                .arg(&started)
+                .query_async(&mut conn)
+                .await
+                .unwrap();
+            if marked == 1 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        machine.shutdown_background();
+
+        let pending: Vec<(String, String, u64, u64)> = redis::cmd("XPENDING")
+            .arg(mq.topology().shared())
+            .arg(mq::WORKERS_GROUP)
+            .arg("-")
+            .arg("+")
+            .arg(10)
+            .query_async(&mut conn)
+            .await
+            .unwrap();
+        assert_eq!(pending.len(), 2);
+        for (id, ..) in &pending {
+            common::test_util::age_entry(
+                &mut conn,
+                &mq.topology().shared(),
+                mq::WORKERS_GROUP,
+                "w",
+                id,
+                mq::CLAIM_IDLE * 2,
+            )
+            .await;
+        }
+        let mut taken: Vec<(String, u32)> = mq
+            .task_consumer("w2")
+            .reclaim(10)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|d| (d.payload.unwrap().id, d.deliveries))
+            .collect();
+        taken.sort();
+        assert_eq!(taken, [("ahead".into(), 1), ("running".into(), 2)]);
+    }
+
+    /// A worker whose every slot is busy reads ahead without blocking, so a
+    /// task published while an idle worker waits goes to the idle worker:
+    /// Redis serves blocked readers first come, first served, and a busy
+    /// worker that blocked first would take it and hold it unrun.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_task_published_while_a_worker_idles_goes_to_it_not_to_a_busy_one() {
+        let (mq, container) = redis_mq().await;
+        let url = mq_url(&container).await;
+        mq.publish_task(&task("long"), None).await.unwrap();
+        let (gate_tx, gate) = tokio::sync::watch::channel(false);
+        let handler = Gated {
+            prepared: Arc::default(),
+            ran: Arc::default(),
+            changed: Arc::default(),
+            gate,
+        };
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let busy = tokio::spawn({
+            let (shutdown, mq, handler) = (shutdown.clone(), mq.clone(), handler.clone());
+            async move {
+                run_consume_loop(
+                    mq.clone(),
+                    mq.task_consumer("busy"),
+                    1,
+                    equipped(),
+                    InFlightCounter::new(),
+                    shutdown,
+                    Duration::from_secs(5),
+                    handler,
+                )
+                .await;
+            }
+        });
+        while handler.prepared.lock().unwrap().is_empty() {
+            handler.changed.notified().await;
+        }
+        // The busy worker runs "long" and wants one task ahead; give it time
+        // to start whatever read it makes for it.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+
+        let admin = redis::Client::open(url.as_str())
+            .unwrap()
+            .get_multiplexed_async_connection()
+            .await
+            .unwrap();
+        let blocked = |mut admin: redis::aio::MultiplexedConnection| async move {
+            let info: String = redis::cmd("INFO")
+                .arg("clients")
+                .query_async(&mut admin)
+                .await
+                .unwrap();
+            info.lines()
+                .find_map(|l| l.strip_prefix("blocked_clients:"))
+                .unwrap()
+                .trim()
+                .parse::<usize>()
+                .unwrap()
+        };
+        let before = blocked(admin.clone()).await;
+        // An idle worker's read, blocking until a task comes.
+        let idle = tokio::spawn({
+            let (url, shared) = (url.clone(), mq.topology().shared());
+            async move {
+                let mut conn = redis::Client::open(url.as_str())
+                    .unwrap()
+                    .get_multiplexed_async_connection_with_config(
+                        &redis::AsyncConnectionConfig::new().set_response_timeout(None),
+                    )
+                    .await
+                    .unwrap();
+                let reply: redis::streams::StreamReadReply = redis::cmd("XREADGROUP")
+                    .arg("GROUP")
+                    .arg(mq::WORKERS_GROUP)
+                    .arg("idle")
+                    .arg("COUNT")
+                    .arg(1)
+                    .arg("BLOCK")
+                    .arg(0)
+                    .arg("STREAMS")
+                    .arg(&shared)
+                    .arg(">")
+                    .query_async(&mut conn)
+                    .await
+                    .unwrap();
+                reply.keys.len()
+            }
+        });
+        while blocked(admin.clone()).await == before {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        mq.publish_task(&task("next"), None).await.unwrap();
+        let got = tokio::time::timeout(Duration::from_secs(10), idle)
+            .await
+            .expect("the idle worker gets the task")
+            .unwrap();
+        assert_eq!(got, 1);
+        assert_eq!(
+            *handler.prepared.lock().unwrap(),
+            ["long"],
+            "the busy worker read nothing ahead"
+        );
+
+        gate_tx.send_replace(true);
+        shutdown.store(true, Ordering::Relaxed);
+        busy.await.unwrap();
+    }
+
+    /// A task read ahead that another worker takes over while it waits for
+    /// a slot is no longer this worker's: it is dropped unrun.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_task_taken_over_while_it_waits_ahead_is_not_run_here() {
+        let (mq, container) = redis_mq().await;
+        let url = mq_url(&container).await;
+        for id in ["long", "ahead"] {
+            mq.publish_task(&task(id), None).await.unwrap();
+        }
+        let (gate_tx, gate) = tokio::sync::watch::channel(false);
+        let handler = Gated {
+            prepared: Arc::default(),
+            ran: Arc::default(),
+            changed: Arc::default(),
+            gate,
+        };
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let join = tokio::spawn({
+            let (shutdown, mq, handler) = (shutdown.clone(), mq.clone(), handler.clone());
+            async move {
+                run_consume_loop(
+                    mq.clone(),
+                    mq.task_consumer("w"),
+                    1,
+                    equipped(),
+                    InFlightCounter::new(),
+                    shutdown,
+                    Duration::from_secs(5),
+                    handler,
+                )
+                .await;
+            }
+        });
+        while handler.prepared.lock().unwrap().len() < 2 {
+            handler.changed.notified().await;
+        }
+        let mut conn = redis::Client::open(url.as_str())
+            .unwrap()
+            .get_multiplexed_async_connection()
+            .await
+            .unwrap();
+        let ahead_id = {
+            let entries: Vec<(String, Vec<(String, String)>)> = redis::cmd("XRANGE")
+                .arg(mq.topology().shared())
+                .arg("-")
+                .arg("+")
+                .query_async(&mut conn)
+                .await
+                .unwrap();
+            entries[1].0.clone()
+        };
+        // Another worker takes it over (the refresher may get there first:
+        // age it again until the takeover lands).
+        let other = mq.task_consumer("other");
+        let taken = loop {
+            common::test_util::age_entry(
+                &mut conn,
+                &mq.topology().shared(),
+                mq::WORKERS_GROUP,
+                "w",
+                &ahead_id,
+                mq::CLAIM_IDLE * 2,
+            )
+            .await;
+            if let Some(d) = other.reclaim(1).await.unwrap().pop() {
+                break d;
+            }
+        };
+        // The worker learns of it at its next refresh.
+        tokio::time::sleep(mq::REFRESH_INTERVAL * 2).await;
+        gate_tx.send_replace(true);
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert_eq!(*handler.ran.lock().unwrap(), ["long"]);
+        assert_eq!(other.ack(&taken.entry).await.unwrap(), Settled::Done);
+        shutdown.store(true, Ordering::Relaxed);
+        join.await.unwrap();
         let depths = mq.depths(&[mq.topology().shared()]).await.unwrap();
         assert_eq!((depths[0].unread, depths[0].pending), (0, 0));
     }

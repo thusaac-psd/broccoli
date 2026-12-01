@@ -831,8 +831,12 @@ mod tests {
         h.mq.publish_task(&t, None).await.unwrap();
         let mut d = group.reader().read(1).await.unwrap().remove(0);
         let mut owner = "worker-test".to_string();
-        // Each worker that takes it dies holding it.
+        // Each worker that takes it starts it and dies running it.
         for n in 0..mq::MAX_DELIVERIES {
+            h.mq.task_consumer(&owner)
+                .mark_started(&d.entry)
+                .await
+                .unwrap();
             common::test_util::age_entry(
                 &mut h.admin,
                 &d.entry.stream,
