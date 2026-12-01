@@ -8,19 +8,19 @@ use super::cache_leader::{
 #[cfg(any(test, feature = "test-support"))]
 use super::file_cacher::NoopFileCacher;
 use super::file_cacher::{BlobStoreFileCacher, FileCacher};
-use super::models::{MountSource, OperationResult, OperationTask};
+use super::models::{MountSource, OperationResult, OperationTask, SessionFile};
 use super::sandbox::SandboxManager;
 use super::sandbox::isolate::IsolateSandboxManager;
 use super::sandbox::mock::MockSandboxManager;
 #[cfg(any(test, feature = "test-support"))]
 use super::task_cache::NoopTaskCacheStore;
-use super::task_cache::{DatabaseTaskCacheStore, MemoizedTaskCacheStore, TaskCacheStore};
+use super::task_cache::{MemoizedTaskCacheStore, RedisTaskCacheStore, TaskCacheStore};
 use crate::config::WorkerAppConfig;
 use crate::models::operation::handler::{
     BoxIds, CompileCache, OperationHandler, isolate_num_boxes,
 };
 use crate::toolchain_fingerprint;
-use anyhow::Result;
+use anyhow::{Context, Result};
 use async_trait::async_trait;
 use common::storage::config::create_blob_store;
 use common::worker::*;
@@ -131,7 +131,9 @@ impl OperationTaskExecutor {
         );
         let sandbox_manager =
             Self::sandbox_manager_from_config(Some(config), Some(metrics.clone()));
-        let (file_cacher, task_cache) = Self::caching_from_config(config, metrics.clone()).await?;
+        let timed_runs = super::timed_runs::TimedRuns::default();
+        let (file_cacher, task_cache) =
+            Self::caching_from_config(config, metrics.clone(), timed_runs.clone()).await?;
         let cache_leader = Self::cache_leader_from_config(config);
         let follower_poll = Duration::from_millis(config.worker.cache_follower_poll_interval_ms);
         let follower_max_wait = Duration::from_secs(config.worker.cache_follower_max_wait_secs);
@@ -149,11 +151,13 @@ impl OperationTaskExecutor {
                     follower_poll_interval: follower_poll,
                     follower_max_wait,
                     toolchain_fingerprint: fingerprint,
+                    program_hashes: Default::default(),
                 },
                 metrics,
             )
             .with_tools_dir(tools_dir)
-            .with_box_ids(box_ids),
+            .with_box_ids(box_ids)
+            .with_timed_runs(timed_runs),
             reported_missing: Default::default(),
         })
     }
@@ -311,23 +315,27 @@ impl OperationTaskExecutor {
     pub async fn new_with_sandbox_manager_and_blob_store(
         sandbox_manager: Box<dyn SandboxManager + Send + Sync>,
         blob_store: Arc<dyn common::storage::BlobStore>,
-        db: common::db::DatabaseConnection,
+        redis: redis::Client,
+        namespace: &str,
         cache_dir: PathBuf,
         metrics: common::metrics::Metrics,
         tools_dir: Option<PathBuf>,
     ) -> Result<Self> {
+        let timed_runs = super::timed_runs::TimedRuns::default();
         let file_cacher = BlobStoreFileCacher::new(blob_store, cache_dir, 1_000_000_000, None)
             .await
-            .map_err(anyhow::Error::msg)?;
+            .map_err(anyhow::Error::msg)?
+            .with_timed_runs(timed_runs.clone());
         Ok(Self {
             operation_executor: OperationHandler::new(
                 sandbox_manager,
                 Box::new(file_cacher),
-                task_cache_store(db),
+                redis_task_cache(redis, namespace),
                 toolchain_fingerprint::ToolchainFingerprint::Known(String::new()),
                 metrics,
             )
-            .with_tools_dir(tools_dir),
+            .with_tools_dir(tools_dir)
+            .with_timed_runs(timed_runs),
             reported_missing: Default::default(),
         })
     }
@@ -369,30 +377,32 @@ impl OperationTaskExecutor {
     async fn caching_from_config(
         config: &WorkerAppConfig,
         metrics: common::metrics::Metrics,
+        timed_runs: super::timed_runs::TimedRuns,
     ) -> Result<(Arc<dyn FileCacher>, Box<dyn TaskCacheStore>)> {
         let blob_store_config = config.storage.blob_store.clone();
         let cache_dir = config.storage.cache_dir.clone();
         let max_cache_size = config.storage.max_cache_size;
 
-        let database_config = &config.database;
-        let db = match common::db::connect(
-            &database_config.url,
-            &common::db::PgPoolSpec::new(config.database_pool_size(), 1),
-            &database_config.session(),
-        )
-        .await
-        {
-            Ok(db) => db,
-            Err(e) => {
-                error!(
-                    error = %e,
-                    "Failed to connect to database"
-                );
-                return Err(e.into());
+        // Only a database blob store needs the database; a worker with
+        // object storage reaches none.
+        let db = if blob_store_config.backend == "database" {
+            let database_config = &config.database;
+            match common::db::connect(
+                &database_config.url,
+                &common::db::PgPoolSpec::new(config.database_pool_size(), 1),
+                &database_config.session(),
+            )
+            .await
+            {
+                Ok(db) => Some(db),
+                Err(e) => {
+                    error!(error = %e, "Failed to connect to database");
+                    return Err(e.into());
+                }
             }
+        } else {
+            None
         };
-
-        let db_for_cache = db.clone();
 
         let blob_store =
             match create_blob_store(&blob_store_config, db, Some(metrics.clone())).await {
@@ -419,7 +429,7 @@ impl OperationTaskExecutor {
         )
         .await
         {
-            Ok(cacher) => Arc::new(cacher),
+            Ok(cacher) => Arc::new(cacher.with_timed_runs(timed_runs)),
             Err(e) => {
                 error!(
                     error = %e,
@@ -429,22 +439,61 @@ impl OperationTaskExecutor {
             }
         };
 
-        Ok((file_cacher, task_cache_store(db_for_cache)))
+        Ok((file_cacher, task_cache_store(config)?))
     }
 }
 
-/// The step cache a worker keeps compiled outputs in: the database's
-/// `task_cache`, memoized in process. The server's migrations create
-/// `task_cache`; until a server has migrated a fresh database, a lookup fails
-/// and the step simply runs.
-fn task_cache_store(db: common::db::DatabaseConnection) -> Box<dyn TaskCacheStore> {
-    Box::new(MemoizedTaskCacheStore::new(DatabaseTaskCacheStore::new(db)))
+/// The step cache a worker keeps compiled outputs in: Redis, which every
+/// worker reaches already, memoized in process.
+fn task_cache_store(config: &WorkerAppConfig) -> Result<Box<dyn TaskCacheStore>> {
+    let client = redis::Client::open(config.mq.url.as_str()).context("Invalid MQ URL")?;
+    Ok(redis_task_cache(client, &config.mq.operation_queue_name))
+}
+
+/// [`task_cache_store`] over `client`, in `namespace`.
+fn redis_task_cache(client: redis::Client, namespace: &str) -> Box<dyn TaskCacheStore> {
+    let conn = common::redis_conn::Conn::new(client, common::redis_conn::COMMAND_TIMEOUT);
+    Box::new(MemoizedTaskCacheStore::new(RedisTaskCacheStore::new(
+        conn, namespace,
+    )))
+}
+
+/// The distinct blobs an operation's environments read.
+fn operation_blobs(operation: &OperationTask) -> Vec<String> {
+    let mut hashes: Vec<String> = operation
+        .environments
+        .iter()
+        .flat_map(|env| &env.files_in)
+        .filter_map(|(_, file)| match file {
+            SessionFile::Blob { hash } => Some(hash.clone()),
+            SessionFile::Path { .. } | SessionFile::Content { .. } => None,
+        })
+        .collect();
+    hashes.sort();
+    hashes.dedup();
+    hashes
 }
 
 #[async_trait]
 impl Executor for OperationTaskExecutor {
     fn if_accept(&self, task_type: &str) -> bool {
         task_type == "operation"
+    }
+    /// Warm the local cache with every blob the operation's environments read,
+    /// through the cacher its run fetches them by, so the run finds them local.
+    fn prefetch(&self, task: &Task) {
+        let Ok(operation) = serde_json::from_value::<OperationTask>(task.payload.clone()) else {
+            return;
+        };
+        let cacher = self.file_cacher();
+        for hash in operation_blobs(&operation) {
+            let cacher = cacher.clone();
+            tokio::spawn(async move {
+                if let Err(e) = cacher.warm(&hash).await {
+                    tracing::debug!(%hash, error = %e, "Prefetching a blob failed; its run fetches it");
+                }
+            });
+        }
     }
     async fn execute(&self, task: Task) -> Result<TaskResult> {
         let operation: OperationTask = serde_json::from_value(task.payload.clone())

@@ -117,7 +117,7 @@ async fn execute(config: &AppConfig, command: Command) -> anyhow::Result<super::
     )
     .await
     .context("connect to the database")?;
-    let store = common::storage::config::create_blob_store(&config.storage, db.clone(), None)
+    let store = common::storage::config::create_blob_store(&config.storage, Some(db.clone()), None)
         .await
         .context("open blob storage")?;
     match command {

@@ -321,6 +321,9 @@ pub struct E2eOptions {
     /// One in-process worker per entry, each reading its platform tools from
     /// that directory. Empty with no plugins, since nothing is judged.
     pub worker_tools: Vec<Option<PathBuf>>,
+    /// Whether the worker sits in a remote lab, reaching Redis and its blob
+    /// store across [`WorkerLinks`] the test steers.
+    pub remote_worker: bool,
 }
 
 impl E2eOptions {
@@ -336,6 +339,7 @@ impl E2eOptions {
             sandbox: SandboxBackend::from_env(),
             db_max_connections: Self::DEFAULT_DB_MAX_CONNECTIONS,
             worker_tools: vec![E2eTestApp::platform_tools_dir()],
+            remote_worker: false,
         }
     }
 
@@ -366,6 +370,12 @@ impl E2eOptions {
 
     pub fn sandbox(mut self, sandbox: SandboxBackend) -> Self {
         self.sandbox = sandbox;
+        self
+    }
+
+    /// Put the worker in a remote lab (see [`E2eTestApp::worker_links`]).
+    pub fn remote_worker(mut self) -> Self {
+        self.remote_worker = true;
         self
     }
 }
@@ -420,6 +430,48 @@ pub struct E2eTestApp {
     /// The directory linking the loaded plugins (see [`PluginSet`]). `None`
     /// against an external server.
     _plugins_dir: Option<tempfile::TempDir>,
+    /// The remote worker's links (see [`E2eOptions::remote_worker`]).
+    worker_links: Option<WorkerLinks>,
+}
+
+/// What a worker in a remote lab crosses to reach the cloud: one link to
+/// Redis, one to the database holding its blobs.
+pub struct WorkerLinks {
+    pub redis: common::test_util::link::Link,
+    pub database: common::test_util::link::Link,
+}
+
+impl WorkerLinks {
+    /// How long a task a worker holds outlives a partition before another
+    /// worker may take it over ([`mq::CLAIM_IDLE`]).
+    pub const TAKEOVER_AFTER: Duration = mq::CLAIM_IDLE;
+
+    /// Every link delays each byte `one_way`.
+    pub fn set_one_way_delay(&self, one_way: Duration) {
+        self.redis.set_one_way_delay(one_way);
+        self.database.set_one_way_delay(one_way);
+    }
+
+    /// Every `every`-th chunk on every link waits `extra` more.
+    pub fn set_stalls(&self, every: u64, extra: Duration) {
+        self.redis.set_stalls(every, extra);
+        self.database.set_stalls(every, extra);
+    }
+
+    pub fn reset(&self) {
+        self.redis.reset();
+        self.database.reset();
+    }
+
+    pub fn partition(&self) {
+        self.redis.partition();
+        self.database.partition();
+    }
+
+    pub fn heal(&self) {
+        self.redis.heal();
+        self.database.heal();
+    }
 }
 
 impl Drop for E2eTestApp {
@@ -446,6 +498,34 @@ impl Drop for E2eTestApp {
     }
 }
 
+/// The production consumer, holding each task unrun while the test pauses
+/// the worker (see [`E2eTestApp::pause_worker`]).
+#[derive(Clone)]
+struct Pausable {
+    consumer: worker::consumer::WorkerConsumer,
+    paused: watch::Receiver<bool>,
+}
+
+impl worker::runtime::TaskHandler for Pausable {
+    fn prepare(&self, delivery: &mq::Delivery<common::worker::Task>) {
+        self.consumer.prepare(delivery);
+    }
+
+    fn run(
+        &self,
+        delivery: mq::Delivery<common::worker::Task>,
+        slot: worker::runtime::Slot,
+    ) -> impl std::future::Future<Output = Settlement> + Send + 'static {
+        let (consumer, mut paused) = (self.consumer.clone(), self.paused.clone());
+        async move {
+            if paused.wait_for(|paused| !*paused).await.is_err() {
+                return Settlement::Abandon;
+            }
+            consumer.run(delivery, slot).await
+        }
+    }
+}
+
 /// One in-process worker as production runs it, but without a sandbox
 /// preflight or metrics: the worker's own consume loop and heartbeat around
 /// an executor that runs each task and replies. While `paused` is `true` a
@@ -457,7 +537,6 @@ async fn spawn_worker(
     redis: &redis::Client,
     namespace: &str,
     db_url: &str,
-    db: &DatabaseConnection,
     blob_store: Arc<dyn common::storage::BlobStore>,
     metrics: common::metrics::Metrics,
     tools_dir: Option<PathBuf>,
@@ -466,17 +545,14 @@ async fn spawn_worker(
     sandbox: SandboxBackend,
 ) -> (JoinHandle<()>, worker::heartbeat::HeartbeatHandle) {
     let tools = PlatformTools::new(tools_dir.clone());
-    let consumer_metrics = metrics.clone();
-    let consumer_clock = common::clock::PlatformClock::connect(db_url)
-        .await
-        .expect("read the database clock");
     let executor = Arc::new(
         OperationTaskExecutor::new_with_sandbox_manager_and_blob_store(
             sandbox.manager(),
             blob_store,
-            db.clone(),
+            redis.clone(),
+            namespace,
             std::env::temp_dir().join(format!("broccoli-e2e-worker-cache-{worker_id}")),
-            metrics,
+            metrics.clone(),
             tools_dir,
         )
         .await
@@ -494,7 +570,9 @@ async fn spawn_worker(
         fairness_mode: "unknown".into(),
         system_info: worker::system_info::SystemInfo::detect(),
         tools: tools.clone(),
-        clock,
+        clock: clock.clone(),
+        // Its blobs are the server's store, on the server's pool.
+        database_connections: 0,
     };
     let claim = common::node_identity::NodeClaim::claim_at_boot(
         redis.clone(),
@@ -512,9 +590,9 @@ async fn spawn_worker(
         .ensure_groups()
         .await
         .expect("create the worker groups");
-    // The worker's own consumer, as a worker runs it: its retries, its
-    // replies and the faults they carry. A short backoff keeps a failing
-    // operation's retries quick.
+    // The production consumer: cancel checks, execution retries and the
+    // result's publish, as a worker runs them. A short backoff keeps a
+    // failing operation's retries quick.
     let consumer = worker::consumer::WorkerConsumer::new(worker::consumer::WorkerConsumerDeps {
         worker: Arc::new(worker::models::worker::Worker::new([(
             "operation".to_string(),
@@ -529,10 +607,12 @@ async fn spawn_worker(
         retry_tracker: Arc::new(tokio::sync::Mutex::new(
             common::retry::RetryTracker::default(),
         )),
-        cancel_checker: None,
-        metrics: consumer_metrics,
+        cancel_checker: Some(Arc::new(common::cancel::RedisCancelChecker::new(
+            redis.clone(),
+        ))),
+        metrics: metrics.clone(),
         worker_id: worker_id.to_string(),
-        clock: consumer_clock,
+        clock: clock.clone(),
     });
     let handle = tokio::spawn(worker::runtime::run_consume_loop(
         mq.clone(),
@@ -542,15 +622,7 @@ async fn spawn_worker(
         in_flight,
         shutdown,
         Duration::from_secs(1),
-        move |delivery: mq::Delivery<common::worker::Task>| {
-            let (consumer, mut paused) = (consumer.clone(), paused.clone());
-            async move {
-                if paused.wait_for(|paused| !*paused).await.is_err() {
-                    return Settlement::Abandon;
-                }
-                consumer.process_delivery(delivery).await
-            }
-        },
+        Pausable { consumer, paused },
     ));
     (handle, heartbeat)
 }
@@ -804,6 +876,7 @@ impl E2eTestApp {
             state: None,
             profile,
             _plugins_dir: None,
+            worker_links: None,
         }
     }
 
@@ -814,6 +887,7 @@ impl E2eTestApp {
             sandbox,
             db_max_connections,
             worker_tools,
+            remote_worker,
         } = options;
         let load_plugins = !plugins.is_empty();
         let test_id = TEST_COUNTER.fetch_add(1, Ordering::Relaxed);
@@ -862,7 +936,7 @@ impl E2eTestApp {
 
         let blob_store = common::storage::config::create_blob_store(
             &BlobStoreConfig::default(),
-            db.clone(),
+            Some(db.clone()),
             None,
         )
         .await
@@ -1021,6 +1095,7 @@ impl E2eTestApp {
         let mut claim_cancel_opt = None;
         let mut claim_handle_opt = None;
         let mut worker_handles = Vec::new();
+        let mut worker_links = None;
         let mut worker_heartbeats = Vec::new();
         let worker_shutdown = Arc::new(AtomicBool::new(false));
         let (worker_paused, worker_paused_rx) = watch::channel(false);
@@ -1066,15 +1141,89 @@ impl E2eTestApp {
             ));
 
             let redis = redis::Client::open(redis_url.as_str()).expect("redis client");
-            for (i, tools_dir) in worker_tools.into_iter().enumerate() {
-                let (handle, heartbeat) = spawn_worker(
-                    &format!("e2e-worker-{test_id}-{i}"),
-                    &mq,
-                    &redis,
-                    &operation_queue,
-                    &db_url,
-                    &db,
+            let worker_ids: Vec<String> = (0..worker_tools.len())
+                .map(|i| format!("e2e-worker-{test_id}-{i}"))
+                .collect();
+            // A remote worker reaches Redis and its blobs across links of its
+            // own, as a Redis user of its own (`mq::acl::worker`); an
+            // in-cloud one shares the server's.
+            let (worker_conns, worker_db_url, worker_blobs) = if remote_worker {
+                let pg_port = crate::shared_pg_port().await;
+                let links = WorkerLinks {
+                    redis: common::test_util::link::Link::start(
+                        ([127, 0, 0, 1], redis_port).into(),
+                    )
+                    .await,
+                    database: common::test_util::link::Link::start(
+                        ([127, 0, 0, 1], pg_port).into(),
+                    )
+                    .await,
+                };
+                let redis_url = links.redis.url_for(&redis_url, redis_port);
+                let db_url = links.database.url_for(&db_url, pg_port);
+                let blob_db = DatabaseConnection::from(
+                    Database::connect(ConnectOptions::new(&db_url))
+                        .await
+                        .expect("connect the remote worker's blob database"),
+                );
+                let blobs = common::storage::config::create_blob_store(
+                    &BlobStoreConfig::default(),
+                    Some(blob_db),
+                    None,
+                )
+                .await
+                .expect("the remote worker's blob store");
+                let mut admin = redis
+                    .get_multiplexed_async_connection()
+                    .await
+                    .expect("connect to create the remote worker's Redis user");
+                let mut conns = Vec::new();
+                for worker_id in &worker_ids {
+                    let mut setuser = redis::cmd("ACL");
+                    setuser
+                        .arg("SETUSER")
+                        .arg(worker_id)
+                        .arg("on")
+                        .arg(">lab-secret");
+                    for rule in mq::acl::worker(&operation_queue, Some(worker_id)) {
+                        setuser.arg(rule);
+                    }
+                    let () = setuser
+                        .query_async(&mut admin)
+                        .await
+                        .expect("create the remote worker's Redis user");
+                    let url = redis_url.replacen(
+                        "redis://",
+                        &format!("redis://{worker_id}:lab-secret@"),
+                        1,
+                    );
+                    let mq = mq::Mq::connect(&url, &operation_queue)
+                        .await
+                        .expect("the remote worker's MQ");
+                    conns.push((mq, redis::Client::open(url.as_str()).expect("redis client")));
+                }
+                worker_links = Some(links);
+                (conns, db_url, blobs)
+            } else {
+                (
+                    worker_ids
+                        .iter()
+                        .map(|_| (mq.clone(), redis.clone()))
+                        .collect::<Vec<_>>(),
+                    db_url.clone(),
                     blob_store.clone(),
+                )
+            };
+            for ((tools_dir, worker_id), (worker_mq, worker_redis)) in
+                worker_tools.into_iter().zip(&worker_ids).zip(&worker_conns)
+            {
+                let (handle, heartbeat) = spawn_worker(
+                    worker_id,
+                    worker_mq,
+                    worker_redis,
+                    &operation_queue,
+                    &worker_db_url,
+                    worker_blobs.clone(),
                     e2e_metrics.clone(),
                     tools_dir,
                     worker_paused_rx.clone(),
@@ -1181,7 +1330,15 @@ impl E2eTestApp {
             state: Some(state),
             profile,
             _plugins_dir: Some(plugins_dir),
+            worker_links,
         }
+    }
+
+    /// The links between the remote worker and the services it reaches.
+    pub fn worker_links(&self) -> &WorkerLinks {
+        self.worker_links
+            .as_ref()
+            .expect("started with E2eOptions::remote_worker")
     }
 
     /// Stop the in-process worker from running tasks until
