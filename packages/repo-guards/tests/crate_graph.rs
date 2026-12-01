@@ -51,7 +51,21 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "worker",
         ],
     ),
-    ("test-support", &["common", "plugin-core", "server"]),
+    (
+        "test-support",
+        &[
+            "broccoli-api-types",
+            "broccoli-server-sdk",
+            "common",
+            "mq",
+            "plugin-core",
+            "server",
+            "worker",
+        ],
+    ),
+    // The plugins' host-side tests: the shared harness, and one crate per
+    // plugin at `plugins/<plugin>/e2e` (see `PLUGIN_TESTS`).
+    ("plugin-e2e-support", &["test-support"]),
     ("broccoli-compare", &[]),
     // Clients of the server's API.
     ("broccoli-cli-core", &["broccoli-api-types"]),
@@ -63,6 +77,41 @@ const ALLOWED: &[(&str, &[&str])] = &[
     ("stress-test", &["broccoli-api-types", "common"]),
     ("repo-guards", &[]),
 ];
+
+/// What a plugin's host-side test crate (`plugins/<plugin>/e2e`) may depend
+/// on: it drives a real server through the test harness, never through
+/// another plugin's crate.
+const PLUGIN_TESTS: &[&str] = &[
+    "broccoli-api-types",
+    "broccoli-server-sdk",
+    "common",
+    "plugin-e2e-support",
+    "server",
+    "test-support",
+];
+
+/// Whether a crate directory holds a plugin's test crate, or the shared
+/// harness they use, rather than a plugin crate.
+fn is_plugin_test_dir(dir: &str) -> bool {
+    let parts: Vec<&str> = dir.split('/').collect();
+    matches!(
+        parts.as_slice(),
+        ["plugins", "e2e-support"] | ["plugins", _, "e2e"]
+    )
+}
+
+/// The row a workspace crate is checked against.
+fn row_of<'a>(
+    name: &str,
+    dir: &str,
+    allowed: &BTreeMap<&str, &'a [&'a str]>,
+) -> Option<&'a [&'a str]> {
+    match allowed.get(name) {
+        Some(row) => Some(row),
+        None if is_plugin_test_dir(dir) => Some(PLUGIN_TESTS),
+        None => None,
+    }
+}
 
 /// What a plugin crate may depend on outside its own plugin directory.
 const PLUGIN_FACING: &[&str] = &["packages/server-sdk", "packages/broccoli-types"];
@@ -126,14 +175,14 @@ fn local_graph(manifest: &Path) -> Vec<(String, String, Vec<LocalDep>)> {
 }
 
 /// Where the workspace graph breaks a rule.
-fn workspace_findings(
+fn workspace_findings<'a>(
     graph: &[(String, String, Vec<LocalDep>)],
-    allowed: &BTreeMap<&str, &[&str]>,
+    allowed: &BTreeMap<&str, &'a [&'a str]>,
 ) -> Vec<Finding> {
     let mut findings = Vec::new();
     for (name, dir, deps) in graph {
         let manifest = format!("{dir}/Cargo.toml");
-        let Some(allowed_deps) = allowed.get(name.as_str()) else {
+        let Some(allowed_deps) = row_of(name, dir, allowed) else {
             findings.push(Finding {
                 path: manifest,
                 line: 1,
@@ -142,7 +191,7 @@ fn workspace_findings(
             continue;
         };
         for dep in deps {
-            if dep.dir.starts_with("plugins/") {
+            if dep.dir.starts_with("plugins/") && !is_plugin_test_dir(&dep.dir) {
                 findings.push(Finding {
                     path: manifest.clone(),
                     line: 1,
@@ -216,6 +265,10 @@ fn plugin_crates_reach_the_host_only_through_the_sdk() {
     let mut findings = Vec::new();
     for manifest in manifests {
         let rel = relative(manifest.parent().unwrap());
+        // A plugin's test crate is a workspace crate, checked by its row.
+        if is_plugin_test_dir(&rel) {
+            continue;
+        }
         // The plugin's own directory: `plugins/<name>`, or the fixture's.
         let parts: Vec<&str> = rel.split('/').collect();
         let home = if parts[0] == "plugins" {
@@ -257,6 +310,30 @@ fn the_guard_fires_on_a_plugin_edge_and_an_unlisted_edge() {
     ];
     let findings = workspace_findings(&graph, &allowed);
     assert_eq!(findings.len(), 3, "{findings:#?}");
+
+    // A plugin's test crate takes the harness, never a plugin crate.
+    let tests = vec![
+        (
+            "ioi-e2e".to_string(),
+            "plugins/ioi/e2e".to_string(),
+            vec![
+                dep("server", "packages/server"),
+                dep("plugin-e2e-support", "plugins/e2e-support"),
+            ],
+        ),
+        (
+            "icpc-e2e".to_string(),
+            "plugins/icpc/e2e".to_string(),
+            vec![dep("ioi-plugin", "plugins/ioi")],
+        ),
+        (
+            "server".to_string(),
+            "packages/server".to_string(),
+            vec![dep("plugin-e2e-support", "plugins/e2e-support")],
+        ),
+    ];
+    let findings = workspace_findings(&tests, &allowed);
+    assert_eq!(findings.len(), 2, "{findings:#?}");
 
     let plugin = vec![(
         "ioi-plugin".to_string(),
