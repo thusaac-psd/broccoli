@@ -22,9 +22,8 @@
 //! effects.
 
 use crate::codelink_bracket::{
-    Player, RoundProblems, XIAOJU_SECONDS, bracket_route, create_all_round_problems,
-    Timers, finish_first_stage, get_match, player, spawn_bracket_app, spawn_bracket_app_with,
-    submit,
+    Player, RoundProblems, Timers, XIAOJU_SECONDS, bracket_route, create_all_round_problems,
+    finish_first_stage, get_match, player, spawn_bracket_app, spawn_bracket_app_with, submit,
 };
 use crate::common::{TestApp, TestResponse, routes};
 use broccoli_server_sdk::permissions as perm;
@@ -2186,6 +2185,9 @@ async fn penalty_ac_releases_at_effective_time_without_another_submission() {
     let raw = wait_raw_judgement(&fx, accepted.id()).await;
     assert_feedback_withheld(&fx, accepted.id(), &a.token).await;
     advance_clock_to_ms(&fx.app, raw.created_at.timestamp_millis() + 20_250).await;
+    tick_once(&fx.app.state, &TimerConfig::default())
+        .await
+        .expect("tick_once (effective time) failed");
     assert_eq!(
         wait_published(&fx, accepted.id(), &a.token).await["result"]["verdict"],
         "Accepted"
