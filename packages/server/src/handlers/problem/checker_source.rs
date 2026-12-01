@@ -139,10 +139,28 @@ impl CheckerSourceOwner {
     }
 }
 
-/// The files of a stored checker source config (`{ "files": [...] }`).
+/// The files of a stored checker source config (`{ "files": [...] }`), the
+/// shape every `checker_source` namespace must declare to load
+/// (`plugin_core::manifest::CHECKER_SOURCE_FIELDS`, pinned to this struct by
+/// `the_stored_checker_source_reads_the_fields_a_namespace_must_declare`).
 #[derive(serde::Deserialize)]
 struct StoredCheckerSource {
     files: Vec<CheckerSourceFile>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_stored_checker_source_reads_the_fields_a_namespace_must_declare() {
+        let (files, filename, content) = plugin_core::manifest::CHECKER_SOURCE_FIELDS;
+        let stored =
+            serde_json::json!({ files: [{ filename: "checker.cpp", content: "int main(){}" }] });
+        let read: StoredCheckerSource = serde_json::from_value(stored).unwrap();
+        assert_eq!(read.files[0].filename, "checker.cpp");
+        assert_eq!(read.files[0].content, "int main(){}");
+    }
 }
 
 #[utoipa::path(
