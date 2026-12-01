@@ -46,14 +46,12 @@ pub struct WorkerConsumer {
     worker_id: String,
     publish_retry: PublishRetry,
     clock: common::clock::PlatformClock,
-    /// The batch of the last task this worker ran when that run failed a
-    /// step, with whether its result has landed: the batch's next task asks
-    /// for its cancel answer only after the host has seen that failure.
-    failed_batch: Arc<std::sync::Mutex<Option<FailedBatch>>>,
+    /// Whether the result of the last task this worker ran has landed, when
+    /// that run failed a step: a task read ahead of it asks for its cancel
+    /// answer afresh once the host has seen that failure, which may cancel
+    /// the submission's other cases.
+    failed_result: Arc<std::sync::Mutex<Option<tokio::sync::watch::Receiver<bool>>>>,
 }
-
-/// A batch whose task failed a step here, and whether that result has landed.
-type FailedBatch = (String, tokio::sync::watch::Receiver<bool>);
 
 /// How long a task waits for the failed result of the task before it to land
 /// before asking for its cancel answer anyway.
@@ -120,7 +118,7 @@ impl WorkerConsumer {
             metrics: deps.metrics,
             worker_id: deps.worker_id,
             publish_retry: PublishRetry::default(),
-            failed_batch: Arc::default(),
+            failed_result: Arc::default(),
             clock: deps.clock,
         }
     }
@@ -215,15 +213,14 @@ impl WorkerConsumer {
         }
 
         if let Some(checker) = self.cancel_checker.as_ref() {
-            // The answer taken ahead predates the failure of this batch's task
-            // that just ran here, which may cancel this one: ask afresh once
-            // that result has landed and the host has had it to act on.
-            let after_failure = task.operation_batch_id.as_ref().and_then(|batch| {
-                match &*self.failed_batch.lock().unwrap_or_else(|p| p.into_inner()) {
-                    Some((failed, landed)) if failed == batch => Some(landed.clone()),
-                    _ => None,
-                }
-            });
+            // The answer taken ahead predates the failure of the task that
+            // just ran here, which may cancel this one: ask afresh once that
+            // result has landed and the host has had it to act on.
+            let after_failure = self
+                .failed_result
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .clone();
             if let Some(mut landed) = after_failure {
                 let _ = tokio::time::timeout(FAILED_RESULT_WAIT, landed.wait_for(|l| *l)).await;
                 checker.forget_ahead(&task_id).await;
@@ -286,17 +283,14 @@ impl WorkerConsumer {
                 Ok(result) => {
                     let landed = {
                         let mut failed =
-                            self.failed_batch.lock().unwrap_or_else(|p| p.into_inner());
-                        match (&task.operation_batch_id, ran_clean(&result)) {
-                            (Some(batch), false) => {
-                                let (tx, rx) = tokio::sync::watch::channel(false);
-                                *failed = Some((batch.clone(), rx));
-                                Some(tx)
-                            }
-                            _ => {
-                                *failed = None;
-                                None
-                            }
+                            self.failed_result.lock().unwrap_or_else(|p| p.into_inner());
+                        if ran_clean(&result) {
+                            *failed = None;
+                            None
+                        } else {
+                            let (tx, rx) = tokio::sync::watch::channel(false);
+                            *failed = Some(rx);
+                            Some(tx)
                         }
                     };
                     // The result is computed: the worker takes its next task
@@ -771,19 +765,27 @@ mod tests {
     }
 
     /// The cancel answer taken ahead of a task predates the failure of the
-    /// task of its batch run just before it on this worker. The host answers
-    /// that failure by cancelling the rest of the batch; the task asks afresh
-    /// once the failed result has landed, and is skipped.
+    /// task run just before it on this worker. The host answers that failure
+    /// by cancelling the submission's other cases; the task asks afresh once
+    /// the failed result has landed, and is skipped. The tasks are built as
+    /// the server builds a judging task: no batch id, a judgement.
     #[tokio::test]
-    async fn a_task_after_a_failure_of_its_batch_asks_for_its_cancel_afresh() {
+    async fn a_task_after_a_failure_asks_for_its_cancel_afresh() {
         let h = harness().await;
         let checker = h.consumer.cancel_checker.clone().unwrap();
-        let failing = task("fails-case-1", Some("group-1"));
-        let next = task("case-2", Some("group-1"));
+        let judged = |id: &str| Task {
+            judgement: Some(common::worker::JudgementRef {
+                submission_id: 7,
+                judgement_id: 9,
+            }),
+            ..task(id, None)
+        };
+        let failing = judged("fails-case-1");
+        let next = judged("case-2");
         let d_failing = h.deliver(&failing).await;
         let d_next = h.deliver(&next).await;
         // Read ahead while the first runs: not cancelled yet.
-        checker.check_ahead(Some("group-1"), &next.id).await;
+        checker.check_ahead(None, &next.id).await;
 
         assert!(matches!(
             h.consumer
