@@ -121,6 +121,35 @@ pub struct RegisterEvaluatorInput {
     /// (`resolve_checker`). A unit needs a checker plugin for its problem's
     /// checker format only when its evaluator does.
     pub uses_checker: bool,
+    /// How its problems' samples are checked, which decides whether a client
+    /// may check them without the server.
+    pub samples: SampleCheck,
+}
+
+/// How an evaluator checks a problem's samples. A client checks samples
+/// locally only for a problem type whose evaluator declares `StdioDiff`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum SampleCheck {
+    /// One run of the solution, fed the sample's input on stdin, whose
+    /// stdout is compared with the sample's output.
+    StdioDiff,
+    /// Only the evaluator can tell: the solution runs against a manager,
+    /// an interactor or other processes, or the comparison is the
+    /// evaluator's own.
+    ServerOnly,
+}
+
+impl SampleCheck {
+    /// Whether a client may check the samples itself, by running the
+    /// solution on each sample's input and comparing its stdout.
+    pub fn checks_locally(self) -> bool {
+        match self {
+            Self::StdioDiff => true,
+            Self::ServerOnly => false,
+        }
+    }
 }
 
 /// The functions an evaluator registers: one direct `handler`, or a staged

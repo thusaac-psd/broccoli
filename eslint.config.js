@@ -343,6 +343,16 @@ export default defineConfig([
             "Poll through the query's own refetchInterval with pollInterval() from @broccoli/web-sdk/hooks, never a timer that calls refetch().",
         },
         {
+          // A timestamp rendered on its own goes through <Timestamp>, which
+          // keeps "2026年5月30日" whole: a bare formatted date in a squeezed
+          // table column breaks between characters on some machines' fonts.
+          // A timestamp inside a sentence (a t() parameter) is prose.
+          selector:
+            "JSXExpressionContainer > :matches(CallExpression:matches([callee.object.name='format'][callee.property.name=/^(dateTime|date|longDate|time|relative)$/], [callee.name=/^format(DateTime|Date|LongDate|RelativeTime)$/]), ConditionalExpression > CallExpression:matches([callee.object.name='format'][callee.property.name=/^(dateTime|date|longDate|time|relative)$/], [callee.name=/^format(DateTime|Date|LongDate|RelativeTime)$/]), LogicalExpression > CallExpression:matches([callee.object.name='format'][callee.property.name=/^(dateTime|date|longDate|time|relative)$/], [callee.name=/^format(DateTime|Date|LongDate|RelativeTime)$/])), Property[key.name='cell'] > ArrowFunctionExpression > CallExpression:matches([callee.object.name='format'][callee.property.name=/^(dateTime|date|longDate|time|relative)$/], [callee.name=/^format(DateTime|Date|LongDate|RelativeTime)$/])",
+          message:
+            'Render a timestamp with <Timestamp> from @broccoli/web-sdk/ui, which keeps it whole.',
+        },
+        {
           // A list a user reads is joined the way their language lists
           // names ("a, b and c", "a、b和c"), never with an English comma.
           selector:

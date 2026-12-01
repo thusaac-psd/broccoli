@@ -5,7 +5,7 @@ import {
 } from '@broccoli/web-sdk/api';
 import { useAuth } from '@broccoli/web-sdk/auth';
 import { useQueryState } from '@broccoli/web-sdk/hooks';
-import { useFormat, useTranslation } from '@broccoli/web-sdk/i18n';
+import { useTranslation } from '@broccoli/web-sdk/i18n';
 import {
   SUBMISSION_REJUDGE,
   SYSTEM_ADMIN,
@@ -20,6 +20,7 @@ import {
   Button,
   QueryErrorState,
   TextPreview,
+  Timestamp,
   useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -314,7 +315,6 @@ function JudgementRow({
   onDiscard: () => void;
 }) {
   const { t, lookup } = useTranslation();
-  const format = useFormat();
   const { label, variant } = getVerdictBadge(judgement, { t, lookup });
 
   // The code's translation, when the packs have one.
@@ -398,7 +398,7 @@ function JudgementRow({
           </Badge>
         )}
         <span className="text-xs text-muted-foreground">
-          {format.relative(judgement.created_at)}
+          <Timestamp value={judgement.created_at} format="relative" />
         </span>
         {judgement.score != null && (
           <span className="ml-auto font-mono tabular-nums">
