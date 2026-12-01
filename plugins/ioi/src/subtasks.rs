@@ -124,7 +124,8 @@ pub fn shown_members<'d>(
 /// Score a single subtask using the configured method. `tc_scores` holds
 /// each judged test case's score ratio by its id. A member that names no
 /// single test case ([`MemberIndex`]) scores 0 at weight 0: it fails a
-/// `group_min` or `group_mul` subtask and adds nothing to a `sum` one.
+/// `group_min`, `all_or_nothing` or `group_mul` subtask and adds nothing to a
+/// `sum` one.
 pub fn score_subtask(
     def: &SubtaskDef,
     test_cases: &[TestCaseRow],
@@ -451,6 +452,16 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn group_min_takes_the_weakest_member_where_group_mul_multiplies() {
+        let min = make_def(SubtaskScoringMethod::GroupMin, 30.0, vec!["1", "2", "3"]);
+        let (tcs, s) = scored(&min, &[("1", 0.5), ("2", 0.8), ("3", 1.0)]);
+        assert_eq!(score_subtask(&min, &tcs, &s).score, 15.0);
+        let mul = make_def(SubtaskScoringMethod::GroupMul, 30.0, vec!["1", "2", "3"]);
+        let (tcs, s) = scored(&mul, &[("1", 0.5), ("2", 0.8), ("3", 1.0)]);
+        assert!((score_subtask(&mul, &tcs, &s).score - 12.0).abs() < 1e-9);
     }
 
     #[test]

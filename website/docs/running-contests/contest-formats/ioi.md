@@ -36,14 +36,14 @@ worth 0 points: it fails a `group_min`, `all_or_nothing` or `group_mul` subtask,
 to a `sum` subtask, which the subtask's other tests score as if it were not
 there. The problem's config issues list the entry until the config is fixed.
 
-- `group_min` (shown as "Lowest test's share (CMS GroupMin)"), the subtask
+- `group_min` (shown in the subtask editor as "Lowest share"), the subtask
   scores its max score times its lowest test's share, as CMS GroupMin does: a
   subtask whose tests all pass scores in full, one whose weakest test scores
   half scores half. A task ported from CMS with partial-score tests scores as
   it did there. Once one of its tests scores zero, the subtask's remaining
   tests are not judged; a partial score does not stop it, since a later test
   can still score lower.
-- `all_or_nothing` (shown as "All tests must pass (all-or-nothing)"), the
+- `all_or_nothing` (shown in the subtask editor as "All or nothing"), the
   subtask scores its full max score only when every test in it scores in
   full, otherwise zero. Once one of its tests scores less than full, the
   subtask's remaining tests are not judged.
