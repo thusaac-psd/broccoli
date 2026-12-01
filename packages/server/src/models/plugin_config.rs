@@ -4,7 +4,7 @@ use utoipa::ToSchema;
 
 #[derive(Serialize, ToSchema)]
 pub struct PluginConfigResponse {
-    #[schema(example = "gamma")]
+    #[schema(example = "my-plugin")]
     pub plugin_id: String,
     #[schema(example = "checker")]
     pub namespace: String,
@@ -39,7 +39,7 @@ pub struct PluginConfigResponse {
 /// configs by, shown as far as the caller may read the scopes involved.
 #[derive(Serialize, ToSchema)]
 pub struct ConfigCascadeResponse {
-    #[schema(example = "language-kit")]
+    #[schema(example = "my-plugin")]
     pub plugin_id: String,
     #[schema(example = "compilation")]
     pub namespace: String,
