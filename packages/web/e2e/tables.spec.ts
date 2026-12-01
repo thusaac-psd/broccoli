@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-import { mockApi } from './api';
+import { mockApi, numberedPage, problem } from './api';
 
 const TABLE_PAGES = [
   '/admin',
@@ -11,14 +11,16 @@ const TABLE_PAGES = [
   '/contests/1/submissions',
 ];
 
-// On a phone a wide table scrolls sideways inside its frame; its text never
-// breaks inside a word to fit, which in Chinese (no spaces) would stack a
-// status or a date one character per line. Each table is measured at the
-// narrowest it can lay out (`width: 0`), where only what keeps a word whole
-// holds it together, so the check does not depend on the fonts a machine
-// happens to have.
+// On a phone a wide table scrolls sideways inside its frame. Its tokens (a
+// header, a date, a time) never break inside a word to fit, which in Chinese
+// (no spaces) would stack a date one character per line; its prose (a
+// title) wraps the way the language does instead of widening the table.
+//
+// Each table is measured at the narrowest it can lay out (`width: 0`):
+// there only what keeps a token whole holds it together, so the check does
+// not depend on the fonts a machine happens to have.
 for (const path of TABLE_PAGES) {
-  test(`${path} in Chinese keeps table text whole on a phone`, async ({
+  test(`${path} in Chinese keeps table tokens whole on a phone`, async ({
     page,
   }, info) => {
     test.skip(info.project.name !== 'phone', 'a phone-width check');
@@ -33,8 +35,10 @@ for (const path of TABLE_PAGES) {
 
     const broken = await page.evaluate(() => {
       const found: string[] = [];
-      for (const cell of Array.from(document.querySelectorAll('th, td'))) {
-        const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+      for (const token of Array.from(
+        document.querySelectorAll('table th, table time'),
+      )) {
+        const walker = document.createTreeWalker(token, NodeFilter.SHOW_TEXT);
         for (let node = walker.nextNode(); node; node = walker.nextNode()) {
           const text = node.textContent?.trim() ?? '';
           if (!text) continue;
@@ -53,3 +57,23 @@ for (const path of TABLE_PAGES) {
     expect(broken).toEqual([]);
   });
 }
+
+test('a long Chinese title wraps inside a phone screen instead of widening its table', async ({
+  page,
+}, info) => {
+  test.skip(info.project.name !== 'phone', 'a phone-width check');
+  const title =
+    '给定一个由若干整数组成的序列请你计算其中所有连续子序列之和的最大值并输出该值以及取得该值的子序列起止位置';
+  await mockApi(page, 'admin');
+  await page.addInitScript(() =>
+    localStorage.setItem('broccoli-locale', 'zh-CN'),
+  );
+  await page.route(/\/api\/v1\/problems\?/, (route) =>
+    route.fulfill({ json: numberedPage([{ ...problem(1), title }]) }),
+  );
+  await page.goto('/problems');
+  const cell = page.locator('td', { hasText: title });
+  await expect(cell).toBeVisible();
+  const width = (await cell.boundingBox())!.width;
+  expect(width).toBeLessThan(page.viewportSize()!.width);
+});
