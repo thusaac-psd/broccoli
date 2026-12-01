@@ -212,7 +212,7 @@ test("a plugin's file input lists its files and takes new ones", async ({
   await mockApi(page, 'admin');
   const stored = [{ filename: 'checker.cpp', content: 'int main() {}' }];
   const entry = {
-    plugin_id: 'standard-checkers',
+    plugin_id: 'theta-checks',
     namespace: 'checker_source',
     config: { files: stored },
     config_withheld: false,
@@ -229,7 +229,7 @@ test("a plugin's file input lists its files and takes new ones", async ({
     route.fulfill({
       json: [
         {
-          plugin_id: 'standard-checkers',
+          plugin_id: 'theta-checks',
           namespace: 'checker_source',
           unavailable: null,
           effective: {
@@ -252,7 +252,7 @@ test("a plugin's file input lists its files and takes new ones", async ({
   );
   const saves: unknown[] = [];
   await page.route(
-    '**/api/v1/problems/1/config/standard-checkers/checker_source',
+    '**/api/v1/problems/1/config/theta-checks/checker_source',
     (route) => {
       if (route.request().method() === 'PUT') {
         saves.push(route.request().postDataJSON());
@@ -264,14 +264,14 @@ test("a plugin's file input lists its files and takes new ones", async ({
   await page.goto('/problems/1?tab=edit');
 
   const source = page.getByRole('region', {
-    name: 'standard-checkers › Checker source',
+    name: 'theta-checks › Checker source',
   });
   await expect(source.getByRole('row')).toHaveText([
     'SettingValueComes from',
     'Checker source fileschecker.cppProblem',
   ]);
   await source
-    .getByRole('button', { name: 'Edit standard-checkers › Checker source' })
+    .getByRole('button', { name: 'Edit theta-checks › Checker source' })
     .click();
 
   const dialog = page.getByRole('dialog');
