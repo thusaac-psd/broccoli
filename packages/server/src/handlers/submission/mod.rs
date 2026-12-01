@@ -159,7 +159,7 @@ pub async fn create_submission(
     validate_submission_contract(
         &payload.files,
         &payload.language,
-        problem.get_submission_format(),
+        problem.get_submission_format()?,
         &known_languages,
     )?;
 
@@ -780,7 +780,7 @@ pub async fn create_contest_submission(
     validate_submission_contract(
         &payload.files,
         &payload.language,
-        problem.get_submission_format(),
+        problem.get_submission_format()?,
         &known_languages,
     )?;
 

@@ -198,10 +198,8 @@ pub async fn problem_response(
         &m.default_contest_type,
         &m,
         checker_language.as_deref(),
-    );
-    let submission_format: Option<std::collections::HashMap<String, Vec<String>>> = m
-        .submission_format
-        .and_then(|v| serde_json::from_value(v).ok());
+    )?;
+    let submission_format = m.get_submission_format()?;
     Ok(ProblemResponse {
         id: m.id,
         title: m.title,
@@ -232,17 +230,17 @@ pub fn submit_closure(
     contest_type: &str,
     m: &crate::entity::problem::Model,
     checker_language: Option<&str>,
-) -> crate::plugin_lifecycle::ProblemClosure {
-    let format = m.get_submission_format().filter(|f| !f.is_empty());
+) -> Result<crate::plugin_lifecycle::ProblemClosure, sea_orm::DbErr> {
+    let format = m.get_submission_format()?.filter(|f| !f.is_empty());
     let accepted: Option<std::collections::HashSet<&str>> = format
         .as_ref()
         .map(|f| f.keys().map(String::as_str).collect());
-    state.plugin_lifecycle.problem_closure(
+    Ok(state.plugin_lifecycle.problem_closure(
         state
             .plugin_lifecycle
             .needs_on(contest_type, m, None, checker_language),
         accepted.as_ref(),
-    )
+    ))
 }
 
 impl FromStr for UploadTestCasesMergeStrategy {

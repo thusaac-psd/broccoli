@@ -84,9 +84,20 @@ impl SoftDeletable for Entity {
 }
 
 impl Model {
-    pub fn get_submission_format(&self) -> Option<HashMap<String, Vec<String>>> {
+    /// The stored submission format; `None` when the problem has none. The
+    /// host writes the column, so a value that does not parse is a broken
+    /// row: an error, never a problem that accepts any files.
+    pub fn get_submission_format(&self) -> Result<Option<HashMap<String, Vec<String>>>, DbErr> {
         self.submission_format
             .as_ref()
-            .and_then(|value| serde_json::from_value(value.clone()).ok())
+            .map(|value| {
+                serde_json::from_value(value.clone()).map_err(|e| {
+                    DbErr::Json(format!(
+                        "problem {}'s submission format does not parse: {e}",
+                        self.id
+                    ))
+                })
+            })
+            .transpose()
     }
 }

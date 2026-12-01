@@ -876,7 +876,7 @@ async fn stored_configs(
         if let Some((config, refs)) = config {
             stored.insert(
                 (row.scope.clone(), row.ref_id.clone(), row.namespace.clone()),
-                (config, secret_refs(&refs)),
+                (config, secret_refs(&refs)?),
             );
         }
     }
@@ -909,7 +909,7 @@ async fn keep_withheld_secrets(
         let Some((mut config, refs)) = found else {
             continue;
         };
-        let mut refs = secret_refs(&refs);
+        let mut refs = secret_refs(&refs)?;
         let key = (row.scope.clone(), row.ref_id.clone(), row.namespace.clone());
         let target = stored.get(&key);
         unset += keep_withheld(

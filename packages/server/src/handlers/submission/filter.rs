@@ -127,7 +127,7 @@ pub(super) async fn apply_filter_to_judgement_response(
     let synthetic_submission = SubmissionResponse {
         id: sub.id,
         files: if visibility.has_view_all || visibility.viewer_id == sub.user_id {
-            files_from_json(&sub.files)
+            files_from_json(&sub.files)?
         } else {
             vec![]
         },

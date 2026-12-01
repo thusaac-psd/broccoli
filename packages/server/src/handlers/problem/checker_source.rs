@@ -182,9 +182,13 @@ pub async fn get_checker_source(
     )
     .await
     {
-        Ok(resp) => serde_json::from_value::<StoredCheckerSource>(resp.0.config)
-            .ok()
-            .map(|stored| stored.files),
+        Ok(resp) => {
+            let stored =
+                serde_json::from_value::<StoredCheckerSource>(resp.0.config).map_err(|e| {
+                    AppError::Internal(format!("Problem {id}'s checker source does not parse: {e}"))
+                })?;
+            Some(stored.files)
+        }
         Err(AppError::NotFound(_)) => None,
         Err(e) => return Err(e),
     };

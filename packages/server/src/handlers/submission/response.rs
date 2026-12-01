@@ -563,7 +563,7 @@ pub(super) async fn build_submission_response_with_cases(
     };
 
     let files = if show_source_code {
-        files_from_json(&sub.files)
+        files_from_json(&sub.files)?
     } else {
         vec![]
     };

@@ -521,7 +521,7 @@ async fn secret_stored_before_refs_is_kept_by_a_save_as_read(db_url: &str) {
     ref_stored_secrets(&db, &registry, None).await;
 
     let stored = row().await;
-    let refs = secret_refs(&stored.secret_refs);
+    let refs = secret_refs(&stored.secret_refs).unwrap();
     assert_eq!(refs.len(), 1, "the stored token has its ref");
     let mut read = stored.config.clone();
     ns.show_secrets(&mut read, &refs);
