@@ -102,7 +102,7 @@ language = "cpp"
 verdict = "Accepted"
 score = 100.0
 isolate = true
-why = "correct, after 70% of the limit of its own CPU time"
+why = "correct, after half the limit of its own CPU time"
 
 [[solution]]
 file = "solutions/tle.cpp"

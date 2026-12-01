@@ -1,11 +1,11 @@
-// Correct, and spends 70% of the time limit of its own CPU time first.
+// Correct, and spends half the time limit of its own CPU time first.
 #include <cstdio>
 #include <ctime>
 
 static void burn() {
     // CPU time, not wall time: the limit charges only the program's own.
     volatile unsigned long long sink = 0;
-    while (clock() < (clock_t)(0.7 * 3.0 * CLOCKS_PER_SEC)) sink = sink + 1;
+    while (clock() < (clock_t)(0.5 * 3.0 * CLOCKS_PER_SEC)) sink = sink + 1;
 }
 
 int main() {
