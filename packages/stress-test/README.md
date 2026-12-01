@@ -18,13 +18,13 @@ admin user.
   create one. Registration on Broccoli always assigns the `contestant` role
   only. If you don't have an admin yet, seed one via the DB or whatever
   provisioning tool your deployment uses.
-- Plugins on the server that provide the scenario's contest type, problem
-  type, languages and checker formats. The stress test reads the server's
-  registries (`GET /api/v1/plugins/registries`): the contest type is
-  `--contest-type`, else the scenario's `contest_type`, else the first contest
-  type (by name) that judges practice; the problem type is `--problem-type`,
-  else the scenario's `problem_type`, else the server's only one. A type the
-  server lacks fails the run fast, naming what it has.
+- Plugins on the server that provide the scenario's contest type, problem type,
+  languages and checker formats. The stress test reads the server's registries
+  (`GET /api/v1/plugins/registries`): the contest type is `--contest-type`, else
+  the scenario's `contest_type`, else the first contest type (by name) that
+  judges practice; the problem type is `--problem-type`, else the scenario's
+  `problem_type`, else the server's only one. A type the server lacks fails the
+  run fast, naming what it has.
 
 ### Running
 
@@ -188,13 +188,13 @@ for these runs.
 A run's workload is a scenario: a directory holding a `scenario.toml` and the
 solution files it names. Each `[[case]]` is a problem with one test case and a
 solution with the `(expected_status, expected_verdict)` it must get, plus its
-`load_weight` in the load mix (`0` keeps it out); `[defaults]` fills what a
-case leaves out, and `[scoreboards]` gives each contest type's scoreboard
-route for the mixed profile. [`scenarios/ab`](scenarios/ab/scenario.toml) is
-the built-in A+B scenario, embedded in the binary by `build.rs`;
-`--scenario <dir>` (and `perf --scenario-dir <dir>`) runs another one, such as
-a plugin's own. To add a case to the built-in one, drop its solution under
-`scenarios/ab/` and add a `[[case]]`: no code changes.
+`load_weight` in the load mix (`0` keeps it out); `[defaults]` fills what a case
+leaves out, and `[scoreboards]` gives each contest type's scoreboard route for
+the mixed profile. [`scenarios/ab`](scenarios/ab/scenario.toml) is the built-in
+A+B scenario, embedded in the binary by `build.rs`; `--scenario <dir>` (and
+`perf --scenario-dir <dir>`) runs another one, such as a plugin's own. To add a
+case to the built-in one, drop its solution under `scenarios/ab/` and add a
+`[[case]]`: no code changes.
 
 ### Module layout
 
