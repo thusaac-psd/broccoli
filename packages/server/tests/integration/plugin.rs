@@ -1020,3 +1020,120 @@ mod route_output {
         }
     }
 }
+
+/// Shared reads (`[server.routes.shared]`): one answer per class of viewers,
+/// computed by a handler that is never told who asks.
+mod shared_reads {
+    use super::*;
+
+    async fn me(app: &TestApp, token: &str) -> i64 {
+        app.get_with_token(routes::ME, token).await.body["id"]
+            .as_i64()
+            .unwrap()
+    }
+
+    async fn get(
+        app: &TestApp,
+        path: &str,
+        token: Option<&str>,
+        etag: Option<&str>,
+    ) -> test_support::TestResponse {
+        let mut request = app
+            .client
+            .get(app.url(&routes::plugin_proxy("server-plugin", path)));
+        if let Some(token) = token {
+            request = request.header("Authorization", format!("Bearer {token}"));
+        }
+        if let Some(etag) = etag {
+            request = request.header("If-None-Match", etag);
+        }
+        test_support::TestResponse::from_response(request.send().await.unwrap()).await
+    }
+
+    /// Viewers of one class (signed in with the same permissions) share one
+    /// call of the handler, which sees no caller, no header and no body, only
+    /// the class; another class (staff, or signed out) gets its own call.
+    /// No answer names a viewer, so none is served to another.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn viewers_of_one_class_share_one_answer_that_names_none_of_them() {
+        let app = TestApp::spawn_with_plugins().await;
+        let alice = app
+            .create_user_with_role("shared_alice", "securepass", "contestant")
+            .await;
+        let bob = app
+            .create_user_with_role("shared_bob", "securepass", "contestant")
+            .await;
+        let admin = app
+            .create_user_with_role("shared_admin", "securepass", "admin")
+            .await;
+
+        let for_alice = get(&app, "shared/1", Some(&alice), None).await;
+        assert_eq!(for_alice.status, 200, "{}", for_alice.text);
+        assert_eq!(for_alice.body["auth_user_id"], serde_json::Value::Null);
+        assert_eq!(for_alice.body["headers"], 0);
+        assert_eq!(for_alice.body["viewer"]["signed_in"], true);
+        assert_eq!(for_alice.body["calls"], 1);
+        assert_eq!(
+            for_alice.headers["cache-control"].to_str().unwrap(),
+            "private, no-cache"
+        );
+        let for_bob = get(&app, "shared/1", Some(&bob), None).await;
+        assert_eq!(for_bob.text, for_alice.text, "bob shares alice's answer");
+        assert_eq!(for_bob.headers["etag"], for_alice.headers["etag"]);
+
+        let for_admin = get(&app, "shared/1", Some(&admin), None).await;
+        assert_eq!(for_admin.body["calls"], 2, "staff is another class");
+        assert_ne!(for_admin.body["viewer"], for_alice.body["viewer"]);
+        let anonymous = get(&app, "shared/1", None, None).await;
+        assert_eq!(anonymous.body["calls"], 3, "signed out is another class");
+        assert_eq!(anonymous.body["viewer"]["signed_in"], false);
+        // Another path or query is another answer.
+        assert_eq!(
+            get(&app, "shared/2", Some(&alice), None).await.body["calls"],
+            4
+        );
+        assert_eq!(
+            get(&app, "shared/1?x=1", Some(&alice), None).await.body["calls"],
+            5
+        );
+    }
+
+    /// A client that holds the answer gets a bodiless 304 for it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_client_holding_the_answer_is_told_it_is_unchanged() {
+        let app = TestApp::spawn_with_plugins().await;
+        let alice = app
+            .create_user_with_role("etag_alice", "securepass", "contestant")
+            .await;
+        let first = get(&app, "shared/1", Some(&alice), None).await;
+        let etag = first.headers["etag"].to_str().unwrap().to_owned();
+        let again = get(&app, "shared/1", Some(&alice), Some(&etag)).await;
+        assert_eq!(again.status, 304);
+        assert!(again.text.is_empty());
+        assert_eq!(again.headers["etag"].to_str().unwrap(), etag);
+        let stale = get(&app, "shared/1", Some(&alice), Some("\"stale\"")).await;
+        assert_eq!(stale.status, 200);
+        assert_eq!(stale.text, first.text);
+    }
+
+    /// A handler that answers that its answer depends on who asks is called
+    /// again with each caller's own request, and each caller gets their own.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_answer_that_depends_on_the_viewer_is_each_callers_own() {
+        let app = TestApp::spawn_with_plugins().await;
+        let alice = app
+            .create_user_with_role("own_alice", "securepass", "contestant")
+            .await;
+        let bob = app
+            .create_user_with_role("own_bob", "securepass", "contestant")
+            .await;
+        let for_alice = get(&app, "shared/1?per_viewer=1", Some(&alice), None).await;
+        assert_eq!(for_alice.status, 200, "{}", for_alice.text);
+        assert_eq!(for_alice.body["auth_user_id"], me(&app, &alice).await);
+        assert!(for_alice.headers.get("etag").is_none());
+        let for_bob = get(&app, "shared/1?per_viewer=1", Some(&bob), None).await;
+        assert_eq!(for_bob.body["auth_user_id"], me(&app, &bob).await);
+        // The shared call ran once; each caller's own call ran once.
+        assert_eq!(for_bob.body["calls"], 3);
+    }
+}

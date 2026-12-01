@@ -352,6 +352,40 @@ pub struct ServerRouteConfig {
     /// found.
     #[serde(default)]
     pub contest_type: Option<String>,
+
+    /// The route's answer is a read every viewer of one class shares: see
+    /// [`SharedRead`]. Only a `GET` route may declare it.
+    #[serde(default)]
+    pub shared: Option<SharedRead>,
+}
+
+/// A `[server.routes.shared]` table: the host computes the route's answer
+/// once for every viewer of one class and serves that answer, with an
+/// `ETag`, to each of them until it is `max_age_ms` old or the plugin's
+/// state changes.
+///
+/// The handler of a shared read never learns who is asking: the request it
+/// gets carries no `auth`, no headers and no body, only the viewer's class
+/// ([`crate::types::http::SharedViewer`]: signed in or not, and the
+/// permissions held) and whether the viewer is registered in the route's
+/// contest. The host keys the answer by exactly that request, so an answer
+/// can never depend on anything the key leaves out and no viewer is ever
+/// served another's view. A handler that needs to know the viewer for some
+/// request answers [`crate::types::http::PluginHttpResponse::per_viewer`],
+/// and the host then calls it with the full request, unshared.
+#[derive(Debug, Deserialize, Serialize, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct SharedRead {
+    /// How long an answer is served before it is computed again, in
+    /// milliseconds: what a viewer may see late. At most
+    /// [`SharedRead::MAX_AGE_MS`].
+    pub max_age_ms: u64,
+}
+
+impl SharedRead {
+    /// The longest a shared answer may be served.
+    pub const MAX_AGE_MS: u64 = 60_000;
 }
 
 /// The `access` key of a route.
@@ -411,6 +445,24 @@ pub struct ContestTarget {
 }
 
 impl ServerRouteConfig {
+    /// The route's [`SharedRead`], checked: only a `GET` route shares its
+    /// answer, for between 1 ms and [`SharedRead::MAX_AGE_MS`].
+    pub fn shared(&self) -> Result<Option<SharedRead>, String> {
+        let Some(shared) = self.shared else {
+            return Ok(None);
+        };
+        if !self.method.eq_ignore_ascii_case("GET") {
+            return Err("only a GET route may declare `shared`".into());
+        }
+        if !(1..=SharedRead::MAX_AGE_MS).contains(&shared.max_age_ms) {
+            return Err(format!(
+                "`shared.max_age_ms` must be between 1 and {}",
+                SharedRead::MAX_AGE_MS
+            ));
+        }
+        Ok(Some(shared))
+    }
+
     /// The checked form of this route's access keys, or why they do not make
     /// a rule the host can enforce.
     pub fn access(&self) -> Result<RouteAccess, String> {

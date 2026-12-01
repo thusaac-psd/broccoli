@@ -935,6 +935,7 @@ impl TestApp {
             plugin_lifecycle,
             plugin_sql,
             last_workers: Default::default(),
+            shared_reads: Default::default(),
         };
         if !options.no_workers {
             state

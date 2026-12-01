@@ -1312,6 +1312,7 @@ mod tests {
             dispatcher_permits: DispatcherSemaphore::new(true, 1, 0),
             worker_slots: Default::default(),
             last_workers: Default::default(),
+            shared_reads: Default::default(),
             plugin_lifecycle: Default::default(),
             plugin_sql: crate::plugin_db::PluginSqlPools::new(
                 db.clone(),

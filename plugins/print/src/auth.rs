@@ -133,6 +133,7 @@ mod tests {
             auth: None,
             contest: None,
             problem_id: None,
+            viewer: None,
         }
     }
 

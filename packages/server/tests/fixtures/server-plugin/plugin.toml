@@ -16,6 +16,13 @@ access = "public"
 handler = "reflect"
 
 [[server.routes]]
+path = "/shared/{id}"
+method = "GET"
+access = "public"
+handler = "shared_view"
+shared = { max_age_ms = 60000 }
+
+[[server.routes]]
 path = "/burn/{millions}"
 method = "GET"
 access = "public"

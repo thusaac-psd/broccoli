@@ -239,6 +239,7 @@ pub fn handle_order(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
             "order_a": updated.order_a,
             "order_b": updated.order_b,
         })),
+        per_viewer: false,
     })
 }
 
@@ -371,6 +372,7 @@ mod tests {
             }),
             contest: Some(bracket_contest(contest_id, ContestPhase::Running)),
             problem_id: None,
+            viewer: None,
         }
     }
 

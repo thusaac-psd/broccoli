@@ -100,6 +100,31 @@ fn handle_submission_status(
 
 其他路径参数（例如对局 ID 或提交 ID）由插件自行通过 `req.param::<T>("name")` 读取。缺失或无法解析的值返回 `400 INVALID_PATH_PARAMETER`。
 
+## 共享开销大的读取
+
+对于同一类观看者答案都相同的 `GET` 路由（例如记分板），可以声明 `shared`。服务器会为每一类观看者只计算一次答案，并带 `ETag` 把它提供给这一类的所有人，直到答案超过 `max_age_ms`（至多 60 000）或任意插件配置发生变化。已持有该答案的客户端会收到不带响应体的 `304`；Web SDK 的 `api.get` 会替你发送 `If-None-Match`。
+
+```toml
+[[server.routes]]
+method = "GET"
+path = "/api/plugins/icpc/contests/{contest_id}/standings"
+contest = "{contest_id}"
+handler = "api_standings"
+shared = { max_age_ms = 2000 }
+```
+
+共享读取的处理函数永远不知道是谁在请求：它收到的请求没有 `auth`、没有请求头、也没有请求体，而是由 `req.viewer` 说明这一类观看者：是否已登录，以及持有哪些权限。`req.contest()` 仍然说明他们是否已报名（`participant`）。此时 `req.is_shared()` 为真，`req.user_id()` 为 `None`，`req.is_signed_in()`、`req.is_staff()` 和 `req.has_permission()` 按这一类回答。服务器以这个请求作为答案的键，因此只有当处理函数无法区分两位观看者时，他们才会共享同一个答案，一位观看者的视图永远不会提供给另一位。
+
+当答案确实取决于请求者时（例如私有记分板上参赛者自己的那一行），返回 `PluginHttpResponse::per_viewer()`，服务器会用该请求者的完整请求再调用一次处理函数，不共享：
+
+```rust
+if req.is_shared() && board_is_private && req.is_signed_in() && !req.is_staff() {
+    return Ok(PluginHttpResponse::per_viewer());
+}
+```
+
+共享答案反映的是计算时插件数据的状态，因此观看者看到的内容至多晚 `max_age_ms`。请选择页面能接受的最长延迟。
+
 ## 错误
 
 处理函数返回 `Result<PluginHttpResponse, ApiError>`，而 `ApiError` 只有两种：

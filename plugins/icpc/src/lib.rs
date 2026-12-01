@@ -1056,6 +1056,7 @@ fn handle_contest_info(
             "count_compile_error": config.count_compile_error,
             "show_test_details": config.show_test_details,
         })),
+        per_viewer: false,
     })
 }
 
@@ -1146,6 +1147,7 @@ fn handle_reveal(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRespo
     Ok(PluginHttpResponse {
         status: 200,
         body: Some(serde_json::json!({ "revealed": true })),
+        per_viewer: false,
     })
 }
 
@@ -1167,6 +1169,11 @@ fn handle_standings(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
         match standings_restriction(phase, can_view_all, config.public_standings, req.user_id()) {
             StandingsRestriction::Unrestricted => None,
             StandingsRestriction::RestrictedTo(uid) => Some(uid),
+            // A shared read names no viewer: a signed-in viewer's own row
+            // needs their own request.
+            StandingsRestriction::RestrictedAnonymous if req.is_signed_in() => {
+                return Ok(PluginHttpResponse::per_viewer());
+            }
             StandingsRestriction::RestrictedAnonymous => {
                 return Ok(PluginHttpResponse {
                     status: 200,
@@ -1178,6 +1185,7 @@ fn handle_standings(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
                         "full_board": false,
                         "rows": [],
                     })),
+                    per_viewer: false,
                 });
             }
         };
@@ -1214,6 +1222,12 @@ fn handle_standings(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
     );
     let freeze_start_ms = fview.freeze_start_ms;
     let frozen = fview.frozen;
+    // A contestant sees their own frozen-window results on a frozen board,
+    // which no other viewer sees: a shared read, which names no viewer, has
+    // them asked again with their own request.
+    if frozen && req.is_shared() && info.participant && !can_view_all {
+        return Ok(PluginHttpResponse::per_viewer());
+    }
 
     let mut p = Params::new();
     let user_filter = if let Some(uid) = restricted_user_id {
@@ -1426,5 +1440,6 @@ fn handle_standings(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
             "full_board": restricted_user_id.is_none(),
             "rows": entries,
         })),
+        per_viewer: false,
     })
 }

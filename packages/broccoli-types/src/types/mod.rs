@@ -44,7 +44,8 @@ pub use hook_events::{
     SubmissionAttemptAbandonedEvent,
 };
 pub use http::{
-    PluginHttpAuth, PluginHttpRequest, PluginHttpResponse, RefusalDetail, error_code_for_status,
+    PluginHttpAuth, PluginHttpRequest, PluginHttpResponse, RefusalDetail, SharedViewer,
+    error_code_for_status,
 };
 pub use lifecycle::{ParseStatusError, StatusPhase, SubmissionLifecycle};
 pub use operation::{

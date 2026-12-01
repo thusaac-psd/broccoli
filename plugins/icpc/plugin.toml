@@ -26,6 +26,10 @@ path = "/api/plugins/icpc/contests/{contest_id}/standings"
 contest = "{contest_id}"
 contest_type = "icpc"
 handler = "api_standings"
+# Every viewer of one class shares one board, computed at most every two
+# seconds; a private board's contestant and a contestant on a frozen board
+# get their own (the handler answers `per_viewer`).
+shared = { max_age_ms = 2000 }
 
 [[server.routes]]
 method = "GET"

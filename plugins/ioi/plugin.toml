@@ -28,6 +28,10 @@ path = "/api/plugins/ioi/contests/{contest_id}/scoreboard"
 contest = "{contest_id}"
 contest_type = "ioi"
 handler = "api_scoreboard"
+# Every viewer of one class shares one board, computed at most every two
+# seconds; a viewer of a board restricted to their own row gets their own
+# (the handler answers `per_viewer`).
+shared = { max_age_ms = 2000 }
 
 [[server.routes]]
 method = "GET"
