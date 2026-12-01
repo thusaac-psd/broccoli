@@ -33,24 +33,33 @@
 //!   slow function, however many calls it gets, leaves the other half to
 //!   every other function. A lane's calls parked in a host function (waiting
 //!   on the database) hold no token, so they leave its room to the next call:
-//!   a function that mostly waits is not held to a few calls in flight.
+//!   a function that mostly waits is not held to a few calls in flight. Its
+//!   admitted calls, running or parked, stop at
+//!   [`Capacity::lane_admitted_cap`], half its kind's cap, so a function
+//!   waiting on a slow database never fills its kind's cap either.
 //! - A call queues at most [`SHED_WAIT`], then is refused. A call whose lane
 //!   is full is refused at once when the lane's own queue would take longer
 //!   than that to drain, judged from how long that lane's calls have been
 //!   taking. Either way the person gets a quick "busy, retry" instead of
 //!   waiting out the request's deadline, and a cheap function is never
 //!   refused for what a slow one costs.
-//! - One plugin's routes together hold at most [`Capacity::plugin_cap`]
-//!   tokens, every token but two, so a plugin with many slow routes
-//!   still leaves a token to the host and one to another plugin.
+//! - One plugin's routes, reads and writes, together hold at most
+//!   [`Capacity::plugin_cap`] tokens, every token but two, so a plugin with
+//!   many slow routes still leaves a token to the host and one to another
+//!   plugin.
 //! - The host's own request path calls ([`CallKind::Request`]: visibility
 //!   queries, request hooks), which the core API depends on, take a freed
 //!   token ahead of plugin routes ([`CallKind::Route`]).
 //! - Calls made for a request that changes something ([`CallKind::Write`]: a
 //!   submission's hooks and visibility queries, a plugin route that accepts
-//!   an action) take a freed token ahead of every read, in lanes of their
-//!   own, and wait out their deadline instead of being shed: however many
-//!   people poll a page, a person's action runs as soon as a guest finishes.
+//!   an action) take a freed token ahead of every read while writes hold
+//!   fewer than [`Capacity::write_priority_cap`] tokens, in lanes of their
+//!   own, and wait out their deadline instead of being shed after
+//!   [`SHED_WAIT`]: however many people poll a page, a person's action runs
+//!   as soon as a guest finishes. A flood of writes neither starves reads
+//!   (past the priority cap a write queues behind them) nor queues without
+//!   bound (a write lane queues at most [`WRITE_QUEUE_PER_LANE_CAP`] times
+//!   its cap; a write past that is refused at once).
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::Arc;
@@ -96,7 +105,9 @@ pub enum CallKind {
     /// Any interactive call made for a request that changes something (a
     /// submission, a plugin route answering a write method): what a person
     /// did, which a retry may lose. Takes a freed token ahead of every read
-    /// and is never shed before its deadline.
+    /// while writes hold fewer than [`Capacity::write_priority_cap`] tokens,
+    /// and is never shed for waiting: only a write behind a full queue of
+    /// its lane is refused.
     Write,
     /// A call the host makes on the request path: visibility queries and
     /// request hooks. The core API waits on these, so they take a freed
@@ -166,7 +177,8 @@ impl CallKind {
     /// Whether a call of this kind is refused once it has queued for
     /// [`SHED_WAIT`], or at once when its function's queue would outlast
     /// that: a read, which a retry repeats at no loss. A write waits out its
-    /// deadline.
+    /// deadline (its lane's queue is bounded instead, see
+    /// [`WRITE_QUEUE_PER_LANE_CAP`]).
     fn is_shed(self) -> bool {
         self.is_request_path() && self != CallKind::Write
     }
@@ -224,6 +236,15 @@ pub const LIFECYCLE_CAP: usize = 4;
 /// waiting on a page is better served by a retry a moment later than by a
 /// minute behind slow calls.
 pub const SHED_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Queued writes per lane at most, in multiples of [`Capacity::lane_cap`]:
+/// a write past it is refused at once, as a read whose wait would be too
+/// long is, instead of waiting out its deadline behind the others.
+pub const WRITE_QUEUE_PER_LANE_CAP: usize = 4;
+
+/// The rank of a write past [`Capacity::write_priority_cap`]: behind every
+/// read of its class.
+const BEHIND_READS: u8 = 3;
 
 /// Weight of the newest call's duration in its lane's running average.
 const SERVICE_TIME_WEIGHT: f64 = 0.2;
@@ -305,10 +326,11 @@ impl Capacity {
         self.shares[class.index()]
     }
 
-    /// Admitted request path calls of one plugin function at most: half the
-    /// tokens (at least one), so one function never holds more than half of
-    /// them and the rest stay free for every other function. A function's
-    /// calls beyond it wait on that function's own calls only.
+    /// Tokens the calls of one request path lane (one plugin function) hold
+    /// at most: half the tokens (at least one), so one function never holds
+    /// more than half of them and the rest stay free for every other
+    /// function. A function's calls beyond it wait on that function's own
+    /// calls only.
     pub fn lane_cap(&self) -> usize {
         (self.tokens / 2).max(1)
     }
@@ -321,6 +343,23 @@ impl Capacity {
     /// taking it first.
     pub fn plugin_cap(&self) -> usize {
         self.tokens.saturating_sub(2).max(1)
+    }
+
+    /// Tokens [`CallKind::Write`] calls may hold and still take a freed
+    /// token ahead of reads: half the interactive share (at least one).
+    /// Past it a write queues behind the reads, so the other half stays
+    /// for the host's request calls and the routes people read.
+    pub fn write_priority_cap(&self) -> usize {
+        (self.share(CallClass::Interactive) / 2).max(1)
+    }
+
+    /// Admitted calls of one request path lane at most, running or parked:
+    /// half its kind's cap, and never fewer than [`Self::lane_cap`]. A
+    /// function whose calls park waiting on the database admits more calls
+    /// than it holds tokens, but never its kind's whole cap: the other half
+    /// stays for every other function of the kind.
+    pub fn lane_admitted_cap(&self, kind: CallKind) -> usize {
+        (self.caps.get(kind) / 2).max(self.lane_cap())
     }
 
     /// The same capacity with `kind` capped at `cap` (at least 1).
@@ -352,19 +391,25 @@ impl LaneKey {
         }
     }
 
-    /// The plugin whose route this lane is, for the plugin cap.
+    /// The plugin whose call this lane is, for the plugin cap: its routes,
+    /// read or write, and the host's write path calls into it.
     fn route_plugin(&self) -> Option<&str> {
         match (self.kind, &self.function) {
-            (CallKind::Route, Some(function)) => Some(&function.0),
+            (CallKind::Route | CallKind::Write, Some(function)) => Some(&function.0),
             _ => None,
         }
     }
 
-    /// The lane's cap on admitted calls; its kind's cap applies besides.
-    fn cap(&self, capacity: &Capacity) -> usize {
+    /// Whether `lane` (this key's) has room for another call: its tokens
+    /// under [`Capacity::lane_cap`] and its admitted calls under
+    /// [`Capacity::lane_admitted_cap`]. Its kind's cap applies besides.
+    fn lane_has_room(&self, lane: &Lane, capacity: &Capacity) -> bool {
         match self.function {
-            Some(_) => capacity.lane_cap(),
-            None => usize::MAX,
+            Some(_) => {
+                lane.running < capacity.lane_cap()
+                    && lane.admitted < capacity.lane_admitted_cap(self.kind)
+            }
+            None => true,
         }
     }
 }
@@ -428,7 +473,7 @@ impl State {
     /// a route, its plugin are all under their caps.
     fn has_room(&self, key: &LaneKey, lane: &Lane) -> bool {
         self.admitted[key.kind.index()] < self.capacity.caps.get(key.kind)
-            && lane.running < key.cap(&self.capacity)
+            && key.lane_has_room(lane, &self.capacity)
             && key.route_plugin().is_none_or(|plugin| {
                 self.routes.get(plugin).copied().unwrap_or(0) < self.capacity.plugin_cap()
             })
@@ -442,10 +487,29 @@ impl State {
             .filter(|(key, lane)| key.kind.class() == Some(class) && self.has_room(key, lane))
             .filter_map(|(key, lane)| {
                 let oldest = *lane.queued.first_key_value()?.0;
-                Some(((key.kind.rank(), oldest), key))
+                Some(((self.rank(key.kind), oldest), key))
             })
             .min_by_key(|(order, _)| *order)
             .map(|(_, key)| key.clone())
+    }
+
+    /// Where `kind` stands for a freed token: its own rank, except a write
+    /// while writes hold [`Capacity::write_priority_cap`] tokens, which
+    /// stands behind every read.
+    fn rank(&self, kind: CallKind) -> u8 {
+        if kind == CallKind::Write && self.running_writes() >= self.capacity.write_priority_cap() {
+            return BEHIND_READS;
+        }
+        kind.rank()
+    }
+
+    /// Tokens [`CallKind::Write`] calls hold.
+    fn running_writes(&self) -> usize {
+        self.lanes
+            .iter()
+            .filter(|(key, _)| key.kind == CallKind::Write)
+            .map(|(_, lane)| lane.running)
+            .sum()
     }
 
     /// The class the next free token goes to, if any waiter of it may take
@@ -631,15 +695,19 @@ impl Admission {
         let (id, rx) = {
             let mut guard = self.0.lock();
             let state = &mut *guard;
-            let cap = key.cap(&state.capacity);
+            let capacity = state.capacity;
             let lane = state.lanes.entry(key.clone()).or_default();
             // A call that waits on its own lane's calls, and would wait too
-            // long for them, is refused unqueued.
-            let shed = kind.is_shed()
-                && lane.admitted >= cap
+            // long for them, is refused unqueued; so is a write behind a
+            // full queue of its lane's writes.
+            let lane_full = !key.lane_has_room(lane, &capacity);
+            let shed = (kind.is_shed()
+                && lane_full
                 && lane
                     .expected_wait()
-                    .is_some_and(|wait| wait > SHED_WAIT.as_secs_f64());
+                    .is_some_and(|wait| wait > SHED_WAIT.as_secs_f64()))
+                || (kind == CallKind::Write
+                    && lane.queued.len() >= WRITE_QUEUE_PER_LANE_CAP * capacity.lane_cap());
             let token_free = state.running_total() < state.capacity.tokens;
             if state.has_room(&key, &state.lanes[&key]) && (kind.class().is_none() || token_free) {
                 state.enter(&key);
@@ -1119,6 +1187,98 @@ mod tests {
         assert_eq!(read.await.unwrap().err(), Some(Expired));
         assert!(!write.is_finished(), "a write waits past the shed wait");
         assert_eq!(a.queued_kind(CallKind::Write), 1);
+    }
+
+    /// Writes take freed tokens ahead of reads only while they hold fewer
+    /// than [`Capacity::write_priority_cap`] of them: past that, reads
+    /// queued beside a flood of writes get the next token, so a page of
+    /// people pressing a plugin's button never sheds every board and core
+    /// read.
+    #[tokio::test(start_paused = true)]
+    async fn a_write_flood_leaves_reads_their_share_of_tokens() {
+        let a = Admission::new(roomy(8));
+        let priority = a.capacity().write_priority_cap();
+        let mut held = Vec::new();
+        for _ in 0..8 {
+            held.push(admit(&a, BACKGROUND).await);
+        }
+        let mut writes = Vec::new();
+        for i in 0..priority + 2 {
+            writes.push(queue_to(&a, CallKind::Write, &format!("press{i}")).await);
+        }
+        let read = queue_to(&a, CallKind::Route, "board").await;
+        let mut granted = Vec::new();
+        for _ in 0..priority {
+            held.pop();
+            granted.push(writes.remove(0).await.unwrap().unwrap());
+        }
+        held.pop();
+        let _read = read.await.unwrap().expect("the read gets the next token");
+        assert!(writes.iter().all(|w| !w.is_finished()));
+    }
+
+    /// A write lane queues at most [`WRITE_QUEUE_PER_LANE_CAP`] times its
+    /// cap: a write past that is refused at once instead of waiting out its
+    /// deadline behind every other.
+    #[tokio::test(start_paused = true)]
+    async fn a_write_lanes_queue_is_bounded() {
+        let a = Admission::new(roomy(4));
+        let cap = a.capacity().lane_cap();
+        let _running: Vec<_> =
+            futures::future::join_all((0..cap).map(|_| admit_to(&a, CallKind::Write, "press")))
+                .await;
+        let _busy = [admit(&a, BACKGROUND).await, admit(&a, BACKGROUND).await];
+        let mut queued = Vec::new();
+        for _ in 0..WRITE_QUEUE_PER_LANE_CAP * cap {
+            queued.push(queue_to(&a, CallKind::Write, "press").await);
+        }
+        assert!(matches!(
+            try_admit(&a, CallKind::Write, "press"),
+            Some(Err(Expired))
+        ));
+        assert_eq!(
+            a.queued_kind(CallKind::Write),
+            WRITE_QUEUE_PER_LANE_CAP * cap
+        );
+    }
+
+    /// A plugin's write route calls count against its plugin cap with its
+    /// read routes: writes to its routes never take the tokens the cap
+    /// leaves to the host and to other plugins.
+    #[tokio::test(start_paused = true)]
+    async fn a_plugins_writes_count_against_its_plugin_cap() {
+        let a = Admission::new(roomy(8));
+        let plugin_cap = a.capacity().plugin_cap();
+        let mut held = Vec::new();
+        for i in 0..plugin_cap {
+            held.push(admit_to(&a, CallKind::Write, &format!("w{}", i % 2)).await);
+        }
+        assert!(
+            try_admit(&a, CallKind::Route, "board").is_none(),
+            "the plugin's routes are at its cap"
+        );
+        let other = futures::FutureExt::now_or_never(a.admit(CallKind::Route, "q", "board", far()));
+        assert!(matches!(other, Some(Ok((_, Some(_))))));
+    }
+
+    /// One function's calls parked in host functions fill at most
+    /// [`Capacity::lane_admitted_cap`] of their kind's cap: a route waiting
+    /// on a slow database leaves the rest of the route cap to every other
+    /// route.
+    #[tokio::test(start_paused = true)]
+    async fn one_functions_parked_calls_leave_the_kinds_cap_to_other_functions() {
+        let a = Admission::new(Capacity::new(8));
+        let lane_admitted_cap = a.capacity().lane_admitted_cap(CallKind::Route);
+        assert!(lane_admitted_cap < a.capacity().caps.get(CallKind::Route));
+        let mut parked = Vec::new();
+        while let Some(Ok((admitted, token))) = try_admit(&a, CallKind::Route, "own") {
+            parked.push((admitted, token.expect("a route call holds a token").park()));
+        }
+        assert_eq!(parked.len(), lane_admitted_cap);
+        assert!(matches!(
+            try_admit(&a, CallKind::Route, "other"),
+            Some(Ok((_, Some(_))))
+        ));
     }
 
     /// A write to a plugin function and a read of the same function are
