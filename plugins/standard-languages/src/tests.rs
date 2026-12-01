@@ -534,7 +534,15 @@ fn pascal_compiles_with_fpc() {
 fn javascript_runs_on_node_with_its_thread_floor() {
     let result = resolve_default("javascript", vec!["solution.js"]);
     assert!(result.compile.is_none());
-    assert_eq!(result.run.command, vec!["/usr/bin/node", "solution.js"]);
+    let [node, flag, prelude, program] = result.run.command.as_slice() else {
+        panic!("{:?}", result.run.command);
+    };
+    assert_eq!((node.as_str(), flag.as_str()), ("/usr/bin/node", "-e"));
+    assert_eq!(program, "solution.js");
+    // The prelude makes stdout's writes block, then runs the program as the
+    // main module.
+    assert!(prelude.contains("setBlocking(true)"), "{prelude}");
+    assert!(prelude.contains("runMain()"), "{prelude}");
     assert_eq!(result.run.min_process_limit, Some(16));
 }
 

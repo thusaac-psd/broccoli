@@ -793,6 +793,7 @@ mod problems {
         ping_manager_spins => "ping-manager-spins",
         range_sums => "range-sums",
         relay_bits => "relay-bits",
+        slow_reader => "slow-reader",
         treasure_tree => "treasure-tree",
         two_halves => "two-halves",
         xor_stream => "xor-stream",

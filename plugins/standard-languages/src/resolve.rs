@@ -36,10 +36,13 @@ pub enum Kind {
     /// `tool flags... ./primary ./others... -include-runtime -d <bin>.jar`, run
     /// `runner -jar <bin>.jar`.
     Kotlinc,
-    /// No compile step: run `tool <primary>` with every file beside it.
+    /// No compile step: run `tool <before_primary...> <primary>` with every
+    /// file beside it.
     Interpreter {
         /// The runtime's thread floor, when it needs more than one.
         min_process_limit: Option<u32>,
+        /// Arguments the interpreter takes before the program's file.
+        before_primary: &'static [&'static str],
     },
 }
 
@@ -68,6 +71,7 @@ pub const LANGUAGES: &[LanguageMeta] = &[
         template: "# Your code here\n",
         kind: Kind::Interpreter {
             min_process_limit: None,
+            before_primary: &[],
         },
     },
     LanguageMeta {
@@ -118,6 +122,7 @@ pub const LANGUAGES: &[LanguageMeta] = &[
         template: "// Your code here\n",
         kind: Kind::Interpreter {
             min_process_limit: Some(NODE_MIN_PROCESS_LIMIT),
+            before_primary: &["-e", NODE_STDIO_PRELUDE],
         },
     },
 ];
@@ -166,11 +171,17 @@ impl LanguageMeta {
         };
 
         let (command, outputs, run) = match &self.kind {
-            Kind::Interpreter { min_process_limit } => {
+            Kind::Interpreter {
+                min_process_limit,
+                before_primary,
+            } => {
+                let mut command = vec![tools.tool.to_string()];
+                command.extend(before_primary.iter().map(|arg| arg.to_string()));
+                command.push(primary.to_string());
                 return ResolveLanguageOutput {
                     compile: None,
                     run: RunSpec {
-                        command: vec![tools.tool.to_string(), primary.to_string()],
+                        command,
                         extra_files: all_files.iter().map(|s| s.to_string()).collect(),
                         min_process_limit: *min_process_limit,
                     },
@@ -323,6 +334,25 @@ const GO_MIN_PROCESS_LIMIT: u32 = 16;
 /// runtime is refused a thread (`newosproc`, errno 11); 128 leaves headroom
 /// above the 64 that already compiles every build cleanly.
 const GO_COMPILE_MIN_PROCESS_LIMIT: u32 = 128;
+
+/// Node.js makes its stdout non-blocking when it is a pipe (an interactive
+/// problem's channel): Node 10 at startup, later versions once the program
+/// touches `process.stdout`. A blocking write such as `fs.writeSync(1, ...)`
+/// then throws EAGAIN, a runtime error, whenever the channel is full because
+/// its reader has not read yet, where every other language waits. This
+/// prelude, run with `-e`, makes stdout's writes block, then runs the program
+/// as the main module, as `node <program>` does (`require.main === module`,
+/// `process.argv[1]` the program's path). A stdout that is a file has no
+/// handle to change. stdin is left as the program finds it: Node makes it
+/// non-blocking only for a program that reads through `process.stdin`, whose
+/// event-driven reads need it so, and blocking reads (`fs.readSync(0, ...)`)
+/// of a stdin the program never touched already wait.
+const NODE_STDIO_PRELUDE: &str = "(function () { \
+var handle = process.stdout._handle; \
+if (handle && handle.setBlocking) handle.setBlocking(true); \
+})(); \
+process.argv[1] = require('path').resolve(process.argv[1]); \
+require('module').runMain();";
 
 /// Threads Node.js starts before running a script: the V8 platform workers and
 /// the libuv thread pool (four each), the main thread and a signal watcher.
