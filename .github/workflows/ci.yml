@@ -50,9 +50,9 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all --check
 
-      # `plugins` is excluded from the root workspace (wasm32 targets, own
-      # `[workspace]` pins), so `cargo fmt --all --check` above never looks at
-      # plugin crates. The script discovers and checks them.
+      # Plugin crates pin their own `[workspace]` root (wasm32 targets), so
+      # `cargo fmt --all --check` above never looks at them. The script
+      # discovers and checks them.
       - name: Check plugin formatting
         run: ./scripts/fmt-plugins.sh
 
@@ -102,11 +102,15 @@ jobs:
       - name: Fetch crates
         run: cargo fetch --locked
 
+      # The core's tests. The plugins' end-to-end crates (`plugins/*/e2e`)
+      # run in the `plugin-e2e` jobs, one crate each, from the same list.
       - name: Test
         timeout-minutes: 45
         env:
           E2E_SANDBOX_BACKEND: mock
-        run: cargo test --workspace --locked -- --test-threads=4
+        run:
+          cargo test --workspace --locked $(./scripts/plugin-e2e-crates.sh
+          --exclude) -- --test-threads=4
 
       # `cargo test --workspace` does not reach plugin crates either.
       - name: Test plugins
@@ -121,8 +125,63 @@ jobs:
       - name: Documentation (plugins)
         run: ./scripts/doc-plugins.sh
 
+  # The plugins' end-to-end crates (`plugins/<plugin>/e2e`), listed from the
+  # workspace by scripts/plugin-e2e-crates.sh: a new plugin's crate gets its
+  # job without a workflow edit.
+  plugin-e2e-crates:
+    name: Plugin e2e crates
+    runs-on: ubuntu-latest
+    outputs:
+      crates: ${{ steps.list.outputs.crates }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+
+      - id: list
+        name: List the crates
+        run: echo "crates=$(./scripts/plugin-e2e-crates.sh --json)" >> "$GITHUB_OUTPUT"
+
+  # One job per crate, each with its own Postgres and Redis containers, on the
+  # mock sandbox; the sandbox job runs their isolate tests.
+  plugin-e2e:
+    name: Plugin e2e (${{ matrix.crate }})
+    needs: plugin-e2e-crates
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        crate: ${{ fromJSON(needs.plugin-e2e-crates.outputs.crates) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: plugin-e2e
+
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: package.json
+          cache: pnpm
+
+      - name: Build plugin WASM artefacts
+        run: ./scripts/build-plugins.sh
+
+      - name: Test
+        timeout-minutes: 45
+        env:
+          E2E_SANDBOX_BACKEND: mock
+        run: cargo test -p ${{ matrix.crate }} --locked -- --test-threads=4
+
   # The suites that judge real programs: the worker's isolate suite and the
-  # server e2e tests marked `#[ignore]` for needing isolate. isolate is built
+  # e2e tests, the server's and every plugin's, marked `#[ignore]` for needing
+  # isolate. isolate is built
   # and installed the way the worker image builds it, and its own systemd unit
   # (isolate-cg-keeper) delegates the cgroup v2 subtree it sandboxes in. The
   # runner image ships the C++, Python and Java toolchains the tests compile
