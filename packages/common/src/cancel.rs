@@ -74,7 +74,7 @@ pub async fn set_cancel_op_keys(
 /// A task read ahead is asked when it is read ([`Self::check_ahead`]), so its
 /// run waits on no round trip: a cancel that lands while it waits runs the
 /// task once more than needed, whose result nobody waits for. An answer
-/// older than [`AHEAD_FRESH`] is asked again.
+/// taken ahead more than ten seconds before its run is asked again.
 pub struct RedisCancelChecker {
     conn: crate::redis_conn::Conn,
     cancelled_batches: Mutex<HashMap<String, Instant>>,
