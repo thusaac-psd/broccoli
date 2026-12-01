@@ -34,6 +34,7 @@ import {
 import { createPortal } from 'react-dom';
 
 import { useTestCases } from './hooks/useTestCases';
+import type { SubtaskScoringMethod } from './types';
 
 /**
  * Find a portal target inside the Radix Dialog tree.
@@ -95,6 +96,14 @@ const SCORING_METHODS = [
     bg: 'rgba(239,68,68,0.08)',
   },
   {
+    key: 'all_or_nothing',
+    labelKey: 'ioi.subtask.method.allOrNothing.label',
+    shortKey: 'ioi.subtask.method.allOrNothing.short',
+    hintKey: 'ioi.subtask.method.allOrNothing.hint',
+    color: '#8b5cf6',
+    bg: 'rgba(139,92,246,0.08)',
+  },
+  {
     key: 'sum',
     labelKey: 'ioi.subtask.method.sum.label',
     shortKey: 'ioi.subtask.method.sum.short',
@@ -110,7 +119,24 @@ const SCORING_METHODS = [
     color: '#f59e0b',
     bg: 'rgba(245,158,11,0.08)',
   },
-] as const;
+] as const satisfies readonly {
+  key: SubtaskScoringMethod;
+  labelKey: string;
+  shortKey: string;
+  hintKey: string;
+  color: string;
+  bg: string;
+}[];
+
+// Every method has an entry: one the type adds and this list lacks fails to
+// compile here.
+type UnlistedMethod = Exclude<
+  SubtaskScoringMethod,
+  (typeof SCORING_METHODS)[number]['key']
+>;
+const EVERY_METHOD_LISTED: [UnlistedMethod] extends [never] ? true : never =
+  true;
+void EVERY_METHOD_LISTED;
 
 const SCORING_METHOD_KEYS: Set<string> = new Set(
   SCORING_METHODS.map((method) => method.key),

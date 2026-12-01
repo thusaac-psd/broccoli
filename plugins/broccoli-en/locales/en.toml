@@ -1371,6 +1371,7 @@
 'apiError.PLATFORM_TOOL_MISSING' = "The worker that took this attempt lacks a platform tool it needs. The attempt goes back to the queue for a worker that has it."
 'apiError.PLUGIN_NOT_LOADED_HERE' = "The plugin {plugin} this needs is not loaded on this server; another server serves it. Try again in a moment."
 'apiError.NO_CAPABLE_WORKER' = "No live worker can run this attempt: every one lacks a platform tool. The attempt goes back to the queue and is judged once a worker has its tools."
+'apiError.INPUT_MISSING' = "A file this work needs is missing from storage, so it cannot be judged until an administrator restores the problem's data."
 'apiError.PLUGIN_REFUSED' = "The judging plugin refused this submission."
 'apiError.CHECKER_FAILED' = "The problem's checker failed (it crashed, was killed by a signal, or exited with a code its format does not define). Every attempt would fail the same way, so the submission is not judged again: fix the checker, then rejudge."
 'apiError.PROBLEM_FAILED' = "A program this problem supplies (its interactor or manager) failed. Every attempt would fail the same way, so the submission is not judged again: fix the problem's program, then rejudge."
