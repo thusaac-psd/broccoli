@@ -22,6 +22,7 @@ pub mod shutdown;
 pub mod storage;
 #[cfg(any(test, feature = "test-util"))]
 pub mod test_util;
+pub mod tls;
 pub mod warm;
 pub mod worker;
 

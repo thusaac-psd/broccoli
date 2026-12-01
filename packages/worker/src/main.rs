@@ -26,6 +26,7 @@ struct Cli {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    common::tls::install_crypto_provider();
     let cli = <Cli as clap::Parser>::parse();
     if cli.node_id {
         println!(
