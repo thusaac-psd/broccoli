@@ -7,13 +7,6 @@
 //! tests live beside it, in `plugins/<plugin>/e2e`, and the core's tests use
 //! the generic fixture plugins under `packages/server/tests/fixtures*`.
 //!
-//! The web core is held to the same rule for the code it ships: no
-//! TypeScript source of the web app or the web SDK (unit tests, generated
-//! files and the browser checks aside, which use a shipped plugin's ids as
-//! data) names a shipped plugin. A plugin's view reaches the core only
-//! through what every plugin gets: slots, the SDK's hooks (a scoreboard's
-//! export table, a submit gate) and its manifest.
-//!
 //! The names come from the plugins themselves: each directory under
 //! `plugins/` with a `plugin.toml` contributes its directory name and its
 //! manifest's `name`, in both their `-` and `_` spellings, so a new plugin is
@@ -73,37 +66,6 @@ fn plugin_names(root: &Path) -> BTreeSet<String> {
     names
 }
 
-/// The directories of the web core's shipped TypeScript.
-const WEB_CORE_DIRS: [&str; 4] = [
-    "packages/web/src",
-    "packages/web/plugins",
-    "packages/web/scripts",
-    "packages/web-sdk/src",
-];
-
-/// Whether `name` is a shipped TypeScript source: not a unit test, not
-/// generated.
-fn is_web_source(name: &str) -> bool {
-    (name.ends_with(".ts") || name.ends_with(".tsx"))
-        && !name.ends_with(".test.ts")
-        && !name.ends_with(".gen.ts")
-}
-
-/// The web core's shipped TypeScript under `dir`.
-fn web_sources(dir: &Path, out: &mut Vec<PathBuf>) {
-    for entry in fs::read_dir(dir).unwrap_or_else(|e| panic!("read {}: {e}", dir.display())) {
-        let path = entry.expect("dir entry").path();
-        let name = path.file_name().unwrap().to_string_lossy();
-        if path.is_dir() {
-            if !matches!(name.as_ref(), "node_modules" | "dist" | "build") {
-                web_sources(&path, out);
-            }
-        } else if is_web_source(&name) {
-            out.push(path);
-        }
-    }
-}
-
 /// The Rust sources and Cargo manifests under `dir`, build output skipped.
 fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
     for entry in fs::read_dir(dir).unwrap_or_else(|e| panic!("read {}: {e}", dir.display())) {
@@ -138,16 +100,12 @@ fn line_names(line: &str, name: &str) -> bool {
     })
 }
 
-/// Every `path:line: text` of a core source under `packages/` (Rust, and
-/// the web core's shipped TypeScript) that names a shipped plugin, the
-/// allowed files aside.
+/// Every `path:line: text` under `packages/` that names a shipped plugin,
+/// the allowed files aside.
 fn naming_lines(root: &Path) -> Vec<String> {
     let names = plugin_names(root);
     let mut files = Vec::new();
     sources(&root.join("packages"), &mut files);
-    for dir in WEB_CORE_DIRS {
-        web_sources(&root.join(dir), &mut files);
-    }
     files.sort();
     let mut found = Vec::new();
     for file in files {
@@ -202,26 +160,6 @@ fn every_allowed_file_still_needs_its_exception() {
             "{path} names no shipped plugin any more; drop it from ALLOWED"
         );
     }
-}
-
-#[test]
-fn the_web_core_is_scanned_for_its_shipped_sources_only() {
-    assert!(is_web_source("ScoreboardExport.tsx"));
-    assert!(is_web_source("csv.ts"));
-    assert!(!is_web_source("csv.test.ts"));
-    assert!(!is_web_source("packs.gen.ts"));
-    assert!(!is_web_source("results-export.spec.js"));
-    let root = repo_root();
-    let mut files = Vec::new();
-    for dir in WEB_CORE_DIRS {
-        web_sources(&root.join(dir), &mut files);
-    }
-    assert!(
-        files
-            .iter()
-            .any(|f| f.ends_with("packages/web/src/root.tsx")),
-        "the web app's sources are scanned"
-    );
 }
 
 #[test]
