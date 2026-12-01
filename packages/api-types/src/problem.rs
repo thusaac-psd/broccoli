@@ -3,6 +3,8 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
+pub use broccoli_types::types::SampleCheck;
+
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct CreateProblemRequest {
     #[schema(example = "Two Sum")]
@@ -178,6 +180,10 @@ pub struct TestCaseListItem {
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct ProblemSamplesResponse {
     pub samples: Vec<SampleCase>,
+    /// How the problem's samples are checked, as its problem type's
+    /// evaluator declared: a client checks them locally only for
+    /// `stdio_diff`.
+    pub sample_check: SampleCheck,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]

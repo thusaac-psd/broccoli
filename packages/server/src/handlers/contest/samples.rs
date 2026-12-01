@@ -8,7 +8,7 @@ use tracing::instrument;
 // is only used for the row fetch that feeds the kernel, mirroring
 // `handlers/contest/problems.rs`. Pinned by the frozen
 // `tests/integration/visibility_matrix.rs::contest_problem_sample` suite.
-use crate::entity::test_case;
+use crate::entity::{problem, test_case};
 use crate::error::{AppError, ErrorBody};
 use crate::extractors::auth::AuthUser;
 use crate::extractors::path::AppPath;
@@ -129,8 +129,24 @@ pub async fn get_contest_problem_samples(
     // `Allow`, not `Deny`) but kept honest rather than `.unwrap()`-ed away.
     // Same single "Contest not found" message as the `is_denied()` branch
     // above, for the same reason.
+    let problem_type = problem::Entity::find_by_id(problem_id)
+        .select_only()
+        .column(problem::Column::ProblemType)
+        .into_tuple::<String>()
+        .one(&state.db)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Contest not found".into()))?;
+    let sample_check = crate::plugin_lifecycle::sample_check(&state, &problem_type).await;
+
     let visible = kernel
-        .fetch_visible(Action::Read, resource, ProblemSamplesResponse { samples })
+        .fetch_visible(
+            Action::Read,
+            resource,
+            ProblemSamplesResponse {
+                samples,
+                sample_check,
+            },
+        )
         .await?
         .ok_or_else(|| AppError::NotFound("Contest not found".into()))?;
 

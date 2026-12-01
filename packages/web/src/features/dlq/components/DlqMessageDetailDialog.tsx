@@ -1,6 +1,6 @@
 import { useApiClient, useErrorMessage } from '@broccoli/web-sdk/api';
 import { useQueryState } from '@broccoli/web-sdk/hooks';
-import { useFormat, useTranslation } from '@broccoli/web-sdk/i18n';
+import { useTranslation } from '@broccoli/web-sdk/i18n';
 import {
   Badge,
   Button,
@@ -11,6 +11,7 @@ import {
   DialogHeader,
   DialogTitle,
   QueryErrorState,
+  Timestamp,
   useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
 import { useQueryClient } from '@tanstack/react-query';
@@ -30,7 +31,6 @@ interface Props {
 export function DlqMessageDetailDialog({ messageId, onOpenChange }: Props) {
   const { t } = useTranslation();
   const errorMessage = useErrorMessage();
-  const format = useFormat();
   const apiClient = useApiClient();
   const queryClient = useQueryClient();
   const open = messageId !== null;
@@ -124,17 +124,17 @@ export function DlqMessageDetailDialog({ messageId, onOpenChange }: Props) {
               </Field>
               <Field label={t('dlq.detail.firstFailedAt')}>
                 <span className="font-mono text-xs">
-                  {format.dateTime(data.first_failed_at)}
+                  <Timestamp value={data.first_failed_at} />
                 </span>
               </Field>
               <Field label={t('dlq.detail.lastFailedAt')}>
                 <span className="font-mono text-xs">
-                  {format.dateTime(data.last_failed_at)}
+                  <Timestamp value={data.last_failed_at} />
                 </span>
               </Field>
               <Field label={t('dlq.detail.createdAt')}>
                 <span className="font-mono text-xs">
-                  {format.dateTime(data.created_at)}
+                  <Timestamp value={data.created_at} />
                 </span>
               </Field>
               {data.submission_id != null && (

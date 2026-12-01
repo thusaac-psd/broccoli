@@ -1,13 +1,13 @@
 import { useErrorMessage } from '@broccoli/web-sdk/api';
 import type { QueryFailure } from '@broccoli/web-sdk/hooks';
-import { useFormat, useTranslation } from '@broccoli/web-sdk/i18n';
+import { useTranslation } from '@broccoli/web-sdk/i18n';
 import {
   getVerdictBadge,
   type RowOutcome,
   type ShownStatus,
   type SubmissionSummary,
 } from '@broccoli/web-sdk/submission';
-import { Badge, QueryErrorState } from '@broccoli/web-sdk/ui';
+import { Badge, QueryErrorState, Timestamp } from '@broccoli/web-sdk/ui';
 import { formatKibibytes } from '@broccoli/web-sdk/utils';
 
 import { useSubmissionNavigation } from '@/features/submission/hooks/use-submission-navigation';
@@ -84,7 +84,6 @@ export function RecentSubmissionOverview({
 }: RecentSubmissionOverviewProps) {
   const { t, lookup } = useTranslation();
   const errorMessage = useErrorMessage();
-  const format = useFormat();
   const { openSubmission } = useSubmissionNavigation();
 
   // Bucket fan-out entries by groupKey so they render together as a single
@@ -315,9 +314,11 @@ export function RecentSubmissionOverview({
 
                 <div className="mt-1 flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
                   <span>
-                    {row.createdAt
-                      ? format.relative(row.createdAt)
-                      : t('result.judging')}
+                    {row.createdAt ? (
+                      <Timestamp value={row.createdAt} format="relative" />
+                    ) : (
+                      t('result.judging')
+                    )}
                   </span>
                   {row.timeUsed != null && (
                     <span>

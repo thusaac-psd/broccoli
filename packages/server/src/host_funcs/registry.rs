@@ -168,6 +168,7 @@ fn register_evaluator_fn(
                 plugin_id: plugin_id.to_string(),
                 functions,
                 uses_checker: input.uses_checker,
+                samples: input.samples,
             },
         );
     });
@@ -287,9 +288,11 @@ fn register_language_resolver_fn(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use broccoli_server_sdk::types::SampleCheck;
 
     fn parse(mut json: serde_json::Value) -> Result<EvaluatorFunctions, extism::Error> {
         json["uses_checker"] = serde_json::json!(true);
+        json["samples"] = serde_json::json!("server_only");
         evaluator_functions(
             serde_json::from_value::<RegisterEvaluatorInput>(json)
                 .unwrap()
@@ -303,7 +306,8 @@ mod tests {
     #[test]
     fn evaluator_registration_declares_whether_it_uses_a_checker() {
         let declared = |uses_checker: Option<bool>| {
-            let mut json = serde_json::json!({"type": "t", "handler": "eval"});
+            let mut json =
+                serde_json::json!({"type": "t", "handler": "eval", "samples": "server_only"});
             if let Some(uses) = uses_checker {
                 json["uses_checker"] = serde_json::json!(uses);
             }
@@ -311,6 +315,32 @@ mod tests {
         };
         assert!(!declared(Some(false)).unwrap());
         assert!(declared(Some(true)).unwrap());
+        assert!(declared(None).is_err());
+    }
+
+    /// An evaluator says how its problems' samples are checked: a client
+    /// offers to check them locally only for a type whose evaluator compares
+    /// a run's stdout with the sample's output, so a registration that does
+    /// not say is refused.
+    #[test]
+    fn evaluator_registration_declares_how_its_samples_are_checked() {
+        let declared = |samples: Option<&str>| {
+            let mut json =
+                serde_json::json!({"type": "t", "handler": "eval", "uses_checker": true});
+            if let Some(samples) = samples {
+                json["samples"] = serde_json::json!(samples);
+            }
+            serde_json::from_value::<RegisterEvaluatorInput>(json).map(|i| i.samples)
+        };
+        assert_eq!(
+            declared(Some("stdio_diff")).unwrap(),
+            SampleCheck::StdioDiff
+        );
+        assert_eq!(
+            declared(Some("server_only")).unwrap(),
+            SampleCheck::ServerOnly
+        );
+        assert!(declared(Some("local")).is_err());
         assert!(declared(None).is_err());
     }
 

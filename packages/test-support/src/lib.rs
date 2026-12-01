@@ -352,6 +352,30 @@ pub fn close_database_pool(db: DatabaseConnection) {
 // Plugin builds
 // ---------------------------------------------------------------------------
 
+/// A plugin cache directory (`plugin.cache_dir`) for one test app. Each app
+/// has its own, so no two share the archives a server unpacks there, but its
+/// compiled-module entry ([`plugin_core::config::COMPILED_MODULES_ENTRY`]) links
+/// to one directory every test shares, as the servers of one host share it:
+/// modules there are addressed by their content, so each plugin compiles once
+/// per machine instead of once per app.
+pub fn plugin_cache_dir() -> tempfile::TempDir {
+    static SHARED: OnceLock<std::path::PathBuf> = OnceLock::new();
+    let shared = SHARED.get_or_init(|| {
+        let dir = std::env::temp_dir().join("broccoli-test-compiled-modules");
+        std::fs::create_dir_all(&dir).expect("create the shared compiled-module cache");
+        dir
+    });
+    let cache = tempfile::tempdir().expect("plugin cache dir");
+    std::os::unix::fs::symlink(
+        shared,
+        cache
+            .path()
+            .join(plugin_core::config::COMPILED_MODULES_ENTRY),
+    )
+    .expect("link the shared compiled-module cache");
+    cache
+}
+
 /// Panics unless the plugin in `plugin_dir` has its built WASM module. Plugin
 /// and fixture WASM is git-ignored build output, so a test that loads a plugin
 /// first checks it was built, instead of running without it.

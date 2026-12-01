@@ -808,7 +808,7 @@ impl E2eTestApp {
         } = options;
         let load_plugins = !plugins.is_empty();
         let test_id = TEST_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let plugin_cache = tempfile::tempdir().expect("plugin cache tempdir");
+        let plugin_cache = crate::plugin_cache_dir();
         let plugins_dir = plugins.materialize();
 
         let db_name = format!("e2e_{test_id}");
@@ -1102,6 +1102,7 @@ impl E2eTestApp {
                         function: "noop".into(),
                     },
                     uses_checker: true,
+                    samples: broccoli_server_sdk::types::SampleCheck::StdioDiff,
                 },
             );
             {

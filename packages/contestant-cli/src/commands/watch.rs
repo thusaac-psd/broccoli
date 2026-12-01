@@ -1527,7 +1527,7 @@ fn render_submissions(f: &mut Frame, app: &AppData, area: Rect) {
                 .borders(Borders::ALL)
                 .title(" Submissions "),
         )
-        .highlight_style(Style::default().add_modifier(Modifier::REVERSED))
+        .row_highlight_style(Style::default().add_modifier(Modifier::REVERSED))
         .highlight_symbol("▌");
     let mut state = TableState::default().with_selected(Some(app.sel_sub));
     f.render_stateful_widget(table, area, &mut state);
