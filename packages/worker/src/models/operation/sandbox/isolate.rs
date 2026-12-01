@@ -518,6 +518,10 @@ impl SandboxManager for IsolateSandboxManager {
                 "isolate --run requires at least one program argument".to_string(),
             ));
         }
+        // The arbiter ended before this step started: it never runs.
+        if stop.is_requested() {
+            return Ok(super::stopped_before_it_ran());
+        }
 
         // Per-box cumulative-CPU offset (see `box_cpu_secs`). With `--cg`,
         // isolate's `time` and `--time` limit are the box cgroup's CPU usage
@@ -656,6 +660,24 @@ const ISOLATE_INTERRUPTED: &str = "Interrupted";
 
 /// The message of a step stopped because its operation's arbiter ended.
 const STOPPED_MESSAGE: &str = "stopped: the operation's arbiter had ended";
+
+/// How long a keeper has, after the interrupt, to report the program it
+/// stopped. Its report comes within moments; one that has not come by then
+/// will not, and the arbiter has decided without it.
+const STOP_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// What a step the stop killed reports when its keeper gave no report.
+fn stopped_without_a_report() -> ExecutionResult {
+    ExecutionResult {
+        killed: true,
+        stopped: true,
+        signal: Some(libc::SIGTERM),
+        sandbox_status: SandboxStatus::Signaled,
+        status: "SG".to_string(),
+        message: STOPPED_MESSAGE.to_string(),
+        ..Default::default()
+    }
+}
 
 /// Worker-side hard-timeout backstop for a single `isolate --run`.
 ///
@@ -947,28 +969,24 @@ impl IsolateSandboxManager {
                         libc::kill(pid, libc::SIGTERM);
                     }
                 }
-                tokio::time::timeout_at(deadline, child.wait()).await
+                let grace = tokio::time::Instant::now() + STOP_GRACE;
+                tokio::time::timeout_at(grace.min(deadline), child.wait()).await
             }
         };
-        // A keeper the SIGTERM reached before it set up its own handling dies
-        // of it without a report: kill and clean what it may have left.
+        // Under a stop, only isolate's own report of the program (exit status
+        // 0 or 1) stands. A keeper the interrupt reached before it set up its
+        // handling dies of it, one still starting the box exits with its own
+        // failure (status 2), and one that has not reported within the grace
+        // will not: kill and clean what it may have left, and report the step
+        // stopped, since the arbiter has decided.
         if stop_requested
-            && let Ok(Ok(status)) = &waited
-            && status.code().is_none()
+            && !matches!(&waited, Ok(Ok(status)) if matches!(status.code(), Some(0 | 1)))
         {
             self.kill_and_clean(&box_id, &mut child, "stopping a step")
                 .await;
             stdout_task.abort();
             stderr_task.abort();
-            return Ok(ExecutionResult {
-                killed: true,
-                stopped: true,
-                signal: Some(libc::SIGTERM),
-                sandbox_status: SandboxStatus::Signaled,
-                status: "SG".to_string(),
-                message: STOPPED_MESSAGE.to_string(),
-                ..Default::default()
-            });
+            return Ok(stopped_without_a_report());
         }
         let status = match waited {
             Ok(wait_res) => wait_res.map_err(|err| {
@@ -1078,6 +1096,92 @@ impl IsolateSandboxManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An `isolate` stand-in: `--cleanup` succeeds, and `--run` runs `run`
+    /// as a shell script.
+    fn fake_isolate(dir: &Path, run: &str) -> String {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.join("isolate");
+        std::fs::write(
+            &path,
+            format!("#!/bin/sh\ncase \"$*\" in *--cleanup*) exit 0;; esac\n{run}\n"),
+        )
+        .unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path.to_string_lossy().into_owned()
+    }
+
+    fn stop_after(delay: std::time::Duration) -> Stop {
+        let (ended, watch) = tokio::sync::watch::channel(false);
+        tokio::spawn(async move {
+            tokio::time::sleep(delay).await;
+            let _ = ended.send(true);
+            // Keep the sender alive, so the stop never reads as dropped.
+            std::future::pending::<()>().await;
+        });
+        Stop::when(watch)
+    }
+
+    async fn run_until(isolate: String, stop: Stop) -> ExecutionResult {
+        // A one-second wall limit puts the worker's own backstop at about
+        // half a minute.
+        let mut options = RunOptions::default();
+        options.resource_limits.wall_time_limit = Some(1.0);
+        IsolateSandboxManager::new(isolate, false)
+            .execute_until("901", vec!["/bin/true".into()], &options, stop)
+            .await
+            .expect("a stopped step reports, never errs")
+    }
+
+    /// The arbiter can end before a step it stops has started: the step is
+    /// reported stopped and never runs.
+    #[tokio::test]
+    async fn a_step_the_stop_reaches_before_it_starts_never_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let ran = dir.path().join("ran");
+        let isolate = fake_isolate(
+            dir.path(),
+            &format!("trap '' TERM\ntouch {}", ran.display()),
+        );
+        let (ended, watch) = tokio::sync::watch::channel(true);
+        let result = run_until(isolate, Stop::when(watch)).await;
+        drop(ended);
+        assert!(result.stopped, "{result:?}");
+        // Nothing was started, so nothing was killed.
+        assert!(!result.killed, "{result:?}");
+        assert!(!ran.exists(), "the step ran");
+    }
+
+    /// An interrupt that reaches isolate while it still starts the box makes
+    /// it exit with status 2, its own failure: the step is still stopped.
+    #[tokio::test]
+    async fn a_stop_landing_while_isolate_starts_is_still_a_stop() {
+        let dir = tempfile::tempdir().unwrap();
+        let isolate = fake_isolate(
+            dir.path(),
+            "trap 'exit 2' TERM\nwhile :; do sleep 0.05; done",
+        );
+        let result = run_until(isolate, stop_after(std::time::Duration::from_millis(300))).await;
+        assert!(result.stopped, "{result:?}");
+        assert_ne!(result.sandbox_status, SandboxStatus::InternalError);
+    }
+
+    /// A keeper that does not answer the interrupt is killed after a short
+    /// grace, and the step is stopped: the arbiter has decided.
+    #[tokio::test]
+    async fn a_keeper_deaf_to_the_stop_is_killed_after_a_short_grace() {
+        let dir = tempfile::tempdir().unwrap();
+        let isolate = fake_isolate(dir.path(), "trap '' TERM\nexec sleep 600");
+        let started = std::time::Instant::now();
+        let result = run_until(isolate, stop_after(std::time::Duration::from_millis(300))).await;
+        assert!(result.stopped, "{result:?}");
+        assert_ne!(result.sandbox_status, SandboxStatus::InternalError);
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(20),
+            "waited {:?}",
+            started.elapsed()
+        );
+    }
 
     #[test]
     fn box_relative_redirect_is_box_local() {

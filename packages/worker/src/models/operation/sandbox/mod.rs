@@ -37,6 +37,11 @@ impl Stop {
         Self(Some(ended))
     }
 
+    /// Whether the step must already stop.
+    pub fn is_requested(&self) -> bool {
+        self.0.as_ref().is_some_and(|ended| *ended.borrow())
+    }
+
     /// Completes once the step must stop; never, when nothing stops it.
     pub async fn requested(&mut self) {
         if let Some(ended) = &mut self.0
@@ -45,6 +50,18 @@ impl Stop {
             return;
         }
         std::future::pending().await
+    }
+}
+
+/// What a step reports when its stop came before it started: it never ran,
+/// and its operation's arbiter has decided without it.
+pub fn stopped_before_it_ran() -> ExecutionResult {
+    ExecutionResult {
+        stopped: true,
+        sandbox_status: SandboxStatus::Signaled,
+        status: "SG".to_string(),
+        message: "stopped before it started: the operation's arbiter had ended".to_string(),
+        ..Default::default()
     }
 }
 

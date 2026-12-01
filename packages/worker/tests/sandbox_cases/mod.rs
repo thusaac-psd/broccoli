@@ -25,7 +25,7 @@ use worker::models::operation::models::{
     OperationTask, SessionFile, Step, StepKind,
 };
 use worker::models::operation::sandbox::{
-    DirectoryOptions, DirectoryRule, RunOptions, SandboxManager, SandboxStatus,
+    DirectoryOptions, DirectoryRule, RunOptions, SandboxManager, SandboxStatus, Stop,
 };
 use worker::models::operation::task_cache::NoopTaskCacheStore;
 use worker::models::worker::Worker;
@@ -84,6 +84,7 @@ macro_rules! sandbox_suite {
             the_arbiters_end_reaches_no_step_through_a_channel,
             a_step_ending_before_the_arbiter_keeps_its_ending,
             a_stopped_step_reports_the_cpu_time_it_used,
+            a_step_the_stop_reaches_before_it_starts_never_runs,
             a_step_after_the_arbiter_runs_to_its_end,
             a_step_whose_own_pipe_kills_it_had_no_reader_finish,
             fused_builtin_stream_accepts_matching_output,
@@ -1054,6 +1055,31 @@ pub async fn a_step_ending_before_the_arbiter_keeps_its_ending<B: Backend>() {
 
 // A step stopped because its arbiter ended is charged the CPU time it used up
 // to then, so a step that had already overrun its limit is judged on it.
+// The arbiter can end before a step it stops has started: the backend
+// reports the step stopped without starting it.
+pub async fn a_step_the_stop_reaches_before_it_starts_never_runs<B: Backend>() {
+    let manager = B::manager();
+    let box_id = "61";
+    manager.create_sandbox(Some(box_id)).await.expect("a box");
+    let (_ended, watch) = tokio::sync::watch::channel(true);
+    let mut options = RunOptions::default();
+    options.resource_limits.process_limit = None;
+    let result = manager
+        .execute_until(
+            box_id,
+            vec!["/bin/sh".into(), "-c".into(), "echo ran".into()],
+            &options,
+            Stop::when(watch),
+        )
+        .await
+        .expect("a stopped step reports");
+    let _ = manager.remove_sandbox(box_id).await;
+    assert!(result.stopped, "{result:?}");
+    // Nothing was started, so nothing was killed.
+    assert!(!result.killed, "{result:?}");
+    assert!(!result.stdout.contains("ran"), "the step ran: {result:?}");
+}
+
 pub async fn a_stopped_step_reports_the_cpu_time_it_used<B: Backend>() {
     let guard = |mut step: Step| {
         step.conf.resource_limits.wall_time_limit = Some(60.0);

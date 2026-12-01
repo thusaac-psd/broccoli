@@ -589,6 +589,10 @@ impl SandboxManager for MockSandboxManager {
                 "mock sandbox requires at least one argv element".to_string(),
             ));
         }
+        // The arbiter ended before this step started: it never runs.
+        if stop.is_requested() {
+            return Ok(super::stopped_before_it_ran());
+        }
 
         Self::check_program_in_box(&argv[0], &run_options.directory_rules)?;
         let sandbox_path = self.get_sandbox_path(box_id).await?;
