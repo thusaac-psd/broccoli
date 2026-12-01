@@ -42,6 +42,20 @@ where
     preview
 }
 
+/// Kills every process left in the process group a step's main process led.
+fn end_process_group(group: Option<u32>) {
+    #[cfg(unix)]
+    if let Some(group) = group.and_then(|g| i32::try_from(g).ok()) {
+        // SAFETY: `killpg` only sends a signal; a group already gone is
+        // ESRCH, which is fine.
+        unsafe {
+            libc::killpg(group, libc::SIGKILL);
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = group;
+}
+
 #[derive(Debug, Clone)]
 pub struct MockSandboxManager {
     base_dir: PathBuf,
@@ -487,10 +501,16 @@ impl SandboxManager for MockSandboxManager {
             command.stderr(Stdio::piped());
         }
 
+        // Each step runs in its own process group, which ends with the step
+        // (see `end_process_group`), as isolate ends every process of a box.
+        #[cfg(unix)]
+        command.process_group(0);
+
         let start = Instant::now();
         let mut child = command.spawn().map_err(|err| {
             SandboxError::Execution(format!("failed to spawn mock sandbox process: {err}"))
         })?;
+        let group = child.id();
 
         let piped_stdout_handle = child.stdout.take();
         let piped_stderr_handle = child.stderr.take();
@@ -515,6 +535,7 @@ impl SandboxManager for MockSandboxManager {
                     (false, status)
                 }
                 _ = tokio::time::sleep(timeout_dur) => {
+                    end_process_group(group);
                     let _ = child.kill().await;
                     let _ = child.wait().await;
                     (true, std::process::ExitStatus::default())
@@ -526,6 +547,9 @@ impl SandboxManager for MockSandboxManager {
             })?;
             (false, status)
         };
+        // Whatever the step forked ends with it, so nothing it left behind
+        // holds its pipes open.
+        end_process_group(group);
 
         let elapsed = start.elapsed().as_secs_f64();
 
@@ -649,5 +673,49 @@ mod tests {
         manager.remove_sandbox("nul-test").await.unwrap();
 
         assert_eq!(result.stdout, "a\0b");
+    }
+
+    /// Like isolate, which kills every process of a box once its main
+    /// process ends, the mock ends a step's whole process group: a child the
+    /// step forked never outlives it, so a child holding the step's output
+    /// open cannot keep the step from finishing.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_child_the_step_forked_ends_with_the_step() {
+        let manager = MockSandboxManager::new(std::env::temp_dir().join(format!(
+            "broccoli-mock-sandbox-fork-test-{}",
+            std::process::id()
+        )));
+        let dir = manager.create_sandbox(Some("fork-test")).await.unwrap();
+
+        let result = tokio::time::timeout(
+            Duration::from_secs(60),
+            manager.execute(
+                "fork-test",
+                vec![
+                    "/bin/sh".to_string(),
+                    "-c".to_string(),
+                    "sleep 1000 & echo $! > child.pid; echo done".to_string(),
+                ],
+                &RunOptions::default(),
+            ),
+        )
+        .await
+        .expect("the step finishes while its child would sleep on")
+        .unwrap();
+        let pid: i32 = std::fs::read_to_string(dir.join("child.pid"))
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        manager.remove_sandbox("fork-test").await.unwrap();
+
+        assert_eq!(result.stdout, "done\n");
+        // Killed, the child is gone or a zombie its new parent has yet to reap.
+        let state = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+        let running = state
+            .rsplit_once(") ")
+            .is_some_and(|(_, rest)| !rest.starts_with('Z'));
+        assert!(!running, "the forked child outlived its step: {state}");
     }
 }
