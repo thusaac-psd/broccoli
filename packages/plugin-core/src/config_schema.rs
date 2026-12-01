@@ -197,6 +197,42 @@ fn validate_fields(
     }
 }
 
+/// The fields every `format = "blob-ref"` object holds, whatever its manifest
+/// declares: the stored file's name and its content hash, the pair the config
+/// upload answers. A plugin reads both, so the schema refuses a blob ref
+/// without either before any plugin sees it.
+pub const BLOB_REF_FIELDS: [&str; 2] = ["filename", "hash"];
+
+/// What a `format = "blob-ref"` object at `path` lacks of
+/// [`BLOB_REF_FIELDS`], beyond what `prop` itself checks: each one absent
+/// that `prop` does not require, or, where `prop` declares no such field,
+/// not a string.
+fn validate_blob_ref(
+    prop: &SchemaProperty,
+    fields: &Map<String, Value>,
+    path: &str,
+    errors: &mut Vec<FieldError>,
+) {
+    let required = |name: &str| prop.required.iter().flatten().any(|r| r == name);
+    for name in BLOB_REF_FIELDS {
+        match fields.get(name) {
+            None if !required(name) => {
+                errors.push(FieldError::new(join(path, name), FieldErrorKind::Missing));
+            }
+            Some(value) if !value.is_string() && !prop.properties.contains_key(name) => {
+                errors.push(FieldError::new(
+                    join(path, name),
+                    FieldErrorKind::Type {
+                        expected: "string".into(),
+                        got: kind(value).into(),
+                    },
+                ));
+            }
+            _ => {}
+        }
+    }
+}
+
 fn validate_value(prop: &SchemaProperty, value: &Value, path: &str, errors: &mut Vec<FieldError>) {
     let mut fail = |kind: FieldErrorKind| errors.push(FieldError::new(path, kind));
     let type_matches = match prop.schema_type.as_str() {
@@ -284,6 +320,19 @@ fn validate_value(prop: &SchemaProperty, value: &Value, path: &str, errors: &mut
                 }
             }
         }
+        Value::Object(fields) if prop.format.as_deref() == Some("blob-ref") => {
+            validate_blob_ref(prop, fields, path, errors);
+            if !prop.properties.is_empty() {
+                validate_fields(
+                    &prop.properties,
+                    prop.required.as_deref(),
+                    prop.additional_properties == Some(true),
+                    fields,
+                    path,
+                    errors,
+                );
+            }
+        }
         Value::Object(fields) if !prop.properties.is_empty() => validate_fields(
             &prop.properties,
             prop.required.as_deref(),
@@ -348,6 +397,44 @@ mod tests {
             .into_iter()
             .map(|e| (e.path, e.message))
             .collect()
+    }
+
+    /// A blob ref holds the uploaded file's name and hash whatever its
+    /// manifest declares, so an item without either is refused by the
+    /// schema, at its path, before any plugin reads it.
+    #[test]
+    fn a_blob_ref_without_its_name_or_hash_is_refused() {
+        let sources = ns(r#"
+            scopes = ["problem"]
+            [properties.sources]
+            type = "array"
+            [properties.sources.items]
+            type = "object"
+            format = "blob-ref"
+            [properties.sources.items.properties.filename]
+            type = "string"
+            [properties.sources.items.properties.hash]
+            type = "string"
+        "#);
+        assert_eq!(
+            validate(
+                &sources,
+                &json!({"sources": [{"filename": "m.cpp", "hash": "ab"}]})
+            ),
+            Ok(())
+        );
+        let errors: Vec<String> = validate(
+            &sources,
+            &json!({"sources": [{"filename": "m.cpp"}, {"hash": 7}]}),
+        )
+        .expect_err("refused")
+        .into_iter()
+        .map(|e| e.path)
+        .collect();
+        assert_eq!(
+            errors,
+            ["sources[0].hash", "sources[1].filename", "sources[1].hash"]
+        );
     }
 
     #[test]
