@@ -287,10 +287,15 @@ fn every_plugin_module_is_built_for_speed() {
         profile["profile"]["release"]["opt-level"].clone()
     };
     let mut manifests = vec![root.join("packages/dev-cli/templates/backend/Cargo.toml.tmpl")];
+    // A plugin's module is the crate beside a `plugin.toml` that declares a
+    // `[server]` entry; other crates under `plugins/` (shared test support)
+    // build no module.
     for entry in std::fs::read_dir(root.join("plugins")).unwrap() {
-        let manifest = entry.unwrap().path().join("Cargo.toml");
-        if manifest.exists() {
-            manifests.push(manifest);
+        let dir = entry.unwrap().path();
+        let declares_server = std::fs::read_to_string(dir.join("plugin.toml"))
+            .is_ok_and(|text| text.lines().any(|line| line.trim() == "[server]"));
+        if declares_server {
+            manifests.push(dir.join("Cargo.toml"));
         }
     }
     assert!(manifests.len() > 5, "{manifests:?}");
