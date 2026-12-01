@@ -23,6 +23,13 @@
 //!   step of more than [`MAX_HOLD`] (the database host's clock itself was
 //!   set back) is followed, with a warning.
 //!
+//! A node that reaches no database (a worker in a remote lab) reads the same
+//! clock through Redis: every server relays it, publishing the database clock
+//! minus Redis `TIME`, with the error bound of that difference, under
+//! [`relay_key`] ([`PlatformClock::relay`]); such a node samples Redis `TIME`
+//! and that difference in one round trip ([`PlatformClock::relayed`]). Its
+//! samples carry the relay's error bound on top of their own half round trip.
+//!
 //! Durations (deadlines, leases, backoff, metrics) stay on `Instant`: only
 //! wall time compared with another node's wall time comes from here. The
 //! workspace `clippy.toml` disallows `Utc::now()` and `SystemTime::now()`, so
@@ -71,6 +78,17 @@ const SAMPLE_TIMEOUT: Duration = Duration::from_secs(3);
 /// the app's work costs leaves it out by this constant: it runs on the
 /// resample timer, whatever the app is doing.
 pub const SAMPLE_QUERY: &str = "SELECT clock_timestamp()";
+
+/// How long a relayed difference stays published without a server renewing
+/// it. A node keeps serving time from the samples it has meanwhile.
+const RELAY_TTL: Duration = Duration::from_secs(300);
+
+/// The Redis key servers publish the platform clock under for `namespace`
+/// (the operation queue's name): `"<database minus Redis TIME, us> <error
+/// bound, us>"`.
+pub fn relay_key(namespace: &str) -> String {
+    format!("{namespace}:platform-clock")
+}
 
 /// One reading of the database clock against this process's monotonic clock.
 #[derive(Debug, Clone, Copy)]
@@ -147,14 +165,29 @@ impl Anchor {
     }
 }
 
+/// Where a clock's samples come from.
+enum Source {
+    /// The database at this URL, over a dedicated sampling connection, opened
+    /// on first use and after a failure. It bypasses
+    /// [`crate::db::DatabaseConnection`], which owns NUL in bound values: it
+    /// only runs [`SAMPLE_QUERY`], which binds none, and a pooled handle would
+    /// put pool waits inside the timed round trip.
+    Database {
+        url: String,
+        conn: tokio::sync::Mutex<Option<PgConnection>>,
+    },
+    /// Redis `TIME` plus the difference the servers relay under `key`, over a
+    /// dedicated connection like the database's.
+    Relayed {
+        client: redis::Client,
+        key: String,
+        conn: tokio::sync::Mutex<Option<redis::aio::MultiplexedConnection>>,
+    },
+}
+
 struct Inner {
     /// Where samples come from; `None` for a clock that never resamples.
-    url: Option<String>,
-    /// The dedicated sampling connection, opened on first use and after a
-    /// failure. It bypasses [`crate::db::DatabaseConnection`], which owns NUL
-    /// in bound values: it only runs [`SAMPLE_QUERY`], which binds none, and a
-    /// pooled handle would put pool waits inside the timed round trip.
-    conn: tokio::sync::Mutex<Option<PgConnection>>,
+    source: Option<Source>,
     /// Fixed reference for turning `Instant`s into integers.
     base: Instant,
     anchor: Anchor,
@@ -164,6 +197,13 @@ struct Inner {
 impl Inner {
     fn mono_us(&self, at: Instant) -> i64 {
         at.saturating_duration_since(self.base).as_micros() as i64
+    }
+
+    /// The platform time this clock serves for the monotonic instant `at`
+    /// (with no hold applied).
+    fn mono_to_platform(&self, at: Instant) -> i64 {
+        let (offset, _, _) = self.anchor.read(|| 0);
+        self.mono_us(at) + offset
     }
 
     fn now_us(&self) -> i64 {
@@ -219,32 +259,102 @@ impl Inner {
     /// [`BURST`] samples back to back on the sampling connection; the
     /// tightest, and its offset from this host's wall clock.
     async fn take_burst(&self) -> anyhow::Result<(Sample, i64)> {
-        let url = self
-            .url
-            .as_deref()
-            .ok_or_else(|| anyhow::anyhow!("this clock has no database to sample"))?;
-        let mut conn = self.conn.lock().await;
-        let result = async {
-            if conn.is_none() {
-                *conn = Some(PgConnection::connect(url).await?);
-            }
-            let c = conn.as_mut().expect("connected above");
-            let mut best: Option<(Sample, i64)> = None;
-            for _ in 0..BURST {
-                let taken = take_sample(c).await?;
-                if best.is_none_or(|(b, _)| taken.0.half_rtt_us < b.half_rtt_us) {
-                    best = Some(taken);
+        match self
+            .source
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("this clock has no source to sample"))?
+        {
+            Source::Database { url, conn } => {
+                let mut conn = conn.lock().await;
+                let result = async {
+                    if conn.is_none() {
+                        *conn = Some(PgConnection::connect(url).await?);
+                    }
+                    let c = conn.as_mut().expect("connected above");
+                    let mut best: Option<(Sample, i64)> = None;
+                    for _ in 0..BURST {
+                        let taken = take_sample(c).await?;
+                        if best.is_none_or(|(b, _)| taken.0.half_rtt_us < b.half_rtt_us) {
+                            best = Some(taken);
+                        }
+                    }
+                    anyhow::Ok(best.expect("BURST is at least one"))
                 }
+                .await;
+                if result.is_err() {
+                    // Reconnect next time; the connection may be broken.
+                    *conn = None;
+                }
+                result
             }
-            anyhow::Ok(best.expect("BURST is at least one"))
+            Source::Relayed { client, key, conn } => {
+                let mut conn = conn.lock().await;
+                let result = async {
+                    if conn.is_none() {
+                        *conn = Some(client.get_multiplexed_async_connection().await?);
+                    }
+                    let c = conn.as_mut().expect("connected above");
+                    let mut best: Option<(Sample, i64)> = None;
+                    for _ in 0..BURST {
+                        let taken = take_relayed_sample(c, key).await?;
+                        if best.is_none_or(|(b, _)| taken.0.half_rtt_us < b.half_rtt_us) {
+                            best = Some(taken);
+                        }
+                    }
+                    anyhow::Ok(best.expect("BURST is at least one"))
+                }
+                .await;
+                if result.is_err() {
+                    *conn = None;
+                }
+                result
+            }
         }
-        .await;
-        if result.is_err() {
-            // Reconnect next time; the connection may be broken.
-            *conn = None;
-        }
-        result
     }
+
+    /// The error bound of the time this clock serves now.
+    fn error_us(&self) -> Option<i64> {
+        let samples = self.samples.lock().expect("clock samples lock");
+        best(&samples, Instant::now()).map(|s| s.error_us(Instant::now()))
+    }
+}
+
+/// One timed read of Redis `TIME` and the relayed difference, in one round
+/// trip. Also returns `platform - local wall clock`, for the boot warning.
+async fn take_relayed_sample(
+    conn: &mut redis::aio::MultiplexedConnection,
+    key: &str,
+) -> anyhow::Result<(Sample, i64)> {
+    #[allow(clippy::disallowed_methods)] // The one place the local wall clock is read.
+    let local_before = Utc::now();
+    let started = Instant::now();
+    let mut pipe = redis::pipe();
+    pipe.cmd("TIME").cmd("GET").arg(key);
+    let read = pipe.query_async::<((String, String), Option<String>)>(conn);
+    let ((secs, micros), relayed) = tokio::time::timeout(SAMPLE_TIMEOUT, read)
+        .await
+        .map_err(|_| anyhow::anyhow!("timed out reading the relayed platform clock"))??;
+    let rtt = started.elapsed();
+    let relayed = relayed.ok_or_else(|| {
+        anyhow::anyhow!(
+            "no server relays the platform clock yet (`{key}` is unset): a server publishes it \
+             once it runs"
+        )
+    })?;
+    let (offset_us, error_us) = relayed
+        .split_once(' ')
+        .and_then(|(o, e)| Some((o.parse::<i64>().ok()?, e.parse::<i64>().ok()?)))
+        .ok_or_else(|| anyhow::anyhow!("`{key}` holds no relayed clock: {relayed:?}"))?;
+    let redis_us = secs.parse::<i64>()? * 1_000_000 + micros.parse::<i64>()?;
+    let half_rtt_us = rtt.as_micros() as i64 / 2;
+    let db_us = redis_us + offset_us;
+    let sample = Sample {
+        at: started + rtt / 2,
+        db_us,
+        half_rtt_us: half_rtt_us + error_us,
+    };
+    let local_offset_us = db_us - (local_before.timestamp_micros() + half_rtt_us);
+    Ok((sample, local_offset_us))
 }
 
 /// One timed read of the database clock on an open connection. Also returns
@@ -290,7 +400,52 @@ impl PlatformClock {
     /// host's own wall clock is off by more than a second: nothing in the
     /// platform depends on it, but log timestamps do.
     pub async fn connect(database_url: &str) -> anyhow::Result<Self> {
-        let inner = Inner::new(Some(database_url.to_owned()));
+        Self::sampling(Source::Database {
+            url: database_url.to_owned(),
+            conn: tokio::sync::Mutex::new(None),
+        })
+        .await
+    }
+
+    /// The platform clock read through Redis at `client`: Redis `TIME` plus
+    /// the difference the servers relay under `key` ([`relay_key`],
+    /// [`Self::relay`]), for a node that reaches no database. Fails until a
+    /// server has relayed it; a caller at boot retries.
+    pub async fn relayed(client: redis::Client, key: String) -> anyhow::Result<Self> {
+        Self::sampling(Source::Relayed {
+            client,
+            key,
+            conn: tokio::sync::Mutex::new(None),
+        })
+        .await
+    }
+
+    /// Publish this clock to Redis at `client` under `key` while any clone
+    /// of it lives, every 30 to 60 s: the platform time minus Redis `TIME`,
+    /// measured over the tightest of a burst of round trips, and the error
+    /// bound of that difference (this clock's own plus half the round trip).
+    /// Every server relays; the last writer's difference stands, and it
+    /// expires unless renewed.
+    pub fn relay(&self, client: redis::Client, key: String) {
+        let clock = Arc::downgrade(&self.inner);
+        tokio::spawn(async move {
+            let mut conn: Option<redis::aio::MultiplexedConnection> = None;
+            loop {
+                let Some(inner) = clock.upgrade() else {
+                    return;
+                };
+                if let Err(e) = publish_relay(&inner, &client, &key, &mut conn).await {
+                    conn = None;
+                    tracing::warn!(error = %e, "Platform clock: could not relay to Redis");
+                }
+                drop(inner);
+                tokio::time::sleep(rand::random_range(RESAMPLE_MIN..=RESAMPLE_MAX)).await;
+            }
+        });
+    }
+
+    async fn sampling(source: Source) -> anyhow::Result<Self> {
+        let inner = Inner::new(Some(source));
         let (sample, local_offset_us) = inner.take_burst().await?;
         let skew = Duration::from_micros(local_offset_us.unsigned_abs());
         if skew > WARN_LOCAL_SKEW {
@@ -326,6 +481,20 @@ impl PlatformClock {
         }
     }
 
+    /// A clock `by` ahead of this host's wall clock with no database, for
+    /// tests of a platform clock that is not this host's.
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub fn shifted_for_tests(by: chrono::Duration) -> Self {
+        let clock = Self::local_for_tests();
+        let now = clock.inner.now_us() + by.num_microseconds().expect("a shift in range");
+        clock.inner.reset(Sample {
+            at: Instant::now(),
+            db_us: now,
+            half_rtt_us: 0,
+        });
+        clock
+    }
+
     /// The platform's current wall time.
     pub fn now(&self) -> DateTime<Utc> {
         DateTime::from_timestamp_micros(self.inner.now_us())
@@ -343,10 +512,9 @@ impl PlatformClock {
 }
 
 impl Inner {
-    fn new(url: Option<String>) -> Self {
+    fn new(source: Option<Source>) -> Self {
         Self {
-            url,
-            conn: tokio::sync::Mutex::new(None),
+            source,
             base: Instant::now(),
             anchor: Anchor {
                 seq: AtomicU64::new(0),
@@ -356,6 +524,48 @@ impl Inner {
             samples: Mutex::new(VecDeque::new()),
         }
     }
+}
+
+/// One relay of `inner`'s time to Redis ([`PlatformClock::relay`]).
+async fn publish_relay(
+    inner: &Inner,
+    client: &redis::Client,
+    key: &str,
+    conn: &mut Option<redis::aio::MultiplexedConnection>,
+) -> anyhow::Result<()> {
+    if conn.is_none() {
+        *conn = Some(client.get_multiplexed_async_connection().await?);
+    }
+    let c = conn.as_mut().expect("connected above");
+    let mut best: Option<(i64, i64)> = None;
+    for _ in 0..BURST {
+        let started = Instant::now();
+        let (secs, micros): (String, String) =
+            tokio::time::timeout(SAMPLE_TIMEOUT, redis::cmd("TIME").query_async(c))
+                .await
+                .map_err(|_| anyhow::anyhow!("timed out reading Redis TIME"))??;
+        let rtt = started.elapsed();
+        let half_rtt_us = rtt.as_micros() as i64 / 2;
+        let redis_us = secs.parse::<i64>()? * 1_000_000 + micros.parse::<i64>()?;
+        let platform_us = inner.mono_to_platform(started + rtt / 2);
+        if best.is_none_or(|(_, h)| half_rtt_us < h) {
+            best = Some((platform_us - redis_us, half_rtt_us));
+        }
+    }
+    let (offset_us, half_rtt_us) = best.expect("BURST is at least one");
+    let error_us = half_rtt_us + inner.error_us().unwrap_or(0);
+    tokio::time::timeout(
+        SAMPLE_TIMEOUT,
+        redis::cmd("SET")
+            .arg(key)
+            .arg(format!("{offset_us} {error_us}"))
+            .arg("EX")
+            .arg(RELAY_TTL.as_secs())
+            .query_async::<()>(c),
+    )
+    .await
+    .map_err(|_| anyhow::anyhow!("timed out relaying the platform clock"))??;
+    Ok(())
 }
 
 /// Resample every 30 to 60 s while any clone of the clock lives. A failed
@@ -381,6 +591,42 @@ fn spawn_resampler(clock: Weak<Inner>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A node that reaches no database reads the platform time a server
+    /// relays through Redis: neither Redis's own clock nor this host's, here
+    /// an hour behind the platform's.
+    #[cfg(feature = "test-util")]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_relayed_clock_reads_the_platform_time_not_redis_or_this_host() {
+        let (_redis, url) = crate::test_util::redis().await;
+        let client = redis::Client::open(url).expect("client");
+        let server = PlatformClock::shifted_for_tests(chrono::Duration::hours(1));
+        server.relay(client.clone(), relay_key("ops"));
+        let worker = loop {
+            match PlatformClock::relayed(client.clone(), relay_key("ops")).await {
+                Ok(clock) => break clock,
+                Err(_) => tokio::task::yield_now().await,
+            }
+        };
+        let apart = (worker.now() - server.now()).num_milliseconds().abs();
+        assert!(
+            apart < 50,
+            "the relayed clock is {apart} ms off the platform's"
+        );
+    }
+
+    /// Before any server relays the clock there is no time to read: the
+    /// error says so, for a worker that waits for one at boot.
+    #[cfg(feature = "test-util")]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_relayed_clock_waits_for_a_server_to_relay_it() {
+        let (_redis, url) = crate::test_util::redis().await;
+        let client = redis::Client::open(url).expect("client");
+        let err = PlatformClock::relayed(client, relay_key("ops"))
+            .await
+            .expect_err("nothing relayed yet");
+        assert!(err.to_string().contains("no server relays"), "{err}");
+    }
 
     fn sample(at: Instant, db_us: i64, half_rtt_us: i64) -> Sample {
         Sample {

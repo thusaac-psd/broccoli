@@ -666,7 +666,7 @@ impl TestApp {
                 .expect("open self-registration");
         }
 
-        let blob_store = create_blob_store(&BlobStoreConfig::default(), db.clone(), None)
+        let blob_store = create_blob_store(&BlobStoreConfig::default(), Some(db.clone()), None)
             .await
             .expect("Failed to initialize blob store");
 

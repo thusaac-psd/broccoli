@@ -381,22 +381,25 @@ impl OperationTaskExecutor {
         let cache_dir = config.storage.cache_dir.clone();
         let max_cache_size = config.storage.max_cache_size;
 
-        let database_config = &config.database;
-        let db = match common::db::connect(
-            &database_config.url,
-            &common::db::PgPoolSpec::new(config.database_pool_size(), 1),
-            &database_config.session(),
-        )
-        .await
-        {
-            Ok(db) => db,
-            Err(e) => {
-                error!(
-                    error = %e,
-                    "Failed to connect to database"
-                );
-                return Err(e.into());
+        // Only a database blob store needs the database; a worker with
+        // object storage reaches none.
+        let db = if blob_store_config.backend == "database" {
+            let database_config = &config.database;
+            match common::db::connect(
+                &database_config.url,
+                &common::db::PgPoolSpec::new(config.database_pool_size(), 1),
+                &database_config.session(),
+            )
+            .await
+            {
+                Ok(db) => Some(db),
+                Err(e) => {
+                    error!(error = %e, "Failed to connect to database");
+                    return Err(e.into());
+                }
             }
+        } else {
+            None
         };
 
         let blob_store =

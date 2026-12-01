@@ -6,8 +6,11 @@ use common::storage::config::DEFAULT_MAX_BLOB_SIZE_BYTES;
 
 #[derive(Debug, Deserialize, Serialize, Clone)]
 pub struct DatabaseConfig {
-    /// Required: there is no default database to connect to. Empty until
-    /// set; loading the configuration refuses it empty.
+    /// The database a worker keeps blobs in, required only with
+    /// `storage.blob_store.backend = "database"`: a worker keeps its step
+    /// cache and reads the platform clock through Redis, so with object
+    /// storage it reaches no database at all. Loading the configuration
+    /// refuses it empty with the database backend.
     #[serde(default)]
     pub url: String,
     /// Server-side `statement_timeout` for every worker connection, in seconds
@@ -289,9 +292,17 @@ impl WorkerAppConfig {
         let (mut config, unknown_keys): (Self, _) =
             common::config::deserialize_noting_ignored(s, SERVER_SETTINGS)?;
         config.unknown_keys = unknown_keys;
-        common::config::require_nonempty("database.url", &config.database.url)?;
-        common::config::require_nonempty("mq.url", &config.mq.url)?;
+        config.require_urls()?;
         Ok(config)
+    }
+
+    /// Refuses a configuration without a URL the worker needs: Redis always,
+    /// the database only with the database blob backend.
+    fn require_urls(&self) -> Result<(), ConfigError> {
+        if self.storage.blob_store.backend == "database" {
+            common::config::require_nonempty("database.url", &self.database.url)?;
+        }
+        common::config::require_nonempty("mq.url", &self.mq.url)
     }
 
     /// Replace `worker.id` with the ID this worker runs under (see
@@ -311,6 +322,29 @@ impl WorkerAppConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A worker with object storage reaches no database, so it needs no
+    /// database URL; with the database blob backend it does.
+    #[test]
+    fn only_a_database_blob_store_needs_a_database_url() {
+        let config = |backend: &str| {
+            let built = Config::builder()
+                .set_override("mq.url", "redis://cloud:6379")
+                .unwrap()
+                .set_override("storage.backend", backend)
+                .unwrap()
+                .build()
+                .unwrap();
+            let (config, _): (WorkerAppConfig, _) =
+                common::config::deserialize_noting_ignored(built, SERVER_SETTINGS).unwrap();
+            config
+        };
+        assert!(config("object_storage").require_urls().is_ok());
+        let err = config("database")
+            .require_urls()
+            .expect_err("the database backend needs a database");
+        assert!(err.to_string().contains("database.url"), "{err}");
+    }
 
     #[test]
     fn a_setting_the_server_reads_is_not_unknown_here() {

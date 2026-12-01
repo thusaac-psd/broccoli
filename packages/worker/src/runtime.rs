@@ -150,10 +150,22 @@ impl WorkerRuntime {
         );
         // The worker stamps wall time that servers compare with theirs
         // (heartbeats, retry history, warm progress), so it keeps the same
-        // database clock they do.
-        let clock = common::clock::PlatformClock::connect(&config.database.url)
+        // database clock they do, read through Redis as the servers relay it:
+        // a worker reaches no database. It waits for a server to relay it.
+        let clock = {
+            let client = redis::Client::open(config.mq.url.as_str()).context("Invalid MQ URL")?;
+            let key = common::clock::relay_key(&config.mq.operation_queue_name);
+            common::boot::wait_for("the platform clock relayed through Redis", &key, || {
+                let (client, key) = (client.clone(), key.clone());
+                async move {
+                    common::clock::PlatformClock::relayed(client, key)
+                        .await
+                        .map_err(common::boot::Unreachable::Transient)
+                }
+            })
             .await
-            .context("Failed to read the database clock")?;
+            .context("Failed to read the platform clock")?
+        };
         let in_flight = InFlightCounter::new();
         let started_at = clock.now();
         let tools = PlatformTools::from_config(&config);

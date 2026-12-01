@@ -630,7 +630,7 @@ impl E2eTestApp {
 
         let blob_store = common::storage::config::create_blob_store(
             &BlobStoreConfig::default(),
-            db.clone(),
+            Some(db.clone()),
             None,
         )
         .await
