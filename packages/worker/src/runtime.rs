@@ -352,9 +352,13 @@ impl Drop for HeldGuard {
     }
 }
 
-/// How often a worker whose every slot is busy reads ahead again, without
-/// blocking, for a task published since its last read.
-const READ_AHEAD_POLL: Duration = Duration::from_millis(250);
+/// How long a worker whose every slot is busy blocks in one read ahead.
+/// Redis hands a new task to the reader blocked longest, so a busy worker
+/// that re-blocks this briefly queues behind idle workers, which block for
+/// [`mq::BLOCK`]: only a worker that went idle within this window can lose
+/// a task to it. Blocking at all keeps the read ahead overlapping the
+/// running task across a WAN round trip, which polling would not.
+const READ_AHEAD_BLOCK: Duration = Duration::from_millis(200);
 
 /// What the consume loop does with the tasks it reads.
 pub trait TaskHandler: Clone + Send + Sync + 'static {
@@ -416,9 +420,9 @@ impl Slot {
 /// so again after a failed read, whose reply may have delivered entries that
 /// never arrived. It reads from the worker's private and shared streams: with
 /// a free slot, one blocking read for as many tasks as it has free slots plus
-/// [`READ_AHEAD`]; with every slot busy, the tasks waiting now, without
-/// blocking, every [`READ_AHEAD_POLL`], so idle workers' blocked reads are
-/// served first. A task counts as an attempt once it starts
+/// [`READ_AHEAD`]; with every slot busy, one task ahead in reads that block
+/// only briefly (`READ_AHEAD_BLOCK`) each, so idle workers' longer blocked
+/// reads are served first. A task counts as an attempt once it starts
 /// ([`GroupConsumer::mark_started`]), not when it is read. Every
 /// [`mq::REFRESH_INTERVAL`] it reclaims tasks other workers abandoned and
 /// drains the private streams of workers that take no work (dead, or lacking
@@ -499,13 +503,15 @@ pub async fn run_consume_loop(
                         warn!(error = %e, "Draining the private streams nobody reads failed");
                     }
                     tasks.reclaim(room).await
-                } else if slot.is_some() && buffer.is_empty() {
+                } else if slot.is_none() {
+                    // Every slot is busy: read ahead in brief blocks, behind
+                    // idle workers' longer ones.
+                    reader.read_for(room, READ_AHEAD_BLOCK).await
+                } else if buffer.is_empty() {
                     reader.read(room).await
                 } else {
-                    // Every slot is busy, or a task is in hand: take what
-                    // waits, never wait. A blocked read would queue this
-                    // busy worker ahead of idle ones (Redis serves blocked
-                    // readers first come, first served).
+                    // A slot is free and a task in hand: take what waits,
+                    // never wait, so the task runs at once.
                     reader.read_now(room).await
                 };
                 match fetched {
@@ -543,8 +549,13 @@ pub async fn run_consume_loop(
         // this worker's to run.
         buffer.retain(|delivery| held.is_running(&delivery.entry));
         let Some(permit) = slot.take() else {
-            // Every slot is busy: wait for one, reading ahead again now and
-            // then without blocking.
+            if buffer.len() < want {
+                // Every slot is busy and no task is read ahead yet: read
+                // again at once (each read blocks briefly).
+                continue;
+            }
+            // Every slot is busy and the next task is in hand: wait for a
+            // slot.
             tokio::select! {
                 biased;
                 _ = wait_for_shutdown(&shutdown) => break,
@@ -552,7 +563,6 @@ pub async fn run_consume_loop(
                     Ok(p) => slot = Some(p),
                     Err(_) => break,
                 },
-                _ = tokio::time::sleep(READ_AHEAD_POLL) => {}
             }
             continue;
         };
@@ -1416,10 +1426,10 @@ mod tests {
         assert_eq!(taken, [("ahead".into(), 1), ("running".into(), 2)]);
     }
 
-    /// A worker whose every slot is busy reads ahead without blocking, so a
+    /// A worker whose every slot is busy reads ahead in brief blocks, so a
     /// task published while an idle worker waits goes to the idle worker:
-    /// Redis serves blocked readers first come, first served, and a busy
-    /// worker that blocked first would take it and hold it unrun.
+    /// Redis serves the reader blocked longest, and a busy worker that held
+    /// a long block would take the task and hold it unrun.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_task_published_while_a_worker_idles_goes_to_it_not_to_a_busy_one() {
         let (mq, container) = redis_mq().await;
@@ -1449,33 +1459,11 @@ mod tests {
                 .await;
             }
         });
-        while handler.prepared.lock().unwrap().is_empty() {
+        while handler.ran.lock().unwrap().is_empty() {
             handler.changed.notified().await;
         }
-        // The busy worker runs "long" and wants one task ahead; give it time
-        // to start whatever read it makes for it.
-        tokio::time::sleep(Duration::from_millis(500)).await;
-
-        let admin = redis::Client::open(url.as_str())
-            .unwrap()
-            .get_multiplexed_async_connection()
-            .await
-            .unwrap();
-        let blocked = |mut admin: redis::aio::MultiplexedConnection| async move {
-            let info: String = redis::cmd("INFO")
-                .arg("clients")
-                .query_async(&mut admin)
-                .await
-                .unwrap();
-            info.lines()
-                .find_map(|l| l.strip_prefix("blocked_clients:"))
-                .unwrap()
-                .trim()
-                .parse::<usize>()
-                .unwrap()
-        };
-        let before = blocked(admin.clone()).await;
-        // An idle worker's read, blocking until a task comes.
+        // The busy worker runs "long" and reads one task ahead meanwhile.
+        // An idle worker blocks until a task comes.
         let idle = tokio::spawn({
             let (url, shared) = (url.clone(), mq.topology().shared());
             async move {
@@ -1484,6 +1472,12 @@ mod tests {
                     .get_multiplexed_async_connection_with_config(
                         &redis::AsyncConnectionConfig::new().set_response_timeout(None),
                     )
+                    .await
+                    .unwrap();
+                let () = redis::cmd("CLIENT")
+                    .arg("SETNAME")
+                    .arg("idle-worker")
+                    .query_async(&mut conn)
                     .await
                     .unwrap();
                 let reply: redis::streams::StreamReadReply = redis::cmd("XREADGROUP")
@@ -1503,9 +1497,28 @@ mod tests {
                 reply.keys.len()
             }
         });
-        while blocked(admin.clone()).await == before {
+        let mut admin = redis::Client::open(url.as_str())
+            .unwrap()
+            .get_multiplexed_async_connection()
+            .await
+            .unwrap();
+        loop {
+            let clients: String = redis::cmd("CLIENT")
+                .arg("LIST")
+                .query_async(&mut admin)
+                .await
+                .unwrap();
+            if clients
+                .lines()
+                .any(|l| l.contains("name=idle-worker") && l.contains("cmd=xreadgroup"))
+            {
+                break;
+            }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
+        // Every block the busy worker holds from here on began after the
+        // idle worker's.
+        tokio::time::sleep(READ_AHEAD_BLOCK * 3).await;
         mq.publish_task(&task("next"), None).await.unwrap();
         let got = tokio::time::timeout(Duration::from_secs(10), idle)
             .await

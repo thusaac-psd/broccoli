@@ -441,6 +441,18 @@ impl<T: DeserializeOwned> GroupReader<T> {
         self.read_within(max, Some(BLOCK)).await
     }
 
+    /// Wait up to `block` (at most [`BLOCK`]) for new entries and return
+    /// them, at most `max` per stream. Redis hands a new entry to the reader
+    /// that has been blocked longest, so a reader that re-blocks briefly
+    /// queues behind readers that block for longer.
+    pub async fn read_for(
+        &mut self,
+        max: usize,
+        block: Duration,
+    ) -> Result<Vec<Delivery<T>>, MqError> {
+        self.read_within(max, Some(block.min(BLOCK))).await
+    }
+
     /// The entries waiting now, at most `max` per stream, without waiting for
     /// more: a consumer that has work in hand reads ahead this way.
     pub async fn read_now(&mut self, max: usize) -> Result<Vec<Delivery<T>>, MqError> {
