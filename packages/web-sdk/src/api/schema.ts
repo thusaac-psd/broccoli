@@ -2212,7 +2212,7 @@ export interface paths {
     put?: never;
     /**
      * Create a user
-     * @description Requires user:manage. Creates accounts with default roles and supplied or generated passwords. Bulk imports accept 1-100 entries and are atomic: a conflict or invalid entry creates no accounts. Existing accounts are never modified.
+     * @description Requires user:manage. Creates accounts with default roles and supplied or generated passwords. Bulk imports accept 1-1000 entries and are atomic: a conflict or invalid entry creates no accounts. Existing accounts are never modified.
      */
     post: operations['createUser'];
     delete?: never;
@@ -2232,7 +2232,7 @@ export interface paths {
     put?: never;
     /**
      * Create users in bulk
-     * @description Requires user:manage. Creates accounts with default roles and supplied or generated passwords. Bulk imports accept 1-100 entries and are atomic: a conflict or invalid entry creates no accounts. Existing accounts are never modified.
+     * @description Requires user:manage. Creates accounts with default roles and supplied or generated passwords. Bulk imports accept 1-1000 entries and are atomic: a conflict or invalid entry creates no accounts. Existing accounts are never modified.
      */
     post: operations['bulkCreateUsers'];
     delete?: never;
