@@ -689,7 +689,7 @@ impl TestApp {
         };
         let mq = mq::Mq::lazy(&mq_url, &mq_namespace).expect("valid redis url");
 
-        let plugin_cache = tempfile::tempdir().expect("plugin cache dir");
+        let plugin_cache = test_support::plugin_cache_dir();
         let mut app_config = AppConfig {
             server: ServerConfig {
                 host: "127.0.0.1".to_string(),

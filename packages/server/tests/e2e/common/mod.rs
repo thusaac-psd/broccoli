@@ -586,7 +586,7 @@ impl E2eTestApp {
         worker_tools: Vec<Option<PathBuf>>,
     ) -> Self {
         let test_id = TEST_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let plugin_cache = tempfile::tempdir().expect("plugin cache tempdir");
+        let plugin_cache = test_support::plugin_cache_dir();
 
         let db_name = format!("e2e_{test_id}");
         let (database, redis_port) =
