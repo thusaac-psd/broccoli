@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 mod decision;
 mod host_rules;
 mod mask;
+mod memo;
 mod plugin_query;
 mod shapes;
 mod subject;
@@ -14,6 +15,8 @@ mod visible;
 pub use decision::{Decision, FieldMask};
 pub(crate) use host_rules::{HostScopes, clarifications_rule_10_shows, host_decide};
 pub use mask::apply_mask;
+pub use memo::PluginAnswers;
+pub(crate) use memo::ResourceState;
 pub use plugin_query::ResourceScope;
 pub(crate) use plugin_query::{ResourceContest, query_plugins};
 pub use subject::{Action, ProblemScope, Resource, Subject};
@@ -98,6 +101,25 @@ fn resource_contest_id(resource: &Resource, scopes: &HostScopes) -> Option<i32> 
     }
 }
 
+/// The digest of the rows the batch read for `resource` in `contest_id`:
+/// its submission row, its contest row and the subject's registration there.
+fn resource_state(
+    resource: &Resource,
+    contest_id: Option<i32>,
+    scopes: &HostScopes,
+) -> ResourceState {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    if let Resource::Submission(id) = resource {
+        scopes.submission_states.get(id).hash(&mut h);
+    }
+    if let Some(c) = contest_id {
+        scopes.contest_states.get(&c).hash(&mut h);
+        scopes.participation.get(&c).hash(&mut h);
+    }
+    ResourceState(h.finish())
+}
+
 /// One kernel per HTTP request, for exactly one `Subject`.
 ///
 /// Owns a memo of every `(Action, Resource)` decision already computed this
@@ -135,10 +157,12 @@ fn resource_contest_id(resource: &Resource, scopes: &HostScopes) -> Option<i32> 
 /// the same host decision with the same plugin answer and store the
 /// identical final `Decision`, just twice.
 ///
-/// Deliberately **not** cached beyond the kernel's own lifetime: a decision
-/// depends on the viewer, the clock and plugin state, so a longer-lived
-/// cache would serve stale answers. Construct a fresh kernel per request;
-/// never store one in `AppState` or anywhere longer-lived than a request.
+/// The memo lives only as long as the kernel: a decision depends on the
+/// viewer, the clock and the rows read, so a longer-lived one would serve
+/// stale answers. Construct a fresh kernel per request; never store one in
+/// `AppState` or anywhere longer-lived than a request. Only the plugins'
+/// part of a decision outlives a request, in [`PluginAnswers`], filed
+/// under everything the host knows it depends on.
 pub struct VisibilityKernel<'a> {
     state: &'a AppState,
     subject: Subject,
@@ -360,6 +384,7 @@ impl<'a> VisibilityKernel<'a> {
                             ResourceContest {
                                 id,
                                 phase: id.and_then(|c| scopes.contest_phases.get(&c).copied()),
+                                state: resource_state(r, id, &scopes),
                             }
                         })
                         .collect();
@@ -763,11 +788,12 @@ mod tests {
         let checker_stage_registry: CheckerStageRegistry = Default::default();
         let language_resolver_registry: LanguageResolverRegistry = Default::default();
 
-        AppState {
+        AppState::from(crate::state::AppStateInner {
             plugins,
             db: db.clone(),
             clock: crate::clock::PlatformClock::local_for_tests(),
             plugin_config_cache: Default::default(),
+            visibility_answers: Default::default(),
             config: AppConfig {
                 server: ServerConfig {
                     host: "127.0.0.1".to_string(),
@@ -845,7 +871,7 @@ mod tests {
                 std::time::Duration::from_secs(1),
                 &crate::database::app_session(&Default::default()),
             ),
-        }
+        })
     }
 
     // -----------------------------------------------------------------

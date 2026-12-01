@@ -19,9 +19,10 @@
 //! plugin config cache ([`PluginConfigCache`]), and a shared answer is valid
 //! only in the config cache generation it was computed in, so a board made
 //! private stops being served at once. A write a plugin's own route accepts
-//! here (an organizer revealing a frozen board) forgets that plugin's
-//! answers on this replica ([`SharedReads::forget_plugin`]); other replicas
-//! serve theirs until they are `max_age_ms` old.
+//! here (an organizer revealing a frozen board), or a timer of it that runs
+//! here, forgets that plugin's answers on this replica
+//! ([`SharedReads::forget_plugin`]); other replicas serve theirs until they
+//! are `max_age_ms` old.
 //!
 //! Concurrent requests for one key wait for one computation instead of each
 //! running the handler: a poll burst at an expiry costs one call. An answer
@@ -332,7 +333,7 @@ impl SharedReads {
         };
         let key = key(plugin, handler, request);
         let slot = self.slot(key);
-        let epoch = self.epoch(plugin);
+        let epoch = self.write_epoch(plugin);
         if let Some(fresh) = slot.held(generation, epoch, false) {
             return Ok(fresh);
         }
@@ -366,8 +367,8 @@ impl SharedReads {
         Ok(answer)
     }
 
-    /// Forget `plugin`'s answers: a route of it accepted a write, which may
-    /// change what they show. A computation already running when it is
+    /// Forget `plugin`'s answers: a route of it accepted a write, or a timer
+    /// of it ran, which may change what they show. A computation already running when it is
     /// forgotten is not served afterwards either.
     pub fn forget_plugin(&self, plugin: &str) {
         *self
@@ -378,7 +379,11 @@ impl SharedReads {
             .or_default() += 1;
     }
 
-    fn epoch(&self, plugin: &str) -> u64 {
+    /// How many times `plugin`'s answers were forgotten here; what else is
+    /// computed from the plugin's data (its visibility answers,
+    /// [`crate::visibility::PluginAnswers`]) is filed under it, so one
+    /// forget retires both.
+    pub fn write_epoch(&self, plugin: &str) -> u64 {
         self.epochs
             .lock()
             .expect("shared read epochs are never poisoned")
