@@ -1,7 +1,6 @@
 use std::collections::HashMap;
 
 use async_trait::async_trait;
-use sea_orm::{ConnectionTrait, DbBackend, EntityTrait, Statement};
 
 // `async_trait` marks each method `#[must_use]` on top of its boxed future.
 #[allow(clippy::double_must_use)]
@@ -22,10 +21,10 @@ pub enum TaskCachePutOutcome {
     AlreadyExists,
 }
 
-/// Client-side bound on one task-cache round-trip (a primary-key read or an
-/// insert). Every caller treats a cache error as a miss, so giving up early
-/// only costs a recompute, whereas a read hung on a vanished database host
-/// would wedge the worker for good while it keeps heartbeating `in_flight=1`.
+/// Client-side bound on one task-cache round trip (a read or an insert).
+/// Every caller treats a cache error as a miss, so giving up early only costs
+/// a recompute, whereas a read hung on a vanished Redis would wedge the worker
+/// for good while it keeps heartbeating `in_flight=1`.
 const TASK_CACHE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 
 async fn bounded<T>(
@@ -37,35 +36,52 @@ async fn bounded<T>(
         .unwrap_or_else(|| Err(format!("{step} timed out after {TASK_CACHE_TIMEOUT:?}")))
 }
 
-pub struct DatabaseTaskCacheStore {
-    db: common::db::DatabaseConnection,
+/// How long a stored entry lives. An entry is a cache key and a few output
+/// hashes; a key unused for this long belongs to a toolchain or a problem no
+/// longer judged, and its expiry keeps the cache from growing without end.
+pub const TASK_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(30 * 24 * 3600);
+
+/// The step cache in Redis, which every worker reaches already: one key per
+/// cache key under the queue's namespace, its outputs as JSON, stored only if
+/// absent, so the first worker to store a key wins and later stores keep it.
+pub struct RedisTaskCacheStore {
+    conn: common::redis_conn::Conn,
+    prefix: String,
 }
 
-impl DatabaseTaskCacheStore {
-    pub fn new(db: common::db::DatabaseConnection) -> Self {
-        Self { db }
+impl RedisTaskCacheStore {
+    /// The store of `namespace` (the operation queue's name) over `conn`.
+    pub fn new(conn: common::redis_conn::Conn, namespace: &str) -> Self {
+        Self {
+            conn,
+            prefix: format!("{namespace}:task-cache:"),
+        }
+    }
+
+    fn key(&self, cache_key: &str) -> String {
+        format!("{}{cache_key}", self.prefix)
     }
 }
 
 #[async_trait]
-impl TaskCacheStore for DatabaseTaskCacheStore {
+impl TaskCacheStore for RedisTaskCacheStore {
     async fn get(&self, cache_key: &str) -> Result<Option<HashMap<String, String>>, String> {
-        let result = bounded("task_cache lookup", async {
-            task_cache::Entity::find_by_id(cache_key.to_string())
-                .one(&self.db)
+        let key = self.key(cache_key);
+        let raw: Option<String> = bounded("task cache lookup", async {
+            self.conn
+                .run(|mut c| {
+                    let key = key.clone();
+                    async move { redis::cmd("GET").arg(key).query_async(&mut c).await }
+                })
                 .await
-                .map_err(|e| format!("task_cache lookup failed: {e}"))
+                .map_err(|e| format!("task cache lookup failed: {e}"))
         })
         .await?;
-
-        match result {
-            Some(model) => {
-                let outputs: HashMap<String, String> = serde_json::from_value(model.outputs)
-                    .map_err(|e| format!("Failed to deserialize cached outputs: {e}"))?;
-                Ok(Some(outputs))
-            }
-            None => Ok(None),
-        }
+        raw.map(|raw| {
+            serde_json::from_str(&raw)
+                .map_err(|e| format!("Failed to deserialize cached outputs: {e}"))
+        })
+        .transpose()
     }
 
     async fn put(
@@ -73,35 +89,32 @@ impl TaskCacheStore for DatabaseTaskCacheStore {
         cache_key: &str,
         outputs: HashMap<String, String>,
     ) -> Result<TaskCachePutOutcome, String> {
-        let outputs_json = serde_json::to_value(&outputs)
+        let key = self.key(cache_key);
+        let value = serde_json::to_string(&outputs)
             .map_err(|e| format!("Failed to serialize outputs: {e}"))?;
-
-        bounded("task_cache insert", async {
-            // `created_at` is the database clock, the platform's wall time.
-            let result = self
-                .db
-                .execute_raw(Statement::from_sql_and_values(
-                    DbBackend::Postgres,
-                    "INSERT INTO task_cache (cache_key, outputs, created_at) \
-                     VALUES ($1, $2, now()) ON CONFLICT (cache_key) DO NOTHING",
-                    [cache_key.into(), outputs_json.into()],
-                ))
-                .await;
-
-            match result {
-                Ok(done) => Ok(task_cache_put_outcome(done.rows_affected())),
-                Err(e) => Err(format!("task_cache insert failed: {e}")),
-            }
+        let stored: Option<String> = bounded("task cache insert", async {
+            self.conn
+                .run(|mut c| {
+                    let (key, value) = (key.clone(), value.clone());
+                    async move {
+                        redis::cmd("SET")
+                            .arg(key)
+                            .arg(value)
+                            .arg("NX")
+                            .arg("EX")
+                            .arg(TASK_CACHE_TTL.as_secs())
+                            .query_async(&mut c)
+                            .await
+                    }
+                })
+                .await
+                .map_err(|e| format!("task cache insert failed: {e}"))
         })
-        .await
-    }
-}
-
-fn task_cache_put_outcome(rows_affected: u64) -> TaskCachePutOutcome {
-    if rows_affected == 0 {
-        TaskCachePutOutcome::AlreadyExists
-    } else {
-        TaskCachePutOutcome::Inserted
+        .await?;
+        Ok(match stored {
+            Some(_) => TaskCachePutOutcome::Inserted,
+            None => TaskCachePutOutcome::AlreadyExists,
+        })
     }
 }
 
@@ -179,27 +192,6 @@ impl TaskCacheStore for NoopTaskCacheStore {
     ) -> Result<TaskCachePutOutcome, String> {
         Ok(TaskCachePutOutcome::Inserted)
     }
-}
-
-#[allow(clippy::module_inception)]
-pub mod task_cache {
-    use sea_orm::entity::prelude::*;
-    use serde::{Deserialize, Serialize};
-
-    #[sea_orm::model]
-    #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel, Serialize, Deserialize)]
-    #[sea_orm(table_name = "task_cache")]
-    pub struct Model {
-        #[sea_orm(primary_key, auto_increment = false)]
-        pub cache_key: String,
-
-        #[sea_orm(column_type = "JsonBinary")]
-        pub outputs: serde_json::Value,
-
-        pub created_at: DateTimeUtc,
-    }
-
-    impl ActiveModelBehavior for ActiveModel {}
 }
 
 const TARGET_TRIPLE: &str = env!("TARGET_TRIPLE");
@@ -298,50 +290,68 @@ mod tests {
         assert!(cache.put("any_key", HashMap::new()).await.is_ok());
     }
 
-    /// A cache call that never returns (here: blocked behind a table lock with
-    /// no server-side statement timeout, standing in for a read hung on a
-    /// vanished database host) gives up with an error the caller treats as a
-    /// miss, instead of wedging the worker.
+    /// The store keeps the first worker's outputs for a key, for later
+    /// lookups, and expires them after [`TASK_CACHE_TTL`].
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_first_stored_outputs_of_a_key_are_kept_and_expire() {
+        let (_redis, url) = common::test_util::redis().await;
+        let client = redis::Client::open(url).expect("client");
+        let store = RedisTaskCacheStore::new(
+            common::redis_conn::Conn::new(client.clone(), common::redis_conn::COMMAND_TIMEOUT),
+            "ops",
+        );
+        assert_eq!(store.get("k").await, Ok(None));
+        let first: HashMap<String, String> = [("out".to_string(), "h1".to_string())].into();
+        let second: HashMap<String, String> = [("out".to_string(), "h2".to_string())].into();
+        assert_eq!(
+            store.put("k", first.clone()).await,
+            Ok(TaskCachePutOutcome::Inserted)
+        );
+        assert_eq!(
+            store.put("k", second).await,
+            Ok(TaskCachePutOutcome::AlreadyExists)
+        );
+        assert_eq!(store.get("k").await, Ok(Some(first)));
+        let mut c = client
+            .get_multiplexed_async_connection()
+            .await
+            .expect("connect");
+        let ttl: i64 = redis::cmd("TTL")
+            .arg("ops:task-cache:k")
+            .query_async(&mut c)
+            .await
+            .expect("ttl");
+        assert!(ttl > 0 && ttl as u64 <= TASK_CACHE_TTL.as_secs(), "{ttl}");
+    }
+
+    /// A cache call that never returns (here: a Redis that accepts the
+    /// connection and never answers) gives up with an error the caller
+    /// treats as a miss, instead of wedging the worker.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_hung_cache_call_times_out_as_an_error() {
-        use sea_orm::{ConnectionTrait, TransactionTrait};
-        use testcontainers::ImageExt;
-        use testcontainers::runners::AsyncRunner;
-
-        let container = testcontainers_modules::postgres::Postgres::default()
-            .with_tag("17-alpine")
-            .start()
+        let silent = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
-            .expect("start postgres");
-        let port = container.get_host_port_ipv4(5432).await.expect("port");
-        let url = format!("postgres://postgres:postgres@127.0.0.1:{port}/postgres");
-        let db = common::db::connect(
-            &url,
-            &common::db::PgPoolSpec::new(2, 1),
-            &common::db::PgSession::new("task-cache-test", 0, true),
-        )
-        .await
-        .expect("connect");
-        // The server's migrations own the table; this test only needs one to lock.
-        let table = sea_orm::Schema::new(db.get_database_backend())
-            .create_table_from_entity(task_cache::Entity);
-        db.execute(&table).await.expect("table");
-
-        let locker = db.begin().await.expect("begin");
-        locker
-            .execute_unprepared("LOCK TABLE task_cache IN ACCESS EXCLUSIVE MODE")
-            .await
-            .expect("lock");
-
-        let store = DatabaseTaskCacheStore::new(db.clone());
+            .expect("bind");
+        let port = silent.local_addr().expect("addr").port();
+        let accepting = tokio::spawn(async move {
+            let mut held = Vec::new();
+            while let Ok((socket, _)) = silent.accept().await {
+                held.push(socket);
+            }
+        });
+        let conn = common::redis_conn::Conn::new(
+            redis::Client::open(format!("redis://127.0.0.1:{port}")).expect("client"),
+            TASK_CACHE_TIMEOUT * 4,
+        );
+        let store = RedisTaskCacheStore::new(conn, "ops");
         let started = std::time::Instant::now();
         let err = store
             .get("k")
             .await
-            .expect_err("blocked lookup must time out");
+            .expect_err("a lookup no one answers must time out");
         assert!(err.contains("timed out"), "{err}");
         assert!(started.elapsed() < TASK_CACHE_TIMEOUT + std::time::Duration::from_secs(5));
-        locker.rollback().await.expect("rollback");
+        accepting.abort();
     }
 
     /// Answers every lookup with `entry`, counting the lookups that reach it.
@@ -411,14 +421,5 @@ mod tests {
             store.inner.gets.load(std::sync::atomic::Ordering::Relaxed),
             1
         );
-    }
-
-    #[test]
-    fn task_cache_put_outcome_treats_zero_rows_as_existing_entry() {
-        assert_eq!(
-            task_cache_put_outcome(0),
-            TaskCachePutOutcome::AlreadyExists
-        );
-        assert_eq!(task_cache_put_outcome(1), TaskCachePutOutcome::Inserted);
     }
 }

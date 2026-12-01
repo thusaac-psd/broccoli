@@ -7,8 +7,8 @@ sidebar_position: 9
 # Schema migrations
 
 The server owns the database schema as an ordered list of forward migrations
-in `packages/server/src/migration`. Workers and the storage layer read and
-write their tables (`task_cache`, `blob_data`) but never create or change them.
+in `packages/server/src/migration`. The storage layer reads and
+writes its table (`blob_data`) but never creates or changes it.
 
 ## What boot does
 
@@ -58,7 +58,7 @@ an empty database and compares it with what the code expects:
 
 - It snapshots the catalog (columns with type, nullability and default,
   constraints, indexes, triggers, functions, sequences), then runs entity
-  schema sync, creates the `blob_data` and `task_cache` entity tables, and
+  schema sync, creates the `blob_data` entity table, and
   runs the code-owned trigger definitions (`judging::notify::expected` and
   `plugin_config_cache::expected`). Any change to the catalog fails the test.
 - Sync never alters an existing column, so it also builds a second database

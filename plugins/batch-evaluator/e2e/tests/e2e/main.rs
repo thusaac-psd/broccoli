@@ -15,5 +15,6 @@ mod binary_data;
 mod code_run;
 mod identifier_text;
 mod lifecycle;
+mod remote_lab;
 mod submission;
 mod verdicts;
