@@ -162,8 +162,8 @@ pub struct ClosedLanguage {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(tag = "reason", rename_all = "snake_case")]
 pub enum Withheld {
-    /// The plugin that governs them hides them from this viewer, for now (a
-    /// scoreboard freeze, results released later).
+    /// The plugin that governs them hides them from this viewer until it
+    /// shows them (a scoreboard freeze, results released later).
     Hidden,
     /// The plugin that governs them cannot decide right now.
     PluginOutage { outage: PluginOutage },

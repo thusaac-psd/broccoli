@@ -897,8 +897,9 @@ fn step_produced_channels(step: &Step, channel_names: &HashSet<String>) -> Vec<S
 }
 
 /// Channels this step *consumes* (reads): a `Pipe` on `stdin` whose name is a
-/// declared operation channel. Mirror of `step_produced_channels`; used to map a
-/// channel to the consumer whose completion releases the producer's keep-alive.
+/// declared operation channel. The reading counterpart of
+/// `step_produced_channels`; used to map a channel to the consumer whose
+/// completion releases the producer's keep-alive.
 fn step_consumed_channels(step: &Step, channel_names: &HashSet<String>) -> Vec<String> {
     let mut consumed = Vec::new();
     if let IOTarget::Pipe { name } = &step.io.stdin
@@ -966,8 +967,9 @@ type LocalPipeRoles = HashMap<(String, String), String>;
 /// A `Pipe` whose name is NOT a declared channel is a per-environment FIFO at
 /// `<env working_dir>/pipes/<name>` (see `prepare_io_target`). Two steps share
 /// such a FIFO only when they name the same pipe in the *same* environment, so
-/// the map is keyed by `(env_ref, pipe_name)`. Mirror of `resolve_channel_roles`,
-/// minus the explicit `Channel` declarations (box-local pipes have none).
+/// the map is keyed by `(env_ref, pipe_name)`. It resolves roles as
+/// `resolve_channel_roles` does, without the explicit `Channel` declarations
+/// (box-local pipes have none).
 fn resolve_local_pipe_roles(
     tasks: &[Step],
     channel_names: &HashSet<String>,

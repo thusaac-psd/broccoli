@@ -89,7 +89,8 @@ pub enum Standing {
     /// starts once an administrator enables it.
     Parked(ClosedBy),
     /// The contest's plugin hides the outcome from this viewer (a freeze,
-    /// results released later). Final for now: polling changes nothing.
+    /// results released later). Polling changes nothing until the plugin
+    /// shows it.
     Hidden,
 }
 
