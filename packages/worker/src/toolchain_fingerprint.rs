@@ -57,11 +57,16 @@ pub fn default_probes() -> &'static [Probe] {
             args: &["--version"],
         },
         // The C++ runtime a C++ program links against: the file the
-        // compiler links, named by its full versioned path.
+        // compiler links, named by its full versioned path. Without g++ there
+        // is none, and the probe says so as a missing command does.
         Probe {
             name: "libstdc++",
             command: "sh",
-            args: &["-c", "readlink -f \"$(g++ -print-file-name=libstdc++.so)\""],
+            args: &[
+                "-c",
+                "command -v g++ >/dev/null || exit 127; \
+                 readlink -f \"$(g++ -print-file-name=libstdc++.so)\"",
+            ],
         },
         Probe {
             name: "rustc",
@@ -97,6 +102,9 @@ pub fn default_probes() -> &'static [Probe] {
 }
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// The exit status a POSIX shell gives a command it cannot find.
+const COMMAND_NOT_FOUND: i32 = 127;
 
 /// The contents of the program a step's `argv[0]` runs, by path, so a cache
 /// key names the very compiler that produced its outputs whatever language
@@ -353,6 +361,11 @@ async fn probe_one(probe: &Probe) -> ProbeOutcome {
             info!(probe = probe.name, version = %text, "toolchain probe succeeded");
             ProbeOutcome::Version(text)
         }
+        // A shell's "command not found": the toolchain is not installed.
+        Ok(Ok(output)) if output.status.code() == Some(COMMAND_NOT_FOUND) => {
+            info!(probe = probe.name, "toolchain not installed");
+            ProbeOutcome::Absent
+        }
         Ok(Ok(output)) => {
             let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
             warn!(
@@ -556,6 +569,35 @@ mod tests {
         let fp = compute(&missing).await;
         assert!(fp.cache_key_part().is_some());
         assert_eq!(fp, compute(&also_missing).await);
+    }
+
+    /// A probe that exits as a shell does for a missing command finds its
+    /// toolchain absent, which keeps the fingerprint known.
+    #[tokio::test]
+    async fn a_probe_whose_command_is_missing_finds_its_toolchain_absent() {
+        let probes = [Probe {
+            name: "x",
+            command: "sh",
+            args: &["-c", "exit 127"],
+        }];
+        assert!(compute(&probes).await.cache_key_part().is_some());
+    }
+
+    /// On a host without g++ the libstdc++ probe finds it absent rather than
+    /// failing, so a worker without C++ keeps its compile cache.
+    #[tokio::test]
+    async fn the_libstdcxx_probe_finds_no_gxx_absent() {
+        let probe = default_probes()
+            .iter()
+            .find(|p| p.name == "libstdc++")
+            .unwrap();
+        let empty = tempfile::tempdir().unwrap();
+        let status = std::process::Command::new("/bin/sh")
+            .args(&probe.args[..])
+            .env("PATH", empty.path())
+            .status()
+            .unwrap();
+        assert_eq!(status.code(), Some(COMMAND_NOT_FOUND));
     }
 
     #[tokio::test]
