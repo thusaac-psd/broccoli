@@ -51,7 +51,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "worker",
         ],
     ),
-    ("test-support", &["common", "server"]),
+    ("test-support", &["common", "plugin-core", "server"]),
     ("broccoli-compare", &[]),
     // Clients of the server's API.
     ("broccoli-cli-core", &["broccoli-api-types"]),
