@@ -229,6 +229,20 @@ pub(crate) async fn config_issues<C: ConnectionTrait>(
     labelled(db, outcome.issues.iter().map(ConfigIssue::listed).collect()).await
 }
 
+/// Every config of `subject` its plugin finds something wrong with, as the
+/// API lists them, and the plugins whose checks cannot run here
+/// ([`Outcome::undecided`]), named rather than refused.
+pub(crate) async fn config_issues_and_undecided<C: ConnectionTrait>(
+    db: &C,
+    checker: &ConfigChecker<'_>,
+    subject: Subject,
+    reads: Reads<'_>,
+) -> Result<(Vec<IncompatibleConfig>, BTreeSet<String>), AppError> {
+    let outcome = issues_of(db, checker, subject, reads).await?;
+    let issues = labelled(db, outcome.issues.iter().map(ConfigIssue::listed).collect()).await?;
+    Ok((issues, outcome.undecided))
+}
+
 /// Every config of `subject` its plugin finds something wrong with, as
 /// things stand, the plugins reading as `reads` says: each stored config of
 /// a loaded plugin, and the defaults of each namespace with a `validate`
