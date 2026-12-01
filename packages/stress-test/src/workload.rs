@@ -224,7 +224,7 @@ const FAILURES_KEPT: usize = 50;
 /// Runs the workload; the exit code is 0 when every submission got its
 /// expected verdict.
 pub async fn run(args: WorkloadArgs) -> u8 {
-    match run_inner(args).await {
+    match execute(args).await {
         Ok(summary) => {
             print_summary(&summary);
             u8::from(summary.mismatched + summary.errors > 0)
@@ -264,7 +264,9 @@ pub struct Fixtures {
     pub problem_ids: HashMap<&'static str, i32>,
 }
 
-async fn run_inner(args: WorkloadArgs) -> anyhow::Result<Summary> {
+/// Runs the workload and returns its summary, the verdicts checked but not
+/// printed.
+pub async fn execute(args: WorkloadArgs) -> anyhow::Result<Summary> {
     ensure!(args.time_scale >= 0.0, "--time-scale is not negative");
     let set = ScenarioSet::load(&args.scenario)?;
     let seed = args.seed.or(set.seed).unwrap_or(0);
