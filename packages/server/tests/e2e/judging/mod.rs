@@ -1,5 +1,6 @@
 mod binary_data;
 mod code_run;
+mod communication;
 mod lifecycle;
 mod statement_counts;
 mod submission;
