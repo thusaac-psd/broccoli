@@ -38,6 +38,12 @@ impl StreamRole {
     }
 }
 
+/// The hash of `stream`'s entries a consumer has started running (not only
+/// read): a claim counts a delivery only for those.
+pub fn started(stream: &str) -> String {
+    format!("{stream}:started")
+}
+
 impl Topology {
     pub fn new(base: impl Into<String>) -> Self {
         Self { base: base.into() }

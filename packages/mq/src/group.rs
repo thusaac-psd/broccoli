@@ -194,6 +194,7 @@ impl<T: DeserializeOwned> GroupConsumer<T> {
                 .run_or_regroup(|mut c| async move {
                     scripts::RECLAIM
                         .key(&**stream)
+                        .key(crate::keys::started(stream))
                         .arg(self.inner.group)
                         .arg(&self.inner.consumer)
                         .arg(CLAIM_IDLE.as_millis() as u64)
@@ -236,6 +237,7 @@ impl<T: DeserializeOwned> GroupConsumer<T> {
                 .run_or_regroup(|mut c| async move {
                     scripts::ADOPT
                         .key(&**stream)
+                        .key(crate::keys::started(stream))
                         .arg(self.inner.group)
                         .arg(&self.inner.consumer)
                         .arg(room)
@@ -296,6 +298,26 @@ impl<T: DeserializeOwned> GroupConsumer<T> {
         Ok(lost)
     }
 
+    /// Mark an entry this consumer holds as started: from here on a consumer
+    /// that claims it after this one is lost counts a delivery. An entry only
+    /// read ahead and lost unrun is claimed without one, so a lab's machines
+    /// switching off never make a poison message of a case that never ran.
+    pub async fn mark_started(&self, entry: &EntryRef) -> Result<(), MqError> {
+        let key = crate::keys::started(&entry.stream);
+        self.inner
+            .conn
+            .run(|mut c| async move {
+                redis::cmd("HSET")
+                    .arg(&key)
+                    .arg(&entry.id)
+                    .arg(1)
+                    .query_async::<()>(&mut c)
+                    .await
+            })
+            .await?;
+        Ok(())
+    }
+
     /// Acknowledge and delete an entry this consumer owns.
     pub async fn ack(&self, entry: &EntryRef) -> Result<Settled, MqError> {
         self.settle(entry, "ack", "", 0).await
@@ -335,6 +357,7 @@ impl<T: DeserializeOwned> GroupConsumer<T> {
                 scripts::SETTLE
                     .key(&*entry.stream)
                     .key(&self.inner.dead_letter)
+                    .key(crate::keys::started(&entry.stream))
                     .arg(self.inner.group)
                     .arg(&self.inner.consumer)
                     .arg(&entry.id)

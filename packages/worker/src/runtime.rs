@@ -301,6 +301,11 @@ impl Held {
         self.0.lock().unwrap().remove(entry);
     }
 
+    /// Whether `entry` is held and not being settled: still this worker's.
+    fn is_running(&self, entry: &EntryRef) -> bool {
+        self.0.lock().unwrap().get(entry) == Some(&Phase::Running)
+    }
+
     /// The worker is about to settle `entry`: from here on the entry may
     /// leave the group by the worker's own hand.
     fn settling(&self, entry: &EntryRef) {
@@ -346,6 +351,10 @@ impl Drop for HeldGuard {
         self.held.remove(&self.entry);
     }
 }
+
+/// How often a worker whose every slot is busy reads ahead again, without
+/// blocking, for a task published since its last read.
+const READ_AHEAD_POLL: Duration = Duration::from_millis(250);
 
 /// What the consume loop does with the tasks it reads.
 pub trait TaskHandler: Clone + Send + Sync + 'static {
@@ -438,11 +447,17 @@ pub async fn run_consume_loop(
     let mut adopt = true;
     let mut refusing = false;
 
+    // A free slot taken but not yet given a task.
+    let mut slot: Option<tokio::sync::OwnedSemaphorePermit> = None;
     while !shutdown.load(Ordering::Relaxed) {
+        if slot.is_none() {
+            slot = Arc::clone(&permits).try_acquire_owned().ok();
+        }
+        let free = permits.available_permits() + usize::from(slot.is_some());
         // Keep READ_AHEAD tasks waiting beyond the free slots, so a slot that
         // frees finds its next task here: the read, and what `prepare`
         // starts, overlap the task running now instead of preceding the next.
-        let want = permits.available_permits() + READ_AHEAD;
+        let want = free + READ_AHEAD;
         if buffer.len() < want {
             let missing = tools.missing();
             if !missing.is_empty() {
@@ -455,6 +470,7 @@ pub async fn run_consume_loop(
                     refusing = true;
                 }
                 if buffer.is_empty() {
+                    slot = None;
                     tokio::select! {
                         _ = tokio::time::sleep(mq::REFRESH_INTERVAL) => {}
                         _ = wait_for_shutdown(&shutdown) => break,
@@ -477,15 +493,25 @@ pub async fn run_consume_loop(
                         warn!(error = %e, "Draining the private streams nobody reads failed");
                     }
                     tasks.reclaim(room).await
-                } else if buffer.is_empty() {
+                } else if slot.is_some() && buffer.is_empty() {
                     reader.read(room).await
                 } else {
-                    // A task is in hand: take what waits, but never wait, so
-                    // a slot that frees meanwhile runs it at once.
+                    // Every slot is busy, or a task is in hand: take what
+                    // waits, never wait. A blocked read would queue this
+                    // busy worker ahead of idle ones (Redis serves blocked
+                    // readers first come, first served).
                     reader.read_now(room).await
                 };
                 match fetched {
-                    Ok(batch) => {
+                    Ok(mut batch) => {
+                        // A read across several streams counts per stream, so
+                        // it can bring more than `room`: give the rest back.
+                        let extra = batch.split_off(room.min(batch.len()));
+                        for delivery in extra {
+                            if let Err(e) = tasks.requeue(&delivery).await {
+                                warn!(entry = %delivery.entry.id, error = %e, "Giving back a task read beyond room failed; it is redelivered once idle");
+                            }
+                        }
                         for delivery in batch {
                             held.insert(&delivery.entry);
                             handler.prepare(&delivery);
@@ -496,6 +522,7 @@ pub async fn run_consume_loop(
                         warn!(error = %e, "Operation consume error; backing off");
                         adopt = true;
                         if buffer.is_empty() {
+                            slot = None;
                             tokio::select! {
                                 _ = tokio::time::sleep(Duration::from_secs(1)) => {}
                                 _ = wait_for_shutdown(&shutdown) => break,
@@ -506,18 +533,25 @@ pub async fn run_consume_loop(
                 }
             }
         }
-        if buffer.is_empty() {
-            continue;
-        }
-        let permit = tokio::select! {
-            biased;
-            _ = wait_for_shutdown(&shutdown) => break,
-            permit = Arc::clone(&permits).acquire_owned() => match permit {
-                Ok(p) => p,
-                Err(_) => break,
+        // A task another worker took over while it waited here is no longer
+        // this worker's to run.
+        buffer.retain(|delivery| held.is_running(&delivery.entry));
+        let Some(permit) = slot.take() else {
+            // Every slot is busy: wait for one, reading ahead again now and
+            // then without blocking.
+            tokio::select! {
+                biased;
+                _ = wait_for_shutdown(&shutdown) => break,
+                permit = Arc::clone(&permits).acquire_owned() => match permit {
+                    Ok(p) => slot = Some(p),
+                    Err(_) => break,
+                },
+                _ = tokio::time::sleep(READ_AHEAD_POLL) => {}
             }
+            continue;
         };
         let Some(delivery) = buffer.pop_front() else {
+            slot = Some(permit);
             continue;
         };
 
@@ -531,6 +565,16 @@ pub async fn run_consume_loop(
             let _in_flight = in_flight_guard;
             let entry = delivery.entry.clone();
             let _held = held.release_on_drop(entry.clone());
+            // The task starts: a worker that claims it after this one is
+            // lost counts a delivery. Sent beside the run, not before it.
+            tokio::spawn({
+                let (tasks, entry) = (tasks.clone(), entry.clone());
+                async move {
+                    if let Err(e) = tasks.mark_started(&entry).await {
+                        warn!(entry = %entry.id, error = %e, "Marking a task started failed");
+                    }
+                }
+            });
             // A panicking handler abandons the task: it is redelivered once
             // idle, and dead-lettered once it has failed MAX_DELIVERIES times.
             let settlement = std::panic::AssertUnwindSafe(handler.run(
@@ -549,6 +593,7 @@ pub async fn run_consume_loop(
             settle(&tasks, &entry, settlement).await;
         });
     }
+    drop(slot);
 
     info!("Shutdown signaled; no longer consuming. Draining in-flight tasks");
     for delivery in buffer.drain(..) {

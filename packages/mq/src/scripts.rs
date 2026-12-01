@@ -120,60 +120,78 @@ return {missing, last and last[1] or false}
     )
 });
 
-/// Take over entries idle for at least the threshold.
+/// Claim pending entry `p` (an `XPENDING` row) for consumer `ARGV[2]`,
+/// counting a delivery only when the entry's last owner started it (marked
+/// in the started hash): one a consumer only read ahead and lost unrun keeps
+/// its count. Clears the mark, since the new owner has not started it.
+/// Appends `{id, deliveries, fields}` to `out`, deliveries counting this one.
+const CLAIM_COUNTING_STARTS: &str = r#"
+local function claim(stream, started_key, group, consumer, min_idle, p, out)
+  local started = redis.call('HDEL', started_key, p[1]) == 1
+  local claimed
+  if started then
+    claimed = redis.call('XCLAIM', stream, group, consumer, min_idle, p[1])
+  else
+    claimed = redis.call('XCLAIM', stream, group, consumer, min_idle, p[1], 'RETRYCOUNT', p[4])
+  end
+  local entry = claimed[1]
+  if entry and entry[2] then
+    local deliveries = p[4]
+    if started then
+      deliveries = deliveries + 1
+    end
+    table.insert(out, {entry[1], deliveries, entry[2]})
+  end
+end
+"#;
+
+/// Take over entries idle for at least the threshold
+/// ([`CLAIM_COUNTING_STARTS`]).
 ///
-/// KEYS: stream. ARGV: group, consumer, min idle ms, count.
+/// KEYS: stream, its started hash. ARGV: group, consumer, min idle ms, count.
 /// Returns `{time, entries}`: Redis `TIME`, and per entry
 /// `{id, deliveries, fields}` where deliveries counts this one.
 pub(crate) static RECLAIM: LazyLock<Script> = LazyLock::new(|| {
-    Script::new(
-        r#"
+    Script::new(&format!(
+        r#"{CLAIM_COUNTING_STARTS}
 local now = redis.call('TIME')
-local out = {}
+local out = {{}}
 local pending = redis.call('XPENDING', KEYS[1], ARGV[1], 'IDLE', ARGV[3], '-', '+', ARGV[4])
 for _, p in ipairs(pending) do
-  local claimed = redis.call('XCLAIM', KEYS[1], ARGV[1], ARGV[2], ARGV[3], p[1])
-  local entry = claimed[1]
-  if entry and entry[2] then
-    table.insert(out, {entry[1], p[4] + 1, entry[2]})
-  end
+  claim(KEYS[1], KEYS[2], ARGV[1], ARGV[2], ARGV[3], p, out)
 end
-return {now, out}
-"#,
-    )
+return {{now, out}}
+"#
+    ))
 });
 
 /// Take back this consumer's own pending entries that it no longer tracks:
 /// those it held before it restarted, or whose read reply it lost to a
 /// dropped connection. Entries listed in `ARGV[4..]` are tracked and skipped.
 ///
-/// KEYS: stream. ARGV: group, consumer, count, tracked ids...
-/// Returns `{time, entries}` like [`RECLAIM`].
+/// KEYS: stream, its started hash. ARGV: group, consumer, count, tracked
+/// ids... Returns `{time, entries}` like [`RECLAIM`].
 pub(crate) static ADOPT: LazyLock<Script> = LazyLock::new(|| {
-    Script::new(
-        r#"
+    Script::new(&format!(
+        r#"{CLAIM_COUNTING_STARTS}
 local now = redis.call('TIME')
-local tracked = {}
+local tracked = {{}}
 for i = 4, #ARGV do
   tracked[ARGV[i]] = true
 end
-local out = {}
+local out = {{}}
 local pending = redis.call('XPENDING', KEYS[1], ARGV[1], '-', '+', ARGV[3] + #ARGV - 3, ARGV[2])
 for _, p in ipairs(pending) do
   if #out >= tonumber(ARGV[3]) then
     break
   end
   if not tracked[p[1]] then
-    local claimed = redis.call('XCLAIM', KEYS[1], ARGV[1], ARGV[2], 0, p[1])
-    local entry = claimed[1]
-    if entry and entry[2] then
-      table.insert(out, {entry[1], p[4] + 1, entry[2]})
-    end
+    claim(KEYS[1], KEYS[2], ARGV[1], ARGV[2], 0, p, out)
   end
 end
-return {now, out}
-"#,
-    )
+return {{now, out}}
+"#
+    ))
 });
 
 /// Reset the idle time of entries this consumer still owns, without counting
@@ -210,8 +228,11 @@ return lost
 /// An entry without a payload cannot be run anywhere: it becomes a
 /// `DESERIALIZATION_ERROR` dead letter (a `common::DlqEnvelope`) instead.
 ///
+/// A moved entry counts the deliveries its owners started (the private
+/// stream's started hash), as [`RECLAIM`] does.
+///
 /// KEYS: worker liveness key, private stream, shared stream, pinned set,
-/// dead-letter stream. ARGV: worker id, group, batch size, dead-letter length
+/// dead-letter stream, the private stream's started hash. ARGV: worker id, group, batch size, dead-letter length
 /// cap, claim threshold in ms. Returns the entries moved, or -1 when the
 /// worker takes work.
 pub(crate) static DRAIN_PRIVATE: LazyLock<Script> = LazyLock::new(|| {
@@ -246,6 +267,9 @@ for _, e in ipairs(entries) do
   if not (live and pending and p[1][3] < tonumber(ARGV[5])) then
     if pending then
       prior = prior + p[1][4]
+      if redis.call('HDEL', KEYS[6], id) == 0 then
+        prior = prior - 1
+      end
       redis.call('XACK', KEYS[2], ARGV[2], id)
     end
     if payload then
@@ -277,9 +301,11 @@ return moved
 /// the dead-letter stream; `requeue` first adds a copy (payload `ARGV[5]`,
 /// earlier deliveries `ARGV[6]`) to the end of the entry's own stream.
 ///
-/// KEYS: stream, dead-letter stream. ARGV: group, consumer, id, mode,
-/// payload, prior deliveries, dead-letter length cap. Returns 1 when settled, 0 when the entry is not
-/// this consumer's (any more).
+/// The entry's started mark goes with it.
+///
+/// KEYS: stream, dead-letter stream, the stream's started hash. ARGV: group,
+/// consumer, id, mode, payload, prior deliveries, dead-letter length cap.
+/// Returns 1 when settled, 0 when the entry is not this consumer's (any more).
 pub(crate) static SETTLE: LazyLock<Script> = LazyLock::new(|| {
     Script::new(
         r#"
@@ -294,6 +320,7 @@ elseif ARGV[4] == 'requeue' then
 end
 redis.call('XACK', KEYS[1], ARGV[1], ARGV[3])
 redis.call('XDEL', KEYS[1], ARGV[3])
+redis.call('HDEL', KEYS[3], ARGV[3])
 return 1
 "#,
     )
