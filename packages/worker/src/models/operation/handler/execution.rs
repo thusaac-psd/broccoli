@@ -57,10 +57,17 @@ impl OperationHandler {
             tools_dir: None,
             box_ids: BoxIds::in_temp_dir(DEFAULT_BOX_IDS),
             teardown: Default::default(),
+            timed_runs: Default::default(),
         }
     }
 
     /// Take box ids from `box_ids` (builder style, like `with_tools_dir`).
+    /// Time runs on `runs`, the gate the file cacher's fetches ahead wait on.
+    pub fn with_timed_runs(mut self, runs: super::super::timed_runs::TimedRuns) -> Self {
+        self.timed_runs = runs;
+        self
+    }
+
     pub fn with_box_ids(mut self, box_ids: Arc<BoxIds>) -> Self {
         self.box_ids = box_ids;
         self
@@ -686,11 +693,15 @@ impl OperationHandler {
             directory_rules,
         };
 
-        let exec_result = match self
+        // The run is timed: work fetched ahead of later tasks waits until it
+        // ends, so it is judged on a quiet machine.
+        let timed = self.timed_runs.timed();
+        let executed = self
             .sandbox_manager
             .execute(env.box_id.as_str(), step.argv.clone(), &run_opts)
-            .await
-        {
+            .await;
+        drop(timed);
+        let exec_result = match executed {
             Ok(result) => result,
             Err(e) => {
                 // The sandbox failed to run the step AT ALL (fork/spawn EAGAIN,

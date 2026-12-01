@@ -14,8 +14,8 @@ use common::worker::HeartbeatPayload;
 use crate::error::{AppError, ErrorBody};
 use crate::extractors::auth::AuthUser;
 use crate::models::system::{
-    QueueInfo, QueueState, QueuesResponse, ServerReadiness, SystemOverviewResponse, WorkerInfo,
-    WorkersResponse,
+    IncompatibleWorker, QueueInfo, QueueState, QueuesResponse, ServerReadiness,
+    SystemOverviewResponse, WorkerInfo, WorkersResponse,
 };
 use crate::state::AppState;
 
@@ -48,12 +48,13 @@ pub async fn list_workers(
 /// builder of every worker list the System page shows.
 async fn worker_list(state: &AppState) -> WorkersResponse {
     match try_read_workers(state).await {
-        Ok(workers) => {
+        Ok((workers, incompatible_workers)) => {
             state.last_workers.remember(&workers);
             WorkersResponse {
                 queue_state: QueueState::Reachable,
                 workers,
                 workers_stale: false,
+                incompatible_workers,
             }
         }
         Err(error) => {
@@ -62,6 +63,7 @@ async fn worker_list(state: &AppState) -> WorkersResponse {
                 queue_state: QueueState::Unreachable,
                 workers: state.last_workers.get(),
                 workers_stale: true,
+                incompatible_workers: Vec::new(),
             }
         }
     }
@@ -130,6 +132,7 @@ pub async fn system_overview(
         queue_state,
         workers,
         workers_stale,
+        incompatible_workers,
     } = workers;
 
     let backlog = read_backlog(&state.db).await?;
@@ -139,6 +142,7 @@ pub async fn system_overview(
         queue_state,
         workers,
         workers_stale,
+        incompatible_workers,
         queues,
         intake: state.worker_slots.intake(),
         submissions_in_progress: count(backlog.in_progress),
@@ -648,22 +652,29 @@ impl LastWorkers {
 
 /// The live workers; empty when Redis cannot be read (logged).
 pub(crate) async fn read_workers(state: &AppState) -> Vec<WorkerInfo> {
-    try_read_workers(state).await.unwrap_or_else(|e| {
-        warn!(error = %e, "Reading worker liveness keys failed");
-        Vec::new()
-    })
+    try_read_workers(state)
+        .await
+        .map(|(workers, _)| workers)
+        .unwrap_or_else(|e| {
+            warn!(error = %e, "Reading worker liveness keys failed");
+            Vec::new()
+        })
 }
 
 /// The live workers, or why Redis could not be read. Without a Redis client
 /// (development without a queue) there are none.
-async fn try_read_workers(state: &AppState) -> Result<Vec<WorkerInfo>, String> {
+async fn try_read_workers(
+    state: &AppState,
+) -> Result<(Vec<WorkerInfo>, Vec<IncompatibleWorker>), String> {
     let Some(client) = state.redis_client.as_ref() else {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), Vec::new()));
     };
-    Ok(
+    let (current, incompatible) =
         read_worker_payloads(client, &state.config.mq.operation_queue_name)
             .await
-            .map_err(|e| e.to_string())?
+            .map_err(|e| e.to_string())?;
+    Ok((
+        current
             .into_iter()
             .map(|(node, p)| WorkerInfo {
                 accepting_work: p.accepts_work(),
@@ -685,7 +696,8 @@ async fn try_read_workers(state: &AppState) -> Result<Vec<WorkerInfo>, String> {
                 missing_platform_tools: p.intake.missing_platform_tools().to_vec(),
             })
             .collect(),
-    )
+        incompatible,
+    ))
 }
 
 /// The live workers in `namespace` with their parsed heartbeat payloads, and
@@ -700,7 +712,7 @@ pub(crate) async fn read_worker_payloads_and_server_count(
         Err(e) => Err(e),
     };
     match read {
-        Ok((nodes, servers)) => (parse_worker_payloads(nodes), servers),
+        Ok((nodes, servers)) => (parse_worker_payloads(nodes).0, servers),
         Err(e) => {
             warn!(error = %e, "Reading liveness keys failed");
             (Vec::new(), 0)
@@ -708,21 +720,120 @@ pub(crate) async fn read_worker_payloads_and_server_count(
     }
 }
 
+/// The live workers' heartbeats: those this build reads, and those of
+/// another version, each of which is logged as an error at most once per
+/// [`INCOMPATIBLE_LOG_EVERY`] by worker, since such a worker takes no work.
 fn parse_worker_payloads(
     nodes: Vec<liveness::LiveNode>,
-) -> Vec<(liveness::LiveNode, HeartbeatPayload)> {
-    nodes
-        .into_iter()
-        .filter_map(
-            |node| match serde_json::from_str::<HeartbeatPayload>(&node.payload) {
-                Ok(p) => Some((node, p)),
-                Err(e) => {
-                    warn!(worker_id = %node.id, error = %e, "Unparseable worker heartbeat");
-                    None
+) -> (
+    Vec<(liveness::LiveNode, HeartbeatPayload)>,
+    Vec<IncompatibleWorker>,
+) {
+    let mut current = Vec::new();
+    let mut incompatible = Vec::new();
+    for node in nodes {
+        match serde_json::from_str::<HeartbeatPayload>(&node.payload) {
+            Ok(payload) => current.push((node, payload)),
+            Err(e) => {
+                let version = serde_json::from_str::<serde_json::Value>(&node.payload)
+                    .ok()
+                    .and_then(|v| v.get("version")?.as_str().map(str::to_string));
+                if incompatible_log_due(&node.id) {
+                    tracing::error!(
+                        worker_id = %node.id,
+                        worker_version = version.as_deref().unwrap_or("unknown"),
+                        server_version = env!("CARGO_PKG_VERSION"),
+                        error = %e,
+                        "A live worker's heartbeat is of another version and the worker takes \
+                         no work; upgrade servers and workers together"
+                    );
                 }
-            },
-        )
-        .collect()
+                incompatible.push(IncompatibleWorker {
+                    id: node.id,
+                    version,
+                    seconds_since_last_seen: node.age.as_secs(),
+                    reason: e.to_string(),
+                });
+            }
+        }
+    }
+    (current, incompatible)
+}
+
+#[cfg(test)]
+mod incompatible_tests {
+    use super::*;
+
+    fn node(id: &str, payload: serde_json::Value) -> liveness::LiveNode {
+        liveness::LiveNode {
+            id: id.into(),
+            payload: payload.to_string(),
+            age: Duration::from_secs(2),
+        }
+    }
+
+    /// A worker of another version stays visible as incompatible, with the
+    /// version its heartbeat names, instead of vanishing from the fleet.
+    #[test]
+    fn a_heartbeat_of_another_version_is_reported_not_dropped() {
+        let current = serde_json::to_value(HeartbeatPayload {
+            id: "new".into(),
+            started_at: chrono::DateTime::UNIX_EPOCH,
+            last_seen: chrono::DateTime::UNIX_EPOCH,
+            in_flight: 0,
+            max_concurrency: Some(1),
+            fairness_mode: "unknown".into(),
+            sandbox_backend: "mock".into(),
+            version: "test".into(),
+            hostname: None,
+            ip_addresses: Vec::new(),
+            os: None,
+            arch: None,
+            cpu_count: None,
+            pid: None,
+            intake: common::worker::Intake::Accepting,
+            database_connections: 0,
+        })
+        .unwrap();
+        let mut older = current.clone();
+        older
+            .as_object_mut()
+            .unwrap()
+            .remove("database_connections");
+        older["version"] = "0.0.9".into();
+        let (read, incompatible) =
+            parse_worker_payloads(vec![node("new", current), node("old", older)]);
+        assert_eq!(read.len(), 1);
+        assert_eq!(read[0].0.id, "new");
+        assert_eq!(incompatible.len(), 1);
+        assert_eq!(incompatible[0].id, "old");
+        assert_eq!(incompatible[0].version.as_deref(), Some("0.0.9"));
+        assert!(incompatible[0].reason.contains("database_connections"));
+    }
+
+    #[test]
+    fn an_incompatible_worker_is_logged_once_a_minute() {
+        assert!(incompatible_log_due("logged-once"));
+        assert!(!incompatible_log_due("logged-once"));
+        assert!(incompatible_log_due("another"));
+    }
+}
+
+/// How often one incompatible worker is logged again.
+const INCOMPATIBLE_LOG_EVERY: Duration = Duration::from_secs(60);
+
+/// Whether worker `id`'s incompatible heartbeat is due another log line.
+fn incompatible_log_due(id: &str) -> bool {
+    static LOGGED: std::sync::LazyLock<std::sync::Mutex<HashMap<String, std::time::Instant>>> =
+        std::sync::LazyLock::new(Default::default);
+    let now = std::time::Instant::now();
+    let mut logged = LOGGED.lock().unwrap_or_else(|p| p.into_inner());
+    logged.retain(|_, at| now.duration_since(*at) < INCOMPATIBLE_LOG_EVERY);
+    if logged.contains_key(id) {
+        return false;
+    }
+    logged.insert(id.to_string(), now);
+    true
 }
 
 /// The live workers in `namespace` with their parsed heartbeat payloads,
@@ -730,7 +841,10 @@ fn parse_worker_payloads(
 async fn read_worker_payloads(
     client: &redis::Client,
     namespace: &str,
-) -> redis::RedisResult<Vec<(liveness::LiveNode, HeartbeatPayload)>> {
+) -> redis::RedisResult<(
+    Vec<(liveness::LiveNode, HeartbeatPayload)>,
+    Vec<IncompatibleWorker>,
+)> {
     let mut conn = client.get_multiplexed_async_connection().await?;
     let nodes = liveness::live_nodes(&mut conn, namespace, NodeRole::Worker).await?;
     Ok(parse_worker_payloads(nodes))

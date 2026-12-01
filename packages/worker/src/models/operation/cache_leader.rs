@@ -2,7 +2,7 @@
 //!
 //! When N workers compute the same `cache_key`, this module ensures that at
 //! most one of them actually runs the expensive step (e.g. compile). The
-//! follower returns and is expected to poll the durable `task_cache` until
+//! follower returns and is expected to poll the shared task cache until
 //! the leader stores its output. A leader stores before it releases its
 //! lock, so once `is_held` says the lock is gone and the cache still misses,
 //! no result is coming (the step failed, its outputs could not be stored, or

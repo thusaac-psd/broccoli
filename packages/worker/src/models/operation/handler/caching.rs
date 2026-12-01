@@ -37,7 +37,7 @@ impl OperationHandler {
         }
     }
 
-    /// Restore cached outputs from `task_cache` outputs map into the env's
+    /// Restore cached outputs from the task cache outputs map into the env's
     /// working directory. Returns `Some(TaskExecutionResult)` on success, or
     /// `None` if any file restore failed (in which case the caller should
     /// fall through to normal execution).
@@ -296,6 +296,8 @@ impl OperationHandler {
         let fingerprint = fingerprint
             .cache_key_part()
             .context("Toolchain fingerprint is unreliable; compile cache disabled")?;
+        let program = self.cache.program_hashes.of_command(argv).await;
+        let fingerprint = format!("{fingerprint}\0{program}");
         let mut input_files = Vec::new();
         for filename in key_inputs {
             let path = safe_join(working_dir, filename)?;
@@ -304,7 +306,7 @@ impl OperationHandler {
                 .with_context(|| format!("Failed to read cache key input: {}", path.display()))?;
             input_files.push((filename.clone(), content));
         }
-        Ok(compute_cache_key(fingerprint, argv, &input_files))
+        Ok(compute_cache_key(&fingerprint, argv, &input_files))
     }
 }
 

@@ -50,10 +50,173 @@ pub fn default_probes() -> &'static [Probe] {
             command: "javac",
             args: &["-version"],
         },
+        // The C library every compiled program links against.
+        Probe {
+            name: "libc",
+            command: "ldd",
+            args: &["--version"],
+        },
+        // The C++ runtime a C++ program links against: the file the
+        // compiler links, named by its full versioned path. Without g++ there
+        // is none, and the probe says so as a missing command does.
+        Probe {
+            name: "libstdc++",
+            command: "sh",
+            args: &[
+                "-c",
+                "command -v g++ >/dev/null || exit 127; \
+                 readlink -f \"$(g++ -print-file-name=libstdc++.so)\"",
+            ],
+        },
+        Probe {
+            name: "rustc",
+            command: "rustc",
+            args: &["--version"],
+        },
+        Probe {
+            name: "go",
+            command: "go",
+            args: &["version"],
+        },
+        Probe {
+            name: "kotlinc",
+            command: "kotlinc",
+            args: &["-version"],
+        },
+        Probe {
+            name: "pypy3",
+            command: "pypy3",
+            args: &["--version"],
+        },
+        Probe {
+            name: "fpc",
+            command: "fpc",
+            args: &["-iV"],
+        },
+        Probe {
+            name: "node",
+            command: "node",
+            args: &["--version"],
+        },
     ]
 }
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// The exit status a POSIX shell gives a command it cannot find.
+const COMMAND_NOT_FOUND: i32 = 127;
+
+/// The contents of the program a step's `argv[0]` runs, by path, so a cache
+/// key names the very compiler that produced its outputs whatever language
+/// it is: a version flag only covers the toolchains [`default_probes`] lists.
+/// Hashed once per file version (device, inode, size, modification time).
+#[derive(Default)]
+pub struct ProgramHashes(
+    std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, (FileVersion, String)>>,
+);
+
+type FileVersion = (u64, u64, u64, i64, i64);
+
+/// Where a sandboxed step finds a program named without a path.
+const PROGRAM_PATH: &[&str] = &[
+    "/usr/local/sbin",
+    "/usr/local/bin",
+    "/usr/sbin",
+    "/usr/bin",
+    "/sbin",
+    "/bin",
+];
+
+impl ProgramHashes {
+    /// The content hashes of the programs a step's command runs: `argv[0]`,
+    /// and every later argument that is an absolute path to an executable
+    /// file, which a launcher (`env`, a wrapper script) runs in turn. Go
+    /// compiles as `/usr/bin/env ... /usr/bin/go build`, and the cache key
+    /// names the `go` it ran, not only `env`.
+    pub async fn of_command(&self, argv: &[String]) -> String {
+        let mut programs = Vec::new();
+        for (i, arg) in argv.iter().enumerate() {
+            if i == 0 || is_executable_path(arg) {
+                programs.push(self.of(arg).await);
+            }
+        }
+        programs.join("\0")
+    }
+
+    /// The content hash of the program `argv0` names, following symlinks;
+    /// `argv0` itself when no such file exists here.
+    pub async fn of(&self, argv0: &str) -> String {
+        let Some(path) = resolve(argv0) else {
+            return format!("unresolved:{argv0}");
+        };
+        let Ok(meta) = std::fs::metadata(&path) else {
+            return format!("unresolved:{argv0}");
+        };
+        use std::os::unix::fs::MetadataExt;
+        let version = (
+            meta.dev(),
+            meta.ino(),
+            meta.size(),
+            meta.mtime(),
+            meta.mtime_nsec(),
+        );
+        if let Some((seen, hash)) = self.0.lock().unwrap_or_else(|p| p.into_inner()).get(&path)
+            && *seen == version
+        {
+            return hash.clone();
+        }
+        let hashed = {
+            let path = path.clone();
+            tokio::task::spawn_blocking(move || -> std::io::Result<String> {
+                use sha2::{Digest, Sha256};
+                use std::io::Read;
+                let mut file = std::fs::File::open(&path)?;
+                let mut hasher = Sha256::new();
+                let mut buf = vec![0u8; 64 * 1024];
+                loop {
+                    let n = file.read(&mut buf)?;
+                    if n == 0 {
+                        break;
+                    }
+                    hasher.update(&buf[..n]);
+                }
+                Ok(hex::encode(hasher.finalize()))
+            })
+            .await
+        };
+        match hashed {
+            Ok(Ok(hash)) => {
+                self.0
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .insert(path, (version, hash.clone()));
+                hash
+            }
+            _ => format!("unreadable:{}", path.display()),
+        }
+    }
+}
+
+/// Whether `arg` is an absolute path to an executable regular file.
+fn is_executable_path(arg: &str) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    arg.starts_with('/')
+        && std::fs::metadata(arg).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}
+
+/// The file `argv0` runs: itself when it names a path, else the first match
+/// in [`PROGRAM_PATH`]; symlinks resolved.
+fn resolve(argv0: &str) -> Option<std::path::PathBuf> {
+    let candidate = if argv0.contains('/') {
+        std::path::PathBuf::from(argv0)
+    } else {
+        PROGRAM_PATH
+            .iter()
+            .map(|dir| std::path::Path::new(dir).join(argv0))
+            .find(|p| p.is_file())?
+    };
+    std::fs::canonicalize(candidate).ok()
+}
 
 /// The toolchains this worker compiles with, as far as its probes could tell.
 /// Part of every compile-cache key, so two workers share compiled artifacts
@@ -198,6 +361,11 @@ async fn probe_one(probe: &Probe) -> ProbeOutcome {
             info!(probe = probe.name, version = %text, "toolchain probe succeeded");
             ProbeOutcome::Version(text)
         }
+        // A shell's "command not found": the toolchain is not installed.
+        Ok(Ok(output)) if output.status.code() == Some(COMMAND_NOT_FOUND) => {
+            info!(probe = probe.name, "toolchain not installed");
+            ProbeOutcome::Absent
+        }
         Ok(Ok(output)) => {
             let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
             warn!(
@@ -229,6 +397,65 @@ async fn probe_one(probe: &Probe) -> ProbeOutcome {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_program_hash_follows_the_file_argv0_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("cc");
+        std::fs::write(&program, "version one").unwrap();
+        let hashes = ProgramHashes::default();
+        let argv0 = program.to_str().unwrap();
+        let first = hashes.of(argv0).await;
+        assert_eq!(
+            hashes.of(argv0).await,
+            first,
+            "the same file, the same hash"
+        );
+        // Another compiler at the same path, as an upgrade leaves it.
+        std::fs::remove_file(&program).unwrap();
+        std::fs::write(&program, "version two").unwrap();
+        assert_ne!(hashes.of(argv0).await, first);
+        assert_eq!(
+            hashes.of("no-such-program-here").await,
+            "unresolved:no-such-program-here"
+        );
+        assert!(
+            !hashes.of("sh").await.starts_with("unresolved"),
+            "found on the path"
+        );
+    }
+
+    /// A launcher's command names the program it launches: replacing that
+    /// program changes the command's hash, while plain arguments (flags,
+    /// source files, data that is not executable) do not count as programs.
+    #[tokio::test]
+    async fn a_command_hash_covers_the_programs_a_launcher_runs() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let go = dir.path().join("go");
+        let write_go = |body: &str| {
+            let _ = std::fs::remove_file(&go);
+            std::fs::write(&go, body).unwrap();
+            std::fs::set_permissions(&go, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        write_go("go1.22");
+        let data = dir.path().join("input.txt");
+        std::fs::write(&data, "1 2").unwrap();
+        let argv = |program: &std::path::Path| -> Vec<String> {
+            vec![
+                "/usr/bin/env".into(),
+                "GOCACHE=/tmp/go".into(),
+                program.to_str().unwrap().into(),
+                "build".into(),
+                data.to_str().unwrap().into(),
+            ]
+        };
+        let hashes = ProgramHashes::default();
+        let first = hashes.of_command(&argv(&go)).await;
+        assert_eq!(first.split('\0').count(), 2, "env and go: {first}");
+        write_go("go1.23");
+        assert_ne!(hashes.of_command(&argv(&go)).await, first);
+    }
 
     #[tokio::test]
     async fn compute_returns_nonempty_for_empty_probe_list() {
@@ -342,6 +569,35 @@ mod tests {
         let fp = compute(&missing).await;
         assert!(fp.cache_key_part().is_some());
         assert_eq!(fp, compute(&also_missing).await);
+    }
+
+    /// A probe that exits as a shell does for a missing command finds its
+    /// toolchain absent, which keeps the fingerprint known.
+    #[tokio::test]
+    async fn a_probe_whose_command_is_missing_finds_its_toolchain_absent() {
+        let probes = [Probe {
+            name: "x",
+            command: "sh",
+            args: &["-c", "exit 127"],
+        }];
+        assert!(compute(&probes).await.cache_key_part().is_some());
+    }
+
+    /// On a host without g++ the libstdc++ probe finds it absent rather than
+    /// failing, so a worker without C++ keeps its compile cache.
+    #[tokio::test]
+    async fn the_libstdcxx_probe_finds_no_gxx_absent() {
+        let probe = default_probes()
+            .iter()
+            .find(|p| p.name == "libstdc++")
+            .unwrap();
+        let empty = tempfile::tempdir().unwrap();
+        let status = std::process::Command::new("/bin/sh")
+            .args(probe.args)
+            .env("PATH", empty.path())
+            .status()
+            .unwrap();
+        assert_eq!(status.code(), Some(COMMAND_NOT_FOUND));
     }
 
     #[tokio::test]
