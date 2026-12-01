@@ -1,12 +1,16 @@
 // A stand-in for the server, so the browser checks run with no backend and
 // see the same data on every run. Every API call the app makes must have an
 // answer here: an unanswered one is recorded and fails the test.
-import { readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { expect, type Page, type Request, type Route } from '@playwright/test';
 import { parse } from 'smol-toml';
+
+// A plugin's own browser checks (`plugins/<plugin>/frontend/e2e`) import the
+// runner from here: the package that has it installed.
+export { expect, type Page, type Route, test } from '@playwright/test';
 
 import plugin from './fixture-plugin.json' with { type: 'json' };
 import registries from './fixture-registries.json' with { type: 'json' };
@@ -22,10 +26,35 @@ const REPO = join(dirname(fileURLToPath(import.meta.url)), '../../..');
 const readToml = (path: string) =>
   parse(readFileSync(join(REPO, path), 'utf8')) as Record<string, unknown>;
 
-const ZH_CN = readToml('plugins/broccoli-zh-cn/locales/zh-CN.toml') as Record<
-  string,
-  string
->;
+/**
+ * The host strings of `locale`, from the language pack that declares it
+ * (`[language_pack] locale`): found by the declaration, so the checks name
+ * no pack.
+ */
+function languagePack(locale: string): Record<string, string> {
+  for (const dir of readdirSync(join(REPO, 'plugins'))) {
+    const path = `plugins/${dir}/plugin.toml`;
+    if (!existsSync(join(REPO, path))) continue;
+    const manifest = readToml(path) as {
+      language_pack?: { locale?: string };
+      translations?: Record<string, string>;
+    };
+    const file = manifest.translations?.[locale];
+    if (manifest.language_pack?.locale === locale && file) {
+      return readToml(`plugins/${dir}/${file}`) as Record<string, string>;
+    }
+  }
+  throw new Error(`no language pack declares ${locale}`);
+}
+
+const ZH_CN = languagePack('zh-CN');
+
+/**
+ * The stand-in contest type every contest, problem and submission here has,
+ * and the plugin that provides it. A plugin's own checks retype them to its
+ * type (`MockOptions.contestType`).
+ */
+export const CONTEST_TYPE = 'alpha-rules';
 
 /**
  * The headers the server sets on every `/api` response
@@ -144,27 +173,17 @@ export const contest = (
   submissions_visible: true,
   show_compile_output: true,
   show_participants_list: true,
-  contest_type: 'icpc',
+  contest_type: CONTEST_TYPE,
   created_at: at(-48 * 60),
   updated_at: at(-48 * 60),
   phase,
 });
 
 const RUNNING = contest(1, 'Spring Training Contest 2026', -60, 240, 'running');
-/** A running contest of the Codelink bracket format. */
-const BRACKET_RUNNING = {
-  ...contest(5, 'Bracket Final', -60, 240, 'running'),
-  contest_type: 'codelink-bracket',
-};
-/** A running contest of the IOI format. */
-const IOI_RUNNING = {
-  ...contest(4, 'IOI Practice Round', -60, 240, 'running'),
-  contest_type: 'ioi',
-};
 /** A running contest whose contest-type plugin an administrator disabled. */
 const DISABLED = {
   ...contest(3, 'Disabled Format Contest', -60, 240, 'running'),
-  plugin_outage: { state: 'disabled', plugin_id: 'icpc' },
+  plugin_outage: { state: 'disabled', plugin_id: CONTEST_TYPE },
 };
 const DISABLED_WITHHELD = {
   reason: 'plugin_outage',
@@ -195,7 +214,7 @@ export const problem = (id: number) => ({
   memory_limit: 262144,
   problem_type: 'batch',
   checker_format: 'exact',
-  default_contest_type: 'icpc',
+  default_contest_type: CONTEST_TYPE,
   show_test_details: false,
   is_public: true,
   submission_format: null,
@@ -215,7 +234,7 @@ const contestProblems = PROBLEM_TITLES.map((title, i) => ({
 export const submission = (id: number, userId: number, verdict: string) => ({
   id,
   contest_id: 1,
-  contest_type: 'icpc',
+  contest_type: CONTEST_TYPE,
   problem_id: 1 + (id % 3),
   problem_title: PROBLEM_TITLES[id % 3],
   user_id: userId,
@@ -314,30 +333,56 @@ class ErrorReply {
   }
 }
 
-type Handler = (url: URL, viewer: Viewer, plugins: RepoPlugin[]) => unknown;
+type Handler = (
+  url: URL,
+  viewer: Viewer,
+  plugins: RepoPlugin[],
+  translations: Record<string, Record<string, string>>,
+) => unknown;
 
-const PRINT_JOB = {
-  id: 1,
-  contest_id: 1,
-  user_id: 2,
-  username: 'alice',
-  display_name: 'Alice',
-  problem_label: 'A',
-  submission_id: 3,
-  language: 'cpp',
-  filename: 'main.cpp',
-  pages_est: 1,
-  pages: null,
-  location: 'Row 3',
-  target_printer: null,
-  status: 'pending',
-  claimed_by: null,
-  claimed_printer: null,
-  error: null,
-  created_at: Math.floor(NOW / 1000) - 60,
-  claimed_at: null,
-  printed_at: null,
-};
+/** One mocked API call: its method, its path pattern (after `/api/v1`), its answer. */
+export type MockRoute = [string, RegExp, Handler];
+
+/**
+ * The mock routes plugin `id` answers its own API calls with, from its
+ * `frontend/e2e/routes.ts` (`export const ROUTES: MockRoute[]`), if it has
+ * one: serving a plugin serves its API too.
+ */
+async function pluginRoutesOf(id: string): Promise<MockRoute[]> {
+  const file = join(REPO, 'plugins', id, 'frontend/e2e/routes.ts');
+  if (!existsSync(file)) return [];
+  const module = (await import(pathToFileURL(file).href)) as {
+    ROUTES: MockRoute[];
+  };
+  return module.ROUTES;
+}
+
+/** Every plugin of this repository that has a frontend (`[web]`). */
+export function frontendPlugins(): string[] {
+  return readdirSync(join(REPO, 'plugins')).filter((dir) => {
+    const path = `plugins/${dir}/plugin.toml`;
+    return existsSync(join(REPO, path)) && 'web' in readToml(path);
+  });
+}
+
+/**
+ * `body` with every string that is the stand-in contest type
+ * (`CONTEST_TYPE`) replaced by `contestType`.
+ */
+function retyped(body: unknown, contestType: string): unknown {
+  if (body === CONTEST_TYPE) return contestType;
+  if (Array.isArray(body))
+    return body.map((item) => retyped(item, contestType));
+  if (body && typeof body === 'object') {
+    return Object.fromEntries(
+      Object.entries(body).map(([key, value]) => [
+        key,
+        retyped(value, contestType),
+      ]),
+    );
+  }
+  return body;
+}
 
 /** Answers for the plugins of this repository that the browser suite serves. */
 /** What `GET /admin/system/overview` answers. */
@@ -388,117 +433,18 @@ export const SYSTEM_OVERVIEW = {
   dlq_unresolved_count: 0,
 };
 
-export const PLUGIN_ROUTES: [string, RegExp, Handler][] = [
-  [
-    'GET',
-    /^\/p\/print\/api\/plugins\/print\/admin\/jobs$/,
-    () => ({
-      data: [PRINT_JOB],
-      pagination: { page: 1, per_page: 50, total: 1, total_pages: 1 },
-    }),
-  ],
-  [
-    'GET',
-    /^\/p\/print\/api\/plugins\/print\/admin\/stations$/,
-    () => ({ data: [] }),
-  ],
-  [
-    'GET',
-    /^\/p\/icpc\/api\/plugins\/icpc\/contests\/1\/info$/,
-    () => ({
-      penalty_minutes: 20,
-      count_compile_error: false,
-      show_test_details: false,
-    }),
-  ],
-  [
-    'GET',
-    /^\/p\/icpc\/api\/plugins\/icpc\/contests\/1\/standings$/,
-    () => ({
-      phase: 'during',
-      live: true,
-      penalty_minutes: 20,
-      problem_labels: ['A', 'B', 'C'],
-      full_board: true,
-      rows: [
-        {
-          rank: 1,
-          user_id: 2,
-          username: 'alice',
-          display_name: 'Alice',
-          solved: 1,
-          penalty: 23,
-          // A cell of every kind: first solve, attempts, frozen attempts.
-          problems: {
-            A: {
-              attempts: 2,
-              solved: true,
-              time: 3,
-              penalty: 23,
-              first_solve: true,
-            },
-            B: { attempts: 3, solved: false },
-            C: { attempts: 1, solved: false, pending: 2 },
-          },
-        },
-      ],
-    }),
-  ],
-  [
-    'GET',
-    /^\/p\/ioi\/api\/plugins\/ioi\/contests\/4\/info$/,
-    () => ({
-      scoring_mode: 'sum_best_subtask',
-      feedback_level: 'full',
-      scoreboard_visibility: 'all_contest_viewers',
-      scoreboard_tiebreaker: 'equal_rank',
-      token_mode: 'none',
-    }),
-  ],
-  [
-    'GET',
-    /^\/p\/ioi\/api\/plugins\/ioi\/contests\/4\/scoreboard$/,
-    () => ({
-      phase: 'during',
-      live: true,
-      scoring_mode: 'sum_best_subtask',
-      feedback_level: 'full',
-      scoreboard_visibility: 'all_contest_viewers',
-      scoreboard_tiebreaker: 'equal_rank',
-      max_scores: { '1': 100 },
-      problems: [{ problem_id: 1, label: 'C' }],
-      full_board: true,
-      rankings: [
-        {
-          rank: 1,
-          user_id: 2,
-          username: 'alice',
-          display_name: 'Alice',
-          total_score: 40,
-          total_time_seconds: 600,
-          problems: [{ problem_id: 1, score: 40, max_score: 100 }],
-        },
-      ],
-    }),
-  ],
-  [
-    'GET',
-    /^\/p\/codelink-bracket\/api\/plugins\/codelink-bracket\/contests\/5\/bracket$/,
-    () => ({ player_count: 0, matches: [] }),
-  ],
-];
-
 /** `METHOD path-pattern` to the body answered. */
 const ROUTES: [string, RegExp, Handler][] = [
   ['GET', /^\/i18n\/locales$/, () => ['en', 'zh-CN']],
   [
     'GET',
     /^\/i18n\/translations\/([\w-]+)$/,
-    (url, _, plugins) => {
+    (url, _, plugins, translations) => {
       const locale = url.pathname.split('/').at(-1) ?? 'en';
       return Object.assign(
         locale === 'zh-CN' ? { ...ZH_CN } : {},
         ...plugins.map((plugin) => plugin.translations[locale] ?? {}),
+        translations[locale] ?? {},
       );
     },
   ],
@@ -523,8 +469,6 @@ const ROUTES: [string, RegExp, Handler][] = [
         : RUNNING,
   ],
   ['GET', /^\/contests\/2$/, () => UPCOMING],
-  ['GET', /^\/contests\/4$/, () => IOI_RUNNING],
-  ['GET', /^\/contests\/5$/, () => BRACKET_RUNNING],
   ['GET', /^\/contests\/3$/, () => DISABLED],
   [
     'GET',
@@ -546,7 +490,7 @@ const ROUTES: [string, RegExp, Handler][] = [
     () =>
       new ErrorReply(503, {
         code: 'PLUGIN_DISABLED',
-        message: "The plugin 'icpc' is disabled",
+        message: `The plugin '${CONTEST_TYPE}' is disabled`,
       }),
   ],
   [
@@ -593,7 +537,10 @@ const ROUTES: [string, RegExp, Handler][] = [
   [
     'GET',
     /^\/admin\/plugins$/,
-    () => [plugin, { ...plugin, id: 'icpc', name: 'icpc', config_schemas: [] }],
+    () => [
+      plugin,
+      { ...plugin, id: CONTEST_TYPE, name: CONTEST_TYPE, config_schemas: [] },
+    ],
   ],
   [
     'GET',
@@ -648,13 +595,23 @@ function seedRandom(seed: number) {
 }
 
 export interface MockOptions {
-  /** Plugins of this repository to serve, with their built frontends. */
-  plugins?: string[];
   /**
-   * Answers for the plugins' own API calls, `METHOD path` to the body
-   * (`PLUGIN_ROUTES` unless given).
+   * Plugins of this repository to serve: their built frontends, and their
+   * own API calls answered by their `frontend/e2e/routes.ts`.
    */
-  pluginRoutes?: [string, RegExp, Handler][];
+  plugins?: string[];
+  /** More answers, ahead of every other: a check's own variations. */
+  pluginRoutes?: MockRoute[];
+  /**
+   * The contest type every contest, problem and submission has, in place of
+   * the stand-in `CONTEST_TYPE`: a plugin's checks name their own.
+   */
+  contestType?: string;
+  /**
+   * Strings a stand-in plugin's pack adds, by locale (`plugin.<id>.name`):
+   * a plugin named in its users' language without serving a real one.
+   */
+  translations?: Record<string, Record<string, string>>;
   /** Whether self-registration is open (default true). */
   registrationOpen?: boolean;
 }
@@ -670,7 +627,9 @@ export async function mockApi(
   viewer: Viewer,
   {
     plugins: ids = [],
-    pluginRoutes = PLUGIN_ROUTES,
+    pluginRoutes = [],
+    contestType = CONTEST_TYPE,
+    translations = {},
     registrationOpen = true,
   }: MockOptions = {},
 ): Promise<string[]> {
@@ -684,7 +643,11 @@ export async function mockApi(
       return route.fulfill({ path: join(plugin.root, file) });
     });
   }
-  const routes = [...pluginRoutes, ...ROUTES];
+  const routes = [
+    ...pluginRoutes,
+    ...(await Promise.all(ids.map(pluginRoutesOf))).flat(),
+    ...ROUTES,
+  ];
   await page.clock.setFixedTime(NOW);
   await page.addInitScript(seedRandom, RANDOM_SEED);
   if (viewer !== 'guest') {
@@ -725,11 +688,11 @@ export async function mockApi(
         json: { code: 'NOT_FOUND', message: path },
       });
     }
-    const body = match[2](url, viewer, plugins);
+    const body = match[2](url, viewer, plugins, translations);
     if (body instanceof ErrorReply) {
       return route.fulfill({ status: body.status, headers, json: body.json });
     }
-    return route.fulfill({ headers, json: body });
+    return route.fulfill({ headers, json: retyped(body, contestType) });
   });
   return unanswered;
 }

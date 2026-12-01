@@ -74,6 +74,20 @@ export default defineConfig([
     },
   },
 
+  // A plugin's browser checks (`plugins/<plugin>/frontend/e2e`) belong to the
+  // web app's e2e project, which has the runner and the harness they import,
+  // not to the plugin frontend's own project.
+  {
+    files: ['plugins/*/frontend/e2e/**/*.ts'],
+    languageOptions: {
+      parserOptions: {
+        projectService: false,
+        project: ['./packages/web/tsconfig.e2e.json'],
+        tsconfigRootDir: import.meta.dirname,
+      },
+    },
+  },
+
   // Client clocks. A contestant PC's clock can be hours off the server's, so
   // anything compared with a server timestamp reads the server clock.
   {

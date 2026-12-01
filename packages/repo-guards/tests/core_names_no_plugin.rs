@@ -20,6 +20,7 @@
 //! guarded without editing this test. A name matches as a whole token, in
 //! any letter case. A name that is also an ordinary word ([`WORD_NAMES`])
 //! matches only where it stands as an identifier: quoted, or a path segment.
+//! The web core's counterpart is `packages/web/src/core-names-no-plugin.test.ts`.
 
 use std::collections::BTreeSet;
 use std::fs;

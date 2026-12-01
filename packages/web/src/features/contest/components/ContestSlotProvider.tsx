@@ -11,8 +11,7 @@ interface ContestSlotProviderProps {
 /**
  * Populates the ContestSlotContext with the current contest's id, type and
  * contest record, so the SDK's <Slot> component can filter plugin slot entries
- * declared with a `contest_type` (a slot for one contest type renders only on
- * contests of that type),
+ * declared with a `contest_type` (rendered only on contests of that type),
  * and a plugin view of the contest can pace itself on the contest's phase.
  *
  * While the contest info is still loading, we render children with a null

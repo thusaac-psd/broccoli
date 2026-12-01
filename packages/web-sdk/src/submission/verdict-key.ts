@@ -17,8 +17,8 @@ export type VerdictKey =
  * A per-test-case `verdict` of `null`/`undefined` is ambiguous: it means
  * EITHER "not yet judged" (the submission/judgement hasn't reached this test
  * case yet) OR "judged, but this field was blanked by a visibility field
- * mask" (a contest type's feedback level that hides per-test results). A
- * mask can
+ * mask" (a contest plugin's feedback level that hides per-test-case
+ * results from a viewer). A mask can
  * only blank a value, never author one, so the wire cannot
  * distinguish the two cases by verdict alone.
  *
@@ -39,8 +39,7 @@ export type VerdictKey =
  * never genuine "not run yet", and that holds at `Running` too (a case can
  * finish and be masked while the judgement as a whole is still `Running`).
  * The backend encodes exactly this: its own guard is
- * `is_terminal() || status == Running`, which the contest type plugins'
- * own mask tests pin. Without the `Running` half,
+ * `is_terminal() || status == Running`. Without the `Running` half,
  * a masked test case under a still-`Running` judgement would render
  * "pending" instead of "skipped". `isTerminalStatus` leaves `Running` out on
  * purpose (pollers must keep polling), so the extra check belongs here, at
