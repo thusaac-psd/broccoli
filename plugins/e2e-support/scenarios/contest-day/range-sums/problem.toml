@@ -1,0 +1,68 @@
+id = "range-sums"
+title = "Range Sums"
+problem_type = "communication"
+time_limit_ms = 3000
+generate = { count = 30, input = ["python3", "../../../../communication-evaluator/tests/range-sums/gen.py", "{index}"] }
+upload = [{ name = "manager", path = "../../../../communication-evaluator/tests/range-sums/manager.cpp" }]
+additional_file = [
+  { language = "cpp", name = "grader.cpp", path = "../../../../communication-evaluator/tests/range-sums/stubs/grader.cpp" },
+  { language = "python3", name = "grader.py", path = "../../../../communication-evaluator/tests/range-sums/stubs/grader.py" },
+  { language = "java", name = "Grader.java", path = "../../../../communication-evaluator/tests/range-sums/stubs/Grader.java" },
+]
+
+[[config]]
+plugin = "communication-evaluator"
+namespace = "communication"
+value = { num_processes = 1, communication_mode = "fifo_args", manager_language = "cpp", manager_sources = ["{{upload.manager}}"], manager_protocol = "cms" }
+
+[[config]]
+plugin = "standard-languages"
+namespace = "entry-points"
+value = { python3 = { entry_point = "grader.py" }, java = { entry_point = "Grader.java" } }
+
+[[solution]]
+id = "range-sums-ac-cpp"
+language = "cpp"
+files = [{ name = "prefix.cpp", path = "../../../../communication-evaluator/tests/range-sums/solutions/prefix.cpp" }]
+expected_status = "Judged"
+expected_verdict = "Accepted"
+weight = 25
+
+[[solution]]
+id = "range-sums-ac-py"
+language = "python3"
+files = [{ name = "solution.py", path = "../../../../communication-evaluator/tests/range-sums/solutions/prefix.py" }]
+expected_status = "Judged"
+expected_verdict = "Accepted"
+weight = 15
+
+[[solution]]
+id = "range-sums-ac-java"
+language = "java"
+files = [{ name = "Solution.java", path = "../../../../communication-evaluator/tests/range-sums/solutions/Prefix.java" }]
+expected_status = "Judged"
+expected_verdict = "Accepted"
+weight = 10
+
+[[solution]]
+id = "range-sums-wa"
+language = "cpp"
+files = [{ name = "overflow.cpp", path = "../../../../communication-evaluator/tests/range-sums/solutions/overflow.cpp" }]
+expected_status = "Judged"
+expected_verdict = "WrongAnswer"
+weight = 20
+
+[[solution]]
+id = "range-sums-tle"
+language = "cpp"
+files = [{ name = "naive.cpp", path = "../../../../communication-evaluator/tests/range-sums/solutions/naive.cpp" }]
+expected_status = "Judged"
+expected_verdict = "TimeLimitExceeded"
+weight = 20
+
+[[solution]]
+id = "range-sums-ce"
+language = "cpp"
+files = [{ name = "solution.cpp", path = "../common/syntax.cpp" }]
+expected_status = "CompilationError"
+weight = 10

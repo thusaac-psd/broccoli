@@ -1,0 +1,70 @@
+# A contest day in minutes, for a release check: an ICPC and an IOI contest of
+# 50 contestants, two batch problems with small generated tests (the contest
+# day's own generators and solutions, by path), every solution in the mix
+# except the time limit ones, which need tests large enough to exceed a limit,
+# and 240 arrivals over a modeled minute. A cut of `../contest-day` exercises
+# the same paths at the day's size.
+
+seed = 20261201
+
+[defaults]
+problem_type = "batch"
+checker_format = "exact"
+time_limit_ms = 2000
+memory_limit_kb = 262144
+
+[scoreboards]
+icpc = "/api/v1/p/icpc/api/plugins/icpc/contests/{contest_id}/standings"
+ioi = "/api/v1/p/ioi/api/plugins/ioi/contests/{contest_id}/scoreboard"
+
+[[problem]]
+id = "sort"
+title = "Sort"
+generate = { count = 8, input = ["python3", "../contest-day/sort/gen.py", "{index}"], answer = ["python3", "../contest-day/sort/answer.py"] }
+solution = [
+  { id = "sort-ac-cpp", language = "cpp", files = [{ name = "solution.cpp", path = "../contest-day/sort/ac.cpp" }], expected_status = "Judged", expected_verdict = "Accepted", weight = 25 },
+  { id = "sort-ac-py", language = "python3", files = [{ name = "solution.py", path = "../contest-day/sort/ac.py" }], expected_status = "Judged", expected_verdict = "Accepted", weight = 15 },
+  { id = "sort-ac-java", language = "java", files = [{ name = "Main.java", path = "../contest-day/sort/Main.java" }], expected_status = "Judged", expected_verdict = "Accepted", weight = 10 },
+  { id = "sort-wa", language = "cpp", files = [{ name = "solution.cpp", path = "../contest-day/sort/descending.cpp" }], expected_status = "Judged", expected_verdict = "WrongAnswer", weight = 20 },
+  { id = "sort-re-cpp", language = "cpp", files = [{ name = "solution.cpp", path = "../contest-day/common/crash.cpp" }], expected_status = "Judged", expected_verdict = "RuntimeError", weight = 5 },
+  { id = "sort-re-py", language = "python3", files = [{ name = "solution.py", path = "../contest-day/common/crash.py" }], expected_status = "Judged", expected_verdict = "RuntimeError", weight = 5 },
+  { id = "sort-ce", language = "cpp", files = [{ name = "solution.cpp", path = "../contest-day/common/syntax.cpp" }], expected_status = "CompilationError", weight = 10 },
+]
+
+[[problem]]
+id = "max-subarray"
+title = "Maximum subarray"
+generate = { count = 8, input = ["python3", "../contest-day/max-subarray/gen.py", "{index}"], answer = ["python3", "../contest-day/max-subarray/answer.py"] }
+solution = [
+  { id = "max-subarray-ac-cpp", language = "cpp", files = [{ name = "solution.cpp", path = "../contest-day/max-subarray/ac.cpp" }], expected_status = "Judged", expected_verdict = "Accepted", weight = 25 },
+  { id = "max-subarray-ac-py", language = "python3", files = [{ name = "solution.py", path = "../contest-day/max-subarray/ac.py" }], expected_status = "Judged", expected_verdict = "Accepted", weight = 15 },
+  { id = "max-subarray-wa", language = "cpp", files = [{ name = "solution.cpp", path = "../contest-day/max-subarray/positives.cpp" }], expected_status = "Judged", expected_verdict = "WrongAnswer", weight = 20 },
+  { id = "max-subarray-re-cpp", language = "cpp", files = [{ name = "solution.cpp", path = "../contest-day/common/crash.cpp" }], expected_status = "Judged", expected_verdict = "RuntimeError", weight = 5 },
+  { id = "max-subarray-ce", language = "cpp", files = [{ name = "solution.cpp", path = "../contest-day/common/syntax.cpp" }], expected_status = "CompilationError", weight = 10 },
+]
+
+[[contest]]
+id = "icpc"
+title = "Smoke (ICPC)"
+contest_type = "icpc"
+problems = ["sort", "max-subarray"]
+contestants = 50
+
+[[contest]]
+id = "ioi"
+title = "Smoke (IOI)"
+contest_type = "ioi"
+problems = ["sort", "max-subarray"]
+contestants = 50
+
+[[contest.config]]
+plugin = "ioi"
+namespace = "task"
+problem = "max-subarray"
+value = { subtasks = [
+  { name = "Small", scoring_method = "group_min", max_score = 40.0, test_cases = ["1", "2", "3", "4"] },
+  { name = "Full", scoring_method = "group_min", max_score = 60.0, test_cases = ["5", "6", "7", "8"] },
+] }
+
+[arrivals]
+phase = [{ until_s = 60, rate = 4.0 }]
