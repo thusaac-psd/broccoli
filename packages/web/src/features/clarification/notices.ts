@@ -71,12 +71,14 @@ export function noticesFor(
  * What to show of `notices` given what `record` says was shown: the ones the
  * Q&A page has not shown (the badge), and the ones no toast has announced
  * yet (each is toasted once). On the Q&A page everything is shown there, so
- * it is all seen and nothing is toasted. `record` comes back updated, and
- * keeps only keys still in `notices`.
+ * it is all seen and nothing is toasted. A `null` record is a first visit
+ * in this browser: what is already there is counted on the badge but not
+ * toasted, so only what arrives afterwards is. `record` comes back updated,
+ * and keeps only keys still in `notices`.
  */
 export function surfaceNotices(
   notices: readonly ClarificationNotice[],
-  record: NoticeRecord,
+  record: NoticeRecord | null,
   onQaPage: boolean,
 ): {
   unseen: ClarificationNotice[];
@@ -91,10 +93,11 @@ export function surfaceNotices(
       record: { seen: keys, toasted: keys },
     };
   }
-  const seen = new Set(record.seen);
-  const toasted = new Set(record.toasted);
+  const seen = new Set(record?.seen);
+  const toasted = new Set(record?.toasted);
   const unseen = notices.filter((n) => !seen.has(n.key));
-  const toast = unseen.filter((n) => !toasted.has(n.key));
+  const toast =
+    record === null ? [] : unseen.filter((n) => !toasted.has(n.key));
   return {
     unseen,
     toast,

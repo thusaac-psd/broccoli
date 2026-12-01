@@ -21,11 +21,14 @@ function isRecord(value: unknown): value is NoticeRecord {
   return strings(seen) && strings(toasted);
 }
 
-/** What the viewer has been shown of contest `contestId`. */
+/**
+ * What the viewer has been shown of contest `contestId`, or `null` when this
+ * browser has no record of it yet (a first visit).
+ */
 export function loadNoticeRecord(
   contestId: number,
   viewerId: number | null,
-): NoticeRecord {
+): NoticeRecord | null {
   const key = recordKey(contestId, viewerId);
   const held = memory.get(key);
   if (held) return held;
@@ -39,12 +42,12 @@ export function loadNoticeRecord(
   try {
     parsed = stored === null ? null : JSON.parse(stored);
   } catch {
-    // A record this tab cannot read starts over: the worst it costs is a
-    // notice shown again.
+    // A record this tab cannot read starts over as a first visit: the worst
+    // it costs is a notice counted on the badge again.
   }
-  const record = isRecord(parsed) ? parsed : { seen: [], toasted: [] };
-  memory.set(key, record);
-  return record;
+  if (!isRecord(parsed)) return null;
+  memory.set(key, parsed);
+  return parsed;
 }
 
 export function saveNoticeRecord(
@@ -85,6 +88,25 @@ export function useUnseenNoticeCount(contestId: number | null): number {
   return useSyncExternalStore(
     subscribe,
     () => (contestId === null ? 0 : (unseenCounts.get(contestId) ?? 0)),
+    () => 0,
+  );
+}
+
+/**
+ * Notices the Q&A page has not shown, across the contests whose layout is
+ * mounted (one at a time), for a badge that sits outside any one contest,
+ * such as the phone's menu button.
+ */
+export function useUnseenNoticeTotal(): number {
+  return useSyncExternalStore(
+    subscribe,
+    () => {
+      let total = 0;
+      unseenCounts.forEach((count) => {
+        total += count;
+      });
+      return total;
+    },
     () => 0,
   );
 }

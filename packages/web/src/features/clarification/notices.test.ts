@@ -47,7 +47,7 @@ const EMPTY: NoticeRecord = { seen: [], toasted: [] };
 
 test('an announcement posted while the viewer is on another contest page is surfaced', () => {
   // The first poll, on a problem page: nothing posted yet.
-  const before = surfaceNotices(noticesFor([], VIEWER), EMPTY, false);
+  const before = surfaceNotices(noticesFor([], VIEWER), null, false);
   assert.deepEqual(before.unseen, []);
   assert.deepEqual(before.toast, []);
 
@@ -71,6 +71,29 @@ test('an announcement posted while the viewer is on another contest page is surf
   );
   assert.deepEqual(again.toast, []);
   assert.equal(again.unseen.length, 1);
+});
+
+test('on a first visit what is already there is counted, not toasted, and what comes after is toasted', () => {
+  // No record in this browser: the first poll finds two older notices.
+  const first = surfaceNotices(
+    noticesFor([clarification(1), clarification(2)], VIEWER),
+    null,
+    false,
+  );
+  assert.deepEqual(first.toast, []);
+  assert.equal(first.unseen.length, 2, 'the Q&A badge counts them');
+
+  // An announcement posted after that is toasted, alone.
+  const later = surfaceNotices(
+    noticesFor([clarification(1), clarification(2), clarification(3)], VIEWER),
+    first.record,
+    false,
+  );
+  assert.deepEqual(
+    later.toast.map((n) => n.clarificationId),
+    [3],
+  );
+  assert.equal(later.unseen.length, 3);
 });
 
 test('opening the Q&A page sees everything it shows, without a toast', () => {
