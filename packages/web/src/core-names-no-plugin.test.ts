@@ -1,11 +1,13 @@
 // The web core names no shipped plugin.
 //
 // The host knows nothing about individual plugins: no source, test, fixture
-// or comment in the web app (`packages/web/src`), its core browser checks
-// (`packages/web/e2e`) or the web SDK (`packages/web-sdk/src`) names a plugin
-// that ships under `plugins/`. A plugin's own browser checks live beside it,
-// in `plugins/<plugin>/frontend/e2e`, and the core's checks drive the core
-// with neutral, made-up plugin ids.
+// or comment in the web app (`packages/web/src`), its build-time plugin
+// wiring and scripts (`packages/web/plugins`, `packages/web/scripts`), its
+// core browser checks (`packages/web/e2e`) or the web SDK
+// (`packages/web-sdk/src`) names a plugin that ships under `plugins/`. A
+// plugin's own browser checks live beside it, in
+// `plugins/<plugin>/frontend/e2e`, and the core's checks drive the core with
+// neutral, made-up plugin ids.
 //
 // The names come from the plugins themselves: each directory under
 // `plugins/` with a `plugin.toml` contributes its directory name and its
@@ -13,8 +15,8 @@
 // guarded without editing this test. A name matches as a whole token, in any
 // letter case. A name that is also an ordinary word (`WORD_NAMES`) matches
 // only where it stands as an identifier: quoted, or a path segment. The
-// server's counterpart is
-// `packages/server/tests/integration/core_names_no_plugin.rs`.
+// Rust core's counterpart is
+// `packages/repo-guards/tests/core_names_no_plugin.rs`.
 
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
@@ -28,6 +30,8 @@ const ROOT = join(import.meta.dirname, '../../..');
 /** The trees this guard covers. */
 const SCANNED = [
   'packages/web/src',
+  'packages/web/plugins',
+  'packages/web/scripts',
   'packages/web/e2e',
   'packages/web-sdk/src',
 ];
