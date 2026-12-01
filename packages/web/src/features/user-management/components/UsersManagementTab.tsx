@@ -1,9 +1,5 @@
 import { useApiClient } from '@broccoli/web-sdk/api';
-import {
-  useFormat,
-  useIdentifierLabel,
-  useTranslation,
-} from '@broccoli/web-sdk/i18n';
+import { useIdentifierLabel, useTranslation } from '@broccoli/web-sdk/i18n';
 import {
   Badge,
   Button,
@@ -14,6 +10,7 @@ import {
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
+  Timestamp,
   useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
 import { useQueryClient } from '@tanstack/react-query';
@@ -46,7 +43,6 @@ function useUserColumns({
 }): DataTableColumn<ManagedUserRow>[] {
   const { t } = useTranslation();
   const label = useIdentifierLabel();
-  const format = useFormat();
 
   return useMemo(
     () => [
@@ -109,7 +105,7 @@ function useUserColumns({
         accessorKey: 'created_at',
         header: t('admin.field.createdAt'),
         sortKey: 'created_at',
-        cell: ({ row }) => format.dateTime(row.original.created_at),
+        cell: ({ row }) => <Timestamp value={row.original.created_at} />,
       },
       {
         id: 'actions',
@@ -151,7 +147,7 @@ function useUserColumns({
         ),
       },
     ],
-    [format, label, onDelete, onEdit, onManageRoles, t],
+    [label, onDelete, onEdit, onManageRoles, t],
   );
 }
 

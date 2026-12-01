@@ -43,6 +43,7 @@ pub use hook_events::{
     AfterJudgingEvent, AfterSubmissionEvent, BeforeSubmissionEvent, HookEvent,
     SubmissionAttemptAbandonedEvent,
 };
+pub use host_io::SampleCheck;
 pub use http::{
     PluginHttpAuth, PluginHttpRequest, PluginHttpResponse, RefusalDetail, SharedViewer,
     error_code_for_status,

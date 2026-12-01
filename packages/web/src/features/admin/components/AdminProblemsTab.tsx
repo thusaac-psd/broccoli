@@ -13,11 +13,7 @@ import {
   useAsyncDialog,
   useIdempotentRequest,
 } from '@broccoli/web-sdk/hooks';
-import {
-  useFormat,
-  useIdentifierLabel,
-  useTranslation,
-} from '@broccoli/web-sdk/i18n';
+import { useIdentifierLabel, useTranslation } from '@broccoli/web-sdk/i18n';
 import type { ProblemSummary } from '@broccoli/web-sdk/problem';
 import {
   Badge,
@@ -35,6 +31,7 @@ import {
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
+  Timestamp,
   useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
 import { formatKibibytes } from '@broccoli/web-sdk/utils';
@@ -407,7 +404,6 @@ function useProblemColumns({
 }): DataTableColumn<ProblemSummary>[] {
   const { t } = useTranslation();
   const label = useIdentifierLabel();
-  const format = useFormat();
   return [
     { accessorKey: 'id', header: '#', size: 60 },
     {
@@ -470,7 +466,7 @@ function useProblemColumns({
       sortKey: 'created_at',
       cell: ({ row }) => (
         <span className="text-muted-foreground">
-          {format.dateTime(row.original.created_at)}
+          <Timestamp value={row.original.created_at} />
         </span>
       ),
     },

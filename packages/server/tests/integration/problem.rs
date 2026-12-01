@@ -2953,3 +2953,86 @@ mod soft_deleted_problem_children {
         assert_eq!(delete.status, 404, "{}", delete.text);
     }
 }
+
+mod sample_check {
+    use super::*;
+    use broccoli_server_sdk::types::SampleCheck;
+    use sea_orm::ConnectionTrait;
+    use server::registry::{EvaluatorFunctions, EvaluatorHandler};
+
+    /// The samples say how they are checked, as the problem type's evaluator
+    /// declared: a client checks them locally only for `stdio_diff`, and a
+    /// type no evaluator here answers for is `server_only`.
+    #[tokio::test]
+    async fn samples_carry_how_their_problem_type_checks_them() {
+        let app = TestApp::spawn().await;
+        app.state
+            .registries
+            .evaluator_registry
+            .write()
+            .await
+            .insert(
+                "relayed".into(),
+                EvaluatorHandler {
+                    plugin_id: "relay-stand-in".into(),
+                    functions: EvaluatorFunctions::Direct {
+                        function: "noop".into(),
+                    },
+                    uses_checker: false,
+                    samples: SampleCheck::ServerOnly,
+                },
+            );
+        let admin = app
+            .create_user_with_role("admin_sample_check", "password123", "admin")
+            .await;
+        let contestant = app
+            .create_authenticated_user("contestant_sample_check", "password123")
+            .await;
+        let mut answered = Vec::new();
+        for (title, problem_type) in [
+            ("Stdio", None),
+            ("Relayed", Some("relayed")),
+            ("Unevaluated", Some("nobody-evaluates-this")),
+        ] {
+            let pid = app.create_problem(&admin, title).await;
+            let sample = app
+                .post_with_token(
+                    &routes::test_cases(pid),
+                    &json!({
+                        "input": "1 2",
+                        "expected_output": "3",
+                        "score": 10,
+                        "is_sample": true,
+                    }),
+                    &admin,
+                )
+                .await;
+            assert_eq!(sample.status, 201);
+            if let Some(problem_type) = problem_type {
+                app.db
+                    .execute_unprepared(&format!(
+                        "UPDATE problem SET problem_type = '{problem_type}' WHERE id = {pid}"
+                    ))
+                    .await
+                    .unwrap();
+            }
+            let cid = app
+                .create_contest(&admin, &format!("{title} Contest"), true, true)
+                .await;
+            app.add_problem_to_contest(cid, pid, &admin).await;
+            let res = app
+                .get_with_token(&routes::contest_problem_samples(cid, pid), &contestant)
+                .await;
+            assert_eq!(res.status, 200, "{title}: {:?}", res.body);
+            answered.push(res.body["sample_check"].clone());
+        }
+        assert_eq!(
+            answered,
+            vec![
+                json!("stdio_diff"),
+                json!("server_only"),
+                json!("server_only")
+            ]
+        );
+    }
+}

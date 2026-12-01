@@ -12,6 +12,7 @@ pub mod fmt;
 pub mod ids;
 pub mod model;
 pub mod resolve;
+pub mod samples;
 pub mod server;
 pub mod session;
 pub mod tls;

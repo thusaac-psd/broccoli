@@ -448,9 +448,35 @@ impl Drop for TestApp {
 }
 
 fn fixtures_dir() -> PathBuf {
-    test_support::require_built_plugins(
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures"),
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")
+}
+
+/// The plugins directory an app runs with: the test's own, or the shared
+/// fixtures. Only an app that loads the fixtures needs their WASM built, so a
+/// plugin-less app runs where the plugins were never built.
+fn plugins_dir(load_plugins: bool, chosen: Option<PathBuf>, fixtures: PathBuf) -> PathBuf {
+    match chosen {
+        Some(dir) => dir,
+        None if load_plugins => test_support::require_built_plugins(fixtures),
+        None => fixtures,
+    }
+}
+
+#[test]
+fn only_an_app_that_loads_the_fixtures_needs_them_built() {
+    let unbuilt = tempfile::tempdir().unwrap();
+    let plugin = unbuilt.path().join("unbuilt-plugin");
+    std::fs::create_dir(&plugin).unwrap();
+    std::fs::write(
+        plugin.join("plugin.toml"),
+        "[server]\nentry = \"target/plugin.wasm\"\n",
     )
+    .unwrap();
+    let fixtures = unbuilt.path().to_path_buf();
+
+    assert_eq!(plugins_dir(false, None, fixtures.clone()), fixtures);
+    let loaded = std::panic::catch_unwind(|| plugins_dir(true, None, fixtures.clone()));
+    assert!(loaded.is_err(), "loading unbuilt fixtures must refuse");
 }
 
 /// Read a matching JSON snapshot without losing frames split across HTTP chunks.
@@ -742,7 +768,7 @@ impl TestApp {
                 login_failure_window_secs: 60,
             },
             plugin: PluginConfig {
-                plugins_dir: options.plugins_dir.clone().unwrap_or_else(fixtures_dir),
+                plugins_dir: plugins_dir(load_plugins, options.plugins_dir.clone(), fixtures_dir()),
                 cache_dir: plugin_cache.path().to_path_buf(),
                 uploads_enabled: !options.plugin_uploads_disabled,
                 ..Default::default()
@@ -836,6 +862,7 @@ impl TestApp {
                         function: "noop".into(),
                     },
                     uses_checker: true,
+                    samples: broccoli_server_sdk::types::SampleCheck::StdioDiff,
                 },
             );
             {

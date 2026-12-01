@@ -19,6 +19,7 @@ pub fn init() -> FnResult<String> {
         "prepare_evaluate_case",
         "on_operation_results",
         true,
+        SampleCheck::StdioDiff,
     )?;
     host.log.info("Batch evaluator registered")?;
     Ok("ok".to_string())

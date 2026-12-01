@@ -1,5 +1,5 @@
-import { useFormat, useTranslation } from '@broccoli/web-sdk/i18n';
-import { Badge } from '@broccoli/web-sdk/ui';
+import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { Badge, Timestamp } from '@broccoli/web-sdk/ui';
 
 import type { DlqMessage } from '@/features/dlq/types';
 import { messageTypeMeta } from '@/features/dlq/utils/messageType';
@@ -11,7 +11,6 @@ interface Props {
 
 export function DlqMessageRow({ message, onClick }: Props) {
   const { t } = useTranslation();
-  const format = useFormat();
   const meta = messageTypeMeta(message.message_type);
   const Icon = meta.icon;
 
@@ -50,7 +49,7 @@ export function DlqMessageRow({ message, onClick }: Props) {
         {message.retry_count}
       </td>
       <td className="p-3 align-top text-xs text-muted-foreground tabular-nums whitespace-nowrap">
-        {format.relative(message.last_failed_at)}
+        <Timestamp value={message.last_failed_at} format="relative" />
       </td>
       <td className="p-3 align-top">
         {message.resolved ? (

@@ -17,6 +17,8 @@ pub struct EvaluatorHandler {
     /// It checks output with the problem's checker, so work it evaluates
     /// needs a checker plugin for the problem's checker format.
     pub uses_checker: bool,
+    /// How its problems' samples are checked.
+    pub samples: broccoli_server_sdk::types::host_io::SampleCheck,
 }
 
 /// The functions an evaluator declared when it registered.
