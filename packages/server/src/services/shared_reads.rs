@@ -31,7 +31,8 @@
 //! older config generation or plugin write epoch is never served: requests
 //! wait for the new one, at most [`WAIT_CAP`]. When the computation they wait
 //! for fails, every one of them is answered "busy, retry" at once rather
-//! than computing again in turn. The answer is compressed once too, when it
+//! than computing again in turn. A plugin's refusal (a client error) is not a
+//! failure: it is the class's answer, kept and shared like any other. The answer is compressed once too, when it
 //! is computed, and served compressed to every client that accepts gzip, so
 //! a burst of thousands of viewers reloading a large board costs no
 //! compression per request.
@@ -90,6 +91,13 @@ pub enum Answer {
     /// The answer depends on who asks: call the handler with the caller's
     /// full request.
     PerViewer,
+    /// The plugin refused the class (a client error): its status and the
+    /// body it refused with, which every viewer of the class, those who
+    /// waited for the computation included, is refused with in turn.
+    Refused {
+        status: u16,
+        body: Option<Arc<serde_json::Value>>,
+    },
 }
 
 impl Answer {
@@ -113,6 +121,7 @@ impl Answer {
             + match self {
                 Answer::Shared { body, gzip, .. } => body.len() + gzip.len(),
                 Answer::PerViewer => 0,
+                Answer::Refused { body, .. } => body.as_ref().map_or(0, |b| b.to_string().len()),
             }
     }
 }
@@ -997,6 +1006,54 @@ mod tests {
                 .all(|o| *o == Err(Unserved::LeaderFailed))
         );
         assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    /// A refusal is the class's answer like any other: the requests that
+    /// waited for its computation get it, not "busy, retry", and it is
+    /// served until it is old instead of computed on every request.
+    #[tokio::test(start_paused = true)]
+    async fn a_refusal_is_shared_with_the_requests_that_waited_for_it() {
+        let reads = SharedReads::default();
+        let request = shared_request(&full_request(None), &[]);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let refused = Answer::Refused {
+            status: 403,
+            body: Some(Arc::new(serde_json::json!({ "code": "HIDDEN" }))),
+        };
+        let (release, released) = tokio::sync::watch::channel(false);
+        let tasks: Vec<_> = (0..8)
+            .map(|_| {
+                let (reads, request, calls, mut released, refused) = (
+                    reads.clone(),
+                    request.clone(),
+                    calls.clone(),
+                    released.clone(),
+                    refused.clone(),
+                );
+                tokio::spawn(async move {
+                    reads
+                        .get_or_compute::<(), _>(
+                            "p",
+                            "h",
+                            &request,
+                            Duration::from_secs(2),
+                            Some(0),
+                            async move || {
+                                calls.fetch_add(1, Ordering::SeqCst);
+                                released.wait_for(|r| *r).await.unwrap();
+                                Ok(refused)
+                            },
+                        )
+                        .await
+                })
+            })
+            .collect();
+        tokio::task::yield_now().await;
+        release.send_replace(true);
+        for task in tasks {
+            assert_eq!(task.await.unwrap(), Ok(refused.clone()));
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
     }
 
     /// A request waits for another's computation at most [`WAIT_CAP`].

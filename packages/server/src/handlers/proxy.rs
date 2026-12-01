@@ -217,6 +217,14 @@ async fn handle_plugin_request_impl(
                     if response.per_viewer {
                         return Ok(Answer::PerViewer);
                     }
+                    // A refusal is the class's answer too: shared with the
+                    // requests waiting for it and kept like any answer.
+                    if StatusCode::from_u16(response.status).is_ok_and(|s| s.is_client_error()) {
+                        return Ok(Answer::Refused {
+                            status: response.status,
+                            body: response.body.map(std::sync::Arc::new),
+                        });
+                    }
                     let (status, body) = plugin_body(&plugin_id, &handler_name, response)?;
                     // Compressing and hashing a large board is CPU work.
                     tokio::task::spawn_blocking(move || Answer::shared(status.as_u16(), body))
@@ -231,6 +239,10 @@ async fn handle_plugin_request_impl(
                 Unserved::Failed(e) => e,
                 Unserved::LeaderFailed | Unserved::Waited => AppError::PluginUnavailable,
             })?;
+        if let Answer::Refused { status, body } = answer {
+            let body = body.map(|body| (*body).clone());
+            return Err(PluginRefusal::from_route_body(&plugin_id, status, body).into());
+        }
         if let Answer::Shared {
             status,
             body,

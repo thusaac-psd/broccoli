@@ -52,6 +52,13 @@ pub fn shared_view(input: String) -> FnResult<String> {
         + 1;
     let entries = serde_json::json!({ "entries": [{ "key": key, "value": calls.to_string() }] });
     unsafe { store_set(entries.to_string())? };
+    if req.query.get("refuse").map(String::as_str) == Some("1") {
+        return Ok(serde_json::json!({
+            "status": 403,
+            "body": { "code": "BOARD_HIDDEN", "message": "hidden" },
+        })
+        .to_string());
+    }
     if req.viewer.is_some() && req.query.get("per_viewer").map(String::as_str) == Some("1") {
         return Ok(serde_json::json!({ "status": 200, "per_viewer": true }).to_string());
     }

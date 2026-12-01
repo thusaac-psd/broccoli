@@ -1225,6 +1225,26 @@ mod shared_reads {
         assert_ne!(early.body["calls"], for_alice.body["calls"]);
     }
 
+    /// A refusal is the class's answer: every viewer of the class gets it,
+    /// computed once, not a computation per request.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_shared_refusal_is_computed_once_for_the_class() {
+        let app = TestApp::spawn_with_plugins().await;
+        let alice = app
+            .create_user_with_role("refuse_alice", "securepass", "contestant")
+            .await;
+        let bob = app
+            .create_user_with_role("refuse_bob", "securepass", "contestant")
+            .await;
+        for token in [&alice, &bob, &alice] {
+            let refused = get(&app, "shared/1?refuse=1", Some(token), None).await;
+            assert_eq!(refused.status, 403, "{}", refused.text);
+            assert_eq!(refused.body["code"], "server-plugin.BOARD_HIDDEN");
+        }
+        let served = get(&app, "shared/1", Some(&alice), None).await;
+        assert_eq!(served.body["calls"], 2, "the refusal was computed once");
+    }
+
     /// A client that holds the answer gets a bodiless 304 for it.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_client_holding_the_answer_is_told_it_is_unchanged() {
