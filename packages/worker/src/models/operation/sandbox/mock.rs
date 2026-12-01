@@ -1,6 +1,6 @@
 use super::capture::{INLINE_OUTPUT_PREVIEW_BYTES, read_text_preview, text_preview_from_bytes};
 use super::error::SandboxError;
-use super::{DirectoryRule, ExecutionResult, RunOptions, SandboxManager, SandboxStatus};
+use super::{DirectoryRule, EnvRule, ExecutionResult, RunOptions, SandboxManager, SandboxStatus};
 use async_trait::async_trait;
 use std::collections::HashMap;
 use std::fs::OpenOptions;
@@ -40,6 +40,35 @@ where
         }
     }
     preview
+}
+
+/// The default environment of a step that names no rules, as isolate gives
+/// it: `PATH`, never the worker's own variables (its secrets among them).
+const DEFAULT_PATH: &str = "/usr/local/bin:/usr/bin:/bin";
+
+/// Gives `command` the environment `rules` describe and nothing else, as
+/// isolate does.
+fn apply_env_rules(command: &mut Command, rules: &[EnvRule]) {
+    command.env_clear();
+    if rules.is_empty() {
+        command.env("PATH", DEFAULT_PATH);
+        return;
+    }
+    for rule in rules {
+        match rule {
+            EnvRule::Inherit(name) => {
+                if let Some(value) = std::env::var_os(name) {
+                    command.env(name, value);
+                }
+            }
+            EnvRule::Set(name, value) => {
+                command.env(name, value);
+            }
+            EnvRule::FullEnv => {
+                command.envs(std::env::vars_os());
+            }
+        }
+    }
 }
 
 /// Kills every process left in the process group a step's main process led.
@@ -460,6 +489,7 @@ impl SandboxManager for MockSandboxManager {
         let mut command = Command::new(&rewritten_argv[0]);
         command.args(rewritten_argv.iter().skip(1));
         command.current_dir(&sandbox_path);
+        apply_env_rules(&mut command, &run_options.env_rules);
 
         Self::apply_directory_rules(&sandbox_path, &run_options.directory_rules).await?;
 
@@ -673,6 +703,48 @@ mod tests {
         manager.remove_sandbox("nul-test").await.unwrap();
 
         assert_eq!(result.stdout, "a\0b");
+    }
+
+    /// Like isolate, a step sees only the environment its rules give it, never
+    /// the worker's: `PATH` alone when it names none.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_step_sees_only_the_environment_its_rules_give_it() {
+        let manager = MockSandboxManager::new(std::env::temp_dir().join(format!(
+            "broccoli-mock-sandbox-env-test-{}",
+            std::process::id()
+        )));
+        manager.create_sandbox(Some("env-test")).await.unwrap();
+        let print = |rules: Vec<EnvRule>| RunOptions {
+            env_rules: rules,
+            ..RunOptions::default()
+        };
+        let argv = vec![
+            "/bin/sh".to_string(),
+            "-c".to_string(),
+            "printf '%s|%s|%s' \"$PATH\" \"${HOME-unset}\" \"${BROCCOLI_MOCK_SET-unset}\""
+                .to_string(),
+        ];
+
+        let bare = manager
+            .execute("env-test", argv.clone(), &print(vec![]))
+            .await
+            .unwrap();
+        let set = manager
+            .execute(
+                "env-test",
+                argv,
+                &print(vec![
+                    EnvRule::Set("PATH".into(), "/bin".into()),
+                    EnvRule::Set("BROCCOLI_MOCK_SET".into(), "yes".into()),
+                ]),
+            )
+            .await
+            .unwrap();
+        manager.remove_sandbox("env-test").await.unwrap();
+
+        assert_eq!(bare.stdout, "/usr/local/bin:/usr/bin:/bin|unset|unset");
+        assert_eq!(set.stdout, "/bin|unset|yes");
     }
 
     /// Like isolate, which kills every process of a box once its main
