@@ -1,4 +1,4 @@
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant};
@@ -288,20 +288,50 @@ impl WorkerRuntime {
 
 /// The entries this worker holds, read but not yet settled. They are
 /// refreshed every [`mq::REFRESH_INTERVAL`] so no other worker reclaims them.
+/// An entry is [`Phase::Running`] (buffered or running) until the worker
+/// sends its settle, then [`Phase::Settling`] until the settle returns.
 #[derive(Clone, Default)]
-struct Held(Arc<StdMutex<HashSet<EntryRef>>>);
+struct Held(Arc<StdMutex<HashMap<EntryRef, Phase>>>);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    Running,
+    Settling,
+}
 
 impl Held {
     fn insert(&self, entry: &EntryRef) {
-        self.0.lock().unwrap().insert(entry.clone());
+        self.0.lock().unwrap().insert(entry.clone(), Phase::Running);
     }
 
     fn remove(&self, entry: &EntryRef) {
         self.0.lock().unwrap().remove(entry);
     }
 
+    /// The worker is about to settle `entry`: from here on the entry may
+    /// leave the group by the worker's own hand.
+    fn settling(&self, entry: &EntryRef) {
+        if let Some(phase) = self.0.lock().unwrap().get_mut(entry) {
+            *phase = Phase::Settling;
+        }
+    }
+
     fn snapshot(&self) -> Vec<EntryRef> {
-        self.0.lock().unwrap().iter().cloned().collect()
+        self.0.lock().unwrap().keys().cloned().collect()
+    }
+
+    /// Of `gone`, the entries a refresh found this worker no longer owns, the
+    /// ones another consumer took: still running here. One the worker was
+    /// settling, or has settled, left by its own settle. Those taken are no
+    /// longer held.
+    fn taken_over(&self, gone: Vec<EntryRef>) -> Vec<EntryRef> {
+        let mut held = self.0.lock().unwrap();
+        gone.into_iter()
+            .filter(|entry| match held.get(entry) {
+                Some(Phase::Running) => held.remove(entry).is_some(),
+                Some(Phase::Settling) | None => false,
+            })
+            .collect()
     }
 
     /// Stop holding `entry` when the guard drops, however its task ends.
@@ -483,12 +513,14 @@ pub async fn run_consume_loop<F, Fut>(
                 error!(entry = %entry.id, "Task handler panicked; abandoning the task");
                 Settlement::Abandon
             });
+            held.settling(&entry);
             settle(&tasks, &entry, settlement).await;
         });
     }
 
     info!("Shutdown signaled; no longer consuming. Draining in-flight tasks");
     for delivery in buffer.drain(..) {
+        held.settling(&delivery.entry);
         match tasks.requeue(&delivery).await {
             Ok(Settled::Done | Settled::HandedOver) => {}
             Err(e) => {
@@ -540,20 +572,28 @@ async fn refresh_held(tasks: GroupConsumer<Task>, held: Held) {
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         ticker.tick().await;
-        let entries = held.snapshot();
-        if entries.is_empty() {
-            continue;
-        }
-        match tasks.refresh(&entries).await {
-            Ok(lost) => {
-                for entry in lost {
-                    warn!(entry = %entry.id, "Another worker took over a task this worker still holds");
-                    held.remove(&entry);
-                }
-            }
-            Err(e) => warn!(error = %e, "Refreshing held tasks failed"),
+        if let Err(e) = refresh_once(&tasks, &held).await {
+            warn!(error = %e, "Refreshing held tasks failed");
         }
     }
+}
+
+/// Refresh every held entry once and report the ones another worker took,
+/// returning the entries the refresh found gone and, of those, the taken.
+async fn refresh_once(
+    tasks: &GroupConsumer<Task>,
+    held: &Held,
+) -> Result<(Vec<EntryRef>, Vec<EntryRef>), mq::MqError> {
+    let entries = held.snapshot();
+    if entries.is_empty() {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    let gone = tasks.refresh(&entries).await?;
+    let taken = held.taken_over(gone.clone());
+    for entry in &taken {
+        warn!(entry = %entry.id, "Another worker took over a task this worker still holds");
+    }
+    Ok((gone, taken))
 }
 
 async fn wait_for_shutdown(flag: &Arc<AtomicBool>) {
@@ -719,6 +759,72 @@ mod tests {
             (depths[0].unread, depths[0].pending),
             (0, 0),
             "acknowledged tasks are gone"
+        );
+    }
+
+    /// Over a slow link the refresh's snapshot and the worker's own settle
+    /// overlap: the settle lands first and the refresh finds the entry gone.
+    /// That is the worker's settle, not a takeover; an entry another worker
+    /// reclaimed while this one still runs it is.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_refresh_reports_a_takeover_only_for_an_entry_still_running_here() {
+        let (_container, url) = common::test_util::redis().await;
+        let port: u16 = url.rsplit(':').next().unwrap().parse().unwrap();
+        let link = common::test_util::link::Link::start(([127, 0, 0, 1], port).into()).await;
+        link.set_one_way_delay(Duration::from_millis(40));
+        let mq = Mq::connect(&link.url_for(&url, port), "ops").await.unwrap();
+        let tasks = mq.task_consumer("w");
+        tasks.ensure_groups().await.unwrap();
+        for id in ["settled", "taken"] {
+            mq.publish_task(&task(id), None).await.unwrap();
+        }
+        let held = Held::default();
+        let read = tasks.reader().read(2).await.unwrap();
+        let entry = |id: &str| {
+            read.iter()
+                .find(|d| d.payload.as_ref().unwrap().id == id)
+                .unwrap()
+                .entry
+                .clone()
+        };
+        let (settled, taken) = (entry("settled"), entry("taken"));
+        held.insert(&settled);
+        held.insert(&taken);
+
+        // Another worker reclaims "taken" after it idled past the threshold.
+        let direct = Mq::connect(&url, "ops").await.unwrap();
+        let mut admin = redis::Client::open(url.as_str())
+            .unwrap()
+            .get_multiplexed_async_connection()
+            .await
+            .unwrap();
+        common::test_util::age_entry(
+            &mut admin,
+            &taken.stream,
+            mq::WORKERS_GROUP,
+            "w",
+            &taken.id,
+            mq::CLAIM_IDLE + Duration::from_secs(1),
+        )
+        .await;
+        let reclaimed = direct.task_consumer("w2").reclaim(1).await.unwrap();
+        assert_eq!(reclaimed.len(), 1);
+
+        // The worker settles "settled" and refreshes on the same connection:
+        // the settle reaches Redis first.
+        held.settling(&settled);
+        let (acked, refreshed) = tokio::join!(tasks.ack(&settled), refresh_once(&tasks, &held));
+        assert_eq!(acked.unwrap(), Settled::Done);
+        let (mut gone, taken_over) = refreshed.unwrap();
+        gone.sort_by(|a, b| a.id.cmp(&b.id));
+        let mut both = vec![settled.clone(), taken.clone()];
+        both.sort_by(|a, b| a.id.cmp(&b.id));
+        assert_eq!(gone, both, "the refresh ran after the settle landed");
+        assert_eq!(taken_over, vec![taken.clone()], "only the reclaimed entry");
+        assert_eq!(
+            held.snapshot(),
+            vec![settled],
+            "a taken entry is no longer held"
         );
     }
 
