@@ -280,9 +280,17 @@ pub async fn read(db: &DatabaseConnection) -> Result<FleetView, DbErr> {
     let replicas = rows
         .into_iter()
         .map(|row| LiveReplica {
-            // A row this version cannot parse (written by a newer one) still
-            // counts as a live replica, reporting nothing.
-            plugins: serde_json::from_value(row.plugins).unwrap_or_default(),
+            // A row this version cannot parse (written by a newer one, during
+            // a rolling upgrade) still counts as a live replica, reporting
+            // nothing. It is read on every readiness probe, so it logs at
+            // debug, not once per probe at warn.
+            plugins: match serde_json::from_value(row.plugins) {
+                Ok(plugins) => plugins,
+                Err(e) => {
+                    tracing::debug!(server_id = %row.server_id, error = %e, "A live replica's plugin report does not parse; it reports nothing");
+                    Default::default()
+                }
+            },
             server_id: row.server_id,
             state_at: row.state_at,
         })

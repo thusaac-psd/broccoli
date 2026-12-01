@@ -247,11 +247,19 @@ async fn usable_connections(db: &DatabaseConnection) -> Result<u32, DbErr> {
 /// one slot with its blobs in the database.
 fn worker_connections<'a>(payloads: impl Iterator<Item = &'a str>) -> u32 {
     payloads
-        .map(|payload| {
-            serde_json::from_str::<common::worker::HeartbeatPayload>(payload)
-                .map(|p| p.database_connections.min(WORKER_CONNECTIONS_CAP))
-                .unwrap_or_else(|_| common::worker::database_connections(1))
-        })
+        .map(
+            |payload| match serde_json::from_str::<common::worker::HeartbeatPayload>(payload) {
+                Ok(p) => p.database_connections.min(WORKER_CONNECTIONS_CAP),
+                Err(e) => {
+                    tracing::warn!(
+                        error = %e,
+                        "A live worker's heartbeat does not parse; counting it as one slot \
+                         with its blobs in the database"
+                    );
+                    common::worker::database_connections(1)
+                }
+            },
+        )
         .fold(0u32, u32::saturating_add)
 }
 

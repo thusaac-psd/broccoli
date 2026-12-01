@@ -846,12 +846,14 @@ async fn try_recheck(
         // missing here would leave a mark naming these, so the two would hand
         // the problem back and forth. The mark names both, for a replica that
         // loads them all.
-        let claimed: BTreeSet<String> = row
-            .config_recheck
-            .as_ref()
-            .and_then(|mark| serde_json::from_value(mark.clone()).ok())
-            .unwrap_or_default();
-        outcome.undecided.extend(claimed);
+        if let Some(mark) = &row.config_recheck {
+            let claimed: BTreeSet<String> = serde_json::from_value(mark.clone()).map_err(|e| {
+                AppError::Internal(format!(
+                    "Problem {problem_id}'s config recheck mark does not parse: {e}"
+                ))
+            })?;
+            outcome.undecided.extend(claimed);
+        }
     }
     let record = match claim {
         // A change that can only resolve issues never sets the flag.

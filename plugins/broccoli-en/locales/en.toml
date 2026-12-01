@@ -1360,6 +1360,7 @@
 'apiError.JUDGED_ON_OTHER_INPUTS' = "This version was judged against test data, limits, a checker or files the problem has changed since."
 'apiError.CONFIG_WOULD_BREAK' = "This change would break settings that refer to this problem's test cases."
 'apiError.CHECKER_SOURCE_UNSUPPORTED' = "This problem's checker format takes no checker source."
+'apiError.SUBMISSION_FORMAT_BROKEN' = "This problem's stored submission format is broken. An administrator needs to save it again."
 'apiError.STORAGE_UNAVAILABLE' = "File storage is unavailable right now. Try again in a moment."
 'apiError.DATABASE_UNAVAILABLE' = "The server's database is unavailable right now. Try again in a moment."
 'apiError.DATABASE_BUSY' = "The server is busy right now. Try again in a moment."

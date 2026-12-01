@@ -114,9 +114,16 @@ pub fn spawn(
 /// ([`HeartbeatPayload::capacity`]).
 pub fn announce_capacity(claim: NodeClaim) -> NodeClaim {
     claim.announce_changes(|payload| {
-        serde_json::from_value::<HeartbeatPayload>(payload.clone())
-            .map(|p| serde_json::json!(p.capacity()))
-            .unwrap_or_default()
+        match serde_json::from_value::<HeartbeatPayload>(payload.clone()) {
+            Ok(p) => serde_json::json!(p.capacity()),
+            // The worker writes its own payload, so this is a bug: its
+            // capacity changes go unannounced (servers still read every
+            // heartbeat), and the log says why.
+            Err(e) => {
+                tracing::error!(error = %e, "The worker's own heartbeat does not parse");
+                serde_json::Value::Null
+            }
+        }
     })
 }
 
