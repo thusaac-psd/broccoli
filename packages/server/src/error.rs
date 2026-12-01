@@ -103,6 +103,9 @@ pub enum AppError {
     /// may not act in it (submit, run code) until they do.
     ContestNotRegistered,
     NotFound(String),
+    /// The record exists, but storage holds none of the content it names
+    /// (`StorageError::NotFound`): the data is lost, not the record.
+    ContentMissing(String),
     MethodNotAllowed,
     Conflict(String),
     /// The usernames an active account already holds (case-insensitively).
@@ -322,6 +325,9 @@ impl AppError {
                 ),
             ),
             AppError::NotFound(msg) => (StatusCode::NOT_FOUND, simple(HostCode::NotFound, msg)),
+            AppError::ContentMissing(msg) => {
+                (StatusCode::NOT_FOUND, simple(HostCode::ContentMissing, msg))
+            }
             AppError::MethodNotAllowed => (
                 StatusCode::METHOD_NOT_ALLOWED,
                 simple(
@@ -761,7 +767,10 @@ impl From<redis::RedisError> for AppError {
 impl From<StorageError> for AppError {
     fn from(err: StorageError) -> Self {
         match err {
-            StorageError::NotFound(_) => AppError::NotFound(err.to_string()),
+            StorageError::NotFound(_) => {
+                tracing::warn!("Stored content is missing: {err}");
+                AppError::ContentMissing("This content is missing from storage".into())
+            }
             StorageError::SizeLimitExceeded { .. } => AppError::Validation(err.to_string()),
             StorageError::InvalidHash(_) => AppError::Validation(err.to_string()),
             StorageError::Io(_) => AppError::Internal(err.to_string()),

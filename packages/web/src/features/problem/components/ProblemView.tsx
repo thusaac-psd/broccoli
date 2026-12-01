@@ -12,6 +12,9 @@ import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { PROBLEM_EDIT, SYSTEM_ADMIN } from '@broccoli/web-sdk/permissions';
 import {
   isProblemContentQuery,
+  type StoredText,
+  storedTextOf,
+  storedTextStateKey,
   useProblemPresentation,
 } from '@broccoli/web-sdk/problem';
 import type { SubmissionSummary } from '@broccoli/web-sdk/submission';
@@ -36,6 +39,7 @@ import { useRestoreSubmissionScroll } from '@/features/submission/hooks/use-subm
 import { useSubmissions } from '@/features/submission/hooks/use-submissions';
 
 import { fetchProblem, fetchSampleCase } from '../api/problem-scope';
+import type { SampleContentMap } from '../utils/sample-contents';
 import { problemClosed, submitClosure } from '../utils/submit-closure';
 import { ProblemCodingTab } from './ProblemCodingTab';
 import { ProblemContentTabs, type ProblemViewTab } from './ProblemContentTabs';
@@ -45,7 +49,6 @@ import { ProblemViewHeader } from './ProblemViewHeader';
 
 const INLINE_SAMPLE_MAX_SIZE = 1024;
 const RECENT_SUBMISSION_OVERVIEW_COUNT = 3;
-type SampleContentMap = Record<number, { input?: string; output?: string }>;
 
 const NO_SAMPLE_CONTENTS: SampleContentMap = {};
 type CopiedNotice = { text: string; top: number; left: number } | null;
@@ -293,7 +296,12 @@ export default function ProblemView({
         return;
       }
 
-      const content = type === 'input' ? data.input : data.expected_output;
+      const body = type === 'input' ? data.input : data.expected_output;
+      const content = storedTextOf(body);
+      if (content === undefined) {
+        toast.error(t(storedTextStateKey(body) ?? 'problem.sampleLoadFailed'));
+        return;
+      }
       const ext = type === 'input' ? 'in' : 'out';
       const fileName = `sample${sampleIndex}.${ext}`;
       const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
@@ -314,10 +322,10 @@ export default function ProblemView({
       sampleIndex: number,
       type: 'input' | 'output',
       anchorEl: HTMLElement,
-      inlineContent?: string,
+      inlineContent?: StoredText,
     ) => {
-      let content = inlineContent;
-      if (content === undefined) {
+      let body = inlineContent;
+      if (body === undefined) {
         let data;
         try {
           data = await getSampleCaseData(tcId);
@@ -325,7 +333,12 @@ export default function ProblemView({
           toast.error(errorMessage(err, t('problem.sampleLoadFailed')));
           return;
         }
-        content = type === 'input' ? data.input : data.expected_output;
+        body = type === 'input' ? data.input : data.expected_output;
+      }
+      const content = storedTextOf(body);
+      if (content === undefined) {
+        toast.error(t(storedTextStateKey(body) ?? 'problem.sampleLoadFailed'));
+        return;
       }
 
       try {
