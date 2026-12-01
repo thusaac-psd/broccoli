@@ -192,10 +192,8 @@ pub fn interpret_result(
             problem_failure,
         };
     let detail = || truncate(&mgr_sandbox.stderr, "manager error");
-    // A manager that ran out of time or memory may have been waiting on or
-    // buffering a contestant's output, and a sandbox fault or a step that
-    // never ran says nothing about the manager: the platform judges these
-    // again.
+    // A sandbox fault or a step that never ran says nothing about the
+    // manager: the platform judges these again.
     let judged_again =
         |how: &str| manager_failed(Verdict::SystemError, format!("{how}: {}", detail()), None);
     let left_early = || {
@@ -268,9 +266,15 @@ pub fn interpret_result(
             let message = format!("{failure}: {}", detail());
             return own_failure(failure, message);
         }
-        RunOutcome::TimedOut => return judged_again("Manager timed out"),
+        // It outlives every contestant (`config::manager_limits`), so it ran
+        // out on its own, after its contestants were done.
+        RunOutcome::TimedOut => {
+            let failure = "Manager timed out".to_string();
+            return own_failure(failure.clone(), format!("{failure}: {}", detail()));
+        }
         RunOutcome::MemoryLimitExceeded => {
-            return judged_again("Manager exceeded its memory limit");
+            let failure = "Manager exceeded its memory limit".to_string();
+            return own_failure(failure.clone(), format!("{failure}: {}", detail()));
         }
         RunOutcome::SandboxFault => {
             return judged_again("Manager sandbox reported an internal error");
@@ -617,11 +621,6 @@ mod tests {
                 ended(SandboxStatus::InternalError, None, "cgroup gone"),
             ),
             (
-                "run timed out",
-                false,
-                ended(SandboxStatus::TimedOut, None, ""),
-            ),
-            (
                 "run never ran",
                 false,
                 ended(SandboxStatus::Unknown, None, ""),
@@ -631,6 +630,23 @@ mod tests {
                 interpret_result(42, &manager_run(success, sandbox), 1, ManagerProtocol::Cms);
             assert_eq!(verdict.verdict, Verdict::SystemError, "{name}");
             assert_eq!(verdict.problem_failure, None, "{name}: {verdict:?}");
+        }
+
+        // Out of time or memory once its contestants have finished, the
+        // manager failed on its own: it outlives every contestant, so it was
+        // not left waiting on one, and every attempt repeats the failure.
+        let out_of_memory = ExecutionResult {
+            cg_oom_killed: true,
+            ..ended(SandboxStatus::Signaled, None, "")
+        };
+        for (name, sandbox) in [
+            ("run timed out", ended(SandboxStatus::TimedOut, None, "")),
+            ("run out of memory", out_of_memory),
+        ] {
+            let verdict =
+                interpret_result(42, &manager_run(false, sandbox), 1, ManagerProtocol::Cms);
+            assert_eq!(verdict.verdict, Verdict::SystemError, "{name}");
+            assert!(verdict.problem_failure.is_some(), "{name}: {verdict:?}");
         }
 
         let lost = OperationResult {
