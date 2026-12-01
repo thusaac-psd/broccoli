@@ -2,7 +2,7 @@ use broccoli_server_sdk::permissions as perm;
 use chrono::{Duration, TimeZone, Utc};
 use common::{SubmissionStatus, Verdict};
 use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set};
-use serde_json::json;
+use serde_json::{Value, json};
 use server::entity::{
     contest, plugin_storage, submission, submission_judgement, test_case_result, user,
 };
@@ -1253,4 +1253,99 @@ async fn icpc_a_frozen_board_stays_live_after_the_end_until_it_is_revealed() {
         .await;
     assert_eq!(board.status, 200, "{}", board.text);
     assert_eq!(board.body["live"], json!(false), "final: {}", board.text);
+}
+
+/// A frozen board is one board for every participant: it shows each team's
+/// frozen-window results as pending, the viewer's own too, and says that the
+/// viewer's own row is read apart. That row (`standings/own`) holds the
+/// caller's own results and no other team's: no participant sees another's
+/// frozen-window results, whichever of the two they read.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_frozen_board_is_shared_and_each_participant_reads_only_their_own_frozen_results() {
+    let app = E2eTestApp::spawn().await;
+    let admin = app
+        .create_user_with_role("icpc_shared_freeze_admin", "password", "admin")
+        .await;
+    let alice = app
+        .create_authenticated_user("icpc_shared_freeze_a", "password")
+        .await;
+    let bob = app
+        .create_authenticated_user("icpc_shared_freeze_b", "password")
+        .await;
+    let problem_id = app.create_problem(&admin, "Shared Freeze").await;
+    app.create_test_case(problem_id, &admin).await;
+    let contest_id = app
+        .create_typed_contest(&admin, "Shared Freeze Contest", "icpc", true, true)
+        .await;
+    app.add_problem_to_contest(contest_id, problem_id, &admin)
+        .await;
+    app.register_for_contest(contest_id, &alice).await;
+    app.register_for_contest(contest_id, &bob).await;
+    let start = open_icpc_freeze_window(&app, contest_id, &admin).await;
+    let alice_id = user_id_by_username(&app, "icpc_shared_freeze_a").await;
+    let bob_id = user_id_by_username(&app, "icpc_shared_freeze_b").await;
+    // Both solve the problem inside the freeze (it opens 6 minutes in).
+    for (user, minute) in [(alice_id, 7), (bob_id, 7)] {
+        seed_current_icpc_submission(
+            &app,
+            user,
+            problem_id,
+            contest_id,
+            Verdict::Accepted,
+            start + Duration::minutes(minute),
+            1,
+        )
+        .await;
+    }
+    let board_path = format!("/api/v1/p/icpc/api/plugins/icpc/contests/{contest_id}/standings");
+    let own_path = format!("{board_path}/own");
+    let cell = |board: &Value, user: i32| -> Value {
+        board["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["user_id"] == user)
+            .map(|row| row["problems"]["A"].clone())
+            .unwrap_or(Value::Null)
+    };
+
+    let for_alice = app.get_with_token(&board_path, &alice).await;
+    assert_eq!(for_alice.status, 200, "{}", for_alice.text);
+    let for_bob = app.get_with_token(&board_path, &bob).await;
+    assert_eq!(for_alice.text, for_bob.text, "one board for both");
+    assert_eq!(for_alice.headers["etag"], for_bob.headers["etag"]);
+    assert_eq!(for_alice.body["frozen"], true);
+    assert_eq!(for_alice.body["own_row_separate"], true);
+    for user in [alice_id, bob_id] {
+        assert_eq!(
+            cell(&for_alice.body, user)["solved"],
+            false,
+            "{}",
+            for_alice.text
+        );
+        assert_eq!(
+            cell(&for_alice.body, user)["pending"],
+            1,
+            "{}",
+            for_alice.text
+        );
+    }
+
+    for (token, me, peer) in [(&alice, alice_id, bob_id), (&bob, bob_id, alice_id)] {
+        let own = app.get_with_token(&own_path, token).await;
+        assert_eq!(own.status, 200, "{}", own.text);
+        assert!(
+            own.headers.get("etag").is_none(),
+            "an own row is never shared"
+        );
+        let rows = own.body["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 1, "{}", own.text);
+        assert_eq!(cell(&own.body, me)["solved"], true, "{}", own.text);
+        assert_eq!(cell(&own.body, peer), Value::Null, "{}", own.text);
+    }
+
+    // Staff see the true board, which is not the participants'.
+    let staff = app.get_with_token(&board_path, &admin).await;
+    assert_eq!(staff.body["own_row_separate"], false);
+    assert_eq!(cell(&staff.body, bob_id)["solved"], true, "{}", staff.text);
 }
