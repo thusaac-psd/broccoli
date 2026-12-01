@@ -202,8 +202,8 @@ impl PluginSet {
 }
 
 /// What a plugin directory holds that the server never reads: build output,
-/// installed packages and the plugin's own tests.
-const NOT_SERVED: [&str; 3] = ["target", "node_modules", "e2e"];
+/// installed packages and the plugin's own tests and their data.
+const NOT_SERVED: [&str; 4] = ["target", "node_modules", "e2e", "tests"];
 
 fn link_tree(from: &Path, to: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(to)?;
