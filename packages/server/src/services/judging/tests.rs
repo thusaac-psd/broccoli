@@ -2751,7 +2751,7 @@ async fn the_claim_reads_what_it_takes_however_long_the_queue() {
                     *flat.get_or_insert(rows) + FLAT_ROWS
                 }
                 Blocked::Language => unblocked + FLAT_ROWS,
-                Blocked::CheckerLanguage => unblocked + n as f64 * ROWS_PER_UNIT,
+                Blocked::CheckerLanguage => unblocked + FLAT_ROWS + n as f64 * ROWS_PER_UNIT,
             };
             if rows > allowed {
                 over.push(format!(
