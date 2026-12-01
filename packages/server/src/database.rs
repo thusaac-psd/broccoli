@@ -154,9 +154,15 @@ impl PoolSizes {
         }
     }
 
-    /// Every connection a server with these pools holds at most.
+    /// Every connection a server with these pools holds at most: the
+    /// plugin pools keep up to [`crate::plugin_db::KEEP_SLACK`] past their
+    /// permits while the budget is busy.
     pub fn connections(&self) -> u32 {
-        self.main + self.plugin + self.host_fn + SERVER_UNPOOLED_CONNECTIONS
+        self.main
+            + self.plugin
+            + crate::plugin_db::KEEP_SLACK
+            + self.host_fn
+            + SERVER_UNPOOLED_CONNECTIONS
     }
 
     /// These pools, shrunk in proportion where they hold more than `share`
@@ -428,17 +434,17 @@ mod pool_size_tests {
         assert_eq!((small.main, small.plugin, small.host_fn), (16, 2, 4));
         let large = PoolSizes::derive(128, 256);
         assert_eq!((large.main, large.plugin, large.host_fn), (40, 12, 16));
-        assert_eq!(large.connections(), 70);
+        assert_eq!(large.connections(), 78);
     }
 
     #[test]
     fn the_shipped_max_connections_fits_the_documented_fleet() {
-        // 500 less the 3 superuser slots; five servers, thirty workers.
+        // 550 less the 3 superuser slots; five servers, thirty workers.
         let fleet = Fleet {
             other_servers: 4,
             worker_connections: 30 * common::worker::database_connections(1),
         };
-        let share = server_share(497, fleet);
+        let share = server_share(547, fleet);
         let large = PoolSizes::derive(128, 256);
         assert_eq!(large.fit(share), Some(large), "share {share}");
     }
@@ -446,7 +452,7 @@ mod pool_size_tests {
     #[test]
     fn pools_shrink_to_the_share_and_keep_the_floor() {
         let wanted = PoolSizes::derive(4, 64);
-        assert_eq!(wanted.connections(), 16 + 16 + 12 + 2);
+        assert_eq!(wanted.connections(), 16 + 16 + 8 + 12 + 2);
         let fitted = wanted.fit(30).expect("above the floor");
         assert!(fitted.connections() <= 30, "{fitted:?}");
         assert!(

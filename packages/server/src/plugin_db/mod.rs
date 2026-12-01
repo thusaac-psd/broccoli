@@ -24,11 +24,17 @@
 //!   statements left behind (`SESSION_RESET`);
 //! - a connection released while the pools hold more than `budget` (first
 //!   uses racing past that check, or a connection still on its way back to
-//!   its pool, which sqlx does from a task of its own) is closed instead of
-//!   kept idle once a permit is free, so once the budget is no longer busy
-//!   and released connections are back the pools hold at most `budget`.
-//!   While every permit is taken it is kept: the next caller reuses it, and
-//!   a busy budget never opens a connection per statement.
+//!   its pool, which sqlx does from a task of its own) is kept only while
+//!   a call holds a permit and the pools hold at most `budget` plus
+//!   [`KEEP_SLACK`]: the next caller reuses it, so a busy budget never opens
+//!   a connection per statement. Otherwise it is closed;
+//! - once no call holds a permit, the pools close the idle connections they
+//!   hold past `budget`.
+//!
+//! So the pools hold at most `budget` plus [`KEEP_SLACK`] connections while
+//! the budget is busy (plus the transactions calls hold open, each at most
+//! `MAX_OPEN_TXNS_PER_PLUGIN` for a plugin), and return to `budget` once it
+//! is not. [`crate::database::PoolSizes::connections`] counts that peak.
 
 mod client_endpoint;
 pub mod schema;
@@ -43,6 +49,10 @@ use plugin_core::manifest::SqlReadScope;
 use plugin_core::pool::Liveness;
 use sea_orm::{ConnectionTrait, DbBackend, DbErr, Statement};
 use tokio::sync::{OnceCell, OwnedSemaphorePermit, Semaphore};
+
+/// Connections past the budget the pools keep while the budget is busy:
+/// one per transaction a call may hold open beside its statement.
+pub const KEEP_SLACK: u32 = crate::host_funcs::sql::MAX_OPEN_TXNS_PER_PLUGIN as u32;
 
 /// Every plugin's SQL pool, built on first use. Clones share the pools.
 #[derive(Clone)]
@@ -224,13 +234,48 @@ impl SqlCall {
 /// the shared budget. A transaction keeps the permit until it ends.
 pub struct Lease {
     pub db: DatabaseConnection,
-    pub permit: Arc<OwnedSemaphorePermit>,
+    pub permit: Arc<Permit>,
     /// How a statement of this lease is stopped once cut.
     pub cut_by: CutBy,
     /// The call already held its permit (a transaction or a statement of
     /// its own is open): a wait for a connection now is one the call made
     /// itself ([`Unavailable::SelfHeld`]).
     pub reused: bool,
+}
+
+/// One of the budget's permits. When its last holder lets it go and no other
+/// call holds one, the pools close the idle connections they hold past the
+/// budget, so they return to it once the budget is no longer busy.
+#[derive(Debug)]
+pub struct Permit {
+    permit: Option<OwnedSemaphorePermit>,
+    pools: Weak<Inner>,
+}
+
+impl Permit {
+    /// A permit of no pools: dropping it closes nothing.
+    #[cfg(test)]
+    pub fn detached(permit: OwnedSemaphorePermit) -> Self {
+        Self {
+            permit: Some(permit),
+            pools: Weak::new(),
+        }
+    }
+}
+
+impl Drop for Permit {
+    fn drop(&mut self) {
+        drop(self.permit.take());
+        let Some(pools) = self.pools.upgrade() else {
+            return;
+        };
+        if pools.idle_budget()
+            && pools.open() > pools.budget
+            && let Ok(runtime) = tokio::runtime::Handle::try_current()
+        {
+            runtime.spawn(async move { pools.trim().await });
+        }
+    }
 }
 
 impl Lease {
@@ -254,10 +299,10 @@ impl Lease {
 /// The permits a call tree holds, kept in its [`CallLocals`] while any of its
 /// leases or transactions holds them, keyed by the budget they belong to.
 #[derive(Default)]
-struct HeldPermits(Vec<(Weak<Semaphore>, Weak<OwnedSemaphorePermit>)>);
+struct HeldPermits(Vec<(Weak<Semaphore>, Weak<Permit>)>);
 
 impl HeldPermits {
-    fn live(&mut self, budget: &Arc<Semaphore>) -> Option<Arc<OwnedSemaphorePermit>> {
+    fn live(&mut self, budget: &Arc<Semaphore>) -> Option<Arc<Permit>> {
         self.0.retain(|(_, permit)| permit.strong_count() > 0);
         self.0
             .iter()
@@ -265,7 +310,7 @@ impl HeldPermits {
             .and_then(|(_, permit)| permit.upgrade())
     }
 
-    fn hold(&mut self, budget: &Arc<Semaphore>, permit: &Arc<OwnedSemaphorePermit>) {
+    fn hold(&mut self, budget: &Arc<Semaphore>, permit: &Arc<Permit>) {
         self.0
             .push((Arc::downgrade(budget), Arc::downgrade(permit)));
     }
@@ -430,7 +475,10 @@ impl PluginSqlPools {
                     .await
                     .map_err(|_| Unavailable::Busy)?
                     .map_err(|_| Unavailable::Busy)?;
-                let permit = Arc::new(permit);
+                let permit = Arc::new(Permit {
+                    permit: Some(permit),
+                    pools: Arc::downgrade(&self.inner),
+                });
                 if let Some(locals) = locals {
                     locals.with(|held: &mut HeldPermits| held.hold(budget, &permit));
                 }
@@ -674,16 +722,35 @@ impl Inner {
     }
 
     /// Whether a connection returning to its pool stays open. It does while
-    /// the pools hold at most `budget`, and while every permit is taken: a
-    /// caller holds or waits for each, and the connection is the one the
-    /// next of them reuses. A call gives its permit back as soon as its
-    /// statement ends, before its connection is back (sqlx returns it from a
-    /// task of its own), so the next caller finds no idle connection and
-    /// opens one; closing the returning connection then would cost the
-    /// database a process and a login for every statement of a busy budget.
-    /// Once a permit is free the pools close what they hold past `budget`.
+    /// the pools hold at most `budget`, and while a call holds a permit and
+    /// they hold at most `budget` plus [`KEEP_SLACK`]: under load a freed
+    /// permit is taken again at once, and the connection is the one its next
+    /// holder reuses. A call gives its permit back as soon as its statement ends,
+    /// before its connection is back (sqlx returns it from a task of its
+    /// own), so the next caller finds no idle connection and opens one;
+    /// closing the returning connection then would cost the database a
+    /// process and a login for every statement of a busy budget. Once no
+    /// call holds a permit the pools close the idle ones past `budget`
+    /// ([`Inner::trim`]).
     fn keeps_released(&self) -> bool {
-        self.open() <= self.budget || self.leases.available_permits() == 0
+        let open = self.open();
+        open <= self.budget || (!self.idle_budget() && open <= self.budget + KEEP_SLACK)
+    }
+
+    /// Whether no call holds a permit: the budget is no longer busy.
+    fn idle_budget(&self) -> bool {
+        self.leases.available_permits() >= self.budget as usize
+    }
+
+    /// Close idle connections while the pools hold more than `budget` and no
+    /// call holds a permit. While calls hold some, a permit freed for a moment
+    /// is taken again at once, and the idle connections are the ones those
+    /// calls reuse: closing them would cost a login per statement again.
+    async fn trim(&self) {
+        let past_budget = || self.open() > self.budget && self.idle_budget();
+        for (_, db) in self.built() {
+            while past_budget() && db.close_idle().await {}
+        }
     }
 
     /// Close an idle connection of another plugin when `plugin_id` would
