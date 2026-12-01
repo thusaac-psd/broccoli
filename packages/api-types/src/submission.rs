@@ -166,8 +166,8 @@ pub struct TestCaseResultResponse {
     #[schema(example = 256)]
     pub memory_used: Option<i32>,
     pub test_case_id: Option<i32>,
-    pub input: Option<String>,
-    pub expected_output: Option<String>,
+    pub input: Option<crate::problem::StoredText>,
+    pub expected_output: Option<crate::problem::StoredText>,
     pub stdout: Option<String>,
     pub stderr: Option<String>,
     pub checker_output: Option<String>,

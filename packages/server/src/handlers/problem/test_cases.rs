@@ -27,7 +27,7 @@ use crate::upload_limits::LARGE_UPLOAD_LIMIT_BYTES;
 use crate::utils::problem::find_problem;
 use crate::utils::soft_delete::find_active_child;
 use crate::utils::test_case_body::{
-    prepare_test_case_body, read_test_case_body, test_case_body_preview, test_case_body_size,
+    BodyRead, prepare_test_case_body, read_stored_body, test_case_body_preview, test_case_body_size,
 };
 use crate::visibility::{Action, ProblemScope, Subject, VisibilityKernel};
 
@@ -741,11 +741,18 @@ async fn test_case_response_from_model(
     m: test_case::Model,
     blob_store: &dyn common::storage::BlobStore,
 ) -> Result<TestCaseResponse, AppError> {
-    let input = read_test_case_body(&m.input, m.input_blob_hash.as_deref(), blob_store).await?;
-    let expected_output = read_test_case_body(
+    let input = read_stored_body(
+        &m.input,
+        m.input_blob_hash.as_deref(),
+        blob_store,
+        BodyRead::Whole,
+    )
+    .await?;
+    let expected_output = read_stored_body(
         &m.expected_output,
         m.expected_output_blob_hash.as_deref(),
         blob_store,
+        BodyRead::Whole,
     )
     .await?;
 
@@ -761,10 +768,8 @@ async fn test_case_response_from_model(
             &m.expected_output,
             m.expected_output_preview.as_deref(),
         )),
-        input_is_binary: input.is_none(),
-        expected_output_is_binary: expected_output.is_none(),
-        input: input.unwrap_or_default(),
-        expected_output: expected_output.unwrap_or_default(),
+        input,
+        expected_output,
         score: m.score,
         description: m.description,
         label: m.label,
