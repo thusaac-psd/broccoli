@@ -237,18 +237,22 @@ pub async fn list_clarifications(
         return Err(AppError::NotFound("Contest not found".into()));
     }
 
-    let mut select =
-        clarification::Entity::find().filter(clarification::Column::ContestId.eq(contest_id));
+    // Only the rows rule 10 can show this viewer are read; the kernel then
+    // decides each. Every participant polls this list, so it reads the
+    // public rows and the viewer's own, not every question in the contest.
+    let subject = Subject::from_auth_user(&auth_user);
+    let mut select = clarification::Entity::find()
+        .filter(clarification::Column::ContestId.eq(contest_id))
+        .filter(crate::visibility::clarifications_rule_10_shows(&subject));
 
     if let Some(ref type_filter) = query.r#type {
         select = select.filter(clarification::Column::ClarificationType.eq(type_filter.as_str()));
     }
 
     // Which rows this viewer may see is the kernel's job
-    // (`visibility::host_rules::decide_clarification`, rule 10): every row
-    // for this contest (matching the optional type filter) is fetched, and a
-    // row this viewer may not see comes back `None` from `render_threads`
-    // and is dropped from `data`.
+    // (`visibility::host_rules::decide_clarification`, rule 10, narrowed by
+    // plugins): a row it denies comes back `None` from `render_threads` and
+    // is dropped from `data`.
     let rows = select
         .order_by_desc(clarification::Column::CreatedAt)
         .all(&state.db)
