@@ -233,6 +233,10 @@ host_codes! {
     PlatformToolMissing = "PLATFORM_TOOL_MISSING";
     /// No live worker takes work.
     NoCapableWorker = "NO_CAPABLE_WORKER";
+    /// An operation names a blob the store does not hold (a problem's test
+    /// data or file that is gone): every attempt fails the same way, so the
+    /// failure stands until an administrator restores the data.
+    InputMissing = "INPUT_MISSING";
     /// A plugin the request or work needs is enabled and served by another
     /// live replica, but not loaded on this one: a request is retried once
     /// the gateway moves it to a replica that serves the plugin, and work
