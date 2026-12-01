@@ -5,7 +5,7 @@ use axum::{Json, extract::State};
 use broccoli_server_sdk::permissions as perm;
 use common::{StatusPhase, SubmissionStatus};
 use opentelemetry::KeyValue;
-use sea_orm::{ConnectionTrait, DbBackend, Statement};
+use sea_orm::{ConnectionTrait, DbBackend, Statement, TransactionTrait};
 use tracing::{instrument, warn};
 
 use common::liveness::{self, NodeRole};
@@ -207,16 +207,17 @@ struct Backlog {
 /// visibility kernel governs.
 async fn read_backlog(db: &common::db::DatabaseConnection) -> Result<Backlog, sea_orm::DbErr> {
     use sea_orm::FromQueryResult;
-    let row = db
+    let txn = db.begin().await?;
+    let jit = crate::providers::jit_off(&txn).await?;
+    let row = txn
         .query_one_raw(Statement::from_string(
             DbBackend::Postgres,
             format!(
-                "WITH waiting AS (SELECT s.contest_type, p.problem_type, p.checker_format, \
-                                         s.language, p.id AS problem_id, \
+                "WITH waiting AS (SELECT s.contest_type, s.language, s.problem_id, \
                                          s.status IN {queued} AS queued, COUNT(*) AS n \
-                                  FROM submission s JOIN problem p ON p.id = s.problem_id \
+                                  FROM submission s \
                                   WHERE s.status IN {queued} OR s.status IN {in_flight} \
-                                  GROUP BY 1, 2, 3, 4, 5, 6), \
+                                  GROUP BY 1, 2, 3, 4), \
                       typed AS (SELECT queued, {open} AS open, n FROM waiting) \
                  SELECT COALESCE(SUM(n) FILTER (WHERE NOT queued), 0)::bigint AS in_progress, \
                         COALESCE(SUM(n) FILTER (WHERE queued AND open), 0)::bigint AS queued, \
@@ -226,17 +227,20 @@ async fn read_backlog(db: &common::db::DatabaseConnection) -> Result<Backlog, se
                  FROM typed",
                 queued = StatusPhase::Queued.sql_list(),
                 in_flight = StatusPhase::InFlight.sql_list(),
-                open = crate::providers::runnable(&crate::providers::sql_needs(
-                    "waiting.contest_type",
-                    "waiting.problem_type",
-                    "waiting.checker_format",
-                    "waiting.language",
-                    "waiting.problem_id",
-                )),
+                open = crate::providers::runnable(
+                    &crate::providers::NeedsOf {
+                        contest_type: "waiting.contest_type",
+                        language: "waiting.language",
+                        problem_id: "waiting.problem_id",
+                        problems: "SELECT problem_id FROM waiting",
+                    },
+                    &jit
+                ),
             ),
         ))
         .await?
         .ok_or_else(|| sea_orm::DbErr::RecordNotFound("the overview counts".into()))?;
+    txn.commit().await?;
     Backlog::from_query_result(&row, "")
 }
 
