@@ -576,11 +576,12 @@ mod tests {
             self.boxes.remove_sandbox(id).await
         }
 
-        async fn execute(
+        async fn execute_until(
             &self,
             _box_id: &str,
             _argv: Vec<String>,
             _run_options: &crate::models::operation::sandbox::RunOptions,
+            _stop: crate::models::operation::sandbox::Stop,
         ) -> Result<ExecutionResult, crate::models::operation::sandbox::error::SandboxError>
         {
             self.gate
