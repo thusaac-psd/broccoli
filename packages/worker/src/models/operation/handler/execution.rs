@@ -1688,9 +1688,9 @@ mod step_execution_tests {
     use crate::models::operation::file_cacher::UnavailableFileCacher;
     use crate::models::operation::sandbox::mock::MockSandboxManager;
     use crate::models::operation::task_cache::NoopTaskCacheStore;
-    use broccoli_types::types::{IOConfig, StepKind};
+    use broccoli_types::types::{IOConfig, OutputSpec, StepKind};
 
-    fn collecting_step(id: &str, argv: Vec<String>, collect: Vec<String>) -> Step {
+    fn collecting_step(id: &str, argv: Vec<String>, collect: Vec<OutputSpec>) -> Step {
         Step {
             id: id.to_string(),
             kind: StepKind::default(),
@@ -1753,7 +1753,7 @@ mod step_execution_tests {
         let step = collecting_step(
             "run",
             vec!["/bin/sh".into(), "-c".into(), "printf hi > out.txt".into()],
-            vec!["out.txt".into()],
+            vec![OutputSpec::file("out.txt")],
         );
         let mut environments = HashMap::new();
         environments.insert(

@@ -27,7 +27,8 @@ use worker::models::operation::cache_leader::{
 use worker::models::operation::file_cacher::BlobStoreFileCacher;
 use worker::models::operation::handler::{CompileCache, OperationHandler};
 use worker::models::operation::models::{
-    Environment, IOConfig, OperationTask, RunOptions, SessionFile, Step, StepCacheConfig, StepKind,
+    Environment, IOConfig, OperationTask, OutputSpec, RunOptions, SessionFile, Step,
+    StepCacheConfig, StepKind,
 };
 use worker::models::operation::sandbox::SandboxManager;
 use worker::models::operation::sandbox::error::SandboxError;
@@ -414,11 +415,11 @@ async fn end_to_end_concurrent_compile_runs_once() {
             ],
             conf: RunOptions::default(),
             io: IOConfig::default(),
-            collect: vec!["build.out".to_string()],
+            collect: vec![OutputSpec::file("build.out")],
             depends_on: vec![],
             cache: Some(StepCacheConfig {
                 key_inputs: vec!["src.txt".to_string()],
-                outputs: vec!["build.out".to_string()],
+                outputs: vec![OutputSpec::file("build.out")],
             }),
             mounts: vec![],
         }],

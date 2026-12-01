@@ -3,7 +3,7 @@ use super::super::models::{IOConfig, IOTarget, SessionFile, Step};
 use super::super::sandbox::ExecutionResult;
 use super::OperationHandler;
 use super::metrics::{materialization_path_kind, session_file_kind};
-use super::paths::{safe_join, validate_pipe_name};
+use super::paths::{output_paths, safe_join, validate_pipe_name};
 use anyhow::{Context, Result, anyhow};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -206,7 +206,11 @@ impl OperationHandler {
         let real_base = tokio::fs::canonicalize(working_dir)
             .await
             .unwrap_or_else(|_| working_dir.to_path_buf());
-        for file_path in &step.collect {
+        let mut file_paths = Vec::new();
+        for output in &step.collect {
+            file_paths.extend(output_paths(working_dir, output).await?);
+        }
+        for file_path in &file_paths {
             let src = safe_join(working_dir, file_path)?;
             if tokio::fs::try_exists(&src).await.unwrap_or(false) {
                 // `safe_join` only validates the path STRING. The sandboxed

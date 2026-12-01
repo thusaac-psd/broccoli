@@ -2,7 +2,7 @@ use super::super::models::{Step, StepCacheConfig, TaskExecutionResult};
 use super::super::sandbox::ExecutionResult;
 use super::super::task_cache::{TaskCachePutOutcome, compute_cache_key};
 use super::metrics::{cached_output_materialization_path_kind, step_kind};
-use super::paths::safe_join;
+use super::paths::{output_paths, safe_join};
 use super::{EnvironmentList, OperationHandler};
 use anyhow::{Context, Result};
 use opentelemetry::KeyValue;
@@ -208,8 +208,22 @@ impl OperationHandler {
             }
         };
 
+        let mut filenames = Vec::new();
+        for output in &cache_spec.outputs {
+            match output_paths(&env.working_dir, output).await {
+                Ok(paths) if paths.is_empty() => {
+                    debug!(step_id = %step.id, ?output, "Cache output glob matched nothing, skipping cache store");
+                    return;
+                }
+                Ok(paths) => filenames.extend(paths),
+                Err(e) => {
+                    warn!(step_id = %step.id, error = %e, "Unsafe cache output");
+                    return;
+                }
+            }
+        }
         let mut output_hashes = HashMap::new();
-        for filename in &cache_spec.outputs {
+        for filename in &filenames {
             if let Some(hash) = existing_hashes.get(filename) {
                 output_hashes.insert(filename.clone(), hash.clone());
                 continue;
@@ -301,7 +315,8 @@ mod tests {
     /// A compile step whose runs are counted in `runs`, outside its box.
     fn counted_build(runs: &Path) -> crate::models::operation::models::OperationTask {
         use crate::models::operation::models::{
-            Environment, IOConfig, OperationTask, RunOptions, SessionFile, Step, StepKind,
+            Environment, IOConfig, OperationTask, OutputSpec, RunOptions, SessionFile, Step,
+            StepKind,
         };
         let script = format!("echo run >> {}; echo built > out.bin", runs.display());
         OperationTask {
@@ -321,11 +336,11 @@ mod tests {
                 argv: vec!["sh".into(), "-c".into(), script],
                 conf: RunOptions::default(),
                 io: IOConfig::default(),
-                collect: vec!["out.bin".into()],
+                collect: vec![OutputSpec::file("out.bin")],
                 depends_on: vec![],
                 cache: Some(StepCacheConfig {
                     key_inputs: vec!["main.c".into()],
-                    outputs: vec!["out.bin".into()],
+                    outputs: vec![OutputSpec::file("out.bin")],
                 }),
                 mounts: vec![],
             }],
@@ -381,6 +396,70 @@ mod tests {
 
         assert!(handler.execute(&op).await.unwrap().success);
         assert_eq!(run_count(), 2, "the fresh outputs are memoized again");
+    }
+
+    /// A compile that writes class files whose names its language declares
+    /// only as a glob, as `javac` does.
+    fn counted_class_build(runs: &Path) -> crate::models::operation::models::OperationTask {
+        use crate::models::operation::models::OutputSpec;
+        let mut op = counted_build(runs);
+        let step = &mut op.tasks[0];
+        step.argv[2] = format!(
+            "echo run >> {}; echo main > Main.class; echo inner > 'Main$Inner.class'",
+            runs.display()
+        );
+        step.collect = vec![OutputSpec::Glob("*.class".into())];
+        step.cache.as_mut().unwrap().outputs = vec![OutputSpec::Glob("*.class".into())];
+        op
+    }
+
+    #[tokio::test]
+    async fn a_compile_whose_outputs_are_a_glob_is_collected_and_cached() {
+        use crate::models::operation::file_cacher::BlobStoreFileCacher;
+        use crate::models::operation::task_cache::MemoizedTaskCacheStore;
+        use common::storage::filesystem::FilesystemBlobStore;
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = std::sync::Arc::new(
+            FilesystemBlobStore::new(dir.path().join("blobs"), 1_000_000)
+                .await
+                .unwrap(),
+        );
+        let file_cacher =
+            BlobStoreFileCacher::new(store, dir.path().join("cache"), 1_000_000, None)
+                .await
+                .unwrap();
+        let (metrics, _provider) =
+            common::observability::init_metrics_local("broccoli-worker-test");
+        let handler = OperationHandler::new(
+            Box::new(MockSandboxManager::new(dir.path().join("boxes"))),
+            Box::new(file_cacher),
+            Box::new(MemoizedTaskCacheStore::new(NoopTaskCacheStore)),
+            ToolchainFingerprint::Known("fp".into()),
+            metrics,
+        );
+        let runs = dir.path().join("runs");
+        let op = counted_class_build(&runs);
+        let run_count = || std::fs::read_to_string(&runs).unwrap().lines().count();
+
+        let first = handler.execute(&op).await.unwrap();
+        assert!(first.success);
+        let mut collected: Vec<_> = first.task_results["build"]
+            .collected_outputs
+            .keys()
+            .cloned()
+            .collect();
+        collected.sort();
+        assert_eq!(collected, ["Main$Inner.class", "Main.class"]);
+
+        let second = handler.execute(&op).await.unwrap();
+        assert!(second.success);
+        assert_eq!(run_count(), 1, "the second compile is a cache hit");
+        assert_eq!(
+            second.task_results["build"].collected_outputs,
+            first.task_results["build"].collected_outputs,
+            "the hit restores every class file the glob matched"
+        );
     }
 
     #[tokio::test]

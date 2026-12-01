@@ -1,3 +1,4 @@
+use super::super::models::OutputSpec;
 use super::super::sandbox::{DirectoryOptions, DirectoryRule};
 use anyhow::{Context, Result, anyhow};
 use std::collections::HashMap;
@@ -15,6 +16,55 @@ pub(super) fn create_fifo(path: &Path) -> std::io::Result<()> {
     } else {
         Err(std::io::Error::last_os_error())
     }
+}
+
+/// The paths, relative to `base`, of the files `output` names: a file's own
+/// path, whether or not it exists, or every path a glob matches, sorted. A
+/// glob component matches entries of one directory level, and only a real
+/// directory (never a symlink) is descended into.
+pub(super) async fn output_paths(base: &Path, output: &OutputSpec) -> Result<Vec<String>> {
+    output.validate().map_err(|e| anyhow!(e))?;
+    let pattern = match output {
+        OutputSpec::File(path) => return Ok(vec![path.clone()]),
+        OutputSpec::Glob(pattern) => pattern,
+    };
+    let components: Vec<glob::Pattern> = pattern
+        .split('/')
+        .filter(|c| !c.is_empty() && *c != ".")
+        .map(glob::Pattern::new)
+        .collect::<Result<_, _>>()
+        .with_context(|| format!("Invalid output glob '{pattern}'"))?;
+    let mut level = vec![String::new()];
+    for (depth, component) in components.iter().enumerate() {
+        let last = depth + 1 == components.len();
+        let mut next = Vec::new();
+        for dir in &level {
+            let mut entries = match tokio::fs::read_dir(base.join(dir)).await {
+                Ok(entries) => entries,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(e).context("Failed to list a directory for an output glob"),
+            };
+            while let Some(entry) = entries.next_entry().await? {
+                let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+                    continue;
+                };
+                if !component.matches(&name) {
+                    continue;
+                }
+                let path = if dir.is_empty() {
+                    name
+                } else {
+                    format!("{dir}/{name}")
+                };
+                if last || entry.file_type().await?.is_dir() {
+                    next.push(path);
+                }
+            }
+        }
+        level = next;
+    }
+    level.sort();
+    Ok(level)
 }
 
 pub(super) fn safe_join(base: &Path, relative: &str) -> Result<PathBuf> {
