@@ -1,5 +1,5 @@
 import { serverNow } from '@broccoli/web-sdk/api';
-import { liveBoardPace } from '@broccoli/web-sdk/contest';
+import { liveBoardPace, useScoreboardExport } from '@broccoli/web-sdk/contest';
 import { pollInterval, unsettledMessageKey } from '@broccoli/web-sdk/hooks';
 import { formatRelativeSeconds, useTranslation } from '@broccoli/web-sdk/i18n';
 import { useContestSlotContext } from '@broccoli/web-sdk/slot';
@@ -12,8 +12,9 @@ import {
 } from '@broccoli/web-sdk/ui';
 import { cn, getUserDisplayName } from '@broccoli/web-sdk/utils';
 import { useQuery } from '@tanstack/react-query';
-import { type ReactNode, useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useState } from 'react';
 
+import { standingsTable } from './export-table';
 import { useIcpcApi } from './hooks/useIcpcApi';
 import { withOwnRow } from './overlay';
 import type { ProblemCell, StandingsEntry, StandingsResponse } from './types';
@@ -198,7 +199,24 @@ export function IcpcScoreboard({ contestId }: IcpcScoreboardProps) {
       return liveBoardPace(contest, d.live, serverNow());
     }),
   });
-  const { dataUpdatedAt, refetch } = query;
+  const { data: standings, dataUpdatedAt, refetch } = query;
+  // The page exports the standings as they are, not as the cells draw them.
+  const exportTable = useMemo(
+    () =>
+      standings
+        ? standingsTable(standings, {
+            rank: t('icpc.export.rank'),
+            username: t('icpc.export.username'),
+            displayName: t('icpc.export.displayName'),
+            solved: t('icpc.export.solved'),
+            penalty: t('icpc.export.penalty'),
+            attempts: (label) => t('icpc.export.attempts', { label }),
+            time: (label) => t('icpc.export.time', { label }),
+          })
+        : null,
+    [standings, t],
+  );
+  useScoreboardExport(exportTable);
 
   // A frozen board every viewer shares leaves the participant's own
   // frozen-window results off; their own row, read with each board, puts

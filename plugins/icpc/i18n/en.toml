@@ -18,6 +18,13 @@
 'icpc.scoreboard.header.team' = 'Team'
 'icpc.scoreboard.header.solved' = '='
 'icpc.scoreboard.header.penalty' = 'Penalty'
+'icpc.export.rank' = 'Rank'
+'icpc.export.username' = 'Username'
+'icpc.export.displayName' = 'Display name'
+'icpc.export.solved' = 'Solved'
+'icpc.export.penalty' = 'Penalty'
+'icpc.export.attempts' = '{label} attempts'
+'icpc.export.time' = '{label} time (min)'
 
 # IcpcContestInfo
 'icpc.contestInfo.loadFailed' = 'Could not load the ICPC rules of this contest.'

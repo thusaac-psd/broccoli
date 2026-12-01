@@ -11,6 +11,9 @@
  *   `packages/web/plugins/shared-deps.ts` and the SDK's `exports` map
  *   follow), since the host's import map resolves exactly those at run
  *   time. A relative import stays inside its own plugin directory.
+ * - A plugin's browser checks (`plugins/<name>/frontend/e2e/`) run in
+ *   Playwright, not behind the import map, and drive the host through its
+ *   browser harness: they may also import `packages/web/e2e/`.
  *
  * Every import form is read: `import`, `export ... from` and `import()`.
  */
@@ -39,13 +42,21 @@ function fromRoot(path) {
   return relative(ROOT, path).split(sep).join('/');
 }
 
+/** The host's browser harness, which a plugin's browser checks drive. */
+const HOST_HARNESS = 'packages/web/e2e/';
+
 /** Which side of a boundary a repository path is on. */
 function zoneOf(rel) {
-  if (rel.startsWith('packages/web/')) return { kind: 'web' };
-  if (rel.startsWith('packages/web-sdk/')) return { kind: 'sdk' };
+  if (rel.startsWith('packages/web/')) return { kind: 'web', rel };
+  if (rel.startsWith('packages/web-sdk/')) return { kind: 'sdk', rel };
   const plugin = /^plugins\/([^/]+)\//.exec(rel);
-  if (plugin) return { kind: 'plugin', name: plugin[1] };
-  return { kind: 'other' };
+  if (plugin) return { kind: 'plugin', name: plugin[1], rel };
+  return { kind: 'other', rel };
+}
+
+/** Whether a plugin-zone path is one of that plugin's browser checks. */
+function isBrowserCheck(zone) {
+  return zone.rel.startsWith(`plugins/${zone.name}/frontend/e2e/`);
 }
 
 /** Why importing `spec` from the file at `filename` crosses a boundary. */
@@ -57,6 +68,7 @@ export function crossing(filename, spec) {
     const to = zoneOf(fromRoot(resolve(dirname(filename), spec)));
     if (from.kind === 'plugin') {
       if (to.kind === 'plugin' && to.name === from.name) return null;
+      if (isBrowserCheck(from) && to.rel.startsWith(HOST_HARNESS)) return null;
       return 'pluginEscapes';
     }
     if (to.kind === 'plugin') return 'hostImportsPlugin';

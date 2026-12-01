@@ -1,13 +1,15 @@
+import { useScoreboardExportTable } from '@broccoli/web-sdk/contest';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { usePluginRegistry } from '@broccoli/web-sdk/plugin';
 import { Slot } from '@broccoli/web-sdk/slot';
-import { QueryView, Skeleton } from '@broccoli/web-sdk/ui';
-import { BarChart3 } from 'lucide-react';
+import { Button, QueryView, Skeleton } from '@broccoli/web-sdk/ui';
+import { BarChart3, Download } from 'lucide-react';
 import { useParams } from 'react-router';
 
 import { PageLayout } from '@/components/PageLayout';
 import { PluginOutageNotice } from '@/features/contest/components/PluginOutageNotice';
 import { useContestInfo } from '@/features/contest/hooks/use-contest-info';
+import { downloadCsv } from '@/lib/csv';
 import { contestPageTitle, type RouteHandle } from '@/lib/route-title';
 
 export const handle: RouteHandle = contestPageTitle('ranking.title');
@@ -20,12 +22,28 @@ export default function ContestRankingPage() {
   // said; after, an empty slot means this contest's format shows none, which
   // says nothing about its participants.
   const { isLoading } = usePluginRegistry();
+  // The table the contest's scoreboard publishes, if it has one to export.
+  const table = useScoreboardExportTable();
 
   return (
     <PageLayout
       pageId="ranking"
       icon={<BarChart3 className="h-6 w-6 text-sidebar-primary" />}
       title={t('ranking.title')}
+      actions={
+        table && table.rows.length > 0 ? (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() =>
+              downloadCsv(table, `contest-${contestId}-scoreboard.csv`)
+            }
+          >
+            <Download className="mr-2 h-4 w-4" />
+            {t('ranking.exportCsv')}
+          </Button>
+        ) : undefined
+      }
       contentClassName="flex flex-col gap-6"
     >
       {/* The contest is read first: a guest is asked to sign in, a contest
