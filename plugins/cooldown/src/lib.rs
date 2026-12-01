@@ -163,6 +163,7 @@ mod plugin {
                     wait_seconds: 0,
                     source: eff.source,
                 })?),
+                per_viewer: false,
             });
         }
 
@@ -186,6 +187,7 @@ mod plugin {
                 wait_seconds,
                 source: eff.source,
             })?),
+            per_viewer: false,
         })
     }
 }

@@ -6,6 +6,8 @@ import {
   SidebarTrigger,
 } from '@broccoli/web-sdk/ui';
 
+import { useUnseenNoticeTotal } from '@/features/clarification/notice-store';
+
 import { Sidebar } from './Sidebar';
 
 interface AppLayoutProps {
@@ -16,6 +18,7 @@ const MAIN_ID = 'main-content';
 
 export function AppLayout({ children }: AppLayoutProps) {
   const { t } = useTranslation();
+  const unseenNotices = useUnseenNoticeTotal();
   return (
     <Slot name="app.root" as="div">
       {/* The first Tab stop: keyboard users skip the sidebar's links. */}
@@ -32,7 +35,20 @@ export function AppLayout({ children }: AppLayoutProps) {
               opens it. It scrolls with the page, so it never covers the
               page's content or its sticky header. */}
           <div className="flex h-11 shrink-0 items-center border-b bg-background px-2 md:hidden">
-            <SidebarTrigger className="h-9 w-9" />
+            {/* The sidebar's Q&A badge is inside the closed sheet, so the
+                button that opens it carries the count too. */}
+            <span className="relative inline-flex">
+              <SidebarTrigger className="h-9 w-9" />
+              {unseenNotices > 0 && (
+                <span
+                  role="status"
+                  aria-label={t('sidebar.newCount', { count: unseenNotices })}
+                  className="pointer-events-none absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-medium tabular-nums text-primary-foreground"
+                >
+                  {unseenNotices}
+                </span>
+              )}
+            </span>
           </div>
           <div className="fixed bottom-8 right-8 z-50">
             <Slot name="app.NotificationButton" as="div" />

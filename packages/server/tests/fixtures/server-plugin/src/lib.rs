@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Deserialize)]
 struct PluginHttpRequest {
     pub method: String,
+    #[serde(default)]
+    pub path: String,
     pub params: HashMap<String, String>,
     pub query: HashMap<String, String>,
     pub body: Option<serde_json::Value>,
@@ -15,6 +17,10 @@ struct PluginHttpRequest {
     pub contest: Option<serde_json::Value>,
     #[serde(default)]
     pub problem_id: Option<i32>,
+    #[serde(default)]
+    pub headers: HashMap<String, String>,
+    #[serde(default)]
+    pub viewer: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -26,6 +32,49 @@ struct PluginHttpAuth {
 struct PluginHttpResponse {
     pub status: u16,
     pub body: Option<serde_json::Value>,
+}
+
+/// A route whose answer every viewer of one class shares: it echoes what
+/// the host told it about the viewer and counts its calls in storage. With
+/// `?per_viewer=1` a shared call answers that the answer depends on who
+/// asks, and the call with the caller's own request echoes them.
+#[plugin_fn]
+pub fn shared_view(input: String) -> FnResult<String> {
+    let req: PluginHttpRequest = serde_json::from_str(&input)?;
+    let key = "shared_view_calls";
+    let raw = unsafe { store_get(serde_json::json!({ "keys": [key] }).to_string())? };
+    let calls = serde_json::from_str::<serde_json::Value>(&raw)?
+        .get("values")
+        .and_then(|v| v.get(key))
+        .and_then(|v| v.as_str())
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(0)
+        + 1;
+    let entries = serde_json::json!({ "entries": [{ "key": key, "value": calls.to_string() }] });
+    unsafe { store_set(entries.to_string())? };
+    if req.query.get("refuse").map(String::as_str) == Some("1") {
+        return Ok(serde_json::json!({
+            "status": 403,
+            "body": { "code": "BOARD_HIDDEN", "message": "hidden" },
+        })
+        .to_string());
+    }
+    if req.viewer.is_some() && req.query.get("per_viewer").map(String::as_str) == Some("1") {
+        return Ok(serde_json::json!({ "status": 200, "per_viewer": true }).to_string());
+    }
+    Ok(serde_json::to_string(&PluginHttpResponse {
+        status: 200,
+        body: Some(serde_json::json!({
+            "auth_user_id": req.auth.map(|auth| auth.user_id),
+            "viewer": req.viewer,
+            "headers": req.headers.len(),
+            "params": req.params,
+            "query": req.query,
+            "path": req.path,
+            "contest": req.contest,
+            "calls": calls,
+        })),
+    })?)
 }
 
 #[derive(Deserialize)]

@@ -11,9 +11,11 @@
 //! attempt that took it, and an attempt that ends without a submission (a
 //! later hook rejected it, or its insert failed) releases its own claim when
 //! the host announces it abandoned, so it blocks nothing afterwards; a claim
-//! whose release never arrives still ends with the attempt timeout. Every
-//! time is the database's `NOW()`, and `submission.created_at` is written by
-//! the database too.
+//! whose release never arrives still ends with the attempt timeout. The
+//! plugin's times are the database's `NOW()`. `submission.created_at` is the
+//! instant the server checked the contest window, read from its platform
+//! clock (the database's) before this hook runs, so for a cooldown longer
+//! than the claim the durable clock ends early by that gap, seconds at most.
 
 use broccoli_server_sdk::prelude::Params;
 

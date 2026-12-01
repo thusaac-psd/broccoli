@@ -12,7 +12,7 @@ mod subject;
 mod visible;
 
 pub use decision::{Decision, FieldMask};
-pub(crate) use host_rules::{HostScopes, host_decide};
+pub(crate) use host_rules::{HostScopes, clarifications_rule_10_shows, host_decide};
 pub use mask::apply_mask;
 pub use plugin_query::ResourceScope;
 pub(crate) use plugin_query::{ResourceContest, query_plugins};
@@ -836,6 +836,7 @@ mod tests {
             dispatcher_permits: DispatcherSemaphore::new(true, 1, 0),
             worker_slots: Default::default(),
             last_workers: Default::default(),
+            shared_reads: Default::default(),
             plugin_lifecycle: Default::default(),
             plugin_sql: crate::plugin_db::PluginSqlPools::new(
                 db.clone(),
