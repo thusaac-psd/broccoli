@@ -2,6 +2,7 @@ use anyhow::Context;
 use clap::Args;
 use console::style;
 
+use broccoli_cli_core::api::problem::{ProblemSamplesResponse, SampleCheck};
 use broccoli_cli_core::client::Client;
 use broccoli_cli_core::ids::{ContestId, ProblemId};
 use broccoli_cli_core::{config, resolve};
@@ -92,10 +93,9 @@ fn download_problem(
     let problem = client
         .get_contest_problem(contest, problem_id)
         .context("Failed to fetch problem statement")?;
-    let samples = client
+    let answer = client
         .get_contest_problem_samples(contest, problem_id)
-        .context("Failed to fetch sample test cases")?
-        .samples;
+        .context("Failed to fetch sample test cases")?;
 
     let statement = format!(
         "# {} (Problem {})\n\n\
@@ -105,14 +105,14 @@ fn download_problem(
 
     // Offline cache, where `broccoli test --local` looks for samples.
     let cache = config::problem_cache_dir(contest, problem_id);
-    write_problem(&cache, &statement, &samples).context("Failed to write the offline cache")?;
+    write_problem(&cache, &statement, &answer).context("Failed to write the offline cache")?;
 
     let dir_name = sanitize_dir_name(&problem.title, problem_id);
     let local = std::env::current_dir()
         .context("Failed to read the current directory")?
         .join(&dir_name);
     let existed = local.exists();
-    write_problem(&local, &statement, &samples)
+    write_problem(&local, &statement, &answer)
         .with_context(|| format!("Failed to write to {}", local.display()))?;
 
     let statement_path = local.join("statement.md");
@@ -120,7 +120,7 @@ fn download_problem(
         "{}  {} statement + {} sample(s) {} {}",
         style("✓").green().bold(),
         if existed { "Refreshed" } else { "Saved" },
-        samples.len(),
+        answer.samples.len(),
         if existed { "in" } else { "to" },
         style(quote_if_spaces(&format!("./{}", dir_name))).cyan()
     );
@@ -134,38 +134,34 @@ fn download_problem(
     );
     println!(
         "  Test it:  {}",
-        style(format!(
-            "broccoli test <file> -c {} -p '{}' --local",
-            contest,
-            broccoli_cli_core::resolve::problem_reference(problem_id)
-        ))
-        .dim()
+        style(test_hint(contest, problem_id, answer.sample_check)).dim()
     );
     Ok(())
+}
+
+/// The command that tests a solution on the problem's samples: `--local`
+/// only when its problem type lets the CLI check them, else on the server.
+fn test_hint(contest: ContestId, problem_id: ProblemId, sample_check: SampleCheck) -> String {
+    let remote = format!(
+        "broccoli test <file> -c {} -p '{}'",
+        contest,
+        broccoli_cli_core::resolve::problem_reference(problem_id)
+    );
+    if sample_check.checks_locally() {
+        format!("{remote} --local")
+    } else {
+        remote
+    }
 }
 
 fn write_problem(
     dir: &std::path::Path,
     statement: &str,
-    samples: &[broccoli_cli_core::api::problem::SampleCase],
+    answer: &ProblemSamplesResponse,
 ) -> anyhow::Result<()> {
-    let samples_dir = dir.join("samples");
-    std::fs::create_dir_all(&samples_dir)?;
+    std::fs::create_dir_all(dir)?;
     std::fs::write(dir.join("statement.md"), statement)?;
-    for (i, s) in samples.iter().enumerate() {
-        std::fs::write(samples_dir.join(format!("{}.in", i + 1)), &s.input)?;
-        std::fs::write(samples_dir.join(format!("{}.out", i + 1)), &s.output)?;
-        // Sample explanation/note (markdown), if the problem author wrote one.
-        if let Some(note) = s
-            .description
-            .as_deref()
-            .map(str::trim)
-            .filter(|n| !n.is_empty())
-        {
-            std::fs::write(samples_dir.join(format!("{}.md", i + 1)), note)?;
-        }
-    }
-    Ok(())
+    broccoli_cli_core::samples::write(dir, answer)
 }
 
 fn sanitize_dir_name(title: &str, problem_id: ProblemId) -> String {
@@ -191,5 +187,24 @@ fn quote_if_spaces(s: &str) -> String {
         format!("\"{}\"", s)
     } else {
         s.to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The hint offers `--local` only where the CLI can check the samples.
+    #[test]
+    fn the_test_hint_offers_local_only_where_it_checks() {
+        let (contest, problem) = (ContestId::from_server(1), ProblemId::from_server(7));
+        assert_eq!(
+            test_hint(contest, problem, SampleCheck::StdioDiff),
+            "broccoli test <file> -c 1 -p '#7' --local"
+        );
+        assert_eq!(
+            test_hint(contest, problem, SampleCheck::ServerOnly),
+            "broccoli test <file> -c 1 -p '#7'"
+        );
     }
 }

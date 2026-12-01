@@ -153,6 +153,16 @@ test('a bracket stream the server refused for a while waits as long as it asked,
   page,
 }) => {
   await page.clock.install({ time: NOW });
+  await mockApi(page, 'contestant', {
+    plugins: ['codelink-bracket'],
+    pluginRoutes: [['GET', BRACKET, () => SNAPSHOT], ...PLUGIN_ROUTES],
+  });
+  // A wait spreads by half again (its jitter at the middle): the retry
+  // after a 60 s refusal comes at 90 s, the next one 90 s later, so at
+  // 130 s exactly one has gone out.
+  await page.addInitScript(() => {
+    Math.random = () => 0.5;
+  });
   // The stream: refused for a minute, every time.
   await page.addInitScript(() => {
     const fetch = window.fetch.bind(window);
@@ -176,10 +186,6 @@ test('a bracket stream the server refused for a while waits as long as it asked,
       }
       return fetch(input, init);
     };
-  });
-  await mockApi(page, 'contestant', {
-    plugins: ['codelink-bracket'],
-    pluginRoutes: [['GET', BRACKET, () => SNAPSHOT], ...PLUGIN_ROUTES],
   });
   const streams = () =>
     page.evaluate(() => (window as unknown as { streams: number }).streams);

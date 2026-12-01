@@ -667,7 +667,7 @@ impl E2eTestApp {
         remote_workers: bool,
     ) -> Self {
         let test_id = TEST_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let plugin_cache = tempfile::tempdir().expect("plugin cache tempdir");
+        let plugin_cache = test_support::plugin_cache_dir();
 
         let db_name = format!("e2e_{test_id}");
         let (database, redis_port) =
@@ -1005,6 +1005,7 @@ impl E2eTestApp {
                         function: "noop".into(),
                     },
                     uses_checker: true,
+                    samples: broccoli_server_sdk::types::SampleCheck::StdioDiff,
                 },
             );
             {

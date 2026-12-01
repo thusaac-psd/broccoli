@@ -1,4 +1,5 @@
-import { useFormat, useTranslation } from '@broccoli/web-sdk/i18n';
+import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { Timestamp } from '@broccoli/web-sdk/ui';
 import { ChevronDown } from 'lucide-react';
 
 import { roundNameKey } from './lib/rounds';
@@ -12,9 +13,12 @@ export function StageSchedule({
   thirdPlace: boolean;
 }) {
   const { t } = useTranslation();
-  const format = useFormat();
   const date = (at: number | null) =>
-    at === null ? t('codelink-bracket.schedule.unset') : format.dateTime(at);
+    at === null ? (
+      t('codelink-bracket.schedule.unset')
+    ) : (
+      <Timestamp value={at} />
+    );
   return (
     <details className="group rounded-lg border border-border">
       <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-3 text-sm font-medium hover:bg-muted/50">

@@ -261,7 +261,7 @@ export const cursorPage = <T>(data: T[]) => ({
   },
 });
 
-const numberedPage = <T>(data: T[]) => ({
+export const numberedPage = <T>(data: T[]) => ({
   data,
   pagination: { page: 1, per_page: 25, total: data.length, total_pages: 1 },
 });
@@ -626,6 +626,26 @@ const ROUTES: [string, RegExp, Handler][] = [
   ['GET', /^\/dlq$/, () => numberedPage([])],
 ];
 
+/** The seed every page's `Math.random` starts from. */
+export const RANDOM_SEED = 0x2f6b_1a3d;
+
+/**
+ * Replaces the page's `Math.random` with a generator seeded by `seed`
+ * (mulberry32), so what the app draws by chance (a backoff's spread, a
+ * generated id) is the same on every run and a test never passes or fails
+ * by luck. Runs in the page, so it closes over nothing.
+ */
+function seedRandom(seed: number) {
+  let state = seed >>> 0;
+  Math.random = () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
 export interface MockOptions {
   /** Plugins of this repository to serve, with their built frontends. */
   plugins?: string[];
@@ -665,6 +685,7 @@ export async function mockApi(
   }
   const routes = [...pluginRoutes, ...ROUTES];
   await page.clock.setFixedTime(NOW);
+  await page.addInitScript(seedRandom, RANDOM_SEED);
   if (viewer !== 'guest') {
     await page.addInitScript(
       (id) => localStorage.setItem('broccoli_session_user', String(id)),
