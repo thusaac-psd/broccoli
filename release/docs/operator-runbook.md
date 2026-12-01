@@ -671,8 +671,8 @@ from the lab's own disks instead of the object store.
   records the first result for each test case and drops the other.
 - A submission caught by an outage shows as judging, not as a system error, and
   is judged once when the link returns, with one result per test case. The e2e
-  suite pins this (`judging::remote_lab`; a three-minute outage runs with
-  `E2E_PARTITION_SECS=180`).
+  suite pins this (`remote_lab` in `plugins/batch-evaluator/e2e`; a three-minute
+  outage runs with `E2E_PARTITION_SECS=180`).
 - Lab clocks may be minutes off. A worker compares no wall clocks, and stamps
   its heartbeat with the platform time relayed through Redis.
 - A lab that loses power loses nothing: its tasks go to another worker 30 to 35
