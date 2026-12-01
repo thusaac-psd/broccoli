@@ -240,6 +240,9 @@ pub trait Source {
     fn read(&self, path: &str) -> anyhow::Result<Vec<u8>>;
     /// The names of the files directly in directory `path`, sorted.
     fn list(&self, path: &str) -> anyhow::Result<Vec<String>>;
+    /// What command `argv` prints, run in the scenario directory with
+    /// `stdin` as its input.
+    fn run(&self, argv: &[String], stdin: &[u8]) -> anyhow::Result<Vec<u8>>;
 }
 
 /// A scenario directory on disk.
@@ -259,6 +262,35 @@ impl Source for Dir {
             .collect();
         names.sort();
         Ok(names)
+    }
+
+    fn run(&self, argv: &[String], stdin: &[u8]) -> anyhow::Result<Vec<u8>> {
+        use std::io::Write;
+        let (program, args) = argv
+            .split_first()
+            .ok_or_else(|| anyhow::anyhow!("an empty command"))?;
+        let mut child = std::process::Command::new(program)
+            .args(args)
+            .current_dir(&self.0)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::inherit())
+            .spawn()
+            .map_err(|e| anyhow::anyhow!("run {}: {e}", argv.join(" ")))?;
+        let mut input = child.stdin.take().expect("piped stdin");
+        let stdin = stdin.to_vec();
+        let feeder = std::thread::spawn(move || input.write_all(&stdin));
+        let output = child
+            .wait_with_output()
+            .map_err(|e| anyhow::anyhow!("run {}: {e}", argv.join(" ")))?;
+        let _ = feeder.join();
+        anyhow::ensure!(
+            output.status.success(),
+            "{} exited with {}",
+            argv.join(" "),
+            output.status
+        );
+        Ok(output.stdout)
     }
 }
 
@@ -284,6 +316,13 @@ impl Source for Files {
             .collect();
         anyhow::ensure!(!names.is_empty(), "no directory {path} in the scenario");
         Ok(names)
+    }
+
+    fn run(&self, argv: &[String], _stdin: &[u8]) -> anyhow::Result<Vec<u8>> {
+        anyhow::bail!(
+            "an embedded scenario runs no command ({}); generate its tests into files",
+            argv.join(" ")
+        )
     }
 }
 
@@ -324,6 +363,7 @@ struct ProblemFile {
     tests: Option<String>,
     #[serde(default, rename = "test")]
     inline_tests: Vec<InlineTest>,
+    generate: Option<GenerateFile>,
     #[serde(default, rename = "upload")]
     uploads: Vec<UploadFile>,
     #[serde(default, rename = "config")]
@@ -341,6 +381,17 @@ struct ProblemFile {
 struct InlineTest {
     input: String,
     output: String,
+}
+
+/// Tests a command writes: `input` (with `{index}` for the test's index,
+/// from 1) prints a test's input, and `answer`, given that input on its
+/// standard input, prints its expected output (none when absent).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GenerateFile {
+    count: usize,
+    input: Vec<String>,
+    answer: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -500,6 +551,30 @@ impl ScenarioSet {
                 Some(dir) => test_dir(source, dir).map_err(|e| anyhow::anyhow!("{what}: {e}"))?,
                 None => Vec::new(),
             };
+            if let Some(generate) = &problem.generate {
+                let first = tests.len();
+                for index in 1..=generate.count {
+                    let argv: Vec<String> = generate
+                        .input
+                        .iter()
+                        .map(|arg| arg.replace("{index}", &index.to_string()))
+                        .collect();
+                    let input = source
+                        .run(&argv, &[])
+                        .map_err(|e| anyhow::anyhow!("{what}: test {index}: {e}"))?;
+                    let answer = match &generate.answer {
+                        Some(argv) => source
+                            .run(argv, &input)
+                            .map_err(|e| anyhow::anyhow!("{what}: answer {index}: {e}"))?,
+                        None => Vec::new(),
+                    };
+                    tests.push(TestCase {
+                        label: leak((first + index).to_string()),
+                        input: text(input, "a generated input")?,
+                        expected_output: text(answer, "a generated answer")?,
+                    });
+                }
+            }
             let first = tests.len();
             tests.extend(
                 problem
@@ -972,5 +1047,37 @@ mod tests {
         );
         let missing = serde_json::json!("{{upload.other}}");
         assert!(substitute(&missing, &uploaded).is_err());
+    }
+
+    #[test]
+    fn a_generator_writes_each_test_and_an_answer_command_its_output() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.src"), "").unwrap();
+        let set = ScenarioSet::parse(
+            r#"
+            [[problem]]
+            id = "p"
+            checker_format = "fmt"
+            time_limit_ms = 1
+            memory_limit_kb = 1
+            generate = { count = 3, input = ["sh", "-c", "echo {index} {index}"], answer = ["sh", "-c", "read a b; echo $((a + b))"] }
+            solution = [{ id = "a", language = "lang", files = [{ name = "main", path = "a.src" }], expected_status = "Judged" }]
+            "#,
+            &Dir(dir.path().to_path_buf()),
+        )
+        .expect("parse");
+        let tests: Vec<_> = set.problems[0]
+            .tests
+            .iter()
+            .map(|test| (test.label, test.input, test.expected_output))
+            .collect();
+        assert_eq!(
+            tests,
+            [
+                ("1", "1 1\n", "2\n"),
+                ("2", "2 2\n", "4\n"),
+                ("3", "3 3\n", "6\n")
+            ]
+        );
     }
 }

@@ -65,6 +65,42 @@ pub struct WorkloadArgs {
     /// Write the summary as JSON here.
     #[arg(long, value_name = "FILE")]
     pub out: Option<PathBuf>,
+    #[command(flatten)]
+    pub limits: Limits,
+}
+
+/// What a run may cut from the scenario, for a smaller server or a sandbox
+/// that enforces no limits. Nothing is cut by default.
+#[derive(Args, Debug, Clone, Default)]
+pub struct Limits {
+    /// Enroll at most this many contestants in each contest.
+    #[arg(long)]
+    pub max_contestants: Option<u32>,
+    /// Submit at most this many of the arrivals, spread evenly over the
+    /// modeled contest so its bursts keep their shape.
+    #[arg(long)]
+    pub max_arrivals: Option<u64>,
+    /// Leave out the solutions expected to get this verdict (repeatable):
+    /// on the mock sandbox, which enforces no limit, `TimeLimitExceeded` and
+    /// `MemoryLimitExceeded` never come.
+    #[arg(long, value_name = "VERDICT")]
+    pub skip_expected: Vec<String>,
+}
+
+impl Limits {
+    fn contestants(&self, contest: &ContestSpec) -> u32 {
+        self.max_contestants
+            .map_or(contest.contestants, |max| contest.contestants.min(max))
+    }
+
+    fn skips(&self, case: &Scenario) -> bool {
+        case.expected_verdict.as_ref().is_some_and(|verdict| {
+            let name = serde_json::to_value(verdict).ok();
+            self.skip_expected
+                .iter()
+                .any(|skipped| name.as_ref().and_then(|v| v.as_str()) == Some(skipped))
+        })
+    }
 }
 
 /// One arriving submission: when, in which contest, from whom, of what.
@@ -90,7 +126,7 @@ impl PartialEq for Arrival {
 /// and for each a contest by weight, one of its contestants, one of its
 /// problems and one of that problem's solutions by weight, all drawn from a
 /// generator seeded with `seed`.
-pub fn plan(set: &ScenarioSet, seed: u64) -> anyhow::Result<Vec<Arrival>> {
+pub fn plan(set: &ScenarioSet, seed: u64, limits: &Limits) -> anyhow::Result<Vec<Arrival>> {
     let arrivals: &Arrivals = set
         .arrivals
         .ok_or_else(|| anyhow!("the scenario declares no [arrivals]"))?;
@@ -101,7 +137,7 @@ pub fn plan(set: &ScenarioSet, seed: u64) -> anyhow::Result<Vec<Arrival>> {
     let mut weighted_contests = Vec::new();
     for (index, contest) in set.contests.iter().enumerate() {
         ensure!(
-            contest.contestants > 0,
+            limits.contestants(contest) > 0,
             "contest `{}` enrolls no contestant",
             contest.id
         );
@@ -111,7 +147,11 @@ pub fn plan(set: &ScenarioSet, seed: u64) -> anyhow::Result<Vec<Arrival>> {
     }
     ensure!(!weighted_contests.is_empty(), "every contest has weight 0");
     let mut solutions: HashMap<&str, Vec<(&'static Scenario, u32)>> = HashMap::new();
-    for case in set.cases.iter().filter(|case| case.load_weight > 0) {
+    for case in set
+        .cases
+        .iter()
+        .filter(|case| case.load_weight > 0 && !limits.skips(case))
+    {
         solutions
             .entry(case.problem.id)
             .or_default()
@@ -129,8 +169,11 @@ pub fn plan(set: &ScenarioSet, seed: u64) -> anyhow::Result<Vec<Arrival>> {
 
     let mut rng = StdRng::seed_from_u64(seed);
     let total = arrivals.total();
-    let mut out = Vec::with_capacity(total as usize);
-    for index in 0..total {
+    let step = limits
+        .max_arrivals
+        .map_or(1, |max| total.div_ceil(max.max(1)).max(1));
+    let mut out = Vec::with_capacity((total / step) as usize + 1);
+    for index in (0..total).step_by(step as usize) {
         let contest_index = *pick(&mut rng, &weighted_contests);
         let contest = &set.contests[contest_index];
         let problem = contest.problems[rng.random_range(0..contest.problems.len())];
@@ -138,7 +181,7 @@ pub fn plan(set: &ScenarioSet, seed: u64) -> anyhow::Result<Vec<Arrival>> {
         out.push(Arrival {
             at_s: arrivals.at(index),
             contest: contest_index,
-            contestant: rng.random_range(0..contest.contestants),
+            contestant: rng.random_range(0..limits.contestants(contest)),
             case,
         });
     }
@@ -225,11 +268,11 @@ async fn run_inner(args: WorkloadArgs) -> anyhow::Result<Summary> {
     ensure!(args.time_scale >= 0.0, "--time-scale is not negative");
     let set = ScenarioSet::load(&args.scenario)?;
     let seed = args.seed.or(set.seed).unwrap_or(0);
-    let arrivals = plan(&set, seed)?;
+    let arrivals = plan(&set, seed, &args.limits)?;
     let creds = args.admin.auth().map_err(|e| anyhow!(e))?;
     let admin = Client::new(args.url.clone(), creds).await?;
 
-    let fixtures = create_fixtures(&admin, &set).await?;
+    let fixtures = create_fixtures(&admin, &set, &args.limits).await?;
     let result = replay(
         &admin,
         &set,
@@ -258,7 +301,11 @@ async fn run_inner(args: WorkloadArgs) -> anyhow::Result<Summary> {
 
 /// Creates the scenario's problems once each, then each contest with its
 /// problems, its config and its contestants.
-pub async fn create_fixtures(admin: &Client, set: &ScenarioSet) -> anyhow::Result<Fixtures> {
+pub async fn create_fixtures(
+    admin: &Client,
+    set: &ScenarioSet,
+    limits: &Limits,
+) -> anyhow::Result<Fixtures> {
     let registries = admin.list_registries().await?;
     let problem_type = match set
         .problems
@@ -315,8 +362,9 @@ pub async fn create_fixtures(admin: &Client, set: &ScenarioSet) -> anyhow::Resul
                 .await?;
         }
         write_contest_configs(admin, contest, created.id, &problem_ids).await?;
-        enroll(admin, created.id, contest.contestants, enrolled).await?;
-        enrolled = enrolled.max(contest.contestants);
+        let contestants = limits.contestants(contest);
+        enroll(admin, created.id, contestants, enrolled).await?;
+        enrolled = enrolled.max(contestants);
         contest_ids.push(created.id);
     }
     Ok(Fixtures {
@@ -588,10 +636,10 @@ mod tests {
     #[test]
     fn a_plan_is_the_same_for_one_seed_and_follows_the_weights() {
         let set = scenario();
-        let a = plan(&set, 7).unwrap();
-        let b = plan(&set, 7).unwrap();
+        let a = plan(&set, 7, &Limits::default()).unwrap();
+        let b = plan(&set, 7, &Limits::default()).unwrap();
         assert_eq!(a, b);
-        assert_ne!(a, plan(&set, 8).unwrap());
+        assert_ne!(a, plan(&set, 8, &Limits::default()).unwrap());
         assert_eq!(a.len(), 4800);
 
         let in_two = a.iter().filter(|arrival| arrival.contest == 1).count();
@@ -621,7 +669,7 @@ mod tests {
 
     #[test]
     fn arrivals_come_in_order_with_the_bursts_where_the_phases_put_them() {
-        let a = plan(&scenario(), 1).unwrap();
+        let a = plan(&scenario(), 1, &Limits::default()).unwrap();
         assert!(a.windows(2).all(|pair| pair[0].at_s <= pair[1].at_s));
         let first_burst = a.iter().filter(|arrival| arrival.at_s < 100.0).count();
         let middle = a
@@ -637,7 +685,7 @@ mod tests {
         let mut set = scenario();
         set.arrivals = None;
         assert!(
-            plan(&set, 0)
+            plan(&set, 0, &Limits::default())
                 .unwrap_err()
                 .to_string()
                 .contains("[arrivals]")
@@ -646,11 +694,26 @@ mod tests {
         let mut set = scenario();
         set.contests = &[];
         assert!(
-            plan(&set, 0)
+            plan(&set, 0, &Limits::default())
                 .unwrap_err()
                 .to_string()
                 .contains("[[contest]]")
         );
+    }
+
+    #[test]
+    fn limits_cut_contestants_arrivals_and_skipped_verdicts() {
+        let limits = Limits {
+            max_contestants: Some(2),
+            max_arrivals: Some(480),
+            skip_expected: vec!["WrongAnswer".into()],
+        };
+        let a = plan(&scenario(), 3, &limits).unwrap();
+        assert_eq!(a.len(), 480);
+        assert!(a.iter().all(|arrival| arrival.contestant < 2));
+        assert!(a.iter().all(|arrival| arrival.case.id != "p-wa"));
+        let first_burst = a.iter().filter(|arrival| arrival.at_s < 100.0).count();
+        assert_eq!(first_burst, 200, "a tenth of each phase is kept");
     }
 
     #[test]
