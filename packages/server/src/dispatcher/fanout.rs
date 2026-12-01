@@ -386,6 +386,7 @@ mod tests {
                     .map(|t| t.to_string())
                     .collect(),
             ),
+            database_connections: 0,
         }
     }
 

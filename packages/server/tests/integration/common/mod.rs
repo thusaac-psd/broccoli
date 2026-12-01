@@ -1667,5 +1667,6 @@ pub fn worker_heartbeat(intake: common::worker::Intake) -> common::worker::Heart
         cpu_count: None,
         pid: None,
         intake,
+        database_connections: 0,
     }
 }

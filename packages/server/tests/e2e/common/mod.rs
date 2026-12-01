@@ -268,6 +268,8 @@ async fn spawn_worker(
         system_info: worker::system_info::SystemInfo::detect(),
         tools: tools.clone(),
         clock,
+        // Its blobs are the server's store, on the server's pool.
+        database_connections: 0,
     };
     let claim = common::node_identity::NodeClaim::claim_at_boot(
         redis.clone(),

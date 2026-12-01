@@ -179,6 +179,7 @@ mod tests {
             cpu_count: None,
             pid: None,
             intake: common::worker::Intake::Accepting,
+            database_connections: 0,
         })
         .unwrap();
         let client = redis::Client::open(url).unwrap();

@@ -117,6 +117,7 @@ mod worker_liveness {
             cpu_count: None,
             pid: None,
             intake: common::worker::Intake::Accepting,
+            database_connections: 0,
         };
         let _: () = conn
             .set_ex(

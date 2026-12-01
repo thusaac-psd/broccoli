@@ -461,16 +461,18 @@ handlers (4 per CPU), up to 24 for plugin host functions (one per plugin CPU
 token for plugin SQL, 4 to 16, and one per two tokens for plugin writes, 2 to
 8), and 2 of its own (the claim listener and the clock). A plugin call that
 finds its pool busy waits for a connection without holding a CPU token, for at
-most `plugin.call_timeout_secs`. A worker holds its slots plus 2, so 3 at the
-default `max_concurrency` of 1.
+most `plugin.call_timeout_secs`. A worker reaches Postgres only when its blobs
+are in the database (`storage.blob_store.backend = "database"`); it then holds
+its slots plus 2, so 3 at the default `max_concurrency` of 1. A worker with
+object storage holds none, and its heartbeat says so.
 
 At boot a server reads `max_connections`, keeps a tenth of it (at least 10) for
-operators and booting nodes, subtracts what the live workers hold, and splits
-the rest evenly with the other live servers. Its pools shrink to that share when
-they want more, never below 13 connections in all, and the server logs a warning
-naming the numbers. A server fits the fleet live when it boots: after adding
-nodes against a database with no room to spare, restart the servers so they fit
-again.
+operators and booting nodes, subtracts what the live workers report they hold,
+and splits the rest evenly with the other live servers. Its pools shrink to that
+share when they want more, never below 13 connections in all, and the server
+logs a warning naming the numbers. A server fits the fleet live when it boots:
+after adding nodes against a database with no room to spare, restart the servers
+so they fit again.
 
 The infra template's `max_connections=500` fits 5 servers and 30 workers at full
 size:

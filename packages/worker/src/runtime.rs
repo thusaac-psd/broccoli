@@ -177,6 +177,7 @@ impl WorkerRuntime {
             system_info,
             tools: tools.clone(),
             clock: clock.clone(),
+            database_connections: config.database_pool_size(),
         };
         let claim = NodeClaim::claim_at_boot(
             redis::Client::open(config.mq.url.as_str()).context("Invalid MQ URL")?,

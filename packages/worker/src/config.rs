@@ -250,9 +250,20 @@ const SERVER_SETTINGS: &[&str] = &[
 ];
 
 impl WorkerAppConfig {
-    /// Connections the worker's database pool may hold.
+    /// Connections the worker's database pool may hold: none unless its
+    /// blobs are in the database.
     pub fn database_pool_size(&self) -> u32 {
-        common::worker::database_connections(self.worker.max_concurrency)
+        if self.database_blobs() {
+            common::worker::database_connections(self.worker.max_concurrency)
+        } else {
+            0
+        }
+    }
+
+    /// Whether the worker keeps its blobs in the database, the one thing it
+    /// reaches Postgres for.
+    pub fn database_blobs(&self) -> bool {
+        self.storage.blob_store.backend == "database"
     }
 
     pub fn load() -> Result<Self, ConfigError> {
@@ -299,7 +310,7 @@ impl WorkerAppConfig {
     /// Refuses a configuration without a URL the worker needs: Redis always,
     /// the database only with the database blob backend.
     fn require_urls(&self) -> Result<(), ConfigError> {
-        if self.storage.blob_store.backend == "database" {
+        if self.database_blobs() {
             common::config::require_nonempty("database.url", &self.database.url)?;
         }
         common::config::require_nonempty("mq.url", &self.mq.url)

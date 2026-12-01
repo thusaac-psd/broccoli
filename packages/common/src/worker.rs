@@ -52,6 +52,10 @@ pub struct HeartbeatPayload {
     pub pid: Option<u32>,
     /// Whether the worker takes work, as of this heartbeat.
     pub intake: Intake,
+    /// Postgres connections this worker's pool may hold: none unless its
+    /// blobs are in the database. Servers leave these out of their own share
+    /// of `max_connections`.
+    pub database_connections: u32,
 }
 
 /// Whether a worker takes work. Every reader of the fleet reads this one
@@ -199,8 +203,9 @@ pub trait Executor: Send + Sync {
     async fn execute(&self, task: Task) -> Result<TaskResult>;
 }
 
-/// Database connections a worker with `max_concurrency` sandbox slots holds:
-/// one per slot plus two for the task cache and heartbeats.
+/// Database connections a worker with `max_concurrency` sandbox slots and its
+/// blobs in the database holds: one per slot plus two for the contest cache
+/// warming that runs beside judging.
 pub fn database_connections(max_concurrency: u32) -> u32 {
     max_concurrency.saturating_add(2)
 }
