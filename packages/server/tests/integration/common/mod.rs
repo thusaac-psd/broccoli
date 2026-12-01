@@ -836,6 +836,7 @@ impl TestApp {
                         function: "noop".into(),
                     },
                     uses_checker: true,
+                    samples: broccoli_server_sdk::types::SampleCheck::StdioDiff,
                 },
             );
             {

@@ -8,7 +8,12 @@ use extism_pdk::{FnResult, plugin_fn};
 /// problem type:
 ///
 /// ```ignore
-/// host.registry.register_evaluator("my-type", "evaluate_test_case")?;
+/// host.registry.register_evaluator(
+///     "my-type",
+///     "evaluate_test_case",
+///     true,                    // checks output with the problem's checker
+///     SampleCheck::StdioDiff,  // a client may check samples by a stdout diff
+/// )?;
 /// ```
 ///
 /// The shipped plugins under `plugins/` in the Broccoli repository, such as

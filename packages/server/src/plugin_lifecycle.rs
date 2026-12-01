@@ -33,6 +33,7 @@ use std::sync::RwLock;
 use std::time::{Duration, Instant};
 
 use broccoli_api_types::visibility::{ClosedBy, ClosedLanguage, PluginOutage};
+use broccoli_server_sdk::types::SampleCheck;
 use plugin_core::error::PluginError;
 use plugin_core::registry::PluginStatus;
 use sea_orm::{ConnectionTrait, DbBackend, DbErr, EntityTrait, Statement};
@@ -1084,6 +1085,22 @@ pub async fn contest_type_outage(state: &AppState, contest_type: &str) -> Option
                 state.plugin_lifecycle.outage(&plugin_id)
             })
     })
+}
+
+/// How samples of `problem_type` are checked: as the registration here of
+/// its fleet-wide evaluator declared. A type that evaluator has not
+/// registered here, or that nothing evaluates, is `ServerOnly`, so a client
+/// never checks locally what only the server can judge.
+pub async fn sample_check(state: &AppState, problem_type: &str) -> SampleCheck {
+    crate::providers::resolve(
+        &*state.registries.evaluator_registry.read().await,
+        state
+            .plugin_lifecycle
+            .provider(Provided::ProblemType, problem_type),
+        Provided::ProblemType,
+        problem_type,
+    )
+    .map_or(SampleCheck::ServerOnly, |evaluator| evaluator.samples)
 }
 
 /// The handler a new submission or code run with `needs` is accepted
