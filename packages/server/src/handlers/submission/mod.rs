@@ -830,6 +830,10 @@ pub async fn create_contest_submission(
         contest_id: Set(Some(contest_id)),
         contest_type: Set(contest_type),
         attempt_id: Set(Some(attempt_id)),
+        // Timed when its window was checked open, not when the row is
+        // written after the hooks: a submission accepted before the end is
+        // never recorded after it, however long the rush holds it.
+        created_at: Set(now),
         ..Default::default()
     };
 
