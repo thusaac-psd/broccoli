@@ -66,9 +66,11 @@ impl Default for BlobStoreConfig {
     }
 }
 
+/// The blob store `config` names. Only the `database` backend reads `db`; a
+/// node with another backend (a worker with object storage) needs none.
 pub async fn create_blob_store(
     config: &BlobStoreConfig,
-    db: DatabaseConnection,
+    db: Option<DatabaseConnection>,
     metrics: Option<crate::metrics::Metrics>,
 ) -> Result<Arc<dyn BlobStore>, StorageError> {
     let backend = config.backend.clone();
@@ -116,7 +118,14 @@ pub async fn create_blob_store(
         "object_storage" => return Err(StorageError::Backend(
             "storage.backend is 'object_storage' but the binary was compiled without the 'object-storage' feature".into(),
         )),
-        "database" => Arc::new(DatabaseBlobStore::new(db, config.max_blob_size)),
+        "database" => Arc::new(DatabaseBlobStore::new(
+            db.ok_or_else(|| {
+                StorageError::Backend(
+                    "storage.backend is 'database' but no database is configured".into(),
+                )
+            })?,
+            config.max_blob_size,
+        )),
         other => return Err(StorageError::Backend(format!(
             "Unknown storage backend '{other}'. Valid values: database, filesystem, object_storage"
         )))

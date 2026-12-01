@@ -135,7 +135,7 @@ max = 100
 [config.contest.properties.tokens.properties.max]
 type = "integer"
 title = "Maximum Tokens"
-description = "Cap for regenerating mode"
+description = "Most tokens a contestant is given over the contest, the initial ones included (regenerating mode)"
 default = 5
 min = 0
 max = 100
@@ -176,8 +176,9 @@ max_length = 50
 [config.task.properties.subtasks.items.properties.scoring_method]
 type = "string"
 title = "Scoring Method"
-enum = ["group_min", "sum", "group_mul"]
-enum_titles = ["Minimum of the group", "Sum", "Product of the group"]
+description = "How a subtask scores from its tests: the lowest test's share of the points, full points only when every test passes, a share weighted by the tests' points, or the product of the tests' shares"
+enum = ["group_min", "all_or_nothing", "sum", "group_mul"]
+enum_titles = ["Lowest test's share (CMS GroupMin)", "All tests must pass (all-or-nothing)", "Sum", "Product of the group"]
 default = "group_min"
 
 [config.task.properties.subtasks.items.properties.max_score]

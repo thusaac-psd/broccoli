@@ -12,6 +12,7 @@ members = [
   "packages/stress-test",
   "packages/broccoli-compare",
   "packages/contestant-cli",
+  "packages/repo-guards",
   # Each plugin's host-side tests: a native crate beside the plugin, which
   # itself builds to WASM as its own workspace root (its `[workspace]`).
   "plugins/e2e-support",
@@ -31,6 +32,7 @@ default-members = [
   "packages/worker",
   "packages/dev-cli",
   "packages/contestant-cli",
+  "packages/repo-guards",
 ]
 exclude = [
   "examples",
@@ -125,7 +127,7 @@ tar = "0.4"
 dirs = "6"
 open = "5"
 notify = "7"
-reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls", "multipart"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls", "rustls-tls-native-roots", "multipart"] }
 clap = { version = "4", features = ["derive"] }
 # unstable-rendered-line-info enables Paragraph::line_count for scroll clamping.
 ratatui = { version = "0.30", features = ["unstable-rendered-line-info"] }
@@ -134,7 +136,16 @@ hdrhistogram = "7"
 wiremock = "0.6"
 testcontainers = "0.27"
 testcontainers-modules = "0.15"
-redis = { version = "1.0", features = ["tokio-comp"] }
+redis = { version = "1.0", features = ["tokio-comp", "tokio-rustls-comp"] }
+
+# Password hashing runs at release speed in dev and test builds too. Unoptimized
+# argon2 is about 20 times slower, so a test that signs many users in at once
+# would measure the debug build, not the server, and time out.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3
 
 # Keep line tables in release builds so perf-based flame graphs resolve symbols.
 # Cost: ~20% binary size, no runtime impact. Drop for size-sensitive production builds.

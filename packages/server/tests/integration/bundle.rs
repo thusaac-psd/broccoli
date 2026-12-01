@@ -672,6 +672,60 @@ async fn an_imported_problem_is_flagged_until_a_server_decides_it() {
     assert_eq!(flags(&target, problem).await, "false/none");
 }
 
+/// A restored problem's submission format passes the rule every write path
+/// applies: a row that does not (hand-edited, or from a broken source) is
+/// refused at import, naming the problem, and nothing is restored.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_import_refuses_a_problem_whose_submission_format_breaks_the_rule() {
+    let source = TestApp::spawn().await;
+    let admin = source
+        .create_user_with_role("bundle_format_admin", "pass1234", "admin")
+        .await;
+    let problem = source.create_problem(&admin, "Formatted").await;
+    for (format, why) in [
+        (
+            r#"{"cpp": "main.cpp"}"#,
+            "not a map of language ids to file names",
+        ),
+        (r#"{"cpp": []}"#, "must include at least one filename"),
+        (r#"{"cpp": [" main.cpp"]}"#, "not in normalised form"),
+    ] {
+        exec(
+            &source,
+            &format!("UPDATE problem SET submission_format = '{format}' WHERE id = {problem}"),
+        )
+        .await;
+        let archive = export(
+            &source,
+            ExportOptions {
+                selection: Selection::Problems(vec![problem]),
+                with_secrets: false,
+            },
+        )
+        .await
+        .expect("export");
+
+        let target = TestApp::spawn().await;
+        let refused = import(&target, &archive, ImportOptions::default())
+            .await
+            .expect_err("a broken submission format is refused");
+        let message = format!("{refused:#}");
+        assert!(
+            message.contains(&format!("problem {problem}")) && message.contains(why),
+            "{format}: {message}"
+        );
+        assert_eq!(
+            text(
+                &target,
+                &format!("SELECT count(*)::text AS v FROM problem WHERE id = {problem}")
+            )
+            .await,
+            "0",
+            "nothing is restored"
+        );
+    }
+}
+
 async fn flags(app: &TestApp, problem: i32) -> String {
     text(
         app,

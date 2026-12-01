@@ -173,8 +173,8 @@ pub async fn prewarm_status(
         .map_err(AppError::from)?
     {
         Some(raw) => serde_json::from_str::<WarmJob>(&raw)
-            .map(|j| j.total())
-            .unwrap_or(0),
+            .map_err(|e| AppError::Internal(format!("Warm job {job_id} does not parse: {e}")))?
+            .total(),
         None => 0,
     };
 

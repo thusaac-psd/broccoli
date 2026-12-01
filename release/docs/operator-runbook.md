@@ -411,6 +411,13 @@ Server and worker nodes must use the same
 `BROCCOLI__STORAGE__OBJECT_STORAGE__ACCESS_KEY`, and
 `BROCCOLI__STORAGE__OBJECT_STORAGE__SECRET_KEY`.
 
+Content the store has lost (a bucket emptied or switched, a blob deleted by
+hand) never fails the page that shows it. A test case body reads as "missing
+from storage" in submissions, samples and the test case editor, and the rest of
+each page still loads. A download of a lost attachment or additional file
+answers `404 CONTENT_MISSING`, and the server logs a warning with the content
+hash. Restore the bucket from a backup, or upload the test data or file again.
+
 ## LAN Credential Files
 
 Infra and single-host installs generate two copyable files:
@@ -461,16 +468,18 @@ handlers (4 per CPU), up to 24 for plugin host functions (one per plugin CPU
 token for plugin SQL, 4 to 16, and one per two tokens for plugin writes, 2 to
 8), and 2 of its own (the claim listener and the clock). A plugin call that
 finds its pool busy waits for a connection without holding a CPU token, for at
-most `plugin.call_timeout_secs`. A worker holds its slots plus 2, so 3 at the
-default `max_concurrency` of 1.
+most `plugin.call_timeout_secs`. A worker reaches Postgres only when its blobs
+are in the database (`storage.blob_store.backend = "database"`); it then holds
+its slots plus 2, so 3 at the default `max_concurrency` of 1. A worker with
+object storage holds none, and its heartbeat says so.
 
 At boot a server reads `max_connections`, keeps a tenth of it (at least 10) for
-operators and booting nodes, subtracts what the live workers hold, and splits
-the rest evenly with the other live servers. Its pools shrink to that share when
-they want more, never below 13 connections in all, and the server logs a warning
-naming the numbers. A server fits the fleet live when it boots: after adding
-nodes against a database with no room to spare, restart the servers so they fit
-again.
+operators and booting nodes, subtracts what the live workers report they hold,
+and splits the rest evenly with the other live servers. Its pools shrink to that
+share when they want more, never below 13 connections in all, and the server
+logs a warning naming the numbers. A server fits the fleet live when it boots:
+after adding nodes against a database with no room to spare, restart the servers
+so they fit again.
 
 The infra template's `max_connections=500` fits 5 servers and 30 workers at full
 size:
@@ -596,6 +605,142 @@ redis-cli -a "$REDIS_PASSWORD" XLEN operation_tasks              # unread plus i
 redis-cli -a "$REDIS_PASSWORD" XPENDING operation_tasks workers  # in flight, per worker
 redis-cli -a "$REDIS_PASSWORD" XLEN operation_tasks:dlq          # dead letters not yet recorded
 ```
+
+## Workers in a Remote Lab
+
+A contest can judge on machines in school labs while the servers, Postgres,
+Redis and the object store run in a cloud region (for example Tencent Cloud:
+TencentDB for PostgreSQL, TencentDB for Redis and COS, or the same services
+self-hosted on CVM). The labs reach the cloud over the internet: tens of
+milliseconds each way, behind NAT, with lost packets, resets and outages, and
+with no NTP.
+
+**Who controls a worker host.** Lab worker machines are the organizers': no
+student login, no student root, and the machine physically secured or kiosk-
+locked for the contest. A worker holds the Redis and object-storage credentials
+and writes the compile cache every worker shares, so whoever controls a worker
+host can read and rewrite judging work. Redis users per role (below) narrow what
+the worker's credentials reach, but a worker user still consumes, gives back and
+so can add tasks, which no Redis permission separates.
+
+**What a worker reaches.** Redis (`mq.url`) and the object store, and nothing
+else. With its blobs in object storage (`storage.backend = "object_storage"`) a
+worker never connects to Postgres: it keeps its step cache in Redis, reads the
+platform clock the servers relay through Redis, and leaves `database.url` empty.
+Nothing connects to a worker. Run a lab only with object storage; a worker with
+database blobs needs Postgres across the WAN too.
+
+**Network.** Put the lab on a WireGuard tunnel (or the cloud's VPN gateway) into
+the cloud VPC rather than giving Redis a public address: Redis carries every
+task and result, and a managed instance usually has only a private VPC address
+anyway. From the lab, allow outbound to the Redis port and to the object store
+on 443; allow nothing inbound. On the cloud side, admit the tunnel's subnet (or
+the lab's NAT egress addresses) in the Redis instance's security group. Run
+Redis 7 or newer in a standard (primary and replica) layout, not cluster mode:
+the queue's scripts touch several keys that cluster mode would place on
+different shards.
+
+**TLS.** Every transport takes TLS from its URL: `rediss://` for Redis,
+`https://` for the object store, and, for servers,
+`?sslmode=verify-full&sslrootcert=/path/ca.pem` on `database.url`. A private CA
+(a self-hosted Redis or object store) is trusted through the system store or
+`SSL_CERT_FILE=/path/ca.pem` in the node's environment. Inside a WireGuard
+tunnel TLS is optional; across the open internet it is not.
+
+**COS.** Set the endpoint to the region's, the region, and hosted-style
+addressing (the release templates default to path-style, which the bundled
+SeaweedFS needs):
+
+```bash
+BROCCOLI__STORAGE__OBJECT_STORAGE__ENDPOINT=https://cos.ap-guangzhou.myqcloud.com
+BROCCOLI__STORAGE__OBJECT_STORAGE__REGION=ap-guangzhou
+BROCCOLI__STORAGE__OBJECT_STORAGE__PATH_STYLE=false
+BROCCOLI__STORAGE__OBJECT_STORAGE__BUCKET=broccoli-1250000000
+```
+
+The bucket name carries its APPID suffix. Give each role the keys of a CAM
+sub-user limited to that bucket and these actions, and nothing else (no bucket
+listing or administration):
+
+| Role   | Object actions                                                       |
+| ------ | -------------------------------------------------------------------- |
+| Worker | `GetObject`, `HeadObject`, `PutObject` (it uploads compile outputs)  |
+| Server | `GetObject`, `HeadObject`, `PutObject`, `DeleteObject` (it collects) |
+
+Objects are named by their content hash, so test data and compile outputs share
+one key space: reads and writes cannot be split by prefix. The bucket check at
+boot reads a probe key; a key with only these actions is refused that read
+(`AccessDenied`), which counts as reachable.
+
+**Redis users.** Give servers and workers separate Redis users, and each its own
+URL (`redis://<user>:<password>@host:port`, or `rediss://`). The rules are in
+`mq::acl` (`packages/mq/src/acl.rs`), checked by `packages/mq/tests/acl.rs` and
+by the remote lab's end-to-end tests, whose worker runs as such a user. For
+`mq.operation_queue_name = operation_tasks` and a worker `lab-pc-07`:
+
+```text
+ACL SETUSER broccoli-server on >SERVER_PASSWORD resetkeys resetchannels +@all -@admin -@dangerous +info ~* &*
+ACL SETUSER lab-pc-07 on >WORKER_PASSWORD resetkeys resetchannels +@all -@admin -@dangerous +info ~operation_tasks ~operation_tasks:started ~operation_tasks:worker:* ~operation_tasks:pinned ~operation_tasks:dlq ~operation_tasks:reply:* ~operation_tasks:outstanding:* %R~operation_tasks:heartbeat:* ~operation_tasks:heartbeat:worker:lab-pc-07 ~operation_tasks:released:* &operation_tasks:heartbeat-changes ~operation_tasks:task-cache:* ~broccoli:cache-leader:* %R~operation_tasks:platform-clock %R~broccoli:cancel:* %R~broccoli:warm:job:* ~broccoli:warm:progress:*:lab-pc-07 &broccoli:warm
+```
+
+A worker user may not write the relayed clock, a server's or another worker's
+liveness key, cancel keys or the servers' rate logs, and may run no
+administration. One user per worker keeps a worker to its own liveness key; one
+user shared by every worker (`*` in place of the worker id) cannot. Workers
+consume a stream by writing it (acknowledging, claiming, deleting) and give
+tasks back by adding them, so a worker user can add tasks to the streams it
+consumes: that is why worker hosts are the organizers' alone. TencentDB for
+Redis creates such users in its console (custom account permissions) or by
+`ACL SETUSER` on versions that allow it.
+
+**Sizing.** A worker holds about ten Redis connections (the queue, its blocking
+read, its heartbeat, the clock, the step cache, cancel checks, cache warming and
+cache election), so 300 lab workers hold about 3 000; check the instance's
+connection limit against that plus the servers'. Lab workers hold no Postgres
+connection and their heartbeats say so, so servers keep their full pools (see
+Database connections above). A worker reads its next task, that task's test data
+and its cancel check while the current one runs, so under a contest's backlog
+the WAN costs a submission a few round trips, not a few per test case (about 6
+at 80 ms for 10 cases of 100 ms runs, measured by the e2e
+`measure_the_wan_cost_of_a_submission`). A lone submission on an idle worker
+whose runs are shorter than a round trip still waits about one round trip per
+case. Warm each lab's caches before the contest opens
+(`POST /api/v1/contests/{id}/prewarm`), so the opening burst reads test data
+from the lab's own disks instead of the object store.
+
+**When the link fails.**
+
+- Latency and loss need no setting. The queue's leases run on the Redis clock: a
+  worker refreshes the tasks it holds every 5 seconds, and another worker takes
+  a task only once it has gone 30 seconds without one.
+- A worker that loses the cloud keeps the result it computed and retries its
+  publish for up to 10 minutes, reconnecting by itself. A task it held through
+  an outage longer than 30 seconds may also run on another worker; the server
+  records the first result for each test case and drops the other.
+- A submission caught by an outage shows as judging, not as a system error, and
+  is judged once when the link returns, with one result per test case. The e2e
+  suite pins this (`remote_lab` in `plugins/batch-evaluator/e2e`; a three-minute
+  outage runs with `E2E_PARTITION_SECS=180`).
+- Lab clocks may be minutes off. A worker compares no wall clocks, and stamps
+  its heartbeat with the platform time relayed through Redis.
+- A lab that loses power loses nothing: its tasks go to another worker 30 to 35
+  seconds later. A task a worker only read ahead and never started counts no
+  delivery, so lab machines switching off one by one never turn an unrun case
+  into a system error.
+
+**Checklist for a remote lab.**
+
+1. Worker hosts are organizer-controlled: no student logins or root, the
+   machines secured or kiosk-locked during the contest.
+2. The lab reaches the cloud through WireGuard or a VPN gateway, or over TLS
+   (`rediss://`, `https://`); a worker logs an error at boot for a URL that
+   crosses the internet in clear or turns certificate checks off.
+3. Redis: version 7 or newer, standard layout, a user per role (one per worker
+   if possible), the lab's addresses admitted.
+4. Object storage: a CAM sub-user per role with only the actions above.
+5. Servers and workers run the same release (see `upgrade.md`); the system page
+   lists any worker of another version.
+6. The contest's test data is pre-warmed onto the lab's disks before it opens.
 
 ## Plugin Execution
 

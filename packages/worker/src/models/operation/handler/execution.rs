@@ -57,10 +57,17 @@ impl OperationHandler {
             tools_dir: None,
             box_ids: BoxIds::in_temp_dir(DEFAULT_BOX_IDS),
             teardown: Default::default(),
+            timed_runs: Default::default(),
         }
     }
 
     /// Take box ids from `box_ids` (builder style, like `with_tools_dir`).
+    /// Time runs on `runs`, the gate the file cacher's fetches ahead wait on.
+    pub fn with_timed_runs(mut self, runs: super::super::timed_runs::TimedRuns) -> Self {
+        self.timed_runs = runs;
+        self
+    }
+
     pub fn with_box_ids(mut self, box_ids: Arc<BoxIds>) -> Self {
         self.box_ids = box_ids;
         self
@@ -685,11 +692,15 @@ impl OperationHandler {
             directory_rules,
         };
 
-        let exec_result = match self
+        // The run is timed: work fetched ahead of later tasks waits until it
+        // ends, so it is judged on a quiet machine.
+        let timed = self.timed_runs.timed();
+        let executed = self
             .sandbox_manager
             .execute(env.box_id.as_str(), step.argv.clone(), &run_opts)
-            .await
-        {
+            .await;
+        drop(timed);
+        let exec_result = match executed {
             Ok(result) => result,
             Err(e) => {
                 // The sandbox failed to run the step AT ALL (fork/spawn EAGAIN,
@@ -832,8 +843,9 @@ fn step_produced_channels(step: &Step, channel_names: &HashSet<String>) -> Vec<S
 }
 
 /// Channels this step *consumes* (reads): a `Pipe` on `stdin` whose name is a
-/// declared operation channel. Mirror of `step_produced_channels`; used to map a
-/// channel to the consumer whose completion releases the producer's keep-alive.
+/// declared operation channel. The reading counterpart of
+/// `step_produced_channels`; used to map a channel to the consumer whose
+/// completion releases the producer's keep-alive.
 fn step_consumed_channels(step: &Step, channel_names: &HashSet<String>) -> Vec<String> {
     let mut consumed = Vec::new();
     if let IOTarget::Pipe { name } = &step.io.stdin

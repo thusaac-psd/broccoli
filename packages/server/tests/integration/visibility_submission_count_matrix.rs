@@ -4,9 +4,9 @@
 //! is_participant)`) so it can restrict `total`/`total_pages` up front
 //! instead of paying for a full per-row kernel decision over the whole
 //! table (see that function's own comment above `let total = ...`). Nothing
-//! in the type system keeps that hand-written copy in sync with the
-//! kernel's real rule if either one is edited later - this file is the
-//! regression net for that specific drift.
+//! in the type system ties that hand-written copy to the kernel's real rule,
+//! so this file pins the two together: an edit to either that makes them
+//! disagree fails here.
 //!
 //! `tests/integration/visibility_matrix.rs` is the FROZEN table for the
 //! kernel's per-resource `Decision`s directly; it is not extended here.

@@ -5,6 +5,33 @@ use serde::{Deserialize, Serialize};
 
 pub use broccoli_types::types::SampleCheck;
 
+/// A body the server keeps in storage (test case input and expected output),
+/// as a response carries it. Content the store no longer holds is
+/// [`StoredText::MissingFromStorage`], never an empty text, so a reader
+/// cannot take lost content for an empty body and the rest of the response
+/// still answers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum StoredText {
+    /// The body as text; a preview may end in "… (truncated)".
+    Text { text: String },
+    /// The body is binary (not UTF-8, or holds a NUL): it is judged byte
+    /// for byte but has no text form, so none is sent.
+    Binary,
+    /// The store holds nothing under the body's hash.
+    MissingFromStorage,
+}
+
+impl StoredText {
+    /// The text, when there is one.
+    pub fn text(&self) -> Option<&str> {
+        match self {
+            Self::Text { text } => Some(text),
+            Self::Binary | Self::MissingFromStorage => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct CreateProblemRequest {
     #[schema(example = "Two Sum")]
@@ -116,18 +143,10 @@ pub struct CreateTestCaseRequest {
 pub struct TestCaseResponse {
     #[schema(example = 1)]
     pub id: i32,
-    /// The whole input; empty when [`Self::input_is_binary`].
-    #[schema(example = "4\n2 7 11 15\n9")]
-    pub input: String,
-    /// The whole expected output; empty when [`Self::expected_output_is_binary`].
-    #[schema(example = "0 1")]
-    pub expected_output: String,
-    /// The input is binary (not UTF-8, or holds a NUL): it is judged byte for
-    /// byte but has no text form, so it is not sent, and an editor leaves it
-    /// as it is.
-    pub input_is_binary: bool,
-    /// The expected output is binary, like [`Self::input_is_binary`].
-    pub expected_output_is_binary: bool,
+    /// The whole input. An editor leaves a binary or missing one as it is.
+    pub input: StoredText,
+    /// The whole expected output, like [`Self::input`].
+    pub expected_output: StoredText,
     #[schema(example = 12)]
     pub input_size: usize,
     #[schema(example = 4)]
@@ -188,8 +207,8 @@ pub struct ProblemSamplesResponse {
 
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct SampleCase {
-    pub input: String,
-    pub output: String,
+    pub input: StoredText,
+    pub output: StoredText,
     /// Optional markdown note explaining this sample (author-written).
     pub description: Option<String>,
 }

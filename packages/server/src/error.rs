@@ -103,6 +103,9 @@ pub enum AppError {
     /// may not act in it (submit, run code) until they do.
     ContestNotRegistered,
     NotFound(String),
+    /// The record exists, but storage holds none of the content it names
+    /// (`StorageError::NotFound`): the data is lost, not the record.
+    ContentMissing(String),
     MethodNotAllowed,
     Conflict(String),
     /// The usernames an active account already holds (case-insensitively).
@@ -136,6 +139,9 @@ pub enum AppError {
     /// The plugin providing the problem's checker format declares no checker
     /// source, so the problem `id` has none to set.
     CheckerSourceUnsupported(i32),
+    /// Problem `.0`'s stored submission format does not parse
+    /// ([`crate::entity::problem::BrokenSubmissionFormat`]).
+    SubmissionFormatBroken(i32),
     /// Plugin `plugin_id`, the first provider of `contest_type`, and every
     /// other one are disabled fleet-wide. The work waits parked; a client asks again after
     /// [`DISABLED_RETRY_AFTER_SECS`], since it serves once an admin enables
@@ -319,6 +325,9 @@ impl AppError {
                 ),
             ),
             AppError::NotFound(msg) => (StatusCode::NOT_FOUND, simple(HostCode::NotFound, msg)),
+            AppError::ContentMissing(msg) => {
+                (StatusCode::NOT_FOUND, simple(HostCode::ContentMissing, msg))
+            }
             AppError::MethodNotAllowed => (
                 StatusCode::METHOD_NOT_ALLOWED,
                 simple(
@@ -396,6 +405,13 @@ impl AppError {
                 simple(
                     HostCode::CheckerSourceUnsupported,
                     format!("Problem {id}'s checker format takes no checker source"),
+                ),
+            ),
+            AppError::SubmissionFormatBroken(id) => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                simple(
+                    HostCode::SubmissionFormatBroken,
+                    format!("Problem {id}'s stored submission format does not parse"),
                 ),
             ),
             AppError::PracticeNotJudged(contest_type) => (
@@ -751,7 +767,10 @@ impl From<redis::RedisError> for AppError {
 impl From<StorageError> for AppError {
     fn from(err: StorageError) -> Self {
         match err {
-            StorageError::NotFound(_) => AppError::NotFound(err.to_string()),
+            StorageError::NotFound(_) => {
+                tracing::warn!("Stored content is missing: {err}");
+                AppError::ContentMissing("This content is missing from storage".into())
+            }
             StorageError::SizeLimitExceeded { .. } => AppError::Validation(err.to_string()),
             StorageError::InvalidHash(_) => AppError::Validation(err.to_string()),
             StorageError::Io(_) => AppError::Internal(err.to_string()),

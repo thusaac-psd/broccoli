@@ -3784,6 +3784,28 @@ export interface components {
       ref_id: string;
       scope: components['schemas']['ConfigScope'];
     };
+    /**
+     * @description A live worker whose heartbeat this server cannot read: a worker of another
+     *     version. It takes no work from this server's fleet decisions; servers and
+     *     workers upgrade together.
+     */
+    IncompatibleWorker: {
+      /** @example worker-1 */
+      id: string;
+      /** @description Why the heartbeat could not be read. */
+      reason: string;
+      /**
+       * Format: int64
+       * @description Seconds since the worker last renewed its liveness key.
+       * @example 3
+       */
+      seconds_since_last_seen: number;
+      /**
+       * @description The version the heartbeat names, when it names one.
+       * @example 0.1.0
+       */
+      version?: string | null;
+    };
     JudgeResultResponse: {
       compile_output?: string | null;
       /**
@@ -4642,8 +4664,8 @@ export interface components {
     SampleCase: {
       /** @description Optional markdown note explaining this sample (author-written). */
       description?: string | null;
-      input: string;
-      output: string;
+      input: components['schemas']['StoredText'];
+      output: components['schemas']['StoredText'];
     };
     /**
      * @description How an evaluator checks a problem's samples. A client checks samples
@@ -4724,6 +4746,27 @@ export interface components {
        */
       problem?: string | null;
     };
+    /**
+     * @description A body the server keeps in storage (test case input and expected output),
+     *     as a response carries it. Content the store no longer holds is
+     *     [`StoredText::MissingFromStorage`], never an empty text, so a reader
+     *     cannot take lost content for an empty body and the rest of the response
+     *     still answers.
+     */
+    StoredText:
+      | {
+          /** @enum {string} */
+          state: 'text';
+          text: string;
+        }
+      | {
+          /** @enum {string} */
+          state: 'binary';
+        }
+      | {
+          /** @enum {string} */
+          state: 'missing_from_storage';
+        };
     SubmissionFileDto: {
       /**
        * @example #include <iostream>
@@ -5027,6 +5070,11 @@ export interface components {
        * @example 0
        */
       dlq_unresolved_count: number;
+      /**
+       * @description Live workers of another version, whose heartbeats this server cannot
+       *     read; empty while the queue is unreachable.
+       */
+      incompatible_workers: components['schemas']['IncompatibleWorker'][];
       /** @description Whether the fleet takes work, as this server's claim gate sees it. */
       intake: components['schemas']['FleetIntake'];
       /** @description Whether the worker list and queue depths below were read just now. */
@@ -5124,31 +5172,15 @@ export interface components {
       created_at: string;
       /** @example Basic case */
       description?: string | null;
-      /**
-       * @description The whole expected output; empty when [`Self::expected_output_is_binary`].
-       * @example 0 1
-       */
-      expected_output: string;
-      /** @description The expected output is binary, like [`Self::input_is_binary`]. */
-      expected_output_is_binary: boolean;
+      /** @description The whole expected output, like [`Self::input`]. */
+      expected_output: components['schemas']['StoredText'];
       /**
        * Format: int32
        * @example 1
        */
       id: number;
-      /**
-       * @description The whole input; empty when [`Self::input_is_binary`].
-       * @example 4
-       *     2 7 11 15
-       *     9
-       */
-      input: string;
-      /**
-       * @description The input is binary (not UTF-8, or holds a NUL): it is judged byte for
-       *     byte but has no text form, so it is not sent, and an editor leaves it
-       *     as it is.
-       */
-      input_is_binary: boolean;
+      /** @description The whole input. An editor leaves a binary or missing one as it is. */
+      input: components['schemas']['StoredText'];
       /**
        * @example 4
        *     2 7 11 15
@@ -5183,13 +5215,13 @@ export interface components {
     };
     TestCaseResultResponse: {
       checker_output?: string | null;
-      expected_output?: string | null;
+      expected_output?: components['schemas']['StoredText'] | null;
       /**
        * Format: int32
        * @example 1
        */
       id: number;
-      input?: string | null;
+      input?: components['schemas']['StoredText'] | null;
       /**
        * Format: int32
        * @example 256
@@ -5627,6 +5659,11 @@ export interface components {
       worker_id: string;
     };
     WorkersResponse: {
+      /**
+       * @description Live workers of another version, whose heartbeats this server cannot
+       *     read; empty while the queue is unreachable.
+       */
+      incompatible_workers: components['schemas']['IncompatibleWorker'][];
       /** @description Whether the worker list below was read just now. */
       queue_state: components['schemas']['QueueState'];
       /**

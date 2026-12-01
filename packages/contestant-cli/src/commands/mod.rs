@@ -75,7 +75,7 @@ impl Rejected {
 }
 
 /// The command did its work and the contest hides the answer from the
-/// caller for now (a freeze, results released later): neither accepted nor
+/// caller (a freeze, results released later): neither accepted nor
 /// rejected. The command already said so; `broccoli` exits with
 /// [`ResultHidden::EXIT_CODE`].
 #[derive(Debug)]

@@ -170,6 +170,9 @@ host_codes! {
     PermissionDenied = "PERMISSION_DENIED";
     ContestNotRegistered = "CONTEST_NOT_REGISTERED";
     NotFound = "NOT_FOUND", generic;
+    /// The record exists, but the content the server keeps for it in
+    /// storage (a file's bytes, a test case body) is missing there.
+    ContentMissing = "CONTENT_MISSING";
     MethodNotAllowed = "METHOD_NOT_ALLOWED";
     Conflict = "CONFLICT", generic;
     RegistrationClosed = "REGISTRATION_CLOSED";
@@ -181,6 +184,10 @@ host_codes! {
     PluginUploadDisabled = "PLUGIN_UPLOAD_DISABLED";
     RateLimited = "RATE_LIMITED", retryable;
     CheckerSourceUnsupported = "CHECKER_SOURCE_UNSUPPORTED";
+    /// A problem's stored submission format does not parse: its row is
+    /// broken, and it takes no submission until an admin saves the format
+    /// again.
+    SubmissionFormatBroken = "SUBMISSION_FORMAT_BROKEN";
     ContestTypeLocked = "CONTEST_TYPE_LOCKED";
     PracticeNotJudged = "PRACTICE_NOT_JUDGED";
     PluginSqlContended = "PLUGIN_SQL_CONTENDED";
@@ -233,6 +240,10 @@ host_codes! {
     PlatformToolMissing = "PLATFORM_TOOL_MISSING";
     /// No live worker takes work.
     NoCapableWorker = "NO_CAPABLE_WORKER";
+    /// An operation names a blob the store does not hold (a problem's test
+    /// data or file that is gone): every attempt fails the same way, so the
+    /// failure stands until an administrator restores the data.
+    InputMissing = "INPUT_MISSING";
     /// A plugin the request or work needs is enabled and served by another
     /// live replica, but not loaded on this one: a request is retried once
     /// the gateway moves it to a replica that serves the plugin, and work

@@ -51,8 +51,8 @@ Any other change (renaming or dropping a column, changing its type, a new
 `NOT NULL` without a default, a tighter constraint, a grant taken away) breaks
 the servers still running the previous release. A release with such a migration
 is upgraded with every server stopped: stop all of them, then start the first
-server of the new release, which applies the migrations, then the rest. Workers
-can keep running. The release notes say which kind a release is.
+server of the new release, which applies the migrations, then the rest. The
+release notes say which kind a release is.
 
 This release is one of them. Its migrations that are not additive:
 
@@ -64,10 +64,21 @@ This release is one of them. Its migrations that are not additive:
 - `m0017_plugin_governs_shape`: adds a check on what a plugin governs, which
   rows the previous release writes do not meet.
 - `m0019_replica_provides`: renames a column of the server replica table.
-- `m0025_plugin_governs_declarations`: adds three keys to what a plugin
-  governs, which rows the previous release writes lack.
+- `m0025_plugin_governs_declarations`: adds three keys to what a plugin governs,
+  which rows the previous release writes lack.
+- `m0026_task_cache_removed`: drops the workers' step cache table; workers keep
+  it in Redis.
 
 Stop every server before the first one of this release starts.
+
+Upgrade the workers with the servers. This release's worker heartbeat carries a
+field the previous release's does not (the database connections a worker holds),
+so a server of this release cannot read a worker of the previous one: it counts
+no such worker as capacity, claims nothing while no worker it reads takes work,
+and submissions wait `Queued`. The server logs an error naming each such worker
+and its version once a minute, and the system page lists it under incompatible
+workers. Stop the old workers, upgrade them, and start them again along with the
+servers.
 
 An old server that restarts after a new one has migrated the database refuses to
 start (it does not know the new migration). Once the first upgraded server is

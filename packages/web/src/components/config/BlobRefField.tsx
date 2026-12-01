@@ -6,8 +6,7 @@ import { useCallback, useState } from 'react';
 
 interface BlobRefValue {
   filename: string;
-  hash?: string;
-  content_hash?: string;
+  hash: string;
 }
 
 export function BlobRefField({
@@ -99,9 +98,9 @@ export function BlobRefField({
           <div className="flex items-center gap-2 min-w-0 flex-1 rounded-md border bg-muted/40 px-3 py-2 text-sm">
             <File className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
             <span className="font-medium truncate">{value.filename}</span>
-            {(value.hash ?? value.content_hash) && (
+            {value.hash && (
               <span className="text-muted-foreground font-mono text-xs truncate">
-                {(value.hash ?? value.content_hash)!.slice(0, 12)}...
+                {value.hash.slice(0, 12)}...
               </span>
             )}
           </div>

@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-import { contest, mockApi, NOW, runClockUntil } from './api';
+import { contest, mockApi, NOW, runClockSettled, runClockUntil } from './api';
 
 // A poll that fails keeps what the page already shows, says the view is not
 // up to date, and asks again ever more slowly: thousands of seats asking a
@@ -191,7 +191,7 @@ test('a running contest page notices an outage that starts while it is open, and
   await expect(page.getByText('Ends In').first()).toBeVisible();
 
   const before = asked;
-  await page.clock.runFor(10 * 60_000);
+  await runClockSettled(page, 10 * 60_000);
   // Ten minutes at no more than one ask per 45 s, and at least one per 75 s.
   expect(asked - before).toBeGreaterThanOrEqual(8);
   expect(asked - before).toBeLessThanOrEqual(14);

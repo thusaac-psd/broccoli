@@ -279,9 +279,12 @@ impl<'a> SchemaSource<'a> {
     }
 }
 
-/// The refs a stored row's `secret_refs` holds.
-pub(crate) fn secret_refs(stored: &serde_json::Value) -> Vec<SecretRef> {
-    serde_json::from_value(stored.clone()).unwrap_or_default()
+/// The refs a stored row's `secret_refs` holds. The host writes the column,
+/// so a value that does not parse is a broken row, an error: read as no refs,
+/// it would show the row's secrets as unset and let a write drop them.
+pub(crate) fn secret_refs(stored: &serde_json::Value) -> Result<Vec<SecretRef>, sea_orm::DbErr> {
+    serde_json::from_value(stored.clone())
+        .map_err(|e| sea_orm::DbErr::Json(format!("stored secret_refs do not parse: {e}")))
 }
 
 /// Gives every secret the stored configs of the plugins this replica has
@@ -371,7 +374,7 @@ async fn ref_secrets_of(
         };
         if let Some(refs) = ns.ref_every_secret(
             &row.config,
-            &secret_refs(&row.secret_refs),
+            &secret_refs(&row.secret_refs)?,
             &mut mint_secret_ref,
         ) {
             plugin_config::Entity::update_many()
@@ -456,7 +459,7 @@ pub(crate) async fn get_config<C: ConnectionTrait>(
     match row {
         Some(r) => {
             let namespace = strip_namespace_prefix(&r.namespace).to_string();
-            let refs = secret_refs(&r.secret_refs);
+            let refs = secret_refs(&r.secret_refs)?;
             let shown = shown(schemas, plugin_id, &namespace, r.config, &refs);
             Ok(Json(PluginConfigResponse {
                 plugin_id: plugin_id.to_string(),
@@ -831,6 +834,7 @@ pub(crate) async fn write_config<C: ConnectionTrait + TransactionTrait>(
         let stored_refs = stored
             .as_ref()
             .map(|row| secret_refs(&row.secret_refs))
+            .transpose()?
             .unwrap_or_default();
         let stored = StoredSecrets {
             config: stored.as_ref().map(|row| &row.config),
@@ -1433,6 +1437,31 @@ fn read_validate_answer(
             &format!("{function}: {e}"),
         ))
     })
+}
+
+/// Test seeding only, the one write here that [`write_config`] does not
+/// check: stores `config` as `stored_namespace` for every problem that has
+/// no config there, in one statement, for a bench's archive of thousands of
+/// problems whose plugins are rows the claim reads, not loaded plugins a
+/// check could ask. The change counter advances by its row trigger, as for
+/// every write.
+#[cfg(test)]
+pub(crate) async fn store_for_every_problem_unchecked<C: ConnectionTrait>(
+    db: &C,
+    stored_namespace: &str,
+    config: &serde_json::Value,
+) -> Result<(), sea_orm::DbErr> {
+    db.execute_raw(sea_orm::Statement::from_sql_and_values(
+        sea_orm::DbBackend::Postgres,
+        "INSERT INTO plugin_config (scope, ref_id, namespace, config, secret_refs, position, \
+                                    updated_at) \
+         SELECT 'problem', p.id::text, $1, $2, '[]', 0, NOW() FROM problem p \
+          WHERE NOT EXISTS (SELECT 1 FROM plugin_config c WHERE c.scope = 'problem' \
+                              AND c.ref_id = p.id::text AND c.namespace = $1)",
+        [stored_namespace.into(), config.clone().into()],
+    ))
+    .await
+    .map(drop)
 }
 
 #[cfg(test)]

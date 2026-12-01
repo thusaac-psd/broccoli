@@ -68,6 +68,25 @@ run true "sleep() { :; }; n=0; flaky() { n=\$((n + 1)); [ \"\$n\" -ge 3 ]; }; re
 [ "$(cat "$T/count")" = 3 ] || fail "retry did not run until the third try succeeded"
 run true "sleep() { :; }; retry 3 false" 2>/dev/null && fail "retry did not give up"
 
+# apt: every image step installs through apt_install, and a list that did not
+# fetch fails apt_update although apt-get update itself exits 0.
+for df in "$root"/Dockerfile.server "$root"/Dockerfile.worker; do
+  if grep -nE 'apt-get (update|install)' "$df"; then
+    fail "$(basename "$df") runs apt-get itself; install through apt_install in release/image/cn-mirrors.sh"
+  fi
+done
+fake_apt() { # fake_apt OUTPUT: put an apt-get that prints OUTPUT and exits 0 first on PATH
+  mkdir -p "$T/bin"
+  printf '#!/bin/sh\necho "%s"\n' "$1" > "$T/bin/apt-get"
+  chmod +x "$T/bin/apt-get"
+}
+fake_apt 'W: Failed to fetch http://security.ubuntu.com/ubuntu/dists/focal-security/InRelease  Connection failed'
+PATH="$T/bin:$PATH" run false apt_update >/dev/null \
+  && fail "apt_update passed a list that did not fetch"
+fake_apt 'Reading package lists... Done'
+PATH="$T/bin:$PATH" run false apt_update >/dev/null \
+  || fail "apt_update failed a clean refresh"
+
 # --- online: the rustup mirror carries the pinned toolchain. ---
 channel="$(sed -n 's/^channel *= *"\(.*\)"/\1/p' "$root/rust-toolchain.toml")"
 case "$channel" in

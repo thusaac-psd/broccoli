@@ -708,7 +708,7 @@ impl TestApp {
                 .expect("open self-registration");
         }
 
-        let blob_store = create_blob_store(&BlobStoreConfig::default(), db.clone(), None)
+        let blob_store = create_blob_store(&BlobStoreConfig::default(), Some(db.clone()), None)
             .await
             .expect("Failed to initialize blob store");
 
@@ -1706,6 +1706,7 @@ pub fn worker_heartbeat(intake: common::worker::Intake) -> common::worker::Heart
         cpu_count: None,
         pid: None,
         intake,
+        database_connections: 0,
     }
 }
 

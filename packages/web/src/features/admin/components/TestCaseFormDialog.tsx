@@ -5,7 +5,11 @@ import {
   useIdempotentRequest,
 } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import type { TestCase } from '@broccoli/web-sdk/problem';
+import {
+  type StoredText,
+  storedTextOf,
+  type TestCase,
+} from '@broccoli/web-sdk/problem';
 import {
   Button,
   Dialog,
@@ -47,6 +51,12 @@ interface TestCaseFormValues {
   description: string;
 }
 
+/** A test case body as the server keeps it, with its size in bytes. */
+interface StoredBody {
+  body: StoredText;
+  size: number;
+}
+
 const NEW_TEST_CASE: TestCaseFormValues = {
   label: '',
   input: '',
@@ -59,8 +69,8 @@ const NEW_TEST_CASE: TestCaseFormValues = {
 function testCaseFormValues(testCase: TestCase): TestCaseFormValues {
   return {
     label: testCase.label ?? '',
-    input: testCase.input,
-    expectedOutput: testCase.expected_output,
+    input: storedTextOf(testCase.input) ?? '',
+    expectedOutput: storedTextOf(testCase.expected_output) ?? '',
     score: testCase.score,
     isSample: testCase.is_sample,
     description: testCase.description ?? '',
@@ -122,11 +132,12 @@ export function TestCaseFormDialog({
                 problemId={problemId}
                 testCaseId={testCaseId}
                 initial={testCaseFormValues(testCase)}
-                binary={{
-                  input: testCase.input_is_binary ? testCase.input_size : null,
-                  expectedOutput: testCase.expected_output_is_binary
-                    ? testCase.output_size
-                    : null,
+                stored={{
+                  input: { body: testCase.input, size: testCase.input_size },
+                  expectedOutput: {
+                    body: testCase.expected_output,
+                    size: testCase.output_size,
+                  },
                 }}
                 dialog={dialog}
               />
@@ -148,7 +159,7 @@ function TestCaseForm({
   problemId,
   testCaseId,
   initial,
-  binary,
+  stored,
   dialog,
 }: {
   problemId: number;
@@ -156,10 +167,11 @@ function TestCaseForm({
   testCaseId?: number;
   initial: TestCaseFormValues;
   /**
-   * The size in bytes of each body that is binary: the server sends no text
-   * for it, and the form leaves it as it is (it is never sent back).
+   * Each body as the server keeps it, with its size. A binary one has no
+   * text and the form leaves it as it is (it is never sent back); one
+   * missing from storage says so and can be replaced.
    */
-  binary?: { input: number | null; expectedOutput: number | null };
+  stored?: { input: StoredBody; expectedOutput: StoredBody };
   dialog: ReturnType<typeof useAsyncDialog>;
 }) {
   const { t } = useTranslation();
@@ -239,7 +251,7 @@ function TestCaseForm({
           value={values.input}
           onChange={set('input')}
           placeholder={t('admin.testCases.inputPlaceholder')}
-          binarySize={binary?.input ?? null}
+          stored={stored?.input ?? null}
         />
         <TestDataField
           id="tc-expected-output"
@@ -247,7 +259,7 @@ function TestCaseForm({
           value={values.expectedOutput}
           onChange={set('expectedOutput')}
           placeholder={t('admin.testCases.outputPlaceholder')}
-          binarySize={binary?.expectedOutput ?? null}
+          stored={stored?.expectedOutput ?? null}
         />
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
@@ -331,30 +343,31 @@ function TestDataField({
   value,
   onChange,
   placeholder,
-  binarySize,
+  stored,
 }: {
   id: string;
   label: string;
   value: string;
   onChange: (value: string) => void;
   placeholder: string;
-  /** Set for a binary body: its size; it is shown, not edited. */
-  binarySize: number | null;
+  /** The body as the server keeps it, when editing one. */
+  stored: StoredBody | null;
 }) {
   const { t } = useTranslation();
   const fileRef = useRef<HTMLInputElement>(null);
   const [uploaded, setUploaded] = useState(false);
 
-  if (binarySize !== null) {
+  if (stored?.body.state === 'binary') {
     return (
       <div className="space-y-2">
         <p className="text-sm font-medium">{label}</p>
         <p className="rounded-md border px-3 py-2 text-sm text-muted-foreground">
-          {t('admin.testCases.binaryBody', { size: binarySize })}
+          {t('admin.testCases.binaryBody', { size: stored.size })}
         </p>
       </div>
     );
   }
+  const missing = stored?.body.state === 'missing_from_storage';
 
   const handleFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const inputEl = e.currentTarget;
@@ -374,6 +387,11 @@ function TestDataField({
   return (
     <div className="space-y-2">
       <Label htmlFor={id}>{label}</Label>
+      {missing && (
+        <p className="rounded-md border border-destructive/40 px-3 py-2 text-sm text-destructive">
+          {t('admin.testCases.missingBody')}
+        </p>
+      )}
       <input
         ref={fileRef}
         type="file"

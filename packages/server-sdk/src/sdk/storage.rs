@@ -184,6 +184,32 @@ impl Storage {
 }
 
 impl Storage {
+    /// The JSON records stored under `keys`, as `T`, keyed by the keys that
+    /// hold one. A record that does not deserialize is an error, never a
+    /// silent default: it means something wrote a shape the plugin no longer
+    /// reads.
+    pub fn get_json<T: DeserializeOwned>(
+        &self,
+        keys: &[&str],
+    ) -> Result<HashMap<String, T>, SdkError> {
+        self.get(keys)?
+            .into_iter()
+            .map(|(key, raw)| {
+                let value = decode_record(&key, &raw)?;
+                Ok((key, value))
+            })
+            .collect()
+    }
+
+    /// The JSON record stored under `key`, as `T`; `None` when nothing is
+    /// stored. A record that does not deserialize is an error, as for
+    /// [`Self::get_json`].
+    pub fn get_one_json<T: DeserializeOwned>(&self, key: &str) -> Result<Option<T>, SdkError> {
+        self.get_one(key)?
+            .map(|raw| decode_record(key, &raw))
+            .transpose()
+    }
+
     /// A storage revision changes on every write and atomic admission, even if
     /// the value stays identical. Plugins need not encode host counters in data.
     pub fn modify<T, F>(&self, key: &str, f: F) -> Result<T, SdkError>
@@ -205,6 +231,12 @@ impl Storage {
         }
         Err(SdkError::Other("CAS retry limit exceeded".into()))
     }
+}
+
+fn decode_record<T: DeserializeOwned>(key: &str, raw: &str) -> Result<T, SdkError> {
+    serde_json::from_str(raw).map_err(|e| {
+        SdkError::Serialization(format!("stored record {key:?} does not deserialize: {e}"))
+    })
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -308,5 +340,26 @@ mod revision_tests {
                 .compare_and_set_snapshot("document", Some(&snapshot), "new")
                 .unwrap()
         );
+    }
+
+    #[test]
+    fn a_json_record_that_does_not_deserialize_is_an_error() {
+        let host = crate::Host::mock();
+        host.storage
+            .set(&[("good", "[1,2]"), ("bad", "{\"not\": \"a list\"}")])
+            .unwrap();
+        let good: Option<Vec<i32>> = host.storage.get_one_json("good").unwrap();
+        assert_eq!(good, Some(vec![1, 2]));
+        assert_eq!(
+            host.storage.get_one_json::<Vec<i32>>("missing").unwrap(),
+            None
+        );
+        assert!(host.storage.get_one_json::<Vec<i32>>("bad").is_err());
+        assert!(host.storage.get_json::<Vec<i32>>(&["good", "bad"]).is_err());
+        let found = host
+            .storage
+            .get_json::<Vec<i32>>(&["good", "missing"])
+            .unwrap();
+        assert_eq!(found.len(), 1);
     }
 }

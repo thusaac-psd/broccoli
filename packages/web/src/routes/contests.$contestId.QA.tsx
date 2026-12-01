@@ -49,9 +49,11 @@ export default function ContestQAPage() {
 
   const isAdmin = !!user?.permissions?.includes(CONTEST_MANAGE);
 
+  // The contest layout polls this list; the page reads that poll.
   const clarificationsQuery = useClarifications(
     id,
     !!user && !!contestId && !Number.isNaN(id),
+    false,
   );
   const listState = useQueryState(clarificationsQuery);
   const loaded = listState.status === 'data' || listState.status === 'empty';

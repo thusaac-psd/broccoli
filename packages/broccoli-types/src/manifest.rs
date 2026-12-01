@@ -981,7 +981,60 @@ pub fn checker_language<'a>(
     })
 }
 
+/// The fields of a checker source the host stores and reads (the problem's
+/// checker source routes, `providers::checker_language_sql`): a `files`
+/// array of objects, each with a string `filename` and a string `content`,
+/// both required.
+pub const CHECKER_SOURCE_FIELDS: (&str, &str, &str) = ("files", "filename", "content");
+
 impl ConfigNamespace {
+    /// Why this `checker_source` namespace's schema does not declare the
+    /// shape the host reads ([`CHECKER_SOURCE_FIELDS`]); `None` when it does,
+    /// or when the namespace is not a checker source. A plugin is refused at
+    /// load on a mismatch, so a read never meets a stored source it cannot
+    /// parse.
+    pub fn checker_source_mismatch(&self) -> Option<String> {
+        if !self.checker_source {
+            return None;
+        }
+        let (files, filename, content) = CHECKER_SOURCE_FIELDS;
+        let Some(list) = self.properties.get(files) else {
+            return Some(format!("it declares no `{files}` property"));
+        };
+        if list.schema_type != "array" {
+            return Some(format!("`{files}` is a {}, not an array", list.schema_type));
+        }
+        let Some(item) = list.items.as_deref() else {
+            return Some(format!("`{files}` declares no items"));
+        };
+        if item.schema_type != "object" {
+            return Some(format!(
+                "`{files}` items are {}, not objects",
+                item.schema_type
+            ));
+        }
+        for field in [filename, content] {
+            match item.properties.get(field) {
+                Some(p) if p.schema_type == "string" => {}
+                Some(p) => {
+                    return Some(format!(
+                        "`{files}` items' `{field}` is a {}, not a string",
+                        p.schema_type
+                    ));
+                }
+                None => return Some(format!("`{files}` items declare no `{field}`")),
+            }
+            if !item
+                .required
+                .as_ref()
+                .is_some_and(|r| r.iter().any(|f| f == field))
+            {
+                return Some(format!("`{files}` items do not require `{field}`"));
+            }
+        }
+        None
+    }
+
     /// Whether judging reads this namespace (see [`Self::judging_input`]).
     pub fn is_judging_input(&self) -> bool {
         self.judging_input || self.checker_source

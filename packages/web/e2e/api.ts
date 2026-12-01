@@ -5,7 +5,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import type { Page, Route } from '@playwright/test';
+import { expect, type Page, type Request, type Route } from '@playwright/test';
 import { parse } from 'smol-toml';
 
 // A plugin's own browser checks (`plugins/<plugin>/frontend/e2e`) import the
@@ -389,6 +389,7 @@ function retyped(body: unknown, contestType: string): unknown {
 export const SYSTEM_OVERVIEW = {
   queue_state: 'reachable',
   workers_stale: false,
+  incompatible_workers: [],
   // A live worker that lacks a platform tool: the fleet takes no work.
   workers: [
     {
@@ -694,6 +695,36 @@ export async function mockApi(
     return route.fulfill({ headers, json: retyped(body, contestType) });
   });
   return unanswered;
+}
+
+/**
+ * Moves the page's clock forward `totalMs`, `stepMs` at a time, letting every
+ * request the page sends answer before the next step. A poll whose answer is
+ * still on its way when its next turn comes skips that turn, so a single jump
+ * would count fewer asks the busier the machine is; stepping like this counts
+ * the same asks on every run.
+ */
+export async function runClockSettled(
+  page: Page,
+  totalMs: number,
+  stepMs = 5_000,
+): Promise<void> {
+  const inFlight = new Set<Request>();
+  const start = (request: Request) => inFlight.add(request);
+  const end = (request: Request) => inFlight.delete(request);
+  page.on('request', start);
+  page.on('requestfinished', end);
+  page.on('requestfailed', end);
+  try {
+    for (let ran = 0; ran < totalMs; ran += stepMs) {
+      await page.clock.runFor(Math.min(stepMs, totalMs - ran));
+      await expect.poll(() => inFlight.size).toBe(0);
+    }
+  } finally {
+    page.off('request', start);
+    page.off('requestfinished', end);
+    page.off('requestfailed', end);
+  }
 }
 
 /**
