@@ -7,7 +7,7 @@ use super::cache_leader::{
 };
 #[cfg(any(test, feature = "test-support"))]
 use super::file_cacher::NoopFileCacher;
-use super::file_cacher::{BlobStoreFileCacher, FileCacher, InputMissing};
+use super::file_cacher::{BlobStoreFileCacher, FileCacher};
 use super::models::{MountSource, OperationResult, OperationTask};
 use super::sandbox::SandboxManager;
 use super::sandbox::isolate::IsolateSandboxManager;
@@ -482,17 +482,7 @@ impl Executor for OperationTaskExecutor {
             // RetryTracker instead of finalizing a spurious SystemError. A *ran*
             // operation that merely produced a failing verdict returns through the
             // Ok arm with result.success=false and is unaffected.
-            Err(e) => match e.downcast::<InputMissing>() {
-                Ok(missing) => {
-                    warn!(error = %missing, "Operation names an input that is not in storage");
-                    Ok(fault_result(
-                        task.id,
-                        OperationFault::InputMissing,
-                        missing.to_string(),
-                    ))
-                }
-                Err(e) => Err(e),
-            },
+            Err(e) => Err(e),
         }
     }
 }
@@ -660,12 +650,12 @@ mod platform_tool_validation_tests {
         assert!(result.error.unwrap().contains("broccoli-compare"));
     }
 
-    /// An operation naming an input the store does not hold fails at once
-    /// with an `InputMissing` result, not an error the consumer would retry:
-    /// every attempt would find the blob missing again. The plugin reads an
-    /// operation result that names the missing input.
+    /// An operation naming an input the store does not hold fails as that
+    /// fault (`OperationFault::InputMissing`), naming the input: an error the
+    /// consumer retries, since a lagging store can still be receiving it, and
+    /// reports with its fault once the retries are spent.
     #[tokio::test]
-    async fn an_input_missing_from_storage_fails_at_once_without_retries() {
+    async fn an_input_missing_from_storage_fails_as_its_fault() {
         use crate::models::operation::models::{Environment, SessionFile};
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(
@@ -713,18 +703,22 @@ mod platform_tool_validation_tests {
             judgement: None,
         };
 
-        let result = executor
-            .execute(task)
+        let worker = crate::models::worker::Worker::new([(
+            "operation".to_string(),
+            std::sync::Arc::new(executor) as std::sync::Arc<dyn Executor>,
+        )]);
+        let failed = worker
+            .execute_task(task)
             .await
-            .expect("a result, not an error");
+            .expect_err("an error the consumer retries");
 
-        assert!(!result.success);
-        assert_eq!(result.fault, Some(OperationFault::InputMissing));
-        let output: OperationResult = serde_json::from_value(result.output).unwrap();
-        let error = output.error.expect("the result names why it failed");
+        let crate::error::WorkerError::Fault { fault, message } = failed else {
+            panic!("not the input's fault: {failed:?}");
+        };
+        assert_eq!(fault, OperationFault::InputMissing);
         assert!(
-            error.contains("tests/1.in") && error.contains(&absent),
-            "{error}"
+            message.contains("tests/1.in") && message.contains(&absent),
+            "{message}"
         );
     }
 

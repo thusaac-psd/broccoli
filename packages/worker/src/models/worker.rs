@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::error::WorkerError;
-use crate::models::operation::file_cacher::Deterministic;
+use crate::models::operation::file_cacher::{Deterministic, InputMissing};
 
 /// Runs tasks on the executor registered under each task's `executor_name`.
 /// The executors are fixed at construction.
@@ -32,6 +32,16 @@ impl Worker {
                 Ok(result) => result,
                 Err(e) => {
                     let error_msg = format!("{e:#}");
+                    // A store can answer that it lacks a blob it is still
+                    // receiving (a lagging replica, a negative cache), so a
+                    // missing input is retried like any failure, and stands
+                    // only once the retries are spent.
+                    if e.downcast_ref::<InputMissing>().is_some() {
+                        return Err(WorkerError::Fault {
+                            fault: OperationFault::InputMissing,
+                            message: error_msg,
+                        });
+                    }
                     if e.downcast_ref::<Deterministic>().is_none() {
                         // Transient infra/IO failure (cold blob fetch under load,
                         // interrupted stream, sandbox hiccup). Return an error so the
