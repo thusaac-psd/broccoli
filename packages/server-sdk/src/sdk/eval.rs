@@ -634,7 +634,7 @@ mod tests {
 
     fn input(ids: impl IntoIterator<Item = i32>) -> StartEvaluateBatchInput {
         StartEvaluateBatchInput {
-            problem_type: "icpc".to_string(),
+            problem_type: "alpha".to_string(),
             test_cases: ids.into_iter().map(case).collect(),
         }
     }
@@ -728,12 +728,12 @@ mod tests {
                 language: "cpp".into(),
                 time_limit_ms: 1000,
                 memory_limit_kb: 262144,
-                problem_type: "icpc".into(),
+                problem_type: "alpha".into(),
                 test_cases: Vec::new(),
                 judge_epoch: 9,
                 target_worker_id: None,
             })
-            .start_detached("on_eval_result", serde_json::json!({ "phase": "icpc" }))
+            .start_detached("on_eval_result", serde_json::json!({ "phase": "alpha" }))
             .unwrap();
 
         assert_eq!(session_id, "mock-detached-eval-1");
@@ -743,7 +743,7 @@ mod tests {
         assert_eq!(requests[0].concurrency, 8);
         assert_eq!(requests[0].result_timeout_ms, 1234);
         assert_eq!(requests[0].callback_fn, "on_eval_result");
-        assert_eq!(requests[0].state["phase"], "icpc");
+        assert_eq!(requests[0].state["phase"], "alpha");
         assert_eq!(
             requests[0]
                 .submission_completion

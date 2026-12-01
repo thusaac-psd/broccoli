@@ -1,0 +1,27 @@
+# The standard-checkers plugin's host-side tests: a native crate in the root workspace
+# (see plugins/e2e-support), while the plugin itself builds to WASM.
+[package]
+name = "standard-checkers-e2e"
+version = "0.0.0"
+edition = "2024"
+publish = false
+workspace = "../../.."
+
+[dependencies]
+plugin-e2e-support = { path = "../../e2e-support" }
+
+[dev-dependencies]
+broccoli-api-types.workspace = true
+broccoli-server-sdk.workspace = true
+chrono.workspace = true
+common = { workspace = true, features = ["test-util"] }
+flate2.workspace = true
+futures.workspace = true
+reqwest.workspace = true
+sea-orm.workspace = true
+serde_json.workspace = true
+server = { path = "../../../packages/server", features = ["test-hooks"] }
+tempfile = "3"
+test-support = { path = "../../../packages/test-support" }
+tokio.workspace = true
+zip.workspace = true

@@ -291,8 +291,8 @@ async fn rejudge_with_view_all_still_sees_full_response() {
 /// `decide_visibility` in `tests/fixtures/server-plugin/src/lib.rs`) - same
 /// mechanism `visibility_plugin.rs`'s `plugin_cannot_author_a_verdict` uses
 /// to prove a plugin can only blank `result.verdict`/`result.score`, never
-/// author one. Reused here as a stand-in for a frozen ICPC contest / a
-/// restricted IOI feedback level: both are, from the kernel's perspective,
+/// author one. Reused here as a stand-in for a frozen contest / a
+/// restricted feedback level: both are, from the kernel's perspective,
 /// just a `Redact { fields: ["result.verdict", "result.score"] }` decision
 /// on top of a host `Allow` - this test doesn't need real freeze/feedback
 /// plugin logic to pin that the REJUDGE response respects whatever decision

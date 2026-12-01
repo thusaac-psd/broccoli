@@ -1,6 +1,6 @@
 use serde_json::json;
 
-use crate::common::E2eTestApp;
+use crate::common::{E2eTestApp, JudgingProfile};
 
 fn valid_contest_body(title: &str, is_public: bool) -> serde_json::Value {
     json!({
@@ -10,7 +10,7 @@ fn valid_contest_body(title: &str, is_public: bool) -> serde_json::Value {
         "start_time": "2020-01-01T00:00:00Z",
         "end_time": "2099-01-02T00:00:00Z",
         "is_public": is_public,
-        "contest_type": "standard",
+        "contest_type": JudgingProfile::stand_in().contest_type,
     })
 }
 
@@ -75,7 +75,7 @@ mod contest_creation {
             "start_time": "2099-01-02T00:00:00Z",
             "end_time": "2099-01-01T00:00:00Z",
             "is_public": false,
-            "contest_type": app.contest_type,
+            "contest_type": app.profile.contest_type,
         });
         let res = app.post_with_token("/api/v1/contests", &body, &token).await;
 

@@ -107,9 +107,9 @@ mod tests {
 
     #[test]
     fn a_refusal_carries_the_code_under_the_plugin_id() {
-        let refusal = PluginRefusal::new("cooldown", 429, "COOLDOWN_ACTIVE", "wait".into(), None);
+        let refusal = PluginRefusal::new("gamma", 429, "COOLDOWN_ACTIVE", "wait".into(), None);
         assert_eq!(refusal.status(), StatusCode::TOO_MANY_REQUESTS);
-        assert_eq!(refusal.code(), "cooldown.COOLDOWN_ACTIVE");
+        assert_eq!(refusal.code(), "gamma.COOLDOWN_ACTIVE");
     }
 
     #[test]

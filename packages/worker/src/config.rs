@@ -72,7 +72,7 @@ pub struct WorkerConfig {
     ///
     /// Each in-flight box forks several processes (the `isolate --run` we
     /// spawn, isolate's keeper, the guest, and one extra exec+check pair per
-    /// fused communication step), so the peak process/thread count scales with
+    /// fused producer/consumer step), so the peak process/thread count scales with
     /// this value. Size it against the container's `pids`/`nproc` limit with
     /// headroom: if worker logs show "Transient fork failure spawning isolate
     /// --run (EAGAIN)", the container is out of fork headroom - either lower

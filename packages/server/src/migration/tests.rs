@@ -347,39 +347,39 @@ async fn released_database(db: &DatabaseConnection) {
              ('pending', 'AAAA-AAAA', NULL, NOW(), NOW() + interval '10 minutes'), \
              ('approved', 'BBBB-BBBB', 1, NOW(), NOW() + interval '10 minutes'); \
          INSERT INTO plugin (id, is_enabled, generation, version, governs, updated_at) VALUES \
-             ('icpc', TRUE, 3, '1.0.0', \
-                 '{\"visibility\": false, \"contest_types\": [\"icpc\"]}', NOW()), \
-             ('ioi', FALSE, 2, '1.0.0', \
-                 '{\"visibility\": true, \"contest_types\": [\"ioi\"]}', NOW()), \
+             ('alpha', TRUE, 3, '1.0.0', \
+                 '{\"visibility\": false, \"contest_types\": [\"alpha\"]}', NOW()), \
+             ('beta', FALSE, 2, '1.0.0', \
+                 '{\"visibility\": true, \"contest_types\": [\"beta\"]}', NOW()), \
              ('notes', TRUE, 1, '0.1.0', NULL, NOW()), \
-             ('odd', TRUE, 1, '0.1.0', '[\"icpc\"]', NOW()); \
+             ('odd', TRUE, 1, '0.1.0', '[\"alpha\"]', NOW()); \
          INSERT INTO plugin_replica (server_id, plugins, contest_types, state_at, \
              heartbeat_at) VALUES \
-             ('server-a', '{\"icpc\": \"1.0.0\"}', '[\"icpc\"]', NOW(), NOW()); \
+             ('server-a', '{\"alpha\": \"1.0.0\"}', '[\"alpha\"]', NOW(), NOW()); \
          INSERT INTO plugin_config (scope, ref_id, namespace, config, enabled) VALUES \
-             ('problem', '1', 'icpc', '{}', TRUE), \
-             ('plugin', 'print', 'print', \
+             ('problem', '1', 'alpha', '{}', TRUE), \
+             ('plugin', 'epsilon', 'epsilon', \
                  '{\"stations\": [{\"name\": \"desk\", \"token\": \"desk-token\"}]}', NULL); \
          INSERT INTO problem (id, title, content, time_limit, memory_limit, problem_type, \
              default_contest_type, checker_format, created_at, updated_at) VALUES \
-             (1, 'p', 'c', 1000, 1024, 'batch', 'icpc', 'exact', NOW(), NOW()); \
+             (1, 'p', 'c', 1000, 1024, 'batch', 'alpha', 'exact', NOW(), NOW()); \
          INSERT INTO contest (id, title, description, start_time, end_time, contest_type, \
              created_at, updated_at) VALUES \
-             (1, 'c', 'd', NOW(), NOW() + interval '1 hour', 'icpc', NOW(), NOW()); \
+             (1, 'c', 'd', NOW(), NOW() + interval '1 hour', 'alpha', NOW(), NOW()); \
          INSERT INTO contest_problem (contest_id, problem_id, label) VALUES (1, 1, 'A'); \
          INSERT INTO contest_user (contest_id, user_id, registered_at) VALUES (1, 2, NOW()); \
          INSERT INTO submission (id, files, language, user_id, problem_id, contest_id, \
              contest_type, status, verdict, judge_epoch, max_judge_epoch, created_at) VALUES \
-             (1, '[]', 'cpp', 2, 1, 1, 'icpc', 'Judged', 'Accepted', 1, 1, NOW()), \
-             (2, '[]', 'cpp', 2, 1, 1, 'icpc', 'SystemError', 'SystemError', 1, 1, NOW()), \
-             (3, '[]', 'cpp', 2, 1, NULL, 'ioi', 'Queued', NULL, 0, 0, NOW()); \
+             (1, '[]', 'cpp', 2, 1, 1, 'alpha', 'Judged', 'Accepted', 1, 1, NOW()), \
+             (2, '[]', 'cpp', 2, 1, 1, 'alpha', 'SystemError', 'SystemError', 1, 1, NOW()), \
+             (3, '[]', 'cpp', 2, 1, NULL, 'beta', 'Queued', NULL, 0, 0, NOW()); \
          INSERT INTO submission_judgement (id, submission_id, version, is_current, \
              is_finalized, status, verdict, judge_epoch, created_at, queued_at) VALUES \
              (1, 1, 1, TRUE, TRUE, 'Judged', 'Accepted', 1, NOW(), NOW()), \
              (2, 2, 1, TRUE, TRUE, 'SystemError', 'SystemError', 1, NOW(), NOW()); \
          INSERT INTO code_run (id, files, language, user_id, problem_id, contest_type, status, \
              custom_test_cases, created_at) VALUES \
-             (1, '[]', 'cpp', 2, 1, 'icpc', 'Judged', '[]', NOW());",
+             (1, '[]', 'cpp', 2, 1, 'alpha', 'Judged', '[]', NOW());",
     )
     .await
     .expect("seed the released build's rows");
@@ -422,12 +422,12 @@ async fn a_database_the_released_build_ran_upgrades_to_this_build() {
             });
         }
     }
-    let ioi = plugins.iter().find(|p| p.id == "ioi").expect("ioi");
-    let governs: Governs = serde_json::from_value(ioi.governs.clone().expect("kept")).unwrap();
+    let beta = plugins.iter().find(|p| p.id == "beta").expect("beta");
+    let governs: Governs = serde_json::from_value(beta.governs.clone().expect("kept")).unwrap();
     assert!(governs.visibility);
     assert_eq!(
         governs.provides.contest_types,
-        ["ioi"],
+        ["beta"],
         "a disabled plugin still closes the contest types it governed"
     );
     assert!(
@@ -494,6 +494,37 @@ async fn a_database_the_released_build_ran_upgrades_to_this_build() {
     boot.release().await.expect("release");
 }
 
+/// A plugin whose config keeps a list of stations, each with a secret token.
+const STATIONS_MANIFEST: &str = r#"
+name = "epsilon"
+version = "0.1.0"
+
+[config.epsilon]
+title = "Stations"
+scopes = ["plugin"]
+
+[config.epsilon.properties.stations]
+type = "array"
+key = "name"
+title = "Stations"
+default = []
+
+[config.epsilon.properties.stations.items]
+type = "object"
+required = ["name", "token"]
+
+[config.epsilon.properties.stations.items.properties.name]
+type = "string"
+title = "Station name"
+min_length = 1
+
+[config.epsilon.properties.stations.items.properties.token]
+type = "string"
+title = "Token"
+min_length = 1
+secret = true
+"#;
+
 async fn secret_stored_before_refs_is_kept_by_a_save_as_read(db_url: &str) {
     use crate::entity::plugin_config;
     use crate::services::plugin_config::{mint_secret_ref, ref_stored_secrets, secret_refs};
@@ -502,7 +533,7 @@ async fn secret_stored_before_refs_is_kept_by_a_save_as_read(db_url: &str) {
 
     let db = connect(db_url).await;
     let row = || async {
-        plugin_config::Entity::find_by_id(("plugin".into(), "print".into(), "print".into()))
+        plugin_config::Entity::find_by_id(("plugin".into(), "epsilon".into(), "epsilon".into()))
             .one(db.as_sea_orm())
             .await
             .expect("read")
@@ -510,12 +541,16 @@ async fn secret_stored_before_refs_is_kept_by_a_save_as_read(db_url: &str) {
     };
     assert_eq!(row().await.secret_refs, serde_json::json!([]));
 
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/print");
-    let mut entry = plugin_core::registry::PluginEntry::from_dir(&dir).expect("print manifest");
+    let plugins = tempfile::tempdir().expect("plugins dir");
+    let dir = plugins.path().join("epsilon");
+    std::fs::create_dir(&dir).expect("plugin dir");
+    std::fs::write(dir.join("plugin.toml"), STATIONS_MANIFEST).expect("write the manifest");
+    let mut entry =
+        plugin_core::registry::PluginEntry::from_dir(&dir).expect("the stations manifest");
     entry.status = plugin_core::registry::PluginStatus::Loaded;
-    let ns = entry.manifest.config["print"].clone();
+    let ns = entry.manifest.config["epsilon"].clone();
     let registry: plugin_core::registry::PluginRegistry = std::sync::Arc::new(
-        std::sync::RwLock::new([("print".to_string(), entry)].into_iter().collect()),
+        std::sync::RwLock::new([("epsilon".to_string(), entry)].into_iter().collect()),
     );
     ref_stored_secrets(&db, &registry, None).await;
 

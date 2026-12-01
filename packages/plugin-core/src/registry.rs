@@ -425,16 +425,16 @@ entry = "index.js"
     #[test]
     fn a_translation_key_outside_the_plugin_fails_the_load() {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join("cooldown");
+        let root = dir.path().join("gamma");
         std::fs::create_dir_all(root.join("i18n")).unwrap();
         std::fs::write(
             root.join("plugin.toml"),
-            "name = \"cooldown\"\nversion = \"0.1.0\"\n\n[web]\nroot = \"dist\"\nentry = \"index.js\"\n\n[translations]\nen = \"i18n/en.toml\"\n",
+            "name = \"gamma\"\nversion = \"0.1.0\"\n\n[web]\nroot = \"dist\"\nentry = \"index.js\"\n\n[translations]\nen = \"i18n/en.toml\"\n",
         )
         .unwrap();
         std::fs::write(
             root.join("i18n/en.toml"),
-            "'cooldown.ready' = 'Ready'\n'apiError.TOKEN_INVALID' = 'Signed out'\n",
+            "'gamma.ready' = 'Ready'\n'apiError.TOKEN_INVALID' = 'Signed out'\n",
         )
         .unwrap();
         let error = PluginEntry::from_dir(&root)
@@ -442,9 +442,9 @@ entry = "index.js"
             .expect("a key outside the plugin must fail the load")
             .to_string();
         assert!(error.contains("apiError.TOKEN_INVALID"), "{error}");
-        assert!(!error.contains("cooldown.ready"), "{error}");
+        assert!(!error.contains("gamma.ready"), "{error}");
 
-        std::fs::write(root.join("i18n/en.toml"), "'cooldown.ready' = 'Ready'\n").unwrap();
+        std::fs::write(root.join("i18n/en.toml"), "'gamma.ready' = 'Ready'\n").unwrap();
         let entry = PluginEntry::from_dir(&root).unwrap();
         assert_eq!(entry.translations.len(), 1);
     }

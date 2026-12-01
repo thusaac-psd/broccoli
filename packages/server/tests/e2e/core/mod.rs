@@ -3,6 +3,7 @@ mod auth;
 mod clarification;
 mod contest;
 mod dlq;
+mod plugin;
 mod problem;
 mod submission;
 mod user;
