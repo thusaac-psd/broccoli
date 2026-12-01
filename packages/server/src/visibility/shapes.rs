@@ -215,7 +215,8 @@ mod tests {
             "error_message": "m", "judged_at": "2026-01-01T00:00:00Z",
             "test_case_results": [{
                 "id": 1, "verdict": "Accepted", "score": 10.0, "time_used": 5,
-                "memory_used": 256, "test_case_id": 3, "input": "1", "expected_output": "1",
+                "memory_used": 256, "test_case_id": 3, "input": {"state": "text", "text": "1"},
+                "expected_output": {"state": "text", "text": "1"},
                 "stdout": "1", "stderr": "", "checker_output": "ok"
             }],
             "test_case_pagination": {"page": 1, "per_page": 20, "total": 1, "total_pages": 1}
