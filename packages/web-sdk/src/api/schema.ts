@@ -4735,7 +4735,9 @@ export interface components {
      *     gets carries no `auth`, no headers and no body, only the viewer's class
      *     ([`crate::types::SharedViewer`]: signed in or not, and the
      *     permissions held) and whether the viewer is registered in the route's
-     *     contest. The host keys the answer by exactly that request, so an answer
+     *     contest. Its path parameters name the contest and problem by the ids the
+     *     host resolved, and its query holds only the parameters the route
+     *     declares in `query`. The host keys the answer by exactly that request, so an answer
      *     can never depend on anything the key leaves out and no viewer is ever
      *     served another's view. A handler that needs to know the viewer for some
      *     request answers [`crate::types::PluginHttpResponse::per_viewer`],
@@ -4749,6 +4751,13 @@ export interface components {
        *     [`SharedRead::MAX_AGE_MS`].
        */
       max_age_ms: number;
+      /**
+       * @description The query parameters the handler reads. Every other parameter a
+       *     client sends is left out of the request the handler gets, so a client
+       *     varying the query is served the one answer and never makes the host
+       *     compute or keep another. At most [`SharedRead::MAX_QUERY`].
+       */
+      query?: string[];
     };
     /**
      * @description A body the server keeps in storage (test case input and expected output),
