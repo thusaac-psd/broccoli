@@ -27,14 +27,17 @@ pub enum CompileOutcome {
 }
 
 impl CompileOutcome {
-    /// Classify a compile step's result.
-    pub fn of(step: &TaskExecutionResult) -> Self {
-        Self::classify(step.success, &step.sandbox_result)
+    /// Classify a compile step's result. `sources` is the text of each
+    /// source file the compile was given when a submission wrote them, or
+    /// empty for the problem's own code (a manager, a checker): output that
+    /// repeats a submission's words is the compiler's echo of them.
+    pub fn of(step: &TaskExecutionResult, sources: &[&str]) -> Self {
+        Self::classify(step.success, &step.sandbox_result, sources)
     }
 
     /// Classify a compile that ended as `sandbox`, `success` saying whether
-    /// the worker counted the step as passed.
-    pub fn classify(success: bool, sandbox: &ExecutionResult) -> Self {
+    /// the worker counted the step as passed; `sources` as in [`Self::of`].
+    pub fn classify(success: bool, sandbox: &ExecutionResult, sources: &[&str]) -> Self {
         // A clobbered box can make the compiler exit non-zero with its
         // diagnostics file gone; the sandbox tags that, and it decides first.
         if sandbox.sandbox_status == SandboxStatus::InternalError {
@@ -87,7 +90,7 @@ impl CompileOutcome {
                             "compilation exited with status {code} without diagnostics"
                         ),
                     },
-                    Some(output) if compile_output_is_infra_fault(output) => Self::Fault {
+                    Some(output) if compile_output_is_infra_fault(output, sources) => Self::Fault {
                         reason: format!("compilation could not run: {output}"),
                     },
                     Some(output) => Self::Rejected {
@@ -199,67 +202,150 @@ fn nonempty(s: &str) -> Option<&str> {
 /// Whether a **failed compile step's** captured output says the toolchain
 /// could not run, rather than that it rejected the source.
 ///
-/// A compiler echoes the source it rejects, so a marker counts only when two
-/// things hold:
-///
-/// - No line is a source-positioned diagnostic (`main.cpp:3:5: `,
-///   `Main.java:3: `, `File "solution.py", line 3`, ` --> main.rs:3:5`,
-///   `solution.pas(3,5) `). Every compile error has one; a toolchain that
-///   failed to start has none.
-/// - A line has the exact shape its runtime prints when it cannot start: the
-///   JVM's thread and memory failures (javac and kotlinc are JVMs), the Go
-///   runtime refused a thread, or a C/C++ driver that could not start its
-///   backend.
-///
 /// Such a failure is transient host pressure (thread or process exhaustion),
 /// so the platform judges it again instead of pinning a compile error on
-/// valid code.
-fn compile_output_is_infra_fault(output: &str) -> bool {
-    let lines = || {
-        output
-            .lines()
-            .map(|line| line.trim_start().to_ascii_lowercase())
-    };
-    !lines().any(|line| is_source_positioned(&line))
-        && lines().any(|line| is_toolchain_failure(&line))
+/// valid code. A compiler repeats the source it rejects, and a linker the
+/// names the source gives it, so a marker counts only when all of these hold:
+///
+/// - The line starts with the marker at column 0, in the exact shape its
+///   runtime prints: the JVM's thread and memory failures (javac and kotlinc
+///   are JVMs), the Go runtime or the `go` command refused a thread or a
+///   process, rustc refused a thread or the linker process, or a C/C++ driver
+///   that could not start its backend.
+/// - The submitted source does not contain the marker's words: output that
+///   repeats them is an echo, whatever shape it takes.
+/// - rustc did not run the linker: a failed link prints the linker's command
+///   line and output, which carry the names the source declares, so it is
+///   the source's fault. Only rustc failing to start the linker at all for
+///   want of a process is the platform's.
+/// - No line is a source-positioned diagnostic (`main.cpp:3:5: `,
+///   `Main.java:3: `, `File "solution.py", line 3`, ` --> main.rs:3:5`,
+///   `solution.pas(3,5) `), unless the marker is the JVM's own: a compiler
+///   that rejects source names a place in it, but the JVM that runs javac or
+///   kotlinc can fail after they warned about a line.
+fn compile_output_is_infra_fault(output: &str, sources: &[&str]) -> bool {
+    let lower = output.to_ascii_lowercase();
+    if lower
+        .lines()
+        .any(|line| line.starts_with(RUSTC_LINK_FAILED))
+    {
+        return false;
+    }
+    let positioned = lower
+        .lines()
+        .any(|line| is_source_positioned(line.trim_start()));
+    let sources: Vec<String> = sources.iter().map(|s| s.to_ascii_lowercase()).collect();
+    let echoed = |words: &str| sources.iter().any(|source| source.contains(words));
+    lower.lines().any(|line| {
+        toolchain_failure(line, &lower)
+            .is_some_and(|marker| !echoed(marker.words) && (marker.from_the_jvm || !positioned))
+    })
 }
 
-/// A line the runtime prints, lower-cased and trimmed at the start, when the
-/// toolchain itself cannot run.
-fn is_toolchain_failure(line: &str) -> bool {
-    const LINE_STARTS: &[&str] = &[
-        // The JVM cannot create its threads or reserve its memory.
+/// The line rustc prints when the linker it ran exited non-zero.
+const RUSTC_LINK_FAILED: &str = "error: linking with `";
+
+/// A marker of a toolchain that could not run, found on one line.
+struct ToolchainFailure {
+    /// The words that make it a marker; a source that contains them can make
+    /// a compiler print them.
+    words: &'static str,
+    /// Printed by the JVM that runs the compiler, not by the compiler.
+    from_the_jvm: bool,
+}
+
+/// The marker a line of compile output starts with at column 0, lower-cased,
+/// when the toolchain itself cannot run; `output` is the whole output,
+/// lower-cased.
+fn toolchain_failure(line: &str, output: &str) -> Option<ToolchainFailure> {
+    const JVM_LINE_STARTS: &[&str] = &[
         "error occurred during initialization of vm",
         "java.lang.outofmemoryerror: unable to create native thread",
         "# there is insufficient memory for the java runtime environment",
-        // The Go runtime (the `go` command or the compiler it starts) was
-        // refused a thread.
+    ];
+    const GO_LINE_STARTS: &[&str] = &[
         "runtime: failed to create new os thread",
         "fatal error: newosproc",
     ];
-    // A C/C++ driver that could not start its compiler proper.
-    const DRIVERS: &[&str] = &["gcc", "g++", "cc", "c++"];
-    const DRIVER_FAILURES: &[&str] = &["cannot execute", "cannot fork", "vfork:", "fork:"];
-    if LINE_STARTS.iter().any(|start| line.starts_with(start)) {
-        return true;
+    const EAGAIN: &str = "resource temporarily unavailable";
+    let jvm = |words: &'static str| {
+        Some(ToolchainFailure {
+            words,
+            from_the_jvm: true,
+        })
+    };
+    let native = |words: &'static str| {
+        Some(ToolchainFailure {
+            words,
+            from_the_jvm: false,
+        })
+    };
+
+    if let Some(start) = JVM_LINE_STARTS
+        .iter()
+        .find(|start| line.starts_with(**start))
+    {
+        return jvm(*start);
     }
     // `Exception in thread "main" java.lang.OutOfMemoryError: unable to create native thread`
     if line.starts_with("exception in thread ")
         && line.contains(" java.lang.outofmemoryerror: unable to create native thread")
     {
-        return true;
+        return jvm("unable to create native thread");
     }
     // `[0.028s][warning][os,thread] Failed to start thread ...`
     if line.starts_with('[') && line.contains("][warning][os,thread] failed to start") {
-        return true;
+        return jvm("[warning][os,thread] failed to start");
     }
-    if let Some((driver, rest)) = line.split_once(": fatal error: ") {
-        return DRIVERS.contains(&driver)
-            && DRIVER_FAILURES
-                .iter()
-                .any(|failure| rest.starts_with(failure));
+    if let Some(start) = GO_LINE_STARTS
+        .iter()
+        .find(|start| line.starts_with(**start))
+    {
+        return native(*start);
     }
-    false
+    // `go build: fork/exec /usr/lib/go/pkg/tool/linux_amd64/compile: resource temporarily unavailable`
+    let go = line
+        .strip_prefix("go build: ")
+        .or_else(|| line.strip_prefix("go: "))
+        .unwrap_or(line);
+    if (go.starts_with("fork/exec /") || go.starts_with("error obtaining buildid"))
+        && go.contains("fork/exec /")
+        && go.ends_with(&format!(": {EAGAIN}"))
+    {
+        return native("fork/exec");
+    }
+    // `thread 'rustc' panicked at ...: failed to spawn thread: Os { code: 11, ... "Resource temporarily unavailable" }`
+    if (line.starts_with("thread '") || line.starts_with("failed to spawn thread"))
+        && line.contains("failed to spawn thread")
+        && line.contains(EAGAIN)
+    {
+        return native("failed to spawn thread");
+    }
+    // `error: could not exec the linker `cc``, its note naming EAGAIN.
+    if line.starts_with("error: could not exec the linker `")
+        && output
+            .lines()
+            .any(|note| note.trim_start().starts_with("= note: ") && note.contains(EAGAIN))
+    {
+        return native("could not exec the linker");
+    }
+    // A C/C++ driver, or the collect2 wrapper it links through, that could
+    // not start the next program.
+    const DRIVERS: &[&str] = &["gcc", "g++", "cc", "c++", "collect2"];
+    const DRIVER_FAILURES: &[&str] = &[
+        "fatal error: cannot execute",
+        "fatal error: cannot fork",
+        "fatal error: vfork:",
+        "fatal error: fork:",
+    ];
+    let (driver, rest) = line.split_once(": ")?;
+    if !DRIVERS.contains(&driver) {
+        return None;
+    }
+    DRIVER_FAILURES
+        .iter()
+        .find(|failure| rest.starts_with(**failure))
+        .and_then(|failure| native(*failure))
 }
 
 /// Whether a line, lower-cased and trimmed at the start, names a place in a
@@ -326,8 +412,10 @@ mod tests {
 
     #[test]
     fn a_compiler_that_names_the_error_rejects_the_source() {
-        let outcome =
-            CompileOutcome::of(&step(false, exited(1, "main.cpp:1: error: expected ';'")));
+        let outcome = CompileOutcome::of(
+            &step(false, exited(1, "main.cpp:1: error: expected ';'")),
+            &[],
+        );
         assert_eq!(
             outcome,
             CompileOutcome::Rejected {
@@ -339,7 +427,7 @@ mod tests {
             ..exited(1, "")
         };
         assert!(matches!(
-            CompileOutcome::of(&step(false, on_stdout)),
+            CompileOutcome::of(&step(false, on_stdout), &[]),
             CompileOutcome::Rejected { .. }
         ));
     }
@@ -368,7 +456,7 @@ mod tests {
         for sandbox in [silent, jvm, fork, internal, starved] {
             assert!(
                 matches!(
-                    CompileOutcome::of(&step(false, sandbox.clone())),
+                    CompileOutcome::of(&step(false, sandbox.clone()), &[]),
                     CompileOutcome::Fault { .. }
                 ),
                 "{sandbox:?}"
@@ -389,7 +477,7 @@ mod tests {
         };
         assert!(
             matches!(
-                CompileOutcome::of(&step(false, out_of_cpu)),
+                CompileOutcome::of(&step(false, out_of_cpu), &[]),
                 CompileOutcome::Rejected { .. }
             ),
             "a compile out of CPU time is rejected"
@@ -407,7 +495,7 @@ mod tests {
         ] {
             assert!(
                 matches!(
-                    CompileOutcome::of(&step(false, exited(code, stderr))),
+                    CompileOutcome::of(&step(false, exited(code, stderr)), &[]),
                     CompileOutcome::Fault { .. }
                 ),
                 "exit {code}"
@@ -425,7 +513,7 @@ mod tests {
             runtime: may need to increase max user processes (ulimit -u)\n\
             fatal error: newosproc";
         assert!(matches!(
-            CompileOutcome::of(&step(false, exited(2, stderr))),
+            CompileOutcome::of(&step(false, exited(2, stderr)), &[]),
             CompileOutcome::Fault { .. }
         ));
     }
@@ -433,11 +521,11 @@ mod tests {
     #[test]
     fn a_cached_compile_compiled() {
         assert_eq!(
-            CompileOutcome::of(&step(true, ExecutionResult::default())),
+            CompileOutcome::of(&step(true, ExecutionResult::default()), &[]),
             CompileOutcome::Compiled
         );
         assert_eq!(
-            CompileOutcome::of(&step(true, exited(0, "warning: x"))),
+            CompileOutcome::of(&step(true, exited(0, "warning: x")), &[]),
             CompileOutcome::Compiled
         );
     }
@@ -450,7 +538,10 @@ mod tests {
             "  File \"main.py\", line 1\nSyntaxError: invalid syntax",
             "main.cpp: In function 'int main()': error: cannot convert 'std::string'",
         ] {
-            assert!(!compile_output_is_infra_fault(diagnostics), "{diagnostics}");
+            assert!(
+                !compile_output_is_infra_fault(diagnostics, &[]),
+                "{diagnostics}"
+            );
         }
     }
 
@@ -583,27 +674,125 @@ mod tests {
         );
     }
 
+    fn compiled(output: &str, source: &str) -> CompileOutcome {
+        CompileOutcome::of(&step(false, exited(1, output)), &[source])
+    }
+
     /// A compiler echoes the source it rejects, so a marker the source spells
-    /// out sits beside a diagnostic that names a file and line.
+    /// out is never the toolchain failing, whatever line it lands on.
     #[test]
     fn a_source_that_spells_out_a_marker_is_rejected() {
         let echoes = [
-            "main.cpp:1:2: error: #error cannot allocate memory\n    1 | #error cannot allocate memory\n      |  ^~~~~",
-            "main.cpp:1:2: error: #error Resource temporarily unavailable",
-            "main.cpp:1:2: error: #error Error occurred during initialization of VM",
-            "./main.go:3:8: package failed to create new os thread is not in std (/usr/lib/go-1.13/src/failed to create new os thread)",
-            "./main.go:5:2: runtime: failed to create new OS thread\n./main.go:5:2: syntax error",
-            "Main.java:3: error: not a statement\nError occurred during initialization of VM\n^",
-            "Main.java:1: error: class, interface, or enum expected\njava.lang.OutOfMemoryError: unable to create native thread\n^",
-            "  File \"solution.py\", line 1\n    pthread_create failed (EAGAIN)\n                  ^\nSyntaxError: invalid syntax",
-            "solution.pas(1,1) Fatal: Syntax error, \"BEGIN\" expected but \"identifier CANNOT\" found\ncannot fork",
-            "error: expected item, found `g`\n --> solution.rs:1:1\n  |\n1 | g++: fatal error: cannot execute 'cc1'",
+            (
+                "#error cannot allocate memory",
+                "main.cpp:1:2: error: #error cannot allocate memory\n    1 | #error cannot allocate memory\n      |  ^~~~~",
+            ),
+            (
+                "#error Resource temporarily unavailable",
+                "main.cpp:1:2: error: #error Resource temporarily unavailable",
+            ),
+            (
+                "#error g++: fatal error: cannot execute cc1",
+                "main.cpp:1:2: error: #error g++: fatal error: cannot execute cc1",
+            ),
+            (
+                "import \"failed to create new os thread\"",
+                "./main.go:3:8: package failed to create new os thread is not in std (/usr/lib/go-1.13/src/failed to create new os thread)",
+            ),
+            (
+                "runtime: failed to create new OS thread",
+                "./main.go:5:2: syntax error\nruntime: failed to create new OS thread",
+            ),
+            (
+                "Error occurred during initialization of VM",
+                "Main.java:3: error: not a statement\nError occurred during initialization of VM\n^",
+            ),
+            (
+                "java.lang.OutOfMemoryError: unable to create native thread",
+                "Main.java:1: error: class, interface, or enum expected\njava.lang.OutOfMemoryError: unable to create native thread\n^",
+            ),
+            (
+                "print('x')\npthread_create failed (EAGAIN)",
+                "  File \"solution.py\", line 2\n    pthread_create failed (EAGAIN)\n                  ^\nSyntaxError: invalid syntax",
+            ),
+            (
+                "cannot fork",
+                "solution.pas(1,1) Fatal: Syntax error, \"BEGIN\" expected but \"identifier CANNOT\" found\ncannot fork",
+            ),
+            (
+                "g++: fatal error: cannot execute 'cc1'",
+                "error: expected item, found `g`\n --> solution.rs:1:1\n  |\n1 | g++: fatal error: cannot execute 'cc1'",
+            ),
         ];
-        for output in echoes {
+        for (source, output) in echoes {
+            assert!(
+                matches!(compiled(output, source), CompileOutcome::Rejected { .. }),
+                "{output}"
+            );
+        }
+    }
+
+    /// A library or symbol name the source declares reaches the linker's
+    /// command line and its errors, which rustc prints under the failed
+    /// link, unpositioned and with any newline in the name kept.
+    #[test]
+    fn a_rust_link_carrying_a_marker_is_rejected() {
+        let source = "#[link(name = \"x\\ng++: fatal error: cannot execute cc1\")]\n\
+            extern \"C\" { fn f(); }\n\
+            fn main(){ unsafe { f() } }\n";
+        for output in [
+            "error: linking with `cc` failed: exit status: 1\n  |\n  = note: LC_ALL=\"C\" \"cc\" \"-m64\" \"/tmp/main.o\" \"-l\" \"x\ng++: fatal error: cannot execute cc1\" \"-o\" \"main\"\n  = note: /usr/bin/ld: cannot find -lx\n          g++: fatal error: cannot execute cc1: No such file or directory\n          collect2: error: ld returned 1 exit status\n\nerror: aborting due to 1 previous error",
+            "error: linking with `cc` failed: exit status: 1\n  |\n  = note: g++: fatal error: cannot execute cc1\n\nerror: aborting due to 1 previous error",
+        ] {
+            assert!(
+                matches!(compiled(output, source), CompileOutcome::Rejected { .. }),
+                "{output}"
+            );
+            assert!(
+                matches!(compiled(output, ""), CompileOutcome::Rejected { .. }),
+                "a failed link is the source's even without its text: {output}"
+            );
+        }
+        let escaped = "#[link_name = \"x\\x0ag++: fatal error: cannot execute cc1\"]";
+        let output = "error: linking with `cc` failed: exit status: 1\n  |\n  = note: /usr/bin/ld: main.o: undefined reference to `x\ng++: fatal error: cannot execute cc1'\n          collect2: error: ld returned 1 exit status";
+        assert!(matches!(
+            compiled(output, escaped),
+            CompileOutcome::Rejected { .. }
+        ));
+    }
+
+    /// A marker counts only at column 0: a toolchain prints its own failure
+    /// there, and what it indents is a note about something else.
+    #[test]
+    fn a_marker_counts_only_at_column_zero() {
+        for output in [
+            "  g++: fatal error: cannot execute cc1",
+            "\tfatal error: newosproc",
+            "    Error occurred during initialization of VM",
+        ] {
+            assert!(
+                matches!(compiled(output, ""), CompileOutcome::Rejected { .. }),
+                "{output:?}"
+            );
+        }
+    }
+
+    /// Each toolchain's own failure to start, in the shape it prints.
+    #[test]
+    fn a_toolchain_that_could_not_start_is_the_platforms_fault() {
+        for output in [
+            "thread 'rustc' panicked at library/std/src/thread/mod.rs:722:29:\nfailed to spawn thread: Os { code: 11, kind: WouldBlock, message: \"Resource temporarily unavailable\" }",
+            "thread 'main' panicked at compiler/rustc_interface/src/util.rs:220:10: failed to spawn thread: Os { code: 11, kind: WouldBlock, message: \"Resource temporarily unavailable\" }",
+            "error: could not exec the linker `cc`\n  |\n  = note: Resource temporarily unavailable (os error 11)\n  = note: \"cc\" \"-m64\" \"main.o\"",
+            "go build: fork/exec /usr/lib/go-1.13/pkg/tool/linux_amd64/compile: resource temporarily unavailable",
+            "# command-line-arguments\nfork/exec /usr/lib/go-1.13/pkg/tool/linux_amd64/link: resource temporarily unavailable",
+            "collect2: fatal error: vfork: Resource temporarily unavailable\ncompilation terminated.",
+            "Main.java:3: warning: [deprecation] Integer(int) in Integer has been deprecated\n[0.031s][warning][os,thread] Failed to start thread \"Unknown thread\" - pthread_create failed (EAGAIN) for attributes: stacksize: 1024k\nError occurred during initialization of VM",
+        ] {
             assert!(
                 matches!(
-                    CompileOutcome::of(&step(false, exited(1, output))),
-                    CompileOutcome::Rejected { .. }
+                    compiled(output, "int main() { return 0; }"),
+                    CompileOutcome::Fault { .. }
                 ),
                 "{output}"
             );
@@ -621,7 +810,7 @@ mod tests {
         ] {
             assert!(
                 matches!(
-                    CompileOutcome::of(&step(false, exited(1, output))),
+                    CompileOutcome::of(&step(false, exited(1, output)), &[]),
                     CompileOutcome::Rejected { .. }
                 ),
                 "{output}"
@@ -635,7 +824,7 @@ mod tests {
         ] {
             assert!(
                 matches!(
-                    CompileOutcome::of(&step(false, exited(1, output))),
+                    CompileOutcome::of(&step(false, exited(1, output)), &[]),
                     CompileOutcome::Fault { .. }
                 ),
                 "{output}"
@@ -653,7 +842,7 @@ mod tests {
             ..signaled_like_sigkill()
         };
         assert!(matches!(
-            CompileOutcome::of(&step(false, oom)),
+            CompileOutcome::of(&step(false, oom), &[]),
             CompileOutcome::Rejected { .. }
         ));
     }

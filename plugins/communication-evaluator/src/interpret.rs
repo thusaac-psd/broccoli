@@ -7,12 +7,15 @@ use broccoli_server_sdk::types::{
 
 /// Interpret the communication operation result into a TestCaseVerdict, for
 /// contestants each limited to `time_limit_ms` of their own CPU time.
+/// `sources` is the text of the submission's source files, which its compile
+/// output may echo (see [`CompileOutcome::of`]).
 pub fn interpret_result(
     test_case_id: i32,
     result: &OperationResult,
     num_processes: usize,
     protocol: ManagerProtocol,
     time_limit_ms: i32,
+    sources: &[&str],
 ) -> TestCaseVerdict {
     if result.is_cancelled_by_host() {
         return TestCaseVerdict {
@@ -44,7 +47,8 @@ pub fn interpret_result(
     }
 
     if let Some(compile_mgr) = result.task_results.get("compile_manager") {
-        match CompileOutcome::of(compile_mgr) {
+        // The manager is the problem's own code: no submission wrote its source.
+        match CompileOutcome::of(compile_mgr, &[]) {
             CompileOutcome::Compiled => {}
             // The compiler rejected the problem's manager: every attempt
             // fails alike, so the failure stands.
@@ -69,7 +73,7 @@ pub fn interpret_result(
         let Some(compile) = result.task_results.get(&format!("compile_contestant_{i}")) else {
             continue;
         };
-        match CompileOutcome::of(compile) {
+        match CompileOutcome::of(compile, sources) {
             CompileOutcome::Compiled => {}
             CompileOutcome::Rejected { diagnostics } => {
                 return without_run(
@@ -524,7 +528,7 @@ mod tests {
                     ..Default::default()
                 },
             );
-            interpret_result(42, &result, 1, ManagerProtocol::Testlib, 1000)
+            interpret_result(42, &result, 1, ManagerProtocol::Testlib, 1000, &[])
         };
         let ok = interactor(0, "ok 20 queries\n");
         assert_eq!((ok.verdict, ok.score), (Verdict::Accepted, 1.0));
@@ -542,6 +546,7 @@ mod tests {
             1,
             ManagerProtocol::Cms,
             1000,
+            &[],
         );
         assert!(cms.problem_failure.is_some(), "{cms:?}");
     }
@@ -577,7 +582,7 @@ mod tests {
                 "manager.cpp:3: error: expected ';'",
             ),
         );
-        let verdict = interpret_result(42, &rejected, 1, ManagerProtocol::Cms, 1000);
+        let verdict = interpret_result(42, &rejected, 1, ManagerProtocol::Cms, 1000, &[]);
         assert_eq!(verdict.verdict, Verdict::SystemError);
         assert!(
             verdict
@@ -624,6 +629,7 @@ mod tests {
                 1,
                 ManagerProtocol::Cms,
                 1000,
+                &[],
             );
             assert_eq!(verdict.verdict, Verdict::SystemError, "{name}");
             assert_eq!(verdict.problem_failure, None, "{name}: {verdict:?}");
@@ -635,6 +641,7 @@ mod tests {
             1,
             ManagerProtocol::Cms,
             1000,
+            &[],
         );
         assert_eq!(out_of_cpu.verdict, Verdict::SystemError);
         assert!(out_of_cpu.problem_failure.is_some(), "{out_of_cpu:?}");
@@ -648,6 +655,7 @@ mod tests {
             1,
             ManagerProtocol::Cms,
             1000,
+            &[],
         );
         assert_eq!(exited.verdict, Verdict::SystemError);
         assert_eq!(
@@ -661,6 +669,7 @@ mod tests {
             1,
             ManagerProtocol::Cms,
             1000,
+            &[],
         );
         assert_eq!(garbled.verdict, Verdict::SystemError);
         assert!(
@@ -677,6 +686,7 @@ mod tests {
             1,
             ManagerProtocol::Cms,
             1000,
+            &[],
         );
         assert_eq!(crashed.verdict, Verdict::SystemError);
         assert_eq!(
@@ -702,6 +712,7 @@ mod tests {
                 1,
                 ManagerProtocol::Cms,
                 1000,
+                &[],
             );
             assert_eq!(verdict.verdict, Verdict::SystemError, "{name}");
             assert_eq!(verdict.problem_failure, None, "{name}: {verdict:?}");
@@ -724,6 +735,7 @@ mod tests {
                 1,
                 ManagerProtocol::Cms,
                 1000,
+                &[],
             );
             assert_eq!(verdict.verdict, Verdict::SystemError, "{name}");
             assert!(verdict.problem_failure.is_some(), "{name}: {verdict:?}");
@@ -734,7 +746,7 @@ mod tests {
             task_results: HashMap::new(),
             error: Some("worker gone".into()),
         };
-        let verdict = interpret_result(42, &lost, 1, ManagerProtocol::Cms, 1000);
+        let verdict = interpret_result(42, &lost, 1, ManagerProtocol::Cms, 1000, &[]);
         assert_eq!(verdict.verdict, Verdict::SystemError);
         assert_eq!(verdict.problem_failure, None, "the platform's failure");
     }
@@ -775,6 +787,7 @@ mod tests {
                 1,
                 ManagerProtocol::Cms,
                 1000,
+                &[],
             )
         };
         enum Expect {
@@ -861,6 +874,7 @@ mod tests {
             1,
             ManagerProtocol::Cms,
             1000,
+            &[],
         );
         assert_eq!(verdict.verdict, Verdict::WrongAnswer, "{verdict:?}");
         assert_eq!(verdict.score, 0.0);
@@ -882,6 +896,7 @@ mod tests {
             1,
             ManagerProtocol::Cms,
             1000,
+            &[],
         );
         assert_eq!(verdict.verdict, Verdict::WrongAnswer, "{verdict:?}");
         assert_eq!(verdict.problem_failure, None);
@@ -900,7 +915,7 @@ mod tests {
             error: None,
         };
 
-        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000);
+        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000, &[]);
         assert_eq!(verdict.verdict, Verdict::Accepted);
         assert_eq!(verdict.score, 1.0);
         assert_eq!(verdict.message, Some("Correct".into()));
@@ -913,7 +928,7 @@ mod tests {
         let message = "x".repeat(10_000);
         let result = manager_run(true, mgr_result("1\n", &message));
 
-        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000);
+        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000, &[]);
 
         let shown = verdict.message.expect("the message is kept");
         assert!(
@@ -935,7 +950,7 @@ mod tests {
             error: None,
         };
 
-        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000);
+        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000, &[]);
         assert_eq!(verdict.verdict, Verdict::WrongAnswer);
         assert_eq!(verdict.score, 0.75);
     }
@@ -951,7 +966,7 @@ mod tests {
             error: None,
         };
 
-        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000);
+        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000, &[]);
         assert_eq!(verdict.verdict, Verdict::WrongAnswer);
         assert_eq!(verdict.score, 0.0);
     }
@@ -973,7 +988,7 @@ mod tests {
             error: None,
         };
 
-        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000);
+        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000, &[]);
         assert_eq!(verdict.verdict, Verdict::TimeLimitExceeded);
     }
 
@@ -995,7 +1010,7 @@ mod tests {
             error: None,
         };
 
-        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000);
+        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000, &[]);
         assert_eq!(verdict.verdict, Verdict::MemoryLimitExceeded);
     }
 
@@ -1020,7 +1035,7 @@ mod tests {
             error: None,
         };
 
-        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000);
+        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000, &[]);
         assert_eq!(verdict.verdict, Verdict::SystemError);
     }
 
@@ -1035,7 +1050,7 @@ mod tests {
             error: None,
         };
 
-        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000);
+        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000, &[]);
         assert_eq!(verdict.verdict, Verdict::RuntimeError);
     }
 
@@ -1066,7 +1081,7 @@ mod tests {
             error: None,
         };
 
-        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000);
+        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000, &[]);
         assert_eq!(verdict.verdict, Verdict::Accepted);
         assert_eq!(verdict.score, 1.0);
     }
@@ -1084,7 +1099,7 @@ mod tests {
             error: None,
         };
 
-        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000);
+        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000, &[]);
         assert_eq!(verdict.verdict, Verdict::WrongAnswer);
     }
 
@@ -1101,7 +1116,7 @@ mod tests {
             error: None,
         };
 
-        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000);
+        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000, &[]);
         assert_eq!(verdict.verdict, Verdict::RuntimeError);
     }
 
@@ -1119,7 +1134,7 @@ mod tests {
             error: None,
         };
 
-        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000);
+        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000, &[]);
         assert_eq!(verdict.verdict, Verdict::CompileError);
         assert!(verdict.message.unwrap().contains("expected ';'"));
     }
@@ -1143,7 +1158,7 @@ mod tests {
             error: None,
         };
 
-        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000);
+        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000, &[]);
         assert_eq!(verdict.verdict, Verdict::SystemError);
     }
 
@@ -1163,7 +1178,7 @@ mod tests {
             error: None,
         };
 
-        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000);
+        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000, &[]);
         assert_eq!(verdict.verdict, Verdict::CompileError);
         assert!(verdict.message.unwrap().contains("cannot find symbol"));
     }
@@ -1187,7 +1202,7 @@ mod tests {
             error: None,
         };
 
-        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000);
+        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000, &[]);
         assert_eq!(verdict.verdict, Verdict::SystemError);
     }
 
@@ -1214,10 +1229,10 @@ mod tests {
         };
 
         let starved = compile(SandboxStatus::WallTimedOut);
-        let verdict = interpret_result(42, &starved, 1, ManagerProtocol::Cms, 1000);
+        let verdict = interpret_result(42, &starved, 1, ManagerProtocol::Cms, 1000, &[]);
         assert_eq!(verdict.verdict, Verdict::SystemError);
         let out_of_cpu = compile(SandboxStatus::TimedOut);
-        let verdict = interpret_result(42, &out_of_cpu, 1, ManagerProtocol::Cms, 1000);
+        let verdict = interpret_result(42, &out_of_cpu, 1, ManagerProtocol::Cms, 1000, &[]);
         assert_eq!(verdict.verdict, Verdict::CompileError, "{verdict:?}");
     }
 
@@ -1240,7 +1255,7 @@ mod tests {
             error: None,
         };
 
-        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000);
+        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000, &[]);
         assert_eq!(verdict.verdict, Verdict::SystemError);
     }
 
@@ -1255,7 +1270,7 @@ mod tests {
             error: None,
         };
 
-        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000);
+        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000, &[]);
         assert_eq!(verdict.verdict, Verdict::SystemError);
     }
 
@@ -1275,7 +1290,7 @@ mod tests {
             error: None,
         };
 
-        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000);
+        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000, &[]);
         assert_eq!(verdict.verdict, Verdict::SystemError);
     }
 
@@ -1290,7 +1305,7 @@ mod tests {
             error: None,
         };
 
-        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000);
+        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000, &[]);
         assert_eq!(verdict.verdict, Verdict::SystemError);
         assert!(verdict.message.unwrap().contains("not a valid score"));
     }
@@ -1306,7 +1321,7 @@ mod tests {
             error: None,
         };
 
-        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000);
+        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000, &[]);
         assert_eq!(verdict.verdict, Verdict::SystemError);
         assert!(verdict.message.unwrap().contains("not a valid score"));
     }
@@ -1322,7 +1337,7 @@ mod tests {
             error: None,
         };
 
-        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000);
+        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000, &[]);
         assert_eq!(verdict.verdict, Verdict::SystemError);
     }
 
@@ -1338,7 +1353,7 @@ mod tests {
             error: None,
         };
 
-        let verdict = interpret_result(42, &result, 2, ManagerProtocol::Cms, 1000);
+        let verdict = interpret_result(42, &result, 2, ManagerProtocol::Cms, 1000, &[]);
         assert_eq!(verdict.verdict, Verdict::Accepted);
         // Time = sum: 0.3 + 0.7 = 1.0s = 1000ms
         assert_eq!(verdict.time_used_ms, Some(1000));
@@ -1357,7 +1372,7 @@ mod tests {
             error: None,
         };
 
-        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000);
+        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000, &[]);
         assert_eq!(verdict.verdict, Verdict::Accepted);
         assert_eq!(verdict.score, 1.0);
     }
@@ -1373,7 +1388,7 @@ mod tests {
             error: None,
         };
 
-        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000);
+        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000, &[]);
         assert_eq!(verdict.verdict, Verdict::WrongAnswer);
         assert_eq!(verdict.score, 0.0);
     }
@@ -1492,7 +1507,7 @@ mod tests {
                     task_result("run_contestant_0", false, contestant_run.clone()),
                     task_result("run_manager", false, manager_run.clone()),
                 ]);
-                let got = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000);
+                let got = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000, &[]);
                 let short = match (got.verdict, got.problem_failure.is_some()) {
                     (Verdict::SystemError, true) => "PF",
                     (Verdict::SystemError, false) => "SE",
@@ -1545,6 +1560,7 @@ mod tests {
             1,
             ManagerProtocol::Cms,
             1000,
+            &[],
         );
         assert_eq!(got.verdict, Verdict::SystemError, "{got:?}");
         assert!(got.problem_failure.is_some(), "{got:?}");

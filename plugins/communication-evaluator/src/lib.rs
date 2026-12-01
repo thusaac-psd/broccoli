@@ -177,12 +177,18 @@ pub fn evaluate_communication(input: String) -> FnResult<String> {
     }
     let result = results.remove(0);
 
+    let sources: Vec<&str> = req
+        .solution_source
+        .iter()
+        .map(|source| source.content.as_str())
+        .collect();
     let verdict = interpret::interpret_result(
         tc_id,
         &result,
         comm_config.num_processes as usize,
         comm_config.manager_protocol,
         req.time_limit_ms,
+        &sources,
     );
 
     Ok(serde_json::to_string(&verdict)?)

@@ -152,12 +152,18 @@ fn interpret_case_result(
     // Every format interprets via the fused path. Comparison formats read the
     // worker-side `check` step's small result; `none` schedules no check step and
     // is handled inline by interpret_fused_result (precheck wins, else Accepted).
+    let sources: Vec<&str> = req
+        .solution_source
+        .iter()
+        .map(|source| source.content.as_str())
+        .collect();
     let verdict = evaluator::interpret_fused_result(
         &host.checker,
         tc_id,
         result,
         checker_format,
         evaluator::DEFAULT_CHECK_STEP_ID,
+        &sources,
     )
     .map_err(|e| extism_pdk::Error::msg(e.to_string()))?;
     // A SystemError is a judge/system fault, never the contestant's code. Log each

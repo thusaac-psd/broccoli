@@ -391,7 +391,8 @@ fn interpret_testlib(result: &CheckerRunOutcome) -> CheckerVerdict {
 /// the checker failure stands, with the compiler's diagnostics for staff. A
 /// compile the platform broke is judged again.
 fn interpret_testlib_compile(result: &CheckerRunOutcome) -> CheckerVerdict {
-    match CompileOutcome::classify(result.success, &result.sandbox) {
+    // The checker is the problem's own code: no submission wrote its source.
+    match CompileOutcome::classify(result.success, &result.sandbox, &[]) {
         CompileOutcome::Rejected { diagnostics } => CheckerVerdict {
             checker_failure: Some(crate::util::truncate(
                 &format!("The checker does not compile: {}", diagnostics.trim()),
