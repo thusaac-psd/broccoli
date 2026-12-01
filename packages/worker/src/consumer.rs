@@ -39,6 +39,31 @@ pub struct WorkerConsumer {
     worker_id: String,
     publish_retry: PublishRetry,
     clock: common::clock::PlatformClock,
+    /// The batch of the last task this worker ran when that run failed a
+    /// step, with whether its result has landed: the batch's next task asks
+    /// for its cancel answer only after the host has seen that failure.
+    failed_batch: Arc<std::sync::Mutex<Option<FailedBatch>>>,
+}
+
+/// A batch whose task failed a step here, and whether that result has landed.
+type FailedBatch = (String, tokio::sync::watch::Receiver<bool>);
+
+/// How long a task waits for the failed result of the task before it to land
+/// before asking for its cancel answer anyway.
+const FAILED_RESULT_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Whether every step of an operation's result succeeded.
+fn ran_clean(result: &common::worker::TaskResult) -> bool {
+    result.success
+        && result
+            .output
+            .get("task_results")
+            .and_then(|steps| steps.as_object())
+            .is_none_or(|steps| {
+                steps
+                    .values()
+                    .all(|step| step.get("success").and_then(|s| s.as_bool()) == Some(true))
+            })
 }
 
 pub struct WorkerConsumerDeps {
@@ -88,6 +113,7 @@ impl WorkerConsumer {
             metrics: deps.metrics,
             worker_id: deps.worker_id,
             publish_retry: PublishRetry::default(),
+            failed_batch: Arc::default(),
             clock: deps.clock,
         }
     }
@@ -182,6 +208,19 @@ impl WorkerConsumer {
         }
 
         if let Some(checker) = self.cancel_checker.as_ref() {
+            // The answer taken ahead predates the failure of this batch's task
+            // that just ran here, which may cancel this one: ask afresh once
+            // that result has landed and the host has had it to act on.
+            let after_failure = task.operation_batch_id.as_ref().and_then(|batch| {
+                match &*self.failed_batch.lock().unwrap_or_else(|p| p.into_inner()) {
+                    Some((failed, landed)) if failed == batch => Some(landed.clone()),
+                    _ => None,
+                }
+            });
+            if let Some(mut landed) = after_failure {
+                let _ = tokio::time::timeout(FAILED_RESULT_WAIT, landed.wait_for(|l| *l)).await;
+                checker.forget_ahead(&task_id).await;
+            }
             match checker
                 .is_cancelled(task.operation_batch_id.as_deref(), &task_id)
                 .await
@@ -238,6 +277,21 @@ impl WorkerConsumer {
             .await
             {
                 Ok(result) => {
+                    let landed = {
+                        let mut failed =
+                            self.failed_batch.lock().unwrap_or_else(|p| p.into_inner());
+                        match (&task.operation_batch_id, ran_clean(&result)) {
+                            (Some(batch), false) => {
+                                let (tx, rx) = tokio::sync::watch::channel(false);
+                                *failed = Some((batch.clone(), rx));
+                                Some(tx)
+                            }
+                            _ => {
+                                *failed = None;
+                                None
+                            }
+                        }
+                    };
                     // The result is computed: the worker takes its next task
                     // while this one's is published and settled.
                     drop(slot);
@@ -246,6 +300,9 @@ impl WorkerConsumer {
                     let published =
                         publish_result(&task, &result, &self.mq, &self.metrics, self.publish_retry)
                             .await;
+                    if let Some(landed) = landed {
+                        let _ = landed.send(true);
+                    }
 
                     let outcome = match (&published, result.success) {
                         (Err(_), _) => "publish_failed",
@@ -458,8 +515,9 @@ mod tests {
         async fn execute(&self, task: Task) -> anyhow::Result<TaskResult> {
             self.calls.fetch_add(1, Ordering::SeqCst);
             Ok(TaskResult {
+                // A task named `fails...` runs a step that fails.
+                success: !task.id.starts_with("fails"),
                 task_id: task.id,
-                success: true,
                 output: serde_json::json!({ "executed": true }),
                 error: None,
                 task_type: None,
@@ -613,6 +671,45 @@ mod tests {
             h.calls.load(Ordering::SeqCst),
             0,
             "cancelled tasks must not reach the executor"
+        );
+    }
+
+    /// The cancel answer taken ahead of a task predates the failure of the
+    /// task of its batch run just before it on this worker. The host answers
+    /// that failure by cancelling the rest of the batch; the task asks afresh
+    /// once the failed result has landed, and is skipped.
+    #[tokio::test]
+    async fn a_task_after_a_failure_of_its_batch_asks_for_its_cancel_afresh() {
+        let h = harness().await;
+        let checker = h.consumer.cancel_checker.clone().unwrap();
+        let failing = task("fails-case-1", Some("group-1"));
+        let next = task("case-2", Some("group-1"));
+        let d_failing = h.deliver(&failing).await;
+        let d_next = h.deliver(&next).await;
+        // Read ahead while the first runs: not cancelled yet.
+        checker.check_ahead(Some("group-1"), &next.id).await;
+
+        assert!(matches!(
+            h.consumer
+                .process_delivery(d_failing, Slot::standalone())
+                .await,
+            Settlement::Ack
+        ));
+        // The host saw the failure and cancels the rest of the group.
+        let client = redis::Client::open(h.url.as_str()).unwrap();
+        set_cancel_op_keys(&client, std::slice::from_ref(&next.id))
+            .await
+            .unwrap();
+        assert!(matches!(
+            h.consumer
+                .process_delivery(d_next, Slot::standalone())
+                .await,
+            Settlement::Ack
+        ));
+        assert_eq!(
+            h.calls.load(Ordering::SeqCst),
+            1,
+            "the cancelled case never ran"
         );
     }
 

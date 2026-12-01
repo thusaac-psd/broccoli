@@ -73,8 +73,24 @@ pub async fn set_cancel_op_keys(
 pub struct RedisCancelChecker {
     conn: crate::redis_conn::Conn,
     cancelled_batches: Mutex<HashMap<String, Instant>>,
-    /// Answers taken ahead, by task id, with when each was taken.
-    ahead: Mutex<HashMap<String, (bool, Instant)>>,
+    /// Answers taken ahead, by task id.
+    ahead: Mutex<HashMap<String, Ahead>>,
+}
+
+/// A task's cancel answer taken ahead of its run.
+enum Ahead {
+    /// Asked at this instant; no answer yet.
+    Asking(Instant),
+    /// Answered at this instant.
+    Answered(bool, Instant),
+}
+
+impl Ahead {
+    fn at(&self) -> Instant {
+        match self {
+            Self::Asking(at) | Self::Answered(_, at) => *at,
+        }
+    }
 }
 
 impl RedisCancelChecker {
@@ -88,16 +104,34 @@ impl RedisCancelChecker {
 
     /// Ask now for a task that runs later; its [`Self::is_cancelled`] then
     /// answers from this. An answer that fails is not kept: the run asks.
+    /// An answer that arrives after the task's run asked for itself is
+    /// dropped, so it never answers a later delivery of the same task.
     pub async fn check_ahead(&self, batch_id: Option<&str>, task_id: &str) {
-        let Ok(cancelled) = self.ask(batch_id, task_id).await else {
-            return;
-        };
-        let now = Instant::now();
+        {
+            let now = Instant::now();
+            let mut ahead = self.ahead.lock().await;
+            // A task read ahead and never run (given back, taken over) leaves
+            // its entry behind; one older than any wait for a slot is dropped.
+            ahead.retain(|_, entry| now.duration_since(entry.at()) < AHEAD_MEMORY);
+            ahead.insert(task_id.to_string(), Ahead::Asking(now));
+        }
+        let answer = self.ask(batch_id, task_id).await;
         let mut ahead = self.ahead.lock().await;
-        // A task read ahead and never run (given back, taken over) leaves
-        // its answer behind; one older than any wait for a slot is dropped.
-        ahead.retain(|_, (_, at)| now.duration_since(*at) < AHEAD_MEMORY);
-        ahead.insert(task_id.to_string(), (cancelled, now));
+        if let Some(entry) = ahead.get_mut(task_id)
+            && let Ahead::Asking(at) = *entry
+        {
+            match answer {
+                Ok(cancelled) => *entry = Ahead::Answered(cancelled, at),
+                Err(_) => {
+                    ahead.remove(task_id);
+                }
+            }
+        }
+    }
+
+    /// Drop the answer taken ahead for `task_id`: its run asks afresh.
+    pub async fn forget_ahead(&self, task_id: &str) {
+        self.ahead.lock().await.remove(task_id);
     }
 
     async fn known_cancelled(&self, batch_id: &str) -> bool {
@@ -112,7 +146,7 @@ impl RedisCancelChecker {
         batch_id: Option<&str>,
         task_id: &str,
     ) -> Result<bool, redis::RedisError> {
-        if let Some((cancelled, _)) = self.ahead.lock().await.remove(task_id) {
+        if let Some(Ahead::Answered(cancelled, _)) = self.ahead.lock().await.remove(task_id) {
             return Ok(cancelled);
         }
         self.ask(batch_id, task_id).await
@@ -207,6 +241,36 @@ mod tests {
         // An answer serves one run; a later ask goes to Redis.
         assert!(checker.is_cancelled(Some("b"), "gone").await.unwrap());
         assert_eq!(link.round_trips() - before, 1);
+    }
+
+    /// A run that asked for itself while its answer ahead was in flight is
+    /// not answered by that late answer the next time the task runs.
+    #[cfg(feature = "test-util")]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_answer_ahead_that_lands_after_its_run_asked_is_dropped() {
+        let (_redis, url) = crate::test_util::redis().await;
+        let port: u16 = url.rsplit(':').next().unwrap().parse().unwrap();
+        let link = crate::test_util::link::Link::start(([127, 0, 0, 1], port).into()).await;
+        link.set_one_way_delay(Duration::from_millis(40));
+        let checker = std::sync::Arc::new(RedisCancelChecker::new(
+            redis::Client::open(link.url_for(&url, port)).unwrap(),
+        ));
+        // Connected first, so the race below is between the two asks alone.
+        assert!(!checker.is_cancelled(None, "warm").await.unwrap());
+        let ahead = tokio::spawn({
+            let checker = checker.clone();
+            async move { checker.check_ahead(Some("b"), "t").await }
+        });
+        // The run starts before the answer ahead lands and asks for itself.
+        while !checker.ahead.lock().await.contains_key("t") {
+            tokio::task::yield_now().await;
+        }
+        assert!(!checker.is_cancelled(Some("b"), "t").await.unwrap());
+        ahead.await.unwrap();
+        assert!(
+            !checker.ahead.lock().await.contains_key("t"),
+            "the late answer is not kept"
+        );
     }
 
     #[test]
