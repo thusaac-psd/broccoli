@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Deserialize)]
 struct PluginHttpRequest {
     pub method: String,
+    #[serde(default)]
+    pub path: String,
     pub params: HashMap<String, String>,
     pub query: HashMap<String, String>,
     pub body: Option<serde_json::Value>,
@@ -61,6 +63,8 @@ pub fn shared_view(input: String) -> FnResult<String> {
             "headers": req.headers.len(),
             "params": req.params,
             "query": req.query,
+            "path": req.path,
+            "contest": req.contest,
             "calls": calls,
         })),
     })?)

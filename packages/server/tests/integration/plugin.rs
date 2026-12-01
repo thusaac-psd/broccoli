@@ -1025,6 +1025,7 @@ mod route_output {
 /// computed by a handler that is never told who asks.
 mod shared_reads {
     use super::*;
+    use sea_orm::ConnectionTrait;
 
     async fn me(app: &TestApp, token: &str) -> i64 {
         app.get_with_token(routes::ME, token).await.body["id"]
@@ -1087,15 +1088,141 @@ mod shared_reads {
         let anonymous = get(&app, "shared/1", None, None).await;
         assert_eq!(anonymous.body["calls"], 3, "signed out is another class");
         assert_eq!(anonymous.body["viewer"]["signed_in"], false);
-        // Another path or query is another answer.
+        // Another path, or a query parameter the route declares, is another
+        // answer; one it does not declare never reaches the handler.
         assert_eq!(
             get(&app, "shared/2", Some(&alice), None).await.body["calls"],
             4
         );
+        let paged = get(&app, "shared/1?page=2", Some(&alice), None).await;
+        assert_eq!(paged.body["calls"], 5);
+        assert_eq!(paged.body["query"], serde_json::json!({ "page": "2" }));
+        let undeclared = get(&app, "shared/1?x=1", Some(&alice), None).await;
+        assert_eq!(undeclared.text, for_alice.text, "x is not declared");
+    }
+
+    /// Distinct spellings of one request (undeclared query parameters, an id
+    /// written with leading zeros) are one answer and one cache entry, so a
+    /// client cannot make the server compute and hold a board per spelling.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn distinct_spellings_of_one_request_share_one_entry() {
+        let app = TestApp::spawn_with_plugins().await;
+        let admin = app
+            .create_user_with_role("spell_admin", "securepass", "admin")
+            .await;
+        let alice = app
+            .create_user_with_role("spell_alice", "securepass", "contestant")
+            .await;
+        let contest = app.create_contest(&admin, "Spelled", true, false).await;
+        app.register_for_contest(contest, &alice).await;
+
+        let first = get(&app, "shared/1", Some(&alice), None).await;
+        assert_eq!(first.status, 200, "{}", first.text);
+        let keys = app.state.shared_reads.keys();
+        for n in 0..200 {
+            let res = get(&app, &format!("shared/1?_={n}&cb={n}"), Some(&alice), None).await;
+            assert_eq!(res.text, first.text);
+        }
+        assert_eq!(app.state.shared_reads.keys(), keys);
+
+        let canonical = get(
+            &app,
+            &format!("contests/{contest}/shared"),
+            Some(&alice),
+            None,
+        )
+        .await;
+        assert_eq!(canonical.status, 200, "{}", canonical.text);
+        assert_eq!(canonical.body["contest"]["id"], contest);
+        let keys = app.state.shared_reads.keys();
+        for padded in [
+            format!("0{contest}"),
+            format!("000{contest}"),
+            format!("+{contest}"),
+        ] {
+            let res = get(
+                &app,
+                &format!("contests/{padded}/shared"),
+                Some(&alice),
+                None,
+            )
+            .await;
+            assert_eq!(res.status, 200, "{padded}: {}", res.text);
+            assert_eq!(res.text, canonical.text, "{padded} is contest {contest}");
+        }
         assert_eq!(
-            get(&app, "shared/1?x=1", Some(&alice), None).await.body["calls"],
-            5
+            canonical.body["path"],
+            format!("/contests/{contest}/shared")
         );
+        assert_eq!(app.state.shared_reads.keys(), keys);
+    }
+
+    /// A shared read behind a contest gate answers each caller as the gate
+    /// does before anything is shared: a caller the gate refuses gets the
+    /// refusal, never the answer cached for those it lets in. Registered
+    /// contestants, staff, and every phase are classes of their own.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_shared_read_behind_a_contest_gate_shares_only_within_the_gate() {
+        let app = TestApp::spawn_with_plugins().await;
+        let admin = app
+            .create_user_with_role("gate_admin", "securepass", "admin")
+            .await;
+        let alice = app
+            .create_user_with_role("gate_alice", "securepass", "contestant")
+            .await;
+        let bob = app
+            .create_user_with_role("gate_bob", "securepass", "contestant")
+            .await;
+        let carol = app
+            .create_user_with_role("gate_carol", "securepass", "contestant")
+            .await;
+        let contest = app.create_contest(&admin, "Gated", true, false).await;
+        let private = app.create_contest(&admin, "Private", false, false).await;
+        app.register_for_contest(contest, &alice).await;
+        app.register_for_contest(contest, &bob).await;
+        let path = format!("contests/{contest}/shared");
+
+        let for_alice = get(&app, &path, Some(&alice), None).await;
+        assert_eq!(for_alice.status, 200, "{}", for_alice.text);
+        assert_eq!(for_alice.body["contest"]["participant"], true);
+        assert_eq!(for_alice.body["contest"]["phase"], "running");
+        let for_bob = get(&app, &path, Some(&bob), None).await;
+        assert_eq!(for_bob.text, for_alice.text, "registered viewers share");
+
+        let for_carol = get(&app, &path, Some(&carol), None).await;
+        assert_eq!(for_carol.status, 403, "{}", for_carol.text);
+        assert_eq!(for_carol.body["code"], "CONTEST_NOT_REGISTERED");
+        let signed_out = get(&app, &path, None, None).await;
+        assert_eq!(signed_out.status, 401, "{}", signed_out.text);
+        let hidden = get(
+            &app,
+            &format!("contests/{private}/shared"),
+            Some(&alice),
+            None,
+        )
+        .await;
+        assert_eq!(hidden.status, 404, "{}", hidden.text);
+
+        let for_admin = get(&app, &path, Some(&admin), None).await;
+        assert_eq!(for_admin.status, 200, "{}", for_admin.text);
+        assert_ne!(
+            for_admin.body["calls"], for_alice.body["calls"],
+            "staff is another class"
+        );
+        assert_ne!(for_admin.body["viewer"], for_alice.body["viewer"]);
+
+        // Before the start the contest is in another phase: a new answer,
+        // never the running one.
+        app.db
+            .execute_unprepared(&format!(
+                "UPDATE contest SET start_time = NOW() + INTERVAL '1 hour' WHERE id = {contest}"
+            ))
+            .await
+            .unwrap();
+        let early = get(&app, &path, Some(&alice), None).await;
+        assert_eq!(early.status, 200, "{}", early.text);
+        assert_eq!(early.body["contest"]["phase"], "upcoming");
+        assert_ne!(early.body["calls"], for_alice.body["calls"]);
     }
 
     /// A client that holds the answer gets a bodiless 304 for it.
@@ -1136,6 +1263,12 @@ mod shared_reads {
             .unwrap();
         assert_eq!(zipped.headers()["content-encoding"], "gzip");
         assert_eq!(zipped.headers()["vary"], "Accept-Encoding");
+        let plain_etag = plain.headers["etag"].to_str().unwrap();
+        assert_ne!(
+            zipped.headers()["etag"].to_str().unwrap(),
+            plain_etag,
+            "each encoding has its own entity tag"
+        );
         let bytes = zipped.bytes().await.unwrap();
         let mut unzipped = String::new();
         std::io::Read::read_to_string(&mut flate2::read::GzDecoder::new(&bytes[..]), &mut unzipped)

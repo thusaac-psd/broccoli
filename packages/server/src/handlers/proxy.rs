@@ -19,14 +19,14 @@ use axum::{
 };
 use plugin_core::http::{PluginHttpAuth, PluginHttpRequest, PluginHttpResponse};
 
-use crate::services::shared_reads::{self, Answer};
+use crate::services::shared_reads::{self, Answer, Unserved};
 use tracing::{info, instrument, warn};
 
 use crate::error::{AppError, ErrorBody, PluginFailure};
 use crate::extractors::auth::{AuthUser, fresh_user};
 use crate::extractors::path::AppPath;
 use crate::services::plugin_output::PluginRefusal;
-use crate::services::plugin_route_access::authorize;
+use crate::services::plugin_route_access::{authorize, canonical_ids};
 use crate::state::AppState;
 use crate::utils::jwt;
 
@@ -146,7 +146,7 @@ async fn handle_plugin_request_impl(
         (
             route_info.handler.clone(),
             route_info.access.clone(),
-            route_info.shared,
+            route_info.shared.clone(),
             matched_route
                 .params
                 .iter()
@@ -156,6 +156,9 @@ async fn handle_plugin_request_impl(
     };
 
     let resolved = authorize(&state, auth_user.as_ref(), &access, &params).await?;
+    let mut params = params;
+    let mut normalized_path = normalized_path;
+    canonical_ids(&access, &resolved, &mut params, &mut normalized_path);
 
     let request = PluginHttpRequest {
         method: method.to_string(),
@@ -200,7 +203,7 @@ async fn handle_plugin_request_impl(
     };
 
     if let Some(shared) = shared {
-        let shared_request = shared_reads::shared_request(&request);
+        let shared_request = shared_reads::shared_request(&request, &shared.query);
         let answer = state
             .shared_reads
             .get_or_compute(
@@ -215,10 +218,19 @@ async fn handle_plugin_request_impl(
                         return Ok(Answer::PerViewer);
                     }
                     let (status, body) = plugin_body(&plugin_id, &handler_name, response)?;
-                    Ok::<_, AppError>(Answer::shared(status.as_u16(), body))
+                    // Compressing and hashing a large board is CPU work.
+                    tokio::task::spawn_blocking(move || Answer::shared(status.as_u16(), body))
+                        .await
+                        .map_err(|e| {
+                            AppError::Internal(format!("Failed to encode a shared answer: {e}"))
+                        })
                 },
             )
-            .await?;
+            .await
+            .map_err(|unserved| match unserved {
+                Unserved::Failed(e) => e,
+                Unserved::LeaderFailed | Unserved::Waited => AppError::PluginUnavailable,
+            })?;
         if let Answer::Shared {
             status,
             body,
@@ -231,12 +243,12 @@ async fn handle_plugin_request_impl(
                     .get(name)
                     .and_then(|value: &HeaderValue| value.to_str().ok())
             };
-            let encoded = if shared_reads::accepts_gzip(header(ACCEPT_ENCODING)) {
-                Some(gzip)
+            let (bytes, etag, encoded) = if shared_reads::accepts_gzip(header(ACCEPT_ENCODING)) {
+                (gzip, shared_reads::gzip_etag(&etag), true)
             } else {
-                None
+                (body, etag.to_string(), false)
             };
-            return shared_response(status, body, encoded, &etag, header(IF_NONE_MATCH));
+            return shared_response(status, bytes, encoded, &etag, header(IF_NONE_MATCH));
         }
     }
 
@@ -256,17 +268,17 @@ async fn handle_plugin_request_impl(
     plugin_answer(&plugin_id, &handler_name, response)
 }
 
-/// A shared read's answer: `body` with its entity tag (`gzipped`, its gzip
-/// encoding, when the client accepts it), or a bodiless 304 when the client
-/// already holds it (`if_none_match` names the tag). Every client
+/// A shared read's answer: `bytes` (the body, or its gzip encoding when
+/// `gzipped`) with the entity tag of that encoding, or a bodiless 304 when
+/// the client already holds it (`if_none_match` names the tag). Every client
 /// revalidates before it reuses the answer (`no-cache`), and no cache
 /// between the server and the client keeps it (`private`): it was computed
 /// for the caller's class of viewers. An encoded answer carries its
 /// `Content-Encoding`, so the compression layer sends it as it is.
 fn shared_response(
     status: u16,
-    body: std::sync::Arc<[u8]>,
-    gzipped: Option<std::sync::Arc<[u8]>>,
+    bytes: std::sync::Arc<[u8]>,
+    gzipped: bool,
     etag: &str,
     if_none_match: Option<&str>,
 ) -> Result<Response<Body>, AppError> {
@@ -281,12 +293,12 @@ fn shared_response(
         let builder = builder
             .status(status)
             .header(CONTENT_TYPE, "application/json");
-        match gzipped {
-            Some(gzip) => builder
-                .header(CONTENT_ENCODING, "gzip")
-                .body(Body::from(gzip.to_vec())),
-            None => builder.body(Body::from(body.to_vec())),
-        }
+        let builder = if gzipped {
+            builder.header(CONTENT_ENCODING, "gzip")
+        } else {
+            builder
+        };
+        builder.body(Body::from(axum::body::Bytes::from_owner(bytes)))
     };
     built.map_err(|e| AppError::Internal(format!("Failed to build plugin response: {e}")))
 }
@@ -353,6 +365,11 @@ async fn stream_plugin_request(
     query: HashMap<String, String>,
     body: String,
 ) -> Result<Response<Body>, AppError> {
+    // The stream compares and sends the reads' bodies as JSON text: a read
+    // never answers it gzipped or "not modified".
+    let mut headers = headers;
+    headers.remove(ACCEPT_ENCODING);
+    headers.remove(IF_NONE_MATCH);
     let read = move || {
         handle_plugin_request_impl(
             state.clone(),

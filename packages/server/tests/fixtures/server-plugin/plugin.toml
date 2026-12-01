@@ -20,6 +20,14 @@ path = "/shared/{id}"
 method = "GET"
 access = "public"
 handler = "shared_view"
+shared = { max_age_ms = 60000, query = ["per_viewer", "page"] }
+
+[[server.routes]]
+path = "/contests/{contest_id}/shared"
+method = "GET"
+handler = "shared_view"
+access = "participant"
+contest = "{contest_id}"
 shared = { max_age_ms = 60000 }
 
 [[server.routes]]

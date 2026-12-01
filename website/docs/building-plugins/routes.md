@@ -165,6 +165,16 @@ says whether they are registered (`participant`). `req.is_shared()` is true,
 request, so viewers share an answer exactly when the handler could not tell
 them apart. One viewer's view is never served to another.
 
+A shared read sees only the query parameters it declares, at most 8; any
+other parameter a client adds never reaches the handler, so `?_=1`, `?_=2` and
+so on share one answer. Contest and problem ids in the path reach it as the ids
+the server resolved, so `/contests/007/...` and `/contests/7/...` are one
+request too.
+
+```toml
+shared = { max_age_ms = 2000, query = ["page"] }
+```
+
 When the answer does depend on who asks, for example a contestant's own row on
 a private board, return `PluginHttpResponse::per_viewer()`. The server then
 calls the handler again with that caller's full request, unshared:

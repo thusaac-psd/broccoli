@@ -27,26 +27,54 @@
 //! running the handler: a poll burst at an expiry costs one call. An answer
 //! that has only aged out is served to every request but the one that
 //! computes its successor, so no viewer waits on the recomputation; an answer
-//! is so served at most `max_age_ms` plus one computation late. An answer of
-//! an older config generation or plugin write epoch is never served: requests
-//! wait for the new one. The answer
-//! is compressed once too, when it is computed, and served compressed to
-//! every client that accepts gzip, so a burst of thousands of viewers
-//! reloading a large board costs no compression per request.
+//! is so served at most [`AGED_GRACE`] past `max_age_ms`. An answer of an
+//! older config generation or plugin write epoch is never served: requests
+//! wait for the new one, at most [`WAIT_CAP`]. When the computation they wait
+//! for fails, every one of them is answered "busy, retry" at once rather
+//! than computing again in turn. The answer is compressed once too, when it
+//! is computed, and served compressed to every client that accepts gzip, so
+//! a burst of thousands of viewers reloading a large board costs no
+//! compression per request.
+//!
+//! What a client controls cannot grow the cache: the key holds only the
+//! query parameters the route declares (`shared.query`), the proxy writes
+//! resolved contest and problem ids into the path, and the cache keeps at
+//! most [`MAX_BYTES`] of answers and [`MAX_KEYS`] keys, dropping the least
+//! recently used past either and every entry past its grace.
 //!
 //! [`PluginConfigCache`]: crate::services::plugin_config_cache::PluginConfigCache
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use plugin_core::http::{PluginHttpRequest, SharedViewer};
 use sha2::{Digest, Sha256};
 use tokio::time::Instant;
 
-/// Keys kept at most. A key is a route, its parameters and query, and a
-/// viewer class, so a contest's boards make a handful; the bound only stops a
-/// client that varies the query from growing the map.
-const MAX_KEYS: usize = 4096;
+/// Bytes of answers kept at most, bodies and their gzip together. Past it
+/// the least recently used answers are dropped, to be computed again on
+/// their next request: a contest's boards make a few megabytes, and the
+/// bound keeps a client that reaches many keys from growing the cache.
+pub const MAX_BYTES: usize = 256 << 20;
+
+/// Keys kept at most, for the same reason; past it the least recently used
+/// are dropped.
+pub const MAX_KEYS: usize = 4096;
+
+/// What a kept entry costs beside its bytes, so tiny answers count too.
+const ENTRY_OVERHEAD: usize = 256;
+
+/// How long past its `max_age` an answer is still served while its successor
+/// is computed. Past it a request waits for the successor, so a computation
+/// that keeps failing never leaves an old answer served without end; an
+/// entry past it is dropped.
+pub const AGED_GRACE: Duration = Duration::from_secs(30);
+
+/// The longest a request waits for another request's computation of its
+/// key. Past it the request is answered "busy, retry".
+pub const WAIT_CAP: Duration = Duration::from_secs(5);
 
 /// What a shared read answered.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -65,7 +93,8 @@ pub enum Answer {
 }
 
 impl Answer {
-    /// The shared answer of `status` and `body`, tagged by its content.
+    /// The shared answer of `status` and `body`, tagged by its content. It
+    /// compresses and hashes the body: run it off the async workers.
     pub fn shared(status: u16, body: Vec<u8>) -> Self {
         let digest = Sha256::digest(&body);
         let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
@@ -77,11 +106,41 @@ impl Answer {
             body: body.into(),
         }
     }
+
+    /// The memory it holds.
+    fn bytes(&self) -> usize {
+        ENTRY_OVERHEAD
+            + match self {
+                Answer::Shared { body, gzip, .. } => body.len() + gzip.len(),
+                Answer::PerViewer => 0,
+            }
+    }
+}
+
+/// The entity tag of an answer's gzip encoding: the answer's own tag with a
+/// suffix, so a cache never takes one encoding's bytes for the other's.
+pub fn gzip_etag(etag: &str) -> String {
+    match etag.strip_suffix('"') {
+        Some(open) => format!("{open}-gzip\""),
+        None => format!("{etag}-gzip"),
+    }
+}
+
+/// Why a shared read gave no answer.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Unserved<E> {
+    /// This request's own computation failed.
+    Failed(E),
+    /// The computation this request waited for failed: it is answered the
+    /// same "busy, retry" instead of computing again behind the others.
+    LeaderFailed,
+    /// The computation this request waited for ran past [`WAIT_CAP`].
+    Waited,
 }
 
 struct Cached {
     answer: Answer,
-    /// When it stops being served.
+    /// When it stops being served fresh.
     until: Instant,
     /// The plugin config cache generation it was computed in.
     generation: u64,
@@ -95,74 +154,175 @@ impl Cached {
     fn current(&self, generation: u64, epoch: u64) -> bool {
         self.generation == generation && self.epoch == epoch
     }
+
+    /// Whether it is past even [`AGED_GRACE`]: never served again.
+    fn expired(&self, now: Instant) -> bool {
+        now >= self.until + AGED_GRACE
+    }
 }
 
-/// One key's answer, and the lock its one computation at a time holds.
+/// One key's answer, the lock its one computation at a time holds, and how
+/// its computations went.
 #[derive(Default)]
 struct SlotState {
     answer: std::sync::Mutex<Option<Cached>>,
     computing: tokio::sync::Mutex<()>,
+    /// Computations finished, and whether the last of them failed.
+    outcome: std::sync::Mutex<(u64, bool)>,
+    /// When it was last asked for, on the cache's clock of requests.
+    last_used: AtomicU64,
 }
 
 impl SlotState {
-    /// The held answer if it is `current` and, unless `aged` is allowed,
-    /// younger than its age.
+    /// The held answer if it is `current` and younger than its age or, when
+    /// `aged` is allowed, than its age plus [`AGED_GRACE`].
     fn held(&self, generation: u64, epoch: u64, aged: bool) -> Option<Answer> {
+        let now = Instant::now();
         let held = self
             .answer
             .lock()
             .expect("a shared read slot is never poisoned");
         held.as_ref()
-            .filter(|c| c.current(generation, epoch) && (aged || Instant::now() < c.until))
+            .filter(|c| {
+                c.current(generation, epoch) && (now < c.until || (aged && !c.expired(now)))
+            })
             .map(|c| c.answer.clone())
     }
 
-    fn store(&self, answer: &Answer, max_age: std::time::Duration, generation: u64, epoch: u64) {
-        *self
-            .answer
+    /// The bytes its answer holds.
+    fn bytes(&self) -> usize {
+        self.answer
             .lock()
-            .expect("a shared read slot is never poisoned") = Some(Cached {
-            answer: answer.clone(),
-            until: Instant::now() + max_age,
-            generation,
-            epoch,
-        });
+            .expect("a shared read slot is never poisoned")
+            .as_ref()
+            .map_or(0, |c| c.answer.bytes())
+    }
+
+    /// Whether it holds nothing that may be served again.
+    fn expired(&self, now: Instant) -> bool {
+        self.answer
+            .lock()
+            .expect("a shared read slot is never poisoned")
+            .as_ref()
+            .is_none_or(|c| c.expired(now))
+    }
+
+    fn finished(&self) -> u64 {
+        self.outcome
+            .lock()
+            .expect("a shared read slot is never poisoned")
+            .0
+    }
+
+    fn finish(&self, failed: bool) {
+        let mut outcome = self
+            .outcome
+            .lock()
+            .expect("a shared read slot is never poisoned");
+        *outcome = (outcome.0 + 1, failed);
+    }
+
+    /// Whether a computation finished after `seen` of them had, and the last
+    /// one failed.
+    fn failed_since(&self, seen: u64) -> bool {
+        let (finished, failed) = *self
+            .outcome
+            .lock()
+            .expect("a shared read slot is never poisoned");
+        finished > seen && failed
     }
 }
 
 type Slot = Arc<SlotState>;
 
+/// Every key's slot, the bytes their answers hold, and the clock of
+/// requests that orders them by use.
+#[derive(Default)]
+struct Slots {
+    slots: HashMap<[u8; 32], Slot>,
+    bytes: usize,
+    clock: u64,
+}
+
+impl Slots {
+    /// Drop the slot of `key`, unless a request holds it.
+    fn drop_idle(&mut self, key: &[u8; 32]) -> bool {
+        let idle = self
+            .slots
+            .get(key)
+            .is_some_and(|slot| Arc::strong_count(slot) == 1);
+        if idle && let Some(slot) = self.slots.remove(key) {
+            self.bytes -= slot.bytes();
+        }
+        idle
+    }
+
+    /// The least recently used slot no request holds, other than `keep`.
+    fn least_recently_used(&self, keep: Option<&[u8; 32]>) -> Option<[u8; 32]> {
+        self.slots
+            .iter()
+            .filter(|(key, slot)| Some(*key) != keep && Arc::strong_count(slot) == 1)
+            .min_by_key(|(_, slot)| slot.last_used.load(Ordering::Relaxed))
+            .map(|(key, _)| *key)
+    }
+}
+
+/// The bounds a cache keeps to.
+#[derive(Clone, Copy)]
+struct Limits {
+    bytes: usize,
+    keys: usize,
+}
+
 /// See the module docs. Cheap to clone; clones share entries.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct SharedReads {
-    slots: Arc<std::sync::Mutex<HashMap<[u8; 32], Slot>>>,
+    slots: Arc<std::sync::Mutex<Slots>>,
     /// Per plugin, how many writes its routes accepted here.
     epochs: Arc<std::sync::Mutex<HashMap<String, u64>>>,
+    limits: Limits,
+}
+
+impl Default for SharedReads {
+    fn default() -> Self {
+        Self::with_limits(MAX_BYTES, MAX_KEYS)
+    }
 }
 
 impl SharedReads {
+    fn with_limits(bytes: usize, keys: usize) -> Self {
+        Self {
+            slots: Default::default(),
+            epochs: Default::default(),
+            limits: Limits { bytes, keys },
+        }
+    }
+
     /// The answer of `handler` of `plugin` to `request` (built by
     /// [`shared_request`]): the cached one while it is younger than
     /// `max_age` and from config generation `generation`, else what
     /// `compute` answers, cached unless it is an error. Concurrent callers
-    /// of one key wait for one `compute`. A server that hears of no config
-    /// changes (`generation` is `None`) caches nothing.
+    /// of one key wait for one `compute`, at most [`WAIT_CAP`]; if it fails,
+    /// each of them is answered [`Unserved::LeaderFailed`] instead of
+    /// computing again in turn. A server that hears of no config changes
+    /// (`generation` is `None`) caches nothing.
     pub async fn get_or_compute<E, F>(
         &self,
         plugin: &str,
         handler: &str,
         request: &PluginHttpRequest,
-        max_age: std::time::Duration,
+        max_age: Duration,
         generation: Option<u64>,
         compute: F,
-    ) -> Result<Answer, E>
+    ) -> Result<Answer, Unserved<E>>
     where
         F: AsyncFnOnce() -> Result<Answer, E>,
     {
         let Some(generation) = generation else {
-            return compute().await;
+            return compute().await.map_err(Unserved::Failed);
         };
-        let slot = self.slot(key(plugin, handler, request));
+        let key = key(plugin, handler, request);
+        let slot = self.slot(key);
         let epoch = self.epoch(plugin);
         if let Some(fresh) = slot.held(generation, epoch, false) {
             return Ok(fresh);
@@ -170,18 +330,29 @@ impl SharedReads {
         let computing = match slot.computing.try_lock() {
             Ok(computing) => computing,
             // Another request computes the successor: an answer that has
-            // only aged out is served meanwhile.
-            Err(_) => match slot.held(generation, epoch, true) {
-                Some(aged) => return Ok(aged),
-                None => slot.computing.lock().await,
-            },
+            // only aged out is served meanwhile, else this one waits for it.
+            Err(_) => {
+                if let Some(aged) = slot.held(generation, epoch, true) {
+                    return Ok(aged);
+                }
+                let seen = slot.finished();
+                let computing = tokio::time::timeout(WAIT_CAP, slot.computing.lock())
+                    .await
+                    .map_err(|_| Unserved::Waited)?;
+                if slot.failed_since(seen) {
+                    return Err(Unserved::LeaderFailed);
+                }
+                computing
+            }
         };
         // What a computation that held the lock before this one left.
         if let Some(fresh) = slot.held(generation, epoch, false) {
             return Ok(fresh);
         }
-        let answer = compute().await?;
-        slot.store(&answer, max_age, generation, epoch);
+        let outcome = compute().await;
+        slot.finish(outcome.is_err());
+        let answer = outcome.map_err(Unserved::Failed)?;
+        self.store(&key, &slot, &answer, max_age, generation, epoch);
         drop(computing);
         Ok(answer)
     }
@@ -209,23 +380,103 @@ impl SharedReads {
 
     /// Forget every answer: each key is computed again on its next request.
     pub fn clear(&self) {
+        let mut slots = self.lock();
+        slots.slots.clear();
+        slots.bytes = 0;
+    }
+
+    /// The bytes the kept answers hold.
+    pub fn bytes(&self) -> usize {
+        self.lock().bytes
+    }
+
+    /// How many keys are kept.
+    pub fn keys(&self) -> usize {
+        self.lock().slots.len()
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Slots> {
         self.slots
             .lock()
             .expect("shared read slots are never poisoned")
-            .clear();
     }
 
+    /// The slot of `key`, made if it is new. A new key first drops the
+    /// entries past [`AGED_GRACE`], then the least recently used while the
+    /// keys are at their bound.
     fn slot(&self, key: [u8; 32]) -> Slot {
-        let mut slots = self
-            .slots
-            .lock()
-            .expect("shared read slots are never poisoned");
-        if slots.len() >= MAX_KEYS && !slots.contains_key(&key) {
-            // Keep the slots a request is computing or waiting on; the rest
-            // are answers, which are recomputed on their next request.
-            slots.retain(|_, slot| Arc::strong_count(slot) > 1);
+        let mut slots = self.lock();
+        slots.clock += 1;
+        let now = slots.clock;
+        if !slots.slots.contains_key(&key) {
+            let clock = Instant::now();
+            let expired: Vec<[u8; 32]> = slots
+                .slots
+                .iter()
+                .filter(|(_, slot)| slot.expired(clock))
+                .map(|(key, _)| *key)
+                .collect();
+            for old in expired {
+                slots.drop_idle(&old);
+            }
+            while slots.slots.len() >= self.limits.keys {
+                let Some(old) = slots.least_recently_used(None) else {
+                    break;
+                };
+                slots.drop_idle(&old);
+            }
         }
-        slots.entry(key).or_default().clone()
+        let slot = slots.slots.entry(key).or_default().clone();
+        slot.last_used.store(now, Ordering::Relaxed);
+        slot
+    }
+
+    /// Keep `answer` in `slot` (the slot of `key`), then drop the least
+    /// recently used answers while the cache holds more than its bytes. A
+    /// slot dropped while it was computed keeps nothing: its answer went to
+    /// the requests that waited for it.
+    fn store(
+        &self,
+        key: &[u8; 32],
+        slot: &Slot,
+        answer: &Answer,
+        max_age: Duration,
+        generation: u64,
+        epoch: u64,
+    ) {
+        let mut slots = self.lock();
+        if !slots
+            .slots
+            .get(key)
+            .is_some_and(|kept| Arc::ptr_eq(kept, slot))
+        {
+            return;
+        }
+        let before = slot.bytes();
+        *slot
+            .answer
+            .lock()
+            .expect("a shared read slot is never poisoned") = Some(Cached {
+            answer: answer.clone(),
+            until: Instant::now() + max_age,
+            generation,
+            epoch,
+        });
+        slots.bytes = slots.bytes - before + answer.bytes();
+        while slots.bytes > self.limits.bytes {
+            let Some(old) = slots.least_recently_used(Some(key)) else {
+                break;
+            };
+            slots.drop_idle(&old);
+        }
+        if slots.bytes > self.limits.bytes {
+            // Larger than the whole cache: served, never kept.
+            *slot
+                .answer
+                .lock()
+                .expect("a shared read slot is never poisoned") = None;
+            slots.bytes -= answer.bytes();
+        }
     }
 }
 
@@ -244,9 +495,12 @@ fn key(plugin: &str, handler: &str, request: &PluginHttpRequest) -> [u8; 32] {
 }
 
 /// The request a shared read's handler is called with: the caller's full
-/// `request` without anything that tells viewers of one class apart. Its
-/// `auth`, headers and body are dropped and `viewer` names the class.
-pub fn shared_request(request: &PluginHttpRequest) -> PluginHttpRequest {
+/// `request` without anything that tells viewers of one class apart, and
+/// with only the query parameters the route declares (`query`). Its
+/// `auth`, headers and body are dropped and `viewer` names the class. The
+/// proxy has already put the resolved contest and problem ids in its path
+/// parameters, so two spellings of one id are one request.
+pub fn shared_request(request: &PluginHttpRequest, query: &[String]) -> PluginHttpRequest {
     let mut permissions = request
         .auth
         .as_ref()
@@ -258,7 +512,12 @@ pub fn shared_request(request: &PluginHttpRequest) -> PluginHttpRequest {
         method: request.method.clone(),
         path: request.path.clone(),
         params: request.params.clone(),
-        query: request.query.clone(),
+        query: request
+            .query
+            .iter()
+            .filter(|(name, _)| query.contains(name))
+            .map(|(name, value)| (name.clone(), value.clone()))
+            .collect(),
         headers: HashMap::new(),
         body: None,
         auth: None,
@@ -349,7 +608,7 @@ mod tests {
         let alice = user(1, &["submission:submit"]);
         let bob = user(2, &["submission:submit"]);
         let staff = user(3, &["contest:manage", "submission:submit"]);
-        let of = |caller: Option<&AuthUser>| shared_request(&full_request(caller));
+        let of = |caller: Option<&AuthUser>| shared_request(&full_request(caller), &[]);
 
         let for_alice = of(Some(&alice));
         assert!(
@@ -376,7 +635,7 @@ mod tests {
     #[test]
     fn equal_requests_key_alike_whatever_order_their_maps_were_built_in() {
         let request = |order: &mut dyn Iterator<Item = usize>| {
-            let mut r = shared_request(&full_request(None));
+            let mut r = shared_request(&full_request(None), &[]);
             r.query = order.map(|i| (format!("k{i}"), i.to_string())).collect();
             r
         };
@@ -390,7 +649,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn an_answer_is_served_until_it_is_old_or_a_config_changes() {
         let reads = SharedReads::default();
-        let request = shared_request(&full_request(None));
+        let request = shared_request(&full_request(None), &[]);
         let calls = AtomicUsize::new(0);
         let read = |generation: Option<u64>| {
             let (reads, request, calls) = (&reads, &request, &calls);
@@ -427,7 +686,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_plugins_write_forgets_its_answers_alone() {
         let reads = SharedReads::default();
-        let request = shared_request(&full_request(None));
+        let request = shared_request(&full_request(None), &[]);
         let calls = AtomicUsize::new(0);
         let read = |plugin: &'static str| {
             let (reads, request, calls) = (&reads, &request, &calls);
@@ -462,7 +721,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn an_aged_answer_is_served_while_its_successor_is_computed() {
         let reads = SharedReads::default();
-        let request = shared_request(&full_request(None));
+        let request = shared_request(&full_request(None), &[]);
         let answer = |n: &str| Answer::shared(200, n.as_bytes().to_vec());
         let read = |generation: u64,
                     body: &'static str,
@@ -520,7 +779,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn concurrent_requests_of_one_key_share_one_computation() {
         let reads = SharedReads::default();
-        let request = shared_request(&full_request(None));
+        let request = shared_request(&full_request(None), &[]);
         let calls = Arc::new(AtomicUsize::new(0));
         let (release, released) = tokio::sync::watch::channel(false);
         let reads_of = (0..8).map(|_| {
@@ -561,7 +820,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn an_error_is_not_served_to_the_next_request() {
         let reads = SharedReads::default();
-        let request = shared_request(&full_request(None));
+        let request = shared_request(&full_request(None), &[]);
         let failed = reads
             .get_or_compute(
                 "p",
@@ -572,7 +831,7 @@ mod tests {
                 async || Err("busy"),
             )
             .await;
-        assert_eq!(failed, Err("busy"));
+        assert_eq!(failed, Err(Unserved::Failed("busy")));
         let served = reads
             .get_or_compute::<&str, _>(
                 "p",
@@ -584,6 +843,242 @@ mod tests {
             )
             .await;
         assert_eq!(served, Ok(Answer::PerViewer));
+    }
+
+    /// A shared read keys on the query parameters its route declares and no
+    /// others: a client adding `?_=1`, `?_=2`, ... reaches one answer, not
+    /// a computation and an entry each.
+    #[test]
+    fn only_declared_query_parameters_reach_the_key() {
+        let with_query = |pairs: &[(&str, &str)]| {
+            let mut r = full_request(None);
+            r.query = pairs
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect();
+            r
+        };
+        let declared = ["page".to_string()];
+        let k = |r: &PluginHttpRequest| key("p", "h", &shared_request(r, &declared));
+        let plain = k(&with_query(&[]));
+        assert_eq!(k(&with_query(&[("_", "1")])), plain);
+        assert_eq!(k(&with_query(&[("_", "2"), ("x", "y")])), plain);
+        assert_ne!(k(&with_query(&[("page", "2")])), plain);
+        assert_eq!(
+            shared_request(&with_query(&[("page", "2"), ("_", "1")]), &declared).query,
+            HashMap::from([("page".to_string(), "2".to_string())])
+        );
+        assert!(
+            shared_request(&with_query(&[("page", "2")]), &[])
+                .query
+                .is_empty()
+        );
+    }
+
+    /// Store an answer of `size` bytes under `n` (a distinct key each).
+    async fn put(reads: &SharedReads, n: usize, size: usize, max_age: Duration) {
+        let mut request = shared_request(&full_request(None), &[]);
+        request.params.insert("n".into(), n.to_string());
+        reads
+            .get_or_compute::<(), _>("p", "h", &request, max_age, Some(0), async || {
+                Ok(Answer::shared(200, vec![b'x'; size]))
+            })
+            .await
+            .unwrap();
+    }
+
+    /// However many distinct keys clients reach, the cache holds at most its
+    /// bytes, dropping the least recently used: a key still asked for stays.
+    #[tokio::test(start_paused = true)]
+    async fn distinct_keys_keep_the_cache_within_its_bytes() {
+        let limit = 64 << 10;
+        let reads = SharedReads::with_limits(limit, usize::MAX);
+        let hour = Duration::from_secs(3600);
+        for n in 0..1000 {
+            put(&reads, n, 4 << 10, hour).await;
+            // Key 0 stays in use.
+            put(&reads, 0, 4 << 10, hour).await;
+            assert!(reads.bytes() <= limit, "{} bytes kept", reads.bytes());
+        }
+        assert!(reads.keys() < 20, "{} keys kept", reads.keys());
+        let calls = AtomicUsize::new(0);
+        let request = {
+            let mut r = shared_request(&full_request(None), &[]);
+            r.params.insert("n".into(), "0".into());
+            r
+        };
+        reads
+            .get_or_compute::<(), _>("p", "h", &request, hour, Some(0), async || {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Ok(Answer::PerViewer)
+            })
+            .await
+            .unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 0, "the key in use was kept");
+    }
+
+    /// The keys are bounded too, whatever their answers weigh.
+    #[tokio::test(start_paused = true)]
+    async fn distinct_keys_keep_the_cache_within_its_keys() {
+        let reads = SharedReads::with_limits(usize::MAX, 16);
+        for n in 0..1000 {
+            put(&reads, n, 1, Duration::from_secs(3600)).await;
+            assert!(reads.keys() <= 16, "{} keys kept", reads.keys());
+        }
+    }
+
+    /// An answer larger than the whole cache is served and not kept.
+    #[tokio::test(start_paused = true)]
+    async fn an_answer_larger_than_the_cache_is_not_kept() {
+        let reads = SharedReads::with_limits(1 << 10, usize::MAX);
+        put(&reads, 0, 4 << 10, Duration::from_secs(60)).await;
+        assert_eq!(reads.bytes(), 0);
+    }
+
+    /// An entry past its age and [`AGED_GRACE`] is dropped when a new key
+    /// comes, not kept until the bounds force it out.
+    #[tokio::test(start_paused = true)]
+    async fn an_expired_entry_is_dropped() {
+        let reads = SharedReads::default();
+        put(&reads, 0, 1, Duration::from_secs(1)).await;
+        tokio::time::advance(Duration::from_secs(1) + AGED_GRACE).await;
+        put(&reads, 1, 1, Duration::from_secs(60)).await;
+        assert_eq!(reads.keys(), 1);
+        assert_eq!(reads.bytes(), Answer::shared(200, vec![b'x'; 1]).bytes());
+    }
+
+    /// When the computation many requests wait for fails, each of them is
+    /// answered at once: none computes again behind the others.
+    #[tokio::test(start_paused = true)]
+    async fn a_failed_computation_answers_every_request_that_waited_for_it() {
+        let reads = SharedReads::default();
+        let request = shared_request(&full_request(None), &[]);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let (release, released) = tokio::sync::watch::channel(false);
+        let tasks: Vec<_> = (0..64)
+            .map(|_| {
+                let (reads, request, calls, mut released) = (
+                    reads.clone(),
+                    request.clone(),
+                    calls.clone(),
+                    released.clone(),
+                );
+                tokio::spawn(async move {
+                    reads
+                        .get_or_compute::<&str, _>(
+                            "p",
+                            "h",
+                            &request,
+                            Duration::from_secs(2),
+                            Some(0),
+                            async move || {
+                                calls.fetch_add(1, Ordering::SeqCst);
+                                released.wait_for(|r| *r).await.unwrap();
+                                tokio::time::sleep(Duration::from_secs(1)).await;
+                                Err("busy")
+                            },
+                        )
+                        .await
+                })
+            })
+            .collect();
+        tokio::task::yield_now().await;
+        let started = Instant::now();
+        release.send_replace(true);
+        let mut outcomes = Vec::new();
+        for task in tasks {
+            outcomes.push(task.await.unwrap());
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(outcomes[0], Err(Unserved::Failed("busy")));
+        assert!(
+            outcomes[1..]
+                .iter()
+                .all(|o| *o == Err(Unserved::LeaderFailed))
+        );
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    /// A request waits for another's computation at most [`WAIT_CAP`].
+    #[tokio::test(start_paused = true)]
+    async fn a_request_waits_for_another_computation_at_most_the_cap() {
+        let reads = SharedReads::default();
+        let request = shared_request(&full_request(None), &[]);
+        let leader = {
+            let (reads, request) = (reads.clone(), request.clone());
+            tokio::spawn(async move {
+                reads
+                    .get_or_compute::<(), _>(
+                        "p",
+                        "h",
+                        &request,
+                        Duration::from_secs(2),
+                        Some(0),
+                        async || {
+                            std::future::pending::<()>().await;
+                            unreachable!()
+                        },
+                    )
+                    .await
+            })
+        };
+        tokio::task::yield_now().await;
+        let started = Instant::now();
+        let waited = reads
+            .get_or_compute::<(), _>(
+                "p",
+                "h",
+                &request,
+                Duration::from_secs(2),
+                Some(0),
+                async || Ok(Answer::PerViewer),
+            )
+            .await;
+        assert_eq!(waited, Err(Unserved::Waited));
+        assert_eq!(started.elapsed(), WAIT_CAP);
+        leader.abort();
+    }
+
+    /// An aged answer is served while its successor is computed only for
+    /// [`AGED_GRACE`] past its age: past it requests wait, so a computation
+    /// that keeps failing never leaves an old answer served without end.
+    #[tokio::test(start_paused = true)]
+    async fn an_aged_answer_is_served_for_the_grace_alone() {
+        let reads = SharedReads::default();
+        let request = shared_request(&full_request(None), &[]);
+        let max_age = Duration::from_secs(2);
+        reads
+            .get_or_compute::<(), _>("p", "h", &request, max_age, Some(0), async || {
+                Ok(Answer::shared(200, b"old".to_vec()))
+            })
+            .await
+            .unwrap();
+        tokio::time::advance(max_age + AGED_GRACE).await;
+        let leader = {
+            let (reads, request) = (reads.clone(), request.clone());
+            tokio::spawn(async move {
+                reads
+                    .get_or_compute::<(), _>("p", "h", &request, max_age, Some(0), async || {
+                        std::future::pending::<()>().await;
+                        unreachable!()
+                    })
+                    .await
+            })
+        };
+        tokio::task::yield_now().await;
+        let served = reads
+            .get_or_compute::<(), _>("p", "h", &request, max_age, Some(0), async || {
+                Ok(Answer::PerViewer)
+            })
+            .await;
+        assert_eq!(served, Err(Unserved::Waited));
+        leader.abort();
+    }
+
+    #[test]
+    fn the_gzip_encoding_has_its_own_entity_tag() {
+        assert_eq!(gzip_etag("\"abc\""), "\"abc-gzip\"");
+        assert_ne!(gzip_etag("\"abc\""), "\"abc\"");
     }
 
     #[test]
