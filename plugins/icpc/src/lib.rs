@@ -1170,7 +1170,9 @@ enum BoardScope {
     /// The caller's own row alone, with their own frozen-window results:
     /// what a frozen board every viewer shares leaves out for them. Reads
     /// only the caller's rows, so it costs one team's submissions, not the
-    /// board's.
+    /// board's, and neither the freeze nor whether the board may still
+    /// change: a team's own results are always shown, and the board it is
+    /// laid over says the rest.
     Own,
 }
 
@@ -1227,7 +1229,9 @@ fn handle_standings(
     // real board. Once an organizer reveals the current window after the contest
     // ends, the board unfreezes for everyone. A storage read error is swallowed
     // to "not revealed": fail frozen, never accidentally unfreeze.
-    let freeze_possible = config.freeze_minutes > 0 && (phase == "during" || phase == "after");
+    let freeze_possible = scope == BoardScope::Board
+        && config.freeze_minutes > 0
+        && (phase == "during" || phase == "after");
     let (revealed, duration_ms, now_elapsed_ms) = if freeze_possible {
         let times = query_contest_times(host, contest_id)?;
         let record = host.storage.get_one(&reveal_key(contest_id)).ok().flatten();
@@ -1458,8 +1462,9 @@ fn handle_standings(
             // Whether the board may still change: the contest runs, a
             // submission is still being judged, or a frozen board awaits its
             // reveal. The board polls while it does.
-            "live": (frozen && !revealed)
-                || contest::results_may_change(host, contest_id, info.phase)?,
+            "live": scope == BoardScope::Board
+                && ((frozen && !revealed)
+                    || contest::results_may_change(host, contest_id, info.phase)?),
             "frozen": frozen,
             "revealed": revealed,
             // Organizer-only Reveal button - shown only while the board is actually
