@@ -115,7 +115,7 @@ impl BoxIds {
 
     /// Reserve `n` distinct box ids, waiting for other operations to free
     /// some when too few are free.
-    pub(super) async fn reserve(self: &Arc<Self>, n: usize) -> Result<Vec<BoxId>, BoxIdError> {
+    pub async fn reserve(self: &Arc<Self>, n: usize) -> Result<Vec<BoxId>, BoxIdError> {
         if n > self.count as usize {
             return Err(BoxIdError::TooMany {
                 needed: n,
@@ -222,7 +222,7 @@ fn try_lock(file: &File) -> std::io::Result<()> {
 
 /// A box id held for one environment. Dropping it releases the id.
 #[derive(Debug)]
-pub(super) struct BoxId {
+pub struct BoxId {
     number: u32,
     id: String,
     /// The locked lock file; closing it releases the id.
@@ -231,7 +231,7 @@ pub(super) struct BoxId {
 }
 
 impl BoxId {
-    pub(super) fn as_str(&self) -> &str {
+    pub fn as_str(&self) -> &str {
         &self.id
     }
 }

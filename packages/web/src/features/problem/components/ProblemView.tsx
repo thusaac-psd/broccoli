@@ -1,4 +1,8 @@
-import { useApiClient, useErrorMessage } from '@broccoli/web-sdk/api';
+import {
+  useApiClient,
+  useErrorMessage,
+  useServerTimeReached,
+} from '@broccoli/web-sdk/api';
 import { useAuth, useAuthReady, viewerCacheKey } from '@broccoli/web-sdk/auth';
 import {
   loadedData,
@@ -9,7 +13,11 @@ import {
   useRegistries,
 } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { PROBLEM_EDIT, SYSTEM_ADMIN } from '@broccoli/web-sdk/permissions';
+import {
+  CONTEST_MANAGE,
+  PROBLEM_EDIT,
+  SYSTEM_ADMIN,
+} from '@broccoli/web-sdk/permissions';
 import {
   isProblemContentQuery,
   type StoredText,
@@ -36,6 +44,7 @@ import { useContestInfo } from '@/features/contest/hooks/use-contest-info';
 import { useContestProblems } from '@/features/contest/hooks/use-contest-problems';
 import { useProblemLanguages } from '@/features/problem/hooks/use-supported-languages';
 import { useRestoreSubmissionScroll } from '@/features/submission/hooks/use-submission-navigation';
+import { submitInFlight } from '@/features/submission/hooks/submission-entries';
 import { useSubmissions } from '@/features/submission/hooks/use-submissions';
 
 import { fetchProblem, fetchSampleCase } from '../api/problem-scope';
@@ -425,6 +434,12 @@ export default function ProblemView({
   const latestEntry = submissions.submissionEntries[0] ?? null;
   const latestSubmission = latestEntry?.submission ?? null;
   const isSubmitting = submissions.isAnySubmitting;
+  // The server refuses a contest submission after the contest's end unless
+  // the viewer manages the contest.
+  const submitEndsAt =
+    contest && !user?.permissions.includes(CONTEST_MANAGE)
+      ? Date.parse(contest.end_time)
+      : null;
   const canEdit = !!user && user.permissions.includes(PROBLEM_EDIT);
 
   useEffect(() => {
@@ -496,6 +511,10 @@ export default function ProblemView({
   return (
     <SubmitGatingProvider>
       <ProblemLoadedGate loaded={!!problem} />
+      <ContestEndedGate endsAt={submitEndsAt} />
+      <SubmitInFlightGate
+        inFlight={submitInFlight(submissions.submissionEntries)}
+      />
       <div className="flex flex-col flex-1 min-h-0">
         {copiedNotice && (
           <div
@@ -580,6 +599,28 @@ export default function ProblemView({
       </div>
     </SubmitGatingProvider>
   );
+}
+
+/**
+ * Closes Submit once the contest has ended by the server's clock, for a
+ * viewer the server would refuse then (one who does not manage the contest),
+ * saying why.
+ */
+function ContestEndedGate({ endsAt }: { endsAt: number | null }) {
+  const { t } = useTranslation();
+  const ended = useServerTimeReached(endsAt);
+  useSubmitGate(
+    'contest-ended',
+    ended,
+    ended ? t('problem.contestEnded') : undefined,
+  );
+  return null;
+}
+
+/** Holds Submit back while a submission is on its way to the server. */
+function SubmitInFlightGate({ inFlight }: { inFlight: boolean }) {
+  useSubmitGate('submit-in-flight', inFlight);
+  return null;
 }
 
 /** Holds Submit back until the problem it submits to has loaded. */

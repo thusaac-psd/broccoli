@@ -1,4 +1,6 @@
-use sea_orm::{ActiveModelTrait, ConnectionTrait, DbErr, EntityTrait, Set, SqlErr};
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, Set, SqlErr,
+};
 
 use crate::entity::{role, user, user_role};
 use crate::error::AppError;
@@ -84,26 +86,56 @@ pub async fn insert_account<C: ConnectionTrait>(
     db: &C,
     account: &PreparedAccount,
 ) -> Result<user::Model, AppError> {
-    let account = user::ActiveModel {
-        username: Set(account.username.clone()),
-        display_name: Set(account.display_name.clone()),
-        password: Set(Some(account.password_hash.clone())),
-        ..Default::default()
+    let mut inserted = insert_accounts(db, std::slice::from_ref(account)).await?;
+    inserted
+        .pop()
+        .ok_or_else(|| AppError::Internal("Missing inserted account".into()))
+}
+
+/// Insert `accounts` and their default roles in the caller's transaction,
+/// returning the rows in the same order. The default roles are read once
+/// and every role row goes in one statement, so a bulk import makes one
+/// round trip per account plus a fixed few.
+pub async fn insert_accounts<C: ConnectionTrait>(
+    db: &C,
+    accounts: &[PreparedAccount],
+) -> Result<Vec<user::Model>, AppError> {
+    if accounts.is_empty() {
+        return Ok(Vec::new());
     }
-    .insert(db)
-    .await
-    .map_err(username_conflict(&account.username))?;
+    let roles = role::Entity::find()
+        .filter(role::Column::Name.is_in(role::DEFAULT_ROLES))
+        .all(db)
+        .await?;
     for role_name in role::DEFAULT_ROLES {
-        let role = role::Entity::find_by_id(role_name.to_string())
-            .one(db)
-            .await?
-            .ok_or_else(|| AppError::Internal(format!("Default role '{role_name}' not found")))?;
-        user_role::ActiveModel {
-            user_id: Set(account.id),
-            role: Set(role.name),
+        if !roles.iter().any(|role| role.name == role_name) {
+            return Err(AppError::Internal(format!(
+                "Default role '{role_name}' not found"
+            )));
+        }
+    }
+    let mut inserted = Vec::with_capacity(accounts.len());
+    for account in accounts {
+        let row = user::ActiveModel {
+            username: Set(account.username.clone()),
+            display_name: Set(account.display_name.clone()),
+            password: Set(Some(account.password_hash.clone())),
+            ..Default::default()
         }
         .insert(db)
-        .await?;
+        .await
+        .map_err(username_conflict(&account.username))?;
+        inserted.push(row);
     }
-    Ok(account)
+    user_role::Entity::insert_many(inserted.iter().flat_map(|user| {
+        role::DEFAULT_ROLES
+            .iter()
+            .map(|role_name| user_role::ActiveModel {
+                user_id: Set(user.id),
+                role: Set((*role_name).to_owned()),
+            })
+    }))
+    .exec(db)
+    .await?;
+    Ok(inserted)
 }

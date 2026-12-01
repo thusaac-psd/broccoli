@@ -10,7 +10,11 @@ import { RequestError } from './errors.ts';
 export type PluginRequestBody = FormData | Blob | object | undefined;
 
 export interface PluginApi {
-  /** GET `path` (with its query string, if any) and read the reply. */
+  /**
+   * GET `path` (with its query string, if any) and read the reply. A reply
+   * the server tagged (`ETag`, a shared read) is asked for again with
+   * `If-None-Match`, and an unchanged one (304) is the reply held.
+   */
   get<T>(path: string): Promise<T>;
   /**
    * POST `body` to `path` with an idempotency key bound to the request, so a
@@ -104,9 +108,27 @@ export function createPluginApi({
     return (await readBody(response)) as T;
   }
 
+  // The last tagged reply of each GET path, sent back as `If-None-Match`.
+  const tagged = new Map<string, { etag: string; body: unknown }>();
+
+  async function get<T>(path: string): Promise<T> {
+    const held = tagged.get(path);
+    const response = await send(
+      path,
+      held ? { headers: { 'If-None-Match': held.etag } } : undefined,
+    );
+    if (response.status === 304 && held) return held.body as T;
+    if (!response.ok) throw await toError(response);
+    const body = await readBody(response);
+    const etag = response.headers.get('ETag');
+    if (etag) tagged.set(path, { etag, body });
+    else tagged.delete(path);
+    return body as T;
+  }
+
   return {
     fetch: send,
-    get: (path) => request(path),
+    get,
     post: (path, body) => {
       const encoded = encode(body);
       return sendSettled({ pluginId, path, body }, (key) =>
