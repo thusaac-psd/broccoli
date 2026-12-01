@@ -48,6 +48,20 @@ pub enum ManagerProtocol {
 }
 
 impl CommConfig {
+    /// What keeps a problem from being judged until its setter fixes it: no
+    /// manager to run. It is a config issue, since the setter uploads the
+    /// manager when they will; judging the problem meanwhile fails as the
+    /// problem's own fault.
+    pub fn unjudgeable(&self) -> Option<ConfigViolation> {
+        self.manager_sources.is_empty().then(|| {
+            ConfigViolation::new(
+                "manager_sources",
+                "the problem has no manager source to run: upload the manager",
+            )
+            .key("communication-evaluator.config.noManager")
+        })
+    }
+
     /// What the `communication` namespace refuses beyond its schema: two
     /// manager sources with one filename, of which the sandbox would keep
     /// only one.
@@ -119,6 +133,28 @@ pub(crate) mod tests {
             ..default_comm()
         };
         assert_eq!(distinct.violations(), []);
+    }
+
+    /// A problem with no manager cannot be judged: the setter sees it among
+    /// the problem's config issues before anyone submits, and judging reads
+    /// the same rule.
+    #[test]
+    fn a_problem_without_a_manager_cannot_be_judged() {
+        let none = CommConfig {
+            manager_sources: vec![],
+            ..default_comm()
+        };
+        let issue = none.unjudgeable().expect("no manager");
+        assert_eq!(issue.path, "manager_sources");
+        assert_eq!(
+            issue.key.as_deref(),
+            Some("communication-evaluator.config.noManager")
+        );
+        let one = CommConfig {
+            manager_sources: vec![source("manager.cpp")],
+            ..default_comm()
+        };
+        assert!(one.unjudgeable().is_none());
     }
 
     #[test]

@@ -4,6 +4,8 @@
 
 # Communication config refusals (validate)
 'communication-evaluator.config.managerFilenameTaken' = '已有名为“{filename}”的交互器源文件。'
+'communication-evaluator.config.noManager' = '题目尚无管理程序：请在其交互通信设置中上传管理程序源文件。'
+'communication-evaluator.config.managerLanguageUnresolved' = '管理程序无法按“{language}”编译：请为其源文件选择评测机提供的语言。'
 'communication-evaluator.config.testlibOneProcess' = 'testlib 交互器只与一个选手交互：请将选手进程数设为 1。'
 
 # Config schema text
