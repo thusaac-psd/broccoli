@@ -116,7 +116,7 @@ impl PoolStats {
         let sample = u64::try_from(ran.as_micros()).unwrap_or(u64::MAX).max(1);
         let _ = self
             .job_micros
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |old| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |old| {
                 Some(if old == 0 {
                     sample
                 } else {
