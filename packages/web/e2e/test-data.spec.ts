@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test';
 import { mockApi } from './api';
 
 const ISSUE = {
-  plugin_id: 'ioi',
+  plugin_id: 'beta-rules',
   scope: 'contest_problem',
   ref_id: '1:1',
   contest_id: 1,
@@ -97,7 +97,9 @@ test('deleting a test case a config names lists the configs it breaks and delete
   const prompt = page.getByRole('dialog', { name: 'Save this change anyway?' });
   await expect(prompt).toBeVisible();
   // The config reads as its plugin and its tab, each field by its title.
-  await expect(prompt.getByText('ioi › Subtasks in contest 1')).toBeVisible();
+  await expect(
+    prompt.getByText('beta-rules › Subtasks in contest 1'),
+  ).toBeVisible();
   await expect(
     prompt.getByText('Subtask list › Item 2 › Test cases › Item 1'),
   ).toBeVisible();
@@ -132,7 +134,7 @@ test("the contest's problems dialog shows the contest's config issues", async ({
     route.fulfill({
       json: [
         {
-          plugin_id: 'codelink-qualifier',
+          plugin_id: 'delta-rules',
           scope: 'contest',
           ref_id: '1',
           contest_id: 1,
@@ -165,10 +167,8 @@ test("the contest's problems dialog shows the contest's config issues", async ({
   const alert = page.getByRole('dialog').getByRole('alert');
   // A namespace this server knows no schema for reads by its id, each field
   // by its path.
-  await expect(alert).toContainText(
-    'codelink-qualifier › contest on this contest',
-  );
+  await expect(alert).toContainText('delta-rules › contest on this contest');
   await expect(alert).toContainText('advancement_slots');
-  await expect(alert).toContainText('ioi › Subtasks for problem B');
+  await expect(alert).toContainText('beta-rules › Subtasks for problem B');
   await expect(alert).toContainText('Subtask list:');
 });

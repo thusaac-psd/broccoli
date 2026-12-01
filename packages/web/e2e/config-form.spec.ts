@@ -8,7 +8,7 @@ import plugin from './fixture-plugin.json' with { type: 'json' };
 test('a field at its default shows the default as its placeholder', async ({
   page,
 }) => {
-  await mockApi(page, 'admin', { plugins: ['print'] });
+  await mockApi(page, 'admin');
   const schema = {
     type: 'object',
     properties: {
@@ -24,7 +24,7 @@ test('a field at its default shows the default as its placeholder', async ({
           ...plugin,
           config_schemas: [
             {
-              namespace: 'print',
+              namespace: 'sample-plugin',
               description: 'Code printing settings',
               scopes: ['plugin'],
               json_schema: schema,
@@ -34,7 +34,7 @@ test('a field at its default shows the default as its placeholder', async ({
       ],
     }),
   );
-  await page.route('**/api/v1/admin/plugins/print/config', (route) =>
+  await page.route('**/api/v1/admin/plugins/sample-plugin/config', (route) =>
     route.fulfill({ json: [] }),
   );
   await page.goto('/admin/plugins');
@@ -58,7 +58,16 @@ test('a field at its default shows the default as its placeholder', async ({
 // none), with its description below, and each array item by its key field,
 // or its number while it has none, never by the array's own title.
 test('config tabs and array items read as names, not ids', async ({ page }) => {
-  await mockApi(page, 'admin', { plugins: ['print'] });
+  // The plugin's pack names its namespace and its array in Chinese.
+  await mockApi(page, 'admin', {
+    translations: {
+      'zh-CN': {
+        'config.sample-plugin.sample-plugin.title': '设置',
+        'config.sample-plugin.sample-plugin.description': '示例插件设置',
+        'config.sample-plugin.sample-plugin.stations.title': '工作站',
+      },
+    },
+  });
   await page.addInitScript(() =>
     localStorage.setItem('broccoli-locale', 'zh-CN'),
   );
@@ -85,7 +94,7 @@ test('config tabs and array items read as names, not ids', async ({ page }) => {
           ...plugin,
           config_schemas: [
             {
-              namespace: 'print',
+              namespace: 'sample-plugin',
               description: 'Code printing settings',
               scopes: ['plugin'],
               json_schema: stations,
@@ -101,12 +110,12 @@ test('config tabs and array items read as names, not ids', async ({ page }) => {
       ],
     }),
   );
-  await page.route('**/api/v1/admin/plugins/print/config', (route) =>
+  await page.route('**/api/v1/admin/plugins/sample-plugin/config', (route) =>
     route.fulfill({
       json: [
         {
-          plugin_id: 'print',
-          namespace: 'print',
+          plugin_id: 'sample-plugin',
+          namespace: 'sample-plugin',
           config: { stations: [{ name: 'desk' }, { name: '' }] },
           config_withheld: false,
           enabled: null,
@@ -121,24 +130,24 @@ test('config tabs and array items read as names, not ids', async ({ page }) => {
   const dialog = page.getByRole('dialog');
   // The tab reads the title in the plugin's pack, its schema's title else.
   await expect(
-    dialog.getByRole('tab', { name: '打印', exact: true }),
+    dialog.getByRole('tab', { name: '设置', exact: true }),
   ).toBeVisible();
   await expect(
     dialog.getByRole('tab', { name: 'other', exact: true }),
   ).toBeVisible();
-  await expect(dialog.getByRole('tab', { name: '代码打印设置' })).toHaveCount(
+  await expect(dialog.getByRole('tab', { name: '示例插件设置' })).toHaveCount(
     0,
   );
-  await expect(dialog.getByText('代码打印设置')).toBeVisible();
+  await expect(dialog.getByText('示例插件设置')).toBeVisible();
   await expect(dialog.getByRole('heading', { name: 'desk' })).toBeVisible();
   await expect(dialog.getByRole('heading', { name: '第 2 项' })).toBeVisible();
-  await expect(dialog.getByText('打印站', { exact: true })).toHaveCount(1);
+  await expect(dialog.getByText('工作站', { exact: true })).toHaveCount(1);
 });
 
 // A boolean left at its default reads in the user's language, never as a
 // raw true or false.
 test('an unset boolean reads its default in words', async ({ page }) => {
-  await mockApi(page, 'admin', { plugins: ['print'] });
+  await mockApi(page, 'admin');
   await page.addInitScript(() =>
     localStorage.setItem('broccoli-locale', 'zh-CN'),
   );
@@ -149,7 +158,7 @@ test('an unset boolean reads its default in words', async ({ page }) => {
           ...plugin,
           config_schemas: [
             {
-              namespace: 'print',
+              namespace: 'sample-plugin',
               description: 'Code printing settings',
               scopes: ['plugin'],
               json_schema: {
@@ -168,7 +177,7 @@ test('an unset boolean reads its default in words', async ({ page }) => {
       ],
     }),
   );
-  await page.route('**/api/v1/admin/plugins/print/config', (route) =>
+  await page.route('**/api/v1/admin/plugins/sample-plugin/config', (route) =>
     route.fulfill({ json: [] }),
   );
   await page.goto('/admin/plugins');
@@ -181,7 +190,7 @@ test('an unset boolean reads its default in words', async ({ page }) => {
 // An enum's options, and its default, read as their titles, never as their
 // raw values.
 test('enum options read as their titles', async ({ page }) => {
-  await mockApi(page, 'admin', { plugins: ['print'] });
+  await mockApi(page, 'admin');
   await page.route('**/api/v1/admin/plugins', (route) =>
     route.fulfill({
       json: [
@@ -189,7 +198,7 @@ test('enum options read as their titles', async ({ page }) => {
           ...plugin,
           config_schemas: [
             {
-              namespace: 'print',
+              namespace: 'sample-plugin',
               description: 'Code printing settings',
               scopes: ['plugin'],
               json_schema: {
@@ -213,7 +222,7 @@ test('enum options read as their titles', async ({ page }) => {
       ],
     }),
   );
-  await page.route('**/api/v1/admin/plugins/print/config', (route) =>
+  await page.route('**/api/v1/admin/plugins/sample-plugin/config', (route) =>
     route.fulfill({ json: [] }),
   );
   await page.goto('/admin/plugins');
@@ -239,8 +248,8 @@ test('a plugin this server does not serve says why in place of its settings', as
     route.fulfill({
       json: [
         {
-          plugin_id: 'print',
-          namespace: 'print',
+          plugin_id: 'sample-plugin',
+          namespace: 'sample-plugin',
           config: null,
           config_withheld: true,
           unavailable: 'PLUGIN_NOT_LOADED_HERE',
@@ -258,6 +267,6 @@ test('a plugin this server does not serve says why in place of its settings', as
     .click();
   await page.getByRole('menuitem', { name: 'Configure' }).click();
   const notice = page.getByRole('dialog').getByRole('status');
-  await expect(notice).toContainText('print');
+  await expect(notice).toContainText('sample-plugin');
   await expect(notice).not.toContainText('PLUGIN_NOT_LOADED_HERE');
 });

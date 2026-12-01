@@ -82,3 +82,38 @@ test('imports cross the web, SDK and plugin boundaries only by the SDK', () => {
     ],
   });
 });
+
+const ioiCheck = at('plugins/ioi/frontend/e2e/scoreboard.spec.ts');
+
+test("a plugin's browser checks reach the host only through its browser harness", () => {
+  tester.run('import-boundary', rule, {
+    valid: [
+      {
+        filename: ioiCheck,
+        code: "import { mockApi } from '../../../../packages/web/e2e/api';",
+      },
+      {
+        filename: ioiCheck,
+        code: "import fixture from '../../../../packages/web/e2e/fixture-plugin.json';",
+      },
+      { filename: ioiCheck, code: "import { routes } from './routes';" },
+    ],
+    invalid: [
+      {
+        filename: ioi,
+        code: "import { mockApi } from '../../../../packages/web/e2e/api';",
+        errors: [{ messageId: 'pluginEscapes' }],
+      },
+      {
+        filename: ioiCheck,
+        code: "import { x } from '../../../../packages/web/src/lib/x';",
+        errors: [{ messageId: 'pluginEscapes' }],
+      },
+      {
+        filename: ioiCheck,
+        code: "import { x } from '../../../icpc/frontend/e2e/routes';",
+        errors: [{ messageId: 'pluginEscapes' }],
+      },
+    ],
+  });
+});

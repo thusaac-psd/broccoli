@@ -4,7 +4,7 @@
 //
 // `TestCaseResultResponse.verdict` / `.score` are `Option`-widened on the wire
 // (see `packages/server/src/models/submission.rs`): a visibility `FieldMask`
-// (ICPC freeze, IOI `subtask_scores`/`total_only` feedback levels) blanks
+// (a scoreboard freeze, a feedback level that hides per-test results) blanks
 // them to JSON `null` for a viewer who isn't entitled to the per-test-case
 // breakdown. Because the kernel memoises its decision per `(Action,
 // Resource)`, masking is uniform across every judgement version of the same
