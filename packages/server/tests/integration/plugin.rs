@@ -1116,6 +1116,33 @@ mod shared_reads {
         assert_eq!(stale.text, first.text);
     }
 
+    /// A client that accepts gzip gets the answer compressed once, when it
+    /// was computed, and it unzips to the answer every other client gets.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_shared_answer_is_sent_gzipped_to_a_client_that_accepts_it() {
+        let app = TestApp::spawn_with_plugins().await;
+        let alice = app
+            .create_user_with_role("gzip_alice", "securepass", "contestant")
+            .await;
+        let plain = get(&app, "shared/1", Some(&alice), None).await;
+        assert!(plain.headers.get("content-encoding").is_none());
+        let zipped = app
+            .client
+            .get(app.url(&routes::plugin_proxy("server-plugin", "shared/1")))
+            .header("Authorization", format!("Bearer {alice}"))
+            .header("Accept-Encoding", "gzip")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(zipped.headers()["content-encoding"], "gzip");
+        assert_eq!(zipped.headers()["vary"], "Accept-Encoding");
+        let bytes = zipped.bytes().await.unwrap();
+        let mut unzipped = String::new();
+        std::io::Read::read_to_string(&mut flate2::read::GzDecoder::new(&bytes[..]), &mut unzipped)
+            .unwrap();
+        assert_eq!(unzipped, plain.text);
+    }
+
     /// A handler that answers that its answer depends on who asks is called
     /// again with each caller's own request, and each caller gets their own.
     #[tokio::test(flavor = "multi_thread")]

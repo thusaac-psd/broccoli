@@ -3,7 +3,11 @@ use std::collections::HashMap;
 use std::convert::Infallible;
 use std::time::Duration;
 
-use axum::http::header::{AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE, ETAG, IF_NONE_MATCH};
+use axum::http::HeaderValue;
+use axum::http::header::{
+    ACCEPT_ENCODING, AUTHORIZATION, CACHE_CONTROL, CONTENT_ENCODING, CONTENT_TYPE, ETAG,
+    IF_NONE_MATCH, VARY,
+};
 use axum::{
     body::{Body, to_bytes},
     extract::State,
@@ -215,11 +219,24 @@ async fn handle_plugin_request_impl(
                 },
             )
             .await?;
-        if let Answer::Shared { status, body, etag } = answer {
-            let if_none_match = headers
-                .get(IF_NONE_MATCH)
-                .and_then(|value| value.to_str().ok());
-            return shared_response(status, &body, &etag, if_none_match);
+        if let Answer::Shared {
+            status,
+            body,
+            gzip,
+            etag,
+        } = answer
+        {
+            let header = |name| {
+                headers
+                    .get(name)
+                    .and_then(|value: &HeaderValue| value.to_str().ok())
+            };
+            let encoded = if shared_reads::accepts_gzip(header(ACCEPT_ENCODING)) {
+                Some(gzip)
+            } else {
+                None
+            };
+            return shared_response(status, body, encoded, &etag, header(IF_NONE_MATCH));
         }
     }
 
@@ -239,28 +256,37 @@ async fn handle_plugin_request_impl(
     plugin_answer(&plugin_id, &handler_name, response)
 }
 
-/// A shared read's answer: `body` with its entity tag, or a bodiless 304
-/// when the client already holds it (`if_none_match` names the tag). Every
-/// client revalidates before it reuses the answer (`no-cache`), and no
-/// cache between the server and the client keeps it (`private`): it was
-/// computed for the caller's class of viewers.
+/// A shared read's answer: `body` with its entity tag (`gzipped`, its gzip
+/// encoding, when the client accepts it), or a bodiless 304 when the client
+/// already holds it (`if_none_match` names the tag). Every client
+/// revalidates before it reuses the answer (`no-cache`), and no cache
+/// between the server and the client keeps it (`private`): it was computed
+/// for the caller's class of viewers. An encoded answer carries its
+/// `Content-Encoding`, so the compression layer sends it as it is.
 fn shared_response(
     status: u16,
-    body: &[u8],
+    body: std::sync::Arc<[u8]>,
+    gzipped: Option<std::sync::Arc<[u8]>>,
     etag: &str,
     if_none_match: Option<&str>,
 ) -> Result<Response<Body>, AppError> {
     let fresh = shared_reads::matches(if_none_match, etag);
     let builder = Response::builder()
         .header(ETAG, etag)
-        .header(CACHE_CONTROL, "private, no-cache");
+        .header(CACHE_CONTROL, "private, no-cache")
+        .header(VARY, "Accept-Encoding");
     let built = if fresh {
         builder.status(StatusCode::NOT_MODIFIED).body(Body::empty())
     } else {
-        builder
+        let builder = builder
             .status(status)
-            .header(CONTENT_TYPE, "application/json")
-            .body(Body::from(body.to_vec()))
+            .header(CONTENT_TYPE, "application/json");
+        match gzipped {
+            Some(gzip) => builder
+                .header(CONTENT_ENCODING, "gzip")
+                .body(Body::from(gzip.to_vec())),
+            None => builder.body(Body::from(body.to_vec())),
+        }
     };
     built.map_err(|e| AppError::Internal(format!("Failed to build plugin response: {e}")))
 }

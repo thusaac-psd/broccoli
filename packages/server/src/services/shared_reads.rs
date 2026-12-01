@@ -24,7 +24,15 @@
 //! serve theirs until they are `max_age_ms` old.
 //!
 //! Concurrent requests for one key wait for one computation instead of each
-//! running the handler: a poll burst at an expiry costs one call.
+//! running the handler: a poll burst at an expiry costs one call. An answer
+//! that has only aged out is served to every request but the one that
+//! computes its successor, so no viewer waits on the recomputation; an answer
+//! is so served at most `max_age_ms` plus one computation late. An answer of
+//! an older config generation or plugin write epoch is never served: requests
+//! wait for the new one. The answer
+//! is compressed once too, when it is computed, and served compressed to
+//! every client that accepts gzip, so a burst of thousands of viewers
+//! reloading a large board costs no compression per request.
 //!
 //! [`PluginConfigCache`]: crate::services::plugin_config_cache::PluginConfigCache
 
@@ -44,10 +52,11 @@ const MAX_KEYS: usize = 4096;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Answer {
     /// The answer every viewer of the class shares: its status, its JSON
-    /// body and the body's entity tag.
+    /// body, the body gzipped, and the body's entity tag.
     Shared {
         status: u16,
         body: Arc<[u8]>,
+        gzip: Arc<[u8]>,
         etag: Arc<str>,
     },
     /// The answer depends on who asks: call the handler with the caller's
@@ -59,8 +68,11 @@ impl Answer {
     /// The shared answer of `status` and `body`, tagged by its content.
     pub fn shared(status: u16, body: Vec<u8>) -> Self {
         let digest = Sha256::digest(&body);
+        let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        std::io::Write::write_all(&mut gzip, &body).expect("gzip into memory");
         Self::Shared {
             status,
+            gzip: gzip.finish().expect("gzip into memory").into(),
             etag: format!("\"{}\"", hex::encode(&digest[..16])).into(),
             body: body.into(),
         }
@@ -77,7 +89,48 @@ struct Cached {
     epoch: u64,
 }
 
-type Slot = Arc<tokio::sync::Mutex<Option<Cached>>>;
+impl Cached {
+    /// Whether it still shows what the plugin's config and writes left, aged
+    /// or not.
+    fn current(&self, generation: u64, epoch: u64) -> bool {
+        self.generation == generation && self.epoch == epoch
+    }
+}
+
+/// One key's answer, and the lock its one computation at a time holds.
+#[derive(Default)]
+struct SlotState {
+    answer: std::sync::Mutex<Option<Cached>>,
+    computing: tokio::sync::Mutex<()>,
+}
+
+impl SlotState {
+    /// The held answer if it is `current` and, unless `aged` is allowed,
+    /// younger than its age.
+    fn held(&self, generation: u64, epoch: u64, aged: bool) -> Option<Answer> {
+        let held = self
+            .answer
+            .lock()
+            .expect("a shared read slot is never poisoned");
+        held.as_ref()
+            .filter(|c| c.current(generation, epoch) && (aged || Instant::now() < c.until))
+            .map(|c| c.answer.clone())
+    }
+
+    fn store(&self, answer: &Answer, max_age: std::time::Duration, generation: u64, epoch: u64) {
+        *self
+            .answer
+            .lock()
+            .expect("a shared read slot is never poisoned") = Some(Cached {
+            answer: answer.clone(),
+            until: Instant::now() + max_age,
+            generation,
+            epoch,
+        });
+    }
+}
+
+type Slot = Arc<SlotState>;
 
 /// See the module docs. Cheap to clone; clones share entries.
 #[derive(Clone, Default)]
@@ -110,22 +163,26 @@ impl SharedReads {
             return compute().await;
         };
         let slot = self.slot(key(plugin, handler, request));
-        let mut cached = slot.lock().await;
         let epoch = self.epoch(plugin);
-        if let Some(entry) = cached.as_ref()
-            && entry.generation == generation
-            && entry.epoch == epoch
-            && Instant::now() < entry.until
-        {
-            return Ok(entry.answer.clone());
+        if let Some(fresh) = slot.held(generation, epoch, false) {
+            return Ok(fresh);
+        }
+        let computing = match slot.computing.try_lock() {
+            Ok(computing) => computing,
+            // Another request computes the successor: an answer that has
+            // only aged out is served meanwhile.
+            Err(_) => match slot.held(generation, epoch, true) {
+                Some(aged) => return Ok(aged),
+                None => slot.computing.lock().await,
+            },
+        };
+        // What a computation that held the lock before this one left.
+        if let Some(fresh) = slot.held(generation, epoch, false) {
+            return Ok(fresh);
         }
         let answer = compute().await?;
-        *cached = Some(Cached {
-            answer: answer.clone(),
-            until: Instant::now() + max_age,
-            generation,
-            epoch,
-        });
+        slot.store(&answer, max_age, generation, epoch);
+        drop(computing);
         Ok(answer)
     }
 
@@ -212,6 +269,23 @@ pub fn shared_request(request: &PluginHttpRequest) -> PluginHttpRequest {
             permissions,
         }),
     }
+}
+
+/// Whether `accept_encoding` (the request's `Accept-Encoding`) accepts gzip:
+/// it names `gzip` (or `*`) without `q=0`.
+pub fn accepts_gzip(accept_encoding: Option<&str>) -> bool {
+    accept_encoding.is_some_and(|header| {
+        header.split(',').any(|coding| {
+            let mut parts = coding.split(';').map(str::trim);
+            let name = parts.next().unwrap_or_default();
+            let refused = parts.any(|p| {
+                p.strip_prefix("q=")
+                    .and_then(|q| q.parse::<f32>().ok())
+                    .is_some_and(|q| q == 0.0)
+            });
+            (name.eq_ignore_ascii_case("gzip") || name == "*") && !refused
+        })
+    })
 }
 
 /// Whether `if_none_match` (the request's `If-None-Match`) names `etag`:
@@ -382,6 +456,66 @@ mod tests {
         assert_eq!(read("ioi").await, ioi);
     }
 
+    /// While an answer that has only aged out is recomputed, every other
+    /// request gets it as it was, at once; an answer a config change made
+    /// out of date is never served so: requests wait for the new one.
+    #[tokio::test(start_paused = true)]
+    async fn an_aged_answer_is_served_while_its_successor_is_computed() {
+        let reads = SharedReads::default();
+        let request = shared_request(&full_request(None));
+        let answer = |n: &str| Answer::shared(200, n.as_bytes().to_vec());
+        let read = |generation: u64,
+                    body: &'static str,
+                    release: Option<tokio::sync::watch::Receiver<bool>>| {
+            let (reads, request) = (reads.clone(), request.clone());
+            tokio::spawn(async move {
+                reads
+                    .get_or_compute::<(), _>(
+                        "p",
+                        "h",
+                        &request,
+                        Duration::from_secs(2),
+                        Some(generation),
+                        async move || {
+                            if let Some(mut release) = release {
+                                release.wait_for(|r| *r).await.unwrap();
+                            }
+                            Ok(Answer::shared(200, body.as_bytes().to_vec()))
+                        },
+                    )
+                    .await
+                    .unwrap()
+            })
+        };
+        assert_eq!(read(0, "first", None).await.unwrap(), answer("first"));
+        tokio::time::advance(Duration::from_secs(3)).await;
+
+        // The successor's computation holds; a request meanwhile gets the
+        // aged answer without waiting.
+        let (release, released) = tokio::sync::watch::channel(false);
+        let computing = read(0, "second", Some(released));
+        tokio::task::yield_now().await;
+        assert_eq!(read(0, "unused", None).await.unwrap(), answer("first"));
+        release.send_replace(true);
+        assert_eq!(computing.await.unwrap(), answer("second"));
+        assert_eq!(read(0, "unused", None).await.unwrap(), answer("second"));
+
+        // A config change: the held answer is out of date, so a request
+        // waits for the computation that is under way.
+        let (release, released) = tokio::sync::watch::channel(false);
+        let computing = read(1, "third", Some(released));
+        tokio::task::yield_now().await;
+        let waiting = read(1, "unused", None);
+        tokio::task::yield_now().await;
+        assert!(
+            !waiting.is_finished(),
+            "an out-of-date answer is not served"
+        );
+        release.send_replace(true);
+        assert_eq!(computing.await.unwrap(), answer("third"));
+        assert_eq!(waiting.await.unwrap(), answer("third"));
+    }
+
     /// Requests that arrive while an answer is computed wait for it.
     #[tokio::test(start_paused = true)]
     async fn concurrent_requests_of_one_key_share_one_computation() {
@@ -450,6 +584,33 @@ mod tests {
             )
             .await;
         assert_eq!(served, Ok(Answer::PerViewer));
+    }
+
+    #[test]
+    fn a_shared_answer_is_gzipped_once_and_unzips_to_its_body() {
+        let body = br#"{"rows":[1,2,3]}"#.repeat(100);
+        let Answer::Shared {
+            body: plain, gzip, ..
+        } = Answer::shared(200, body.clone())
+        else {
+            unreachable!()
+        };
+        let mut unzipped = Vec::new();
+        std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(&gzip[..]), &mut unzipped)
+            .unwrap();
+        assert_eq!(unzipped, body);
+        assert_eq!(&plain[..], &body[..]);
+        assert!(gzip.len() < body.len());
+    }
+
+    #[test]
+    fn gzip_is_accepted_unless_refused() {
+        assert!(accepts_gzip(Some("gzip, deflate, br")));
+        assert!(accepts_gzip(Some("br;q=1.0, GZIP;q=0.5")));
+        assert!(accepts_gzip(Some("*")));
+        assert!(!accepts_gzip(Some("gzip;q=0, br")));
+        assert!(!accepts_gzip(Some("identity")));
+        assert!(!accepts_gzip(None));
     }
 
     #[test]
