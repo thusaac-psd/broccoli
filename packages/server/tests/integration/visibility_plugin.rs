@@ -943,12 +943,12 @@ async fn get_test_case_redact_on_problem_resource_still_returns_full_content() {
         res.text
     );
     assert_eq!(
-        res.body["input"], "5\n1 2 3 4 5",
+        res.body["input"]["text"], "5\n1 2 3 4 5",
         "the response is built straight from the row with no masking step - \
          content must be the real, unmasked value: {}",
         res.text
     );
-    assert_eq!(res.body["expected_output"], "15");
+    assert_eq!(res.body["expected_output"]["text"], "15");
     assert_eq!(res.body["score"], 10);
 }
 

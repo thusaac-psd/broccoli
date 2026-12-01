@@ -25,7 +25,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 
-use common::worker::{Executor, TaskReply, TaskResult};
+use common::worker::Executor;
 use plugin_core::config::PluginConfig;
 use reqwest::Client;
 use sea_orm::{
@@ -442,6 +442,10 @@ async fn spawn_worker(
     sandbox: SandboxBackend,
 ) -> (JoinHandle<()>, worker::heartbeat::HeartbeatHandle) {
     let tools = PlatformTools::new(tools_dir.clone());
+    let consumer_metrics = metrics.clone();
+    let consumer_clock = common::clock::PlatformClock::connect(db_url)
+        .await
+        .expect("read the database clock");
     let executor = Arc::new(
         OperationTaskExecutor::new_with_sandbox_manager_and_blob_store(
             sandbox.manager(),
@@ -484,7 +488,28 @@ async fn spawn_worker(
         .ensure_groups()
         .await
         .expect("create the worker groups");
-    let reply_mq = mq.clone();
+    // The worker's own consumer, as a worker runs it: its retries, its
+    // replies and the faults they carry. A short backoff keeps a failing
+    // operation's retries quick.
+    let consumer = worker::consumer::WorkerConsumer::new(worker::consumer::WorkerConsumerDeps {
+        worker: Arc::new(worker::models::worker::Worker::new([(
+            "operation".to_string(),
+            executor as Arc<dyn Executor>,
+        )])),
+        mq: mq.clone(),
+        dlq_config: common::DlqConfig {
+            base_delay_ms: 10,
+            max_delay_ms: 50,
+            ..common::DlqConfig::default()
+        },
+        retry_tracker: Arc::new(tokio::sync::Mutex::new(
+            common::retry::RetryTracker::default(),
+        )),
+        cancel_checker: None,
+        metrics: consumer_metrics,
+        worker_id: worker_id.to_string(),
+        clock: consumer_clock,
+    });
     let handle = tokio::spawn(worker::runtime::run_consume_loop(
         mq.clone(),
         tasks,
@@ -494,33 +519,12 @@ async fn spawn_worker(
         shutdown,
         Duration::from_secs(1),
         move |delivery: mq::Delivery<common::worker::Task>| {
-            let (executor, reply_mq, mut paused) =
-                (executor.clone(), reply_mq.clone(), paused.clone());
+            let (consumer, mut paused) = (consumer.clone(), paused.clone());
             async move {
                 if paused.wait_for(|paused| !*paused).await.is_err() {
                     return Settlement::Abandon;
                 }
-                let Ok(task) = delivery.payload else {
-                    return Settlement::Ack;
-                };
-                let result = match executor.execute(task.clone()).await {
-                    Ok(r) => r,
-                    Err(e) => TaskResult {
-                        task_id: task.id.clone(),
-                        success: false,
-                        output: serde_json::Value::String(e.to_string()),
-                        error: Some(e.to_string()),
-                        task_type: Some(task.task_type.clone()),
-                        operation: Some(task.executor_name.clone()),
-                        worker_id: None,
-                        fault: None,
-                    },
-                };
-                let reply = TaskReply::Completed { result };
-                if let Err(e) = reply_mq.publish_reply(&task.reply_to, &reply).await {
-                    tracing::warn!(error = %e, "e2e worker: publishing a reply failed");
-                }
-                Settlement::Ack
+                consumer.process_delivery(delivery).await
             }
         },
     ));

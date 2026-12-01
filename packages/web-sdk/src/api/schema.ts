@@ -4642,8 +4642,8 @@ export interface components {
     SampleCase: {
       /** @description Optional markdown note explaining this sample (author-written). */
       description?: string | null;
-      input: string;
-      output: string;
+      input: components['schemas']['StoredText'];
+      output: components['schemas']['StoredText'];
     };
     /**
      * @description How an evaluator checks a problem's samples. A client checks samples
@@ -4724,6 +4724,27 @@ export interface components {
        */
       problem?: string | null;
     };
+    /**
+     * @description A body the server keeps in storage (test case input and expected output),
+     *     as a response carries it. Content the store no longer holds is
+     *     [`StoredText::MissingFromStorage`], never an empty text, so a reader
+     *     cannot take lost content for an empty body and the rest of the response
+     *     still answers.
+     */
+    StoredText:
+      | {
+          /** @enum {string} */
+          state: 'text';
+          text: string;
+        }
+      | {
+          /** @enum {string} */
+          state: 'binary';
+        }
+      | {
+          /** @enum {string} */
+          state: 'missing_from_storage';
+        };
     SubmissionFileDto: {
       /**
        * @example #include <iostream>
@@ -5124,31 +5145,15 @@ export interface components {
       created_at: string;
       /** @example Basic case */
       description?: string | null;
-      /**
-       * @description The whole expected output; empty when [`Self::expected_output_is_binary`].
-       * @example 0 1
-       */
-      expected_output: string;
-      /** @description The expected output is binary, like [`Self::input_is_binary`]. */
-      expected_output_is_binary: boolean;
+      /** @description The whole expected output, like [`Self::input`]. */
+      expected_output: components['schemas']['StoredText'];
       /**
        * Format: int32
        * @example 1
        */
       id: number;
-      /**
-       * @description The whole input; empty when [`Self::input_is_binary`].
-       * @example 4
-       *     2 7 11 15
-       *     9
-       */
-      input: string;
-      /**
-       * @description The input is binary (not UTF-8, or holds a NUL): it is judged byte for
-       *     byte but has no text form, so it is not sent, and an editor leaves it
-       *     as it is.
-       */
-      input_is_binary: boolean;
+      /** @description The whole input. An editor leaves a binary or missing one as it is. */
+      input: components['schemas']['StoredText'];
       /**
        * @example 4
        *     2 7 11 15
@@ -5183,13 +5188,13 @@ export interface components {
     };
     TestCaseResultResponse: {
       checker_output?: string | null;
-      expected_output?: string | null;
+      expected_output?: components['schemas']['StoredText'] | null;
       /**
        * Format: int32
        * @example 1
        */
       id: number;
-      input?: string | null;
+      input?: components['schemas']['StoredText'] | null;
       /**
        * Format: int32
        * @example 256

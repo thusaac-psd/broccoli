@@ -776,6 +776,7 @@
 'admin.testCases.uploadFile' = "Upload File"
 'admin.testCases.fileReadError' = "Failed to read the file."
 'admin.testCases.binaryBody' = "Binary data, {size, number} bytes. It is judged byte for byte and cannot be edited here; upload the test cases as a ZIP to replace it."
+'admin.testCases.missingBody' = "This test data is missing from storage on the server. Enter or upload new data to replace it."
 'admin.testCases.uploadedHidden' = "File uploaded; its content is hidden. Length: {length} characters. Click to clear."
 'admin.testCases.descriptionPlaceholder' = "Explains this sample (Markdown supported)"
 'admin.testCases.sample' = "Sample"
@@ -1327,6 +1328,7 @@
 'apiError.TOKEN_MISSING' = "Sign in to continue."
 'apiError.TOKEN_INVALID' = "Your session has ended. Sign in again."
 'apiError.PERMISSION_DENIED' = "You do not have permission to do this."
+'apiError.CONTENT_MISSING' = "This file is missing from storage on the server. Tell an administrator."
 'apiError.CONTEST_NOT_REGISTERED' = "Register for this contest first."
 'apiError.PLUGIN_EXISTS' = "The plugin {plugin} already exists. Upload it as a replacement instead."
 'apiError.LANGUAGE_PACK_TAKEN' = "The language pack {plugin} already provides {locale}. Disable it first."
@@ -1372,6 +1374,7 @@
 'apiError.PLATFORM_TOOL_MISSING' = "The worker that took this attempt lacks a platform tool it needs. The attempt goes back to the queue for a worker that has it."
 'apiError.PLUGIN_NOT_LOADED_HERE' = "The plugin {plugin} this needs is not loaded on this server; another server serves it. Try again in a moment."
 'apiError.NO_CAPABLE_WORKER' = "No live worker can run this attempt: every one lacks a platform tool. The attempt goes back to the queue and is judged once a worker has its tools."
+'apiError.INPUT_MISSING' = "A file this work needs is missing from storage, so it cannot be judged until an administrator restores the problem's data."
 'apiError.PLUGIN_REFUSED' = "The judging plugin refused this submission."
 'apiError.CHECKER_FAILED' = "The problem's checker failed (it crashed, was killed by a signal, or exited with a code its format does not define). Every attempt would fail the same way, so the submission is not judged again: fix the checker, then rejudge."
 'apiError.PROBLEM_FAILED' = "A program this problem supplies (its interactor or manager) failed. Every attempt would fail the same way, so the submission is not judged again: fix the problem's program, then rejudge."
@@ -1398,3 +1401,5 @@
 'apiError.DISPATCH_TIMEOUT' = "The judging plugin took too long to answer."
 'plugin.broccoli-en.name' = 'English'
 'plugin.broccoli-zh-cn.name' = 'Simplified Chinese'
+'storage.binary' = "Binary data, not shown"
+'storage.missingFromStorage' = "Missing from storage on the server"
