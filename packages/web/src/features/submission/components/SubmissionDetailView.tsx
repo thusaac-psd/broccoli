@@ -1,10 +1,11 @@
 import { useLanguageName, useQueryState } from '@broccoli/web-sdk/hooks';
-import { useFormat, useTranslation } from '@broccoli/web-sdk/i18n';
+import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { getVerdictBadge, submissionPhase } from '@broccoli/web-sdk/submission';
 import {
   Badge,
   QueryErrorState,
   RefreshFailedNotice,
+  Timestamp,
 } from '@broccoli/web-sdk/ui';
 import { formatKibibytes } from '@broccoli/web-sdk/utils';
 import { ArrowLeft, Loader2 } from 'lucide-react';
@@ -38,7 +39,6 @@ export function SubmissionDetailView({
 }: SubmissionDetailViewProps) {
   const { t, lookup } = useTranslation();
   const languageName = useLanguageName();
-  const format = useFormat();
   const detail = useQueryState(useSubmissionDetail(submissionId));
   const submission = detail.status === 'data' ? detail.data : null;
 
@@ -151,7 +151,7 @@ export function SubmissionDetailView({
             </MetaItem>
             <MetaItem label={t('overview.submitted')}>
               <span className="text-foreground">
-                {format.relative(submission.created_at)}
+                <Timestamp value={submission.created_at} format="relative" />
               </span>
             </MetaItem>
             {submission.target_worker_id ? (

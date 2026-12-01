@@ -43,7 +43,7 @@ pub async fn run_tui(
     result
 }
 
-async fn drive_loop<B: ratatui::backend::Backend>(
+async fn drive_loop<B: ratatui::backend::Backend<Error = io::Error>>(
     terminal: &mut Terminal<B>,
     mut rx: mpsc::UnboundedReceiver<Event>,
     mut state: AppState,
