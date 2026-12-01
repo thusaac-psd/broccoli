@@ -353,6 +353,15 @@ export default defineConfig([
             'Render a timestamp with <Timestamp> from @broccoli/web-sdk/ui, which keeps it whole.',
         },
         {
+          // `new Date()` and `Date()` read this machine's clock like
+          // `Date.now()` (banned above): a contestant PC's clock can be
+          // hours off the server's.
+          selector:
+            "NewExpression[callee.name='Date'][arguments.length=0], CallExpression[callee.name='Date'][arguments.length=0]",
+          message:
+            "new Date() reads this machine's clock, which can be far off the server's. Use new Date(serverNow()) or useServerNow() from @broccoli/web-sdk/api.",
+        },
+        {
           // A list a user reads is joined the way their language lists
           // names ("a, b and c", "a、b和c"), never with an English comma.
           selector:
