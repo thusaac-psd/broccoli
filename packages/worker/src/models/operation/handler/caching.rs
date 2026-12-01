@@ -147,10 +147,11 @@ impl OperationHandler {
             .await
     }
 
-    /// As a follower, repeatedly poll task_cache until we see the leader's
-    /// stored entry. Returns `Some(TaskExecutionResult)` if we successfully
-    /// restored the cached outputs; `None` on timeout or any failure (caller
-    /// then falls back to executing the step itself).
+    /// As a follower, poll task_cache for the leader's stored entry while the
+    /// leader still holds its lock. Returns `Some(TaskExecutionResult)` if we
+    /// restored the cached outputs; `None` once the leader is gone without
+    /// storing anything, on timeout, or on any failure (caller then executes
+    /// the step itself).
     pub(super) async fn follower_poll_loop(
         &self,
         step: &Step,
@@ -161,6 +162,16 @@ impl OperationHandler {
         let deadline = tokio::time::Instant::now() + self.cache.follower_max_wait;
         loop {
             tokio::time::sleep(self.cache.follower_poll_interval).await;
+            // Read the lock before the cache: a leader stores before it
+            // releases, so a lock already gone means its entry, if any, is
+            // in the cache by the time we read it.
+            let leader_running = match self.cache.leader.is_held(cache_key).await {
+                Ok(held) => held,
+                Err(e) => {
+                    warn!(step_id = %step.id, error = %e, "Follower could not see the cache leader");
+                    return None;
+                }
+            };
             let cache_start = std::time::Instant::now();
             match self.cache.store.get(cache_key).await {
                 Ok(Some(outputs)) => {
@@ -178,7 +189,12 @@ impl OperationHandler {
                     return None;
                 }
             }
+            if !leader_running {
+                debug!(step_id = %step.id, cache_key = %cache_key, "cache-leader: leader finished without storing a result");
+                return None;
+            }
             if tokio::time::Instant::now() >= deadline {
+                warn!(step_id = %step.id, cache_key = %cache_key, "cache-leader: follower timed out");
                 return None;
             }
         }
@@ -459,6 +475,161 @@ mod tests {
             second.task_results["build"].collected_outputs,
             first.task_results["build"].collected_outputs,
             "the hit restores every class file the glob matched"
+        );
+    }
+
+    /// Elects among the handlers of one process, so a test can run a leader
+    /// and its followers side by side.
+    #[derive(Default)]
+    struct OneHostElector {
+        held: std::sync::Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
+    }
+
+    #[async_trait::async_trait]
+    impl crate::models::operation::cache_leader::CacheLeaderElector for OneHostElector {
+        async fn acquire(
+            &self,
+            cache_key: &str,
+        ) -> Result<crate::models::operation::cache_leader::LeaderRole, String> {
+            use crate::models::operation::cache_leader::{LeaderLease, LeaderRole};
+            if !self.held.lock().unwrap().insert(cache_key.to_string()) {
+                return Ok(LeaderRole::Follower);
+            }
+            let held = self.held.clone();
+            let key = cache_key.to_string();
+            Ok(LeaderRole::Leader(LeaderLease::releasing_with(move || {
+                held.lock().unwrap().remove(&key);
+            })))
+        }
+
+        async fn is_held(&self, cache_key: &str) -> Result<bool, String> {
+            Ok(self.held.lock().unwrap().contains(cache_key))
+        }
+    }
+
+    /// A task cache the handlers of one test share.
+    #[derive(Default)]
+    struct SharedTaskCache(std::sync::Mutex<HashMap<String, HashMap<String, String>>>);
+
+    #[async_trait::async_trait]
+    impl crate::models::operation::task_cache::TaskCacheStore for SharedTaskCache {
+        async fn get(&self, cache_key: &str) -> Result<Option<HashMap<String, String>>, String> {
+            Ok(self.0.lock().unwrap().get(cache_key).cloned())
+        }
+
+        async fn put(
+            &self,
+            cache_key: &str,
+            outputs: HashMap<String, String>,
+        ) -> Result<crate::models::operation::task_cache::TaskCachePutOutcome, String> {
+            use crate::models::operation::task_cache::TaskCachePutOutcome;
+            let mut entries = self.0.lock().unwrap();
+            if entries.contains_key(cache_key) {
+                return Ok(TaskCachePutOutcome::AlreadyExists);
+            }
+            entries.insert(cache_key.to_string(), outputs);
+            Ok(TaskCachePutOutcome::Inserted)
+        }
+    }
+
+    /// Long enough that a follower reaching it has plainly waited for a
+    /// result that never came.
+    const FOLLOWER_MAX_WAIT: std::time::Duration = std::time::Duration::from_secs(24 * 3600);
+
+    /// Runs `op` on two workers that share one elector and one task cache, at
+    /// once, and returns how long the slower of them took.
+    async fn run_on_two_workers(
+        dir: &Path,
+        op: &crate::models::operation::models::OperationTask,
+    ) -> (Vec<bool>, std::time::Duration) {
+        use super::super::CompileCache;
+        use crate::models::operation::file_cacher::BlobStoreFileCacher;
+        use common::storage::filesystem::FilesystemBlobStore;
+
+        let elector = std::sync::Arc::new(OneHostElector::default());
+        let task_cache = std::sync::Arc::new(SharedTaskCache::default());
+        let blobs = std::sync::Arc::new(
+            FilesystemBlobStore::new(dir.join("blobs"), 1_000_000)
+                .await
+                .unwrap(),
+        );
+        let mut handlers = Vec::new();
+        for worker in ["w1", "w2"] {
+            let file_cacher = BlobStoreFileCacher::new(
+                blobs.clone(),
+                dir.join(worker).join("cache"),
+                1_000_000,
+                None,
+            )
+            .await
+            .unwrap();
+            let (metrics, _provider) =
+                common::observability::init_metrics_local("broccoli-worker-test");
+            handlers.push(OperationHandler::with_compile_cache(
+                Box::new(MockSandboxManager::new(dir.join(worker).join("boxes"))),
+                std::sync::Arc::new(file_cacher),
+                CompileCache {
+                    store: task_cache.clone(),
+                    leader: elector.clone(),
+                    follower_poll_interval: std::time::Duration::from_millis(250),
+                    follower_max_wait: FOLLOWER_MAX_WAIT,
+                    toolchain_fingerprint: ToolchainFingerprint::Known("fp".into()).into(),
+                },
+                metrics,
+            ));
+        }
+        let started = tokio::time::Instant::now();
+        let results = futures::future::join_all(handlers.iter().map(|h| async {
+            let result = h.execute(op).await.unwrap();
+            (result.success, started.elapsed())
+        }))
+        .await;
+        let slowest = results.iter().map(|(_, took)| *took).max().unwrap();
+        (results.into_iter().map(|(ok, _)| ok).collect(), slowest)
+    }
+
+    /// The compile runs long enough that the second worker finds the first
+    /// one leading it and follows.
+    fn slow_counted_build(
+        runs: &Path,
+        then: &str,
+    ) -> crate::models::operation::models::OperationTask {
+        let mut op = counted_build(runs);
+        op.tasks[0].argv[2] = format!("echo run >> {}; sleep 0.3; {then}", runs.display());
+        op
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_follower_whose_leader_fails_runs_the_step_without_waiting_out_its_wait() {
+        let dir = tempfile::tempdir().unwrap();
+        let runs = dir.path().join("runs");
+        let op = slow_counted_build(&runs, "exit 1");
+
+        let (succeeded, slowest) = run_on_two_workers(dir.path(), &op).await;
+
+        assert_eq!(succeeded, [false, false]);
+        assert_eq!(std::fs::read_to_string(&runs).unwrap().lines().count(), 2);
+        assert!(
+            slowest < FOLLOWER_MAX_WAIT,
+            "the follower stops once the leader is gone, took {slowest:?}"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_follower_whose_leader_stores_nothing_runs_the_step_without_waiting_out_its_wait() {
+        use crate::models::operation::models::OutputSpec;
+        let dir = tempfile::tempdir().unwrap();
+        let runs = dir.path().join("runs");
+        let mut op = slow_counted_build(&runs, "echo built > out.bin");
+        op.tasks[0].cache.as_mut().unwrap().outputs = vec![OutputSpec::Glob("*.none".into())];
+
+        let (succeeded, slowest) = run_on_two_workers(dir.path(), &op).await;
+
+        assert_eq!(succeeded, [true, true]);
+        assert_eq!(std::fs::read_to_string(&runs).unwrap().lines().count(), 2);
+        assert!(
+            slowest < FOLLOWER_MAX_WAIT,
+            "the follower stops once the leader is gone, took {slowest:?}"
         );
     }
 

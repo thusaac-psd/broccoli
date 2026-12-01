@@ -481,7 +481,8 @@ impl OperationHandler {
 
         // Leader-election around the cache miss: if another worker is already
         // computing this same key, become a follower and poll task_cache until
-        // they store the result (or our max_wait elapses).
+        // they store the result, or until they release the key without
+        // storing one (or our max_wait elapses).
         //
         // The `_lease` binding keeps the leader's Redis lock alive (with
         // heartbeat) through `execute_step` + `store_in_cache`. Drop happens
@@ -520,7 +521,7 @@ impl OperationHandler {
                             });
                             return restored;
                         }
-                        warn!(step_id = %step.id, cache_key = %cache_key, "cache-leader: follower timed out, falling back to execution");
+                        debug!(step_id = %step.id, cache_key = %cache_key, "cache-leader: no result to follow, executing");
                     }
                     Err(e) => {
                         _lease = None;
