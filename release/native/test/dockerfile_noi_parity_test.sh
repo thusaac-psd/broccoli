@@ -16,7 +16,8 @@ refute 'ARG DEBIAN_IMAGE=debian:bookworm'
 
 # --- musl worker + broccoli-compare ---
 check 'ARG MUSL_TARGET=x86_64-unknown-linux-musl'
-check 'rustup target add .*\$\{?MUSL_TARGET\}?'
+# the musl target goes on the pinned toolchain (release/lib/cn-mirrors.sh)
+check 'install_pinned_toolchain .*\$\{?MUSL_TARGET\}?'
 check 'musl-tools'
 check 'cargo chef cook .*--target .*\$\{?MUSL_TARGET\}?'
 check 'cargo build .*--target .*\$\{?MUSL_TARGET\}?'
