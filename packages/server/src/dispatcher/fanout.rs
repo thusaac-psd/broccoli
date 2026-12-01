@@ -17,8 +17,11 @@
 //!
 //! A test case is outstanding from the moment its evaluate task starts until
 //! its verdict is delivered. [`TEST_CASES_PER_WORKER_SLOT`] of them per live
-//! slot, across the fleet, keeps every slot fed (one running, one queued
-//! behind it) without spawning a task per test case of a whole burst at once.
+//! slot, across the fleet, keeps every slot fed without spawning a task per
+//! test case of a whole burst at once: one running, the worker's read-ahead
+//! ([`common::worker::READ_AHEAD`]) waiting beside it, and one on its way, so
+//! the round trip between a result and the next dispatch, a WAN's to a remote
+//! lab, overlaps a run instead of following it.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -41,7 +44,7 @@ pub const SLOTS_REFRESH: Duration = Duration::from_secs(15);
 const EXPIRY_MARGIN: Duration = Duration::from_millis(100);
 
 /// Test cases outstanding at workers per live worker slot.
-pub const TEST_CASES_PER_WORKER_SLOT: u64 = 2;
+pub const TEST_CASES_PER_WORKER_SLOT: u64 = 1 + common::worker::READ_AHEAD as u64 + 1;
 
 #[derive(Default)]
 struct SlotsInner {
