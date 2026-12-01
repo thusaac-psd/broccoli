@@ -948,6 +948,7 @@ mod tests {
         let answers = [
             AppError::RateLimited { retry_after: 3 },
             AppError::Overloaded { retry_after: 3 },
+            AppError::SignInBusy { retry_after: 3 },
             AppError::ContestTypeUnavailable("alpha".into()),
             AppError::ContestTypeDisabled {
                 contest_type: "alpha".into(),
