@@ -1,6 +1,8 @@
 use super::capture::{INLINE_OUTPUT_PREVIEW_BYTES, read_text_preview, text_preview_from_bytes};
 use super::error::SandboxError;
-use super::{DirectoryRule, EnvRule, ExecutionResult, RunOptions, SandboxManager, SandboxStatus};
+use super::{
+    DirectoryRule, EnvRule, ExecutionResult, RunOptions, SandboxManager, SandboxStatus, Stop,
+};
 use async_trait::async_trait;
 use std::collections::HashMap;
 use std::fs::OpenOptions;
@@ -482,11 +484,12 @@ impl SandboxManager for MockSandboxManager {
         Ok(())
     }
 
-    async fn execute(
+    async fn execute_until(
         &self,
         box_id: &str,
         argv: Vec<String>,
         run_options: &RunOptions,
+        mut stop: Stop,
     ) -> Result<ExecutionResult, SandboxError> {
         if argv.is_empty() {
             return Err(SandboxError::Execution(
@@ -585,27 +588,33 @@ impl SandboxManager for MockSandboxManager {
                 .map(|t| (t * 1.5).max(t + 5.0))
         });
 
-        let (timed_out, exit_status) = if let Some(limit) = time_limit_secs {
-            let timeout_dur = Duration::from_secs_f64(limit);
-            tokio::select! {
-                result = child.wait() => {
-                    let status = result.map_err(|err| {
-                        SandboxError::Execution(format!("failed to wait mock sandbox process: {err}"))
-                    })?;
-                    (false, status)
-                }
-                _ = tokio::time::sleep(timeout_dur) => {
-                    end_process_group(group);
-                    let _ = child.kill().await;
-                    let _ = child.wait().await;
-                    (true, std::process::ExitStatus::default())
-                }
+        let timeout_dur = time_limit_secs.map(Duration::from_secs_f64);
+        let mut stopped = false;
+        let (timed_out, exit_status) = tokio::select! {
+            result = child.wait() => {
+                let status = result.map_err(|err| {
+                    SandboxError::Execution(format!("failed to wait mock sandbox process: {err}"))
+                })?;
+                (false, status)
             }
-        } else {
-            let status = child.wait().await.map_err(|err| {
-                SandboxError::Execution(format!("failed to wait mock sandbox process: {err}"))
-            })?;
-            (false, status)
+            _ = async {
+                match timeout_dur {
+                    Some(limit) => tokio::time::sleep(limit).await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                end_process_group(group);
+                let _ = child.kill().await;
+                let _ = child.wait().await;
+                (true, std::process::ExitStatus::default())
+            }
+            _ = stop.requested() => {
+                end_process_group(group);
+                let _ = child.kill().await;
+                let status = child.wait().await.unwrap_or_default();
+                stopped = true;
+                (false, status)
+            }
         };
         // Whatever the step forked ends with it, so nothing it left behind
         // holds its pipes open.
@@ -698,6 +707,8 @@ impl SandboxManager for MockSandboxManager {
             },
             stdout,
             stderr,
+            stopped,
+            end_order: None,
         })
     }
 }

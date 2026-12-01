@@ -3,6 +3,7 @@ use super::super::file_cacher::FileCacher;
 use super::super::models::*;
 use super::super::sandbox::{
     DirectoryOptions, DirectoryRule, ExecutionResult, RunOptions, SandboxManager, SandboxStatus,
+    Stop,
 };
 use super::super::task_cache::TaskCacheStore;
 use super::box_id::{BoxIds, next_channel_seq};
@@ -19,7 +20,7 @@ use std::collections::{HashMap, HashSet};
 use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 use tracing::{Instrument, debug, error, info, instrument, warn};
 
@@ -253,6 +254,16 @@ impl OperationHandler {
         let mut task_results = HashMap::new();
         let mut global_success = true;
 
+        // The arbiter's end stops every step still running beside it; every
+        // step that runs is numbered in the order its program ended.
+        if let Some(arbiter) = &operation.arbiter
+            && !operation.tasks.iter().any(|t| &t.id == arbiter)
+        {
+            return Err(anyhow!("the operation's arbiter '{arbiter}' names no step"));
+        }
+        let (arbiter_ended, arbiter_watch) = tokio::sync::watch::channel(false);
+        let end_order = AtomicU32::new(0);
+
         // Channel keep-alive write fds. Each channel is a named FIFO the
         // producer step writes and the consumer step reads via a concurrent
         // `open(O_RDONLY)`, which blocks in the kernel until some writer opens
@@ -389,6 +400,12 @@ impl OperationHandler {
                 // producer's release routine can stop promptly.
                 let produced_keepalives = channel_keepalives.remove(task_id);
                 let own_done = consumer_flags.get(task_id).cloned();
+                let is_arbiter = operation.arbiter.as_ref() == Some(task_id);
+                let stop = if operation.arbiter.is_some() && !is_arbiter {
+                    Stop::when(arbiter_watch.clone())
+                } else {
+                    Stop::never()
+                };
                 let step_future = self.execute_step_with_deps(
                     task,
                     environments,
@@ -396,7 +413,10 @@ impl OperationHandler {
                     deps_ok,
                     shared_channels_dir.as_deref(),
                     &channel_names,
+                    stop,
+                    &end_order,
                 );
+                let arbiter_ended = &arbiter_ended;
                 futures.push(async move {
                     // A channel whose consumer finishes while this step still
                     // runs is cut (see `cut_channel`): this step's writes
@@ -413,6 +433,9 @@ impl OperationHandler {
                             }
                         }
                     };
+                    if is_arbiter {
+                        arbiter_ended.send_replace(true);
+                    }
                     if let Some(flag) = &own_done {
                         flag.set();
                     }
@@ -505,6 +528,7 @@ impl OperationHandler {
         Ok(layers)
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn execute_step_with_deps(
         &self,
         step: &Step,
@@ -513,6 +537,8 @@ impl OperationHandler {
         deps_ok: bool,
         shared_channels_dir: Option<&Path>,
         channel_names: &HashSet<String>,
+        stop: Stop,
+        end_order: &AtomicU32,
     ) -> TaskExecutionResult {
         let start = std::time::Instant::now();
 
@@ -618,6 +644,8 @@ impl OperationHandler {
                 step_working_dirs,
                 shared_channels_dir,
                 channel_names,
+                stop,
+                end_order,
             )
             .instrument(tracing::info_span!(
                 "operation_step",
@@ -684,6 +712,7 @@ impl OperationHandler {
     }
 
     #[instrument(skip(self, step, environments, shared_channels_dir, channel_names))]
+    #[allow(clippy::too_many_arguments)]
     async fn execute_step(
         &self,
         step: &Step,
@@ -691,6 +720,8 @@ impl OperationHandler {
         step_working_dirs: &HashMap<String, PathBuf>,
         shared_channels_dir: Option<&Path>,
         channel_names: &HashSet<String>,
+        stop: Stop,
+        end_order: &AtomicU32,
     ) -> Result<TaskExecutionResult> {
         debug!(step_id = %step.id, "Executing step");
 
@@ -764,10 +795,15 @@ impl OperationHandler {
 
         let exec_result = match self
             .sandbox_manager
-            .execute(env.box_id.as_str(), step.argv.clone(), &run_opts)
+            .execute_until(env.box_id.as_str(), step.argv.clone(), &run_opts, stop)
             .await
         {
-            Ok(result) => result,
+            // Numbered the moment the program ended, before its outputs are
+            // collected, so the order is the order the programs ended in.
+            Ok(result) => ExecutionResult {
+                end_order: Some(end_order.fetch_add(1, Ordering::SeqCst)),
+                ..result
+            },
             Err(e) => {
                 // The sandbox failed to run the step AT ALL (fork/spawn EAGAIN,
                 // isolate init failure, ...). This is an infrastructure fault, never
@@ -1944,7 +1980,15 @@ mod step_execution_tests {
         );
 
         let result = handler
-            .execute_step(&step, &environments, &HashMap::new(), None, &HashSet::new())
+            .execute_step(
+                &step,
+                &environments,
+                &HashMap::new(),
+                None,
+                &HashSet::new(),
+                Stop::never(),
+                &AtomicU32::new(0),
+            )
             .await
             .expect(
                 "a post-run collect/upload infra failure must NOT propagate as Err \

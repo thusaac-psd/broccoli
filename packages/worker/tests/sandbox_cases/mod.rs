@@ -79,6 +79,7 @@ macro_rules! sandbox_suite {
             step_output_mount_without_declared_dependency_fails_the_step,
             stdin_fifo_consumer_observes_eof_when_writer_closes,
             a_producer_whose_consumer_finished_is_never_blocked_writing,
+            the_arbiter_ending_stops_the_steps_still_running,
             fused_builtin_stream_accepts_matching_output,
             fused_builtin_stream_rejects_mismatched_output,
             fused_solution_env_cannot_read_answer,
@@ -199,6 +200,7 @@ fn operation(
         target_worker_id: None,
         evaluate_batch_id: None,
         test_case_id: None,
+        arbiter: None,
     }
 }
 
@@ -929,6 +931,41 @@ pub async fn a_producer_whose_consumer_finished_is_never_blocked_writing<B: Back
     );
     // `head` dies of SIGPIPE (exit status 128 + 13) writing to the gone reader.
     assert!(producer.stderr.contains("head 141"), "{producer:?}");
+}
+
+// An operation's arbiter decides it: once the arbiter ends, a step still
+// running beside it is stopped at once, instead of holding the worker until
+// its wall time, and every step that ran says in which order it ended.
+pub async fn the_arbiter_ending_stops_the_steps_still_running<B: Backend>() {
+    let guard = |step: Step| {
+        let mut step = multi_process(step);
+        step.conf.resource_limits.wall_time_limit = Some(60.0);
+        step
+    };
+    let mut op = operation(
+        vec![env("judge-env"), env("player-env")],
+        vec![
+            guard(sh("judge", "judge-env", "exit 0")),
+            guard(sh("player", "player-env", "sleep 100")),
+        ],
+        vec![],
+    );
+    op.arbiter = Some("judge".to_string());
+
+    let (_result, operation_result) = run_task::<B>("task-arbiter", op).await;
+
+    let judge = &operation_result.task_results["judge"].sandbox_result;
+    let player = &operation_result.task_results["player"].sandbox_result;
+    assert!(!judge.stopped, "the arbiter runs to its end: {judge:?}");
+    assert!(
+        player.stopped,
+        "the step it outlived is stopped: {player:?}"
+    );
+    assert_ne!(player.sandbox_status, SandboxStatus::TimedOut, "{player:?}");
+    let (Some(judge_end), Some(player_end)) = (judge.end_order, player.end_order) else {
+        panic!("both steps ran: {judge:?} {player:?}");
+    };
+    assert!(judge_end < player_end, "the arbiter ended first");
 }
 
 // ---------------------------------------------------------------------------

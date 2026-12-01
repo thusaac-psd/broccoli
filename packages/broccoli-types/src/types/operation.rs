@@ -237,6 +237,13 @@ pub struct OperationTask {
     /// to scope cancellation to a subset of in-flight work.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub test_case_id: Option<i32>,
+    /// The step whose end decides the operation, such as a communication
+    /// problem's manager. Once it ends, the worker stops every step still
+    /// running beside it ([`ExecutionResult::stopped`]): what they do after
+    /// the decision changes nothing, and they would otherwise hold the worker
+    /// until their wall time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arbiter: Option<String>,
 }
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
@@ -342,6 +349,17 @@ pub struct ExecutionResult {
     pub stdout: String,
     #[serde(default)]
     pub stderr: String,
+    /// The worker stopped the program because its operation's arbiter
+    /// ([`OperationTask::arbiter`]) had ended: it was still running when the
+    /// decision was made. Its CPU time and memory are not known.
+    #[serde(default)]
+    pub stopped: bool,
+    /// The order this step's program ended in among its operation's steps,
+    /// from 0, as the worker saw them end; `None` for a step that never ran.
+    /// It tells whether one step ended before another: a contestant that
+    /// failed before its manager decided, or after.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_order: Option<u32>,
 }
 
 impl Default for ExecutionResult {
@@ -359,6 +377,8 @@ impl Default for ExecutionResult {
             message: String::new(),
             stdout: String::new(),
             stderr: String::new(),
+            stopped: false,
+            end_order: None,
         }
     }
 }

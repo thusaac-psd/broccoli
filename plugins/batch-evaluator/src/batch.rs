@@ -113,6 +113,7 @@ pub fn build_operation(
         target_worker_id: req.target_worker_id.clone(),
         evaluate_batch_id: None,
         test_case_id: None,
+        arbiter: None,
     };
 
     Ok(vec![op])

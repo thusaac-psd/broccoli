@@ -178,13 +178,16 @@ mod tests {
             removed
         }
 
-        async fn execute(
+        async fn execute_until(
             &self,
             box_id: &str,
             argv: Vec<String>,
             run_options: &RunOptions,
+            stop: crate::models::operation::sandbox::Stop,
         ) -> Result<ExecutionResult, SandboxError> {
-            self.inner.execute(box_id, argv, run_options).await
+            self.inner
+                .execute_until(box_id, argv, run_options, stop)
+                .await
         }
     }
 
@@ -225,6 +228,7 @@ mod tests {
             target_worker_id: None,
             evaluate_batch_id: None,
             test_case_id: None,
+            arbiter: None,
         }
     }
 

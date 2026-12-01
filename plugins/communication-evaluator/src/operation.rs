@@ -263,6 +263,7 @@ pub fn build_operation(
         // resolve_inputs; `test_case_id` comes from the per-case request.
         evaluate_batch_id: req.evaluate_batch_id.clone(),
         test_case_id: Some(req.test_case_id),
+        arbiter: None,
     }])
 }
 

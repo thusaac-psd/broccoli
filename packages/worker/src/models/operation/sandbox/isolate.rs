@@ -2,7 +2,7 @@ use super::capture::{INLINE_OUTPUT_PREVIEW_BYTES, read_text_preview, text_previe
 use super::error::SandboxError;
 use super::{
     DirectoryOptions, DirectoryRule, EnvRule, ExecutionResult, ResourceLimits, RunOptions,
-    SandboxManager, SandboxStatus,
+    SandboxManager, SandboxStatus, Stop,
 };
 use async_trait::async_trait;
 use common::metrics::Metrics;
@@ -351,6 +351,8 @@ async fn parse_meta_file(meta_path: &Path) -> Result<ExecutionResult, SandboxErr
         message: raw.get("message").cloned().unwrap_or_default(),
         stdout: String::new(),
         stderr: String::new(),
+        stopped: false,
+        end_order: None,
     })
 }
 
@@ -487,7 +489,7 @@ impl SandboxManager for IsolateSandboxManager {
 
     #[tracing::instrument(
         name = "isolate_execute",
-        skip(self, argv, run_options),
+        skip(self, argv, run_options, stop),
         fields(
             box_id = %box_id,
             argv_len = argv.len(),
@@ -497,11 +499,12 @@ impl SandboxManager for IsolateSandboxManager {
             enable_cgroups = self.enable_cgroups
         )
     )]
-    async fn execute(
+    async fn execute_until(
         &self,
         box_id: &str,
         argv: Vec<String>,
         run_options: &RunOptions,
+        stop: Stop,
     ) -> Result<ExecutionResult, SandboxError> {
         if argv.is_empty() {
             return Err(SandboxError::Execution(
@@ -538,7 +541,7 @@ impl SandboxManager for IsolateSandboxManager {
         const MAX_TRANSIENT_RETRIES: usize = 3;
         for attempt in 0..=MAX_TRANSIENT_RETRIES {
             let result = self
-                .execute_once(box_id, argv.clone(), effective_opts)
+                .execute_once(box_id, argv.clone(), effective_opts, stop.clone())
                 .await;
             match result {
                 // Retryable isolate setup error: under concurrent judging a
@@ -679,7 +682,7 @@ fn cpu_time_offset(enable_cgroups: bool, prior_cpu: f64) -> f64 {
 impl IsolateSandboxManager {
     #[tracing::instrument(
         name = "isolate_execute_once",
-        skip(self, argv, run_options),
+        skip(self, argv, run_options, stop),
         fields(
             box_id = %box_id,
             argv_len = argv.len(),
@@ -694,6 +697,7 @@ impl IsolateSandboxManager {
         box_id: &str,
         argv: Vec<String>,
         run_options: &RunOptions,
+        mut stop: Stop,
     ) -> Result<ExecutionResult, SandboxError> {
         let box_id = parse_box_id(Some(box_id))?;
         let meta_path = std::env::temp_dir().join(format!(
@@ -872,11 +876,46 @@ impl IsolateSandboxManager {
         // retryable SystemError (self-heals via the bounded stuck/system-error
         // retry) rather than a terminal misverdict.
         let hard_timeout = worker_hard_timeout(&run_options.resource_limits);
-        let status = match tokio::time::timeout(hard_timeout, child.wait()).await {
-            Ok(wait_res) => wait_res.map_err(|err| {
+        let waited = tokio::select! {
+            waited = tokio::time::timeout(hard_timeout, child.wait()) => Some(waited),
+            _ = stop.requested() => None,
+        };
+        let status = match waited {
+            Some(Ok(wait_res)) => wait_res.map_err(|err| {
                 SandboxError::Execution(format!("failed to wait for isolate --run: {err}"))
             })?,
-            Err(_elapsed) => {
+            // The operation's arbiter ended while this step still ran: kill it
+            // and everything in its box, as the hard timeout below does.
+            None => {
+                tracing::debug!(box_id = %box_id, "Stopping a step its operation's arbiter outlived");
+                let _ = child.start_kill();
+                let _ = child.wait().await;
+                let mut cleanup = Command::new(&self.isolate_bin);
+                cleanup.arg(format!("--box-id={box_id}"));
+                if self.enable_cgroups {
+                    cleanup.arg("--cg");
+                }
+                cleanup.arg("--cleanup");
+                if let Err(err) = cleanup.output().await {
+                    tracing::warn!(
+                        box_id = %box_id,
+                        error = %err,
+                        "isolate --cleanup after stopping a step failed"
+                    );
+                }
+                stdout_task.abort();
+                stderr_task.abort();
+                return Ok(ExecutionResult {
+                    killed: true,
+                    stopped: true,
+                    signal: Some(libc::SIGKILL),
+                    sandbox_status: SandboxStatus::Signaled,
+                    status: "SG".to_string(),
+                    message: "stopped: the operation's arbiter had ended".to_string(),
+                    ..Default::default()
+                });
+            }
+            Some(Err(_elapsed)) => {
                 tracing::error!(
                     box_id = %box_id,
                     timeout_secs = hard_timeout.as_secs_f64(),
