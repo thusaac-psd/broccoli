@@ -5,7 +5,7 @@
 static void burn() {
     // CPU time, not wall time: the limit charges only the program's own.
     volatile unsigned long long sink = 0;
-    while (clock() < (clock_t)(0.7 * 2.0 * CLOCKS_PER_SEC)) sink = sink + 1;
+    while (clock() < (clock_t)(0.7 * 3.0 * CLOCKS_PER_SEC)) sink = sink + 1;
 }
 
 int main() {

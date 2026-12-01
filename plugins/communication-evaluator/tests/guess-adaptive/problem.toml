@@ -2,7 +2,7 @@ title = "Guess the Number"
 mode = "redirect"
 processes = 1
 protocol = "testlib"
-time_limit_ms = 2000
+time_limit_ms = 3000
 memory_limit_kb = 262144
 manager = ["interactor.cpp", "testlib.h"]
 
