@@ -160,6 +160,44 @@ pub struct E2eTestApp {
     /// (which requires one): `icpc` from the real plugins, or the stub
     /// `standard` a plugin-less server registers instead.
     pub contest_type: &'static str,
+    /// The remote worker's links (see [`E2eTestApp::spawn_with_remote_worker`]).
+    worker_links: Option<WorkerLinks>,
+}
+
+/// What a worker in a remote lab crosses to reach the cloud: one link to
+/// Redis, one to the database holding its blobs.
+pub struct WorkerLinks {
+    pub redis: common::test_util::link::Link,
+    pub database: common::test_util::link::Link,
+}
+
+impl WorkerLinks {
+    /// Every link delays each byte `one_way`.
+    pub fn set_one_way_delay(&self, one_way: Duration) {
+        self.redis.set_one_way_delay(one_way);
+        self.database.set_one_way_delay(one_way);
+    }
+
+    /// Every `every`-th chunk on every link waits `extra` more.
+    pub fn set_stalls(&self, every: u64, extra: Duration) {
+        self.redis.set_stalls(every, extra);
+        self.database.set_stalls(every, extra);
+    }
+
+    pub fn reset(&self) {
+        self.redis.reset();
+        self.database.reset();
+    }
+
+    pub fn partition(&self) {
+        self.redis.partition();
+        self.database.partition();
+    }
+
+    pub fn heal(&self) {
+        self.redis.heal();
+        self.database.heal();
+    }
 }
 
 impl Drop for E2eTestApp {
@@ -468,6 +506,7 @@ impl E2eTestApp {
                 true,
                 Self::DEFAULT_DB_MAX_CONNECTIONS,
                 vec![worker_tools_dir()],
+                false,
             )
             .await
         }
@@ -481,6 +520,7 @@ impl E2eTestApp {
                 false,
                 Self::DEFAULT_DB_MAX_CONNECTIONS,
                 vec![worker_tools_dir()],
+                false,
             )
             .await
         }
@@ -499,14 +539,34 @@ impl E2eTestApp {
         if let Ok(server_url) = std::env::var("E2E_SERVER_URL") {
             Self::connect(&server_url).await
         } else {
-            Self::spawn_internal(true, db_max_connections, vec![worker_tools_dir()]).await
+            Self::spawn_internal(true, db_max_connections, vec![worker_tools_dir()], false).await
         }
     }
 
     /// Like [`spawn`], with one in-process worker per entry of `tools`, each
     /// reading its platform tools from that directory. In-process only.
     pub async fn spawn_with_workers(tools: Vec<Option<PathBuf>>) -> Self {
-        Self::spawn_internal(true, Self::DEFAULT_DB_MAX_CONNECTIONS, tools).await
+        Self::spawn_internal(true, Self::DEFAULT_DB_MAX_CONNECTIONS, tools, false).await
+    }
+
+    /// Like [`spawn`], with its one worker in a remote lab: it reaches Redis
+    /// and its blob store through [`WorkerLinks`] the test steers.
+    /// In-process only.
+    pub async fn spawn_with_remote_worker() -> Self {
+        Self::spawn_internal(
+            true,
+            Self::DEFAULT_DB_MAX_CONNECTIONS,
+            vec![worker_tools_dir()],
+            true,
+        )
+        .await
+    }
+
+    /// The links between the remote worker and the services it reaches.
+    pub fn worker_links(&self) -> &WorkerLinks {
+        self.worker_links
+            .as_ref()
+            .expect("spawned with spawn_with_remote_worker")
     }
 
     /// The platform tools directory of a healthy worker.
@@ -577,6 +637,7 @@ impl E2eTestApp {
             state: None,
             // An external server runs with the real plugins.
             contest_type: "icpc",
+            worker_links: None,
         }
     }
 
@@ -584,6 +645,7 @@ impl E2eTestApp {
         load_plugins: bool,
         db_max_connections: u32,
         worker_tools: Vec<Option<PathBuf>>,
+        remote_workers: bool,
     ) -> Self {
         let test_id = TEST_COUNTER.fetch_add(1, Ordering::Relaxed);
         let plugin_cache = tempfile::tempdir().expect("plugin cache tempdir");
@@ -789,6 +851,7 @@ impl E2eTestApp {
         let mut claim_cancel_opt = None;
         let mut claim_handle_opt = None;
         let mut worker_handles = Vec::new();
+        let mut worker_links = None;
         let mut worker_heartbeats = Vec::new();
         let worker_shutdown = Arc::new(AtomicBool::new(false));
         let (worker_paused, worker_paused_rx) = watch::channel(false);
@@ -834,14 +897,60 @@ impl E2eTestApp {
             ));
 
             let redis = redis::Client::open(redis_url.as_str()).expect("redis client");
+            // A remote worker reaches Redis and its blobs across links of its
+            // own; an in-cloud one shares the server's.
+            let (worker_mq, worker_redis, worker_db_url, worker_blobs) = if remote_workers {
+                let pg_port = test_support::shared_pg_port().await;
+                let links = WorkerLinks {
+                    redis: common::test_util::link::Link::start(
+                        ([127, 0, 0, 1], redis_port).into(),
+                    )
+                    .await,
+                    database: common::test_util::link::Link::start(
+                        ([127, 0, 0, 1], pg_port).into(),
+                    )
+                    .await,
+                };
+                let redis_url = links.redis.url_for(&redis_url, redis_port);
+                let db_url = links.database.url_for(&db_url, pg_port);
+                let blob_db = DatabaseConnection::from(
+                    Database::connect(ConnectOptions::new(&db_url))
+                        .await
+                        .expect("connect the remote worker's blob database"),
+                );
+                let blobs = common::storage::config::create_blob_store(
+                    &BlobStoreConfig::default(),
+                    Some(blob_db),
+                    None,
+                )
+                .await
+                .expect("the remote worker's blob store");
+                let mq = mq::Mq::connect(&redis_url, &operation_queue)
+                    .await
+                    .expect("the remote worker's MQ");
+                worker_links = Some(links);
+                (
+                    mq,
+                    redis::Client::open(redis_url.as_str()).expect("redis client"),
+                    db_url,
+                    blobs,
+                )
+            } else {
+                (
+                    mq.clone(),
+                    redis.clone(),
+                    db_url.clone(),
+                    blob_store.clone(),
+                )
+            };
             for (i, tools_dir) in worker_tools.into_iter().enumerate() {
                 let (handle, heartbeat) = spawn_worker(
                     &format!("e2e-worker-{test_id}-{i}"),
-                    &mq,
-                    &redis,
+                    &worker_mq,
+                    &worker_redis,
                     &operation_queue,
-                    &db_url,
-                    blob_store.clone(),
+                    &worker_db_url,
+                    worker_blobs.clone(),
                     e2e_metrics.clone(),
                     tools_dir,
                     worker_paused_rx.clone(),
@@ -945,6 +1054,7 @@ impl E2eTestApp {
             judging_sessions: Some(judging_sessions),
             state: Some(state),
             contest_type: if load_plugins { "icpc" } else { "standard" },
+            worker_links,
         }
     }
 

@@ -1,6 +1,7 @@
 mod binary_data;
 mod code_run;
 mod lifecycle;
+mod remote_lab;
 mod statement_counts;
 mod submission;
 mod testlib_checker;

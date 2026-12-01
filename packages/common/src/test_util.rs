@@ -1,5 +1,7 @@
 //! A real Redis for tests, at the version the message queue needs.
 
+pub mod link;
+
 use testcontainers::core::ContainerPort;
 use testcontainers::runners::AsyncRunner;
 use testcontainers::{ContainerAsync, ContainerRequest, ImageExt};

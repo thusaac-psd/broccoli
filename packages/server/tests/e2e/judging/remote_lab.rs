@@ -1,0 +1,212 @@
+//! A worker in a school lab reaches the cloud across the internet: tens of
+//! milliseconds each way, lost segments, resets, and outages of minutes. It
+//! reaches Redis and its blob store across [`WorkerLinks`] the tests steer;
+//! the server sits next to both. Whatever the link does, every submission is
+//! judged once, to its true verdict, with one result per case.
+
+use std::time::{Duration, Instant};
+
+use sea_orm::{ConnectionTrait, DbBackend, Statement};
+
+use crate::common::{E2eTestApp, WorkerLinks};
+
+const CASES: usize = 10;
+
+/// An admin and a problem of [`CASES`] cases [`super::CPP_SUM`] passes.
+async fn problem(app: &E2eTestApp) -> (String, i32) {
+    let admin = app.create_user_with_role("lab", "pass1234", "admin").await;
+    let problem_id = app.create_problem(&admin, "Remote lab").await;
+    for _ in 0..CASES {
+        app.create_test_case(problem_id, &admin).await;
+    }
+    (admin, problem_id)
+}
+
+async fn one_i64(app: &E2eTestApp, sql: String) -> i64 {
+    app.db
+        .query_one_raw(Statement::from_string(DbBackend::Postgres, sql))
+        .await
+        .unwrap()
+        .expect("a row")
+        .try_get_by_index::<i64>(0)
+        .unwrap()
+}
+
+/// Submission `id` judged once, accepted, with one result per case and no
+/// system error on its judgement.
+async fn assert_judged_once(app: &E2eTestApp, admin: &str, id: i32) {
+    let res = app.wait_for_submission_terminal(id, admin, 600).await;
+    assert_eq!(res.body["status"], "Judged", "{}", res.text);
+    assert_eq!(res.body["result"]["verdict"], "Accepted", "{}", res.text);
+    let judgements = one_i64(
+        app,
+        format!("SELECT COUNT(*) FROM submission_judgement WHERE submission_id = {id}"),
+    )
+    .await;
+    assert_eq!(judgements, 1, "judged once");
+    let errors = one_i64(
+        app,
+        format!(
+            "SELECT COUNT(*) FROM submission_judgement \
+             WHERE submission_id = {id} AND error_code IS NOT NULL"
+        ),
+    )
+    .await;
+    assert_eq!(errors, 0, "no system error stands or shows");
+    let (results, distinct) = (
+        one_i64(
+            app,
+            format!("SELECT COUNT(*) FROM test_case_result WHERE submission_id = {id}"),
+        )
+        .await,
+        one_i64(
+            app,
+            format!(
+                "SELECT COUNT(DISTINCT test_case_id) FROM test_case_result WHERE submission_id = {id}"
+            ),
+        )
+        .await,
+    );
+    assert_eq!(
+        (results, distinct),
+        (CASES as i64, CASES as i64),
+        "one result per case"
+    );
+}
+
+/// Submit, and wait until the worker has recorded at least one case of it:
+/// judging is under way.
+async fn submit_and_start(app: &E2eTestApp, admin: &str, problem_id: i32) -> i32 {
+    let id = app
+        .create_submission(problem_id, admin, "cpp", super::CPP_SUM)
+        .await;
+    let deadline = Instant::now() + Duration::from_secs(300);
+    while one_i64(
+        app,
+        format!("SELECT COUNT(*) FROM test_case_result WHERE submission_id = {id}"),
+    )
+    .await
+        == 0
+    {
+        assert!(Instant::now() < deadline, "judging of {id} never started");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    id
+}
+
+/// An 80 ms round trip with a stalled segment every so often, and every
+/// connection reset in the middle of a submission: each is judged once.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_slow_lossy_link_with_resets_judges_each_submission_once() {
+    if std::env::var("E2E_SERVER_URL").is_ok() {
+        return;
+    }
+    let app = E2eTestApp::spawn_with_remote_worker().await;
+    let (admin, problem_id) = problem(&app).await;
+    let links: &WorkerLinks = app.worker_links();
+    links.set_one_way_delay(Duration::from_millis(40));
+    // A segment in 50 waits out a retransmission timeout.
+    links.set_stalls(50, Duration::from_millis(300));
+
+    for _ in 0..3 {
+        let id = submit_and_start(&app, &admin, problem_id).await;
+        links.reset();
+        assert_judged_once(&app, &admin, id).await;
+    }
+}
+
+/// How long a partition lasts: `E2E_PARTITION_SECS`, or past the claim
+/// threshold, so another consumer could take what the worker holds.
+fn partition_for() -> Duration {
+    std::env::var("E2E_PARTITION_SECS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .map(Duration::from_secs)
+        .unwrap_or(mq::CLAIM_IDLE + Duration::from_secs(5))
+}
+
+/// The lab loses the cloud in the middle of a submission, for longer than
+/// the claim threshold; the worker reconnects once the link heals and the
+/// submission is judged once, with no system error. Run with
+/// `E2E_PARTITION_SECS=180` for a three-minute outage.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "an outage of real time, CLAIM_IDLE or longer; run with --ignored"]
+async fn a_partition_mid_submission_ends_in_one_judgement() {
+    if std::env::var("E2E_SERVER_URL").is_ok() {
+        return;
+    }
+    let app = E2eTestApp::spawn_with_remote_worker().await;
+    let (admin, problem_id) = problem(&app).await;
+    let links = app.worker_links();
+    links.set_one_way_delay(Duration::from_millis(40));
+
+    let id = submit_and_start(&app, &admin, problem_id).await;
+    links.partition();
+    tokio::time::sleep(partition_for()).await;
+    let status = app
+        .get_with_token(&format!("/api/v1/submissions/{id}"), &admin)
+        .await;
+    assert_ne!(
+        status.body["status"], "SystemError",
+        "an outage shows as judging in flight, not a system error: {}",
+        status.text
+    );
+    links.heal();
+    assert_judged_once(&app, &admin, id).await;
+    // The worker took work again: a submission after the outage is judged.
+    let after = app
+        .create_submission(problem_id, &admin, "cpp", super::CPP_SUM)
+        .await;
+    assert_judged_once(&app, &admin, after).await;
+}
+
+/// Submit and wait for the verdict, reading the status straight from the
+/// database, off the links.
+async fn time_to_judged(app: &E2eTestApp, admin: &str, problem_id: i32) -> Duration {
+    let start = Instant::now();
+    let id = app
+        .create_submission(problem_id, admin, "cpp", super::CPP_SUM)
+        .await;
+    loop {
+        let judged = one_i64(
+            app,
+            format!("SELECT COUNT(*) FROM submission WHERE id = {id} AND status = 'Judged'"),
+        )
+        .await;
+        if judged == 1 {
+            return start.elapsed();
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+/// What a WAN round trip costs a submission: the time to judge one of
+/// [`CASES`] cases, its compile cached, next to the cloud and at an 80 ms
+/// round trip. Prints the numbers; asserts nothing about time.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "a measurement; run with --ignored --nocapture"]
+async fn measure_the_wan_cost_of_a_submission() {
+    let app = E2eTestApp::spawn_with_remote_worker().await;
+    let (admin, problem_id) = problem(&app).await;
+    let links = app.worker_links();
+    // Warm: the compile is cached and every test case's data fetched.
+    time_to_judged(&app, &admin, problem_id).await;
+    let mut report = Vec::new();
+    for one_way_ms in [0u64, 40] {
+        links.set_one_way_delay(Duration::from_millis(one_way_ms));
+        let mut runs = Vec::new();
+        for _ in 0..3 {
+            runs.push(time_to_judged(&app, &admin, problem_id).await);
+        }
+        runs.sort();
+        report.push((one_way_ms * 2, runs[1]));
+    }
+    let (_, near) = report[0];
+    let (rtt, far) = report[1];
+    let per_case = (far.saturating_sub(near)) / CASES as u32;
+    println!(
+        "{CASES} cases: {near:?} next to the cloud, {far:?} at {rtt} ms RTT; \
+         {per_case:?} per case, {:.1} round trips per case",
+        per_case.as_secs_f64() * 1000.0 / rtt as f64
+    );
+}
