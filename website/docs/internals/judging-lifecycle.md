@@ -252,11 +252,30 @@ final: the retry decides a replacement as it decides a current judgement.
 The dispatch that finishes the judgement applies it at once. A dispatcher
 fiber applies every other final replacement within one scan (5 s), whatever
 path finalized it: the reaper's exhaustion, a confirmed system error, or a
-replica that stopped before applying it. A later rejudge supersedes a
-replacement still waiting. A replacement judged on inputs the problem has
-changed since is not applied; it stays a candidate an admin may apply with
-`force`. A rejudge of a submission still being judged has no result to keep:
-it becomes current at once and supersedes the attempt in flight.
+replica that stopped before applying it. Every replica's fiber and the
+dispatch may try one replacement at once: each locks the submission first, in
+a statement of its own, then claims the replacement with a write that reads
+it as it is under the lock, so one applies it and any other finds nothing.
+`apply_judgement` refuses a judgement that is current already, so a result is
+never applied, nor its hooks fired, twice.
+
+A later rejudge supersedes a replacement still waiting, and so does an
+admin's apply of another judgement; a replacement an admin applies no longer
+waits. A replacement judged on inputs the problem has changed since is queued
+again at a fresh epoch, to be judged on the current inputs, and still replaces
+the result once it is final. Applying a replacement resolves its own dead
+letter, filed if it spent its retries before it was judged. A rejudge of a
+submission still being judged has no result to keep: it becomes current at
+once and supersedes the attempt in flight.
+
+The claim takes a replacement in arrival order beside live submissions,
+before deferred rejudges (`idx_submission_judgement_claim` is on
+`(is_current OR apply_when_final) DESC, created_at`), so a rejudge during a
+busy contest is judged as soon as a new submission would be.
+
+While a replacement waits, the result it replaces may still change: the
+server SDK's `contest::result_may_change` holds for the submission, so a board
+after the contest keeps reporting itself live until the replacement applies.
 
 A deferred rejudge (`apply_immediately: false`) runs beside the current
 judgement in the same way until an admin applies it.

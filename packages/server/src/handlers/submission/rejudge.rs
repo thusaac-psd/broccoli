@@ -67,7 +67,7 @@ use super::response::{VisibilityContext, build_submission_response};
         (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
         (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
         (status = 404, description = "Submission or judgement not found (NOT_FOUND)", body = ErrorBody),
-        (status = 409, description = "The judgement was judged against inputs the problem has changed since (its test data, limits, checker or other files), which `force=true` applies anyway, marking it `judged_on_earlier_inputs` (JUDGED_ON_OTHER_INPUTS)", body = ErrorBody),
+        (status = 409, description = "The judgement is already the current one (CONFLICT), or was judged against inputs the problem has changed since (its test data, limits, checker or other files), which `force=true` applies anyway, marking it `judged_on_earlier_inputs` (JUDGED_ON_OTHER_INPUTS)", body = ErrorBody),
         (status = 503, description = "A plugin this request needs could not answer in time (PLUGIN_UNAVAILABLE); carries Retry-After", body = ErrorBody),
     ),
     security(("jwt" = [])),
@@ -96,6 +96,11 @@ pub async fn apply_submission_judgement(
         ApplyJudgement::NotFinalized => {
             return Err(AppError::Validation(
                 "Cannot apply a judgement that is not finalized".into(),
+            ));
+        }
+        ApplyJudgement::AlreadyCurrent => {
+            return Err(AppError::Conflict(
+                "The judgement is already the submission's current one".into(),
             ));
         }
         ApplyJudgement::Superseded => {

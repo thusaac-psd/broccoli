@@ -28,10 +28,22 @@ pub fn standing_result(alias: &str) -> String {
     )
 }
 
+/// The SQL condition that the result of submission row `alias` may still
+/// change: it does not hold its standing result yet, or a rejudge of it is
+/// running, whose judgement replaces the standing result once it is final
+/// (`submission_judgement.apply_when_final`).
+pub fn result_may_change(alias: &str) -> String {
+    format!(
+        "(NOT ({standing}) OR EXISTS (SELECT 1 FROM submission_judgement rj \
+           WHERE rj.submission_id = {alias}.id AND rj.apply_when_final))",
+        standing = standing_result(alias),
+    )
+}
+
 /// Whether a view computed from the contest's results, such as its board, may
-/// still change: the contest has not ended, or one of its submissions is
-/// still being judged (its status is not terminal), as a submission made in
-/// the last minute is after the end. A board polls while this holds; it reads
+/// still change: the contest has not ended, or the result of one of its
+/// submissions may still change ([`result_may_change`]), as that of a
+/// submission made in the last minute, or of one rejudged, does after the end. A board polls while this holds; it reads
 /// the database only once the contest has ended.
 #[cfg(feature = "guest")]
 pub fn results_may_change(
@@ -49,9 +61,9 @@ pub fn results_may_change(
     let mut p = crate::db::Params::new();
     let sql = format!(
         "SELECT EXISTS (SELECT 1 FROM submission s \
-           WHERE s.contest_id = {} AND NOT ({})) AS pending",
+           WHERE s.contest_id = {} AND {}) AS pending",
         p.bind(contest_id),
-        standing_result("s"),
+        result_may_change("s"),
     );
     Ok(host
         .db

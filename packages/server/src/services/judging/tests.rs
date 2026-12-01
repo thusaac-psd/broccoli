@@ -585,6 +585,322 @@ async fn a_rejudge_of_a_submission_without_a_result_becomes_current_at_once() {
     );
 }
 
+/// Waits until a session of `db` waits on a lock, as a transition blocked
+/// on the submission row does.
+async fn until_blocked_on_a_lock(db: &DatabaseConnection) {
+    for _ in 0..200 {
+        let row = db
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT COUNT(*)::bigint AS n FROM pg_stat_activity \
+                 WHERE datname = current_database() AND wait_event_type = 'Lock'"
+                    .to_string(),
+            ))
+            .await
+            .unwrap()
+            .unwrap();
+        if row.try_get::<i64>("", "n").unwrap() > 0 {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    panic!("no session waits on a lock");
+}
+
+/// Locks submission `sid` in a transaction of its own, as every judgement
+/// transition does first.
+async fn lock_submission(db: &DatabaseConnection, sid: i32) -> common::db::DatabaseTransaction {
+    let txn = db.begin().await.unwrap();
+    txn.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "SELECT 1 FROM submission WHERE id = $1 FOR NO KEY UPDATE",
+        [sid.into()],
+    ))
+    .await
+    .unwrap();
+    txn
+}
+
+/// A judged submission whose result a rejudge is replacing, the replacement
+/// final with a wrong answer: (submission, its accepted judgement, the
+/// replacement).
+async fn final_replacement(
+    db: &DatabaseConnection,
+) -> (
+    submission::Model,
+    submission_judgement::Model,
+    submission_judgement::Model,
+) {
+    let (s, j1) = new_submission(db).await;
+    claim_one(db, "srv-a").await;
+    finish(db, &j1, Verdict::Accepted).await;
+    mirror_status(db, s.id).await;
+    let replacement = rejudge(db, s.id, true).await;
+    claim_one(db, "srv-a").await;
+    finish(db, &replacement, Verdict::WrongAnswer).await;
+    (s, j1, replacement)
+}
+
+/// Two appliers of one final replacement (each replica's scan, and the end
+/// of its dispatch) apply it once: the one that waited on the submission
+/// lock finds it applied, and fires nothing.
+#[tokio::test]
+async fn a_replacement_two_appliers_race_for_is_applied_once() {
+    let (_pg, db) = crate::test_support::postgres().await;
+    let (s, _, replacement) = final_replacement(&db).await;
+
+    let first = lock_submission(&db, s.id).await;
+    let second = tokio::spawn({
+        let db = db.clone();
+        async move { apply_when_final(&db, replacement.id).await.unwrap() }
+    });
+    until_blocked_on_a_lock(&db).await;
+    let ApplyJudgement::Applied { .. } = apply_judgement(&first, s.id, replacement.id, false)
+        .await
+        .unwrap()
+    else {
+        panic!("applied");
+    };
+    first
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "UPDATE submission_judgement SET apply_when_final = FALSE WHERE id = $1",
+            [replacement.id.into()],
+        ))
+        .await
+        .unwrap();
+    first.commit().await.unwrap();
+    let applied_epoch = sub(&db, s.id).await.max_judge_epoch;
+
+    assert_eq!(
+        second.await.unwrap(),
+        None,
+        "the second applier applies nothing"
+    );
+    assert_eq!(
+        sub(&db, s.id).await.max_judge_epoch,
+        applied_epoch,
+        "no second apply, so no second after-judging event"
+    );
+    assert_eq!(
+        standing(&db, s.id).await,
+        (Some(Verdict::WrongAnswer.to_string()), replacement.id)
+    );
+}
+
+/// A final replacement that a later rejudge withdraws while its applier
+/// waits on the submission lock is never applied: the result it would have
+/// replaced stays until the later rejudge replaces it.
+#[tokio::test]
+async fn a_replacement_withdrawn_while_its_applier_waits_is_never_applied() {
+    let (_pg, db) = crate::test_support::postgres().await;
+    let (s, j1, replacement) = final_replacement(&db).await;
+
+    let rejudging = lock_submission(&db, s.id).await;
+    let applier = tokio::spawn({
+        let db = db.clone();
+        async move { apply_when_final(&db, replacement.id).await.unwrap() }
+    });
+    until_blocked_on_a_lock(&db).await;
+    let (_, later) = open_judgement(
+        &rejudging,
+        s.id,
+        OpenJudgement::Rejudge {
+            triggered_by_user_id: 1,
+            target_worker_id: None,
+        },
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    rejudging.commit().await.unwrap();
+
+    assert_eq!(applier.await.unwrap(), None);
+    assert_eq!(
+        standing(&db, s.id).await,
+        (Some(Verdict::Accepted.to_string()), j1.id),
+        "the withdrawn replacement's result never shows"
+    );
+    assert!(judgement(&db, later.id).await.apply_when_final);
+}
+
+/// The judgement a submission already shows is not applied again, so its
+/// result gets no second after-judging event.
+#[tokio::test]
+async fn applying_the_current_judgement_is_refused() {
+    let (_pg, db) = crate::test_support::postgres().await;
+    let (s, j1) = new_submission(&db).await;
+    claim_one(&db, "srv").await;
+    finish(&db, &j1, Verdict::Accepted).await;
+    mirror_status(&db, s.id).await;
+
+    let txn = db.begin().await.unwrap();
+    assert!(matches!(
+        apply_judgement(&txn, s.id, j1.id, false).await.unwrap(),
+        ApplyJudgement::AlreadyCurrent
+    ));
+}
+
+/// A rejudge's replacement takes its place in arrival order beside live
+/// submissions: a submission made after the rejudge is judged after it.
+#[tokio::test]
+async fn a_replacement_is_claimed_beside_live_submissions_in_arrival_order() {
+    let (_pg, db) = crate::test_support::postgres().await;
+    let mut judged = Vec::new();
+    for _ in 0..2 {
+        let (s, j) = new_submission(&db).await;
+        claim_one(&db, "srv-a").await;
+        finish(&db, &j, Verdict::Accepted).await;
+        mirror_status(&db, s.id).await;
+        judged.push(s);
+    }
+    let replacement = rejudge(&db, judged[0].id, true).await;
+    let deferred = rejudge(&db, judged[1].id, false).await;
+    let (_, live) = new_submission(&db).await;
+
+    let loaded = running_everything(&db, "srv-a").await;
+    let one = ClaimLimit {
+        rows: 1,
+        in_flight_cap: None,
+    };
+    let mut order = Vec::new();
+    for _ in 0..3 {
+        let mut claimed = claim_judgements(&db, "srv-a", one, &loaded)
+            .await
+            .unwrap()
+            .units;
+        assert_eq!(claimed.len(), 1);
+        order.push(claimed.remove(0).unit.judgement.id);
+    }
+    assert_eq!(
+        order,
+        vec![replacement.id, live.id, deferred.id],
+        "the replacement arrived first; a deferred rejudge waits for live work"
+    );
+}
+
+/// A replacement judged on inputs the problem has changed since is judged
+/// again on the current ones, still replacing the result once final,
+/// instead of being dropped.
+#[tokio::test]
+async fn a_replacement_judged_on_changed_inputs_is_judged_again() {
+    let (_pg, db) = crate::test_support::postgres().await;
+    let (s, j1, replacement) = final_replacement(&db).await;
+    exec(
+        &db,
+        &format!(
+            "UPDATE problem SET time_limit = time_limit + 1 WHERE id = {}",
+            s.problem_id
+        ),
+    )
+    .await;
+
+    assert_eq!(apply_when_final(&db, replacement.id).await.unwrap(), None);
+    let again = judgement(&db, replacement.id).await;
+    assert_eq!(again.status, SubmissionStatus::Queued);
+    assert!(!again.is_finalized && !again.is_current);
+    assert!(again.apply_when_final, "it still replaces the result");
+    assert!(again.judge_epoch > replacement.judge_epoch, "a fresh epoch");
+    assert_eq!(
+        standing(&db, s.id).await,
+        (Some(Verdict::Accepted.to_string()), j1.id)
+    );
+}
+
+/// A submission's result may still change while a replacement of it
+/// waits, though the result it shows is terminal: a board after the contest
+/// keeps reading it as live until the replacement is applied.
+#[tokio::test]
+async fn a_result_a_replacement_waits_to_replace_may_still_change() {
+    let (_pg, db) = crate::test_support::postgres().await;
+    let (s, _, replacement) = final_replacement(&db).await;
+    let may_change = |db: DatabaseConnection| async move {
+        db.query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            format!(
+                "SELECT {} AS c FROM submission s WHERE s.id = $1",
+                broccoli_server_sdk::contest::result_may_change("s")
+            ),
+            [s.id.into()],
+        ))
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get::<bool>("", "c")
+        .unwrap()
+    };
+    assert!(standing(&db, s.id).await.0.is_some(), "it shows a result");
+    assert!(may_change(db.clone()).await);
+    apply_when_final(&db, replacement.id).await.unwrap();
+    assert!(!may_change(db.clone()).await);
+}
+
+/// An admin's apply is the submission's result: it withdraws a replacement
+/// still waiting, and a replacement the admin applies no longer waits.
+#[tokio::test]
+async fn a_manual_apply_withdraws_waiting_replacements() {
+    let (_pg, db) = crate::test_support::postgres().await;
+    let (s, j1) = new_submission(&db).await;
+    claim_one(&db, "srv-a").await;
+    finish(&db, &j1, Verdict::Accepted).await;
+    mirror_status(&db, s.id).await;
+    let deferred = rejudge(&db, s.id, false).await;
+    claim_one(&db, "srv-a").await;
+    finish(&db, &deferred, Verdict::WrongAnswer).await;
+    let replacement = rejudge(&db, s.id, true).await;
+
+    let txn = db.begin().await.unwrap();
+    assert!(matches!(
+        apply_judgement(&txn, s.id, deferred.id, false)
+            .await
+            .unwrap(),
+        ApplyJudgement::Applied { .. }
+    ));
+    txn.commit().await.unwrap();
+    let withdrawn = judgement(&db, replacement.id).await;
+    assert!(!withdrawn.apply_when_final);
+    assert_eq!(withdrawn.status, SubmissionStatus::Superseded);
+
+    let replacement = rejudge(&db, s.id, true).await;
+    claim_one(&db, "srv-a").await;
+    finish(&db, &replacement, Verdict::Accepted).await;
+    let txn = db.begin().await.unwrap();
+    assert!(matches!(
+        apply_judgement(&txn, s.id, replacement.id, false)
+            .await
+            .unwrap(),
+        ApplyJudgement::Applied { .. }
+    ));
+    txn.commit().await.unwrap();
+    assert!(!judgement(&db, replacement.id).await.apply_when_final);
+}
+
+/// A replacement dead-lettered when it spent its retries, then judged after
+/// all, resolves its letter once its result is the submission's.
+#[tokio::test]
+async fn an_applied_replacement_resolves_its_dead_letter() {
+    let (_pg, db) = crate::test_support::postgres().await;
+    let (s, _, replacement) = final_replacement(&db).await;
+    crate::dlq::DlqService::new(&db)
+        .dead_letter(
+            crate::dlq::DlqSubject::Judgement(replacement.id),
+            Some(s.id),
+            serde_json::json!({}),
+            common::DlqErrorCode::MaxRetriesExceeded,
+            "spent its retries",
+        )
+        .await
+        .unwrap();
+
+    apply_when_final(&db, replacement.id).await.unwrap();
+    let letter = dead_letter_message::Entity::find()
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(letter.resolved);
+}
+
 #[tokio::test]
 async fn an_immediate_rejudge_queues_both_rows_with_no_owner() {
     let (_pg, db) = crate::test_support::postgres().await;

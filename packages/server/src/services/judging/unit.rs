@@ -323,14 +323,17 @@ fn recovered(alias: &str) -> String {
 }
 
 /// SQL: the dead letter `d` is one that its submission's current judgement
-/// `j` settles once its verdict stands: the submission's own letter, or an
-/// operation task that ran for one of its judgements (a lost attempt, or an
+/// `j` settles once its verdict stands: the submission's own letter, `j`'s
+/// own (filed while it was not current: a deferred rejudge, or a replacement
+/// of the submission's result), or an operation task that ran for one of its judgements (a lost attempt, or an
 /// operation the attempt that stands re-ran).
 fn settled_by_submission(d: &str, j: &str) -> String {
     format!(
         "{d}.submission_id = {j}.submission_id \
-         AND ({d}.message_id = {submission} OR {d}.direction = '{operation}')",
+         AND ({d}.message_id = {submission} OR {d}.message_id = {judgement} \
+              OR {d}.direction = '{operation}')",
         submission = DlqSubject::Submission(0).sql_message_id(&format!("{j}.submission_id")),
+        judgement = DlqSubject::Judgement(0).sql_message_id(&format!("{j}.id")),
         operation = common::DlqMessageType::OperationTask.as_str(),
     )
 }
@@ -583,8 +586,10 @@ pub(crate) fn claim_statement(
         None => ("NULL".to_string(), rows),
     };
     let order = match unit {
-        // Live submissions and immediate rejudges go before deferred ones.
-        Unit::Judgement => "u.is_current DESC, u.created_at",
+        // Live submissions and replacements of a submission's result, in
+        // arrival order, go before deferred rejudges. The claim index
+        // (`idx_submission_judgement_claim`) is on this order.
+        Unit::Judgement => "(u.is_current OR u.apply_when_final) DESC, u.created_at",
         Unit::CodeRun => "u.created_at",
     };
     let (columns, joins) = match unit {
@@ -964,6 +969,24 @@ async fn requeue(
         }
     };
     Ok(txn.execute_raw(statement).await?.rows_affected())
+}
+
+/// Queues the locked replacement of a submission's result `judgement_id`
+/// again, at a fresh epoch, to be judged on the inputs as they are now: it
+/// was judged on inputs the problem has changed since, so its result cannot
+/// replace the submission's. It still replaces the result once it is final.
+pub(super) async fn judge_replacement_again(
+    txn: &DatabaseTransaction,
+    judgement_id: i32,
+) -> Result<(), DbErr> {
+    requeue(txn, Unit::Judgement, &[judgement_id], Requeue::HandedBack).await?;
+    txn.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "UPDATE submission_judgement SET apply_when_final = TRUE WHERE id = $1",
+        [judgement_id.into()],
+    ))
+    .await?;
+    Ok(())
 }
 
 /// Requeues every in-flight unit `server_id` owns without spending a retry,
