@@ -2693,7 +2693,7 @@ async fn timed(
 /// what it takes and what the fleet blocks, never the length of the queue.
 /// With nothing blocked, or only a language no checker compiles in (a
 /// disabled language plugin, a common standing state), it reads the same
-/// rows at 1 queued unit as at 20,000. Only a blocked key a problem may need
+/// rows at 5,000 queued units as at 20,000. Only a blocked key a problem may need
 /// (its type, its checker format, a checker's language) has it read the
 /// problems of the queue, at most one probe of each unit's submission.
 /// Measured by the rows its plan reads, not its estimated cost; it runs
@@ -2705,6 +2705,8 @@ async fn the_claim_reads_what_it_takes_however_long_the_queue() {
     // What the claim may read beyond its first measurement while nothing a
     // problem may need is blocked: an index's growth, never a row per unit.
     const FLAT_ROWS: f64 = 100.0;
+    // The queue from which the planner takes the claim's units by its index.
+    const FLAT_FROM: i64 = 5_000;
     // What a queued unit may add while a checker's language is blocked: its
     // row and its submission's.
     const ROWS_PER_UNIT: f64 = 2.5;
@@ -2713,6 +2715,7 @@ async fn the_claim_reads_what_it_takes_however_long_the_queue() {
         |jit, loaded| super::unit::claim_statement(Unit::Judgement, "srv", TEN, loaded, jit);
     let mut queued = 1;
     let mut first = std::collections::HashMap::new();
+    let mut over = Vec::new();
     for n in [1, 1_000, 5_000, 20_000] {
         queue_copies(&bench.db, bench.seed, bench.seed_judgement, n - queued).await;
         queued = n;
@@ -2732,18 +2735,30 @@ async fn the_claim_reads_what_it_takes_however_long_the_queue() {
                 "queued {n}, {blocked:?} blocked: claim reads {rows:.0} rows, {ms:.1} ms, \
                  most in {heaviest:?}"
             );
-            let base = *first.entry(format!("{blocked:?}")).or_insert(rows);
             let allowed = match blocked {
-                Blocked::Nothing | Blocked::Language => base + FLAT_ROWS,
-                Blocked::CheckerLanguage => base + n as f64 * ROWS_PER_UNIT,
+                // A queue of a thousand rows the planner reads whole, as
+                // cheaply as by its index; from a few thousand on, it reads
+                // the units the claim takes.
+                Blocked::Nothing | Blocked::Language if n < FLAT_FROM => continue,
+                Blocked::Nothing | Blocked::Language => {
+                    *first.entry(format!("{blocked:?}")).or_insert(rows) + FLAT_ROWS
+                }
+                Blocked::CheckerLanguage => {
+                    *first.entry(format!("{blocked:?}")).or_insert(rows) + n as f64 * ROWS_PER_UNIT
+                }
             };
-            assert!(
-                rows <= allowed,
-                "the claim at {n} queued, {blocked:?} blocked, reads {rows} rows, from {base}, \
-                 most in {heaviest:?}"
-            );
+            if rows > allowed {
+                over.push(format!(
+                    "at {n} queued, {blocked:?} blocked: {rows} rows, at most {allowed}, \
+                     most in {heaviest:?}"
+                ));
+            }
         }
     }
+    assert!(
+        over.is_empty(),
+        "the claim reads more than it takes: {over:#?}"
+    );
 }
 
 /// The same statements read the problems their work names, never the whole
