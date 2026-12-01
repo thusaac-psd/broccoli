@@ -366,12 +366,12 @@ pub struct ServerRouteConfig {
 ///
 /// The handler of a shared read never learns who is asking: the request it
 /// gets carries no `auth`, no headers and no body, only the viewer's class
-/// ([`crate::types::http::SharedViewer`]: signed in or not, and the
+/// ([`crate::types::SharedViewer`]: signed in or not, and the
 /// permissions held) and whether the viewer is registered in the route's
 /// contest. The host keys the answer by exactly that request, so an answer
 /// can never depend on anything the key leaves out and no viewer is ever
 /// served another's view. A handler that needs to know the viewer for some
-/// request answers [`crate::types::http::PluginHttpResponse::per_viewer`],
+/// request answers [`crate::types::PluginHttpResponse::per_viewer`],
 /// and the host then calls it with the full request, unshared.
 #[derive(Debug, Deserialize, Serialize, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
