@@ -351,9 +351,10 @@ mod stress {
         // Public: twenty plain contestants submit outside any contest.
         let problem_id = app.create_public_problem(&admin, "Stress Problem").await;
         app.create_test_case(problem_id, &admin).await;
-        app.create_test_case_with(problem_id, "3\n10 20 30", "60", 10, false, &admin)
+        // The checker is `exact`: the answers end as the program's output does.
+        app.create_test_case_with(problem_id, "3\n10 20 30", "60\n", 10, false, &admin)
             .await;
-        app.create_test_case_with(problem_id, "1\n42", "42", 10, false, &admin)
+        app.create_test_case_with(problem_id, "1\n42", "42\n", 10, false, &admin)
             .await;
 
         let mut tokens = Vec::new();
