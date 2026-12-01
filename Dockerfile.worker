@@ -10,25 +10,16 @@ ARG USE_CN_MIRRORS=false
 ENV CARGO_NET_GIT_FETCH_WITH_CLI=true
 WORKDIR /app
 
-RUN if [ "$USE_CN_MIRRORS" = "true" ]; then \
-      mkdir -p /usr/local/cargo && \
-      printf '[source.crates-io]\nreplace-with = "rsproxy-sparse"\n\n[source.rsproxy-sparse]\nregistry = "sparse+https://rsproxy.cn/index/"\n' \
-        > /usr/local/cargo/config.toml; \
-    fi
+COPY release/image/cn-mirrors.sh /usr/local/lib/broccoli/cn-mirrors.sh
+RUN . /usr/local/lib/broccoli/cn-mirrors.sh && cn_cargo
 
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
-    if [ "$USE_CN_MIRRORS" = "true" ]; then \
-      export RUSTUP_DIST_SERVER=https://mirrors.tuna.tsinghua.edu.cn/rustup \
-        RUSTUP_UPDATE_ROOT=https://mirrors.tuna.tsinghua.edu.cn/rustup/rustup; \
-    fi && \
-    cargo install cargo-chef --version 0.1.73 --locked
+    . /usr/local/lib/broccoli/cn-mirrors.sh && \
+    retry 5 cargo install cargo-chef --version 0.1.73 --locked
 
 COPY . .
-RUN if [ "$USE_CN_MIRRORS" = "true" ]; then \
-      export RUSTUP_DIST_SERVER=https://mirrors.tuna.tsinghua.edu.cn/rustup \
-        RUSTUP_UPDATE_ROOT=https://mirrors.tuna.tsinghua.edu.cn/rustup/rustup; \
-    fi && \
+RUN . /usr/local/lib/broccoli/cn-mirrors.sh && install_pinned_toolchain && \
     cargo chef prepare --recipe-path recipe.json
 
 FROM ${RUST_IMAGE} AS rust-builder
@@ -47,51 +38,38 @@ ARG MUSL_TARGET=x86_64-unknown-linux-musl
 # (bookworm base here uses deb822 sources; runtime stages below are focal.)
 # cmake + clang/libclang are for aws-lc-sys (worker's rustls/aws-lc-rs TLS
 # provider) which compiles C/asm crypto under the musl target.
+COPY release/image/cn-mirrors.sh /usr/local/lib/broccoli/cn-mirrors.sh
 # hadolint ignore=DL3008
-RUN if [ "$USE_CN_MIRRORS" = "true" ]; then \
-      sed -i 's|deb.debian.org|mirrors.tuna.tsinghua.edu.cn|g; s|security.debian.org|mirrors.tuna.tsinghua.edu.cn|g' /etc/apt/sources.list.d/debian.sources; \
-    fi && \
-    apt-get update && \
+RUN . /usr/local/lib/broccoli/cn-mirrors.sh && cn_apt && \
+    retry 3 apt-get update && \
     apt-get install -y --no-install-recommends musl-tools cmake clang libclang-dev && \
     rm -rf /var/lib/apt/lists/*
 
-RUN if [ "$USE_CN_MIRRORS" = "true" ]; then \
-      mkdir -p /usr/local/cargo && \
-      printf '[source.crates-io]\nreplace-with = "rsproxy-sparse"\n\n[source.rsproxy-sparse]\nregistry = "sparse+https://rsproxy.cn/index/"\n' \
-        > /usr/local/cargo/config.toml; \
-    fi
+RUN . /usr/local/lib/broccoli/cn-mirrors.sh && cn_cargo
 
 COPY --from=chef /usr/local/cargo/bin/cargo-chef /usr/local/cargo/bin/cargo-chef
 COPY --from=chef /app/recipe.json recipe.json
 COPY rust-toolchain.toml rust-toolchain.toml
+# The recipe carries only the workspace members' manifests; a crate the root
+# manifest reaches only through [patch] (third_party/) must be in place
+# before cook, or cargo finds no package at the patch path.
+COPY third_party third_party
 
 # rust-toolchain.toml pins the active toolchain (nightly) from this point on,
 # so the musl target must be added HERE (not earlier, before the pin is in
 # place) or it lands on the base image's default toolchain instead of the
 # pinned one, and every later --target build fails with a missing target.
-RUN if [ "$USE_CN_MIRRORS" = "true" ]; then \
-      export RUSTUP_DIST_SERVER=https://mirrors.tuna.tsinghua.edu.cn/rustup \
-        RUSTUP_UPDATE_ROOT=https://mirrors.tuna.tsinghua.edu.cn/rustup/rustup; \
-    fi && \
-    rustup target add "$MUSL_TARGET"
+RUN . /usr/local/lib/broccoli/cn-mirrors.sh && install_pinned_toolchain "$MUSL_TARGET"
 
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
     --mount=type=cache,target=/app/target \
-    if [ "$USE_CN_MIRRORS" = "true" ]; then \
-      export RUSTUP_DIST_SERVER=https://mirrors.tuna.tsinghua.edu.cn/rustup \
-        RUSTUP_UPDATE_ROOT=https://mirrors.tuna.tsinghua.edu.cn/rustup/rustup; \
-    fi && \
     cargo chef cook --release --locked --recipe-path recipe.json --target "$MUSL_TARGET" --package worker --package broccoli-compare
 
 COPY . .
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
     --mount=type=cache,target=/app/target \
-    if [ "$USE_CN_MIRRORS" = "true" ]; then \
-      export RUSTUP_DIST_SERVER=https://mirrors.tuna.tsinghua.edu.cn/rustup \
-        RUSTUP_UPDATE_ROOT=https://mirrors.tuna.tsinghua.edu.cn/rustup/rustup; \
-    fi && \
     if [ -n "$CARGO_BUILD_RUSTFLAGS" ]; then \
       export RUSTFLAGS="$CARGO_BUILD_RUSTFLAGS"; \
     fi && \
@@ -120,11 +98,10 @@ ARG ISOLATE_REPO=https://github.com/ioi/isolate.git
 ARG ISOLATE_REPO_CN_MIRROR=
 ARG USE_CN_MIRRORS=false
 WORKDIR /tmp/isolate
+COPY release/image/cn-mirrors.sh /usr/local/lib/broccoli/cn-mirrors.sh
 
 # hadolint ignore=DL3008
-RUN if [ "$USE_CN_MIRRORS" = "true" ]; then \
-      sed -i 's|archive.ubuntu.com|mirrors.tuna.tsinghua.edu.cn|g; s|security.ubuntu.com|mirrors.tuna.tsinghua.edu.cn|g' /etc/apt/sources.list; \
-    fi && \
+RUN . /usr/local/lib/broccoli/cn-mirrors.sh && cn_apt && \
     ( apt-get update || ( \
       sed -i 's|archive.ubuntu.com|old-releases.ubuntu.com|g; s|security.ubuntu.com|old-releases.ubuntu.com|g' /etc/apt/sources.list && \
       apt-get update ) ) && \
@@ -152,11 +129,9 @@ RUN if [ "$USE_CN_MIRRORS" = "true" ]; then \
 # allocates by default.
 # Keep this in step with release/native/config/isolate.conf and
 # .github/actions/setup-isolate.
-RUN isolate_repo="$ISOLATE_REPO" && \
-    if [ "$USE_CN_MIRRORS" = "true" ] && [ -n "$ISOLATE_REPO_CN_MIRROR" ]; then \
-      isolate_repo="$ISOLATE_REPO_CN_MIRROR"; \
-    fi && \
-    git clone --branch "$ISOLATE_VERSION" --depth 1 "$isolate_repo" . && \
+RUN . /usr/local/lib/broccoli/cn-mirrors.sh && \
+    isolate_repo="$(cn_choose "$ISOLATE_REPO" "$ISOLATE_REPO_CN_MIRROR")" && \
+    retry 3 git clone --branch "$ISOLATE_VERSION" --depth 1 "$isolate_repo" . && \
     make isolate isolate-cg-keeper && \
     mkdir -p /out/isolate/usr/local/bin /out/isolate/usr/local/sbin /out/isolate/usr/local/etc /out/isolate/usr/local/share/isolate && \
     install -m 4755 isolate /out/isolate/usr/local/bin/isolate && \
@@ -196,10 +171,9 @@ LABEL org.opencontainers.image.title="Broccoli Worker" \
       org.opencontainers.image.documentation="https://github.com/THUSAAC-PSD/broccoli/blob/main/docs/build.md" \
       org.opencontainers.image.created="${CREATED}"
 
+COPY release/image/cn-mirrors.sh /usr/local/lib/broccoli/cn-mirrors.sh
 # hadolint ignore=DL3008
-RUN if [ "$USE_CN_MIRRORS" = "true" ]; then \
-      sed -i 's|archive.ubuntu.com|mirrors.tuna.tsinghua.edu.cn|g; s|security.ubuntu.com|mirrors.tuna.tsinghua.edu.cn|g' /etc/apt/sources.list; \
-    fi && \
+RUN . /usr/local/lib/broccoli/cn-mirrors.sh && cn_apt && \
     ( apt-get update || ( \
       sed -i 's|archive.ubuntu.com|old-releases.ubuntu.com|g; s|security.ubuntu.com|old-releases.ubuntu.com|g' /etc/apt/sources.list && \
       apt-get update ) ) && \
@@ -311,7 +285,8 @@ RUN ( apt-get update || ( \
 # (keeps the language; JDK for kotlinc is inherited from runtime-icpc). It goes
 # under /usr: the sandbox mounts /usr but not /opt, so a compiler under /opt is
 # invisible to the compile step.
-RUN curl -fsSL -o /tmp/kotlin.zip \
+RUN . /usr/local/lib/broccoli/cn-mirrors.sh && \
+    retry 3 curl -fsSL -o /tmp/kotlin.zip \
       "https://github.com/JetBrains/kotlin/releases/download/v${KOTLIN_VERSION}/kotlin-compiler-${KOTLIN_VERSION}.zip" && \
     unzip -q /tmp/kotlin.zip -d /usr/local/lib && \
     rm /tmp/kotlin.zip && \

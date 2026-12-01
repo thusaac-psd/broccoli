@@ -551,7 +551,7 @@ mod tests {
             &metrics,
             &SubmissionStatus::Queued,
             &SubmissionStatus::Pending,
-            "ioi",
+            "beta",
             1.5,
         );
 
@@ -564,7 +564,7 @@ mod tests {
         for (label_name, label_value) in [
             ("from", "Queued"),
             ("to", "Pending"),
-            ("problem_type", "ioi"),
+            ("problem_type", "beta"),
         ] {
             assert!(
                 transition_duration.get_metric().iter().any(|metric| metric

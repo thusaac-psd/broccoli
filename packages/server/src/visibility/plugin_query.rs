@@ -822,13 +822,13 @@ mod tests {
 
     #[test]
     fn a_scoped_querier_governs_its_types_and_unknown_scopes_only() {
-        let scoped = QuerierScope::ContestTypes(types(&["icpc"]));
-        assert!(scoped.governs(&in_contest(Some("icpc"))));
-        assert!(!scoped.governs(&in_contest(Some("ioi"))));
+        let scoped = QuerierScope::ContestTypes(types(&["alpha"]));
+        assert!(scoped.governs(&in_contest(Some("alpha"))));
+        assert!(!scoped.governs(&in_contest(Some("beta"))));
         assert!(!scoped.governs(&in_contest(None)));
         assert!(scoped.governs(&ResourceScope::Unknown));
         for scope in [
-            in_contest(Some("ioi")),
+            in_contest(Some("beta")),
             in_contest(None),
             ResourceScope::Unknown,
         ] {
@@ -839,16 +839,16 @@ mod tests {
     #[test]
     fn blind_covers_what_the_missing_plugins_govern_with_why() {
         let disabled = PluginOutage::Disabled {
-            plugin_id: "icpc".into(),
+            plugin_id: "alpha".into(),
         };
         let mut blind = Blind::default();
         assert!(blind.covers(&ResourceScope::Unknown).is_none());
-        blind.add(Some(vec!["icpc".into()]), disabled.clone(), &[]);
+        blind.add(Some(vec!["alpha".into()]), disabled.clone(), &[]);
         assert_eq!(
-            blind.covers(&in_contest(Some("icpc"))),
+            blind.covers(&in_contest(Some("alpha"))),
             Some(disabled.clone())
         );
-        assert_eq!(blind.covers(&in_contest(Some("ioi"))), None);
+        assert_eq!(blind.covers(&in_contest(Some("beta"))), None);
         assert_eq!(
             blind.covers(&ResourceScope::Unknown),
             Some(disabled.clone())
@@ -858,7 +858,7 @@ mod tests {
             blind.covers(&in_contest(None)),
             Some(PluginOutage::Unavailable)
         );
-        assert_eq!(blind.covers(&in_contest(Some("icpc"))), Some(disabled));
+        assert_eq!(blind.covers(&in_contest(Some("alpha"))), Some(disabled));
     }
 
     use std::collections::HashMap;

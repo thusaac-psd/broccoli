@@ -2747,14 +2747,14 @@ mod tests {
         // inherited `true` must survive whichever order the rows arrive in, and
         // the position must come from the more specific scope.
         let problem_row = EnablementRow {
-            plugin_id: "cooldown".to_string(),
+            plugin_id: "gamma".to_string(),
             namespace: "main".to_string(),
             scope: ConfigScope::Problem,
             enabled: Some(true),
             position: 5,
         };
         let cp_row = EnablementRow {
-            plugin_id: "cooldown".to_string(),
+            plugin_id: "gamma".to_string(),
             namespace: "main".to_string(),
             scope: ConfigScope::ContestProblem,
             enabled: None,
@@ -2765,7 +2765,7 @@ mod tests {
         let reverse = merge_resource_enablements([cp_row, problem_row]);
 
         assert_eq!(forward, reverse);
-        assert_eq!(forward.get("cooldown"), Some(&10));
+        assert_eq!(forward.get("gamma"), Some(&10));
     }
 
     #[test]
@@ -2773,14 +2773,14 @@ mod tests {
         // An explicit `false` at the more specific scope must win over an
         // inherited `true`, in either arrival order.
         let problem_row = EnablementRow {
-            plugin_id: "cooldown".to_string(),
+            plugin_id: "gamma".to_string(),
             namespace: "main".to_string(),
             scope: ConfigScope::Problem,
             enabled: Some(true),
             position: 5,
         };
         let cp_row = EnablementRow {
-            plugin_id: "cooldown".to_string(),
+            plugin_id: "gamma".to_string(),
             namespace: "main".to_string(),
             scope: ConfigScope::ContestProblem,
             enabled: Some(false),
@@ -2791,7 +2791,7 @@ mod tests {
         let reverse = merge_resource_enablements([cp_row, problem_row]);
 
         assert_eq!(forward, reverse);
-        assert!(!forward.contains_key("cooldown"));
+        assert!(!forward.contains_key("gamma"));
     }
 
     #[test]
@@ -2800,14 +2800,14 @@ mod tests {
         // when either namespace is on, and position is the min across the
         // scope's namespaces.
         let a = EnablementRow {
-            plugin_id: "cooldown".to_string(),
+            plugin_id: "gamma".to_string(),
             namespace: "a".to_string(),
             scope: ConfigScope::Problem,
             enabled: Some(false),
             position: 3,
         };
         let b = EnablementRow {
-            plugin_id: "cooldown".to_string(),
+            plugin_id: "gamma".to_string(),
             namespace: "b".to_string(),
             scope: ConfigScope::Problem,
             enabled: Some(true),
@@ -2818,7 +2818,7 @@ mod tests {
         let reverse = merge_resource_enablements([b, a]);
 
         assert_eq!(forward, reverse);
-        assert_eq!(forward.get("cooldown"), Some(&3));
+        assert_eq!(forward.get("gamma"), Some(&3));
     }
 
     /// The plugin-wide row decides a namespace no narrower row decides, as
@@ -2827,7 +2827,7 @@ mod tests {
     #[test]
     fn merge_resource_enablements_reads_the_plugin_wide_row_last() {
         let row = |scope, enabled| EnablementRow {
-            plugin_id: "cooldown".to_string(),
+            plugin_id: "gamma".to_string(),
             namespace: "main".to_string(),
             scope,
             enabled,
@@ -2837,12 +2837,12 @@ mod tests {
             row(ConfigScope::Plugin, Some(true)),
             row(ConfigScope::Problem, None),
         ]);
-        assert!(on.contains_key("cooldown"));
+        assert!(on.contains_key("gamma"));
         let off = merge_resource_enablements([
             row(ConfigScope::Plugin, Some(true)),
             row(ConfigScope::Contest, Some(false)),
         ]);
-        assert!(!off.contains_key("cooldown"));
+        assert!(!off.contains_key("gamma"));
     }
 
     #[tokio::test]
@@ -3240,7 +3240,7 @@ mod tests {
     async fn resource_scoped_hook_fires_when_plugin_is_in_enablements() {
         let registry = new_shared_registry();
         let hook = Arc::new(MockHook::new(
-            "cooldown",
+            "gamma",
             "test",
             HookAction::Reject("RAN".into()),
         ));
@@ -3252,7 +3252,7 @@ mod tests {
         );
 
         let mut enabled = HashMap::new();
-        enabled.insert("cooldown".to_string(), 0);
+        enabled.insert("gamma".to_string(), 0);
         let result = dispatch_hooks(
             "test",
             serde_json::json!({}),
@@ -3270,7 +3270,7 @@ mod tests {
     async fn resource_scoped_hook_skipped_when_no_enablements() {
         let registry = new_shared_registry();
         let hook = Arc::new(MockHook::new(
-            "cooldown",
+            "gamma",
             "test",
             HookAction::Reject("RAN".into()),
         ));
@@ -3297,21 +3297,18 @@ mod tests {
     #[test]
     fn contest_type_owner_is_enabled_ahead_of_opt_in_plugins() {
         let mut enabled = HashMap::new();
-        enabled.insert("cooldown".to_string(), 0);
-        add_contest_type_owner(&mut enabled, Some("codelink-bracket"));
-        assert_eq!(
-            enabled.get("codelink-bracket"),
-            Some(&CONTEST_TYPE_OWNER_POSITION)
-        );
-        assert_eq!(enabled.get("cooldown"), Some(&0));
+        enabled.insert("gamma".to_string(), 0);
+        add_contest_type_owner(&mut enabled, Some("zeta"));
+        assert_eq!(enabled.get("zeta"), Some(&CONTEST_TYPE_OWNER_POSITION));
+        assert_eq!(enabled.get("gamma"), Some(&0));
     }
 
     #[test]
     fn contest_type_owner_keeps_a_position_set_by_config() {
         let mut enabled = HashMap::new();
-        enabled.insert("codelink-bracket".to_string(), 5);
-        add_contest_type_owner(&mut enabled, Some("codelink-bracket"));
-        assert_eq!(enabled.get("codelink-bracket"), Some(&5));
+        enabled.insert("zeta".to_string(), 5);
+        add_contest_type_owner(&mut enabled, Some("zeta"));
+        assert_eq!(enabled.get("zeta"), Some(&5));
     }
 
     #[test]
@@ -3325,7 +3322,7 @@ mod tests {
     async fn resource_scoped_hook_skipped_when_plugin_not_in_enablements() {
         let registry = new_shared_registry();
         let hook = Arc::new(MockHook::new(
-            "cooldown",
+            "gamma",
             "test",
             HookAction::Reject("RAN".into()),
         ));

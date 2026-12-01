@@ -12,8 +12,6 @@ import type {
 export interface PluginRegistryContextValue {
   plugins: Map<string, ActivePluginManifest>;
   components: ComponentBundle;
-  // TODO: consider appending plugin name to route config,
-  // e.g. RouteConfig & { pluginName: string }
   routes: RouteConfig[];
   isLoading: boolean;
   loadPlugin: (

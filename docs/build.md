@@ -88,10 +88,35 @@ DOCKER_BUILDKIT=1 docker build -f Dockerfile.server -t broccoli-server:cn \
   .
 ```
 
-When `USE_CN_MIRRORS=true`, the Rust stages switch Cargo to rsproxy and Rustup
-to TUNA, Debian utility stages use the TUNA Debian mirror, and the Node builder
-uses the npmmirror npm registry for pnpm installs. Worker builds can also point
-the isolate source checkout at an operator-controlled mirror:
+`release/image/cn-mirrors.sh` holds every mirror setting, and both Dockerfiles
+source it in each step that fetches. When `USE_CN_MIRRORS=true`:
+
+- Cargo and Rustup use rsproxy. Rustup installs the toolchain
+  `rust-toolchain.toml` pins, a dated nightly, which TUNA's rustup mirror does
+  not carry.
+- apt uses the TUNA mirror, for the Debian build stages and the Ubuntu worker
+  stages alike.
+- npm, pnpm and corepack's pnpm download use the npmmirror registry.
+
+Toolchain, crate, apt, pnpm and isolate downloads retry a few times, so a mirror
+that answers an error for a moment costs a retry, not the build.
+`release/test/cn_mirrors_test.sh` checks that the rustup mirror carries the
+pinned toolchain.
+
+Some downloads come only from GitHub and have no mirror setting:
+
+- the isolate source, unless `ISOLATE_REPO_CN_MIRROR` names a mirror;
+- the Kotlin compiler in the `runtime-full` worker target.
+
+A build host with no route to GitHub must set `ISOLATE_REPO_CN_MIRROR`, and
+build `runtime-icpc` or `runtime-base` instead of `runtime-full`, or pre-seed
+those downloads. Every build host also needs a Docker registry mirror for the
+base images, as below.
+
+The base images come from Docker Hub and, for the server's runtime,
+`gcr.io/distroless`; point the Docker daemon at a registry mirror, or pass
+`RUNTIME_IMAGE` for the server. Worker builds can point the isolate source
+checkout at an operator-controlled mirror:
 
 ```bash
 DOCKER_BUILDKIT=1 docker build -f Dockerfile.worker --target runtime-icpc \

@@ -102,6 +102,12 @@ pub fn resolve_schema_includes_with(
                 })?;
             ns.properties = properties;
         }
+        if let Some(why) = ns.checker_source_mismatch() {
+            return Err(PluginError::LoadFailed(format!(
+                "config namespace '{ns_name}' sets checker_source, but its schema does not \
+                 declare the shape the host stores checker sources in: {why}"
+            )));
+        }
     }
     Ok(())
 }
@@ -237,6 +243,40 @@ mod tests {
              [config.b]\nscopes = [\"problem\"]\nchecker_source = true\n",
         );
         assert!(two.is_err());
+    }
+
+    #[test]
+    fn a_checker_source_schema_must_declare_the_files_the_host_reads() {
+        let resolved = |namespaces: &str| {
+            let mut manifest = with_namespaces(namespaces).unwrap();
+            resolve_schema_includes_with(&mut manifest, |_| Err("no files".into()))
+        };
+        let header = "[config.sources]\nscopes = [\"problem\"]\nchecker_source = true\n";
+        let files = "[config.sources.properties.files]\ntype = \"array\"\n\
+                     [config.sources.properties.files.items]\ntype = \"object\"\n\
+                     required = [\"filename\", \"content\"]\n\
+                     [config.sources.properties.files.items.properties.filename]\ntype = \"string\"\n";
+        let content =
+            "[config.sources.properties.files.items.properties.content]\ntype = \"string\"\n";
+
+        assert!(resolved(&format!("{header}{files}{content}")).is_ok());
+        let refused = |toml: String, why: &str| {
+            let err = resolved(&toml).expect_err(why).to_string();
+            assert!(err.contains(why), "{err}");
+        };
+        refused(header.to_string(), "declares no `files`");
+        refused(format!("{header}{files}"), "declare no `content`");
+        refused(
+            format!("{header}{files}{}", content.replace("string", "integer")),
+            "`content` is a integer",
+        );
+        refused(
+            format!(
+                "{header}{}{content}",
+                files.replace("required = [\"filename\", \"content\"]\n", "")
+            ),
+            "do not require `filename`",
+        );
     }
 
     const SQL_PLUGIN: &str = r#"

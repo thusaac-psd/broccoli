@@ -25,6 +25,20 @@ pub struct BootstrapConfig {
     pub problem_type: Option<String>,
 }
 
+impl BootstrapConfig {
+    /// The run's overrides, else the types `scenario` is written for.
+    pub fn for_scenario(
+        scenario: &crate::scenarios::ScenarioSet,
+        contest_type: Option<String>,
+        problem_type: Option<String>,
+    ) -> Self {
+        Self {
+            contest_type: contest_type.or(scenario.contest_type.map(str::to_string)),
+            problem_type: problem_type.or(scenario.problem_type.map(str::to_string)),
+        }
+    }
+}
+
 pub async fn bootstrap(
     client: &Client,
     scenarios: &[Scenario],
@@ -207,7 +221,10 @@ pub(crate) fn contest_label(index: usize) -> String {
     }
 }
 
-fn resolve_contest_type(
+/// The contest type a run judges under: the override if given, else the
+/// first contest type (by name) the server lists as judging practice, since
+/// a scenario's submissions are ordinary ones such a type judges.
+pub(crate) fn resolve_contest_type(
     registries: &RegistriesResponse,
     override_value: Option<&str>,
 ) -> StressResult<String> {
@@ -215,13 +232,12 @@ fn resolve_contest_type(
         "contest_type",
         &registries.contest_types,
         override_value,
-        "icpc",
-        empty_contest_types_hint,
+        Unnamed::FirstOf(&registries.practice_contest_types),
     )
 }
 
 /// The problem's default contest type: the contest's own when it judges
-/// practice, else a type that does, since the server accepts only those.
+/// practice, else the first that does, since the server accepts only those.
 pub(crate) fn resolve_practice_type(
     registries: &RegistriesResponse,
     contest_type: &str,
@@ -237,11 +253,13 @@ pub(crate) fn resolve_practice_type(
         "practice_contest_type",
         &registries.practice_contest_types,
         None,
-        "icpc",
-        empty_contest_types_hint,
+        Unnamed::FirstOf(&registries.practice_contest_types),
     )
 }
 
+/// The problem type of the created problems: the override if given, else
+/// the server's only problem type. With several and no override the run asks
+/// for one: a problem type decides what a solution is, so no default is safe.
 pub(crate) fn resolve_problem_type(
     registries: &RegistriesResponse,
     override_value: Option<&str>,
@@ -250,65 +268,66 @@ pub(crate) fn resolve_problem_type(
         "problem_type",
         &registries.problem_types,
         override_value,
-        "batch",
-        empty_problem_types_hint,
+        Unnamed::OnlyOne,
     )
 }
 
-/// Pick the type to bootstrap with: the override if given, else `preferred`
-/// (the type the A+B fixtures and their expected verdicts are written for),
-/// else the only registered type. With several registered and no preferred
-/// one, ask for an override instead of guessing: a format such as a
-/// tournament bracket rejects ordinary submissions, so "the first one listed"
-/// can make every submission fail.
+/// What [`resolve_type`] picks when no type is named.
+enum Unnamed<'a> {
+    /// The first of these, by name.
+    FirstOf(&'a [String]),
+    /// The only registered type.
+    OnlyOne,
+}
+
+/// The type to bootstrap with: the override (the run's or the scenario's) if
+/// given and registered, else what `unnamed` picks from the server's
+/// registries. Nothing here names a type: every one comes from the server or
+/// the run.
 fn resolve_type(
     label: &str,
     available: &[String],
     override_value: Option<&str>,
-    preferred: &str,
-    empty_hint: fn() -> &'static str,
+    unnamed: Unnamed<'_>,
 ) -> StressResult<String> {
+    let flag = label.replace('_', "-");
     if let Some(requested) = override_value {
         if available.iter().any(|t| t == requested) {
             return Ok(requested.to_string());
         }
         return Err(StressError::Other(anyhow::anyhow!(
-            "{label} override `{requested}` is not registered on the server. \
+            "{label} `{requested}` is not registered on the server. \
              Available {label}s: [{}]. {}",
             available.join(", "),
-            empty_hint(),
+            EMPTY_REGISTRIES_HINT,
         )));
     }
 
-    if available.iter().any(|t| t == preferred) {
-        return Ok(preferred.to_string());
-    }
-    if let [only] = available {
-        return Ok(only.clone());
-    }
-    if !available.is_empty() {
-        return Err(StressError::Other(anyhow::anyhow!(
-            "`{preferred}` is not registered and several {label}s are; pass --{} to choose one of: [{}]",
-            label.replace('_', "-"),
+    let picked = match unnamed {
+        Unnamed::FirstOf(candidates) => candidates.iter().min().cloned(),
+        Unnamed::OnlyOne => match available {
+            [only] => Some(only.clone()),
+            [] => None,
+            _ => {
+                return Err(StressError::Other(anyhow::anyhow!(
+                    "several {label}s are registered; pass --{flag} (or set `{label}` in \
+                     the scenario) to choose one of: [{}]",
+                    available.join(", "),
+                )));
+            }
+        },
+    };
+    picked.ok_or_else(|| {
+        StressError::Other(anyhow::anyhow!(
+            "no {label} to choose on the server (registered: [{}]). {}",
             available.join(", "),
-        )));
-    }
-
-    Err(StressError::Other(anyhow::anyhow!(
-        "no {label}s registered on the server. {}",
-        empty_hint(),
-    )))
+            EMPTY_REGISTRIES_HINT,
+        ))
+    })
 }
 
-fn empty_contest_types_hint() -> &'static str {
-    "Load a contest plugin (e.g. `icpc` or `ioi`) plus `batch-evaluator` so \
-     the server's plugin registries are populated, then re-run the stress test."
-}
-
-fn empty_problem_types_hint() -> &'static str {
-    "Load `batch-evaluator` (and a contest plugin such as `icpc`) so the \
-     server's plugin registries are populated, then re-run the stress test."
-}
+const EMPTY_REGISTRIES_HINT: &str = "Enable plugins that provide the scenario's contest type, \
+     problem type, languages and checker formats, then re-run the stress test.";
 
 pub(crate) fn build_create_problem_request(
     scenario: &Scenario,
@@ -352,90 +371,78 @@ mod tests {
         names.iter().map(|n| n.to_string()).collect()
     }
 
-    fn hint() -> &'static str {
-        "hint"
+    fn registries(
+        contest_types: &[&str],
+        practice: &[&str],
+        problem_types: &[&str],
+    ) -> RegistriesResponse {
+        RegistriesResponse {
+            problem_types: types(problem_types),
+            checker_formats: vec![],
+            default_checker_format: None,
+            contest_types: types(contest_types),
+            practice_contest_types: types(practice),
+            languages: vec![],
+            evaluators: vec![],
+            contest_type_handlers: vec![],
+            hooks: vec![],
+        }
     }
 
     #[test]
-    fn the_fixture_type_wins_over_whatever_sorts_first() {
-        let available = types(&["codelink-bracket", "codelink-qualifier", "icpc", "ioi"]);
-        let picked = resolve_type("contest_type", &available, None, "icpc", hint).unwrap();
-        assert_eq!(picked, "icpc");
+    fn an_unnamed_contest_type_is_the_first_that_judges_practice() {
+        let registries = registries(&["bracket", "beta", "alpha"], &["beta", "alpha"], &[]);
+        assert_eq!(resolve_contest_type(&registries, None).unwrap(), "alpha");
     }
 
     #[test]
-    fn a_single_registered_type_is_used() {
-        let picked = resolve_type("contest_type", &types(&["ioi"]), None, "icpc", hint).unwrap();
-        assert_eq!(picked, "ioi");
+    fn a_named_contest_type_is_used() {
+        let registries = registries(&["bracket", "alpha"], &["alpha"], &[]);
+        assert_eq!(
+            resolve_contest_type(&registries, Some("bracket")).unwrap(),
+            "bracket"
+        );
     }
 
     #[test]
-    fn several_types_without_the_fixture_type_need_an_override() {
-        let err = resolve_type(
-            "contest_type",
-            &types(&["codelink-bracket", "ioi"]),
-            None,
-            "icpc",
-            hint,
-        )
-        .unwrap_err()
-        .to_string();
-        assert!(err.contains("--contest-type"), "{err}");
+    fn a_named_type_the_server_lacks_is_refused() {
+        let registries = registries(&["alpha"], &["alpha"], &[]);
+        let err = resolve_contest_type(&registries, Some("missing"))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("not registered"), "{err}");
     }
 
     #[test]
     fn a_problem_defaults_to_a_contest_type_that_judges_practice() {
-        let registries = RegistriesResponse {
-            problem_types: vec![],
-            checker_formats: vec![],
-            default_checker_format: None,
-            contest_types: types(&["icpc", "ioi"]),
-            practice_contest_types: types(&["icpc"]),
-            languages: vec![],
-            evaluators: vec![],
-            contest_type_handlers: vec![],
-            hooks: vec![],
-        };
-        assert_eq!(resolve_practice_type(&registries, "icpc").unwrap(), "icpc");
-        assert_eq!(resolve_practice_type(&registries, "ioi").unwrap(), "icpc");
+        let registries = registries(&["alpha", "beta"], &["alpha"], &[]);
+        assert_eq!(
+            resolve_practice_type(&registries, "alpha").unwrap(),
+            "alpha"
+        );
+        assert_eq!(resolve_practice_type(&registries, "beta").unwrap(), "alpha");
     }
 
     #[test]
-    fn problem_type_prefers_batch_over_the_first_registered_type() {
-        let registries = RegistriesResponse {
-            problem_types: types(&["communication", "batch"]),
-            checker_formats: vec![],
-            default_checker_format: Some("lines".into()),
-            contest_types: vec![],
-            practice_contest_types: vec![],
-            languages: vec![],
-            evaluators: vec![],
-            contest_type_handlers: vec![],
-            hooks: vec![],
-        };
-        assert_eq!(resolve_problem_type(&registries, None).unwrap(), "batch");
+    fn the_only_problem_type_is_used() {
+        let registries = registries(&[], &[], &["only"]);
+        assert_eq!(resolve_problem_type(&registries, None).unwrap(), "only");
     }
 
     #[test]
-    fn ambiguous_problem_types_without_batch_need_an_override() {
-        let registries = RegistriesResponse {
-            problem_types: types(&["communication", "interactive"]),
-            checker_formats: vec![],
-            default_checker_format: Some("lines".into()),
-            contest_types: vec![],
-            practice_contest_types: vec![],
-            languages: vec![],
-            evaluators: vec![],
-            contest_type_handlers: vec![],
-            hooks: vec![],
-        };
+    fn several_problem_types_need_a_named_one() {
+        let registries = registries(&[], &[], &["problem-a", "problem-b"]);
         let error = resolve_problem_type(&registries, None)
             .unwrap_err()
             .to_string();
         assert!(error.contains("--problem-type"), "{error}");
+        assert_eq!(
+            resolve_problem_type(&registries, Some("problem-b")).unwrap(),
+            "problem-b"
+        );
     }
 
-    use crate::scenarios::SCENARIOS;
+    use crate::scenarios::builtin_scenarios;
     use serde_json::{Value, json};
     use wiremock::matchers::{method, path, path_regex};
     use wiremock::{Mock, MockServer, Request, ResponseTemplate};
@@ -474,12 +481,12 @@ mod tests {
                 let problem_type = parsed
                     .get("problem_type")
                     .and_then(|v| v.as_str())
-                    .unwrap_or("batch")
+                    .unwrap_or("problem-a")
                     .to_string();
                 let contest_type = parsed
                     .get("default_contest_type")
                     .and_then(|v| v.as_str())
-                    .unwrap_or("icpc")
+                    .unwrap_or("alpha")
                     .to_string();
                 ResponseTemplate::new(201).set_body_json(problem_json(
                     id,
@@ -549,11 +556,11 @@ mod tests {
         Mock::given(method("GET"))
             .and(path("/api/v1/plugins/registries"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "problem_types": ["batch"],
+                "problem_types": ["problem-a"],
                 "checker_formats": ["exact", "tokens-case-insensitive"],
                 "default_checker_format": "lines",
-                "contest_types": ["icpc"],
-                "practice_contest_types": ["icpc"],
+                "contest_types": ["alpha"],
+                "practice_contest_types": ["alpha"],
                 "languages": [],
                 "evaluators": [],
                 "contest_type_handlers": [],
@@ -563,22 +570,22 @@ mod tests {
             .mount(&server)
             .await;
 
-        mount_contest_creation(&server, 9001, "icpc").await;
+        mount_contest_creation(&server, 9001, "alpha").await;
         mount_contest_problem_attach(&server, 9001).await;
         let capture: &'static CapturingMatcher = Box::leak(Box::default());
         mount_problem_creation_with_capture(&server, capture).await;
         mount_test_case_creation(&server).await;
 
-        let state = bootstrap(&client, SCENARIOS, &BootstrapConfig::default())
+        let state = bootstrap(&client, builtin_scenarios(), &BootstrapConfig::default())
             .await
             .expect("bootstrap succeeds");
 
-        assert_eq!(state.contest_type, "icpc");
-        assert_eq!(state.problem_type, "batch");
+        assert_eq!(state.contest_type, "alpha");
+        assert_eq!(state.problem_type, "problem-a");
         assert_eq!(state.contest_id, 9001);
         assert!(state.owns_fixtures);
         assert_eq!(state.problem_ids_by_scenario.len(), 9);
-        for s in SCENARIOS {
+        for s in builtin_scenarios() {
             assert!(
                 state.problem_ids_by_scenario.contains_key(s.id),
                 "missing problem id for scenario `{}`",
@@ -591,7 +598,7 @@ mod tests {
 
         for body in &captured {
             let title = body.get("title").and_then(|v| v.as_str()).unwrap();
-            let scenario = SCENARIOS
+            let scenario = builtin_scenarios()
                 .iter()
                 .find(|s| title == format!("stress-test:{}", s.id))
                 .expect("captured request matches a known scenario");
@@ -615,9 +622,12 @@ mod tests {
 
             assert_eq!(
                 body.get("default_contest_type").unwrap().as_str().unwrap(),
-                "icpc"
+                "alpha"
             );
-            assert_eq!(body.get("problem_type").unwrap().as_str().unwrap(), "batch");
+            assert_eq!(
+                body.get("problem_type").unwrap().as_str().unwrap(),
+                "problem-a"
+            );
             assert_eq!(
                 body.get("checker_format").unwrap().as_str().unwrap(),
                 scenario.checker_format
@@ -633,11 +643,11 @@ mod tests {
         Mock::given(method("GET"))
             .and(path("/api/v1/plugins/registries"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "problem_types": ["batch", "interactive"],
+                "problem_types": ["problem-a", "interactive"],
                 "checker_formats": ["exact"],
                 "default_checker_format": "lines",
-                "contest_types": ["icpc", "ioi"],
-                "practice_contest_types": ["icpc"],
+                "contest_types": ["alpha", "beta"],
+                "practice_contest_types": ["alpha"],
                 "languages": [],
                 "evaluators": [],
                 "contest_type_handlers": [],
@@ -647,7 +657,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        mount_contest_creation(&server, 9002, "ioi").await;
+        mount_contest_creation(&server, 9002, "beta").await;
         mount_contest_problem_attach(&server, 9002).await;
         let capture: &'static CapturingMatcher = Box::leak(Box::default());
         mount_problem_creation_with_capture(&server, capture).await;
@@ -655,25 +665,25 @@ mod tests {
 
         let state = bootstrap(
             &client,
-            SCENARIOS,
+            builtin_scenarios(),
             &BootstrapConfig {
-                contest_type: Some("ioi".into()),
-                problem_type: None,
+                contest_type: Some("beta".into()),
+                problem_type: Some("problem-a".into()),
             },
         )
         .await
         .expect("bootstrap succeeds with valid override");
 
-        assert_eq!(state.contest_type, "ioi");
-        assert_eq!(state.problem_type, "batch");
+        assert_eq!(state.contest_type, "beta");
+        assert_eq!(state.problem_type, "problem-a");
         assert_eq!(state.contest_id, 9002);
         assert!(state.owns_fixtures);
 
         for body in capture.snapshot() {
             assert_eq!(
                 body.get("default_contest_type").unwrap().as_str().unwrap(),
-                "icpc",
-                "`ioi` judges no practice, so the problem defaults to one that does"
+                "alpha",
+                "`beta` judges no practice, so the problem defaults to one that does"
             );
         }
     }
@@ -686,11 +696,11 @@ mod tests {
         Mock::given(method("GET"))
             .and(path("/api/v1/plugins/registries"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "problem_types": ["batch"],
+                "problem_types": ["problem-a"],
                 "checker_formats": ["exact"],
                 "default_checker_format": "lines",
-                "contest_types": ["icpc"],
-                "practice_contest_types": ["icpc"],
+                "contest_types": ["alpha"],
+                "practice_contest_types": ["alpha"],
                 "languages": [],
                 "evaluators": [],
                 "contest_type_handlers": [],
@@ -702,7 +712,7 @@ mod tests {
 
         let err = bootstrap(
             &client,
-            SCENARIOS,
+            builtin_scenarios(),
             &BootstrapConfig {
                 contest_type: Some("nonsense".into()),
                 problem_type: None,
@@ -717,7 +727,7 @@ mod tests {
             "error must name the bad override; got: {msg}"
         );
         assert!(
-            msg.contains("icpc"),
+            msg.contains("alpha"),
             "error must list available types; got: {msg}"
         );
     }
@@ -729,7 +739,7 @@ mod tests {
 
         Mock::given(method("GET"))
             .and(path("/api/v1/contests/42"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(contest_json(42, Some("icpc"))))
+            .respond_with(ResponseTemplate::new(200).set_body_json(contest_json(42, Some("alpha"))))
             .expect(1)
             .mount(&server)
             .await;
@@ -759,17 +769,20 @@ mod tests {
             &client,
             42,
             Some(101),
-            SCENARIOS,
+            builtin_scenarios(),
             &BootstrapConfig::default(),
         )
         .await
         .expect("existing contest loads");
 
         assert_eq!(state.contest_id, 42);
-        assert_eq!(state.contest_type, "icpc");
+        assert_eq!(state.contest_type, "alpha");
         assert_eq!(state.problem_type, "existing");
         assert!(!state.owns_fixtures);
-        assert_eq!(state.problem_ids_by_scenario.len(), SCENARIOS.len());
+        assert_eq!(
+            state.problem_ids_by_scenario.len(),
+            builtin_scenarios().len()
+        );
         assert!(state.problem_ids_by_scenario.values().all(|id| *id == 101));
     }
 
@@ -805,14 +818,14 @@ mod tests {
             .mount(&server)
             .await;
 
-        let err = bootstrap(&client, SCENARIOS, &BootstrapConfig::default())
+        let err = bootstrap(&client, builtin_scenarios(), &BootstrapConfig::default())
             .await
             .expect_err("must fail on empty registries");
 
         let msg = format!("{}", err);
         assert!(
-            msg.contains("batch-evaluator"),
-            "error message must name `batch-evaluator` as the canonical fix; got: {msg}"
+            msg.contains("Enable plugins"),
+            "error message must say how to populate the registries; got: {msg}"
         );
         assert!(
             msg.contains("contest_type") || msg.contains("contest"),

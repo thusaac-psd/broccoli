@@ -157,7 +157,8 @@ pub fn handle_print_submission(
 
     let label = jobs::fetch_problem_label(host, contest_id, sub.problem_id)?;
 
-    let files: Vec<SourceFile> = serde_json::from_value(sub.files.clone()).unwrap_or_default();
+    let files: Vec<SourceFile> =
+        serde_json::from_value(sub.files.clone()).map_err(SdkError::from)?;
     if files.is_empty() {
         return Err(PluginHttpResponse::refuse(
             400,

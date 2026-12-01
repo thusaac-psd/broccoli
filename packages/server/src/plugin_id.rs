@@ -66,7 +66,7 @@ mod tests {
             PluginId::parse("apiError"),
             Err(InvalidPluginId::HostNamespace("apiError".into()))
         );
-        assert_eq!(PluginId::parse("ioi").unwrap().as_str(), "ioi");
+        assert_eq!(PluginId::parse("beta").unwrap().as_str(), "beta");
     }
 
     #[test]

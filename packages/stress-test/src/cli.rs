@@ -109,7 +109,7 @@ pub struct BurstArgs {
     /// In-flight submission cap during the inject phase.
     #[arg(long, default_value_t = 64)]
     pub concurrency: usize,
-    /// Comma-separated contest-type weights, e.g. `icpc:70,ioi:30`. Empty =
+    /// Comma-separated contest-type weights, e.g. `alpha:70,beta:30`. Empty =
     /// auto-pick all registered contest types with equal weight.
     #[arg(long, default_value = "")]
     pub type_weights: String,
@@ -124,7 +124,7 @@ pub struct BurstArgs {
     #[arg(long)]
     pub metrics_url: Option<String>,
     /// Number of testcases to create per scratch problem. Values >1 exercise
-    /// evaluator fanout pressure; use 20 for Signpost-class ICPC pressure.
+    /// evaluator fanout pressure; use 20 for a heavy contest problem.
     #[arg(long, default_value_t = 1)]
     pub fanout_test_cases_per_problem: usize,
     /// Optional no-semaphore or unbounded-fanout contention delta to compare
@@ -260,11 +260,20 @@ pub struct Cli {
     #[arg(long, default_value_t = 15000)]
     pub p95_budget_ms: u64,
 
+    /// The contest type to judge under. Defaults to the scenario's, else the
+    /// first contest type the server's registries list as judging practice.
     #[arg(long)]
     pub contest_type: Option<String>,
 
+    /// The problem type of the created problems. Defaults to the scenario's,
+    /// else the server's only registered problem type.
     #[arg(long)]
     pub problem_type: Option<String>,
+
+    /// A scenario directory (a `scenario.toml` and the solutions it names) to
+    /// judge instead of the built-in A+B scenario.
+    #[arg(long, value_name = "DIR")]
+    pub scenario: Option<PathBuf>,
 
     #[arg(long)]
     pub contest_id: Option<i32>,

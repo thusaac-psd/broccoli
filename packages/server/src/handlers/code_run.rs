@@ -50,8 +50,13 @@ async fn build_code_run_response(
         .await?
         .ok_or_else(|| AppError::Internal("Code run problem not found".into()))?;
 
-    let custom_tcs: Vec<CustomTestCaseInput> =
-        serde_json::from_value(cr.custom_test_cases.clone()).unwrap_or_default();
+    let custom_tcs: Vec<CustomTestCaseInput> = serde_json::from_value(cr.custom_test_cases.clone())
+        .map_err(|e| {
+            AppError::Internal(format!(
+                "Code run {} custom test cases do not parse: {e}",
+                cr.id
+            ))
+        })?;
 
     let is_running = cr.status == SubmissionStatus::Running;
     let system_error = is_system_error(&cr.status, cr.verdict.as_ref());
@@ -114,7 +119,7 @@ async fn build_code_run_response(
         None
     };
 
-    let files = files_from_json(&cr.files);
+    let files = files_from_json(&cr.files)?;
 
     Ok(CodeRunResponse {
         id: cr.id,
@@ -222,8 +227,8 @@ pub async fn run_code(
         ),
     )
     .await?;
-    let custom_tcs_json =
-        serde_json::to_value(&payload.custom_test_cases).unwrap_or(serde_json::Value::Null);
+    let custom_tcs_json = serde_json::to_value(&payload.custom_test_cases)
+        .map_err(|e| AppError::Internal(format!("Custom test cases do not serialize: {e}")))?;
 
     let now = state.clock.now();
     let language = payload.language.trim().to_string();
@@ -315,8 +320,8 @@ pub async fn run_contest_code(
     let known_languages = state.known_languages().await;
     validate_run_language(&payload.language, &known_languages)?;
 
-    let custom_tcs_json =
-        serde_json::to_value(&payload.custom_test_cases).unwrap_or(serde_json::Value::Null);
+    let custom_tcs_json = serde_json::to_value(&payload.custom_test_cases)
+        .map_err(|e| AppError::Internal(format!("Custom test cases do not serialize: {e}")))?;
 
     let language = payload.language.trim().to_string();
     let contest_type = required_contest_type(&contest_model)?;

@@ -1,0 +1,12 @@
+[package]
+name = "repo-guards"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Repository-wide guards: source scans and the crate graph, run by cargo test"
+
+[dependencies]
+serde_json.workspace = true
+
+[dev-dependencies]
+toml.workspace = true

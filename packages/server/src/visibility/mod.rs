@@ -643,7 +643,7 @@ mod tests {
             user_id,
             problem_id: 1,
             contest_id,
-            contest_type: "ioi".into(),
+            contest_type: "beta".into(),
             attempt_id: None,
             status: SubmissionStatus::Pending,
             verdict: None,

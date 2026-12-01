@@ -153,9 +153,19 @@ pub fn handle_timer(
     let Err(error) = result else {
         return Ok(());
     };
-    let retry = serde_json::from_str::<RetryPayload>(payload)
-        .map(|p| p.retry)
-        .unwrap_or(0);
+    // A first delivery carries no payload; a re-armed one carries its count.
+    let retry = match payload {
+        "" => 0,
+        raw => {
+            serde_json::from_str::<RetryPayload>(raw)
+                .map_err(|e| {
+                    SdkError::Other(format!(
+                        "timer {key}: retry payload {raw:?} does not parse ({e}); the tick failed with: {error}"
+                    ))
+                })?
+                .retry
+        }
+    };
     if retry < MAX_RETRIES {
         let next = serde_json::to_string(&RetryPayload { retry: retry + 1 })?;
         // A second after the delivery, not after the time it was due: a
