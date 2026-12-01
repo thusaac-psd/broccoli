@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 
-use common::worker::{Executor, TaskReply, TaskResult};
+use common::worker::{Executor, TaskResult};
 use plugin_core::config::PluginConfig;
 use reqwest::Client;
 use sea_orm::{
@@ -249,7 +249,7 @@ async fn spawn_worker(
             redis.clone(),
             namespace,
             std::env::temp_dir().join(format!("broccoli-e2e-worker-cache-{worker_id}")),
-            metrics,
+            metrics.clone(),
             tools_dir,
         )
         .await
@@ -294,9 +294,13 @@ async fn spawn_worker(
         in_flight,
         shutdown,
         Duration::from_secs(1),
-        move |delivery: mq::Delivery<common::worker::Task>| {
-            let (executor, reply_mq, mut paused) =
-                (executor.clone(), reply_mq.clone(), paused.clone());
+        move |delivery: mq::Delivery<common::worker::Task>, slot: worker::runtime::Slot| {
+            let (executor, reply_mq, mut paused, metrics) = (
+                executor.clone(),
+                reply_mq.clone(),
+                paused.clone(),
+                metrics.clone(),
+            );
             async move {
                 if paused.wait_for(|paused| !*paused).await.is_err() {
                     return Settlement::Abandon;
@@ -304,7 +308,11 @@ async fn spawn_worker(
                 let Ok(task) = delivery.payload else {
                     return Settlement::Ack;
                 };
-                let result = match executor.execute(task.clone()).await {
+                let executed = executor.execute(task.clone()).await;
+                // As the production consumer does: the next task runs while
+                // this result is published.
+                slot.release();
+                let result = match executed {
                     Ok(r) => r,
                     Err(e) => TaskResult {
                         task_id: task.id.clone(),
@@ -317,11 +325,20 @@ async fn spawn_worker(
                         fault: None,
                     },
                 };
-                let reply = TaskReply::Completed { result };
-                if let Err(e) = reply_mq.publish_reply(&task.reply_to, &reply).await {
-                    tracing::warn!(error = %e, "e2e worker: publishing a reply failed");
+                // Published as production publishes it: retried across an
+                // outage, and left to be redelivered if it never lands.
+                match worker::task_runner::publish_result(
+                    &task,
+                    &result,
+                    &reply_mq,
+                    &metrics,
+                    worker::task_runner::PublishRetry::default(),
+                )
+                .await
+                {
+                    Ok(()) => Settlement::Ack,
+                    Err(_) => Settlement::Abandon,
                 }
-                Settlement::Ack
             }
         },
     ));

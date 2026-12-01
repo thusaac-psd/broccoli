@@ -13,6 +13,7 @@ use common::cancel::RedisCancelChecker;
 
 use crate::metrics::{TaskMetricGuard, WorkerPermitMetricGuard, record_mq_consume};
 use crate::models::worker::Worker;
+use crate::runtime::Slot;
 use crate::task_runner::{PublishRetry, execute_task, publish_result};
 
 /// What the consume loop does with a delivery once its handler is done.
@@ -72,13 +73,17 @@ impl WorkerConsumer {
     /// The consume loop in `crate::runtime` stops reading the instant shutdown
     /// is signaled, so a delivery handed to this is always run to completion
     /// during the drain window.
-    pub async fn run_task(&self, delivery: Delivery<Task>) -> Settlement {
-        let _worker_permit_guard = WorkerPermitMetricGuard::new(&self.metrics, &self.worker_id);
-        self.process_delivery(delivery).await
+    pub async fn run_task(&self, delivery: Delivery<Task>, slot: Slot) -> Settlement {
+        self.process_delivery(delivery, slot).await
     }
 
-    #[tracing::instrument(skip(self, delivery), fields(job_id, task_type, executor))]
-    pub async fn process_delivery(&self, delivery: Delivery<Task>) -> Settlement {
+    #[tracing::instrument(skip(self, delivery, slot), fields(job_id, task_type, executor))]
+    pub async fn process_delivery(&self, delivery: Delivery<Task>, slot: Slot) -> Settlement {
+        // The slot and its metric go together, once the sandbox run ends.
+        let slot = (
+            slot,
+            WorkerPermitMetricGuard::new(&self.metrics, &self.worker_id),
+        );
         let consume_start = std::time::Instant::now();
         let stream = self
             .mq
@@ -209,6 +214,9 @@ impl WorkerConsumer {
             .await
             {
                 Ok(result) => {
+                    // The result is computed: the worker takes its next task
+                    // while this one's is published and settled.
+                    drop(slot);
                     self.retry_tracker.lock().await.clear(&task_id);
                     cleanup_guard.defuse();
                     let published =
@@ -563,7 +571,7 @@ mod tests {
             .expect("op cancel key should be written");
         let d = h.deliver(&op_cancelled).await;
         assert!(matches!(
-            h.consumer.process_delivery(d).await,
+            h.consumer.process_delivery(d, Slot::standalone()).await,
             Settlement::Ack
         ));
 
@@ -573,7 +581,7 @@ mod tests {
             .expect("batch cancel key should be written");
         let d = h.deliver(&batch_cancelled).await;
         assert!(matches!(
-            h.consumer.process_delivery(d).await,
+            h.consumer.process_delivery(d, Slot::standalone()).await,
             Settlement::Ack
         ));
 
@@ -615,7 +623,8 @@ mod tests {
             .unwrap();
         let _: () = config("1").query_async(&mut h.admin).await.unwrap();
 
-        let run = tokio::spawn(async move { consumer.process_delivery(d).await });
+        let run =
+            tokio::spawn(async move { consumer.process_delivery(d, Slot::standalone()).await });
         // Wait until the publish has failed (and been retried) twice, then
         // relieve the memory pressure.
         while h.oom_rejections().await < 2 {
@@ -663,7 +672,7 @@ mod tests {
             .unwrap();
 
         assert!(matches!(
-            consumer.process_delivery(d).await,
+            consumer.process_delivery(d, Slot::standalone()).await,
             Settlement::Abandon
         ));
         assert_eq!(h.calls.load(Ordering::SeqCst), 1);
@@ -679,7 +688,7 @@ mod tests {
         t.reply_to = "gone".into();
         let d = h.deliver(&t).await;
         assert!(matches!(
-            consumer.process_delivery(d).await,
+            consumer.process_delivery(d, Slot::standalone()).await,
             Settlement::Ack
         ));
         assert_eq!(h.replies().await, 0);
@@ -722,7 +731,7 @@ mod tests {
         }
         assert!(d.is_poison());
 
-        let settlement = h.consumer.process_delivery(d).await;
+        let settlement = h.consumer.process_delivery(d, Slot::standalone()).await;
         let Settlement::DeadLetter(envelope) = settlement else {
             panic!("expected a dead letter, got {settlement:?}");
         };

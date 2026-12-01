@@ -267,9 +267,9 @@ impl WorkerRuntime {
             self.in_flight.clone(),
             shutdown.clone(),
             drain_timeout,
-            move |delivery| {
+            move |delivery, slot| {
                 let consumer = consumer.clone();
-                async move { consumer.run_task(delivery).await }
+                async move { consumer.run_task(delivery, slot).await }
             },
         )
         .await;
@@ -344,6 +344,25 @@ impl Drop for HeldGuard {
 /// Once `shutdown` is set it reads nothing more, gives buffered tasks back to
 /// their stream, and waits up to `drain_timeout` for running ones.
 #[allow(clippy::too_many_arguments)]
+/// One of the worker's `max_concurrency` places for a task's exclusive work,
+/// its sandbox run. A handler releases it once that work ends, so the worker
+/// reads its next task while this one's result is published and settled:
+/// across a WAN those round trips overlap the next task instead of preceding
+/// it. Dropped, it is released too.
+pub struct Slot {
+    _permit: Option<tokio::sync::OwnedSemaphorePermit>,
+}
+
+impl Slot {
+    /// A slot outside any consume loop, bounding nothing.
+    pub fn standalone() -> Self {
+        Self { _permit: None }
+    }
+
+    /// The exclusive work is done: the worker may take its next task.
+    pub fn release(self) {}
+}
+
 pub async fn run_consume_loop<F, Fut>(
     mq: Mq,
     tasks: GroupConsumer<Task>,
@@ -354,7 +373,7 @@ pub async fn run_consume_loop<F, Fut>(
     drain_timeout: Duration,
     handle: F,
 ) where
-    F: Fn(Delivery<Task>) -> Fut + Clone + Send + 'static,
+    F: Fn(Delivery<Task>, Slot) -> Fut + Clone + Send + 'static,
     Fut: std::future::Future<Output = Settlement> + Send + 'static,
 {
     if let Err(e) = tasks.ensure_groups().await {
@@ -447,18 +466,22 @@ pub async fn run_consume_loop<F, Fut>(
         let in_flight_guard = in_flight.guard();
         tokio::spawn(async move {
             let _in_flight = in_flight_guard;
-            let _permit = permit;
             let entry = delivery.entry.clone();
             let _held = held.release_on_drop(entry.clone());
             // A panicking handler abandons the task: it is redelivered once
             // idle, and dead-lettered once it has failed MAX_DELIVERIES times.
-            let settlement = std::panic::AssertUnwindSafe(handle(delivery))
-                .catch_unwind()
-                .await
-                .unwrap_or_else(|_| {
-                    error!(entry = %entry.id, "Task handler panicked; abandoning the task");
-                    Settlement::Abandon
-                });
+            let settlement = std::panic::AssertUnwindSafe(handle(
+                delivery,
+                Slot {
+                    _permit: Some(permit),
+                },
+            ))
+            .catch_unwind()
+            .await
+            .unwrap_or_else(|_| {
+                error!(entry = %entry.id, "Task handler panicked; abandoning the task");
+                Settlement::Abandon
+            });
             settle(&tasks, &entry, settlement).await;
         });
     }
@@ -629,7 +652,7 @@ mod tests {
             InFlightCounter::new(),
             Arc::new(AtomicBool::new(true)),
             Duration::from_secs(1),
-            |_d| async { Settlement::Ack },
+            |_d, _slot| async { Settlement::Ack },
         )
         .await;
 
@@ -669,7 +692,7 @@ mod tests {
                     InFlightCounter::new(),
                     shutdown,
                     Duration::from_secs(5),
-                    move |_d| {
+                    move |_d, _slot| {
                         let processed = Arc::clone(&processed);
                         let all_done = Arc::clone(&all_done);
                         async move {
@@ -698,6 +721,57 @@ mod tests {
         );
     }
 
+    /// With one slot, a handler that releases it once its exclusive work ends
+    /// has the worker run the next task while the first still settles: its
+    /// result's publish never delays the next task.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_released_slot_lets_the_next_task_run_while_the_first_settles() {
+        let (mq, _container) = redis_mq().await;
+        for id in ["first", "second"] {
+            mq.publish_task(&task(id), None).await.unwrap();
+        }
+        let (gate_tx, gate_rx) = tokio::sync::watch::channel(false);
+        let second_ran = Arc::new(tokio::sync::Notify::new());
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let join = tokio::spawn({
+            let (shutdown, mq, second_ran) = (shutdown.clone(), mq.clone(), second_ran.clone());
+            async move {
+                run_consume_loop(
+                    mq.clone(),
+                    mq.task_consumer("w"),
+                    1,
+                    equipped(),
+                    InFlightCounter::new(),
+                    shutdown,
+                    Duration::from_secs(5),
+                    move |d, slot| {
+                        let (mut gate, second_ran) = (gate_rx.clone(), second_ran.clone());
+                        async move {
+                            if d.payload.unwrap().id == "first" {
+                                slot.release();
+                                // Publishing its result, for as long as the
+                                // test holds the gate.
+                                let _ = gate.wait_for(|open| *open).await;
+                            } else {
+                                second_ran.notify_one();
+                            }
+                            Settlement::Ack
+                        }
+                    },
+                )
+                .await;
+            }
+        });
+        tokio::time::timeout(Duration::from_secs(30), second_ran.notified())
+            .await
+            .expect("the second task runs while the first settles");
+        gate_tx.send_replace(true);
+        shutdown.store(true, Ordering::Relaxed);
+        join.await.unwrap();
+        let depths = mq.depths(&[mq.topology().shared()]).await.unwrap();
+        assert_eq!((depths[0].unread, depths[0].pending), (0, 0));
+    }
+
     /// A worker that restarts takes back what it held before at once,
     /// without waiting out the claim threshold.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -723,7 +797,7 @@ mod tests {
                     InFlightCounter::new(),
                     shutdown,
                     Duration::from_secs(5),
-                    move |d| {
+                    move |d, _slot| {
                         let seen_tx = Arc::clone(&seen_tx);
                         async move {
                             if let Some(tx) = seen_tx.lock().unwrap().take() {
@@ -772,7 +846,7 @@ mod tests {
                     InFlightCounter::new(),
                     shutdown,
                     Duration::from_secs(5),
-                    move |_d| {
+                    move |_d, _slot| {
                         let (tools, ran, ran_without_tools, all_done) = (
                             tools.clone(),
                             ran.clone(),
@@ -827,7 +901,7 @@ mod tests {
                     InFlightCounter::new(),
                     shutdown,
                     Duration::from_secs(5),
-                    move |_d| {
+                    move |_d, _slot| {
                         let done = Arc::clone(&done);
                         async move {
                             done.notify_one();
@@ -869,7 +943,7 @@ mod tests {
                     in_flight,
                     shutdown,
                     Duration::from_secs(5),
-                    move |_d| {
+                    move |_d, _slot| {
                         let ran_tx = Arc::clone(&ran_tx);
                         async move {
                             if let Some(tx) = ran_tx.lock().unwrap().take() {
