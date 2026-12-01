@@ -1,0 +1,57 @@
+title = "XOR Stream"
+mode = "redirect"
+processes = 1
+protocol = "cms"
+time_limit_ms = 3000
+memory_limit_kb = 262144
+manager = ["manager.cpp"]
+
+[tests]
+count = 7
+
+[[solution]]
+file = "solutions/answer.cpp"
+language = "cpp"
+verdict = "Accepted"
+score = 100.0
+why = "one answer per question, 3e5 round trips on the largest tests"
+
+[[solution]]
+file = "solutions/answer.c"
+language = "c"
+verdict = "Accepted"
+score = 100.0
+why = "one answer per question"
+
+[[solution]]
+file = "solutions/answer.rs"
+language = "rust"
+verdict = "Accepted"
+score = 100.0
+why = "one answer per question"
+
+[[solution]]
+file = "solutions/answer.go"
+language = "go"
+verdict = "Accepted"
+score = 100.0
+why = "one answer per question"
+
+[[solution]]
+file = "solutions/answer.py"
+language = "python3"
+verdict = "Accepted"
+score = 100.0
+why = "one answer per question"
+
+[[solution]]
+file = "solutions/flood.cpp"
+language = "cpp"
+verdict = "WrongAnswer"
+why = "floods answers without reading: the manager decides at the first one"
+
+[[solution]]
+file = "solutions/off-by-one.cpp"
+language = "cpp"
+verdict = "WrongAnswer"
+why = "wrong on the last question of every test"
