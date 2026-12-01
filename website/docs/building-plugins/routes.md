@@ -99,12 +99,15 @@ The host reuses your visibility query's answer to the same query for up to 3
 seconds while nothing it can see has changed: the submission's row, its
 contest and phase, the viewer's registration, your plugin's configuration, a
 write one of your routes accepted (any method but `GET`, answered with a
-success), or a timer of yours that ran. A decision that a clock inside your
-plugin turns from shown to hidden for a resource it already answered about can
-show up to 3 seconds late; run that change as a timer, and it shows at once.
-When your query cannot answer in time, what it governs is withheld; its last
-answer to the same query from the past minute can only hide more, never show
-more.
+success), or a timer of yours that ran. A route write or a timer retires your
+earlier answers at once on the server it ran on; other servers show the change
+within 3 seconds. What your plugin writes from anything else (an evaluator
+callback, a hook) shows within 3 seconds everywhere, and so does a decision
+that a clock inside your plugin turns from shown to hidden for a resource it
+already answered about. When your query cannot answer in time, what it governs
+is withheld; its last answer to the same query from the past minute can only
+hide more of it, never show more, and never turns the outage into "not
+found".
 
 A contest that is not activated or already deactivated is visible to
 `contest:manage` only. A private contest is visible to its participants and to

@@ -58,9 +58,19 @@ resource (the submission, its contest, the viewer's registration). A change to
 any of them asks the plugin again. The write epoch is the one shared reads use
 (`SharedReads::write_epoch`): a write a route of the plugin accepted here, or
 a timer of it that ran here, retires its shared reads and its visibility
-answers at once. What the host cannot see, such as a clock inside the plugin
-or a write on another server, shows within `REUSE_FOR` (3 s). A server that
-hears of no configuration changes (its claim fiber is off) keeps no answers.
+answers at once. What the host cannot see, such as a clock inside the plugin,
+a write from an evaluator callback or a hook, or a write on another server,
+shows within `REUSE_FOR` (3 s). Callbacks and hooks do not move the epoch:
+a contest plugin's evaluator callback runs for every judged submission, and
+moving the epoch that often would recompute its shared boards and visibility
+answers on every judgement. A server that hears of no configuration changes
+(its claim fiber is off) keeps no answers.
+
+The answers are bounded by bytes, not count: at most `MAX_BYTES` (64 MiB) of
+keys and decisions per server, and no one answer above 1/256 of that (a long
+list page is not kept). They are dropped oldest first, by age past
+`STALE_FOR` or for room, a few on each write, so no write scans them all and
+they are never cleared at once.
 
 ## Contest phase
 
@@ -128,8 +138,9 @@ with the `PluginOutage` that says why
 
 A querier that is loaded but cannot answer in time is `unavailable` for what it
 governs in that request. Its last answer to the same question, while younger
-than `STALE_FOR` (60 s), is met with the outage: it can only hide more (a mask,
-a denial), never show more, since the plugin may have hidden more since.
+than `STALE_FOR` (60 s), is met with the outage: it can only hide more (its
+mask), never show more, since the plugin may have hidden more since. A stale
+denial takes nothing from the outage, which never becomes a denial.
 
 Degrading is per resource and per field, never per batch:
 

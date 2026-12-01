@@ -778,12 +778,20 @@ pub(crate) async fn query_plugins(
                         match recalled {
                             // Its last answer to the same question still
                             // narrows that, never widens it: met with the
-                            // outage, a stale `Allow` or `Redact` shows no
-                            // more than the outage does, and a stale `Deny`
-                            // stays denied. A freeze the plugin starts from
-                            // its own clock may have turned an `Allow` into
-                            // a `Redact` since.
-                            Recall::Stale(decisions, _) => decisions,
+                            // outage, a stale `Allow` shows no more than the
+                            // outage does and a stale `Redact` keeps its
+                            // mask. A freeze the plugin starts from its own
+                            // clock may have turned an `Allow` into a
+                            // `Redact` since. A stale `Deny` takes nothing
+                            // from the outage: an outage is never a denial,
+                            // which would read as "not found".
+                            Recall::Stale(decisions, _) => decisions
+                                .into_iter()
+                                .map(|d| match d {
+                                    Decision::Deny => Decision::Allow,
+                                    d => d,
+                                })
+                                .collect(),
                             _ => continue,
                         }
                     }
@@ -2140,8 +2148,8 @@ mod tests {
         );
         assert_eq!(
             ask(&state, &viewer, ResourceState(3)).await,
-            vec![Decision::Deny],
-            "an earlier Deny stays denied"
+            vec![withheld(&[])],
+            "an earlier Deny does not make the outage a denial"
         );
         assert_eq!(
             ask(&state, &viewer, ResourceState(4)).await,

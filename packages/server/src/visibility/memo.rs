@@ -10,19 +10,25 @@
 //! timer of it, here), and the state of each resource's rows
 //! ([`ResourceState`]). A change to any of these files the next read under
 //! a new key, so it calls the plugin. What the host cannot see (a clock
-//! inside the plugin, a write on another server) shows within
-//! [`REUSE_FOR`].
+//! inside the plugin, a write from an evaluator callback or a hook, a write
+//! on another server) shows within [`REUSE_FOR`]. Callbacks and hooks do not
+//! move the write epoch: a contest plugin's evaluator callback runs for every
+//! judged submission, and moving the epoch that often would recompute its
+//! shared reads and these answers on every judgement.
 //!
 //! An answer older than that is never served as the plugin's answer. When
 //! the plugin cannot answer ([`plugin_core::error::PluginError::is_unavailable`]),
 //! an answer younger than [`STALE_FOR`] to the same question narrows the
 //! outage further and never widens it: the plugin may have hidden more since,
 //! by a freeze it starts from its own clock.
+//!
+//! The answers are bounded by bytes ([`MAX_BYTES`]) and dropped oldest first,
+//! for age or for room, a few on each write: no write scans them all, and
+//! they are never cleared at once.
 
-use std::sync::Arc;
+use std::collections::{HashMap, VecDeque};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-
-use dashmap::DashMap;
 
 use super::Decision;
 
@@ -33,9 +39,21 @@ pub const REUSE_FOR: Duration = Duration::from_secs(3);
 /// answer withholds.
 pub const STALE_FOR: Duration = Duration::from_secs(60);
 
-/// Answers kept at most; past this, those older than `stale_for` are
-/// dropped, and all of them when that does not free half.
-const MAX_ANSWERS: usize = 200_000;
+/// Bytes of answers kept at most, keys and decisions together (as
+/// [`weight`] counts them). Past it the oldest answers are dropped, a few at
+/// a time, never all at once.
+pub const MAX_BYTES: usize = 64 << 20;
+
+/// One answer may weigh at most this share of the budget (1/256, 256 KiB of
+/// [`MAX_BYTES`]): a larger batch (a long list page, rarely read again under
+/// the same key) is not kept, so no one answer pushes out hundreds of
+/// others.
+const ANSWER_SHARE: usize = 256;
+
+/// What one decision costs beyond its masked paths: the enum, and a
+/// collection node per path.
+const DECISION_BYTES: usize = std::mem::size_of::<Decision>();
+const PATH_BYTES: usize = 64;
 
 /// A digest of the rows the host read for one resource of a batch (its
 /// submission, its contest, the viewer's registration there). Part of the
@@ -56,7 +74,48 @@ pub(crate) enum Recall {
 
 struct Answer {
     at: Instant,
+    bytes: usize,
     decisions: Vec<Decision>,
+}
+
+/// The answers, and the order they were kept in: the oldest are dropped
+/// first, whether for age or for room, so no write scans the whole map.
+#[derive(Default)]
+struct Kept {
+    answers: HashMap<Arc<[u8]>, Answer>,
+    /// Each answer kept, oldest first. An entry whose key was kept again
+    /// since (a later `at` in `answers`) is skipped when it comes up.
+    order: VecDeque<(Arc<[u8]>, Instant)>,
+    bytes: usize,
+}
+
+impl Kept {
+    /// Drop the oldest answer, if the oldest entry of `order` is still it.
+    fn drop_oldest(&mut self) {
+        let Some((key, at)) = self.order.pop_front() else {
+            return;
+        };
+        if self.answers.get(&key).is_some_and(|a| a.at == at)
+            && let Some(answer) = self.answers.remove(&key)
+        {
+            self.bytes -= answer.bytes;
+        }
+    }
+}
+
+/// What an answer under `key` holding `decisions` weighs against
+/// [`MAX_BYTES`].
+fn weight(key: &[u8], decisions: &[Decision]) -> usize {
+    let masks: usize = decisions
+        .iter()
+        .map(|d| match d {
+            Decision::Redact(mask) | Decision::Withheld { mask, .. } => {
+                mask.paths().map(|p| p.len() + PATH_BYTES).sum()
+            }
+            Decision::Allow | Decision::Deny => 0,
+        })
+        .sum();
+    key.len() + decisions.len() * DECISION_BYTES + masks
 }
 
 /// See the module docs. Cheap to clone; clones share answers.
@@ -64,7 +123,8 @@ struct Answer {
 pub struct PluginAnswers {
     reuse_for: Duration,
     stale_for: Duration,
-    answers: Arc<DashMap<Vec<u8>, Answer>>,
+    max_bytes: usize,
+    kept: Arc<Mutex<Kept>>,
 }
 
 impl Default for PluginAnswers {
@@ -75,11 +135,20 @@ impl Default for PluginAnswers {
 
 impl PluginAnswers {
     pub fn new(reuse_for: Duration, stale_for: Duration) -> Self {
+        Self::with_budget(reuse_for, stale_for, MAX_BYTES)
+    }
+
+    fn with_budget(reuse_for: Duration, stale_for: Duration, max_bytes: usize) -> Self {
         Self {
             reuse_for,
             stale_for,
-            answers: Arc::new(DashMap::new()),
+            max_bytes,
+            kept: Arc::default(),
         }
+    }
+
+    fn kept(&self) -> std::sync::MutexGuard<'_, Kept> {
+        self.kept.lock().expect("plugin answers are never poisoned")
     }
 
     /// The key the answer of a querier (`names`: its plugin, function and
@@ -109,7 +178,8 @@ impl PluginAnswers {
     }
 
     pub(crate) fn recall(&self, key: &[u8], now: Instant) -> Recall {
-        let Some(answer) = self.answers.get(key) else {
+        let kept = self.kept();
+        let Some(answer) = kept.answers.get(key) else {
             return Recall::Missing;
         };
         let age = now.saturating_duration_since(answer.at);
@@ -122,21 +192,45 @@ impl PluginAnswers {
         }
     }
 
+    /// Keep `decisions` under `key`, then drop the oldest answers while they
+    /// are older than `stale_for` or the budget is exceeded. Each write drops
+    /// what it pushed out, so the work is proportional to what is dropped.
     pub(crate) fn remember(&self, key: Vec<u8>, decisions: Vec<Decision>, now: Instant) {
-        if self.answers.len() >= MAX_ANSWERS {
-            let stale_for = self.stale_for;
-            self.answers
-                .retain(|_, answer| now.saturating_duration_since(answer.at) < stale_for);
-            if self.answers.len() >= MAX_ANSWERS / 2 {
-                self.answers.clear();
-            }
+        let bytes = weight(&key, &decisions);
+        if bytes > self.max_bytes / ANSWER_SHARE {
+            return;
         }
-        self.answers.insert(key, Answer { at: now, decisions });
+        let key: Arc<[u8]> = key.into();
+        let mut kept = self.kept();
+        kept.order.push_back((key.clone(), now));
+        if let Some(old) = kept.answers.insert(
+            key,
+            Answer {
+                at: now,
+                bytes,
+                decisions,
+            },
+        ) {
+            kept.bytes -= old.bytes;
+        }
+        kept.bytes += bytes;
+        while let Some((_, at)) = kept.order.front() {
+            let aged = now.saturating_duration_since(*at) >= self.stale_for;
+            if !aged && kept.bytes <= self.max_bytes {
+                break;
+            }
+            kept.drop_oldest();
+        }
     }
 
     #[cfg(test)]
     fn len(&self) -> usize {
-        self.answers.len()
+        self.kept().answers.len()
+    }
+
+    #[cfg(test)]
+    fn bytes(&self) -> usize {
+        self.kept().bytes
     }
 }
 
@@ -200,21 +294,87 @@ mod tests {
         assert_eq!(distinct.len(), keys.len());
     }
 
+    /// A batch of `n` resources, each redacted down to its outcome, as a
+    /// list page of frozen peer submissions is.
+    fn redacted_page(n: usize) -> Vec<Decision> {
+        let mask = super::super::FieldMask::new(
+            [
+                "verdict",
+                "score",
+                "time_used",
+                "memory_used",
+                "test_case_results",
+            ]
+            .map(String::from),
+        );
+        vec![Decision::Redact(mask); n]
+    }
+
     #[test]
-    fn a_full_memo_drops_old_answers_first() {
+    fn answers_stay_within_their_byte_budget_dropping_the_oldest_first() {
+        let budget = 4 << 20;
+        let answers =
+            PluginAnswers::with_budget(Duration::from_secs(3), Duration::from_secs(60), budget);
+        let t0 = Instant::now();
+        let page = redacted_page(20);
+        let one = weight(&key("page 0"), &page);
+        assert!(one <= budget / ANSWER_SHARE, "a page of 20 is kept");
+
+        for i in 0..2_000 {
+            answers.remember(key(&format!("page {i}")), page.clone(), t0);
+            assert!(answers.bytes() <= budget, "over budget after page {i}");
+        }
+        assert!(
+            answers.len() >= budget / one - 1,
+            "the budget is used, not cleared"
+        );
+        assert_eq!(answers.recall(&key("page 0"), t0), Recall::Missing);
+        assert_eq!(
+            answers.recall(&key("page 1999"), t0),
+            Recall::Fresh(page.clone())
+        );
+    }
+
+    #[test]
+    fn answers_past_stale_for_are_dropped_by_the_next_write() {
         let answers = PluginAnswers::new(Duration::from_secs(3), Duration::from_secs(60));
         let t0 = Instant::now();
-        for i in 0..MAX_ANSWERS - 1 {
-            answers.remember(i.to_le_bytes().to_vec(), vec![Decision::Allow], t0);
-        }
-        let later = t0 + Duration::from_secs(61);
-        answers.remember(b"recent".to_vec(), vec![Decision::Allow], later);
-        answers.remember(b"newest".to_vec(), vec![Decision::Allow], later);
+        answers.remember(key("old"), vec![Decision::Allow], t0);
+        answers.remember(key("kept again"), vec![Decision::Allow], t0);
+        answers.remember(
+            key("kept again"),
+            vec![Decision::Deny],
+            t0 + Duration::from_secs(30),
+        );
 
-        assert_eq!(answers.len(), 2);
+        answers.remember(
+            key("new"),
+            vec![Decision::Allow],
+            t0 + Duration::from_secs(61),
+        );
+        assert_eq!(answers.len(), 2, "only the answer past stale_for is gone");
         assert_eq!(
-            answers.recall(b"recent", later),
-            Recall::Fresh(vec![Decision::Allow])
+            answers.recall(&key("kept again"), t0 + Duration::from_secs(61)),
+            Recall::Stale(vec![Decision::Deny], Duration::from_secs(31))
+        );
+        assert_eq!(
+            answers.bytes(),
+            weight(&key("kept again"), &[Decision::Deny]) + weight(&key("new"), &[Decision::Allow])
+        );
+    }
+
+    #[test]
+    fn an_answer_too_large_for_its_share_of_the_budget_is_not_kept() {
+        let answers =
+            PluginAnswers::with_budget(Duration::from_secs(3), Duration::from_secs(60), 64 << 10);
+        let t0 = Instant::now();
+        answers.remember(key("small"), vec![Decision::Allow], t0);
+        answers.remember(key("large"), redacted_page(100), t0);
+        assert_eq!(answers.recall(&key("large"), t0), Recall::Missing);
+        assert_eq!(
+            answers.recall(&key("small"), t0),
+            Recall::Fresh(vec![Decision::Allow]),
+            "a refused answer pushes nothing out"
         );
     }
 }
