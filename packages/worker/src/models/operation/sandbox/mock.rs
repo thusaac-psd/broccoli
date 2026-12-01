@@ -227,15 +227,22 @@ impl MockSandboxManager {
         Ok(resolved)
     }
 
-    fn resolve_runtime_path(sandbox_path: &Path, path: &Path) -> PathBuf {
+    /// Where a redirect path lands, read the way isolate reads it: inside the
+    /// box, where `/box` is the working directory and `/channels` the shared
+    /// channels. A path naming the host's own filesystem is refused, since
+    /// isolate opens redirects after entering the box and never sees it.
+    fn resolve_runtime_path(sandbox_path: &Path, path: &Path) -> Result<PathBuf, SandboxError> {
         if let Ok(stripped) = path.strip_prefix("/channels") {
-            sandbox_path.join("channels").join(stripped)
+            Ok(sandbox_path.join("channels").join(stripped))
         } else if let Ok(stripped) = path.strip_prefix("/box") {
-            sandbox_path.join(stripped)
+            Ok(sandbox_path.join(stripped))
         } else if path.is_absolute() {
-            path.to_path_buf()
+            Err(SandboxError::Execution(format!(
+                "redirect {} is outside the box: a redirect names a path inside the box",
+                path.display()
+            )))
         } else {
-            sandbox_path.join(path)
+            Ok(sandbox_path.join(path))
         }
     }
 
@@ -450,13 +457,13 @@ impl SandboxManager for MockSandboxManager {
         Self::apply_directory_rules(&sandbox_path, &run_options.directory_rules).await?;
 
         if let Some(stdin_path) = &run_options.stdin {
-            let stdin_path = Self::resolve_runtime_path(&sandbox_path, stdin_path);
+            let stdin_path = Self::resolve_runtime_path(&sandbox_path, stdin_path)?;
             let stdin_file = Self::open_stdin(&stdin_path)?;
             command.stdin(Stdio::from(stdin_file));
         }
 
         if let Some(stdout_path) = &run_options.stdout {
-            let stdout_path = Self::resolve_runtime_path(&sandbox_path, stdout_path);
+            let stdout_path = Self::resolve_runtime_path(&sandbox_path, stdout_path)?;
             if let Some(parent) = stdout_path.parent() {
                 tokio::fs::create_dir_all(parent).await.map_err(|err| {
                     SandboxError::Execution(format!(
@@ -472,7 +479,7 @@ impl SandboxManager for MockSandboxManager {
         }
 
         if let Some(stderr_path) = &run_options.stderr {
-            let stderr_path = Self::resolve_runtime_path(&sandbox_path, stderr_path);
+            let stderr_path = Self::resolve_runtime_path(&sandbox_path, stderr_path)?;
             if let Some(parent) = stderr_path.parent() {
                 tokio::fs::create_dir_all(parent).await.map_err(|err| {
                     SandboxError::Execution(format!(
@@ -541,7 +548,7 @@ impl SandboxManager for MockSandboxManager {
         };
 
         let stdout = if let Some(path) = &run_options.stdout {
-            let resolved = Self::resolve_runtime_path(&sandbox_path, path);
+            let resolved = Self::resolve_runtime_path(&sandbox_path, path)?;
             if Self::is_fifo(&resolved) {
                 String::new()
             } else {
@@ -554,7 +561,7 @@ impl SandboxManager for MockSandboxManager {
         };
 
         let stderr = if let Some(path) = &run_options.stderr {
-            let resolved = Self::resolve_runtime_path(&sandbox_path, path);
+            let resolved = Self::resolve_runtime_path(&sandbox_path, path)?;
             if Self::is_fifo(&resolved) {
                 String::new()
             } else {

@@ -4,9 +4,10 @@
 //! [`Backend`] for their `SandboxManager` and instantiate the whole case list
 //! with [`sandbox_suite!`], so a case added here runs against both sandboxes.
 //! Only the backend's own concerns differ: how a fresh manager is built and how
-//! a step's command names a path mounted into its box. Every step runs on the
-//! default run options (one process per box, which isolate enforces) unless the
-//! case lifts the cap with [`multi_process`] because its shell must fork.
+//! a step's command names a path mounted into its box. A shell step ([`sh`])
+//! declares no process cap, since the shell forks what it runs; a step that
+//! execs its program directly keeps the default one-process limit, which
+//! isolate enforces.
 
 #![allow(dead_code)]
 
@@ -132,21 +133,11 @@ fn find_cpp_compiler() -> Option<String> {
     })
 }
 
-/// Copy the built `broccoli-compare` binary into a fresh tools dir for a
-/// PlatformTool mount. `cargo test --workspace` builds the binary; a run
-/// scoped to this crate needs `cargo build -p broccoli-compare` first.
+/// Copy `broccoli-compare`, built for this test run
+/// ([`common::test_util::platform_tools_build_dir`]), into a fresh tools dir
+/// for a PlatformTool mount.
 fn broccoli_compare_tools_dir() -> PathBuf {
-    let manifest = env!("CARGO_MANIFEST_DIR"); // .../packages/worker
-    let src = ["debug", "release"]
-        .into_iter()
-        .map(|p| {
-            PathBuf::from(manifest)
-                .join("../../target")
-                .join(p)
-                .join("broccoli-compare")
-        })
-        .find(|p| p.exists())
-        .expect("broccoli-compare is not built: run `cargo build -p broccoli-compare`");
+    let src = common::test_util::platform_tools_build_dir().join("broccoli-compare");
     let dir = tools_dir();
     let dst = dir.join("broccoli-compare");
     std::fs::copy(&src, &dst).unwrap();
@@ -161,29 +152,26 @@ fn env(id: &str) -> Environment {
     }
 }
 
-/// A generic `/bin/sh -c <command>` step in `env_ref`, on the default run
-/// options.
+/// A generic `/bin/sh -c <command>` step in `env_ref`. The shell forks every
+/// external command it runs (dash execs none, not even the last), so its
+/// process need is the shell plus whatever the command starts: the step
+/// declares no cap (0) rather than the default one process, which would refuse
+/// the first fork.
 fn sh(id: &str, env_ref: &str, command: &str) -> Step {
+    let mut conf = RunOptions::default();
+    conf.resource_limits.process_limit = Some(0);
     Step {
         id: id.to_string(),
         kind: StepKind::Generic,
         env_ref: env_ref.to_string(),
         argv: vec!["/bin/sh".to_string(), "-c".to_string(), command.to_string()],
-        conf: RunOptions::default(),
+        conf,
         io: IOConfig::default(),
         collect: vec![],
         depends_on: vec![],
         cache: None,
         mounts: vec![],
     }
-}
-
-/// Lift the one-process-per-box limit (0 means no cap) for a step whose shell
-/// must fork: a pipeline, a compiler, or an external command that is not the
-/// shell's last. The mock ignores the limit; isolate enforces it.
-fn multi_process(mut step: Step) -> Step {
-    step.conf.resource_limits.process_limit = Some(0);
-    step
 }
 
 fn operation(
@@ -360,7 +348,7 @@ async fn run_with_blob_store<B: Backend>(operation: OperationTask) -> OperationR
 
 /// A step writing `command`'s stderr to `stderr.txt` and collecting it.
 fn collected_stderr(command: &str) -> OperationTask {
-    let mut step = multi_process(sh("step-1", "env-1", command));
+    let mut step = sh("step-1", "env-1", command);
     step.io.stderr = file("stderr.txt");
     step.collect = vec!["stderr.txt".to_string()];
     operation(vec![env("env-1")], vec![step], vec![])
@@ -530,8 +518,10 @@ CPP
 printf '2 40\n' > input.txt
 "#;
 
+    // The contestant program execs directly, on the default one-process limit.
     let mut run = sh("run", "env-1", "");
     run.argv = vec!["./main".to_string()];
+    run.conf = RunOptions::default();
     run.io = IOConfig {
         stdin: file("input.txt"),
         stdout: file("output.txt"),
@@ -559,7 +549,6 @@ printf '2 40\n' > input.txt
         vec![env("env-1")],
         [sh("prepare", "env-1", setup_script), compile, run, verify]
             .into_iter()
-            .map(multi_process)
             .collect(),
         vec![],
     );
@@ -623,7 +612,6 @@ CPP
         vec![env("env-1")],
         [sh("prepare-bad", "env-1", bad_cpp_script), compile, skipped]
             .into_iter()
-            .map(multi_process)
             .collect(),
         vec![],
     );
@@ -682,7 +670,7 @@ pub async fn two_envs_share_a_mapped_directory<B: Backend>() {
     let operation = operation(
         vec![env("env-a"), env("env-b")],
         // `test && grep` forks grep before the shell exits.
-        vec![producer, multi_process(consumer)],
+        vec![producer, consumer],
         vec![],
     );
 
@@ -727,6 +715,39 @@ pub async fn a_many_process_operation_gets_a_box_for_every_environment<B: Backen
     assert_eq!(result.task_results.len(), ENVIRONMENTS);
 }
 
+/// The default run options hold a step to one process: a program the step
+/// execs runs, and a fork is refused. Only isolate enforces the limit, so only
+/// its suite runs this case.
+pub async fn the_default_limit_holds_a_step_to_one_process<B: Backend>() {
+    let direct = |id: &str, argv: &[&str]| {
+        let mut step = sh(id, id, "");
+        step.argv = argv.iter().map(|a| a.to_string()).collect();
+        step.conf = RunOptions::default();
+        step
+    };
+    let result = handler::<B>(None)
+        .execute(&operation(
+            vec![env("execs"), env("forks")],
+            vec![
+                direct("execs", &["/bin/echo", "one-process"]),
+                // Any shell forks a command that is not its last.
+                direct("forks", &["/bin/sh", "-c", "/bin/true; /bin/true"]),
+            ],
+            vec![],
+        ))
+        .await
+        .unwrap();
+
+    let execs = &result.task_results["execs"];
+    assert!(execs.success, "{execs:?}");
+    assert!(execs.sandbox_result.stdout.contains("one-process"));
+    let forks = &result.task_results["forks"];
+    assert!(
+        !forks.success,
+        "a fork ran under the one-process limit: {forks:?}"
+    );
+}
+
 pub async fn a_later_operation_never_sees_files_an_earlier_one_left<B: Backend>() {
     // One handler, so the second operation gets the box ids the first freed.
     let handler = handler::<B>(None);
@@ -766,7 +787,6 @@ pub async fn shared_channel_fifo_between_two_environments<B: Backend>() {
             sh("reader", "reader-env", &format!("cat {fifo}")),
         ]
         .into_iter()
-        .map(multi_process)
         .collect(),
         vec![channel("pipe1")],
     );
@@ -796,7 +816,7 @@ pub async fn channel_pipe_io_redirect_between_environments<B: Backend>() {
 
     let operation = operation(
         vec![env("producer-env"), env("consumer-env")],
-        vec![multi_process(producer), multi_process(consumer)],
+        vec![producer, consumer],
         vec![channel("data_pipe")],
     );
 
@@ -822,7 +842,7 @@ pub async fn non_channel_pipe_still_works_with_channels_present<B: Backend>() {
 
     let operation = operation(
         vec![env("env-1")],
-        vec![multi_process(writer), multi_process(reader)],
+        vec![writer, reader],
         vec![channel("some_other_channel")],
     );
 
@@ -850,7 +870,7 @@ pub async fn stdin_fifo_consumer_observes_eof_when_writer_closes<B: Backend>() {
     // Fail fast (kill -> success=false) instead of hanging the suite forever if
     // the consumer never sees EOF.
     let guard = |step: Step| {
-        let mut step = multi_process(step);
+        let mut step = step;
         step.conf.resource_limits.wall_time_limit = Some(15.0);
         step
     };

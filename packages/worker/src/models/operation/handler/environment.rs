@@ -177,6 +177,9 @@ impl OperationHandler {
                     .context("Failed to create pipes directory")?;
 
                 let pipe_path = pipes_dir.join(name);
+                // The sandbox opens a redirect inside the box, so the step
+                // names the FIFO by its box-relative path, as it names a file.
+                let in_box = Path::new("pipes").join(name);
 
                 if let Ok(_meta) = tokio::fs::metadata(&pipe_path).await {
                     #[cfg(unix)]
@@ -186,19 +189,19 @@ impl OperationHandler {
                             pipe_path.display()
                         ));
                     }
-                    return Ok(Some(pipe_path));
+                    return Ok(Some(in_box));
                 }
 
                 if let Err(e) = create_fifo(&pipe_path) {
                     if let Ok(meta) = tokio::fs::metadata(&pipe_path).await
                         && meta.file_type().is_fifo()
                     {
-                        return Ok(Some(pipe_path));
+                        return Ok(Some(in_box));
                     }
                     return Err(anyhow!("mkfifo failed for {}: {e}", pipe_path.display()));
                 }
 
-                Ok(Some(pipe_path))
+                Ok(Some(in_box))
             }
         }
     }

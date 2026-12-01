@@ -95,30 +95,11 @@ fn plugins_dir() -> PathBuf {
 /// The in-process worker's platform tools (`broccoli-compare`, ...). Judging
 /// fuses a `check` step that runs `broccoli-compare` as a
 /// `MountSource::PlatformTool`, in the mock sandbox as in isolate, so a
-/// worker without it fails the job. The harness builds the tools once per
-/// run into `target/e2e-tools`, a target directory of their own so the build
-/// does not wait on the `cargo test` running it, and finds them there by the
-/// worker's own rule ([`derived_tools_dir`]).
+/// worker without it fails the job. The harness builds the tools once per run
+/// ([`common::test_util::platform_tools_build_dir`]) and finds them there by
+/// the worker's own rule ([`derived_tools_dir`]).
 fn worker_tools_dir() -> Option<PathBuf> {
-    static DIR: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
-    DIR.get_or_init(|| {
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let target = root.join("target/e2e-tools");
-        let cargo = std::env::var("CARGO").unwrap_or_else(|_| env!("CARGO").to_string());
-        let status = std::process::Command::new(cargo)
-            .current_dir(&root)
-            .args(["build", "--offline", "--locked", "-p", "broccoli-compare"])
-            .arg("--target-dir")
-            .arg(&target)
-            .status()
-            .expect("run cargo to build the platform tools");
-        assert!(
-            status.success(),
-            "building broccoli-compare failed: {status}"
-        );
-        derived_tools_dir(&target.join("debug").join("worker"))
-    })
-    .clone()
+    derived_tools_dir(&common::test_util::platform_tools_build_dir().join("worker"))
 }
 
 #[allow(dead_code)]

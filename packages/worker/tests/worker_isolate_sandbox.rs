@@ -65,3 +65,10 @@ async fn boot_probe_reports_oom_when_cgroups_enabled() {
         "expected Ok, got {outcome:?}"
     );
 }
+
+#[tokio::test]
+#[ignore = "needs isolate; the sandbox CI job runs it (see the module docs)"]
+#[serial]
+async fn the_default_limit_holds_a_step_to_one_process() {
+    sandbox_cases::the_default_limit_holds_a_step_to_one_process::<Isolate>().await;
+}
