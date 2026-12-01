@@ -8,6 +8,8 @@
 //!   of `<name>.in` / `<name>.ans` pairs), files to upload as config blobs,
 //!   its plugin config by namespace, and `[[problem.solution]]` entries, each
 //!   a submission with the verdict it must get and its weight in the mix;
+//!   or `from = "<dir>"`, the problem `<dir>/problem.toml` declares in the
+//!   same shape, its paths relative to `<dir>`;
 //! - `[[contest]]`: a contest's type, its problems, its contestants and its
 //!   plugin config, for the `workload` command;
 //! - `[arrivals]`: when submissions arrive over a modeled contest, as
@@ -240,9 +242,51 @@ pub trait Source {
     fn read(&self, path: &str) -> anyhow::Result<Vec<u8>>;
     /// The names of the files directly in directory `path`, sorted.
     fn list(&self, path: &str) -> anyhow::Result<Vec<String>>;
-    /// What command `argv` prints, run in the scenario directory with
-    /// `stdin` as its input.
-    fn run(&self, argv: &[String], stdin: &[u8]) -> anyhow::Result<Vec<u8>>;
+    /// What command `argv` prints, run in directory `dir` (relative to the
+    /// scenario directory) with `stdin` as its input.
+    fn run(&self, dir: &str, argv: &[String], stdin: &[u8]) -> anyhow::Result<Vec<u8>>;
+}
+
+/// `path`, relative to directory `dir`, as a path relative to the scenario
+/// directory: `.` and `..` resolved lexically, a `..` past the scenario
+/// directory kept.
+fn join(dir: &str, path: &str) -> String {
+    let mut parts: Vec<&str> = Vec::new();
+    for part in dir.split('/').chain(path.split('/')) {
+        match part {
+            "" | "." => {}
+            ".." if parts.last().is_some_and(|last| *last != "..") => {
+                parts.pop();
+            }
+            _ => parts.push(part),
+        }
+    }
+    if parts.is_empty() {
+        ".".to_string()
+    } else {
+        parts.join("/")
+    }
+}
+
+/// A directory of `source`: what a problem directory (`from`) reads, its
+/// paths relative to itself.
+struct Within<'a> {
+    source: &'a dyn Source,
+    dir: String,
+}
+
+impl Source for Within<'_> {
+    fn read(&self, path: &str) -> anyhow::Result<Vec<u8>> {
+        self.source.read(&join(&self.dir, path))
+    }
+
+    fn list(&self, path: &str) -> anyhow::Result<Vec<String>> {
+        self.source.list(&join(&self.dir, path))
+    }
+
+    fn run(&self, dir: &str, argv: &[String], stdin: &[u8]) -> anyhow::Result<Vec<u8>> {
+        self.source.run(&join(&self.dir, dir), argv, stdin)
+    }
 }
 
 /// A scenario directory on disk.
@@ -264,14 +308,14 @@ impl Source for Dir {
         Ok(names)
     }
 
-    fn run(&self, argv: &[String], stdin: &[u8]) -> anyhow::Result<Vec<u8>> {
+    fn run(&self, dir: &str, argv: &[String], stdin: &[u8]) -> anyhow::Result<Vec<u8>> {
         use std::io::Write;
         let (program, args) = argv
             .split_first()
             .ok_or_else(|| anyhow::anyhow!("an empty command"))?;
         let mut child = std::process::Command::new(program)
             .args(args)
-            .current_dir(&self.0)
+            .current_dir(self.0.join(dir))
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::inherit())
@@ -300,13 +344,13 @@ pub struct Files(pub BTreeMap<String, &'static [u8]>);
 impl Source for Files {
     fn read(&self, path: &str) -> anyhow::Result<Vec<u8>> {
         self.0
-            .get(path)
+            .get(&join("", path))
             .map(|content| content.to_vec())
             .ok_or_else(|| anyhow::anyhow!("no file {path} in the scenario"))
     }
 
     fn list(&self, path: &str) -> anyhow::Result<Vec<String>> {
-        let prefix = format!("{}/", path.trim_end_matches('/'));
+        let prefix = format!("{}/", join("", path));
         let names: Vec<String> = self
             .0
             .keys()
@@ -318,7 +362,7 @@ impl Source for Files {
         Ok(names)
     }
 
-    fn run(&self, argv: &[String], _stdin: &[u8]) -> anyhow::Result<Vec<u8>> {
+    fn run(&self, _dir: &str, argv: &[String], _stdin: &[u8]) -> anyhow::Result<Vec<u8>> {
         anyhow::bail!(
             "an embedded scenario runs no command ({}); generate its tests into files",
             argv.join(" ")
@@ -334,8 +378,10 @@ struct ScenarioFile {
     seed: Option<u64>,
     #[serde(default)]
     defaults: ProblemFields,
+    /// Each a problem, or `{ from = "<dir>" }`: the problem `<dir>/problem.toml`
+    /// declares, its paths relative to `<dir>`.
     #[serde(rename = "problem")]
-    problems: Vec<ProblemFile>,
+    problems: Vec<toml::Table>,
     #[serde(default, rename = "contest")]
     contests: Vec<ContestFile>,
     arrivals: Option<ArrivalsFile>,
@@ -533,13 +579,48 @@ impl ScenarioSet {
     pub fn parse(text_toml: &str, source: &dyn Source) -> anyhow::Result<Self> {
         let file: ScenarioFile = toml::from_str(text_toml)?;
         anyhow::ensure!(!file.problems.is_empty(), "the scenario has no problem");
+        let mut entries: Vec<(ProblemFile, Box<dyn Source + '_>)> = Vec::new();
+        for (index, mut table) in file.problems.into_iter().enumerate() {
+            let what = format!("problem {}", index + 1);
+            let Some(from) = table.remove("from") else {
+                let problem: ProblemFile = toml::Value::Table(table)
+                    .try_into()
+                    .map_err(|e| anyhow::anyhow!("{what}: {e}"))?;
+                entries.push((
+                    problem,
+                    Box::new(Within {
+                        source,
+                        dir: String::new(),
+                    }),
+                ));
+                continue;
+            };
+            let toml::Value::String(dir) = from else {
+                anyhow::bail!("{what}: `from` names a directory");
+            };
+            anyhow::ensure!(
+                table.is_empty(),
+                "{what}: a problem `from` a directory sets nothing else; `{dir}/problem.toml` does"
+            );
+            let within = Within {
+                source,
+                dir: join("", &dir),
+            };
+            let manifest = within.read("problem.toml")?;
+            let manifest = std::str::from_utf8(&manifest)
+                .map_err(|_| anyhow::anyhow!("{dir}/problem.toml is not UTF-8 text"))?;
+            let problem: ProblemFile =
+                toml::from_str(manifest).map_err(|e| anyhow::anyhow!("{dir}/problem.toml: {e}"))?;
+            entries.push((problem, Box::new(within)));
+        }
 
         let defaults = file.defaults;
         let mut problem_ids = HashSet::new();
         let mut case_ids = HashSet::new();
-        let mut problems = Vec::with_capacity(file.problems.len());
-        let mut solutions = Vec::with_capacity(file.problems.len());
-        for problem in file.problems {
+        let mut problems = Vec::with_capacity(entries.len());
+        let mut solutions = Vec::with_capacity(entries.len());
+        for (problem, source) in entries {
+            let source: &dyn Source = &*source;
             let id = problem.id;
             anyhow::ensure!(problem_ids.insert(id.clone()), "duplicate problem `{id}`");
             let what = format!("problem `{id}`");
@@ -560,11 +641,11 @@ impl ScenarioSet {
                         .map(|arg| arg.replace("{index}", &index.to_string()))
                         .collect();
                     let input = source
-                        .run(&argv, &[])
+                        .run(".", &argv, &[])
                         .map_err(|e| anyhow::anyhow!("{what}: test {index}: {e}"))?;
                     let answer = match &generate.answer {
                         Some(argv) => source
-                            .run(argv, &input)
+                            .run(".", argv, &input)
                             .map_err(|e| anyhow::anyhow!("{what}: answer {index}: {e}"))?,
                         None => Vec::new(),
                     };
@@ -912,6 +993,71 @@ mod tests {
             assert_eq!((a.id, a.files), (b.id, b.files));
             assert_eq!(a.tests(), b.tests());
         }
+    }
+
+    #[test]
+    fn a_problem_from_a_directory_reads_its_problem_toml_with_paths_relative_to_it() {
+        let shared = files(&[
+            (
+                "../corpus/sum/problem.toml",
+                r#"
+                id = "sum"
+                tests = "tests"
+                upload = [{ name = "grader", path = "../grader.src" }]
+                solution = [{ id = "sum-ac", language = "lang", files = [{ name = "main", path = "ac.src" }], expected_status = "Judged", expected_verdict = "Accepted", weight = 1 }]
+                "#,
+            ),
+            ("../corpus/sum/tests/a.in", "1 2"),
+            ("../corpus/sum/tests/a.ans", "3"),
+            ("../corpus/sum/ac.src", "ac"),
+            ("../corpus/grader.src", "grader"),
+        ]);
+        let set = ScenarioSet::parse(
+            r#"
+            [defaults]
+            time_limit_ms = 1000
+            memory_limit_kb = 1024
+            checker_format = "fmt"
+
+            [[problem]]
+            from = "../corpus/sum"
+
+            [[contest]]
+            id = "day"
+            problems = ["sum"]
+            "#,
+            &shared,
+        )
+        .expect("parse");
+        let problem = set
+            .problem("sum")
+            .expect("the problem its directory declares");
+        assert_eq!(problem.tests[0].input, "1 2");
+        assert_eq!(problem.uploads[0].content, b"grader");
+        assert_eq!(problem.checker_format, "fmt");
+        assert_eq!(set.cases[0].files, &[("main", "ac")]);
+
+        let err = ScenarioSet::parse(
+            r#"
+            [[problem]]
+            from = "../corpus/sum"
+            id = "other"
+            "#,
+            &shared,
+        )
+        .err()
+        .expect("a `from` problem that sets more is refused")
+        .to_string();
+        assert!(err.contains("sets nothing else"), "got: {err}");
+    }
+
+    #[test]
+    fn a_path_joins_its_directory_lexically() {
+        assert_eq!(join("", "a/./b"), "a/b");
+        assert_eq!(join("a/b", "../c"), "a/c");
+        assert_eq!(join("a", "../../c"), "../c");
+        assert_eq!(join("../x", "y"), "../x/y");
+        assert_eq!(join("a", ".."), ".");
     }
 
     #[test]

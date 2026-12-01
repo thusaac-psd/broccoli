@@ -235,6 +235,10 @@ expected_status = "Judged"
 expected_verdict = "Accepted"
 weight = 25                   # its share of the mix; 0 judges it only for correctness
 
+[[problem]]                   # a problem directory: the problem its problem.toml
+from = "../shared/sort"       # declares, with [[solution]] and [[config]] tables
+                              # and its paths relative to that directory
+
 [[contest]]                   # for the workload command
 id = "day"
 contest_type = "ioi"
@@ -252,12 +256,15 @@ value = { subtasks = [{ name = "All", scoring_method = "group_min", max_score = 
 phase = [{ until_s = 1800, rate = 3.0 }, { until_s = 18000, rate = 1.2 }]
 ```
 
-A generated test's input is the standard output of `input`, run in the scenario
-directory with `{index}` the test's index from 1; its expected output is that of
-`answer` given the input, or empty without one. A test is labeled by its file's
-stem in a directory and by its index otherwise, so a subtask names tests by
-those labels. In a config value, `"{{upload.NAME}}"` becomes the uploaded file's
-`{ filename, hash }` and `"{{upload.NAME.hash}}"` its hash.
+A problem directory's `problem.toml` holds one problem's fields at its top level
+(`id`, `tests`, `generate`, `upload`, `[[config]]`, `[[solution]]` and the
+rest), so scenarios share a problem by naming its directory. A generated test's
+input is the standard output of `input`, run in the directory of the file that
+declares the problem with `{index}` the test's index from 1; its expected output
+is that of `answer` given the input, or empty without one. A test is labeled by
+its file's stem in a directory and by its index otherwise, so a subtask names
+tests by those labels. In a config value, `"{{upload.NAME}}"` becomes the
+uploaded file's `{ filename, hash }` and `"{{upload.NAME.hash}}"` its hash.
 
 The default profiles create the problems, judge every solution once
 (correctness) and submit them in proportion to their weights (load).
@@ -281,7 +288,9 @@ broccoli-stress-test workload --url ... --admin-username ... --admin-password ..
 `--skip-expected <VERDICT>` cut a smaller run from the same data: the cut keeps
 the arrivals' shape, and on a sandbox that enforces no limits the time and
 memory limit solutions are left out. `plugin-e2e-support`'s `contest_day` test
-runs such a cut against the shipped plugins in process.
+runs such a cut against the shipped plugins in process. Next to it,
+`contest-day-batch` is the same day without its communication problems, and
+`smoke` a contest day in minutes, for a release check.
 
 ### Module layout
 
