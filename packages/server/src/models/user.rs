@@ -134,12 +134,21 @@ pub fn validate_password(password: &str) -> Result<(), crate::error::AppError> {
     Ok(())
 }
 
+/// The most accounts one bulk import creates. One request hashes every
+/// password it creates before answering, on at most half the password pool,
+/// so the cap bounds how long it holds the request (about a thousand Argon2
+/// hashes, seconds on a few cores, well inside the request timeout), the
+/// body it sends (well under the default JSON limit) and its transaction.
+/// A larger roster goes in several imports, which the admin app sends one
+/// after another.
+pub const BULK_CREATE_USERS_MAX: usize = 1000;
+
 pub fn validate_create_users(users: &[CreateUserRequest]) -> Result<(), crate::error::AppError> {
     use crate::error::AppError;
-    if users.is_empty() || users.len() > 100 {
-        return Err(AppError::Validation(
-            "Provide between 1 and 100 users per import".into(),
-        ));
+    if users.is_empty() || users.len() > BULK_CREATE_USERS_MAX {
+        return Err(AppError::Validation(format!(
+            "Provide between 1 and {BULK_CREATE_USERS_MAX} users per import"
+        )));
     }
     let mut seen = std::collections::HashSet::new();
     for entry in users {
