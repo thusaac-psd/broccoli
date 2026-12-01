@@ -941,6 +941,7 @@ mod tests {
         assert!(
             failed
                 .checker_failure
+                .as_deref()
                 .is_some_and(|f| f.contains("jury answer is wrong")),
             "{failed:?}"
         );
