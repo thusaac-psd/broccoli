@@ -39,17 +39,47 @@ pub struct PluginHttpRequest {
     /// route declares both). Set exactly when the route declares `problem`.
     #[serde(default)]
     pub problem_id: Option<i32>,
+    /// Set exactly when the host calls a shared read
+    /// ([`crate::manifest::SharedRead`]): the class of the viewers the
+    /// answer is for, in place of `auth`.
+    #[serde(default)]
+    pub viewer: Option<SharedViewer>,
+}
+
+/// The viewers a shared read's answer is for: everyone signed in (or not)
+/// holding exactly these permissions. Who they are is never sent.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct SharedViewer {
+    pub signed_in: bool,
+    /// Sorted.
+    pub permissions: Vec<String>,
 }
 
 impl PluginHttpRequest {
+    /// The caller's id; `None` for an anonymous caller and in a shared read,
+    /// which is never told who asks.
     pub fn user_id(&self) -> Option<i32> {
         self.auth.as_ref().map(|auth| auth.user_id)
     }
 
+    /// The permissions the caller holds: the viewer class's in a shared
+    /// read.
+    fn permissions(&self) -> &[String] {
+        match (&self.auth, &self.viewer) {
+            (Some(auth), _) => &auth.permissions,
+            (None, Some(viewer)) => &viewer.permissions,
+            (None, None) => &[],
+        }
+    }
+
+    /// Whether the caller is signed in: in a shared read, whether the
+    /// viewers the answer is for are.
+    pub fn is_signed_in(&self) -> bool {
+        self.auth.is_some() || self.viewer.as_ref().is_some_and(|v| v.signed_in)
+    }
+
     pub fn has_permission(&self, permission: &str) -> bool {
-        self.auth
-            .as_ref()
-            .is_some_and(|auth| auth.permissions.iter().any(|p| p == permission))
+        self.permissions().iter().any(|p| p == permission)
     }
 
     /// Whether the caller is contest staff by the host's rule
@@ -57,9 +87,13 @@ impl PluginHttpRequest {
     /// the host shows them, so it decides staff through this and never
     /// through a single permission.
     pub fn is_staff(&self) -> bool {
-        self.auth
-            .as_ref()
-            .is_some_and(|auth| crate::permissions::is_staff(&auth.permissions))
+        crate::permissions::is_staff(self.permissions())
+    }
+
+    /// Whether this is a shared read, computed for a class of viewers
+    /// ([`Self::viewer`]) instead of one caller.
+    pub fn is_shared(&self) -> bool {
+        self.viewer.is_some()
     }
 
     /// The path parameter `name`, parsed. A missing or unparsable value is
@@ -118,9 +152,26 @@ pub struct PluginHttpResponse {
     pub status: u16,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub body: Option<serde_json::Value>,
+    /// A shared read's answer that it depends on who asks: see
+    /// [`Self::per_viewer`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub per_viewer: bool,
 }
 
 impl PluginHttpResponse {
+    /// A shared read's answer for a request whose answer depends on who is
+    /// asking (a contestant's own row of a private board): the host calls
+    /// the handler again with the caller's full request, unshared, and
+    /// remembers for this request that the shared answer is this one. Outside
+    /// a shared read it is a server error.
+    pub fn per_viewer() -> Self {
+        Self {
+            status: 200,
+            body: None,
+            per_viewer: true,
+        }
+    }
+
     /// A client error in the host's error shape, `{"code", "message"}`: one
     /// of the plugin's refusal codes (see [`super::RefusalCode`]), which a
     /// client shows in the user's language, and the plugin's English words
@@ -129,6 +180,7 @@ impl PluginHttpResponse {
         Self {
             status,
             body: Some(serde_json::json!({ "code": code.as_str(), "message": message.into() })),
+            per_viewer: false,
         }
     }
 
