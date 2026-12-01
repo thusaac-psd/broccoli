@@ -321,11 +321,12 @@ impl ServerRuntime {
             app_config.server.dispatcher_admission_queue_max as usize,
         );
 
-        let state = AppState {
+        let state = AppState::from(crate::state::AppStateInner {
             plugins: manager,
             db: db.clone(),
             clock,
             plugin_config_cache,
+            visibility_answers: Default::default(),
             config: app_config.clone(),
             mq: mq.clone(),
             redis_client: redis_client.clone(),
@@ -349,7 +350,7 @@ impl ServerRuntime {
             plugin_lifecycle,
             plugin_sql,
             last_workers: Default::default(),
-        };
+        });
 
         crate::handlers::system::spawn_queue_depth_sampler(state.clone(), Duration::from_secs(5));
 

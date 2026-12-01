@@ -47,6 +47,21 @@ path of each shape and withholds it for each reason, and parses what is served.
 Decisions are memoized per kernel. `know_submission` and `know_contest` hand
 the kernel rows the request already read, so it does not read them again.
 
+A visibility plugin's answer outlives the request, in `PluginAnswers`
+(`visibility/memo.rs`), so a submission its author polls while it is judged
+costs one plugin call every few seconds, not one per read. An answer is filed
+under everything the host knows it can depend on: the plugin, its function and
+loaded code, the exact query it was sent (viewer, permissions, action, each
+resource with its contest and phase), the plugin configuration generation, the
+writes of the plugin's routes, and a digest of the rows the kernel read for
+each resource (the submission, its contest, the viewer's registration). A
+change to any of them asks the plugin again. A route of the plugin other than
+`GET` counts as a write: the server it ran on stops serving the plugin's
+earlier answers at once, and every other server when the claim channel tells
+it. What the host cannot see, such as a clock inside the plugin, shows within
+`REUSE_FOR` (3 s). A server that hears of no configuration changes (its claim
+fiber is off) keeps no answers.
+
 ## Contest phase
 
 `utils::contest::contest_phase` is the only function that turns a contest's
@@ -111,8 +126,9 @@ with the `PluginOutage` that says why
   (`PluginLifecycle::disabled_provider`), so the disabled plugin withholds
   nothing there.
 
-A querier that is loaded but cannot answer in time is `unavailable` for what it
-governs in that request.
+A querier that is loaded but cannot answer in time answers with its last
+answer to the same question, while it is younger than `STALE_FOR` (60 s). When
+it has none, it is `unavailable` for what it governs in that request.
 
 Degrading is per resource and per field, never per batch:
 

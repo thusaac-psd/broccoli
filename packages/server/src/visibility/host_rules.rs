@@ -150,6 +150,47 @@ pub(crate) struct HostScopes {
     /// `contest_id -> whether the subject is registered in it`, for every
     /// contest in `contest_types` when the subject is signed in.
     pub participation: HashMap<i32, bool>,
+    /// `submission_id -> a digest of its row` ([`submission_state`]), for
+    /// every submission the batch resolved.
+    pub submission_states: HashMap<i32, u64>,
+    /// `contest_id -> a digest of its row` ([`contest_state`]), for every
+    /// contest in `contest_types`.
+    pub contest_states: HashMap<i32, u64>,
+}
+
+/// A digest of what a submission row says about its judging: it changes
+/// whenever the submission is queued, judged or rejudged. The source files
+/// and compiler output are left out; they do not change once submitted, or
+/// change with the status.
+pub(crate) fn submission_state(s: &submission::Model) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (s.id, s.user_id, s.problem_id, s.contest_id).hash(&mut h);
+    (&s.contest_type, s.attempt_id, &s.status, &s.verdict).hash(&mut h);
+    (&s.error_code, &s.error_message).hash(&mut h);
+    s.score.map(f64::to_bits).hash(&mut h);
+    (s.time_used, s.memory_used, s.judge_epoch, s.max_judge_epoch).hash(&mut h);
+    (s.created_at, s.judged_at).hash(&mut h);
+    h.finish()
+}
+
+/// A digest of a contest row's schedule and settings: it changes whenever
+/// the contest is edited. The title and description are left out.
+pub(crate) fn contest_state(c: &contest::Model) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (
+        c.id,
+        c.activate_time,
+        c.deactivate_time,
+        c.start_time,
+        c.end_time,
+    )
+        .hash(&mut h);
+    (c.is_public, c.submissions_visible).hash(&mut h);
+    (c.show_compile_output, c.show_participants_list).hash(&mut h);
+    (&c.contest_type, c.updated_at, c.deleted_at).hash(&mut h);
+    h.finish()
 }
 
 /// See the module docs for the rules and the batching strategy. Returns one
@@ -206,6 +247,9 @@ pub(crate) async fn host_decide<C: sea_orm::ConnectionTrait>(
     scopes
         .submission_contest_ids
         .extend(submissions.values().map(|s| (s.id, s.contest_id)));
+    scopes
+        .submission_states
+        .extend(submissions.values().map(|s| (s.id, submission_state(s))));
 
     // Query A: problems referenced by a standalone (`contest_id: None`)
     // problem part - rule 8. Samples and attachments are parts of their
@@ -352,6 +396,9 @@ pub(crate) async fn host_decide<C: sea_orm::ConnectionTrait>(
             .values()
             .map(|c| (c.id, crate::utils::contest::contest_phase(c, now))),
     );
+    scopes
+        .contest_states
+        .extend(contests.values().map(|c| (c.id, contest_state(c))));
 
     // Query 2: `contest_user` membership for this subject, across every
     // contest fetched above. Fetched unconditionally (whenever the subject

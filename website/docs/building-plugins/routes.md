@@ -95,6 +95,14 @@ A route that shows staff more than a contestant decides staff the same way,
 with `req.is_staff()`, and a plugin frontend with `isStaff` from
 `@broccoli/web-sdk/permissions`.
 
+The host reuses your visibility query's answer to the same query for up to 3
+seconds while nothing it can see has changed: the submission's row, its
+contest, the viewer's registration, your plugin's configuration, or a write
+through one of your routes (any method but `GET`). A decision that turns on a
+clock inside your plugin, such as a freeze that starts partway through a
+phase, can show up to 3 seconds late. When your query cannot answer in time,
+the host answers with its last answer to the same query from the past minute.
+
 A contest that is not activated or already deactivated is visible to
 `contest:manage` only. A private contest is visible to its participants and to
 `contest:manage`.

@@ -178,13 +178,35 @@ async fn handle_plugin_request_impl(
     let response = state
         .plugins
         .call_raw(&plugin_id, &handler_name, request, crate::route_call())
-        .await?;
-    let response: PluginHttpResponse = serde_json::from_slice(&response).map_err(|e| {
+        .await;
+    if method != Method::GET {
+        announce_write(&state, &plugin_id).await;
+    }
+    let response: PluginHttpResponse = serde_json::from_slice(&response?).map_err(|e| {
         AppError::Internal(format!(
             "plugin '{plugin_id}' handler '{handler_name}' answered a malformed response: {e}"
         ))
     })?;
     plugin_answer(&plugin_id, &handler_name, response)
+}
+
+/// A route of `plugin_id` that may write ran (whether or not it answered):
+/// what its visibility query answered before is no longer served, here at
+/// once and on every other server once the claim channel tells it.
+async fn announce_write(state: &AppState, plugin_id: &str) {
+    use sea_orm::ConnectionTrait;
+    state.visibility_answers.plugin_wrote(plugin_id);
+    let notify = sea_orm::Statement::from_sql_and_values(
+        sea_orm::DbBackend::Postgres,
+        "SELECT pg_notify($1, $2)",
+        [
+            crate::services::judging::CLAIM_CHANNEL.into(),
+            crate::visibility::wrote_payload(plugin_id).into(),
+        ],
+    );
+    if let Err(e) = state.db.execute_raw(notify).await {
+        warn!(plugin_id, error = %e, "could not announce a plugin route's write to other servers; they serve its earlier visibility answers for up to their reuse window");
+    }
 }
 
 /// The host's response for what a plugin route handler answered. A plugin

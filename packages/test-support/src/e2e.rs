@@ -1035,11 +1035,12 @@ impl E2eTestApp {
         let clock = server::clock::PlatformClock::connect(&db_url)
             .await
             .expect("read the database clock");
-        let state = AppState {
+        let state = AppState::from(server::state::AppStateInner {
             plugins,
             db: db.clone(),
             clock,
             plugin_config_cache,
+            visibility_answers: Default::default(),
             config: app_config,
             mq: mq.clone(),
             redis_client: Some(Arc::new(
@@ -1065,7 +1066,7 @@ impl E2eTestApp {
             plugin_lifecycle,
             plugin_sql,
             last_workers: Default::default(),
-        };
+        });
 
         let mut result_consumer_handle_opt = None;
         let mut claim_cancel_opt = None;

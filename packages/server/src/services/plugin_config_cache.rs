@@ -88,6 +88,12 @@ impl PluginConfigCache {
         Self::with_bypass(true)
     }
 
+    /// Changes with every clear, so state derived from configuration can be
+    /// filed under it. `None` on a server that hears of no changes.
+    pub fn generation(&self) -> Option<u64> {
+        (!self.inner.bypass).then(|| self.inner.generation.load(Ordering::Acquire))
+    }
+
     /// Forget every entry.
     pub fn clear(&self) {
         self.inner.generation.fetch_add(1, Ordering::AcqRel);

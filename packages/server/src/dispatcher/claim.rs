@@ -22,6 +22,7 @@ use opentelemetry::KeyValue;
 use sea_orm::sqlx::postgres::PgListener;
 
 use crate::services::plugin_config_cache::PluginConfigCache;
+use crate::visibility::PluginAnswers;
 use tokio::sync::{Notify, watch};
 use tracing::{info, warn};
 
@@ -95,6 +96,7 @@ async fn claim_loop(
         state.config.database.url.clone(),
         server_id.clone(),
         state.plugin_config_cache.clone(),
+        state.visibility_answers.clone(),
         wake.clone(),
         saturated.clone(),
         cancel.clone(),
@@ -148,7 +150,8 @@ async fn claim_loop(
 }
 
 /// Turns claim notifications into wakes of the claim fiber until `cancel`
-/// fires, and passes plugin config changes to `config_cache`. A `Queued` notification always wakes it; a freed one only when it
+/// fires, passes plugin config changes to `config_cache` and plugin route
+/// writes to `answers`. A `Queued` notification always wakes it; a freed one only when it
 /// is for this server and the last pass was held back for room. Notifications
 /// sent while this is not listening are lost, so every (re)connect wakes the
 /// fiber too.
@@ -156,6 +159,7 @@ async fn listen(
     url: String,
     server_id: String,
     config_cache: PluginConfigCache,
+    answers: PluginAnswers,
     wake: Arc<Notify>,
     saturated: Arc<AtomicBool>,
     mut cancel: watch::Receiver<bool>,
@@ -165,7 +169,7 @@ async fn listen(
     loop {
         let started = Instant::now();
         tokio::select! {
-            result = listen_session(&url, &server_id, &config_cache, &wake, &saturated) => {
+            result = listen_session(&url, &server_id, &config_cache, &answers, &wake, &saturated) => {
                 let Err(error) = result;
                 warn!(
                     server_id = %server_id,
@@ -194,6 +198,7 @@ async fn listen_session(
     url: &str,
     server_id: &str,
     config_cache: &PluginConfigCache,
+    answers: &PluginAnswers,
     wake: &Notify,
     saturated: &AtomicBool,
 ) -> Result<Infallible, sea_orm::sqlx::Error> {
@@ -201,17 +206,22 @@ async fn listen_session(
     // and binds no values.
     let mut listener = PgListener::connect(url).await?;
     listener.listen(judging::CLAIM_CHANNEL).await?;
-    // Config changes may have gone unannounced while nobody listened.
+    // Config changes and plugin writes may have gone unannounced while
+    // nobody listened.
     config_cache.clear();
+    answers.clear();
     wake.notify_one();
     loop {
         let Some(notification) = listener.try_recv().await? else {
             // Reconnected after a lost connection.
             config_cache.clear();
+            answers.clear();
             wake.notify_one();
             continue;
         };
-        if config_cache.observe_notification(notification.payload()) {
+        if config_cache.observe_notification(notification.payload())
+            || answers.observe_notification(notification.payload())
+        {
             continue;
         }
         let wanted = match judging::ClaimWake::parse(notification.payload()) {

@@ -68,6 +68,8 @@ outside_contest = ["problem", "sample", "attachment"]
 
 种类为 `problem`、`sample`、`attachment` 和 `submission`。未声明的种类在那里遵循宿主的规则。可见性查询从不会被问到管理人员（`contest:manage` 或 `submission:view_all`），他们看到的是主机规则所显示的内容。向管理人员展示比参赛者更多内容的路由也以同样的方式判断管理人员：后端用 `req.is_staff()`，插件前端用 `@broccoli/web-sdk/permissions` 中的 `isStaff`。
 
+在宿主能看到的内容都没有变化时，宿主会在最多 3 秒内复用你的可见性查询对同一查询的答复。宿主能看到的内容包括：提交的行、其比赛、查看者的报名、你的插件配置，以及通过你的某个路由（`GET` 以外的任何方法）进行的写入。取决于插件内部时钟的决策（例如在某个阶段中途开始的封榜）最多可能晚 3 秒体现。你的查询未能及时答复时，宿主以它过去一分钟内对同一查询的上一次答复作答。
+
 未激活或已停用的比赛仅对 `contest:manage` 可见。私有比赛对其参赛者和 `contest:manage` 可见。
 
 ## 处理函数收到的内容
