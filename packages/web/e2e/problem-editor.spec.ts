@@ -102,21 +102,18 @@ test("a problem's actions open its one-page editor", async ({ page }) => {
     'Statement and limits',
     'Attachments',
     'Test Cases',
-    'Judging files',
+    'Grader and header files',
     'Plugin settings',
   ]);
   for (const name of [
     'Statement and limits',
     'Attachments',
     'Test Cases',
-    'Judging files',
+    'Grader and header files',
     'Plugin settings',
   ]) {
     await expect(page.getByRole('region', { name })).toBeVisible();
   }
-  await expect(
-    page.getByRole('heading', { name: 'Grader and header files' }),
-  ).toBeVisible();
 });
 
 test('the editor shows each setting judging reads and where it comes from', async ({
@@ -182,4 +179,128 @@ test('saving stays on the editor and the next save sends only what changed since
   await expect
     .poll(() => saves)
     .toEqual([{ title: 'Renamed' }, { time_limit: 2000 }]);
+});
+
+const SOURCE_SCHEMA = {
+  type: 'object',
+  title: 'Checker source',
+  properties: {
+    files: {
+      type: 'array',
+      title: 'Checker source files',
+      default: [],
+      'x-key': 'filename',
+      items: {
+        type: 'object',
+        format: 'text-file',
+        required: ['filename', 'content'],
+        properties: {
+          filename: { type: 'string', title: 'File name' },
+          content: { type: 'string', title: 'Content' },
+        },
+      },
+    },
+  },
+};
+
+// A plugin's file input, such as a checker's source, is a setting like any
+// other: the editor lists its files, and its form takes files dropped or
+// picked, one of a listed name replacing it, stored with the save.
+test("a plugin's file input lists its files and takes new ones", async ({
+  page,
+}) => {
+  await mockApi(page, 'admin');
+  const stored = [{ filename: 'checker.cpp', content: 'int main() {}' }];
+  const entry = {
+    plugin_id: 'standard-checkers',
+    namespace: 'checker_source',
+    config: { files: stored },
+    config_withheld: false,
+    unavailable: null,
+    enabled: null,
+    position: 0,
+    updated_at: '2026-01-01T00:00:00Z',
+    json_schema: SOURCE_SCHEMA,
+  };
+  await page.route('**/api/v1/problems/1/config', (route) =>
+    route.fulfill({ json: [entry] }),
+  );
+  await page.route('**/api/v1/problems/1/config/cascade', (route) =>
+    route.fulfill({
+      json: [
+        {
+          plugin_id: 'standard-checkers',
+          namespace: 'checker_source',
+          unavailable: null,
+          effective: {
+            ...VIEW,
+            config: { files: stored },
+            source: 'problem',
+            is_enabled: true,
+            fields: { files: 'problem' },
+          },
+          inherited: {
+            ...VIEW,
+            config: { files: [] },
+            source: 'default',
+            is_enabled: true,
+            fields: { files: 'default' },
+          },
+        },
+      ],
+    }),
+  );
+  const saves: unknown[] = [];
+  await page.route(
+    '**/api/v1/problems/1/config/standard-checkers/checker_source',
+    (route) => {
+      if (route.request().method() === 'PUT') {
+        saves.push(route.request().postDataJSON());
+        return route.fulfill({ json: { ...entry, ...saves.at(-1)! } });
+      }
+      return route.fulfill({ json: entry });
+    },
+  );
+  await page.goto('/problems/1?tab=edit');
+
+  const source = page.getByRole('region', {
+    name: 'standard-checkers › Checker source',
+  });
+  await expect(source.getByRole('row')).toHaveText([
+    'SettingValueComes from',
+    'Checker source fileschecker.cppProblem',
+  ]);
+  await source
+    .getByRole('button', { name: 'Edit standard-checkers › Checker source' })
+    .click();
+
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByText('checker.cpp')).toBeVisible();
+  await dialog.locator('input[type=file]').setInputFiles([
+    {
+      name: 'checker.cpp',
+      mimeType: 'text/plain',
+      buffer: Buffer.from('#include "testlib.h"'),
+    },
+    {
+      name: 'testlib.h',
+      mimeType: 'text/plain',
+      buffer: Buffer.from('// testlib'),
+    },
+  ]);
+  await expect(dialog.getByText('testlib.h')).toBeVisible();
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect
+    .poll(() => saves)
+    .toEqual([
+      {
+        config: {
+          files: [
+            { filename: 'checker.cpp', content: '#include "testlib.h"' },
+            { filename: 'testlib.h', content: '// testlib' },
+          ],
+        },
+        enabled: null,
+      },
+    ]);
 });

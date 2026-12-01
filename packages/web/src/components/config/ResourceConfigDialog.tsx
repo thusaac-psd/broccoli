@@ -63,6 +63,8 @@ export interface ResourceConfigDialogProps {
   resourceLabel: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** The plugin's namespace the dialog opens on, instead of the first. */
+  focus?: { pluginId: string; namespace: string };
 }
 
 // Stable empty fallbacks. Disabled queries would otherwise produce a fresh
@@ -340,6 +342,7 @@ export function ResourceConfigDialog({
   resourceLabel,
   open,
   onOpenChange,
+  focus,
 }: ResourceConfigDialogProps) {
   const { t } = useTranslation();
   const pluginText = usePluginText();
@@ -369,6 +372,15 @@ export function ResourceConfigDialog({
 
   const [activePlugin, setActivePlugin] = useState('');
   const [activeNamespace, setActiveNamespace] = useState('');
+
+  // Each opening on a namespace shows that namespace.
+  const focusPlugin = focus?.pluginId;
+  const focusNamespace = focus?.namespace;
+  useEffect(() => {
+    if (!open || !focusPlugin || !focusNamespace) return;
+    setActivePlugin(focusPlugin);
+    setActiveNamespace(focusNamespace);
+  }, [open, focusPlugin, focusNamespace]);
 
   // Initialize/repair the selection without ever clobbering a valid one:
   // only fall back to the first plugin when the current selection is empty
@@ -430,6 +442,8 @@ export function ResourceConfigDialog({
                 scope={scope}
                 open={open}
                 invalidateKeys={invalidateKeys}
+                activeNamespace={activeNamespace || undefined}
+                onNamespaceChange={setActiveNamespace}
               />
             )
           ) : (

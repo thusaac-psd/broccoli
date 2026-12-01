@@ -36,11 +36,9 @@ use crate::utils::soft_delete::SoftDeletable;
 use crate::utils::test_case_body::test_case_body_size;
 use crate::visibility::{Action, ProblemScope, Resource, Subject, VisibilityKernel};
 
-mod checker_source;
 mod test_cases;
 mod upload;
 
-pub use checker_source::*;
 pub use test_cases::*;
 pub use upload::*;
 

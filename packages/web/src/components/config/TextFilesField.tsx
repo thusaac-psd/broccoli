@@ -1,0 +1,115 @@
+import { useFormat, useTranslation } from '@broccoli/web-sdk/i18n';
+import { Button, FileDropZone, Label } from '@broccoli/web-sdk/ui';
+import { formatBytes } from '@broccoli/web-sdk/utils';
+import { FileCode, Upload, X } from 'lucide-react';
+import { useState } from 'react';
+
+import { FieldError } from './FieldError';
+import { type TextFile, textFiles, withTextFiles } from './text-files';
+import type { FieldProblem } from './types';
+
+/**
+ * An array of `text-file` items, edited as files: dropped or picked files
+ * are read as text and join the list, one of a listed name replacing it, and
+ * each can be removed. They are stored with the form's save.
+ */
+export function TextFilesField({
+  label,
+  description,
+  value,
+  onChange,
+  badge,
+  error,
+  itemError,
+}: Readonly<{
+  label: string;
+  description?: string;
+  value: unknown;
+  onChange: (files: TextFile[]) => void;
+  /** Shown beside the label, such as that the field holds its default. */
+  badge?: React.ReactNode;
+  /** The array's own problem. */
+  error?: FieldProblem;
+  /** The problem of the item at `index`, its name's or its content's. */
+  itemError: (index: number) => FieldProblem | undefined;
+}>) {
+  const { t } = useTranslation();
+  const format = useFormat();
+  const files = textFiles(value);
+  const [unreadable, setUnreadable] = useState<string[]>([]);
+
+  async function pick(picked: File[]) {
+    const read = await Promise.allSettled(
+      picked.map(async (file) => ({
+        filename: file.name,
+        content: await file.text(),
+      })),
+    );
+    setUnreadable(
+      read.flatMap((result, i) =>
+        result.status === 'rejected' ? [picked[i].name] : [],
+      ),
+    );
+    const contents = read.flatMap((result) =>
+      result.status === 'fulfilled' ? [result.value] : [],
+    );
+    if (contents.length > 0) onChange(withTextFiles(files, contents));
+  }
+
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-center gap-2">
+        <Label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+          {label}
+        </Label>
+        {badge}
+      </div>
+      {description && (
+        <p className="text-xs text-muted-foreground">{description}</p>
+      )}
+      {files.length > 0 && (
+        <ul className="divide-y rounded-md border">
+          {files.map((file, i) => (
+            <li key={file.filename} className="px-3 py-2">
+              <div className="flex items-center gap-2 text-sm">
+                <FileCode className="h-4 w-4 shrink-0 text-muted-foreground" />
+                <span className="flex-1 truncate font-mono text-xs">
+                  {file.filename}
+                </span>
+                <span className="shrink-0 text-xs text-muted-foreground">
+                  {formatBytes(new Blob([file.content]).size)}
+                </span>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  className="h-7 w-7 shrink-0 text-muted-foreground hover:text-destructive"
+                  aria-label={t('config.files.remove', { name: file.filename })}
+                  onClick={() => onChange(files.filter((_, j) => j !== i))}
+                >
+                  <X className="h-3.5 w-3.5" />
+                </Button>
+              </div>
+              <FieldError problem={itemError(i)} />
+            </li>
+          ))}
+        </ul>
+      )}
+      <FileDropZone
+        multiple
+        onFilesSelected={(picked) => void pick(picked)}
+        className="py-4"
+        aria-label={t('config.files.add', { name: label })}
+      >
+        <Upload className="h-4 w-4" />
+        <span className="text-xs">{t('config.files.prompt')}</span>
+      </FileDropZone>
+      {unreadable.length > 0 && (
+        <p role="alert" className="text-xs text-destructive">
+          {t('config.files.unreadable', { names: format.list(unreadable) })}
+        </p>
+      )}
+      <FieldError problem={error} />
+    </div>
+  );
+}

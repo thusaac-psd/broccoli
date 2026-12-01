@@ -50,8 +50,8 @@ page with everything the problem needs, in the order you fill it in:
 | Statement and limits | the title, statement, limits, problem type and checker format |
 | Attachments | public files the statement can show, such as images and PDFs |
 | Test cases | the input and expected output each submission is judged against |
-| Judging files | files the judge uses that contestants never see: the checker source and the grader and header files compiled with each submission |
-| Plugin settings | every setting judging reads for the problem, its value, and the level it comes from |
+| Grader and header files | files compiled with each submission that contestants never see |
+| Plugin settings | every setting judging reads for the problem, its value, and the level it comes from, including files a plugin takes, such as a testlib checker's source |
 
 What the problem still lacks is listed above the sections. Creating a problem
 opens its editor once the problem is saved. In a contest's problem list, the

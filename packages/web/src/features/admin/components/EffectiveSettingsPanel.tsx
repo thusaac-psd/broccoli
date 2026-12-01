@@ -3,6 +3,7 @@ import { useQueryState } from '@broccoli/web-sdk/hooks';
 import {
   pluginKeys,
   pluginName,
+  useFormat,
   usePluginText,
   useTranslation,
 } from '@broccoli/web-sdk/i18n';
@@ -13,7 +14,7 @@ import {
   QueryErrorState,
   QueryLoading,
 } from '@broccoli/web-sdk/ui';
-import { Settings } from 'lucide-react';
+import { Pencil, Settings } from 'lucide-react';
 import { useMemo, useState } from 'react';
 
 import {
@@ -22,6 +23,7 @@ import {
   useConfigCascade,
   useConfigList,
 } from '@/components/config';
+import { isTextFiles, textFiles } from '@/components/config/text-files';
 import { useFieldName } from '@/components/config/use-field-name';
 import { valueText } from '@/components/config/utils';
 import {
@@ -45,7 +47,10 @@ export function EffectiveSettingsPanel({
 }) {
   const { t } = useTranslation();
   const apiClient = useApiClient();
-  const [editing, setEditing] = useState(false);
+  // Open with no focus edits from the first namespace.
+  const [editing, setEditing] = useState<
+    { pluginId: string; namespace: string } | true | false
+  >(false);
   const listQuery = useConfigList(apiClient, scope);
   const cascadeQuery = useConfigCascade(apiClient, scope);
   const list = useQueryState(listQuery);
@@ -87,20 +92,33 @@ export function EffectiveSettingsPanel({
           <NamespaceSettings
             key={`${namespace.pluginId}/${namespace.namespace}`}
             settings={namespace}
+            onEdit={() =>
+              setEditing({
+                pluginId: namespace.pluginId,
+                namespace: namespace.namespace,
+              })
+            }
           />
         ))
       )}
       <ResourceConfigDialog
         scope={scope}
         resourceLabel={resourceLabel}
-        open={editing}
-        onOpenChange={setEditing}
+        open={editing !== false}
+        onOpenChange={(open) => setEditing(open)}
+        focus={typeof editing === 'object' ? editing : undefined}
       />
     </div>
   );
 }
 
-function NamespaceSettings({ settings }: { settings: EffectiveNamespace }) {
+function NamespaceSettings({
+  settings,
+  onEdit,
+}: {
+  settings: EffectiveNamespace;
+  onEdit: () => void;
+}) {
   const { t, lookup } = useTranslation();
   const pluginText = usePluginText();
   const title = `${pluginName(lookup, settings.pluginId)} › ${pluginText(
@@ -111,9 +129,26 @@ function NamespaceSettings({ settings }: { settings: EffectiveNamespace }) {
     <section aria-label={title} className="overflow-hidden rounded-lg border">
       <header className="flex items-center justify-between gap-2 border-b bg-muted/40 px-4 py-2">
         <h3 className="text-sm font-medium">{title}</h3>
-        {!settings.unavailable && !settings.unresolved && !settings.enabled && (
-          <Badge variant="outline">{t('admin.editor.pluginOff')}</Badge>
-        )}
+        <div className="flex items-center gap-2">
+          {!settings.unavailable &&
+            !settings.unresolved &&
+            !settings.enabled && (
+              <Badge variant="outline">{t('admin.editor.pluginOff')}</Badge>
+            )}
+          {!settings.unavailable && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-7"
+              aria-label={t('admin.editor.editNamespace', { name: title })}
+              onClick={onEdit}
+            >
+              <Pencil className="h-3.5 w-3.5" />
+              {t('admin.edit')}
+            </Button>
+          )}
+        </div>
       </header>
       {settings.unavailable ? (
         <p role="status" className="px-4 py-3 text-sm text-muted-foreground">
@@ -157,6 +192,7 @@ function FieldRow({
   field: EffectiveField;
 }) {
   const { t } = useTranslation();
+  const format = useFormat();
   const pluginText = usePluginText();
   const fieldName = useFieldName();
   const name = settings.schema
@@ -185,6 +221,12 @@ function FieldRow({
         ),
         field.prop['x-enum-titles']?.[index] ?? String(field.value),
       );
+    }
+    if (isTextFiles(field.prop)) {
+      const files = textFiles(field.value);
+      return files.length > 0
+        ? format.list(files.map((file) => file.filename))
+        : t('admin.editor.noFiles');
     }
     if (Array.isArray(field.value)) {
       return t('admin.editor.items', { count: field.value.length });

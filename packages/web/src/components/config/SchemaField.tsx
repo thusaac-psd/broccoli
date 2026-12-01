@@ -20,6 +20,8 @@ import { FieldError } from './FieldError';
 import { NumericInput } from './NumericInput';
 import { SchemaFields } from './SchemaFields';
 import { StoredValues } from './stored-values';
+import { isTextFiles } from './text-files';
+import { TextFilesField } from './TextFilesField';
 import type {
   ConfigScope,
   FieldProblem,
@@ -236,6 +238,25 @@ export function SchemaField({
           value={value as { filename: string; hash: string } | undefined}
           onChange={(v) => updateValue(path, v)}
           isExplicit={isFieldExplicit}
+        />
+      );
+    }
+
+    // Array of text files -> files to drop or pick
+    if (isTextFiles(prop)) {
+      return (
+        <TextFilesField
+          label={label}
+          description={description}
+          value={value}
+          onChange={(files) => updateValue(path, files)}
+          badge={!hasFieldOverride && <DefaultBadge />}
+          error={error}
+          itemError={(i) =>
+            errors[`${dotPath}.${i}.filename`] ??
+            errors[`${dotPath}.${i}.content`] ??
+            errors[`${dotPath}.${i}`]
+          }
         />
       );
     }

@@ -13,7 +13,6 @@ import { toast } from 'sonner';
 import { RecordLoader } from '@/components/RecordLoader';
 import { AdditionalFilesSection } from '@/features/admin/components/AdditionalFilesSection';
 import { AttachmentsSection } from '@/features/admin/components/AttachmentsSection';
-import { CheckerSourceSection } from '@/features/admin/components/CheckerSourceSection';
 import { EffectiveSettingsPanel } from '@/features/admin/components/EffectiveSettingsPanel';
 import { ProblemForm } from '@/features/admin/components/ProblemForm';
 import { ProblemReadinessPanel } from '@/features/admin/components/ReadinessPanel';
@@ -45,7 +44,7 @@ async function fetchProblem(apiClient: ApiClient, id: number) {
 
 /**
  * Everything a problem needs before it can be judged, on one page: what it
- * still lacks, then its statement, attachments, test data, judging files and
+ * still lacks, then its statement, attachments, test data, grader files and
  * plugin settings, in the order a setter fills them in.
  */
 export function ProblemEditForm({ problemId }: { problemId: number }) {
@@ -91,7 +90,7 @@ function ProblemEditor({
     statement: t('admin.editor.statement'),
     attachments: t('admin.attachments.title'),
     tests: t('admin.testCases.title'),
-    judging: t('admin.editor.judging'),
+    judging: t('admin.additionalFiles.title'),
     settings: t('admin.editor.settings'),
   };
   return (
@@ -136,16 +135,7 @@ function ProblemEditor({
         title={sectionTitle.judging}
         description={t('admin.editor.judgingDescription')}
       >
-        <div className="space-y-6">
-          <div className="space-y-3">
-            <h3 className="font-medium">{t('admin.checkerSource.title')}</h3>
-            <CheckerSourceSection problemId={problemId} />
-          </div>
-          <div className="space-y-3">
-            <h3 className="font-medium">{t('admin.additionalFiles.title')}</h3>
-            <AdditionalFilesSection problemId={problemId} />
-          </div>
-        </div>
+        <AdditionalFilesSection problemId={problemId} />
       </EditorSection>
 
       <EditorSection id="settings" title={sectionTitle.settings}>

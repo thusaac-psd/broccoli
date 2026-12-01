@@ -1695,34 +1695,6 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  '/problems/{id}/checker-source': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    /**
-     * Get checker source files
-     * @description Returns the checker source files for a problem. Requires `problem:edit` permission.
-     */
-    get: operations['getCheckerSource'];
-    /**
-     * Upload checker source files
-     * @description Sets the checker source files for a problem. Replaces any existing checker source. Requires `problem:edit` permission. Body limit: 32 MiB.
-     */
-    put: operations['uploadCheckerSource'];
-    post?: never;
-    /**
-     * Clear checker source files
-     * @description Removes the checker source files from a problem. Requires `problem:edit` permission.
-     */
-    delete: operations['deleteCheckerSource'];
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
   '/problems/{id}/code-runs': {
     parameters: {
       query?: never;
@@ -2655,18 +2627,6 @@ export interface components {
       contest_problem?: components['schemas']['CascadeLevel'] | null;
       plugin?: components['schemas']['CascadeLevel'] | null;
       problem?: components['schemas']['CascadeLevel'] | null;
-    };
-    CheckerSourceFile: {
-      /**
-       * @example #include "testlib.h"
-       *     int main() { ... }
-       */
-      content: string;
-      /** @example checker.cpp */
-      filename: string;
-    };
-    CheckerSourceResponse: {
-      files?: components['schemas']['CheckerSourceFile'][] | null;
     };
     ClarificationListResponse: {
       data: components['schemas']['ClarificationResponse'][];
@@ -5454,9 +5414,6 @@ export interface components {
       display_name?: string | null;
       password?: string | null;
       username?: string | null;
-    };
-    UploadCheckerSourceRequest: {
-      files: components['schemas']['CheckerSourceFile'][];
     };
     /**
      * @description What removing a plugin's upload does.
@@ -12165,212 +12122,6 @@ export interface operations {
       };
       /** @description Attachment not found (NOT_FOUND) */
       404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['ErrorBody'];
-        };
-      };
-    };
-  };
-  getCheckerSource: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        /** @description Problem ID */
-        id: number;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      /** @description Checker source files */
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['CheckerSourceResponse'];
-        };
-      };
-      /** @description Unauthorized */
-      401: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['ErrorBody'];
-        };
-      };
-      /** @description Forbidden */
-      403: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['ErrorBody'];
-        };
-      };
-      /** @description Problem not found */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['ErrorBody'];
-        };
-      };
-      /** @description This server does not serve the plugin providing the problem's checker format (PLUGIN_DISABLED, PLUGIN_NOT_LOADED, PLUGIN_NOT_LOADED_HERE, PLUGIN_OUTDATED_HERE); `details.plugin_id` names it */
-      503: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['ErrorBody'];
-        };
-      };
-    };
-  };
-  uploadCheckerSource: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        /** @description Problem ID */
-        id: number;
-      };
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        'application/json': components['schemas']['UploadCheckerSourceRequest'];
-      };
-    };
-    responses: {
-      /** @description Checker source updated */
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['CheckerSourceResponse'];
-        };
-      };
-      /** @description Validation error (VALIDATION_ERROR): the files break the checker source namespace's schema, or its plugin's validate function refuses them; `details.fields` lists each broken field */
-      400: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['ErrorBody'];
-        };
-      };
-      /** @description Unauthorized */
-      401: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['ErrorBody'];
-        };
-      };
-      /** @description Forbidden */
-      403: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['ErrorBody'];
-        };
-      };
-      /** @description Problem not found */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['ErrorBody'];
-        };
-      };
-      /** @description The plugin providing the problem's checker format declares no checker source (CHECKER_SOURCE_UNSUPPORTED) */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['ErrorBody'];
-        };
-      };
-      /** @description Request body over the endpoint's limit (PAYLOAD_TOO_LARGE) */
-      413: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['ErrorBody'];
-        };
-      };
-      /** @description This server does not serve the plugin providing the problem's checker format (PLUGIN_DISABLED, PLUGIN_NOT_LOADED, PLUGIN_NOT_LOADED_HERE, PLUGIN_OUTDATED_HERE), `details.plugin_id` naming it, or that plugin cannot answer right now (PLUGIN_UNAVAILABLE) */
-      503: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['ErrorBody'];
-        };
-      };
-    };
-  };
-  deleteCheckerSource: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        /** @description Problem ID */
-        id: number;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      /** @description Checker source cleared */
-      204: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-      /** @description Unauthorized */
-      401: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['ErrorBody'];
-        };
-      };
-      /** @description Forbidden */
-      403: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['ErrorBody'];
-        };
-      };
-      /** @description Problem not found */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['ErrorBody'];
-        };
-      };
-      /** @description This server does not serve the plugin providing the problem's checker format (PLUGIN_DISABLED, PLUGIN_NOT_LOADED, PLUGIN_NOT_LOADED_HERE, PLUGIN_OUTDATED_HERE); `details.plugin_id` names it */
-      503: {
         headers: {
           [name: string]: unknown;
         };

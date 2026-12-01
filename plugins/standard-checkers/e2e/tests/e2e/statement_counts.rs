@@ -242,12 +242,14 @@ async fn judge(
     if checker == "testlib" {
         let res = app
             .put_with_token(
-                &format!("/api/v1/problems/{problem_id}/checker-source"),
+                &format!("/api/v1/problems/{problem_id}/config/standard-checkers/checker_source"),
                 &serde_json::json!({
-                    "files": [
-                        { "filename": "checker.cpp", "content": CHECKER },
-                        { "filename": "testlib.h", "content": crate::testlib_checker::TESTLIB_H },
-                    ]
+                    "config": {
+                        "files": [
+                            { "filename": "checker.cpp", "content": CHECKER },
+                            { "filename": "testlib.h", "content": crate::testlib_checker::TESTLIB_H },
+                        ]
+                    }
                 }),
                 admin,
             )
