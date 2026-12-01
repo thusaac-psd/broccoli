@@ -12,6 +12,7 @@ use super::paths::{
     create_fifo, platform_tool_directory_rule, resolve_step_output_src, stage_step_output_file,
     validate_outputs, validate_pipe_name,
 };
+use super::start_probe;
 use super::teardown::Leftovers;
 use super::{EnvironmentList, OperationHandler, StepMetricRecord};
 use anyhow::{Context, Result, anyhow};
@@ -790,10 +791,15 @@ impl OperationHandler {
         let timed = self.timed_runs.timed();
         let executed = self
             .sandbox_manager
-            .execute_until(env.box_id.as_str(), step.argv.clone(), &run_opts, stop)
+            .execute_until(
+                env.box_id.as_str(),
+                step.argv.clone(),
+                &run_opts,
+                stop.clone(),
+            )
             .await;
         drop(timed);
-        let exec_result = match executed {
+        let mut exec_result = match executed {
             Ok(result) => result,
             Err(e) => {
                 // The sandbox failed to run the step AT ALL (fork/spawn EAGAIN,
@@ -859,6 +865,20 @@ impl OperationHandler {
                 });
             }
         };
+
+        // Output that reads as the toolchain failing to start is only a
+        // candidate: the probe, compiled after the step's outputs are
+        // collected, says whether the toolchain starts at all.
+        exec_result.start_failure = start_probe::find(
+            &*self.sandbox_manager,
+            env.box_id.as_str(),
+            &env.working_dir,
+            step,
+            &exec_result,
+            &run_opts,
+            stop,
+        )
+        .await;
 
         Ok(TaskExecutionResult {
             task_id: step.id.clone(),
@@ -1280,6 +1300,7 @@ mod channel_keepalive_tests {
             depends_on: vec![],
             cache: None,
             mounts: vec![],
+            start_failure: None,
         }
     }
 
@@ -1862,6 +1883,7 @@ mod step_execution_tests {
             depends_on: vec![],
             cache: None,
             mounts: vec![],
+            start_failure: None,
         }
     }
 

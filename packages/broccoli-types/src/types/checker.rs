@@ -127,6 +127,7 @@ mod tests {
                 depends_on: vec![],
                 cache: None,
                 mounts: vec![],
+                start_failure: None,
             }],
             output_mode: OutputMode::Stream {
                 channel: "verdict".to_string(),

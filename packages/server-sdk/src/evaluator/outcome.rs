@@ -5,7 +5,7 @@
 //! submission's, which stands, or the platform's, which is judged again)
 //! follows one rule whatever the evaluator.
 
-use crate::types::{ExecutionResult, SandboxStatus, StartFailureSigns, TaskExecutionResult};
+use crate::types::{ExecutionResult, SandboxStatus, StartFailureFinding, TaskExecutionResult};
 
 /// How a compile step ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,31 +20,21 @@ pub enum CompileOutcome {
     /// The compile did not get to judge the source: the sandbox failed, the
     /// compiler was killed, ran out of wall-clock time while still under its
     /// CPU limit (it waited for a CPU the host did not give it), could not
-    /// start (its output says it could not create a thread or fork), or
-    /// exited non-zero without a word. The platform is at fault and judges it
-    /// again.
+    /// start (its output reads so by its language's signs, and the worker's
+    /// probe compile with the same toolchain failed too), or exited non-zero
+    /// without a word. The platform is at fault and judges it again.
     Fault { reason: String },
 }
 
 impl CompileOutcome {
-    /// Classify a compile step's result. `signs` reads the compiling
-    /// toolchain's [`StartFailureSigns`]; it is called only for a compile
-    /// that failed with output, and an error from it leaves the compile to be
-    /// judged again.
-    pub fn of(
-        step: &TaskExecutionResult,
-        signs: impl FnOnce() -> Result<StartFailureSigns, String>,
-    ) -> Self {
-        Self::classify(step.success, &step.sandbox_result, signs)
+    /// Classify a compile step's result.
+    pub fn of(step: &TaskExecutionResult) -> Self {
+        Self::classify(step.success, &step.sandbox_result)
     }
 
     /// Classify a compile that ended as `sandbox`, `success` saying whether
-    /// the worker counted the step as passed; `signs` as in [`Self::of`].
-    pub fn classify(
-        success: bool,
-        sandbox: &ExecutionResult,
-        signs: impl FnOnce() -> Result<StartFailureSigns, String>,
-    ) -> Self {
+    /// the worker counted the step as passed.
+    pub fn classify(success: bool, sandbox: &ExecutionResult) -> Self {
         // A clobbered box can make the compiler exit non-zero with its
         // diagnostics file gone; the sandbox tags that, and it decides first.
         if sandbox.sandbox_status == SandboxStatus::InternalError {
@@ -97,20 +87,23 @@ impl CompileOutcome {
                             "compilation exited with status {code} without diagnostics"
                         ),
                     },
-                    Some(output) => match signs()
-                        .and_then(|signs| compile_output_is_infra_fault(output, &signs))
-                    {
-                        Ok(true) => Self::Fault {
+                    // Output its toolchain's signs read as a failure to
+                    // start counts only when the worker's probe, a trivial
+                    // compile with the same toolchain and limits, failed
+                    // too: otherwise the failure depends on the source.
+                    Some(output) => match &sandbox.start_failure {
+                        Some(StartFailureFinding::ProbeFailed) => Self::Fault {
                             reason: format!("compilation could not run: {output}"),
                         },
-                        Ok(false) => Self::Rejected {
-                            diagnostics: output.to_string(),
-                        },
-                        Err(why) => Self::Fault {
+                        Some(StartFailureFinding::Unchecked { reason }) => Self::Fault {
                             reason: format!(
-                                "the compiler's start-failure signs could not be read ({why}): \
-                                 {output}"
+                                "compilation may not have run, and the worker could not \
+                                 check ({reason}): {output}"
                             ),
+                        },
+                        Some(StartFailureFinding::ProbeCompiled | StartFailureFinding::NoProbe)
+                        | None => Self::Rejected {
+                            diagnostics: output.to_string(),
                         },
                     },
                 }
@@ -216,177 +209,6 @@ fn nonempty(s: &str) -> Option<&str> {
     (!s.trim().is_empty()).then_some(s)
 }
 
-/// Whether a **failed compile step's** captured output says the toolchain
-/// could not start, read by its toolchain's `signs` (see
-/// [`StartFailureSigns`]): the first non-empty line past the preamble is a
-/// sign, every other non-empty line is preamble, a sign or a trailer, and no
-/// line names a place in a source file (`main.cpp:3:5: `, `Main.java:3: `,
-/// `File "solution.py", line 3`, ` --> main.rs:3:5`, `solution.pas(3,5) `).
-/// A compiler that rejects a source adds its own words to every line it
-/// prints, whatever of the source they carry, so its output never matches
-/// whole lines of a toolchain's report. A pattern that does not parse is an
-/// error.
-fn compile_output_is_infra_fault(output: &str, signs: &StartFailureSigns) -> Result<bool, String> {
-    let parse = |patterns: &[String]| -> Result<Vec<Vec<Token>>, String> {
-        patterns.iter().map(|pattern| tokens(pattern)).collect()
-    };
-    let (preamble, sign, trailer) = (
-        parse(&signs.preamble)?,
-        parse(&signs.signs)?,
-        parse(&signs.trailers)?,
-    );
-    let any =
-        |patterns: &[Vec<Token>], line: &str| patterns.iter().any(|pattern| matches(pattern, line));
-    if output
-        .lines()
-        .any(|line| is_source_positioned(&line.trim_start().to_ascii_lowercase()))
-    {
-        return Ok(false);
-    }
-    let mut signed = false;
-    for line in output.lines().filter(|line| !line.trim().is_empty()) {
-        if any(&sign, line) {
-            signed = true;
-        } else if !(any(&preamble, line) || (signed && any(&trailer, line))) {
-            return Ok(false);
-        }
-    }
-    Ok(signed)
-}
-
-/// A part of a [`StartFailureSigns`] pattern.
-#[derive(Debug, Clone, PartialEq)]
-enum Token {
-    Literal(char),
-    Digits,
-    Name,
-    Word,
-    Text,
-    OneOf(Vec<String>),
-}
-
-/// The parts of `pattern`.
-fn tokens(pattern: &str) -> Result<Vec<Token>, String> {
-    let mut out = Vec::new();
-    let mut chars = pattern.chars().peekable();
-    while let Some(c) = chars.next() {
-        match c {
-            '{' if chars.peek() == Some(&'{') => {
-                chars.next();
-                out.push(Token::Literal('{'));
-            }
-            '}' if chars.peek() == Some(&'}') => {
-                chars.next();
-                out.push(Token::Literal('}'));
-            }
-            '{' => {
-                let mut inner = String::new();
-                loop {
-                    match chars.next() {
-                        Some('}') => break,
-                        Some(c) => inner.push(c),
-                        None => return Err(format!("unclosed `{{` in pattern {pattern:?}")),
-                    }
-                }
-                out.push(match inner.as_str() {
-                    "digits" => Token::Digits,
-                    "name" => Token::Name,
-                    "word" => Token::Word,
-                    "text" => Token::Text,
-                    _ if inner.contains('|') => {
-                        Token::OneOf(inner.split('|').map(str::to_string).collect())
-                    }
-                    _ => return Err(format!("unknown `{{{inner}}}` in pattern {pattern:?}")),
-                });
-            }
-            '}' => return Err(format!("unpaired `}}` in pattern {pattern:?}")),
-            c => out.push(Token::Literal(c)),
-        }
-    }
-    Ok(out)
-}
-
-/// Whether the whole of `line` matches `pattern`.
-fn matches(pattern: &[Token], line: &str) -> bool {
-    let Some((token, rest)) = pattern.split_first() else {
-        return line.is_empty();
-    };
-    // Every end of a run of `class` characters at least `at_least` long,
-    // longest first.
-    let run = |class: fn(char) -> bool, at_least: usize| {
-        let ends: Vec<usize> = std::iter::once(0)
-            .chain(
-                line.char_indices()
-                    .take_while(|(_, c)| class(*c))
-                    .map(|(at, c)| at + c.len_utf8()),
-            )
-            .skip(at_least)
-            .collect();
-        ends.into_iter()
-            .rev()
-            .any(|end| matches(rest, &line[end..]))
-    };
-    match token {
-        Token::Literal(c) => line
-            .strip_prefix(*c)
-            .is_some_and(|tail| matches(rest, tail)),
-        Token::Digits => run(|c| c.is_ascii_digit(), 1),
-        Token::Name => run(|c| c.is_ascii_alphanumeric() || "._+-/".contains(c), 1),
-        Token::Word => run(|c| !c.is_whitespace(), 1),
-        Token::Text => run(|_| true, 0),
-        Token::OneOf(choices) => choices.iter().any(|choice| {
-            line.strip_prefix(choice.as_str())
-                .is_some_and(|tail| matches(rest, tail))
-        }),
-    }
-}
-
-/// Every pattern of `signs` that does not parse, with why.
-pub fn unparsed_start_failure_signs(signs: &StartFailureSigns) -> Vec<String> {
-    signs
-        .preamble
-        .iter()
-        .chain(&signs.signs)
-        .chain(&signs.trailers)
-        .filter_map(|pattern| tokens(pattern).err())
-        .collect()
-}
-
-/// Whether a line, lower-cased and trimmed at the start, names a place in a
-/// source file, as a compiler's diagnostic does.
-fn is_source_positioned(line: &str) -> bool {
-    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
-    // Python: `File "solution.py", line 3`.
-    if line.starts_with("file \"") && line.contains("\", line ") {
-        return true;
-    }
-    // rustc: `--> main.rs:3:5`.
-    if let Some(place) = line.strip_prefix("--> ") {
-        return place.split(':').nth(1).is_some_and(digits);
-    }
-    // gcc, clang, javac, kotlinc, go: `<file>:<line>:` or `<file>:<line>:<col>:`.
-    let mut parts = line.splitn(4, ':');
-    if let (Some(file), Some(line_no), Some(rest)) = (parts.next(), parts.next(), parts.next())
-        && !file.is_empty()
-        && !file.contains(char::is_whitespace)
-        && digits(line_no)
-        && (rest.is_empty() || rest.starts_with(' ') || digits(rest))
-    {
-        return true;
-    }
-    // fpc: `<file>(<line>,<col>) `.
-    if let Some((file, rest)) = line.split_once('(')
-        && !file.is_empty()
-        && !file.contains(char::is_whitespace)
-        && let Some((place, after)) = rest.split_once(')')
-        && after.starts_with(' ')
-        && let Some((line_no, col)) = place.split_once(',')
-    {
-        return digits(line_no) && digits(col);
-    }
-    false
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -416,10 +238,8 @@ mod tests {
 
     #[test]
     fn a_compiler_that_names_the_error_rejects_the_source() {
-        let outcome = CompileOutcome::of(
-            &step(false, exited(1, "main.cpp:1: error: expected ';'")),
-            no_signs,
-        );
+        let outcome =
+            CompileOutcome::of(&step(false, exited(1, "main.cpp:1: error: expected ';'")));
         assert_eq!(
             outcome,
             CompileOutcome::Rejected {
@@ -431,7 +251,7 @@ mod tests {
             ..exited(1, "")
         };
         assert!(matches!(
-            CompileOutcome::of(&step(false, on_stdout), no_signs),
+            CompileOutcome::of(&step(false, on_stdout)),
             CompileOutcome::Rejected { .. }
         ));
     }
@@ -452,7 +272,7 @@ mod tests {
         for sandbox in [silent, internal, starved] {
             assert!(
                 matches!(
-                    CompileOutcome::of(&step(false, sandbox.clone()), no_signs),
+                    CompileOutcome::of(&step(false, sandbox.clone())),
                     CompileOutcome::Fault { .. }
                 ),
                 "{sandbox:?}"
@@ -473,7 +293,7 @@ mod tests {
         };
         assert!(
             matches!(
-                CompileOutcome::of(&step(false, out_of_cpu), no_signs),
+                CompileOutcome::of(&step(false, out_of_cpu)),
                 CompileOutcome::Rejected { .. }
             ),
             "a compile out of CPU time is rejected"
@@ -491,7 +311,7 @@ mod tests {
         ] {
             assert!(
                 matches!(
-                    CompileOutcome::of(&step(false, exited(code, stderr)), no_signs),
+                    CompileOutcome::of(&step(false, exited(code, stderr))),
                     CompileOutcome::Fault { .. }
                 ),
                 "exit {code}"
@@ -502,29 +322,13 @@ mod tests {
     #[test]
     fn a_cached_compile_compiled() {
         assert_eq!(
-            CompileOutcome::of(&step(true, ExecutionResult::default()), no_signs),
+            CompileOutcome::of(&step(true, ExecutionResult::default())),
             CompileOutcome::Compiled
         );
         assert_eq!(
-            CompileOutcome::of(&step(true, exited(0, "warning: x")), no_signs),
+            CompileOutcome::of(&step(true, exited(0, "warning: x"))),
             CompileOutcome::Compiled
         );
-    }
-
-    #[test]
-    fn real_diagnostics_never_read_as_a_platform_fault() {
-        for diagnostics in [
-            "main.cpp:3:5: error: 'foo' was not declared in this scope",
-            "Main.java:1: error: class, interface, enum, or record expected",
-            "  File \"main.py\", line 1\nSyntaxError: invalid syntax",
-            "main.cpp: In function 'int main()': error: cannot convert 'std::string'",
-            "main.cpp:1:13: error: static assertion failed: x\ntoolchain: cannot start",
-        ] {
-            assert!(
-                !compile_output_is_infra_fault(diagnostics, &signs()).unwrap(),
-                "{diagnostics}"
-            );
-        }
     }
 
     #[test]
@@ -656,144 +460,45 @@ mod tests {
         );
     }
 
-    /// A toolchain's signs, made up: the core reads them as data.
-    fn signs() -> StartFailureSigns {
-        StartFailureSigns {
-            preamble: vec!["[runtime] warning: {text}".into(), "#".into()],
-            signs: vec![
-                "toolchain: cannot start".into(),
-                "toolchain: cannot start: {EAGAIN|ENOMEM}".into(),
-                "toolchain: refused (errno {digits}) a thread".into(),
-            ],
-            trailers: vec!["detail: {word}".into(), "# {text}".into()],
-        }
-    }
-
-    fn no_signs() -> Result<StartFailureSigns, String> {
-        Ok(StartFailureSigns::default())
-    }
-
-    fn compiled(output: &str) -> CompileOutcome {
-        CompileOutcome::of(&step(false, exited(1, output)), || Ok(signs()))
-    }
-
-    /// A toolchain that cannot start prints its own report, whole lines
-    /// of it, its failure first after at most its preamble.
-    #[test]
-    fn a_report_of_a_toolchain_that_could_not_start_is_the_platforms_fault() {
-        for output in [
-            "toolchain: cannot start",
-            "\n  \ntoolchain: refused (errno 11) a thread\ndetail: pid=7",
-            "[runtime] warning: low on threads\n#\ntoolchain: cannot start: EAGAIN\n# see the log",
-        ] {
-            assert!(
-                matches!(compiled(output), CompileOutcome::Fault { .. }),
-                "{output:?}"
-            );
-        }
-    }
-
-    /// A compiler adds words of its own to each line it prints: a file name
-    /// and a place, a heading, a quoted echo. Whatever of a report the source
-    /// makes it print, through a line directive, an escape, a concatenation
-    /// or a message the compiler prints verbatim, some line is not one of
-    /// the toolchain's whole lines.
-    #[test]
-    fn output_that_is_not_whole_lines_of_the_report_is_rejected() {
-        for output in [
-            "main.cpp: In function 'int main()':\ntoolchain: cannot start",
-            "toolchain: cannot start:1:9: error: x",
-            "toolchain: cannot start\nerror: aborting",
-            "error: aborting\ntoolchain: cannot start",
-            "[runtime] warning: x\nsomething else\ntoolchain: cannot start",
-            "detail: x\ntoolchain: cannot start",
-            "  toolchain: cannot start",
-            "toolchain: cannot start: EAGAIN ",
-            "toolchain: cannot start: EINTR",
-            "toolchain: refused (errno ) a thread",
-            "toolchain: refused (errno 11x) a thread",
-            "toolchain: refused (errno 11) a thread\ndetail: two words",
-            "[runtime] warning: alone",
-        ] {
-            assert!(
-                matches!(compiled(output), CompileOutcome::Rejected { .. }),
-                "{output:?}"
-            );
-        }
-    }
-
-    /// A pattern spells its literal braces doubled; one that does not parse
-    /// is reported, and leaves the compile to be judged again.
-    #[test]
-    fn a_pattern_that_does_not_parse_is_reported() {
-        let braces = StartFailureSigns {
-            signs: vec!["Os {{ code: {digits} }}".into()],
-            ..Default::default()
+    fn failed_with(found: Option<StartFailureFinding>) -> CompileOutcome {
+        let sandbox = ExecutionResult {
+            start_failure: found,
+            ..exited(1, "toolchain: cannot start")
         };
-        assert!(unparsed_start_failure_signs(&braces).is_empty());
-        assert!(matches!(
-            CompileOutcome::of(&step(false, exited(1, "Os { code: 11 }")), || Ok(
-                braces.clone()
-            )),
-            CompileOutcome::Fault { .. }
-        ));
-        for broken in ["{digits", "{nothing}", "a } b"] {
-            let signs = StartFailureSigns {
-                signs: vec![broken.into()],
-                ..Default::default()
-            };
-            assert_eq!(unparsed_start_failure_signs(&signs).len(), 1, "{broken}");
-            assert!(matches!(
-                CompileOutcome::of(&step(false, exited(1, "x")), || Ok(signs.clone())),
-                CompileOutcome::Fault { .. }
-            ));
-        }
+        CompileOutcome::of(&step(false, sandbox))
     }
 
-    /// Output that names a place in a source file is a compiler's, whatever
-    /// its first line says.
+    /// Output that reads as the toolchain failing to start is the platform's
+    /// fault only when the worker's probe failed too, or the worker could not
+    /// check: a probe that compiled shows the failure depends on the source.
     #[test]
-    fn a_sign_beside_a_positioned_diagnostic_is_rejected() {
-        for output in [
-            "toolchain: cannot start\nmain.cpp:1:13: error: static assertion failed",
-            "toolchain: cannot start\n --> main.rs:1:1",
-            "toolchain: cannot start\n  File \"solution.py\", line 2",
+    fn a_failure_to_start_counts_only_when_the_worker_confirmed_it() {
+        for found in [
+            StartFailureFinding::ProbeFailed,
+            StartFailureFinding::Unchecked {
+                reason: "the probe could not be run".into(),
+            },
         ] {
             assert!(
-                matches!(compiled(output), CompileOutcome::Rejected { .. }),
-                "{output:?}"
+                matches!(
+                    failed_with(Some(found.clone())),
+                    CompileOutcome::Fault { .. }
+                ),
+                "{found:?}"
             );
         }
-    }
-
-    /// A toolchain with no signs never fails to start in words; one whose
-    /// signs cannot be read is judged again.
-    #[test]
-    fn the_signs_decide_and_an_unread_one_is_judged_again() {
-        let output = "toolchain: cannot start";
-        assert!(matches!(
-            CompileOutcome::of(&step(false, exited(1, output)), no_signs),
-            CompileOutcome::Rejected { .. }
-        ));
-        assert!(matches!(
-            CompileOutcome::of(&step(false, exited(1, output)), || Err(
-                "no language".to_string()
-            )),
-            CompileOutcome::Fault { .. }
-        ));
-    }
-
-    /// The signs are read only for a compile that failed with output.
-    #[test]
-    fn the_signs_are_read_only_for_a_failed_compile_with_output() {
-        let unread = || -> Result<StartFailureSigns, String> { panic!("read the signs") };
-        for (success, sandbox) in [
-            (true, ExecutionResult::default()),
-            (true, exited(0, "warning: x")),
-            (false, exited(1, "")),
-            (false, exited(127, "env: not found")),
+        for found in [
+            Some(StartFailureFinding::ProbeCompiled),
+            Some(StartFailureFinding::NoProbe),
+            None,
         ] {
-            let _ = CompileOutcome::of(&step(success, sandbox), unread);
+            assert_eq!(
+                failed_with(found.clone()),
+                CompileOutcome::Rejected {
+                    diagnostics: "toolchain: cannot start".into()
+                },
+                "{found:?}"
+            );
         }
     }
 
@@ -807,7 +512,7 @@ mod tests {
             ..signaled_like_sigkill()
         };
         assert!(matches!(
-            CompileOutcome::of(&step(false, oom), no_signs),
+            CompileOutcome::of(&step(false, oom)),
             CompileOutcome::Rejected { .. }
         ));
     }

@@ -216,6 +216,7 @@ mod tests {
             depends_on: vec![],
             cache: None,
             mounts: vec![],
+            start_failure: None,
         };
         let env = |id: &str| Environment {
             id: id.into(),

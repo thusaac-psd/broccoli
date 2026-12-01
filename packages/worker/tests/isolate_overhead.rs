@@ -113,6 +113,7 @@ fn step(id: &str, env_ref: &str, argv: Vec<String>) -> Step {
         depends_on: vec![],
         cache: None,
         mounts: vec![],
+        start_failure: None,
     }
 }
 

@@ -354,6 +354,7 @@ async fn parse_meta_file(meta_path: &Path) -> Result<ExecutionResult, SandboxErr
         stderr: String::new(),
         stopped: false,
         reader_finished: false,
+        start_failure: None,
     })
 }
 

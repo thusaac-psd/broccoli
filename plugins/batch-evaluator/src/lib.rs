@@ -58,7 +58,29 @@ fn prepare_case(
     req: &BuildEvalOpsInput,
 ) -> Result<PreparedEvaluateCase, extism_pdk::Error> {
     let sandbox_config = evaluator::SandboxConfig::load(host)?;
-    let resolved = resolve_language(host, req).map_err(extism_pdk::Error::msg)?;
+
+    let additional_filenames: std::collections::HashSet<&str> = req
+        .additional_file_refs
+        .iter()
+        .map(|f| f.filename.as_str())
+        .collect();
+    let submitted_files: Vec<String> = req
+        .solution_source
+        .iter()
+        .filter(|f| !additional_filenames.contains(f.filename.as_str()))
+        .map(|f| f.filename.clone())
+        .collect();
+    let resolved = host
+        .language
+        .resolve(&ResolveLanguageInput {
+            language_id: req.solution_language.clone(),
+            submitted_files,
+            additional_files: req.additional_file_refs.clone(),
+            problem_id: Some(req.problem_id),
+            contest_id: req.contest_id,
+            overrides: None,
+        })
+        .map_err(|e| extism_pdk::Error::msg(e.to_string()))?;
 
     // Checker fusion: resolve a checker stage to splice into the run op so the
     // solution output is checked worker-side. `none` schedules NO checker stage
@@ -101,35 +123,6 @@ fn prepare_case(
     })
 }
 
-/// The submission's language, resolved for this case.
-#[cfg(target_arch = "wasm32")]
-fn resolve_language(
-    host: &Host,
-    req: &BuildEvalOpsInput,
-) -> Result<broccoli_server_sdk::types::ResolveLanguageOutput, String> {
-    let additional_filenames: std::collections::HashSet<&str> = req
-        .additional_file_refs
-        .iter()
-        .map(|f| f.filename.as_str())
-        .collect();
-    let submitted_files: Vec<String> = req
-        .solution_source
-        .iter()
-        .filter(|f| !additional_filenames.contains(f.filename.as_str()))
-        .map(|f| f.filename.clone())
-        .collect();
-    host.language
-        .resolve(&ResolveLanguageInput {
-            language_id: req.solution_language.clone(),
-            submitted_files,
-            additional_files: req.additional_file_refs.clone(),
-            problem_id: Some(req.problem_id),
-            contest_id: req.contest_id,
-            overrides: None,
-        })
-        .map_err(|e| e.to_string())
-}
-
 /// The proposed output binding for a checker format. Mirrors standard-checkers'
 /// modes: testlib reads the solution output as a FILE; every built-in comparator
 /// reads it on STDIN (Stream). The evaluator wires exec's output side from the
@@ -159,23 +152,12 @@ fn interpret_case_result(
     // Every format interprets via the fused path. Comparison formats read the
     // worker-side `check` step's small result; `none` schedules no check step and
     // is handled inline by interpret_fused_result (precheck wins, else Accepted).
-    // Resolved again only for a compile that failed with output, to read the
-    // start-failure signs of the toolchain that compiled it.
-    let signs = || {
-        resolve_language(host, req).map(|language| {
-            language
-                .compile
-                .map(|compile| compile.start_failure)
-                .unwrap_or_default()
-        })
-    };
     let verdict = evaluator::interpret_fused_result(
         &host.checker,
         tc_id,
         result,
         checker_format,
         evaluator::DEFAULT_CHECK_STEP_ID,
-        &signs,
     )
     .map_err(|e| extism_pdk::Error::msg(e.to_string()))?;
     // A SystemError is a judge/system fault, never the contestant's code. Log each

@@ -184,6 +184,13 @@ pub struct Step {
     pub cache: Option<StepCacheConfig>,
     #[serde(default)]
     pub mounts: Vec<MountSpec>,
+    /// For a compile step: how its toolchain says it could not start (the
+    /// compile's [`CompileSpec::start_failure`](super::CompileSpec)). When the
+    /// step fails with output its signs read as a failure to start, the
+    /// worker compiles the signs' probe the same way and reports what it
+    /// found in [`ExecutionResult::start_failure`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_failure: Option<super::StartFailureSigns>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -359,6 +366,28 @@ pub struct ExecutionResult {
     /// SIGPIPE is its own doing.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reader_finished: bool,
+    /// What the worker found when this compile failed with output its
+    /// toolchain's signs read as a failure to start ([`Step::start_failure`]);
+    /// `None` when the output does not read so or the step declares no signs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_failure: Option<StartFailureFinding>,
+}
+
+/// What the worker found about a compile whose output read as its toolchain
+/// failing to start.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "found", rename_all = "snake_case")]
+pub enum StartFailureFinding {
+    /// The probe compiled with the same toolchain and limits: the toolchain
+    /// starts, so the failure depends on the submitted source.
+    ProbeCompiled,
+    /// The probe failed too: the toolchain cannot start on this host now.
+    ProbeFailed,
+    /// The signs declare no probe, so nothing confirms the failure.
+    NoProbe,
+    /// The worker could not check: the signs do not parse, or the probe
+    /// could not be run.
+    Unchecked { reason: String },
 }
 
 impl Default for ExecutionResult {
@@ -378,6 +407,7 @@ impl Default for ExecutionResult {
             stderr: String::new(),
             stopped: false,
             reader_finished: false,
+            start_failure: None,
         }
     }
 }
@@ -525,6 +555,7 @@ mod tests {
                     name: "testlib".to_string(),
                 },
             }],
+            start_failure: None,
         };
 
         let json = serde_json::to_value(&step).unwrap();

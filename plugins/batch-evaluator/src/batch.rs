@@ -97,6 +97,7 @@ pub fn build_operation(
         depends_on: exec_depends,
         cache: None,
         mounts: vec![],
+        start_failure: None,
     };
     steps.push(exec_step);
 
@@ -586,6 +587,7 @@ mod tests {
                 depends_on: vec![],
                 cache: None,
                 mounts: vec![],
+                start_failure: None,
             }],
             output_mode: OutputMode::Stream {
                 channel: "sol_out".to_string(),
@@ -638,6 +640,7 @@ mod tests {
                         file: "output.txt".to_string(),
                     },
                 }],
+                start_failure: None,
             }],
             output_mode: OutputMode::File {
                 name: "output.txt".to_string(),
@@ -735,6 +738,7 @@ mod tests {
             depends_on: vec![],
             cache: None,
             mounts: vec![],
+            start_failure: None,
         }
     }
 

@@ -177,21 +177,12 @@ pub fn evaluate_communication(input: String) -> FnResult<String> {
     }
     let result = results.remove(0);
 
-    let signs = |language: &broccoli_server_sdk::types::ResolveLanguageOutput| {
-        language
-            .compile
-            .as_ref()
-            .map(|compile| compile.start_failure.clone())
-            .unwrap_or_default()
-    };
     let verdict = interpret::interpret_result(
         tc_id,
         &result,
         comm_config.num_processes as usize,
         comm_config.manager_protocol,
         req.time_limit_ms,
-        &signs(&contestant_lang),
-        &signs(&manager_lang),
     );
 
     Ok(serde_json::to_string(&verdict)?)

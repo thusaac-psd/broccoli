@@ -631,6 +631,7 @@ mod platform_tool_validation_tests {
             depends_on: vec![],
             cache: None,
             mounts,
+            start_failure: None,
         }
     }
 

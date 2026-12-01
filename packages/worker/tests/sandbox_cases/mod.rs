@@ -11,6 +11,7 @@
 
 #![allow(dead_code)]
 
+use broccoli_types::types::{SourceFile, StartFailureFinding, StartFailureSigns, StartProbe};
 use common::storage::filesystem::FilesystemBlobStore;
 use common::worker::{Executor, Task, TaskResult};
 use std::os::unix::fs::PermissionsExt;
@@ -61,6 +62,10 @@ macro_rules! sandbox_suite {
             cpp_compile_error_skips_dependent_step,
             echo_succeeds,
             nonzero_exit_fails_the_step,
+            a_toolchain_that_compiles_its_probe_did_start,
+            a_toolchain_that_fails_its_probe_too_could_not_start,
+            a_compile_whose_output_is_no_failure_to_start_runs_no_probe,
+            a_failure_to_start_with_no_probe_is_unconfirmed,
             large_stdout_is_returned_as_capped_preview,
             a_collected_redirect_that_fits_inline_is_not_uploaded,
             a_collected_redirect_too_large_to_inline_is_uploaded,
@@ -179,6 +184,7 @@ fn sh(id: &str, env_ref: &str, command: &str) -> Step {
         depends_on: vec![],
         cache: None,
         mounts: vec![],
+        start_failure: None,
     }
 }
 
@@ -310,6 +316,83 @@ pub async fn nonzero_exit_fails_the_step<B: Backend>() {
     let step_result = operation_result.task_results.get("step-1").unwrap();
     assert!(!step_result.success);
     assert_eq!(step_result.sandbox_result.exit_code, Some(17));
+}
+
+// ---------------------------------------------------------------------------
+// A compile's toolchain failing to start
+// ---------------------------------------------------------------------------
+
+/// The line the fake toolchain prints when it cannot start.
+const FAKE_SIGN: &str = "faketool: fatal error: cannot fork: Resource temporarily unavailable";
+
+/// A compile with a fake toolchain that prints `stderr` and exits 1, whose
+/// signs read [`FAKE_SIGN`] as its failure to start and confirm it with
+/// `probe`, a shell command over the probe's one file.
+fn fake_compile(stderr: &str, probe: Option<&str>) -> OperationTask {
+    let mut step = sh(
+        "compile",
+        "env-1",
+        &format!("printf '%s\\n' '{stderr}' >&2; exit 1"),
+    );
+    step.kind = StepKind::Compile;
+    step.start_failure = Some(StartFailureSigns {
+        signs: vec![FAKE_SIGN.to_string()],
+        probe: probe.map(|command| StartProbe {
+            files: vec![SourceFile {
+                filename: "start_probe.fake".to_string(),
+                content: "trivial\n".to_string(),
+            }],
+            command: vec!["/bin/sh".to_string(), "-c".to_string(), command.to_string()],
+        }),
+        ..Default::default()
+    });
+    operation(vec![env("env-1")], vec![step], vec![])
+}
+
+async fn start_failure_found<B: Backend>(operation: OperationTask) -> Option<StartFailureFinding> {
+    let (_result, operation_result) = run_task::<B>("task-start-failure", operation).await;
+    let compile = operation_result.task_results.get("compile").unwrap();
+    assert!(!compile.success);
+    assert_eq!(compile.sandbox_result.exit_code, Some(1));
+    compile.sandbox_result.start_failure.clone()
+}
+
+/// The probe, written into the box and compiled with the same toolchain,
+/// compiles: the toolchain starts, so the failure depends on the source.
+pub async fn a_toolchain_that_compiles_its_probe_did_start<B: Backend>() {
+    let found = start_failure_found::<B>(fake_compile(
+        FAKE_SIGN,
+        Some("test \"$(cat start_probe.fake)\" = trivial"),
+    ))
+    .await;
+    assert_eq!(found, Some(StartFailureFinding::ProbeCompiled));
+}
+
+/// The probe fails the same way: the toolchain cannot start on this host.
+pub async fn a_toolchain_that_fails_its_probe_too_could_not_start<B: Backend>() {
+    let found = start_failure_found::<B>(fake_compile(
+        FAKE_SIGN,
+        Some(&format!("echo '{FAKE_SIGN}' >&2; exit 1")),
+    ))
+    .await;
+    assert_eq!(found, Some(StartFailureFinding::ProbeFailed));
+}
+
+/// Output that does not read as a failure to start is the compiler's word on
+/// the source, and no probe runs: one would fail here.
+pub async fn a_compile_whose_output_is_no_failure_to_start_runs_no_probe<B: Backend>() {
+    let found = start_failure_found::<B>(fake_compile(
+        "main.fake:1:1: error: expected an expression",
+        Some("exit 1"),
+    ))
+    .await;
+    assert_eq!(found, None);
+}
+
+/// Signs with no probe leave the failure unconfirmed.
+pub async fn a_failure_to_start_with_no_probe_is_unconfirmed<B: Backend>() {
+    let found = start_failure_found::<B>(fake_compile(FAKE_SIGN, None)).await;
+    assert_eq!(found, Some(StartFailureFinding::NoProbe));
 }
 
 pub async fn large_stdout_is_returned_as_capped_preview<B: Backend>() {
@@ -1285,6 +1368,7 @@ fn fused_stream_op<B: Backend>(
         depends_on: vec![],
         cache: None,
         mounts: vec![platform_tool("broccoli-compare")],
+        start_failure: None,
     };
 
     let mut checker_env = env("checker");

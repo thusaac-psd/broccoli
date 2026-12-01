@@ -491,7 +491,7 @@ fn rust_compiles_the_crate_root_only() {
 
 // Go
 #[test]
-fn go_builds_with_a_sandbox_cache_and_one_scheduler_thread() {
+fn go_builds_with_a_sandbox_cache_no_cgo_and_one_scheduler_thread() {
     let result = resolve_default("go", vec!["solution.go", "grader.go"]);
     let compile = result.compile.unwrap();
     assert_eq!(
@@ -499,6 +499,7 @@ fn go_builds_with_a_sandbox_cache_and_one_scheduler_thread() {
         vec![
             "/usr/bin/env",
             "GOCACHE=/tmp/go-build",
+            "CGO_ENABLED=0",
             "GOMAXPROCS=1",
             "/usr/bin/go",
             "build",
@@ -618,36 +619,18 @@ mod compilation_config {
     }
 }
 
-/// How a failed compile of `language`, with its default toolchain, that
-/// printed `output` is judged.
-fn judged(
-    language: &str,
-    file: &str,
-    output: &str,
-) -> broccoli_server_sdk::evaluator::CompileOutcome {
+/// Whether a failed compile of `language`, with its default toolchain, that
+/// printed `output` reads as its toolchain failing to start: a candidate the
+/// worker then confirms with the language's probe.
+fn reads_as_failure_to_start(language: &str, file: &str, output: &str) -> bool {
     let resolved = resolve_default(language, vec![file]);
     let signs = resolved.compile.expect("a compiled language").start_failure;
-    let sandbox = broccoli_server_sdk::types::ExecutionResult {
-        exit_code: Some(1),
-        stderr: output.to_string(),
-        status: "RE".into(),
-        sandbox_status: broccoli_server_sdk::types::SandboxStatus::NonZeroExit,
-        ..Default::default()
-    };
-    broccoli_server_sdk::evaluator::CompileOutcome::classify(false, &sandbox, || Ok(signs))
+    signs.read_as_failure_to_start(output).unwrap()
 }
 
-fn rejected(outcome: &broccoli_server_sdk::evaluator::CompileOutcome) -> bool {
-    matches!(
-        outcome,
-        broccoli_server_sdk::evaluator::CompileOutcome::Rejected { .. }
-    )
-}
-
-/// Each toolchain's own failure to start, as it prints it, is the
-/// platform's: the compile is judged again.
+/// Each toolchain's own failure to start, as it prints it, reads so.
 #[test]
-fn a_toolchain_refused_a_thread_or_a_process_is_judged_again() {
+fn a_toolchain_refused_a_thread_or_a_process_reads_so() {
     for (language, file, output) in [
         (
             "cpp",
@@ -716,9 +699,9 @@ fn a_toolchain_refused_a_thread_or_a_process_is_judged_again() {
             "# command-line-arguments\nfork/exec /usr/lib/go-1.13/pkg/tool/linux_amd64/link: resource temporarily unavailable",
         ),
         (
-            "rust",
-            "solution.rs",
-            "error: could not exec the linker `cc`\n  |\n  = note: Resource temporarily unavailable (os error 11)\n  = note: \"cc\" \"-m64\" \"solution.o\"",
+            "go",
+            "solution.go",
+            "# command-line-arguments\nruntime: failed to create new OS thread (have 2 already; errno=11)\nruntime: may need to increase max user processes (ulimit -u)\nfatal error: newosproc\n\nruntime stack:\nruntime.throw(0x9a6a1d, 0x9)\n\t/usr/lib/go-1.13/src/runtime/panic.go:774 +0x72\nruntime.newosproc(0xc000058000)\n\t/usr/lib/go-1.13/src/runtime/os_linux.go:166 +0x1c1\nruntime.mstart()\n\t/usr/lib/go-1.13/src/runtime/proc.go:1097\n\ngoroutine 1 [running]:\nruntime.systemstack_switch()\n\t/usr/lib/go-1.13/src/runtime/asm_amd64.s:330 fp=0xc0000447a0 sp=0xc000044798 pc=0x457170\nruntime.main()\n\t/usr/lib/go-1.13/src/runtime/proc.go:130 +0x67 fp=0xc0000447e0 sp=0xc0000447a0 pc=0x42c1a7\n\ngoroutine 2 [force gc (idle)]:\nruntime.gopark({0x9c5e68?, 0xd22590?}, 0x0?, 0x11, 0x14, 0x1)\ncmd/compile/internal/ssagen.(*state).stmt(...)\ncreated by runtime.init.6 in goroutine 1\n\t/usr/lib/go-1.13/src/runtime/proc.go:242 +0x35\ngo tool compile: exit status 2",
         ),
         (
             "rust",
@@ -732,18 +715,14 @@ fn a_toolchain_refused_a_thread_or_a_process_is_judged_again() {
         ),
     ] {
         assert!(
-            matches!(
-                judged(language, file, output),
-                broccoli_server_sdk::evaluator::CompileOutcome::Fault { .. }
-            ),
+            reads_as_failure_to_start(language, file, output),
             "{language}: {output}"
         );
     }
 }
 
 /// What a source makes its compiler print, however it spells a toolchain's
-/// failure, comes after the compiler's own diagnostic: the compile error
-/// stands.
+/// failure, never reads as one: the compile error stands.
 #[test]
 fn a_source_that_prints_a_toolchain_failure_is_a_compile_error() {
     for (language, file, output) in [
@@ -847,6 +826,26 @@ fn a_source_that_prints_a_toolchain_failure_is_a_compile_error() {
             "solution.go",
             "# command-line-arguments\n./solution.go:3:8: package failed to create new os thread is not in std",
         ),
+        // #line 0 "g++"
+        // #include "cannot execute 'cc1plus': execvp"
+        (
+            "cpp",
+            "main.cpp",
+            "g++: fatal error: cannot execute 'cc1plus': execvp: No such file or directory\ncompilation terminated.",
+        ),
+        // A cgo preamble with
+        // #line 0 "\nruntime: failed to create new OS thread (have 2 already; errno=11)\nfoo("
+        // #error )
+        (
+            "go",
+            "solution.go",
+            "# command-line-arguments\n\nruntime: failed to create new OS thread (have 2 already; errno=11)\nfoo(: error: #error )",
+        ),
+        (
+            "go",
+            "solution.go",
+            "runtime: failed to create new OS thread (have 2 already; errno=11)\ngoroutine 1 [x]: y\nmain.f(x)",
+        ),
         // A JVM that fails after javac had already spoken reads as the
         // compile error it then is.
         (
@@ -856,7 +855,7 @@ fn a_source_that_prints_a_toolchain_failure_is_a_compile_error() {
         ),
     ] {
         assert!(
-            rejected(&judged(language, file, output)),
+            !reads_as_failure_to_start(language, file, output),
             "{language}: {output}"
         );
     }
@@ -881,7 +880,7 @@ fn a_sign_counts_only_for_its_own_toolchain() {
         ("go", "solution.go", "error: could not exec the linker `cc`"),
     ] {
         assert!(
-            rejected(&judged(language, file, output)),
+            !reads_as_failure_to_start(language, file, output),
             "{language}: {output}"
         );
     }
@@ -905,37 +904,81 @@ fn a_driver_sign_follows_the_configured_compiler() {
             .any(|sign| sign.starts_with("g++-13: fatal error: ")),
         "{signs:?}"
     );
-    assert!(judged_with(
-        signs,
-        "g++-13: fatal error: cannot fork: Resource temporarily unavailable"
-    ));
+    assert!(
+        signs
+            .read_as_failure_to_start(
+                "g++-13: fatal error: cannot fork: Resource temporarily unavailable"
+            )
+            .unwrap()
+    );
 }
 
-/// Every pattern each language declares parses.
+/// Every pattern each language declares parses, and its preamble and
+/// trailers are pinned to their shapes.
 #[test]
 fn every_language_declares_signs_that_parse() {
     for language in resolve::LANGUAGES {
         let file = language.default_filename;
         let resolved = resolve_default(language.id, vec![file]);
         if let Some(compile) = resolved.compile {
-            let unparsed = broccoli_server_sdk::evaluator::unparsed_start_failure_signs(
-                &compile.start_failure,
-            );
-            assert!(unparsed.is_empty(), "{}: {unparsed:?}", language.id);
+            let errors = compile.start_failure.pattern_errors();
+            assert!(errors.is_empty(), "{}: {errors:?}", language.id);
         }
     }
 }
 
-fn judged_with(signs: broccoli_server_sdk::types::StartFailureSigns, output: &str) -> bool {
-    let sandbox = broccoli_server_sdk::types::ExecutionResult {
-        exit_code: Some(1),
-        stderr: output.to_string(),
-        status: "RE".into(),
-        sandbox_status: broccoli_server_sdk::types::SandboxStatus::NonZeroExit,
-        ..Default::default()
-    };
-    matches!(
-        broccoli_server_sdk::evaluator::CompileOutcome::classify(false, &sandbox, || Ok(signs)),
-        broccoli_server_sdk::evaluator::CompileOutcome::Fault { .. }
-    )
+/// A language that declares signs declares the probe that confirms them:
+/// its own trivial source, compiled with the same compiler and flags as a
+/// submission, into files of its own.
+#[test]
+fn every_language_with_signs_declares_a_probe_compiled_like_a_submission() {
+    for language in resolve::LANGUAGES {
+        let resolved = resolve_default(language.id, vec![language.default_filename]);
+        let Some(compile) = resolved.compile else {
+            continue;
+        };
+        let signs = &compile.start_failure;
+        if signs.signs.is_empty() {
+            assert_eq!(signs.probe, None, "{}", language.id);
+            continue;
+        }
+        let probe = signs
+            .probe
+            .as_ref()
+            .unwrap_or_else(|| panic!("{}", language.id));
+        let [file] = probe.files.as_slice() else {
+            panic!("{}: {:?}", language.id, probe.files);
+        };
+        assert!(!file.content.is_empty(), "{}", language.id);
+        assert_ne!(file.filename, language.default_filename, "{}", language.id);
+        let as_submission: Vec<String> = compile
+            .command
+            .iter()
+            .map(|arg| {
+                arg.replace("solution", "start_probe")
+                    .replace("Main", "StartProbe")
+            })
+            .collect();
+        assert_eq!(probe.command, as_submission, "{}", language.id);
+    }
+
+    let resolved = resolve_cpp(
+        &req("cpp", vec!["main.cpp"]),
+        None,
+        "/opt/gcc-13/bin/g++-13",
+        &["-O2".to_string()],
+        &["-DLOCAL_JUDGE".to_string()],
+    );
+    let probe = resolved.compile.unwrap().start_failure.probe.unwrap();
+    assert_eq!(
+        probe.command,
+        [
+            "/opt/gcc-13/bin/g++-13",
+            "-O2",
+            "-DLOCAL_JUDGE",
+            "./start_probe.cpp",
+            "-o",
+            "start_probe"
+        ]
+    );
 }

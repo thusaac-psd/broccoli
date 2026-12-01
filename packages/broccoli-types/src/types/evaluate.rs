@@ -640,48 +640,11 @@ pub struct CompileSpec {
     /// `max(configured_limit, min_process_limit)` the way [`RunSpec`] does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_process_limit: Option<u32>,
-    /// How the toolchain says it could not start at all, which an evaluator
-    /// reads a failed compile's output against.
-    #[serde(default, skip_serializing_if = "StartFailureSigns::is_empty")]
-    pub start_failure: StartFailureSigns,
-}
-
-/// The lines a toolchain prints when the host refused it a thread or a
-/// process before it got to judge the source: a failure the platform judges
-/// again, where a compiler that rejected the source is a compile error.
-///
-/// Each entry is a pattern a whole line must match: literal text, with
-/// `{digits}` (one or more ASCII digits), `{name}` (one or more ASCII
-/// letters, digits or `._+-/`, as a program's name or path is), `{word}`
-/// (one or more characters other than whitespace), `{text}` (any
-/// characters, none included) and
-/// `{a|b|c}` (one of the literal alternatives) for the parts that vary, and
-/// `{{` and `}}` for literal braces.
-///
-/// The output reads as a failure to start only when its first non-empty
-/// line that is not [`preamble`](Self::preamble) is a [`sign`](Self::signs),
-/// every other non-empty line is preamble, a sign or a
-/// [`trailer`](Self::trailers), and no line names a place in a source file.
-/// A compiler that rejects a source prints a diagnostic of its own on each
-/// line it writes, so it never reads as one.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct StartFailureSigns {
-    /// Lines the toolchain may print before a sign: its runtime's warnings
-    /// and banners.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub preamble: Vec<String>,
-    /// Lines that say the toolchain could not start.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub signs: Vec<String>,
-    /// Lines the toolchain prints after a sign: the rest of its report.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub trailers: Vec<String>,
-}
-
-impl StartFailureSigns {
-    pub fn is_empty(&self) -> bool {
-        self.preamble.is_empty() && self.signs.is_empty() && self.trailers.is_empty()
-    }
+    /// How the toolchain says it could not start at all, and the probe that
+    /// confirms it. An evaluator puts it on the compile's step, and the
+    /// worker reads a failed compile's output against it.
+    #[serde(default, skip_serializing_if = "super::StartFailureSigns::is_empty")]
+    pub start_failure: super::StartFailureSigns,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -429,6 +429,7 @@ async fn end_to_end_concurrent_compile_runs_once() {
                 outputs: vec![OutputSpec::file("build.out")],
             }),
             mounts: vec![],
+            start_failure: None,
         }],
         channels: vec![],
         target_worker_id: None,

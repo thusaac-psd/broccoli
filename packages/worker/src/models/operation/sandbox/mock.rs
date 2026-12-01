@@ -833,6 +833,7 @@ impl SandboxManager for MockSandboxManager {
             stderr,
             stopped,
             reader_finished: false,
+            start_failure: None,
         })
     }
 }

@@ -95,6 +95,7 @@ async fn execute_operation_with_file_pulled_from_object_storage() {
                 depends_on: vec![],
                 cache: None,
                 mounts: vec![],
+                start_failure: None,
             },
             Step {
                 id: "verify".to_string(),
@@ -111,6 +112,7 @@ async fn execute_operation_with_file_pulled_from_object_storage() {
                 depends_on: vec!["run".to_string()],
                 cache: None,
                 mounts: vec![],
+                start_failure: None,
             },
         ],
         channels: vec![],

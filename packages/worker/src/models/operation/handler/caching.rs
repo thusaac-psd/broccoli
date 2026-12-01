@@ -350,6 +350,7 @@ mod tests {
                     outputs: vec![OutputSpec::file("out.bin")],
                 }),
                 mounts: vec![],
+                start_failure: None,
             }],
             channels: vec![],
             target_worker_id: None,

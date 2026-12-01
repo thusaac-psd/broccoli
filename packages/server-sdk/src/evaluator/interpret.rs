@@ -20,22 +20,20 @@ pub const DEFAULT_CHECK_STEP_ID: &str = "check";
 /// The checker message is sourced from the check step's stderr - both
 /// broccoli-compare and testlib write their verdict message there, while the
 /// check step's stdout carries only the display preview. Worker File-redirects
-/// are read back into both fields. `signs` reads the submission's toolchain's
-/// start-failure signs, for a compile that failed (see [`CompileOutcome::of`]).
+/// are read back into both fields.
 pub fn interpret_fused_result(
     checker: &Checker,
     test_case_id: i32,
     result: &OperationResult,
     checker_format: &str,
     check_step_id: &str,
-    signs: &dyn Fn() -> Result<StartFailureSigns, String>,
 ) -> Result<TestCaseVerdict, SdkError> {
     // precheck first: it applies the correct precedence for a FAILED solution
     // step (host cancellation, compile error, and exec TLE/MLE/RE). A skipped
     // check step that was skipped *because* the solution failed must be handled
     // as that solution failure, not as an infrastructure error -- so this must
     // run before we inspect the check step below.
-    if let Some(verdict) = precheck_verdict(test_case_id, result, signs) {
+    if let Some(verdict) = precheck_verdict(test_case_id, result) {
         return Ok(verdict);
     }
 
@@ -187,11 +185,10 @@ fn checker_outcome(result: &OperationResult, check_step_id: &str) -> Option<Chec
 /// `exec` result is present, meaning the caller should consult the checker.
 ///
 /// Used by `interpret_fused_result` (worker-side check step) to apply outcome
-/// precedence before consulting the checker. `signs` as there.
+/// precedence before consulting the checker.
 pub(crate) fn precheck_verdict(
     test_case_id: i32,
     result: &OperationResult,
-    signs: &dyn Fn() -> Result<StartFailureSigns, String>,
 ) -> Option<TestCaseVerdict> {
     if result.is_cancelled_by_host() {
         return Some(TestCaseVerdict {
@@ -226,7 +223,7 @@ pub(crate) fn precheck_verdict(
     }
 
     if let Some(compile) = result.task_results.get(COMPILE_STEP_ID) {
-        match CompileOutcome::of(compile, signs) {
+        match CompileOutcome::of(compile) {
             CompileOutcome::Compiled => {}
             CompileOutcome::Rejected { diagnostics } => {
                 return Some(TestCaseVerdict {
@@ -366,10 +363,6 @@ mod tests {
     use crate::types::{ExecutionResult, TaskExecutionResult};
     use std::collections::HashMap;
 
-    fn no_signs() -> Result<StartFailureSigns, String> {
-        Ok(StartFailureSigns::default())
-    }
-
     fn task(success: bool, sandbox: ExecutionResult) -> TaskExecutionResult {
         TaskExecutionResult {
             task_id: "t".into(),
@@ -432,7 +425,7 @@ mod tests {
             },
         );
         let result = op(vec![("compile", compile_ok()), ("exec", exec)]);
-        assert!(precheck_verdict(1, &result, &no_signs).is_none());
+        assert!(precheck_verdict(1, &result).is_none());
     }
 
     /// A solution writing a file has no reader to lose: SIGPIPE from a pipe
@@ -449,15 +442,14 @@ mod tests {
             },
         );
         let result = op(vec![("compile", compile_ok()), ("exec", exec)]);
-        let verdict =
-            precheck_verdict(1, &result, &no_signs).expect("a verdict before the checker");
+        let verdict = precheck_verdict(1, &result).expect("a verdict before the checker");
         assert_eq!(verdict.verdict, Verdict::RuntimeError);
     }
 
     #[test]
     fn precheck_passes_through_clean_exec() {
         let result = op(vec![("compile", compile_ok()), ("exec", exec_ok())]);
-        assert!(precheck_verdict(1, &result, &no_signs).is_none());
+        assert!(precheck_verdict(1, &result).is_none());
     }
 
     #[test]
@@ -472,7 +464,7 @@ mod tests {
                 ..Default::default()
             },
         );
-        let v = precheck_verdict(1, &op(vec![("compile", compile)]), &no_signs).unwrap();
+        let v = precheck_verdict(1, &op(vec![("compile", compile)])).unwrap();
         assert_eq!(v.verdict, Verdict::CompileError);
         assert!(v.message.unwrap().contains("expected"));
     }
@@ -494,7 +486,7 @@ mod tests {
                 ..Default::default()
             },
         );
-        let v = precheck_verdict(1, &op(vec![("compile", compile)]), &no_signs).unwrap();
+        let v = precheck_verdict(1, &op(vec![("compile", compile)])).unwrap();
         assert_eq!(v.verdict, Verdict::SystemError);
     }
 
@@ -520,7 +512,7 @@ mod tests {
                 ..Default::default()
             },
         );
-        let v = precheck_verdict(1, &op(vec![("compile", compile)]), &no_signs).unwrap();
+        let v = precheck_verdict(1, &op(vec![("compile", compile)])).unwrap();
         assert_eq!(v.verdict, Verdict::SystemError);
     }
 
@@ -540,19 +532,15 @@ mod tests {
                 ..Default::default()
             },
         );
-        let v = precheck_verdict(1, &op(vec![("compile", compile)]), &no_signs).unwrap();
+        let v = precheck_verdict(1, &op(vec![("compile", compile)])).unwrap();
         assert_eq!(v.verdict, Verdict::CompileError);
         assert!(v.message.unwrap().contains("syntax"));
     }
 
     #[test]
     fn precheck_compile_jvm_thread_eagain_is_system_error() {
-        // Verbatim javac output captured under an N=96/CONC=48 Java burst: the
-        // compile JVM cannot spawn its helper threads under transient per-uid
-        // RLIMIT_NPROC pressure and exits 1 WITH output -- a VM-init fault, not a
-        // source diagnostic. It must reclassify to a retryable SystemError, not the
-        // terminal CompileError that pinned ~10% of valid submissions before the
-        // signature check. This is the case the empty-diagnostics gate missed.
+        // javac's own report of a compile JVM refused its threads, which the
+        // worker's probe compile confirmed: the platform's fault, judged again.
         let compile = task(
             false,
             ExecutionResult {
@@ -565,26 +553,18 @@ mod tests {
                          java.lang.OutOfMemoryError: unable to create native thread: possibly out \
                          of memory or process/resource limits reached"
                     .into(),
+                start_failure: Some(StartFailureFinding::ProbeFailed),
                 ..Default::default()
             },
         );
-        let jvm = || {
-            Ok(StartFailureSigns {
-                preamble: vec!["[{name}][warning][os,thread] Failed to start thread {text}".into()],
-                signs: vec!["Error occurred during initialization of VM".into()],
-                trailers: vec![
-                    "java.lang.OutOfMemoryError: unable to create native thread: {text}".into(),
-                ],
-            })
-        };
-        let v = precheck_verdict(1, &op(vec![("compile", compile)]), &jvm).unwrap();
+        let v = precheck_verdict(1, &op(vec![("compile", compile)])).unwrap();
         assert_eq!(v.verdict, Verdict::SystemError);
     }
 
     #[test]
     fn precheck_compile_gcc_fork_failure_is_system_error() {
-        // The C/C++ drivers show the same infra class when they cannot fork their
-        // backend under pressure. Must also reclassify to SystemError.
+        // A C/C++ driver that could not start its backend, confirmed by the
+        // worker's probe compile.
         let compile = task(
             false,
             ExecutionResult {
@@ -594,20 +574,33 @@ mod tests {
                 stderr: "gcc: fatal error: cannot execute 'cc1': posix_spawn: \
                          Resource temporarily unavailable\ncompilation terminated."
                     .into(),
+                start_failure: Some(StartFailureFinding::ProbeFailed),
                 ..Default::default()
             },
         );
-        let gcc = || {
-            Ok(StartFailureSigns {
-                preamble: vec![],
-                signs: vec![
-                    "gcc: fatal error: cannot execute '{name}': posix_spawn: Resource temporarily unavailable".into(),
-                ],
-                trailers: vec!["compilation terminated.".into()],
-            })
-        };
-        let v = precheck_verdict(1, &op(vec![("compile", compile)]), &gcc).unwrap();
+        let v = precheck_verdict(1, &op(vec![("compile", compile)])).unwrap();
         assert_eq!(v.verdict, Verdict::SystemError);
+    }
+
+    #[test]
+    fn precheck_compile_whose_probe_compiled_is_a_compile_error() {
+        // The same report, but the worker's probe compile with the same
+        // toolchain compiled: the failure depends on the source.
+        let compile = task(
+            false,
+            ExecutionResult {
+                exit_code: Some(1),
+                status: "RE".into(),
+                sandbox_status: SandboxStatus::NonZeroExit,
+                stderr: "gcc: fatal error: cannot execute 'cc1': posix_spawn: \
+                         Resource temporarily unavailable\ncompilation terminated."
+                    .into(),
+                start_failure: Some(StartFailureFinding::ProbeCompiled),
+                ..Default::default()
+            },
+        );
+        let v = precheck_verdict(1, &op(vec![("compile", compile)])).unwrap();
+        assert_eq!(v.verdict, Verdict::CompileError);
     }
 
     #[test]
@@ -621,12 +614,7 @@ mod tests {
                 ..Default::default()
             },
         );
-        let v = precheck_verdict(
-            1,
-            &op(vec![("compile", compile_ok()), ("exec", exec)]),
-            &no_signs,
-        )
-        .unwrap();
+        let v = precheck_verdict(1, &op(vec![("compile", compile_ok()), ("exec", exec)])).unwrap();
         assert_eq!(v.verdict, Verdict::TimeLimitExceeded);
     }
 
@@ -643,7 +631,7 @@ mod tests {
                 ..Default::default()
             },
         );
-        let v = precheck_verdict(1, &op(vec![("exec", exec)]), &no_signs).unwrap();
+        let v = precheck_verdict(1, &op(vec![("exec", exec)])).unwrap();
         assert_eq!(v.verdict, Verdict::MemoryLimitExceeded);
     }
 
@@ -659,7 +647,7 @@ mod tests {
                 ..Default::default()
             },
         );
-        let v = precheck_verdict(1, &op(vec![("exec", exec)]), &no_signs).unwrap();
+        let v = precheck_verdict(1, &op(vec![("exec", exec)])).unwrap();
         assert_eq!(v.verdict, Verdict::RuntimeError);
     }
 
@@ -679,19 +667,19 @@ mod tests {
                 ..Default::default()
             },
         );
-        let v = precheck_verdict(1, &op(vec![("exec", exec)]), &no_signs).unwrap();
+        let v = precheck_verdict(1, &op(vec![("exec", exec)])).unwrap();
         assert_eq!(v.verdict, Verdict::RuntimeError);
     }
 
     #[test]
     fn precheck_cancelled() {
-        let v = precheck_verdict(1, &OperationResult::cancelled_by_host(), &no_signs).unwrap();
+        let v = precheck_verdict(1, &OperationResult::cancelled_by_host()).unwrap();
         assert_eq!(v.verdict, Verdict::Cancelled);
     }
 
     #[test]
     fn precheck_missing_exec_is_system_error() {
-        let v = precheck_verdict(1, &op(vec![("compile", compile_ok())]), &no_signs).unwrap();
+        let v = precheck_verdict(1, &op(vec![("compile", compile_ok())])).unwrap();
         assert_eq!(v.verdict, Verdict::SystemError);
         assert!(v.message.unwrap().contains("No exec result"));
     }
@@ -705,7 +693,7 @@ mod tests {
             task_results: HashMap::new(),
             error: None,
         };
-        let v = precheck_verdict(1, &result, &no_signs).unwrap();
+        let v = precheck_verdict(1, &result).unwrap();
         assert_eq!(v.verdict, Verdict::SystemError);
         let msg = v.message.expect("SystemError must carry a message");
         assert!(msg.contains("no step results"), "got: {msg}");
@@ -726,12 +714,7 @@ mod tests {
                 ..Default::default()
             },
         );
-        let v = precheck_verdict(
-            1,
-            &op(vec![("compile", compile_ok()), ("exec", exec)]),
-            &no_signs,
-        )
-        .unwrap();
+        let v = precheck_verdict(1, &op(vec![("compile", compile_ok()), ("exec", exec)])).unwrap();
         assert_eq!(v.verdict, Verdict::SystemError);
     }
 
@@ -751,12 +734,7 @@ mod tests {
             },
         );
         assert!(
-            precheck_verdict(
-                1,
-                &op(vec![("compile", compile_ok()), ("exec", exec)]),
-                &no_signs
-            )
-            .is_none(),
+            precheck_verdict(1, &op(vec![("compile", compile_ok()), ("exec", exec)])).is_none(),
             "empty-but-present output must not be reclassified as a system error"
         );
     }
@@ -783,8 +761,7 @@ mod tests {
             ("exec", exec),
             ("check", exec_ok()),
         ]);
-        let v = interpret_fused_result(&host.checker, 1, &result, "tokens", "check", &no_signs)
-            .unwrap();
+        let v = interpret_fused_result(&host.checker, 1, &result, "tokens", "check").unwrap();
         assert_eq!(v.verdict, Verdict::SystemError);
         assert!(!v.message.unwrap().contains("Checker interpret failed"));
     }
@@ -808,8 +785,7 @@ mod tests {
             ("exec", exec_ok()),
             ("check", check),
         ]);
-        let v = interpret_fused_result(&host.checker, 1, &result, "tokens", "check", &no_signs)
-            .unwrap();
+        let v = interpret_fused_result(&host.checker, 1, &result, "tokens", "check").unwrap();
         assert_eq!(v.verdict, Verdict::SystemError);
         assert!(v.message.unwrap().contains("infrastructure failure"));
     }
@@ -828,8 +804,7 @@ mod tests {
             },
         );
         let result = op(vec![("compile", compile_ok()), ("exec", exec)]);
-        let v = interpret_fused_result(&host.checker, 1, &result, "tokens", "check", &no_signs)
-            .unwrap();
+        let v = interpret_fused_result(&host.checker, 1, &result, "tokens", "check").unwrap();
         assert_eq!(v.verdict, Verdict::TimeLimitExceeded);
     }
 
@@ -837,8 +812,7 @@ mod tests {
     fn fused_missing_check_step_is_system_error() {
         let host = Host::mock();
         let result = op(vec![("compile", compile_ok()), ("exec", exec_ok())]);
-        let v = interpret_fused_result(&host.checker, 1, &result, "tokens", "check", &no_signs)
-            .unwrap();
+        let v = interpret_fused_result(&host.checker, 1, &result, "tokens", "check").unwrap();
         assert_eq!(v.verdict, Verdict::SystemError);
         assert!(v.message.unwrap().contains("produced no result"));
     }
@@ -855,8 +829,7 @@ mod tests {
             ("exec", exec_ok()),
             ("check", dead_check),
         ]);
-        let v = interpret_fused_result(&host.checker, 1, &result, "tokens", "check", &no_signs)
-            .unwrap();
+        let v = interpret_fused_result(&host.checker, 1, &result, "tokens", "check").unwrap();
         assert_eq!(v.verdict, Verdict::SystemError);
     }
 
@@ -882,8 +855,7 @@ mod tests {
             ("exec", exec_ok()),
             ("check", check),
         ]);
-        let v = interpret_fused_result(&host.checker, 1, &result, "tokens", "check", &no_signs)
-            .unwrap();
+        let v = interpret_fused_result(&host.checker, 1, &result, "tokens", "check").unwrap();
         assert_eq!(v.verdict, Verdict::SystemError);
         assert!(v.message.unwrap().contains("Checker interpret failed"));
         // Stream-mode preview fallback: exec stdout is empty (FIFO), so the
@@ -966,8 +938,7 @@ mod tests {
             },
         );
         let result = op(vec![("compile", compile_ok()), ("exec", exec)]);
-        let v =
-            interpret_fused_result(&host.checker, 7, &result, "none", "check", &no_signs).unwrap();
+        let v = interpret_fused_result(&host.checker, 7, &result, "none", "check").unwrap();
         assert_eq!(v.verdict, Verdict::Accepted);
         assert_eq!(v.score, 1.0);
         assert_eq!(v.test_case_id, 7);
@@ -989,8 +960,7 @@ mod tests {
             },
         );
         let result = op(vec![("compile", compile_ok()), ("exec", exec)]);
-        let v =
-            interpret_fused_result(&host.checker, 1, &result, "none", "check", &no_signs).unwrap();
+        let v = interpret_fused_result(&host.checker, 1, &result, "none", "check").unwrap();
         assert_eq!(v.verdict, Verdict::TimeLimitExceeded);
     }
 }

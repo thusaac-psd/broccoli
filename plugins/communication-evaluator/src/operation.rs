@@ -195,6 +195,7 @@ pub fn build_operation(
         depends_on: all_compile_deps.clone(),
         mounts: Vec::new(),
         cache: None,
+        start_failure: None,
     });
 
     for i in 0..n {
@@ -243,6 +244,7 @@ pub fn build_operation(
             depends_on: all_compile_deps.clone(),
             mounts: Vec::new(),
             cache: None,
+            start_failure: None,
         });
     }
 

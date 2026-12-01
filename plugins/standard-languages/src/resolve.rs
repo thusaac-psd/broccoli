@@ -1,6 +1,6 @@
 use broccoli_server_sdk::types::{
-    CompileSpec, OutputSpec, ResolveLanguageInput, ResolveLanguageOutput, RunSpec,
-    StartFailureSigns,
+    CompileSpec, OutputSpec, ResolveLanguageInput, ResolveLanguageOutput, RunSpec, SourceFile,
+    StartFailureSigns, StartProbe,
 };
 use std::path::Path;
 
@@ -29,8 +29,9 @@ pub enum Kind {
     /// `tool flags... -o<bin> ./primary`, run `./<bin>`. fpc finds the units a
     /// program uses beside it.
     Fpc,
-    /// `env GOCACHE=... tool build flags... -o <bin> ./primary ./others...`, run
-    /// `./<bin>`. The Go runtime sizes its scheduler from `GOMAXPROCS`.
+    /// `env GOCACHE=... CGO_ENABLED=0 tool build flags... -o <bin> ./primary
+    /// ./others...`, run `./<bin>`. The Go runtime sizes its scheduler from
+    /// `GOMAXPROCS`.
     Go,
     /// `tool flags... ./primary ./others...`, run `runner -cp . <Main>`.
     Javac,
@@ -63,44 +64,50 @@ impl Kind {
         const OUT_OF: &str = "{Resource temporarily unavailable|Cannot allocate memory}";
         match self {
             // The driver could not start the compiler proper, the assembler
-            // or the linker; collect2 is the linker's wrapper.
+            // or the linker; collect2 is the linker's wrapper. A program it
+            // does not find is a host without its toolchain, which the shell's
+            // exit status and the worker's startup checks report.
             Kind::Gcc { .. } => StartFailureSigns {
                 preamble: vec![],
                 signs: vec![
                     format!(
                         "{name}: fatal error: cannot execute '{{name}}': \
-                         {{execvp|posix_spawn|posix_spawnp|vfork|fork}}: \
-                         {{Resource temporarily unavailable|Cannot allocate memory|No such file or directory}}"
+                         {{execvp|posix_spawn|posix_spawnp|vfork|fork}}: {OUT_OF}"
                     ),
                     format!("{name}: fatal error: {{vfork|fork|cannot fork}}: {OUT_OF}"),
                     format!("collect2: fatal error: {{vfork|fork|cannot fork}}: {OUT_OF}"),
                 ],
                 trailers: lines(&["compilation terminated."]),
+                probe: None,
             },
-            // rustc could not start the linker, or a thread of its own: a
-            // panic names the thread on its first line and gives the reason
-            // on the next, or, in older releases, on the same line.
+            // rustc could not start a thread of its own: a panic names the
+            // thread on its first line and gives the reason on the next, or,
+            // in older releases, on the same line, and an internal compiler
+            // error report may follow.
             Kind::Rustc => StartFailureSigns {
-                preamble: lines(&["thread '{name}' panicked at {word}:"]),
+                preamble: lines(&[
+                    "thread '{name}' panicked at {name}:{digits}:{digits}:",
+                    "thread '<unnamed>' panicked at {name}:{digits}:{digits}:",
+                ]),
                 signs: lines(&[
-                    "error: could not exec the linker `{name}`",
                     "failed to spawn thread: Os {{ code: {digits}, kind: WouldBlock, message: \"Resource temporarily unavailable\" }}",
-                    "thread '{name}' panicked at 'failed to spawn thread: Os {{ code: {digits}, kind: WouldBlock, message: \"Resource temporarily unavailable\" }}', {word}",
+                    "thread '{name}' panicked at 'failed to spawn thread: Os {{ code: {digits}, kind: WouldBlock, message: \"Resource temporarily unavailable\" }}', {name}:{digits}:{digits}",
                 ]),
                 trailers: lines(&[
-                    "  |",
-                    "  = note: {Resource temporarily unavailable|Cannot allocate memory|No such file or directory} (os error {digits})",
-                    "  = note: \"{text}",
-                    "error: aborting due to {digits} previous error{|s}",
-                    "note: {text}",
+                    "note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace",
                     "error: the compiler unexpectedly panicked. this is a bug.",
+                    "note: we would appreciate a bug report: https://github.com/rust-lang/rust/issues/new?labels=C-bug%2C+I-ICE%2C+T-compiler&template=ice.md",
+                    "note: rustc {name} ({hex} {digits}-{digits}-{digits}) running on {name}",
                     "query stack during panic:",
                     "end of query stack",
+                    "error: aborting due to {digits} previous error{|s}",
                 ]),
+                probe: None,
             },
             // The `go` command, or the compiler or linker it starts under a
             // `# <package>` heading, was refused a thread or a process; a
-            // refused thread aborts with the runtime's goroutine dump.
+            // refused thread aborts with the runtime's goroutine dump, each of
+            // whose lines has a frame's, a place's or a heading's shape.
             Kind::Go => StartFailureSigns {
                 preamble: lines(&["# {name}"]),
                 signs: vec![
@@ -113,37 +120,69 @@ impl Kind {
                     "runtime: may need to increase max user processes (ulimit -u)",
                     "fatal error: newosproc",
                     "runtime stack:",
-                    "goroutine {digits} [{text}]:",
-                    "{word}({text})",
+                    "goroutine {digits} [{words}]:",
+                    "goroutine {digits} [{words} (idle)]:",
+                    "goroutine {digits} gp=0x{hex} m={digits|nil} mp=0x{hex} [{words}]:",
+                    "{name}()",
+                    "{name}({args})",
+                    "{name}.(*{name}).{name}()",
+                    "{name}.(*{name}).{name}({args})",
                     "\t{name}:{digits}",
-                    "\t{name}:{digits} +0x{name}",
-                    "created by {word}",
+                    "\t{name}:{digits} +0x{hex}",
+                    "\t{name}:{digits} fp=0x{hex} sp=0x{hex} pc=0x{hex}",
+                    "\t{name}:{digits} +0x{hex} fp=0x{hex} sp=0x{hex} pc=0x{hex}",
+                    "created by {name}",
+                    "created by {name} in goroutine {digits}",
                     "...additional frames elided...",
                     "go tool {name}: exit status {digits}",
                 ]),
+                probe: None,
             },
             // javac and kotlinc are JVMs: the VM could not create its threads
             // or reserve its memory, after its own warnings and banner.
             Kind::Javac | Kind::Kotlinc => StartFailureSigns {
                 preamble: lines(&[
-                    "[{name}][warning][os,thread] Failed to start thread \"{text}\" - pthread_create failed (EAGAIN) for attributes: {text}",
+                    "[{name}][warning][os,thread] Failed to start thread \"{words}\" - pthread_create failed (EAGAIN) for attributes: stacksize: {digits}k, guardsize: {digits}k, detached.",
                     "#",
                 ]),
                 signs: lines(&[
                     "Error occurred during initialization of VM",
                     "# There is insufficient memory for the Java Runtime Environment to continue.",
-                    "Exception in thread \"{text}\" java.lang.OutOfMemoryError: unable to create native thread: possibly out of memory or process/resource limits reached",
+                    "Exception in thread \"{words}\" java.lang.OutOfMemoryError: unable to create native thread: possibly out of memory or process/resource limits reached",
                     "java.lang.OutOfMemoryError: unable to create native thread: possibly out of memory or process/resource limits reached",
+                    "Exception in thread \"{words}\" java.lang.OutOfMemoryError: unable to create new native thread",
+                    "java.lang.OutOfMemoryError: unable to create new native thread",
                 ]),
                 trailers: lines(&[
-                    "# {text}",
-                    "\tat {text}",
-                    "java.lang.OutOfMemoryError: unable to create native thread: {text}",
+                    "# {words}",
+                    "#   {words}",
+                    "# An error report file with more information is saved as:",
+                    "# Native memory allocation ({mmap|malloc}) failed to {words}",
+                    "# {name}",
+                    "\tat {name}(Native Method)",
+                    "\tat {name}({name}:{digits})",
                     "Error: Could not create the Java Virtual Machine.",
                     "Error: A fatal exception has occurred. Program will exit.",
                 ]),
+                probe: None,
             },
             Kind::Fpc | Kind::Interpreter { .. } => StartFailureSigns::default(),
+        }
+    }
+}
+
+impl Kind {
+    /// A source the toolchain compiles cleanly whenever it can start: the
+    /// probe that confirms a failure to start, as `(stem, content)`. Its file
+    /// is the stem with the language's first extension.
+    fn start_probe_source(&self) -> Option<(&'static str, &'static str)> {
+        match self {
+            Kind::Gcc { .. } => Some(("start_probe", "int main(void) { return 0; }\n")),
+            Kind::Rustc => Some(("start_probe", "fn main() {}\n")),
+            Kind::Go => Some(("start_probe", "package main\n\nfunc main() {}\n")),
+            Kind::Javac => Some(("StartProbe", "class StartProbe {\n}\n")),
+            Kind::Kotlinc => Some(("start_probe", "fun main() {}\n")),
+            Kind::Fpc | Kind::Interpreter { .. } => None,
         }
     }
 }
@@ -254,6 +293,47 @@ impl LanguageMeta {
         entry_point_config: Option<&EntryPointConfig>,
         tools: &Tools<'_>,
     ) -> ResolveLanguageOutput {
+        let mut resolved = self.resolve_files(req, entry_point_config, tools);
+        if let Some(compile) = &mut resolved.compile {
+            compile.start_failure = self.kind.start_failure(tools.tool);
+            if !compile.start_failure.signs.is_empty() {
+                compile.start_failure.probe = self.start_probe(req, tools);
+            }
+        }
+        resolved
+    }
+
+    /// The probe compile: the language's probe source, compiled with the
+    /// same toolchain and flags as a submission.
+    fn start_probe(&self, req: &ResolveLanguageInput, tools: &Tools<'_>) -> Option<StartProbe> {
+        let (stem, content) = self.kind.start_probe_source()?;
+        let filename = format!("{stem}.{}", self.extensions.first()?);
+        let probe_req = ResolveLanguageInput {
+            language_id: req.language_id.clone(),
+            submitted_files: vec![filename.clone()],
+            additional_files: vec![],
+            problem_id: req.problem_id,
+            contest_id: req.contest_id,
+            overrides: None,
+        };
+        let compile = self.resolve_files(&probe_req, None, tools).compile?;
+        Some(StartProbe {
+            files: vec![SourceFile {
+                filename,
+                content: content.to_string(),
+            }],
+            command: compile.command,
+        })
+    }
+
+    /// How `req`'s files compile and run, without the signs of a failure to
+    /// start.
+    fn resolve_files(
+        &self,
+        req: &ResolveLanguageInput,
+        entry_point_config: Option<&EntryPointConfig>,
+        tools: &Tools<'_>,
+    ) -> ResolveLanguageOutput {
         let all_files = collect_files(req);
         let entry_point = entry_point_config.and_then(|c| c.entry_point.as_deref());
         let (primary, basename) = resolve_primary(self, &all_files, entry_point);
@@ -326,6 +406,7 @@ impl LanguageMeta {
                 let mut command = vec![
                     ENV.to_string(),
                     format!("GOCACHE={GO_CACHE}"),
+                    GO_NO_CGO.to_string(),
                     GO_MAXPROCS.to_string(),
                     tools.tool.to_string(),
                     "build".to_string(),
@@ -378,7 +459,7 @@ impl LanguageMeta {
                 outputs,
                 resource_limits: None,
                 min_process_limit: compile_floor,
-                start_failure: self.kind.start_failure(tools.tool),
+                start_failure: StartFailureSigns::default(),
             }),
             run,
         }
@@ -421,6 +502,10 @@ const ENV: &str = "/usr/bin/env";
 
 /// `go build` needs a writable build cache; the sandbox's private `/tmp` is.
 const GO_CACHE: &str = "/tmp/go-build";
+
+/// A build never runs cgo: a source's C preamble is never handed to a C
+/// compiler, whose diagnostics would print text the source chose.
+const GO_NO_CGO: &str = "CGO_ENABLED=0";
 
 /// The Go runtime starts one scheduler thread per `GOMAXPROCS`, which defaults
 /// to the host's CPU count. One matches the single-core judging model, the way

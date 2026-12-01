@@ -143,6 +143,8 @@ impl SandboxConfig {
                 key_inputs: compile.cache_inputs.clone(),
                 outputs,
             }),
+            start_failure: (!compile.start_failure.is_empty())
+                .then(|| compile.start_failure.clone()),
         }
     }
 
@@ -322,6 +324,36 @@ mod tests {
         let cache = step.cache.expect("compiles are cached");
         assert_eq!(cache.key_inputs, ["main.cpp"]);
         assert_eq!(cache.outputs, [OutputSpec::file("solution")]);
+    }
+
+    /// A compile's signs of a failure to start go on its step, for the worker
+    /// to read a failed compile's output against and confirm with the probe.
+    #[test]
+    fn a_compile_step_carries_its_toolchains_signs_to_the_worker() {
+        assert_eq!(
+            config()
+                .compile_step("compile", "sandbox", &compile(None))
+                .start_failure,
+            None
+        );
+        let signs = crate::types::StartFailureSigns {
+            signs: vec!["g++: fatal error: cannot fork".into()],
+            probe: Some(crate::types::StartProbe {
+                files: vec![],
+                command: vec!["g++".into(), "probe.cpp".into()],
+            }),
+            ..Default::default()
+        };
+        let compile = CompileSpec {
+            start_failure: signs.clone(),
+            ..compile(None)
+        };
+        assert_eq!(
+            config()
+                .compile_step("compile", "sandbox", &compile)
+                .start_failure,
+            Some(signs)
+        );
     }
 
     /// One output of each kind. The match names every variant, so a new kind

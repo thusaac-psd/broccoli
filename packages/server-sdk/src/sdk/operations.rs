@@ -244,6 +244,7 @@ mod tests {
                 depends_on: vec![],
                 cache: None,
                 mounts: vec![],
+                start_failure: None,
             }],
             channels: vec![],
             target_worker_id: None,

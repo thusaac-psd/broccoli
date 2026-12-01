@@ -184,6 +184,7 @@ pub(crate) fn build_compile_checker_step(
             outputs: cache_outputs,
         }),
         mounts: vec![],
+        start_failure: (!compile.start_failure.is_empty()).then(|| compile.start_failure.clone()),
     })
 }
 
@@ -199,37 +200,6 @@ pub(crate) fn testlib_checker_binary(resolved: &ResolveLanguageOutput) -> String
             OutputSpec::Glob(_) => "./checker".to_string(), // unreachable since it's always C/C++
         })
         .unwrap_or_else(|| "./checker".to_string())
-}
-
-/// The start-failure signs of the toolchains a testlib checker compiles
-/// with: its C and its C++ compiler, as configured, since a checker that
-/// failed to compile is read without its source files.
-#[cfg(target_arch = "wasm32")]
-pub(crate) fn checker_start_failure_signs(host: &Host) -> Result<StartFailureSigns, String> {
-    let config = load_testlib_config(host)?;
-    let mut signs = StartFailureSigns::default();
-    for (language_id, compiler) in [("c", &config.c), ("cpp", &config.cpp)] {
-        let resolved = host
-            .language
-            .resolve(&ResolveLanguageInput {
-                language_id: language_id.to_string(),
-                submitted_files: vec![format!("checker.{language_id}")],
-                additional_files: vec![],
-                problem_id: None,
-                contest_id: None,
-                overrides: Some(serde_json::json!({
-                    "compiler": compiler.compiler,
-                    "flags": compiler.flags,
-                })),
-            })
-            .map_err(|e| format!("Failed to resolve checker language: {e}"))?;
-        if let Some(compile) = resolved.compile {
-            signs.preamble.extend(compile.start_failure.preamble);
-            signs.signs.extend(compile.start_failure.signs);
-            signs.trailers.extend(compile.start_failure.trailers);
-        }
-    }
-    Ok(signs)
 }
 
 /// Resolve the testlib checker's compile/run spec + config by asking the
