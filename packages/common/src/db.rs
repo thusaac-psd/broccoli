@@ -141,7 +141,17 @@ impl PgSession {
         let check = self
             .client_check_interval
             .map(|d| (CLIENT_CHECK_INTERVAL.to_string(), d.as_millis().to_string()));
-        keepalives.chain(timeout).chain(check).collect()
+        let mut options: Vec<(String, String)> = keepalives.chain(timeout).chain(check).collect();
+        // JIT compiles a plan priced above `jit_above_cost`, and the planner
+        // prices the server's fleet predicates over its small tables far
+        // above what they cost to run. The database turns it off for every
+        // session (the server's `m0026_jit_off`); a session that sends
+        // options at all asks for it too, so a connection opened before that
+        // setting is already without it.
+        if !options.is_empty() {
+            options.push(("jit".to_string(), "off".to_string()));
+        }
+        options
     }
 }
 
