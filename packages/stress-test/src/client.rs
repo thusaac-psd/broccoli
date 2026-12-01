@@ -512,6 +512,99 @@ impl Client {
         decode_unit(resp).await
     }
 
+    /// POSTs the multipart form `form` builds to `path` and decodes the
+    /// JSON answer, logging in again once on a 401.
+    async fn post_multipart<R: DeserializeOwned>(
+        &self,
+        path: &str,
+        form: impl Fn() -> multipart::Form,
+    ) -> StressResult<R> {
+        let url = format!("{}{path}", self.0.base_url);
+        let send_once = |token: String| {
+            let request = self
+                .instrument_request(self.0.http.post(&url))
+                .bearer_auth(token)
+                .multipart(form());
+            async move { request.send().await.map_err(StressError::Network) }
+        };
+        let resp = send_once(self.token_snapshot().await).await?;
+        let resp = if resp.status() == StatusCode::UNAUTHORIZED && self.can_relogin() {
+            self.login().await?;
+            send_once(self.token_snapshot().await).await?
+        } else {
+            resp
+        };
+        decode_json(resp).await
+    }
+
+    /// Uploads `content` as a blob a plugin config refers to, returning
+    /// the name and content hash the server stored it under.
+    pub async fn upload_config_blob(
+        &self,
+        filename: &str,
+        content: &[u8],
+    ) -> StressResult<(String, String)> {
+        #[derive(serde::Deserialize)]
+        struct Uploaded {
+            filename: String,
+            content_hash: String,
+        }
+        let uploaded: Uploaded = self
+            .post_multipart("/api/v1/config/upload", || {
+                multipart::Form::new().part(
+                    "file",
+                    multipart::Part::bytes(content.to_vec()).file_name(filename.to_string()),
+                )
+            })
+            .await?;
+        Ok((uploaded.filename, uploaded.content_hash))
+    }
+
+    /// Adds `content` as a file every submission to `problem_id` in
+    /// `language` is judged with.
+    pub async fn upload_additional_file(
+        &self,
+        problem_id: i32,
+        language: &str,
+        filename: &str,
+        content: &[u8],
+    ) -> StressResult<()> {
+        let _: serde_json::Value = self
+            .post_multipart(
+                &format!("/api/v1/problems/{problem_id}/additional-files"),
+                || {
+                    multipart::Form::new()
+                        .part(
+                            "file",
+                            multipart::Part::bytes(content.to_vec())
+                                .file_name(filename.to_string()),
+                        )
+                        .text("language", language.to_string())
+                },
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Writes plugin config `value` at `scope_path` (such as
+    /// `/api/v1/problems/7`) for `plugin`'s `namespace`.
+    pub async fn put_config(
+        &self,
+        scope_path: &str,
+        plugin: &str,
+        namespace: &str,
+        value: &serde_json::Value,
+    ) -> StressResult<()> {
+        let _: serde_json::Value = self
+            .send_json_with_retry(
+                reqwest::Method::PUT,
+                &format!("{scope_path}/config/{plugin}/{namespace}"),
+                Some(&serde_json::json!({ "config": value })),
+            )
+            .await?;
+        Ok(())
+    }
+
     pub async fn disable_plugin(&self, plugin_id: &str) -> StressResult<()> {
         self.send_unit_with_retry::<()>(
             reqwest::Method::POST,

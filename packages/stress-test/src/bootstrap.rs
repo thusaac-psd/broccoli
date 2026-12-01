@@ -8,7 +8,7 @@ use crate::dto::{
     CreateTestCaseRequest, RegistriesResponse,
 };
 use crate::error::{StressError, StressResult};
-use crate::scenarios::Scenario;
+use crate::scenarios::{ProblemSpec, Scenario};
 
 #[derive(Debug, Clone)]
 pub struct BootstrapState {
@@ -60,37 +60,34 @@ pub async fn bootstrap(
     info!(contest_id = contest.id, "bootstrap created scratch contest",);
 
     let mut problem_ids_by_scenario = HashMap::with_capacity(scenarios.len());
+    let mut problem_ids: HashMap<&str, i32> = HashMap::new();
 
-    for (idx, scenario) in scenarios.iter().enumerate() {
-        let req = build_create_problem_request(scenario, &practice_type, &problem_type);
-        let problem = client.create_problem(&req).await?;
-
-        let tc_req = CreateTestCaseRequest {
-            input: scenario.test_input.to_string(),
-            expected_output: scenario.test_expected_output.to_string(),
-            score: 100,
-            is_sample: false,
-            position: None,
-            description: None,
-            label: None,
+    for scenario in scenarios {
+        let problem = scenario.problem;
+        let problem_id = match problem_ids.get(problem.id) {
+            Some(id) => *id,
+            None => {
+                let id = create_problem_from_spec(client, problem, &practice_type, &problem_type)
+                    .await?;
+                let attach_req = AddContestProblemRequest {
+                    problem_id: id,
+                    label: contest_label(problem_ids.len()),
+                    position: None,
+                };
+                client
+                    .add_problem_to_contest(contest.id, &attach_req)
+                    .await?;
+                info!(
+                    problem = problem.id,
+                    problem_id = id,
+                    tests = problem.tests.len(),
+                    "bootstrap created problem",
+                );
+                problem_ids.insert(problem.id, id);
+                id
+            }
         };
-        client.create_test_case(problem.id, &tc_req).await?;
-
-        let attach_req = AddContestProblemRequest {
-            problem_id: problem.id,
-            label: contest_label(idx),
-            position: None,
-        };
-        client
-            .add_problem_to_contest(contest.id, &attach_req)
-            .await?;
-
-        info!(
-            scenario_id = scenario.id,
-            problem_id = problem.id,
-            "bootstrap created problem + test case",
-        );
-        problem_ids_by_scenario.insert(scenario.id, problem.id);
+        problem_ids_by_scenario.insert(scenario.id, problem_id);
     }
 
     Ok(BootstrapState {
@@ -330,36 +327,96 @@ const EMPTY_REGISTRIES_HINT: &str = "Enable plugins that provide the scenario's 
      problem type, languages and checker formats, then re-run the stress test.";
 
 pub(crate) fn build_create_problem_request(
-    scenario: &Scenario,
+    problem: &ProblemSpec,
     contest_type: &str,
     problem_type: &str,
 ) -> CreateProblemRequest {
-    let mut submission_format = HashMap::new();
-    submission_format.insert(
-        scenario.language.to_string(),
-        scenario
-            .files
-            .iter()
-            .map(|(name, _)| name.to_string())
-            .collect(),
-    );
+    let submission_format: HashMap<String, Vec<String>> = problem
+        .submission_format
+        .iter()
+        .map(|(language, files)| {
+            (
+                language.to_string(),
+                files.iter().map(|file| file.to_string()).collect(),
+            )
+        })
+        .collect();
 
     CreateProblemRequest {
-        title: format!("stress-test:{}", scenario.id),
+        title: format!("stress-test:{}", problem.id),
         content: format!(
-            "Auto-created by broccoli-stress-test for scenario `{}`. \n\
+            "Auto-created by broccoli-stress-test for problem `{}` ({}). \n\
              This problem will be deleted after the run unless --keep-fixtures is set.",
-            scenario.id,
+            problem.id, problem.title,
         ),
-        time_limit: scenario.time_limit_ms,
-        memory_limit: scenario.memory_limit_kb,
-        problem_type: problem_type.to_string(),
-        checker_format: Some(scenario.checker_format.to_string()),
+        time_limit: problem.time_limit_ms,
+        memory_limit: problem.memory_limit_kb,
+        problem_type: problem.problem_type.unwrap_or(problem_type).to_string(),
+        checker_format: Some(problem.checker_format.to_string()),
         default_contest_type: contest_type.to_string(),
         show_test_details: None,
         is_public: None,
-        submission_format: Some(submission_format),
+        submission_format: (!submission_format.is_empty()).then_some(submission_format),
     }
+}
+
+/// Creates `problem` as the scenario declares it: the problem, its test
+/// cases under their labels, the files its submissions are judged with, its
+/// config blobs, and its config with each upload placeholder resolved.
+/// `problem_type` is the run's, for a problem that names none of its own.
+pub(crate) async fn create_problem_from_spec(
+    client: &Client,
+    problem: &ProblemSpec,
+    default_contest_type: &str,
+    problem_type: &str,
+) -> StressResult<i32> {
+    let created = client
+        .create_problem(&build_create_problem_request(
+            problem,
+            default_contest_type,
+            problem_type,
+        ))
+        .await?;
+    let score = (100 / problem.tests.len().max(1) as i32).max(1);
+    for test in problem.tests {
+        client
+            .create_test_case(
+                created.id,
+                &CreateTestCaseRequest {
+                    input: test.input.to_string(),
+                    expected_output: test.expected_output.to_string(),
+                    score,
+                    is_sample: false,
+                    position: None,
+                    description: None,
+                    label: Some(test.label.to_string()),
+                },
+            )
+            .await?;
+    }
+    for file in problem.additional_files {
+        client
+            .upload_additional_file(created.id, file.language, file.name, file.content)
+            .await?;
+    }
+    let mut uploaded = HashMap::new();
+    for upload in problem.uploads {
+        uploaded.insert(
+            upload.name,
+            client
+                .upload_config_blob(upload.filename, upload.content)
+                .await?,
+        );
+    }
+    let scope = format!("/api/v1/problems/{}", created.id);
+    for config in problem.configs {
+        let value = crate::scenarios::substitute(&config.value, &uploaded)
+            .map_err(|e| StressError::Other(anyhow::anyhow!("problem `{}`: {e}", problem.id)))?;
+        client
+            .put_config(&scope, config.plugin, config.namespace, &value)
+            .await?;
+    }
+    Ok(created.id)
 }
 
 #[cfg(test)]
@@ -495,16 +552,28 @@ mod tests {
                     &contest_type,
                 ))
             })
-            .expect(9)
+            .expect(builtin_problem_count())
             .mount(server)
             .await;
+    }
+
+    fn builtin_problem_count() -> u64 {
+        crate::scenarios::ScenarioSet::builtin().problems.len() as u64
+    }
+
+    fn builtin_test_count() -> u64 {
+        crate::scenarios::ScenarioSet::builtin()
+            .problems
+            .iter()
+            .map(|problem| problem.tests.len() as u64)
+            .sum()
     }
 
     async fn mount_test_case_creation(server: &MockServer) {
         Mock::given(method("POST"))
             .and(path_regex(r"^/api/v1/problems/\d+/test-cases$"))
             .respond_with(ResponseTemplate::new(201).set_body_json(test_case_json(1, 1, "1\n")))
-            .expect(9)
+            .expect(builtin_test_count())
             .mount(server)
             .await;
     }
@@ -543,13 +612,13 @@ mod tests {
                     "problem_title": "stress-test:x",
                 }))
             })
-            .expect(9)
+            .expect(builtin_problem_count())
             .mount(server)
             .await;
     }
 
     #[tokio::test]
-    async fn happy_path_creates_one_problem_and_one_test_case_per_scenario() {
+    async fn happy_path_creates_each_problem_once_with_its_test_cases() {
         let server = MockServer::start().await;
         let client = client_with_login(&server, "t").await;
 
@@ -584,7 +653,10 @@ mod tests {
         assert_eq!(state.problem_type, "problem-a");
         assert_eq!(state.contest_id, 9001);
         assert!(state.owns_fixtures);
-        assert_eq!(state.problem_ids_by_scenario.len(), 9);
+        assert_eq!(
+            state.problem_ids_by_scenario.len(),
+            builtin_scenarios().len()
+        );
         for s in builtin_scenarios() {
             assert!(
                 state.problem_ids_by_scenario.contains_key(s.id),
@@ -592,34 +664,37 @@ mod tests {
                 s.id
             );
         }
+        // The solutions of one problem share its problem.
+        for s in builtin_scenarios() {
+            for other in builtin_scenarios() {
+                if std::ptr::eq(s.problem, other.problem) {
+                    assert_eq!(
+                        state.problem_ids_by_scenario[s.id],
+                        state.problem_ids_by_scenario[other.id]
+                    );
+                }
+            }
+        }
 
         let captured = capture.snapshot();
-        assert_eq!(captured.len(), 9);
+        assert_eq!(captured.len() as u64, builtin_problem_count());
 
         for body in &captured {
             let title = body.get("title").and_then(|v| v.as_str()).unwrap();
-            let scenario = builtin_scenarios()
+            let problem = crate::scenarios::ScenarioSet::builtin()
+                .problems
                 .iter()
-                .find(|s| title == format!("stress-test:{}", s.id))
-                .expect("captured request matches a known scenario");
-
-            let fmt = body
-                .get("submission_format")
-                .expect("submission_format must be present");
-            assert!(!fmt.is_null(), "submission_format must not be null");
-            let lang_files = fmt
-                .get(scenario.language)
-                .unwrap_or_else(|| panic!("missing language `{}` for {}", scenario.language, title))
-                .as_array()
-                .expect("language entry must be array");
-            let want_filenames: Vec<&str> = scenario.files.iter().map(|(n, _)| *n).collect();
-            let got_filenames: Vec<&str> = lang_files.iter().map(|v| v.as_str().unwrap()).collect();
-            assert_eq!(
-                got_filenames, want_filenames,
-                "filenames for scenario {}",
-                scenario.id
+                .find(|p| title == format!("stress-test:{}", p.id))
+                .expect("captured request matches a known problem");
+            assert!(
+                body.get("submission_format")
+                    .is_none_or(|fmt| fmt.is_null()),
+                "a problem that fixes no submission format sends none: {body}"
             );
-
+            assert_eq!(
+                body.get("time_limit").unwrap().as_i64().unwrap(),
+                i64::from(problem.time_limit_ms)
+            );
             assert_eq!(
                 body.get("default_contest_type").unwrap().as_str().unwrap(),
                 "alpha"
@@ -630,7 +705,7 @@ mod tests {
             );
             assert_eq!(
                 body.get("checker_format").unwrap().as_str().unwrap(),
-                scenario.checker_format
+                problem.checker_format
             );
         }
     }

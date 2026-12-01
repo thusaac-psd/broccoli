@@ -13,8 +13,8 @@ use tokio::time::{Instant, sleep};
 use crate::bootstrap::BootstrapState;
 use crate::client::Client;
 use crate::dto::{
-    BulkAddParticipantsRequest, CreateSubmissionRequest, CreateUserEntry, CustomTestCaseInput,
-    RunCodeRequest, SubmissionFileDto,
+    BulkAddParticipantsRequest, CreateUserEntry, CustomTestCaseInput, RunCodeRequest,
+    SubmissionFileDto,
 };
 use crate::error::{StressError, StressResult};
 use crate::events::{Event, Phase};
@@ -388,7 +388,7 @@ async fn execute_action(
             Ok(())
         }
         MixedAction::OfficialSubmission => {
-            let req = build_submission_request(scenario, &state.contest_type);
+            let req = scenario.submission_request(&state.contest_type);
             let submission = client
                 .create_contest_submission(state.contest_id, problem_id, &req)
                 .await?;
@@ -508,23 +508,6 @@ fn discover_asset_paths(body: &[u8]) -> Vec<String> {
         }
     }
     out
-}
-
-fn build_submission_request(scenario: &Scenario, contest_type: &str) -> CreateSubmissionRequest {
-    let files = scenario
-        .files
-        .iter()
-        .map(|(filename, content)| SubmissionFileDto {
-            filename: (*filename).to_string(),
-            content: (*content).to_string(),
-        })
-        .collect();
-
-    CreateSubmissionRequest {
-        files,
-        language: scenario.language.to_string(),
-        contest_type: Some(contest_type.to_string()),
-    }
 }
 
 fn build_code_run_request(scenario: &Scenario) -> RunCodeRequest {
