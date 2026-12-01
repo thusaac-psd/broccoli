@@ -196,6 +196,7 @@ pub fn evaluate_communication(input: String) -> FnResult<String> {
         &result,
         comm_config.num_processes as usize,
         comm_config.manager_protocol,
+        req.time_limit_ms,
     );
 
     Ok(serde_json::to_string(&verdict)?)
