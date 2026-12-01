@@ -148,6 +148,9 @@ async fn rejudge_keeps_the_result_then_shows_its_own() {
         .await;
 
     let problem_id = app.create_problem(&admin, "Rejudge Test").await;
+    // A judged case, so each judgement ends in a verdict: a rejudge that
+    // ends in a system error replaces nothing.
+    app.create_test_case(problem_id, &admin).await;
 
     let sub_id = app
         .create_submission(problem_id, &admin, "cpp", CPP_SUM)
@@ -191,6 +194,9 @@ async fn bulk_rejudge_resets_multiple_submissions() {
         .await;
 
     let problem_id = app.create_problem(&admin, "Bulk Rejudge").await;
+    // A judged case, so each judgement ends in a verdict: a rejudge that
+    // ends in a system error replaces nothing.
+    app.create_test_case(problem_id, &admin).await;
 
     let mut sub_ids = Vec::new();
     for _ in 0..3 {

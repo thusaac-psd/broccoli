@@ -870,9 +870,10 @@ mod tests {
         assert_eq!(row.resolved_by, None);
     }
 
-    /// A plugin's standing system error shows on the submission at once and
-    /// the system-error retry never re-judges it; the same error not marked
-    /// standing awaits the retry, which re-judges it.
+    /// A plugin's standing system error is final at once and the
+    /// system-error retry never re-judges it: ending a rejudge, it replaces
+    /// nothing, and the submission keeps its accepted result. The same error
+    /// not marked standing awaits the retry, which re-judges it.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_plugin_system_error_that_stands_is_never_re_judged() {
         use crate::services::judging::{RetryBudget, SystemErrorPass, retry_system_errors};
@@ -918,10 +919,12 @@ mod tests {
                 .expect("row");
             if stands {
                 assert_eq!(pass, SystemErrorPass::default(), "nothing to re-judge");
-                assert!(applied.is_some(), "it replaces the result at once");
+                assert_eq!(applied, None, "it replaces nothing");
+                let ended = judgement(&db, j.id).await;
+                assert!(ended.is_finalized && !ended.is_current && !ended.apply_when_final);
+                assert_eq!(ended.error_code.as_deref(), Some("judge.NO_TEST_CASES"));
                 assert_eq!(shown.status, common::SubmissionStatus::Judged);
-                assert_eq!(shown.verdict, Some(common::Verdict::SystemError));
-                assert_eq!(shown.error_code.as_deref(), Some("judge.NO_TEST_CASES"));
+                assert_eq!(shown.verdict, Some(common::Verdict::Accepted));
                 assert_eq!(shown.system_error_retries, 0);
             } else {
                 assert_eq!(pass.requeued, 1, "re-judged within the budget");
