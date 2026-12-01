@@ -30,6 +30,8 @@ pub struct OperationHandler {
     box_ids: Arc<BoxIds>,
     /// Removals of earlier operations' sandboxes still running.
     teardown: teardown::Teardown,
+    /// The runs this handler times, which work fetched ahead waits out.
+    timed_runs: super::timed_runs::TimedRuns,
 }
 
 /// How a handler shares cacheable step outputs (compiles) with other
@@ -41,10 +43,14 @@ pub struct CompileCache {
     pub leader: Arc<dyn CacheLeaderElector>,
     /// How often a waiting follower polls `store` for the leader's result.
     pub follower_poll_interval: Duration,
-    /// How long a follower waits before running the step itself.
+    /// How long a follower waits on a leader that keeps the key without
+    /// storing a result, before running the step itself.
     pub follower_max_wait: Duration,
     /// Part of every cache key, so only matching toolchains share outputs.
     pub toolchain_fingerprint: SharedFingerprint,
+    /// The contents of the program each cached step runs, also part of its
+    /// key: a compiler no version probe covers still keys its own outputs.
+    pub program_hashes: Arc<crate::toolchain_fingerprint::ProgramHashes>,
 }
 
 impl CompileCache {
@@ -59,6 +65,7 @@ impl CompileCache {
             follower_poll_interval: Duration::from_millis(250),
             follower_max_wait: Duration::from_secs(30),
             toolchain_fingerprint: toolchain_fingerprint.into(),
+            program_hashes: Default::default(),
         }
     }
 }

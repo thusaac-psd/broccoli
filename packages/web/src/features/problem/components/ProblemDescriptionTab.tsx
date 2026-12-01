@@ -1,20 +1,20 @@
 import { useApiBasePath } from '@broccoli/web-sdk/api';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import type { StoredText } from '@broccoli/web-sdk/problem';
 import { Skeleton } from '@broccoli/web-sdk/ui';
 
 import { Markdown } from '@/components/Markdown';
 
 import { scopeAttachmentUrl } from '../api/problem-scope';
+import type { SampleContentMap } from '../utils/sample-contents';
 import { ProblemSamplesSection } from './ProblemSamplesSection';
-
-type SampleContentMap = Record<number, { input?: string; output?: string }>;
 
 type CopySampleHandler = (
   tcId: number,
   sampleIndex: number,
   type: 'input' | 'output',
   anchorEl: HTMLElement,
-  inlineContent?: string,
+  inlineContent?: StoredText,
 ) => Promise<void>;
 
 type DownloadSampleHandler = (

@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { configBreakIssues } from './config-break.ts';
 
 const issue = {
-  plugin_id: 'ioi',
+  plugin_id: 'beta-rules',
   scope: 'contest_problem',
   ref_id: '1:2',
   namespace: 'task',

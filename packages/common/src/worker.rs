@@ -52,6 +52,10 @@ pub struct HeartbeatPayload {
     pub pid: Option<u32>,
     /// Whether the worker takes work, as of this heartbeat.
     pub intake: Intake,
+    /// Postgres connections this worker's pool may hold: none unless its
+    /// blobs are in the database. Servers leave these out of their own share
+    /// of `max_connections`.
+    pub database_connections: u32,
 }
 
 /// Whether a worker takes work. Every reader of the fleet reads this one
@@ -108,8 +112,9 @@ impl HeartbeatPayload {
     }
 }
 
-/// Why an operation failed when the failure is the platform's, not the job's.
-/// The server's system-error retry decides the judgement it ends by it.
+/// Why an operation failed when its programs did not decide it: the platform
+/// lost it, or an input it names does not exist. The server's system-error
+/// retry decides the judgement it ends by it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum OperationFault {
@@ -123,15 +128,19 @@ pub enum OperationFault {
     /// run the operation; the server fails it instead of leaving it at a
     /// queue no worker reads.
     NoCapableWorker,
+    /// A blob the operation names is not in the store, so no attempt can
+    /// run it.
+    InputMissing,
 }
 
 impl OperationFault {
     /// Every fault, beside the definition so a new one is listed with it.
-    pub const ALL: [OperationFault; 4] = [
+    pub const ALL: [OperationFault; 5] = [
         Self::QueueUnreachable,
         Self::OperationLost,
         Self::PlatformToolMissing,
         Self::NoCapableWorker,
+        Self::InputMissing,
     ];
 
     /// The error code a judgement this fault ends carries.
@@ -141,6 +150,7 @@ impl OperationFault {
             Self::OperationLost => HostCode::OperationLost,
             Self::PlatformToolMissing => HostCode::PlatformToolMissing,
             Self::NoCapableWorker => HostCode::NoCapableWorker,
+            Self::InputMissing => HostCode::InputMissing,
         }
     }
 }
@@ -196,11 +206,21 @@ pub enum TaskReply {
 #[async_trait]
 pub trait Executor: Send + Sync {
     fn if_accept(&self, _task_type: &str) -> bool;
+    /// A task waits to run: start, without waiting for it, fetching what it
+    /// will read, so its run finds it local.
+    fn prefetch(&self, _task: &Task) {}
     async fn execute(&self, task: Task) -> Result<TaskResult>;
 }
 
-/// Database connections a worker with `max_concurrency` sandbox slots holds:
-/// one per slot plus two for the task cache and heartbeats.
+/// Tasks a worker reads beyond its free slots. One is enough to have the
+/// next task in hand when a slot frees; more would hold work another idle
+/// worker could start. Servers keep enough test cases outstanding to fill it
+/// (`TEST_CASES_PER_WORKER_SLOT` in the server's fan-out).
+pub const READ_AHEAD: usize = 1;
+
+/// Database connections a worker with `max_concurrency` sandbox slots and its
+/// blobs in the database holds: one per slot plus two for the contest cache
+/// warming that runs beside judging.
 pub fn database_connections(max_concurrency: u32) -> u32 {
     max_concurrency.saturating_add(2)
 }

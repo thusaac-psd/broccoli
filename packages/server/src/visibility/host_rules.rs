@@ -645,24 +645,44 @@ impl BatchFacts<'_> {
     /// The per-element filter over the `replies` array is not a decision
     /// here; see the module docs.
     fn decide_clarification(&self, id: i32) -> Decision {
-        let subject = self.subject;
         let Some(c) = self.clarifications.get(&id) else {
             return Decision::Deny;
         };
-
-        // `subject.user_id.is_some() &&` guards the recipient comparison so an
-        // unauthenticated `Subject` can't spuriously match `None == None` on a
-        // row with no recipient.
-        let is_participant = subject.has_permission(perm::CONTEST_MANAGE)
-            || subject.user_id == Some(c.author_id)
-            || (subject.user_id.is_some() && c.recipient_id == subject.user_id);
-
-        if is_participant || c.is_public {
+        if rule_10_shows(self.subject, c) {
             Decision::Allow
         } else {
             Decision::Deny
         }
     }
+}
+
+/// Rule 10 on one clarification row.
+fn rule_10_shows(subject: &Subject, c: &clarification::Model) -> bool {
+    // `subject.user_id.is_some() &&` guards the recipient comparison so an
+    // unauthenticated `Subject` can't spuriously match `None == None` on a
+    // row with no recipient.
+    subject.has_permission(perm::CONTEST_MANAGE)
+        || subject.user_id == Some(c.author_id)
+        || (subject.user_id.is_some() && c.recipient_id == subject.user_id)
+        || c.is_public
+}
+
+/// Rule 10 as a SQL condition on `clarification`: exactly the rows
+/// [`rule_10_shows`] allows `subject`. A list reads only these and the
+/// kernel then decides each, so a contestant's poll reads the public rows
+/// and their own, never the whole contest's channel (pinned to
+/// `rule_10_shows` by `clarification_list_scope_matches_rule_10`).
+pub(crate) fn clarifications_rule_10_shows(subject: &Subject) -> sea_orm::Condition {
+    if subject.has_permission(perm::CONTEST_MANAGE) {
+        return sea_orm::Condition::all();
+    }
+    let mut shown = sea_orm::Condition::any().add(clarification::Column::IsPublic.eq(true));
+    if let Some(user_id) = subject.user_id {
+        shown = shown
+            .add(clarification::Column::AuthorId.eq(user_id))
+            .add(clarification::Column::RecipientId.eq(user_id));
+    }
+    shown
 }
 
 /// Whether rule 9 ("hidden problem reachable via a contest") may admit a
@@ -1849,5 +1869,107 @@ mod tests {
             decide(&reversed).await,
             vec![Decision::Allow, Decision::Allow, Decision::Deny]
         );
+    }
+
+    /// The list's SQL scope reads exactly the rows rule 10 shows, for every
+    /// kind of viewer and every kind of row: a row the SQL missed would never
+    /// reach the kernel, and a row it let through would read the channel.
+    #[tokio::test]
+    async fn clarification_list_scope_matches_rule_10() {
+        use sea_orm::{ActiveModelTrait, QueryOrder, Set};
+
+        use crate::entity::user;
+
+        let (_pg, db) = crate::test_support::postgres().await;
+        let now = now();
+        let mut users = Vec::new();
+        for name in ["staff", "author", "other"] {
+            let row = user::ActiveModel {
+                username: Set(name.into()),
+                display_name: Set(name.into()),
+                password: Set(Some("x".into())),
+                created_at: Set(now),
+                ..Default::default()
+            }
+            .insert(&db)
+            .await
+            .expect("insert user");
+            users.push(row.id);
+        }
+        let [staff, author, other] = users[..] else {
+            unreachable!("three users")
+        };
+        let contest = contest::ActiveModel {
+            title: Set("Contest".into()),
+            description: Set("desc".into()),
+            start_time: Set(now - chrono::Duration::hours(1)),
+            end_time: Set(now + chrono::Duration::hours(1)),
+            is_public: Set(true),
+            submissions_visible: Set(false),
+            show_compile_output: Set(true),
+            show_participants_list: Set(true),
+            created_at: Set(now),
+            updated_at: Set(now),
+            ..Default::default()
+        }
+        .insert(&db)
+        .await
+        .expect("insert contest");
+
+        // (author, type, recipient, public): every kind of row a contest holds.
+        let rows = [
+            (author, "question", None, false),
+            (other, "question", None, false),
+            (other, "question", None, true),
+            (staff, "direct_message", Some(author), false),
+            (staff, "direct_message", Some(other), false),
+            (staff, "announcement", None, true),
+        ];
+        for (author_id, kind, recipient_id, is_public) in rows {
+            clarification::ActiveModel {
+                contest_id: Set(contest.id),
+                author_id: Set(author_id),
+                content: Set(format!("{kind} by {author_id}")),
+                clarification_type: Set(kind.into()),
+                recipient_id: Set(recipient_id),
+                is_public: Set(is_public),
+                resolved: Set(false),
+                created_at: Set(now),
+                updated_at: Set(now),
+                ..Default::default()
+            }
+            .insert(&db)
+            .await
+            .expect("insert clarification");
+        }
+        let all = clarification::Entity::find()
+            .order_by_asc(clarification::Column::Id)
+            .all(&db)
+            .await
+            .expect("read clarifications");
+
+        let viewers = [
+            ("staff", subject(staff, &[perm::CONTEST_MANAGE])),
+            ("author", subject(author, &[])),
+            ("other participant", subject(other, &[])),
+            ("anonymous", Subject::anonymous()),
+        ];
+        for (name, viewer) in viewers {
+            let scoped: Vec<i32> = clarification::Entity::find()
+                .filter(clarifications_rule_10_shows(&viewer))
+                .order_by_asc(clarification::Column::Id)
+                .all(&db)
+                .await
+                .expect("read scoped clarifications")
+                .into_iter()
+                .map(|c| c.id)
+                .collect();
+            let shown: Vec<i32> = all
+                .iter()
+                .filter(|c| rule_10_shows(&viewer, c))
+                .map(|c| c.id)
+                .collect();
+            assert_eq!(scoped, shown, "{name}");
+        }
     }
 }

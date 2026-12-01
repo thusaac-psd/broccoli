@@ -1,0 +1,76 @@
+import { expect, runClockUntil, test } from '../../../../packages/web/e2e/api';
+import { checkPage } from '../../../../packages/web/e2e/page-check';
+import {
+  openScoreboardContest,
+  scoreboardChecks,
+  UNAVAILABLE,
+} from '../../../../packages/web/e2e/scoreboard-checks';
+import { STANDINGS } from './routes';
+
+// The ICPC scoreboard and contest card say when they cannot load or
+// refresh: a failed call never reads as "this contest has no scoreboard".
+
+const NO_SCOREBOARD = 'This contest has no scoreboard to show.';
+const ICPC = '**/api/v1/p/icpc/api/plugins/icpc/contests/1';
+
+scoreboardChecks({
+  plugin: 'icpc',
+  board: `${ICPC}/standings`,
+  live: STANDINGS,
+});
+
+for (const viewer of ['admin', 'contestant'] as const) {
+  for (const theme of ['light', 'dark']) {
+    test(`${viewer} /contests/1/rankings (${theme})`, async ({
+      page,
+    }, info) => {
+      await checkPage(page, info, {
+        viewer,
+        path: '/contests/1/rankings',
+        theme,
+        served: { plugins: ['icpc'], contestType: 'icpc' },
+      });
+    });
+  }
+}
+
+test('a scoreboard whose contest info fails still shows the board', async ({
+  page,
+}) => {
+  await openScoreboardContest(page, 'icpc');
+  await page.route(`${ICPC}/info`, (route) => route.fulfill(UNAVAILABLE));
+  await page.goto('/contests/1/rankings');
+  await expect(page.getByRole('cell', { name: 'Alice' })).toBeVisible();
+  await expect(page.getByText(NO_SCOREBOARD)).toHaveCount(0);
+});
+
+test('a scoreboard that cannot load says so, with a retry', async ({
+  page,
+}) => {
+  await openScoreboardContest(page, 'icpc');
+  await page.route(`${ICPC}/standings`, (route) => route.fulfill(UNAVAILABLE));
+  await page.goto('/contests/1/rankings');
+  await runClockUntil(page, () =>
+    expect(
+      page.getByRole('button', { name: 'Retry', exact: true }),
+    ).toBeVisible({
+      timeout: 500,
+    }),
+  );
+  await expect(page.getByText(NO_SCOREBOARD)).toHaveCount(0);
+});
+
+test('the contest card whose info cannot load says so, with a retry', async ({
+  page,
+}) => {
+  await openScoreboardContest(page, 'icpc');
+  await page.route(`${ICPC}/info`, (route) => route.fulfill(UNAVAILABLE));
+  await page.goto('/contests/1');
+  await runClockUntil(page, () =>
+    expect(
+      page.getByRole('button', { name: 'Retry', exact: true }),
+    ).toBeVisible({
+      timeout: 500,
+    }),
+  );
+});

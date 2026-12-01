@@ -9,7 +9,7 @@ use super::box_id::{BoxIds, next_channel_seq};
 use super::metrics::{sandbox_exit_kind, sandbox_status_label, step_kind};
 use super::paths::{
     create_fifo, platform_tool_directory_rule, resolve_step_output_src, stage_step_output_file,
-    validate_pipe_name,
+    validate_outputs, validate_pipe_name,
 };
 use super::teardown::Leftovers;
 use super::{EnvironmentList, OperationHandler, StepMetricRecord};
@@ -57,10 +57,17 @@ impl OperationHandler {
             tools_dir: None,
             box_ids: BoxIds::in_temp_dir(DEFAULT_BOX_IDS),
             teardown: Default::default(),
+            timed_runs: Default::default(),
         }
     }
 
     /// Take box ids from `box_ids` (builder style, like `with_tools_dir`).
+    /// Time runs on `runs`, the gate the file cacher's fetches ahead wait on.
+    pub fn with_timed_runs(mut self, runs: super::super::timed_runs::TimedRuns) -> Self {
+        self.timed_runs = runs;
+        self
+    }
+
     pub fn with_box_ids(mut self, box_ids: Arc<BoxIds>) -> Self {
         self.box_ids = box_ids;
         self
@@ -481,7 +488,8 @@ impl OperationHandler {
 
         // Leader-election around the cache miss: if another worker is already
         // computing this same key, become a follower and poll task_cache until
-        // they store the result (or our max_wait elapses).
+        // they store the result, or until they release the key without
+        // storing one (or our max_wait elapses).
         //
         // The `_lease` binding keeps the leader's Redis lock alive (with
         // heartbeat) through `execute_step` + `store_in_cache`. Drop happens
@@ -520,7 +528,7 @@ impl OperationHandler {
                             });
                             return restored;
                         }
-                        warn!(step_id = %step.id, cache_key = %cache_key, "cache-leader: follower timed out, falling back to execution");
+                        debug!(step_id = %step.id, cache_key = %cache_key, "cache-leader: no result to follow, executing");
                     }
                     Err(e) => {
                         _lease = None;
@@ -567,7 +575,8 @@ impl OperationHandler {
                     success: false,
                     // Reaching here means execute_step returned Err BEFORE the
                     // sandbox ran the step: a malformed operation (invalid pipe
-                    // name, unsafe redirect path) or an environment setup failure.
+                    // name, unsafe redirect path, malformed output) or an
+                    // environment setup failure.
                     // Such errors are deterministic -- they fail identically on
                     // retry -- so they stay a terminal default (status "UNKNOWN").
                     // The self-healing InternalError is reserved for genuine sandbox
@@ -621,6 +630,11 @@ impl OperationHandler {
             .get(&step.env_ref)
             .ok_or_else(|| anyhow!("Environment not found: {}", step.env_ref))?;
 
+        validate_outputs(
+            step.collect
+                .iter()
+                .chain(step.cache.iter().flat_map(|cache| &cache.outputs)),
+        )?;
         let (stdin_path, stdout_path, stderr_path) = self
             .prepare_io(
                 &env.working_dir,
@@ -685,11 +699,15 @@ impl OperationHandler {
             directory_rules,
         };
 
-        let exec_result = match self
+        // The run is timed: work fetched ahead of later tasks waits until it
+        // ends, so it is judged on a quiet machine.
+        let timed = self.timed_runs.timed();
+        let executed = self
             .sandbox_manager
             .execute(env.box_id.as_str(), step.argv.clone(), &run_opts)
-            .await
-        {
+            .await;
+        drop(timed);
+        let exec_result = match executed {
             Ok(result) => result,
             Err(e) => {
                 // The sandbox failed to run the step AT ALL (fork/spawn EAGAIN,
@@ -699,8 +717,8 @@ impl OperationHandler {
                 // SystemError instead of letting a default "UNKNOWN" fall through to
                 // the checker, which -- now that the channel keep-alive delivers EOF
                 // -- would score the empty channel as a terminal WrongAnswer that
-                // never self-heals. Malformed-operation errors fail earlier, in
-                // prepare_io, and deliberately never reach this arm.
+                // never self-heals. Malformed-operation errors fail before the
+                // step runs and deliberately never reach this arm.
                 error!(step_id = %step.id, error = %e, "Step execution failed");
                 return Ok(TaskExecutionResult {
                     task_id: step.id.clone(),
@@ -736,8 +754,8 @@ impl OperationHandler {
                 // to `execute_step_with_deps`, whose catch arm substitutes a terminal
                 // `ExecutionResult::default()` ("UNKNOWN"): a transient upload blip
                 // would then finalize a permanent wrong verdict that never resolves
-                // on retry. Malformed-operation errors fail earlier, in prepare_io,
-                // and never reach this arm.
+                // on retry. Malformed-operation errors, a malformed output among
+                // them, fail before the step runs and never reach this arm.
                 error!(step_id = %step.id, error = %e, "Step output collection failed");
                 return Ok(TaskExecutionResult {
                     task_id: step.id.clone(),
@@ -1688,9 +1706,9 @@ mod step_execution_tests {
     use crate::models::operation::file_cacher::UnavailableFileCacher;
     use crate::models::operation::sandbox::mock::MockSandboxManager;
     use crate::models::operation::task_cache::NoopTaskCacheStore;
-    use broccoli_types::types::{IOConfig, StepKind};
+    use broccoli_types::types::{IOConfig, OutputSpec, StepKind};
 
-    fn collecting_step(id: &str, argv: Vec<String>, collect: Vec<String>) -> Step {
+    fn collecting_step(id: &str, argv: Vec<String>, collect: Vec<OutputSpec>) -> Step {
         Step {
             id: id.to_string(),
             kind: StepKind::default(),
@@ -1753,7 +1771,7 @@ mod step_execution_tests {
         let step = collecting_step(
             "run",
             vec!["/bin/sh".into(), "-c".into(), "printf hi > out.txt".into()],
-            vec!["out.txt".into()],
+            vec![OutputSpec::file("out.txt")],
         );
         let mut environments = HashMap::new();
         environments.insert(

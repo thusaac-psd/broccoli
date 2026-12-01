@@ -40,6 +40,7 @@ impl ApiError {
             Failure::Internal(_) => PluginHttpResponse {
                 status: 500,
                 body: None,
+                per_viewer: false,
             },
         }
     }

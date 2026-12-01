@@ -425,6 +425,10 @@ pub mod routes {
     }
 }
 
+/// The delivery loop's interval under [`SpawnOptions::manual_timers`]: a
+/// year, past any test's lifetime.
+const MANUAL_TIMERS_TICK_SECS: u64 = 365 * 24 * 60 * 60;
+
 pub struct TestApp {
     pub addr: SocketAddr,
     pub client: Client,
@@ -560,6 +564,13 @@ pub struct SpawnOptions {
     /// opt in so the shared test database is not hammered by hundreds
     /// of background pollers during parallel integration runs.
     pub start_dispatcher: bool,
+    /// Plugin timers are delivered only by the test, through
+    /// `server::dispatcher::plugin_timer::tick_once`: the dispatcher's own
+    /// delivery loop never ticks after it starts. A test that moves the clock
+    /// past a timer and delivers it by hand needs this, or the loop can take
+    /// the delivery first and still be running it when the test reads its
+    /// effects.
+    pub manual_timers: bool,
     /// Wire a real Redis connection into `AppState.redis_client`. The
     /// fixture defaults to `None` (no Redis), which makes
     /// `handlers::system::live_worker_ids` always return an empty set -
@@ -716,7 +727,7 @@ impl TestApp {
                 .expect("open self-registration");
         }
 
-        let blob_store = create_blob_store(&BlobStoreConfig::default(), db.clone(), None)
+        let blob_store = create_blob_store(&BlobStoreConfig::default(), Some(db.clone()), None)
             .await
             .expect("Failed to initialize blob store");
 
@@ -775,7 +786,14 @@ impl TestApp {
                 // tests that rely on the `Queued`-on-POST flow see the
                 // row transition all the way to dispatch.
                 claim_fiber_enabled: true,
-                plugin_timer_tick_interval_secs: 1,
+                // The loop's first tick comes at spawn, before any plugin
+                // has scheduled a timer; with manual timers its next one
+                // never comes in a test's lifetime.
+                plugin_timer_tick_interval_secs: if options.manual_timers {
+                    MANUAL_TIMERS_TICK_SECS
+                } else {
+                    1
+                },
                 plugin_timer_batch: 64,
                 plugin_timer_max_attempts: 5,
             },
@@ -982,6 +1000,7 @@ impl TestApp {
             plugin_lifecycle,
             plugin_sql,
             last_workers: Default::default(),
+            shared_reads: Default::default(),
         };
         if !options.no_workers {
             state
@@ -1714,6 +1733,7 @@ pub fn worker_heartbeat(intake: common::worker::Intake) -> common::worker::Heart
         cpu_count: None,
         pid: None,
         intake,
+        database_connections: 0,
     }
 }
 

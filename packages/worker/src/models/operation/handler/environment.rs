@@ -1,8 +1,9 @@
+use super::super::file_cacher::{BlobError, Deterministic, InputMissing};
 use super::super::models::{IOConfig, IOTarget, SessionFile, Step};
 use super::super::sandbox::ExecutionResult;
 use super::OperationHandler;
 use super::metrics::{materialization_path_kind, session_file_kind};
-use super::paths::{safe_join, validate_pipe_name};
+use super::paths::{BoxFile, box_files, safe_join, validate_pipe_name};
 use anyhow::{Context, Result, anyhow};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -63,7 +64,18 @@ impl OperationHandler {
                     self.file_cacher
                         .fetch_to_path(content_hash, &dest)
                         .await
-                        .map_err(|e| anyhow!("Failed to fetch blob {}: {}", content_hash, e))?;
+                        .map_err(|e| match e {
+                            BlobError::Missing(hash) => anyhow::Error::new(InputMissing {
+                                hash,
+                                path: target_path.clone(),
+                            }),
+                            BlobError::Refused(why) => anyhow::Error::new(Deterministic(format!(
+                                "blob {content_hash} for {target_path} is refused: {why}"
+                            ))),
+                            BlobError::Failed(why) => {
+                                anyhow!("Failed to fetch blob {}: {}", content_hash, why)
+                            }
+                        })?;
                     let bytes = tokio::fs::metadata(&dest)
                         .await
                         .map(|m| m.len())
@@ -191,55 +203,32 @@ impl OperationHandler {
         result: &ExecutionResult,
     ) -> Result<HashMap<String, String>> {
         let mut collected = HashMap::new();
-        let real_base = tokio::fs::canonicalize(working_dir)
-            .await
-            .unwrap_or_else(|_| working_dir.to_path_buf());
-        for file_path in &step.collect {
-            let src = safe_join(working_dir, file_path)?;
-            if tokio::fs::try_exists(&src).await.unwrap_or(false) {
-                // `safe_join` only validates the path STRING. The sandboxed
-                // program can plant a symlink at the collect path (or an
-                // intermediate directory) pointing at a host file, and
-                // `upload_from_path` follows symlinks. Resolve the real target
-                // and confirm it is still inside the box before uploading, so a
-                // contestant cannot exfiltrate a host secret (or substitute the
-                // answer) by symlinking their output file.
-                let real = match tokio::fs::canonicalize(&src).await {
-                    Ok(real) => real,
-                    Err(e) => {
-                        warn!(path = %src.display(), error = %e, "Could not resolve collect target; skipping");
-                        continue;
-                    }
-                };
-                if !real.starts_with(&real_base) {
-                    warn!(
-                        path = %src.display(),
-                        resolved = %real.display(),
-                        "Collect target resolves outside the box (symlink escape); skipping"
-                    );
-                    continue;
-                }
-                if let Some(inline) = inline_copy(step, result, file_path)
+        for output in &step.collect {
+            let files = box_files(working_dir, output).await?;
+            if files.is_empty() {
+                warn!(?output, "Collect output names no file in the box, skipping");
+            }
+            for BoxFile { relative, real } in files {
+                if let Some(inline) = inline_copy(step, result, &relative)
                     && holds_exactly(&real, inline).await
                 {
-                    debug!(file = %file_path, "Collected output travels inline");
+                    debug!(file = %relative, "Collected output travels inline");
                     continue;
                 }
                 let hash = self
                     .file_cacher
                     .upload_from_path(&real)
                     .await
-                    .map_err(|e| {
-                        anyhow!("Failed to upload output file {}: {}", real.display(), e)
+                    .map_err(|e| match e {
+                        BlobError::Refused(why) => anyhow::Error::new(Deterministic(format!(
+                            "output file {relative} is refused by storage: {why}"
+                        ))),
+                        other => {
+                            anyhow!("Failed to upload output file {}: {}", real.display(), other)
+                        }
                     })?;
-                info!(
-                    file = %file_path,
-                    hash = %hash,
-                    "Collected output file"
-                );
-                collected.insert(file_path.clone(), hash);
-            } else {
-                warn!(path = %src.display(), "Collect target not found, skipping");
+                info!(file = %relative, hash = %hash, "Collected output file");
+                collected.insert(relative, hash);
             }
         }
         Ok(collected)

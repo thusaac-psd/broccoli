@@ -68,7 +68,7 @@ test('a contest whose plugin is out is asked whether it is back, slowly', () => 
   const ended = {
     phase: 'ended',
     ...times,
-    plugin_outage: { state: 'disabled', plugin_id: 'ioi' },
+    plugin_outage: { state: 'disabled', plugin_id: 'beta-rules' },
   } as const;
   assert.equal(contestPollPace(ended, end + 1, seat(0)), PLUGIN_OUTAGE_POLL_MS);
   const running = { ...ended, phase: 'running' } as const;

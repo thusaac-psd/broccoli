@@ -88,6 +88,14 @@ impl PluginConfigCache {
         Self::with_bypass(true)
     }
 
+    /// The generation of the cache's entries, which every change clear
+    /// moves: what another cache derived from config reads is valid for.
+    /// `None` for a cache that hears of no changes, so nothing derived from
+    /// one may be kept.
+    pub fn generation(&self) -> Option<u64> {
+        (!self.inner.bypass).then(|| self.inner.generation.load(Ordering::Acquire))
+    }
+
     /// Forget every entry.
     pub fn clear(&self) {
         self.inner.generation.fetch_add(1, Ordering::AcqRel);

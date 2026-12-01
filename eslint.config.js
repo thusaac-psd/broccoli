@@ -74,6 +74,20 @@ export default defineConfig([
     },
   },
 
+  // A plugin's browser checks (`plugins/<plugin>/frontend/e2e`) belong to the
+  // web app's e2e project, which has the runner and the harness they import,
+  // not to the plugin frontend's own project.
+  {
+    files: ['plugins/*/frontend/e2e/**/*.ts'],
+    languageOptions: {
+      parserOptions: {
+        projectService: false,
+        project: ['./packages/web/tsconfig.e2e.json'],
+        tsconfigRootDir: import.meta.dirname,
+      },
+    },
+  },
+
   // Client clocks. A contestant PC's clock can be hours off the server's, so
   // anything compared with a server timestamp reads the server clock.
   {
@@ -351,6 +365,15 @@ export default defineConfig([
             "JSXExpressionContainer > :matches(CallExpression:matches([callee.object.name='format'][callee.property.name=/^(dateTime|date|longDate|time|relative)$/], [callee.name=/^format(DateTime|Date|LongDate|RelativeTime)$/]), ConditionalExpression > CallExpression:matches([callee.object.name='format'][callee.property.name=/^(dateTime|date|longDate|time|relative)$/], [callee.name=/^format(DateTime|Date|LongDate|RelativeTime)$/]), LogicalExpression > CallExpression:matches([callee.object.name='format'][callee.property.name=/^(dateTime|date|longDate|time|relative)$/], [callee.name=/^format(DateTime|Date|LongDate|RelativeTime)$/])), Property[key.name='cell'] > ArrowFunctionExpression > CallExpression:matches([callee.object.name='format'][callee.property.name=/^(dateTime|date|longDate|time|relative)$/], [callee.name=/^format(DateTime|Date|LongDate|RelativeTime)$/])",
           message:
             'Render a timestamp with <Timestamp> from @broccoli/web-sdk/ui, which keeps it whole.',
+        },
+        {
+          // `new Date()` and `Date()` read this machine's clock like
+          // `Date.now()` (banned above): a contestant PC's clock can be
+          // hours off the server's.
+          selector:
+            "NewExpression[callee.name='Date'][arguments.length=0], CallExpression[callee.name='Date'][arguments.length=0]",
+          message:
+            "new Date() reads this machine's clock, which can be far off the server's. Use new Date(serverNow()) or useServerNow() from @broccoli/web-sdk/api.",
         },
         {
           // A list a user reads is joined the way their language lists
