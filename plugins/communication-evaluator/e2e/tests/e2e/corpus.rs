@@ -22,9 +22,7 @@ use std::time::{Duration, Instant};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use worker::models::operation::sandbox::BOX_SYSTEM_DIRS;
-
-use crate::common::{E2eTestApp, SandboxBackend, repo_root, require_real_sandbox};
+use crate::common::{E2eTestApp, SandboxBackend, repo_root, require_real_sandbox, runs_in_a_box};
 
 /// Held while a problem judges: one problem at a time.
 static ONE_PROBLEM_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -234,29 +232,6 @@ fn missing_tools(language: &str) -> Vec<String> {
         .filter(|default| default.starts_with('/') && !runs_in_a_box(Path::new(default)))
         .map(str::to_string)
         .collect()
-}
-
-/// Whether a program at `path` on this host runs in a sandbox box: it and
-/// every symlink on the way to it lie in the host directories a box sees
-/// (`BOX_SYSTEM_DIRS`), since the box resolves the links itself.
-fn runs_in_a_box(path: &Path) -> bool {
-    let seen = |path: &Path| BOX_SYSTEM_DIRS.iter().any(|dir| path.starts_with(dir));
-    let mut path = path.to_path_buf();
-    for _ in 0..40 {
-        if !seen(&path) {
-            return false;
-        }
-        match std::fs::read_link(&path) {
-            Ok(target) => {
-                path = match path.parent() {
-                    Some(parent) => parent.join(target),
-                    None => target,
-                }
-            }
-            Err(_) => return path.exists(),
-        }
-    }
-    false
 }
 
 /// Whether a row whose toolchain this host lacks is a mismatch
