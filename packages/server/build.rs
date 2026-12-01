@@ -36,7 +36,9 @@ fn main() {
 }
 
 fn check_embedded_binaries() {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+    // Read at run time: a build script compiled in one checkout is reused by
+    // another sharing its target directory, and `env!` would keep the first.
+    let dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"))
         .join("embedded")
         .join("stress-test");
 
