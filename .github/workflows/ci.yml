@@ -122,6 +122,11 @@ jobs:
       - name: Test plugins
         run: ./scripts/test-plugins.sh
 
+      # The SDK's evaluator surface builds only under the `guest` feature,
+      # which `cargo test --workspace` never turns on.
+      - name: Test server-sdk (guest feature)
+        run: cargo test -p broccoli-server-sdk --features guest --locked
+
       - name: Documentation
         run: cargo doc --workspace --no-deps --locked
         env:

@@ -145,17 +145,10 @@ pub(crate) fn build_compile_checker_step(
 ) -> Option<Step> {
     let compile = resolved.compile.as_ref()?;
 
-    let cache_outputs: Vec<String> = compile
-        .outputs
-        .iter()
-        .map(|o| match o {
-            OutputSpec::File(f) => f.clone(),
-            OutputSpec::Glob(g) => g.clone(),
-        })
-        .collect();
+    let cache_outputs = compile.outputs.clone();
     let mut collect = cache_outputs.clone();
-    collect.push("checker_compile.log".to_string());
-    collect.push("checker_compile_err.log".to_string());
+    collect.push(OutputSpec::file("checker_compile.log"));
+    collect.push(OutputSpec::file("checker_compile_err.log"));
 
     Some(Step {
         id: COMPILE_CHECKER_STEP_ID.to_string(),

@@ -1,4 +1,6 @@
 use serde::{Deserialize, Serialize};
+
+use super::evaluate::OutputSpec;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -124,7 +126,9 @@ impl Default for RunOptions {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StepCacheConfig {
     pub key_inputs: Vec<String>,
-    pub outputs: Vec<String>,
+    /// The step's outputs a cache entry holds. The worker resolves each one,
+    /// a glob to every file it matches, when it stores the entry.
+    pub outputs: Vec<OutputSpec>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -171,8 +175,9 @@ pub struct Step {
     /// hashes come back in [`TaskExecutionResult::collected_outputs`]. A file
     /// that is the step's own stdout or stderr redirect, and whose exact bytes
     /// [`ExecutionResult::stdout`] or [`ExecutionResult::stderr`] already
-    /// carries, is not uploaded and has no hash.
-    pub collect: Vec<String>,
+    /// carries, is not uploaded and has no hash. A glob collects every file it
+    /// matches, each under its own path.
+    pub collect: Vec<OutputSpec>,
     #[serde(default)]
     pub depends_on: Vec<String>,
     #[serde(default)]

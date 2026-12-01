@@ -115,15 +115,9 @@ impl SandboxConfig {
         env_ref: impl Into<String>,
         compile: &CompileSpec,
     ) -> Step {
-        let outputs: Vec<String> = compile
-            .outputs
-            .iter()
-            .map(|o| match o {
-                OutputSpec::File(f) | OutputSpec::Glob(f) => f.clone(),
-            })
-            .collect();
+        let outputs = compile.outputs.clone();
         let mut collect = outputs.clone();
-        collect.push(COMPILE_STDERR_FILE.to_string());
+        collect.push(OutputSpec::file(COMPILE_STDERR_FILE));
         Step {
             id: id.into(),
             kind: StepKind::Compile,
@@ -317,10 +311,44 @@ mod tests {
         let step = config().compile_step("compile", "sandbox", &compile(None));
         assert_eq!(step.kind, StepKind::Compile);
         assert_eq!(step.argv, ["g++", "main.cpp"]);
-        assert_eq!(step.collect, ["solution", COMPILE_STDERR_FILE]);
+        assert_eq!(
+            step.collect,
+            [
+                OutputSpec::file("solution"),
+                OutputSpec::file(COMPILE_STDERR_FILE)
+            ]
+        );
         let cache = step.cache.expect("compiles are cached");
         assert_eq!(cache.key_inputs, ["main.cpp"]);
-        assert_eq!(cache.outputs, ["solution"]);
+        assert_eq!(cache.outputs, [OutputSpec::file("solution")]);
+    }
+
+    /// One output of each kind. The match names every variant, so a new kind
+    /// of output fails to compile here until this test carries it too.
+    fn one_output_of_each_kind() -> Vec<OutputSpec> {
+        let every = [
+            OutputSpec::File("solution".into()),
+            OutputSpec::Glob("*.class".into()),
+        ];
+        for output in &every {
+            match output {
+                OutputSpec::File(_) | OutputSpec::Glob(_) => {}
+            }
+        }
+        every.into()
+    }
+
+    #[test]
+    fn a_compile_step_hands_every_kind_of_output_to_the_worker_as_declared() {
+        let compile = CompileSpec {
+            outputs: one_output_of_each_kind(),
+            ..compile(None)
+        };
+        let step = config().compile_step("compile", "sandbox", &compile);
+        let wire: crate::types::Step =
+            serde_json::from_value(serde_json::to_value(&step).unwrap()).unwrap();
+        assert_eq!(wire.cache.unwrap().outputs, compile.outputs);
+        assert_eq!(wire.collect[..compile.outputs.len()], compile.outputs[..]);
     }
 
     #[test]

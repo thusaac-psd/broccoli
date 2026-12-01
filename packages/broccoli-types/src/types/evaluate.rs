@@ -645,11 +645,25 @@ pub struct CompileSpec {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "pattern")]
 pub enum OutputSpec {
+    /// One file, by its path in the box.
     File(String),
+    /// Every file whose path in the box matches the pattern (`*`, `?` and
+    /// `[...]` within one path component); a pattern spans as many directory
+    /// levels as it names.
     Glob(String),
 }
 
 impl OutputSpec {
+    /// The output named `path`.
+    pub fn file(path: impl Into<String>) -> Self {
+        OutputSpec::File(path.into())
+    }
+
+    /// Whether this output names the one file `path`.
+    pub fn is_file(&self, path: &str) -> bool {
+        matches!(self, OutputSpec::File(f) if f == path)
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         let (value, kind) = match self {
             OutputSpec::File(v) => (v.as_str(), "filename"),
@@ -664,6 +678,11 @@ impl OutputSpec {
         {
             return Err(format!(
                 "Output {kind} '{value}' contains unsafe path components"
+            ));
+        }
+        if matches!(self, OutputSpec::Glob(_)) && value.contains("**") {
+            return Err(format!(
+                "Output glob '{value}' uses '**': a glob matches within the directory levels it names"
             ));
         }
         Ok(())

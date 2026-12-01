@@ -270,7 +270,10 @@ pub fn build_testlib_checker_stage(
                 path: "checker_err.txt".to_string(),
             },
         },
-        collect: vec!["checker_out.txt".to_string(), "checker_err.txt".to_string()],
+        collect: vec![
+            OutputSpec::file("checker_out.txt"),
+            OutputSpec::file("checker_err.txt"),
+        ],
         // Resolver-level intra-stage dep only; the evaluator adds the dep on the
         // solution's `exec` step when it splices the stage (which also satisfies
         // the StepOutput mount's from_step requirement).

@@ -8865,6 +8865,7 @@ dependencies = [
  "common",
  "config",
  "futures",
+ "glob",
  "hdrhistogram",
  "hex",
  "hostname",
