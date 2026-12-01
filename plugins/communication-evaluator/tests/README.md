@@ -18,4 +18,5 @@ on host processes). `judges_on_isolate`, ignored elsewhere and run by the
 sandbox CI job, judges the solutions marked `isolate = true`, whose outcome
 needs isolate's CPU time or memory limits. `./run-on-isolate.sh` runs both on
 isolate, three times each, with all of a problem's submissions in flight at
-once.
+once, and fails a row whose language's toolchain the host lacks; elsewhere
+such a row is named and left out.

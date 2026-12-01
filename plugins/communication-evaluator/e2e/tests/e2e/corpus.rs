@@ -22,6 +22,8 @@ use std::time::{Duration, Instant};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use worker::models::operation::sandbox::BOX_SYSTEM_DIRS;
+
 use crate::common::{E2eTestApp, SandboxBackend, repo_root, require_real_sandbox};
 
 /// Held while a problem judges: one problem at a time.
@@ -229,9 +231,39 @@ fn missing_tools(language: &str) -> Vec<String> {
     properties
         .values()
         .filter_map(|property| property.get("default")?.as_str())
-        .filter(|default| default.starts_with('/') && !Path::new(default).exists())
+        .filter(|default| default.starts_with('/') && !runs_in_a_box(Path::new(default)))
         .map(str::to_string)
         .collect()
+}
+
+/// Whether a program at `path` on this host runs in a sandbox box: it and
+/// every symlink on the way to it lie in the host directories a box sees
+/// (`BOX_SYSTEM_DIRS`), since the box resolves the links itself.
+fn runs_in_a_box(path: &Path) -> bool {
+    let seen = |path: &Path| BOX_SYSTEM_DIRS.iter().any(|dir| path.starts_with(dir));
+    let mut path = path.to_path_buf();
+    for _ in 0..40 {
+        if !seen(&path) {
+            return false;
+        }
+        match std::fs::read_link(&path) {
+            Ok(target) => {
+                path = match path.parent() {
+                    Some(parent) => parent.join(target),
+                    None => target,
+                }
+            }
+            Err(_) => return path.exists(),
+        }
+    }
+    false
+}
+
+/// Whether a row whose toolchain this host lacks is a mismatch
+/// (`COMM_CORPUS_EVERY_LANGUAGE` set, as `run-on-isolate.sh` does) rather
+/// than named and left out.
+fn every_language() -> bool {
+    std::env::var_os("COMM_CORPUS_EVERY_LANGUAGE").is_some()
 }
 
 /// The server the corpus is judged on: the shipped stack with the evaluator
@@ -599,7 +631,6 @@ pub async fn judge(name: &str, rows: Rows) -> Vec<String> {
     let app = &app;
     let mut admin = Admin::new(app, &format!("corpus_{}", name.replace('-', "_"))).await;
     let created = create(app, &problem, &admin.token).await;
-    let on_isolate = SandboxBackend::from_env() == SandboxBackend::Isolate;
 
     let mut mismatches_before = Vec::new();
     let mut submitted = Vec::new();
@@ -610,14 +641,15 @@ pub async fn judge(name: &str, rows: Rows) -> Vec<String> {
             }
             let missing = missing_tools(&solution.language);
             if !missing.is_empty() {
-                // The isolate run judges every language; elsewhere a row
-                // whose toolchain the host lacks is named and left out.
+                // A run that judges every language fails on a row whose
+                // toolchain the host lacks; elsewhere the row is named and
+                // left out.
                 let line = format!(
                     "{name} / {}: this host lacks {}",
                     solution.file,
                     missing.join(", ")
                 );
-                if on_isolate {
+                if every_language() {
                     mismatches_before.push(line);
                 } else {
                     eprintln!("{line}, not judged here");

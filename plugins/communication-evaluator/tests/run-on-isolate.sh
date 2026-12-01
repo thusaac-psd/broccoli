@@ -12,5 +12,5 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 cd "${root}"
 
 ./scripts/build-plugins.sh
-E2E_SANDBOX_BACKEND=isolate COMM_CORPUS_RUNS="${COMM_CORPUS_RUNS:-3}" \
+E2E_SANDBOX_BACKEND=isolate COMM_CORPUS_EVERY_LANGUAGE=1 COMM_CORPUS_RUNS="${COMM_CORPUS_RUNS:-3}" \
   cargo test -p communication-evaluator-e2e --locked -- --include-ignored --test-threads=1 --nocapture "$@"
