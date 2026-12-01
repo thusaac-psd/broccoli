@@ -369,7 +369,7 @@ fn interpret_testlib(result: &CheckerRunOutcome) -> CheckerVerdict {
     }
     match result.sandbox.exit_code {
         Some(code) => {
-            crate::checkers::testlib::interpret_testlib_exit_code(code, &result.sandbox.stderr)
+            broccoli_server_sdk::evaluator::testlib::verdict_of_exit(code, &result.sandbox.stderr)
         }
         None => match testlib_crash(result) {
             Some(failure) => CheckerVerdict {
