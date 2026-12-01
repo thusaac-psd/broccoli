@@ -108,10 +108,11 @@ test('deleting a test case a config names lists the configs it breaks and delete
   expect(deletes).toEqual(['?force=false', '?force=true']);
 });
 
-// A contest's problems dialog lists what the plugins find wrong with the
-// contest's configs and its problems' configs in it, naming each problem by
-// its label in the contest.
-test("the contest's problems dialog shows the contest's config issues", async ({
+// A contest's problems dialog lists what keeps the contest from running: what
+// the plugins find wrong with the contest's configs and its problems' configs
+// in it, and what each problem still lacks, naming each problem by its label
+// in the contest.
+test("the contest's problems dialog shows what the contest still lacks", async ({
   page,
 }) => {
   await mockApi(page, 'admin');
@@ -128,31 +129,46 @@ test("the contest's problems dialog shows the contest's config issues", async ({
       ],
     }),
   );
-  await page.route('**/api/v1/contests/1/config/issues', (route) =>
+  await page.route('**/api/v1/contests/1/readiness', (route) =>
     route.fulfill({
-      json: [
-        {
-          plugin_id: 'codelink-qualifier',
-          scope: 'contest',
-          ref_id: '1',
-          contest_id: 1,
-          problem_id: null,
-          label: null,
-          namespace: 'contest',
-          json_schema: null,
-          errors: [
-            {
-              path: 'advancement_slots',
-              message:
-                'up to 4 contestants can qualify directly, more than the 2 advancement places',
-              kind: 'plugin',
-              key: null,
-              params: {},
-            },
-          ],
-        },
-        { ...ISSUE, errors: [{ ...ISSUE.errors[0], path: 'subtasks' }] },
-      ],
+      json: {
+        contest_id: 1,
+        ready: false,
+        issues: [],
+        config_issues: [
+          {
+            plugin_id: 'codelink-qualifier',
+            scope: 'contest',
+            ref_id: '1',
+            contest_id: 1,
+            problem_id: null,
+            label: null,
+            namespace: 'contest',
+            json_schema: null,
+            errors: [
+              {
+                path: 'advancement_slots',
+                message:
+                  'up to 4 contestants can qualify directly, more than the 2 advancement places',
+                kind: 'plugin',
+                key: null,
+                params: {},
+              },
+            ],
+          },
+          { ...ISSUE, errors: [{ ...ISSUE.errors[0], path: 'subtasks' }] },
+        ],
+        problems: [
+          {
+            problem_id: 1,
+            title: 'A + B',
+            label: 'B',
+            ready: false,
+            issues: [{ code: 'no_test_cases' }],
+            config_issues: [],
+          },
+        ],
+      },
     }),
   );
   await page.goto('/contests');
@@ -171,4 +187,6 @@ test("the contest's problems dialog shows the contest's config issues", async ({
   await expect(alert).toContainText('advancement_slots');
   await expect(alert).toContainText('ioi › Subtasks for problem B');
   await expect(alert).toContainText('Subtask list:');
+  await expect(alert).toContainText('Problem B: A + B');
+  await expect(alert).toContainText('It has no test cases');
 });

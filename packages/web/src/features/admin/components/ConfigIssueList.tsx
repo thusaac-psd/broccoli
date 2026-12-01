@@ -5,7 +5,6 @@ import {
   usePluginText,
   useTranslation,
 } from '@broccoli/web-sdk/i18n';
-import { AlertTriangle } from 'lucide-react';
 
 import type { JsonSchema } from '@/components/config/types';
 import { useFieldName } from '@/components/config/use-field-name';
@@ -99,35 +98,5 @@ export function ConfigIssueList({
         );
       })}
     </ul>
-  );
-}
-
-/**
- * A warning listing a problem's or contest's config issues, under `title`.
- * Nothing when there are none.
- */
-export function ConfigIssuesAlert({
-  title,
-  issues,
-  of,
-}: {
-  title: string;
-  issues: readonly IncompatibleConfig[] | undefined;
-  of: ConfigIssuesOf;
-}) {
-  if (!issues || issues.length === 0) return null;
-  return (
-    <div
-      role="alert"
-      className="mb-4 rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-800 dark:text-amber-300"
-    >
-      <p className="flex items-center gap-2 font-medium">
-        <AlertTriangle className="h-4 w-4 shrink-0" />
-        {title}
-      </p>
-      <div className="mt-2">
-        <ConfigIssueList issues={issues} of={of} />
-      </div>
-    </div>
   );
 }
