@@ -179,7 +179,7 @@ enum Source {
     /// Redis `TIME` plus the difference the servers relay under `key`, over a
     /// dedicated connection like the database's.
     Relayed {
-        client: redis::Client,
+        client: Box<redis::Client>,
         key: String,
         conn: tokio::sync::Mutex<Option<redis::aio::MultiplexedConnection>>,
     },
@@ -413,7 +413,7 @@ impl PlatformClock {
     /// server has relayed it; a caller at boot retries.
     pub async fn relayed(client: redis::Client, key: String) -> anyhow::Result<Self> {
         Self::sampling(Source::Relayed {
-            client,
+            client: Box::new(client),
             key,
             conn: tokio::sync::Mutex::new(None),
         })

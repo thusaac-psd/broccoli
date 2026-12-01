@@ -324,6 +324,25 @@ impl Drop for HeldGuard {
     }
 }
 
+/// One of the worker's `max_concurrency` places for a task's exclusive work,
+/// its sandbox run. A handler releases it once that work ends, so the worker
+/// reads its next task while this one's result is published and settled:
+/// across a WAN those round trips overlap the next task instead of preceding
+/// it. Dropped, it is released too.
+pub struct Slot {
+    _permit: Option<tokio::sync::OwnedSemaphorePermit>,
+}
+
+impl Slot {
+    /// A slot outside any consume loop, bounding nothing.
+    pub fn standalone() -> Self {
+        Self { _permit: None }
+    }
+
+    /// The exclusive work is done: the worker may take its next task.
+    pub fn release(self) {}
+}
+
 /// The worker's consume loop, extracted from [`WorkerRuntime::run`] so it can
 /// be driven directly in tests and by the server's end-to-end harness.
 ///
@@ -345,25 +364,6 @@ impl Drop for HeldGuard {
 /// Once `shutdown` is set it reads nothing more, gives buffered tasks back to
 /// their stream, and waits up to `drain_timeout` for running ones.
 #[allow(clippy::too_many_arguments)]
-/// One of the worker's `max_concurrency` places for a task's exclusive work,
-/// its sandbox run. A handler releases it once that work ends, so the worker
-/// reads its next task while this one's result is published and settled:
-/// across a WAN those round trips overlap the next task instead of preceding
-/// it. Dropped, it is released too.
-pub struct Slot {
-    _permit: Option<tokio::sync::OwnedSemaphorePermit>,
-}
-
-impl Slot {
-    /// A slot outside any consume loop, bounding nothing.
-    pub fn standalone() -> Self {
-        Self { _permit: None }
-    }
-
-    /// The exclusive work is done: the worker may take its next task.
-    pub fn release(self) {}
-}
-
 pub async fn run_consume_loop<F, Fut>(
     mq: Mq,
     tasks: GroupConsumer<Task>,

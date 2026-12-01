@@ -42,7 +42,7 @@ impl State {
     fn due(&self) -> Instant {
         let mut delay = self.one_way_us.load(Ordering::Relaxed);
         let every = self.stall_every.load(Ordering::Relaxed);
-        if every > 0 && (self.chunks.fetch_add(1, Ordering::Relaxed) + 1) % every == 0 {
+        if every > 0 && (self.chunks.fetch_add(1, Ordering::Relaxed) + 1).is_multiple_of(every) {
             delay += self.stall_us.load(Ordering::Relaxed);
         }
         Instant::now() + Duration::from_micros(delay)
