@@ -1287,7 +1287,7 @@ export interface paths {
     post?: never;
     /**
      * Bulk-delete (resolve) DLQ messages
-     * @description Marks multiple DLQ messages as resolved without retrying. Requires `dlq:manage` permission.
+     * @description Marks multiple DLQ messages as resolved without retrying: the ones named, or the open ones a filter selects (the same filter the list takes). Requires `dlq:manage` permission.
      */
     delete: operations['bulkDeleteDlq'];
     options?: never;
@@ -1306,7 +1306,7 @@ export interface paths {
     put?: never;
     /**
      * Bulk-retry DLQ messages
-     * @description Retries multiple dead letter messages by resetting their submissions to Queued (the claim fiber then promotes each to Pending) and re-dispatching to the plugin-based judging system. Supports either specific message IDs or filter-based selection. Only stuck_submission messages with a known submission_id in SystemError state, and hook_event messages whose event is dead, are retryable; other message types are skipped. Requires `dlq:manage` permission.
+     * @description Retries multiple dead letter messages by resetting their submissions to Queued (the claim fiber then promotes each to Pending) and re-dispatching to the plugin-based judging system. Takes the messages named, or the open ones a filter selects (the same filter the list takes). Only stuck_submission messages with a known submission_id in SystemError state, and hook_event messages whose event is dead, are retryable; other message types are skipped. Requires `dlq:manage` permission.
      */
     post: operations['bulkRetryDlq'];
     delete?: never;
@@ -2500,16 +2500,6 @@ export interface components {
       /** @example 3 */
       removed: number;
     };
-    BulkDeleteDlqRequest: {
-      /**
-       * @example [
-       *       5,
-       *       7,
-       *       9
-       *     ]
-       */
-      message_ids: number[];
-    };
     BulkDeleteDlqResponse: {
       /** @example 3 */
       deleted: number;
@@ -2527,6 +2517,21 @@ export interface components {
     BulkDeleteTestCasesResponse: {
       /** @example 3 */
       deleted: number;
+    };
+    /**
+     * @description The messages a bulk action acts on: the ones named (`message_ids`), or the
+     *     open ones a filter selects (`filter`), never both.
+     */
+    BulkDlqSelection: {
+      filter?: components['schemas']['DlqFilter'] | null;
+      /**
+       * @example [
+       *       5,
+       *       7,
+       *       9
+       *     ]
+       */
+      message_ids?: number[] | null;
     };
     BulkParticipantAdded: {
       display_name: string;
@@ -2575,11 +2580,6 @@ export interface components {
        * @example 1234
        */
       queued: number;
-    };
-    BulkRetryDlqRequest: {
-      error_code?: string | null;
-      message_ids?: number[] | null;
-      message_type?: string | null;
     };
     BulkRetryDlqResponse: {
       errors: components['schemas']['BulkRetryError'][];
@@ -3358,6 +3358,39 @@ export interface components {
     };
     DeviceTokenRequest: {
       device_code: string;
+    };
+    /**
+     * @description Which dead letter messages a list shows or a bulk action acts on: each
+     *     field set narrows the selection, and an unset one leaves it open. The one
+     *     rule the list and both bulk actions select by ([`Self::condition`]), so a
+     *     bulk action on a filter acts on exactly the messages the list shows for it.
+     */
+    DlqFilter: {
+      /**
+       * Format: int32
+       * @description Messages about a submission made in this contest.
+       */
+      contest_id?: number | null;
+      /** @example MAX_RETRIES_EXCEEDED */
+      error_code?: string | null;
+      /**
+       * Format: date-time
+       * @description Messages last dead-lettered at or after this time.
+       */
+      failed_since?: string | null;
+      /**
+       * Format: date-time
+       * @description Messages last dead-lettered before this time.
+       */
+      failed_until?: string | null;
+      /** @example stuck_submission */
+      message_type?: string | null;
+      /**
+       * Format: int32
+       * @description Messages about a submission to this problem.
+       */
+      problem_id?: number | null;
+      resolved?: boolean | null;
     };
     DlqListResponse: {
       data: components['schemas']['DlqMessageResponse'][];
@@ -9875,8 +9908,18 @@ export interface operations {
       query?: {
         /** @example stuck_submission */
         message_type?: string;
+        /** @example MAX_RETRIES_EXCEEDED */
+        error_code?: string;
         /** @example false */
         resolved?: boolean;
+        /** @description Messages about a submission made in this contest. */
+        contest_id?: number;
+        /** @description Messages about a submission to this problem. */
+        problem_id?: number;
+        /** @description Messages last dead-lettered at or after this time (RFC 3339). */
+        failed_since?: string;
+        /** @description Messages last dead-lettered before this time (RFC 3339). */
+        failed_until?: string;
         /** @example 1 */
         page?: number;
         /** @example 20 */
@@ -9935,7 +9978,7 @@ export interface operations {
     };
     requestBody: {
       content: {
-        'application/json': components['schemas']['BulkDeleteDlqRequest'];
+        'application/json': components['schemas']['BulkDlqSelection'];
       };
     };
     responses: {
@@ -9986,7 +10029,7 @@ export interface operations {
     };
     requestBody: {
       content: {
-        'application/json': components['schemas']['BulkRetryDlqRequest'];
+        'application/json': components['schemas']['BulkDlqSelection'];
       };
     };
     responses: {

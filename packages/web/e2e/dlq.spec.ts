@@ -1,0 +1,91 @@
+import { expect, test } from '@playwright/test';
+
+import { mockApi } from './api';
+
+function message(id: number) {
+  return {
+    id,
+    message_id: `stuck-submission-${id}`,
+    message_type: 'stuck_submission',
+    submission_id: 100 + id,
+    error_code: 'PLUGIN_TRAP',
+    error_message: 'the evaluator trapped',
+    retry_count: 3,
+    first_failed_at: '2026-12-01T08:00:00Z',
+    created_at: '2026-12-01T08:00:00Z',
+    last_failed_at: '2026-12-01T08:00:00Z',
+    resolved: false,
+    resolved_at: null,
+    resolved_by: null,
+  };
+}
+
+// The DLQ list filters by what an operator triages by, and a bulk action
+// takes the messages picked, or every message the filters match, as one
+// request the server selects by with the same filter.
+test('the DLQ filters by error code and contest, and retries every match at once', async ({
+  page,
+}) => {
+  await mockApi(page, 'admin');
+  const listed: URLSearchParams[] = [];
+  const retried: unknown[] = [];
+  await page.route(/\/api\/v1\/dlq\/stats$/, (route) =>
+    route.fulfill({
+      json: {
+        total_unresolved: 30,
+        total_resolved: 0,
+        unresolved_by_message_type: {
+          operation_task: 0,
+          stuck_submission: 30,
+          stuck_code_run: 0,
+          stuck_submission_judgement: 0,
+          hook_event: 0,
+        },
+        unresolved_by_error_code: { PLUGIN_TRAP: 30 },
+      },
+    }),
+  );
+  await page.route(/\/api\/v1\/dlq\?/, (route) => {
+    listed.push(new URL(route.request().url()).searchParams);
+    return route.fulfill({
+      json: {
+        data: Array.from({ length: 25 }, (_, i) => message(i + 1)),
+        pagination: { page: 1, per_page: 25, total: 30, total_pages: 2 },
+      },
+    });
+  });
+  await page.route(/\/api\/v1\/dlq\/bulk-retry$/, (route) => {
+    retried.push(route.request().postDataJSON());
+    return route.fulfill({ json: { retried: 30, skipped: 0, errors: [] } });
+  });
+
+  await page.goto('/admin/dlq');
+  await page.getByRole('button', { name: 'All error codes' }).click();
+  await page.getByRole('menuitem', { name: 'PLUGIN_TRAP' }).click();
+  await page.getByLabel('Contest ID').fill('4');
+  await expect(page).toHaveURL(/error=PLUGIN_TRAP/);
+  await expect(page).toHaveURL(/contest=4/);
+  await expect.poll(() => listed.at(-1)?.get('contest_id')).toBe('4');
+  expect(listed.at(-1)?.get('error_code')).toBe('PLUGIN_TRAP');
+  expect(listed.at(-1)?.get('resolved')).toBe('false');
+
+  await page.getByLabel('Select every message on this page').check();
+  await expect(page.getByText('25 messages selected')).toBeVisible();
+  await page
+    .getByRole('button', { name: 'Select all 30 matching the filters' })
+    .click();
+  await expect(
+    page.getByText('All 30 open messages matching the filters are selected'),
+  ).toBeVisible();
+
+  await page.getByRole('button', { name: 'Retry', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('Retry 30 messages?');
+  await dialog.getByRole('button', { name: 'Retry' }).click();
+  await expect(page.getByText('Retried 30, skipped 0.')).toBeVisible();
+  expect(retried).toEqual([
+    {
+      filter: { resolved: false, error_code: 'PLUGIN_TRAP', contest_id: 4 },
+    },
+  ]);
+});
