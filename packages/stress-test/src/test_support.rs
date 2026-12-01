@@ -195,14 +195,12 @@ pub fn problem_json(
 pub fn test_case_json(id: i32, problem_id: i32, expected_output: &str) -> Value {
     json!({
         "id": id,
-        "input": "1\n",
-        "expected_output": expected_output,
+        "input": {"state": "text", "text": "1\n"},
+        "expected_output": {"state": "text", "text": expected_output},
         "input_size": 2,
         "output_size": expected_output.len(),
         "input_preview": "1\n",
         "output_preview": expected_output,
-        "input_is_binary": false,
-        "expected_output_is_binary": false,
         "score": 100,
         "description": null,
         "label": "01",
