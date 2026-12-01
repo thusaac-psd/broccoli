@@ -102,7 +102,14 @@ evaluator declared at registration that it uses a checker (`uses_checker`,
 recorded as the plugin's `unchecked_problem_types` in `plugin.governs`). A
 problem whose evaluator checks no output (communication) is therefore not
 parked by a disabled checker plugin, and work in a language whose plugin is
-disabled is parked instead of failing. Every key resolves
+disabled is parked instead of failing. The evaluator also declares how its
+problems' samples are checked (`SampleCheck`): `stdio_diff` when one run's
+stdout compared with the sample's output decides, `server_only` otherwise. The
+samples endpoint answers it as `sample_check`, read from the registration here
+of the type's fleet-wide evaluator (`plugin_lifecycle::sample_check`), and a
+type that evaluator has not registered here answers `server_only`, so a client
+checks samples itself (`broccoli test --local`) only where that diff is the
+evaluator's own. Every key resolves
 by one rule, on every replica alike: to its fleet-wide provider, the plugin
 with the first id among the enabled ones that provide it
 (`PluginLifecycle::provider`, `providers::provider` in SQL, both over

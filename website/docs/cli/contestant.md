@@ -169,7 +169,11 @@ each one, and shows you which passed, with a diff for any that did not. The
 command exits with status 3 when a sample fails, so a script can tell a wrong
 answer from an error. Add
 `--local` to run on your own machine instead of the server, which is faster and
-works offline once you have downloaded the problem.
+works offline once you have downloaded the problem. `--local` checks a sample by
+comparing your program's output with the expected output, so it is refused for
+a problem only the server can judge, such as one where your solution talks to a
+manager or an interactor: test those without `--local`. `broccoli contest
+problems` suggests `--local` only for problems it can check.
 
 ```bash
 broccoli test sol.cpp -c "Spring Round" -p A --local

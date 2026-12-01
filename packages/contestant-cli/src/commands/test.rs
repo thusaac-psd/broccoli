@@ -8,12 +8,12 @@ use clap::Args;
 use console::style;
 
 use broccoli_cli_core::api::code_run::{CodeRunResponse, CustomTestCaseInput};
+use broccoli_cli_core::api::problem::{ProblemSamplesResponse, SampleCase};
 use broccoli_cli_core::api::submission::SubmissionFileDto;
 use broccoli_cli_core::client::Client;
 use broccoli_cli_core::config::{self, load_user_config};
-use broccoli_cli_core::ids::{ContestId, ProblemId};
 use broccoli_cli_core::model::{Standing, StatusDisplay, SubmissionStatus, VerdictDisplay};
-use broccoli_cli_core::resolve;
+use broccoli_cli_core::{resolve, samples};
 
 use super::wait;
 use super::{Rejected, context};
@@ -129,28 +129,31 @@ pub fn run(args: TestArgs) -> anyhow::Result<()> {
         "{}  Fetching sample test cases...",
         style("→").blue().bold()
     );
-    let samples = match client.get_contest_problem_samples(contest_id, problem_id) {
-        Ok(resp) => resp.samples,
-        Err(e) if args.local => match load_cached_samples(contest_id, problem_id) {
-            Some(cached) => {
-                println!("  {}", style("(offline — using cached samples)").yellow());
-                cached
-            }
-            None => {
-                return Err(e).context(
-                    "Could not reach the server and no cached samples found. \
+    let answer = match client.get_contest_problem_samples(contest_id, problem_id) {
+        Ok(answer) => answer,
+        Err(e) if args.local => {
+            match samples::read(&config::problem_cache_dir(contest_id, problem_id)) {
+                Some(cached) => {
+                    println!("  {}", style("(offline — using cached samples)").yellow());
+                    cached
+                }
+                None => {
+                    return Err(e).context(
+                        "Could not reach the server and no cached samples found. \
                      Run `broccoli contest problems <contest> -p <problem>` while online first.",
-                );
+                    );
+                }
             }
-        },
+        }
         Err(e) => return Err(e).context("Failed to fetch sample test cases"),
     };
 
-    if samples.is_empty() {
+    if answer.samples.is_empty() {
         bail!("No sample test cases are available for this problem.");
     }
 
     if args.local {
+        let samples = local_samples(answer)?;
         println!(
             "{}  Running {} sample(s) locally...",
             style("→").blue().bold(),
@@ -159,6 +162,7 @@ pub fn run(args: TestArgs) -> anyhow::Result<()> {
         run_samples_locally(&files, &language, &samples, &user_config)?;
         return Ok(());
     }
+    let samples = answer.samples;
 
     // Server hard-caps custom_test_cases at 10 (code_run.rs); cap the remote path
     // to match and warn. `--local` (above) runs all samples.
@@ -198,29 +202,18 @@ pub fn run(args: TestArgs) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Load sample test cases from the offline cache; `None` if absent.
-fn load_cached_samples(
-    contest_id: ContestId,
-    problem_id: ProblemId,
-) -> Option<Vec<broccoli_cli_core::api::problem::SampleCase>> {
-    let samples_dir = config::problem_cache_dir(contest_id, problem_id).join("samples");
-    let mut cases = Vec::new();
-    for i in 1.. {
-        let in_path = samples_dir.join(format!("{}.in", i));
-        let out_path = samples_dir.join(format!("{}.out", i));
-        match (fs::read_to_string(&in_path), fs::read_to_string(&out_path)) {
-            (Ok(input), Ok(output)) => {
-                let description = fs::read_to_string(samples_dir.join(format!("{}.md", i))).ok();
-                cases.push(broccoli_cli_core::api::problem::SampleCase {
-                    input,
-                    output,
-                    description,
-                })
-            }
-            _ => break,
-        }
+/// The samples `--local` checks, or why it cannot: the CLI checks a
+/// problem's samples only when its problem type checks them by comparing a
+/// run's stdout with the sample's output.
+fn local_samples(answer: ProblemSamplesResponse) -> anyhow::Result<Vec<SampleCase>> {
+    if !answer.sample_check.checks_locally() {
+        bail!(
+            "This problem's samples can only be checked by the server: its problem type runs \
+             your solution with other processes (a manager or an interactor), so --local \
+             cannot compare its output. Test it without --local."
+        );
     }
-    if cases.is_empty() { None } else { Some(cases) }
+    Ok(answer.samples)
 }
 
 /// How long a remote `test` waits for its code run before it gives up.
@@ -509,6 +502,31 @@ fn print_remote_result(run: &CodeRunResponse) -> anyhow::Result<()> {
 #[cfg(test)]
 mod verdict_tests {
     use super::*;
+    use broccoli_cli_core::api::problem::SampleCheck;
+
+    fn answer(sample_check: SampleCheck) -> ProblemSamplesResponse {
+        ProblemSamplesResponse {
+            samples: vec![SampleCase {
+                input: "1 2\n".into(),
+                output: "3\n".into(),
+                description: None,
+            }],
+            sample_check,
+        }
+    }
+
+    /// `--local` checks the samples of a problem whose type compares a
+    /// run's stdout, and refuses one only the server can judge instead of
+    /// diffing its output against a manager's input.
+    #[test]
+    fn local_checks_only_samples_its_problem_type_lets_it() {
+        assert_eq!(
+            local_samples(answer(SampleCheck::StdioDiff)).unwrap().len(),
+            1
+        );
+        let refused = local_samples(answer(SampleCheck::ServerOnly)).unwrap_err();
+        assert!(refused.to_string().contains("without --local"), "{refused}");
+    }
 
     #[test]
     fn a_failed_sample_is_a_rejection_not_an_error() {

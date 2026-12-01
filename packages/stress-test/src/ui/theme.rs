@@ -162,7 +162,7 @@ impl Theme {
         }
     }
 
-    pub fn outer_border_set(&self) -> BorderSet {
+    pub fn outer_border_set(&self) -> BorderSet<'static> {
         match self.glyphs {
             GlyphSet::Unicode => BorderSet {
                 top_left: "\u{2554}",
@@ -187,7 +187,7 @@ impl Theme {
         }
     }
 
-    pub fn inner_border_set(&self) -> BorderSet {
+    pub fn inner_border_set(&self) -> BorderSet<'static> {
         match self.glyphs {
             GlyphSet::Unicode => BorderSet {
                 top_left: "\u{250C}",

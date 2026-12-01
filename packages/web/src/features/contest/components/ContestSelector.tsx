@@ -1,6 +1,6 @@
 import type { ContestSummary } from '@broccoli/web-sdk/contest';
-import { useFormat, useTranslation } from '@broccoli/web-sdk/i18n';
-import { Badge } from '@broccoli/web-sdk/ui';
+import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { Badge, Timestamp } from '@broccoli/web-sdk/ui';
 import { CalendarDays, ChevronRight, Trophy } from 'lucide-react';
 import { useNavigate } from 'react-router';
 
@@ -8,7 +8,6 @@ import { getContestStatus } from '@/features/contest/utils/status';
 
 export function ContestSelector({ contests }: { contests: ContestSummary[] }) {
   const { t } = useTranslation();
-  const format = useFormat();
   const navigate = useNavigate();
 
   return (
@@ -35,8 +34,8 @@ export function ContestSelector({ contests }: { contests: ContestSummary[] }) {
                 <div className="font-medium">{contest.title}</div>
                 <div className="text-xs text-muted-foreground mt-0.5 flex items-center gap-1.5">
                   <CalendarDays className="h-3 w-3" />
-                  {format.dateTime(contest.start_time)} —{' '}
-                  {format.dateTime(contest.end_time)}
+                  <Timestamp value={contest.start_time} /> —{' '}
+                  <Timestamp value={contest.end_time} />
                 </div>
               </div>
               <Badge variant={variant} className="shrink-0">

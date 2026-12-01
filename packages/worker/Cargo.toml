@@ -35,7 +35,7 @@ opentelemetry_sdk.workspace = true
 opentelemetry-prometheus.workspace = true
 prometheus.workspace = true
 uuid.workspace = true
-lru = "0.16.3"
+lru = "0.18.5"
 redis = { workspace = true }
 hostname = "0.4"
 local-ip-address = "0.6"
