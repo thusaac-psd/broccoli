@@ -645,24 +645,44 @@ impl BatchFacts<'_> {
     /// The per-element filter over the `replies` array is not a decision
     /// here; see the module docs.
     fn decide_clarification(&self, id: i32) -> Decision {
-        let subject = self.subject;
         let Some(c) = self.clarifications.get(&id) else {
             return Decision::Deny;
         };
-
-        // `subject.user_id.is_some() &&` guards the recipient comparison so an
-        // unauthenticated `Subject` can't spuriously match `None == None` on a
-        // row with no recipient.
-        let is_participant = subject.has_permission(perm::CONTEST_MANAGE)
-            || subject.user_id == Some(c.author_id)
-            || (subject.user_id.is_some() && c.recipient_id == subject.user_id);
-
-        if is_participant || c.is_public {
+        if rule_10_shows(self.subject, c) {
             Decision::Allow
         } else {
             Decision::Deny
         }
     }
+}
+
+/// Rule 10 on one clarification row.
+fn rule_10_shows(subject: &Subject, c: &clarification::Model) -> bool {
+    // `subject.user_id.is_some() &&` guards the recipient comparison so an
+    // unauthenticated `Subject` can't spuriously match `None == None` on a
+    // row with no recipient.
+    subject.has_permission(perm::CONTEST_MANAGE)
+        || subject.user_id == Some(c.author_id)
+        || (subject.user_id.is_some() && c.recipient_id == subject.user_id)
+        || c.is_public
+}
+
+/// Rule 10 as a SQL condition on `clarification`: exactly the rows
+/// [`rule_10_shows`] allows `subject`. A list reads only these and the
+/// kernel then decides each, so a contestant's poll reads the public rows
+/// and their own, never the whole contest's channel (pinned to
+/// `rule_10_shows` by `clarification_list_scope_matches_rule_10`).
+pub(crate) fn clarifications_rule_10_shows(subject: &Subject) -> sea_orm::Condition {
+    if subject.has_permission(perm::CONTEST_MANAGE) {
+        return sea_orm::Condition::all();
+    }
+    let mut shown = sea_orm::Condition::any().add(clarification::Column::IsPublic.eq(true));
+    if let Some(user_id) = subject.user_id {
+        shown = shown
+            .add(clarification::Column::AuthorId.eq(user_id))
+            .add(clarification::Column::RecipientId.eq(user_id));
+    }
+    shown
 }
 
 /// Whether rule 9 ("hidden problem reachable via a contest") may admit a
