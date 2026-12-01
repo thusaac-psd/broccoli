@@ -171,8 +171,8 @@ known shape.
 
 `correctness` and `load` are `null` when the corresponding `--skip-*` flag was
 set. `passthrough.state` is one of `not_run` (no `--contest-id`), `skipped`
-(opted in but auto-skipped, e.g. an unlisted checker format), or `completed`. The
-`exit_code` field always matches the process exit status.
+(opted in but auto-skipped, e.g. an unlisted checker format), or `completed`.
+The `exit_code` field always matches the process exit status.
 
 The tool uses stderr for `tracing` log lines (filter via `RUST_LOG`); the JSON
 payload goes to stdout. Pipe-safe.
