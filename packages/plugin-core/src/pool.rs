@@ -371,17 +371,17 @@ mod tests {
     fn over_budget_the_least_recently_used_idle_instances_go_across_plugins() {
         let rss = Arc::new(AtomicU64::new(0));
         let b = budget(100, &rss);
-        let (icpc, _) = counting_pool(&b, "icpc");
+        let (alpha, _) = counting_pool(&b, "alpha");
         let (checker, _) = counting_pool(&b, "checker");
         let leases: Vec<_> = (0..3)
-            .flat_map(|_| [icpc.get().unwrap(), checker.get().unwrap()])
+            .flat_map(|_| [alpha.get().unwrap(), checker.get().unwrap()])
             .collect();
-        // Returned interleaved, oldest first: icpc, checker, icpc, ...
+        // Returned interleaved, oldest first: alpha, checker, alpha, ...
         drop(leases);
         rss.store(1_000, Ordering::SeqCst);
         // Over budget forever: everything but one warm instance per plugin.
         assert_eq!(b.trim(), 4);
-        assert_eq!((icpc.idle(), checker.idle()), (1, 1));
+        assert_eq!((alpha.idle(), checker.idle()), (1, 1));
     }
 
     #[test]

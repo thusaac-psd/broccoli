@@ -60,71 +60,30 @@ impl LoadOutcome {
     }
 }
 
-fn build_mix<'a>(scenarios: &'a [Scenario], total: u64, seed: u64) -> Vec<&'a Scenario> {
+/// `total` cases drawn from `scenarios` in proportion to their
+/// `load_weight`, by a generator seeded with `seed`.
+fn build_mix(scenarios: &[Scenario], total: u64, seed: u64) -> Vec<&Scenario> {
     use rand::Rng;
 
-    let by_id = |id: &str| scenarios.iter().find(|s| s.id == id);
-
-    let ac_ids = ["ab-cpp-ac", "ab-py-ac", "ab-cpp-igncase", "ab-cpp-multi"];
-    let ac_scenarios: Vec<&Scenario> = ac_ids.iter().filter_map(|id| by_id(id)).collect();
-
-    struct Bucket<'a> {
-        weight: u32,
-        items: Vec<&'a Scenario>,
-    }
-
-    let mut buckets: Vec<Bucket<'a>> = Vec::new();
-    if !ac_scenarios.is_empty() {
-        buckets.push(Bucket {
-            weight: 700,
-            items: ac_scenarios,
-        });
-    }
-    if let Some(s) = by_id("ab-cpp-wa") {
-        buckets.push(Bucket {
-            weight: 100,
-            items: vec![s],
-        });
-    }
-    if let Some(s) = by_id("ab-cpp-tle") {
-        buckets.push(Bucket {
-            weight: 100,
-            items: vec![s],
-        });
-    }
-    if let Some(s) = by_id("ab-cpp-re") {
-        buckets.push(Bucket {
-            weight: 50,
-            items: vec![s],
-        });
-    }
-    if let Some(s) = by_id("ab-cpp-mle") {
-        buckets.push(Bucket {
-            weight: 50,
-            items: vec![s],
-        });
-    }
-
-    if buckets.is_empty() {
+    let weighted: Vec<&Scenario> = scenarios.iter().filter(|s| s.load_weight > 0).collect();
+    let total_weight: u64 = weighted.iter().map(|s| u64::from(s.load_weight)).sum();
+    if total_weight == 0 {
         return Vec::new();
     }
-
-    let total_weight: u32 = buckets.iter().map(|b| b.weight).sum();
 
     let mut rng = StdRng::seed_from_u64(seed);
     let mut out = Vec::with_capacity(total as usize);
     for _ in 0..total {
         let pick = rng.random_range(0..total_weight);
-        let mut acc = 0u32;
-        let bucket = buckets
+        let mut acc = 0u64;
+        let scenario = weighted
             .iter()
-            .find(|b| {
-                acc += b.weight;
+            .find(|s| {
+                acc += u64::from(s.load_weight);
                 pick < acc
             })
             .expect("weights sum to total_weight, pick is within bounds");
-        let item_idx = rng.random_range(0..bucket.items.len());
-        out.push(bucket.items[item_idx]);
+        out.push(*scenario);
     }
     out
 }
@@ -461,7 +420,7 @@ pub async fn run(
 mod tests {
     use super::*;
 
-    use crate::scenarios::SCENARIOS;
+    use crate::scenarios::builtin_scenarios;
     use crate::test_support::*;
 
     use std::collections::HashMap;
@@ -474,10 +433,10 @@ mod tests {
 
     fn make_state() -> BootstrapState {
         BootstrapState {
-            contest_type: "icpc".into(),
-            problem_type: "batch".into(),
+            contest_type: "alpha".into(),
+            problem_type: "problem-a".into(),
             contest_id: TEST_CONTEST_ID,
-            problem_ids_by_scenario: SCENARIOS
+            problem_ids_by_scenario: builtin_scenarios()
                 .iter()
                 .enumerate()
                 .map(|(i, s)| (s.id, 100 + i as i32))
@@ -503,7 +462,7 @@ mod tests {
     ) -> StdArc<MockSubmissionStore> {
         let store = StdArc::new(MockSubmissionStore::new(1000));
 
-        for scenario in SCENARIOS {
+        for scenario in builtin_scenarios() {
             let problem_id = state.problem_ids_by_scenario[scenario.id];
             let post_path = format!(
                 "/api/v1/contests/{}/problems/{}/submissions",
@@ -579,7 +538,7 @@ mod tests {
         };
 
         let (tx, mut rx) = mpsc::unbounded_channel();
-        let outcome = run(&client, &state, SCENARIOS, &cfg, &tx).await;
+        let outcome = run(&client, &state, builtin_scenarios(), &cfg, &tx).await;
         drop(tx);
 
         assert_eq!(outcome.completed, 20, "all should complete");
@@ -628,10 +587,11 @@ mod tests {
         let client = client_with_login(&server, "tok").await;
         let state = make_state();
 
-        let outcomes: HashMap<&'static str, (SubmissionStatus, Option<Verdict>)> = SCENARIOS
-            .iter()
-            .map(|s| (s.id, (SubmissionStatus::Judged, Some(Verdict::WrongAnswer))))
-            .collect();
+        let outcomes: HashMap<&'static str, (SubmissionStatus, Option<Verdict>)> =
+            builtin_scenarios()
+                .iter()
+                .map(|s| (s.id, (SubmissionStatus::Judged, Some(Verdict::WrongAnswer))))
+                .collect();
         let _submissions =
             mount_distinct_submission_mocks(&server, &state, &outcomes, Duration::ZERO, &[]).await;
 
@@ -646,7 +606,7 @@ mod tests {
         };
 
         let (tx, mut rx) = mpsc::unbounded_channel();
-        let outcome = run(&client, &state, SCENARIOS, &cfg, &tx).await;
+        let outcome = run(&client, &state, builtin_scenarios(), &cfg, &tx).await;
         drop(tx);
         let _ = drain(&mut rx);
 
@@ -658,7 +618,7 @@ mod tests {
 
     #[tokio::test]
     async fn deterministic_with_same_seed() {
-        let scenarios = SCENARIOS;
+        let scenarios = builtin_scenarios();
         let a = build_mix(scenarios, 200, 42)
             .into_iter()
             .map(|s| s.id)
@@ -726,7 +686,7 @@ mod tests {
         };
 
         let (tx, mut rx) = mpsc::unbounded_channel();
-        let outcome = run(&client, &state, SCENARIOS, &cfg, &tx).await;
+        let outcome = run(&client, &state, builtin_scenarios(), &cfg, &tx).await;
         drop(tx);
 
         assert_eq!(outcome.completed, 20);
@@ -785,7 +745,7 @@ mod tests {
         };
 
         let (tx, mut rx) = mpsc::unbounded_channel();
-        let outcome = run(&client, &state, SCENARIOS, &cfg, &tx).await;
+        let outcome = run(&client, &state, builtin_scenarios(), &cfg, &tx).await;
         drop(tx);
         let _ = drain(&mut rx);
 
@@ -832,7 +792,7 @@ mod tests {
         };
 
         let (tx, mut rx) = mpsc::unbounded_channel();
-        let outcome = run(&client, &state, SCENARIOS, &cfg, &tx).await;
+        let outcome = run(&client, &state, builtin_scenarios(), &cfg, &tx).await;
         drop(tx);
         let _ = drain(&mut rx);
 

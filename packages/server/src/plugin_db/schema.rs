@@ -288,9 +288,9 @@ mod tests {
     #[test]
     fn short_ids_name_their_schema_and_role_directly() {
         let group = group_role("broccoli");
-        let names = PluginDbNames::new("broccoli", &group, "codelink-bracket");
-        assert_eq!(names.schema, "plugin_codelink-bracket");
-        assert_eq!(names.role, format!("{group}_codelink-bracket"));
+        let names = PluginDbNames::new("broccoli", &group, "alpha-judge");
+        assert_eq!(names.schema, "plugin_alpha-judge");
+        assert_eq!(names.role, format!("{group}_alpha-judge"));
         assert!(
             group.starts_with("broccoli_") && group.ends_with("_plugin"),
             "{group}"
@@ -315,8 +315,8 @@ mod tests {
     #[test]
     fn each_database_gets_its_own_role_but_the_same_schema_name() {
         let (one, two) = (
-            PluginDbNames::new("contest_a", "g", "print"),
-            PluginDbNames::new("contest_b", "g", "print"),
+            PluginDbNames::new("contest_a", "g", "epsilon"),
+            PluginDbNames::new("contest_b", "g", "epsilon"),
         );
         assert_ne!(one.role, two.role);
         assert_ne!(group_role("contest_a"), group_role("contest_b"));
@@ -325,7 +325,7 @@ mod tests {
 
     #[test]
     fn the_search_path_puts_the_plugin_schema_first() {
-        let names = PluginDbNames::new("db", "g", "print");
+        let names = PluginDbNames::new("db", "g", "epsilon");
         let search_path = |ddl: Vec<String>| {
             ddl.into_iter()
                 .find(|s| s.contains("SET search_path"))
@@ -335,17 +335,17 @@ mod tests {
         assert_eq!(
             &search_path(ddl),
             &format!(
-                "ALTER ROLE {} SET search_path TO \"plugin_print\", \"$user\", public",
+                "ALTER ROLE {} SET search_path TO \"plugin_epsilon\", \"$user\", public",
                 quote_ident(&names.role)
             )
         );
         let ddl = provision_ddl(&names, "pw", "", &[]);
-        assert!(search_path(ddl).ends_with("TO \"plugin_print\""));
+        assert!(search_path(ddl).ends_with("TO \"plugin_epsilon\""));
     }
 
     #[test]
     fn exactly_the_declared_content_columns_are_granted() {
-        let names = PluginDbNames::new("db", "g", "print");
+        let names = PluginDbNames::new("db", "g", "epsilon");
         let read = [SqlReadScope::parse("submission.files").unwrap()];
         let ddl = provision_ddl(&names, "pw", "public", &read);
         let grants: Vec<&String> = ddl

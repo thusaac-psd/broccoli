@@ -383,11 +383,11 @@ mod tests {
             faults.get().expect("recorded")
         };
         for needs_loaded in [true, false] {
-            let handed_back = recorded(needs_loaded, Some("standard-checkers"));
+            let handed_back = recorded(needs_loaded, Some("checker-kit"));
             assert_eq!(handed_back.fault, DispatchFault::NotLoadedHere);
             assert_eq!(
                 handed_back.message,
-                "the checker plugin standard-checkers for checker format \"lines\" \
+                "the checker plugin checker-kit for checker format \"lines\" \
                  is not loaded on this replica"
             );
         }
