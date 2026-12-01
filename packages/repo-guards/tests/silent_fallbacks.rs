@@ -23,8 +23,8 @@ use repo_guards::{
 };
 
 const FIX: &str = "propagate the parse error with `?` (in a plugin, through \
-    `ConfigResult::parse` or `host.storage.get_json`), or `match` the `Err` arm \
-    and say there what the caller gets instead";
+    `ConfigResult::parse` or `host.storage.get_json`), or `match` it with an `Err` \
+    arm that logs the error or builds a value naming the failure, never a bare default";
 
 const DESERIALIZERS: &[&str] = &["serde_json::from_", "toml::from_"];
 
@@ -37,9 +37,16 @@ fn silent_fallbacks(code: &str) -> Vec<usize> {
         while let Some(found) = code[from..].find(prefix) {
             let start = from + found;
             from = start + prefix.len();
-            if let Some(after) = call_end(&code, from)
-                && defaults_after(&code[after..])
-            {
+            let Some(after) = call_end(&code, from) else {
+                continue;
+            };
+            let scrutinee = code[..start].trim_end().ends_with("match");
+            let silent = if scrutinee {
+                silent_err_arm(&code[after..])
+            } else {
+                defaults_after(&code[after..])
+            };
+            if silent {
                 lines.push(line_at(&code, start));
             }
         }
@@ -61,33 +68,34 @@ fn call_end(code: &str, mut at: usize) -> Option<usize> {
     (bytes.get(at) == Some(&b'(')).then(|| matching_close(code, at))?
 }
 
-/// Whether the chain that continues `rest` ends in a default: `.ok()`, the
-/// `Option` combinators after it and closing parentheses of the closure the
-/// call sits in are skipped, then an `unwrap_or*` that does not panic fires.
-fn defaults_after(rest: &str) -> bool {
-    let mut rest = rest;
-    let mut optional = false;
+/// Combinators that carry a parse's result along without handling its
+/// error: on a `Result` (`.map`, `.map_err`, `.and_then`) or, after `.ok()`,
+/// on an `Option`.
+const CARRIERS: &[&str] = &[".map(", ".map_err(", ".and_then(", ".filter(", ".ok()"];
+
+/// Skips the carriers and the closing parentheses of the closure the call
+/// sits in at the start of `rest`.
+fn skip_carriers(mut rest: &str) -> &str {
     loop {
         rest = rest.trim_start();
-        if let Some(tail) = rest.strip_prefix(".ok()") {
-            optional = true;
+        if let Some(tail) = rest.strip_prefix(')') {
             rest = tail;
-        } else if let Some(tail) = rest.strip_prefix(')') {
-            rest = tail;
-        } else if optional
-            && let Some(name) = [".and_then(", ".map(", ".filter("]
-                .iter()
-                .find(|c| rest.starts_with(**c))
-        {
-            let open = name.len() - 1;
-            let Some(close) = matching_close(rest, open) else {
-                return false;
-            };
-            rest = &rest[close..];
-        } else {
-            break;
+            continue;
         }
+        let Some(name) = CARRIERS.iter().find(|c| rest.starts_with(**c)) else {
+            return rest;
+        };
+        let Some(close) = matching_close(rest, name.find('(').unwrap()) else {
+            return rest;
+        };
+        rest = &rest[close..];
     }
+}
+
+/// Whether the chain that continues `rest` ends in a default: after the
+/// carriers, an `unwrap_or*` that does not panic.
+fn defaults_after(rest: &str) -> bool {
+    let rest = skip_carriers(rest);
     if rest.starts_with(".unwrap_or_default()") || rest.starts_with(".unwrap_or(") {
         return true;
     }
@@ -96,6 +104,88 @@ fn defaults_after(rest: &str) -> bool {
         return !body.contains("panic!");
     }
     false
+}
+
+/// What an `Err` arm does when it handles the error: says so, hands it on,
+/// or stops.
+const HANDLES: &[&str] = &[
+    "return",
+    "?",
+    "Err(",
+    "warn!",
+    "error!",
+    "info!",
+    "debug!",
+    "trace!",
+    "log.",
+    "eprintln!",
+    "panic!",
+    "unreachable!",
+    "bail!",
+];
+
+/// What an `Err` arm that chooses a default evaluates to: a `Default`, or an
+/// empty or zero literal.
+const DEFAULTS: &[&str] = &[
+    "0",
+    "None",
+    "false",
+    "true",
+    "()",
+    "\"\"",
+    "vec![]",
+    "Vec::new()",
+    "String::new()",
+    "HashMap::new()",
+    "BTreeMap::new()",
+    "HashSet::new()",
+    "BTreeSet::new()",
+    "Value::Null",
+    "json!(null)",
+];
+
+/// Whether an `Err` arm's body chooses a default: a `default()` call, or one
+/// of [`DEFAULTS`] as its value.
+fn is_default(body: &str) -> bool {
+    let value = body
+        .trim()
+        .trim_start_matches('{')
+        .trim_end_matches('}')
+        .trim()
+        .trim_end_matches([',', ';'])
+        .trim();
+    value.contains("default()")
+        || DEFAULTS
+            .iter()
+            .any(|d| value.ends_with(d) && value.len() <= d.len() + 20)
+}
+
+/// Whether the `match` over a parse that continues `rest` (its carriers,
+/// then its arms) has an `Err` arm that chooses a default and neither logs,
+/// returns nor hands the error on. An arm that builds a value of its own (a
+/// named error, a description) says what the caller gets.
+fn silent_err_arm(rest: &str) -> bool {
+    let rest = skip_carriers(rest);
+    if !rest.starts_with('{') {
+        return false;
+    }
+    let Some(close) = matching_close(rest, 0) else {
+        return false;
+    };
+    let arms = &rest[1..close - 1];
+    let Some(err) = arms.find("Err(") else {
+        return false;
+    };
+    let Some(arrow) = arms[err..].find("=>") else {
+        return false;
+    };
+    let body = arms[err + arrow + 2..].trim_start();
+    let body = if body.starts_with('{') {
+        matching_close(body, 0).map_or(body, |end| &body[..end])
+    } else {
+        body.split(',').next().unwrap_or(body)
+    };
+    is_default(body) && !HANDLES.iter().any(|h| body.contains(h))
 }
 
 /// Production source: every crate's `src` and every plugin's, without test
@@ -137,6 +227,10 @@ fn the_guard_fires_on_each_form_of_the_fallback() {
         "let o = r.as_ref()\n    .and_then(|v| serde_json::from_value(v.clone()).ok())\n    .unwrap_or_default();",
         "let n = serde_json::from_str::<Hb>(&p)\n    .ok()\n    .and_then(|p| p.slots)\n    .unwrap_or(1);",
         "let m: Manifest = toml::from_str(&t).unwrap_or_default();",
+        "let n = serde_json::from_str::<W>(&raw).map(|j| j.total()).unwrap_or(0);",
+        "*slot = serde_json::from_value(v).unwrap_or_default();",
+        "let c = match serde_json::from_value(v) { Ok(c) => c, Err(_) => Cfg::default() };",
+        "let c = match serde_json::from_value(v) {\n    Ok(c) => c,\n    Err(_) => {\n        Cfg::default()\n    }\n};",
     ];
     for code in planted {
         assert_eq!(silent_fallbacks(code).len(), 1, "missed: {code}");
@@ -154,6 +248,10 @@ fn the_guard_passes_propagation_panics_options_and_comments() {
         "let body = serde_json::from_str(&b).ok();",
         "// serde_json::from_value(v).unwrap_or_default() would hide it",
         "let c = match serde_json::from_value(v) { Ok(c) => c, Err(e) => return Err(e.into()) };",
+        "let c = match serde_json::from_value(v) { Ok(c) => c, Err(e) => { tracing::warn!(error = %e, \"x\"); Cfg::default() } };",
+        "let c = serde_json::from_value(v).map_err(|e| Error::Parse(e))?;",
+        "let e = match serde_json::from_str::<Body>(&t) { Ok(b) => b.code, Err(_) => Code::UNSTRUCTURED.to_string() };",
+        "let c = match toml::from_str(&t) { Ok(c) => c, Err(e) => { eprintln!(\"{e}\"); Cfg::default() } };",
     ];
     for code in fine {
         assert!(silent_fallbacks(code).is_empty(), "flagged: {code}");
