@@ -1,13 +1,6 @@
 use broccoli_server_sdk::evaluator::{CompileOutcome, RunOutcome};
 use broccoli_server_sdk::types::{OperationResult, TestCaseVerdict, Verdict};
 
-/// POSIX signal number for SIGPIPE: the program wrote to a pipe nobody reads
-/// any more. A contestant killed by it wrote after the manager closed its end,
-/// so the manager finished the interaction and its verdict decides. A manager
-/// killed by it wrote after every contestant left, which the contestants
-/// caused, so it is never the problem's failure.
-const SIGPIPE: i32 = 13;
-
 /// Interpret the communication operation result into a TestCaseVerdict.
 pub fn interpret_result(
     test_case_id: i32,
@@ -115,10 +108,9 @@ pub fn interpret_result(
         let sandbox = &run.sandbox_result;
         let (verdict, message) = match RunOutcome::of(run) {
             RunOutcome::Exited => continue,
-            // SIGPIPE means the contestant wrote after the interactor closed
-            // its end: the interactor finished the interaction and decided
-            // the verdict, so it is the authority, not the incidental signal.
-            RunOutcome::Signaled(Some(SIGPIPE)) => {
+            // The contestant wrote after the manager stopped reading: the
+            // manager finished the interaction and its verdict decides.
+            RunOutcome::ReaderGone => {
                 contestants_exited = false;
                 continue;
             }
@@ -226,7 +218,9 @@ pub fn interpret_result(
         // A contestant that left early fails the case; when the contestants
         // died of SIGPIPE too, each closed on the other and the platform
         // judges it again.
-        RunOutcome::Signaled(Some(SIGPIPE)) => {
+        // A manager killed by SIGPIPE wrote after every contestant left,
+        // which the contestants caused, so it is never the problem's failure.
+        RunOutcome::ReaderGone => {
             return if contestants_exited {
                 left_early()
             } else {
@@ -344,6 +338,8 @@ fn truncate(s: &str, fallback: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// POSIX signal number for SIGPIPE.
+    const SIGPIPE: i32 = 13;
     use super::*;
     use broccoli_server_sdk::types::{ExecutionResult, SandboxStatus, TaskExecutionResult};
     use std::collections::HashMap;

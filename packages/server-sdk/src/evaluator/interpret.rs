@@ -248,7 +248,8 @@ pub(crate) fn precheck_verdict(
     };
     let sandbox = &exec.sandbox_result;
     let (verdict, message) = match RunOutcome::of(exec) {
-        RunOutcome::Exited => return None,
+        // The checker stopped reading and has its verdict.
+        RunOutcome::Exited | RunOutcome::ReaderGone => return None,
         RunOutcome::NotRun => {
             return Some(TestCaseVerdict {
                 message: Some("Execution step was skipped".into()),
@@ -403,6 +404,23 @@ mod tests {
     }
 
     // ----- precheck_verdict: shared outcome precedence -----
+
+    /// A solution killed by SIGPIPE wrote on after its checker stopped
+    /// reading: the checker has its verdict, and it decides.
+    #[test]
+    fn precheck_leaves_a_solution_whose_reader_finished_to_the_checker() {
+        let exec = task(
+            false,
+            ExecutionResult {
+                signal: Some(13),
+                status: "SG".into(),
+                sandbox_status: SandboxStatus::Signaled,
+                ..Default::default()
+            },
+        );
+        let result = op(vec![("compile", compile_ok()), ("exec", exec)]);
+        assert!(precheck_verdict(1, &result).is_none());
+    }
 
     #[test]
     fn precheck_passes_through_clean_exec() {

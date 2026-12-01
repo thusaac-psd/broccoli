@@ -75,6 +75,9 @@ impl CompileOutcome {
     }
 }
 
+/// POSIX signal number for SIGPIPE.
+const SIGPIPE: i32 = 13;
+
 /// How a run of a program ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RunOutcome {
@@ -89,6 +92,10 @@ pub enum RunOutcome {
     MemoryLimitExceeded,
     /// It exceeded its CPU or wall-time limit.
     TimedOut,
+    /// SIGPIPE terminated it: it wrote to a pipe whose reader had finished
+    /// (a checker or manager with its verdict). What decides is that reader,
+    /// not the incidental signal.
+    ReaderGone,
     /// A signal terminated it.
     Signaled(Option<i32>),
     /// It exited with this non-zero code.
@@ -103,6 +110,7 @@ impl RunOutcome {
             SandboxStatus::InternalError => Self::SandboxFault,
             _ if sandbox.cg_oom_killed => Self::MemoryLimitExceeded,
             SandboxStatus::TimedOut => Self::TimedOut,
+            SandboxStatus::Signaled if sandbox.signal == Some(SIGPIPE) => Self::ReaderGone,
             SandboxStatus::Signaled => Self::Signaled(sandbox.signal),
             SandboxStatus::NonZeroExit => Self::NonZeroExit(sandbox.exit_code.unwrap_or(-1)),
             SandboxStatus::Ok => Self::Exited,
