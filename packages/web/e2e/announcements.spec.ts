@@ -23,23 +23,12 @@ const ANNOUNCEMENT = {
 
 // An announcement reaches every contestant on whatever page of the contest
 // they are: a toast once, and a badge on the Q&A link until they open it.
-// On a phone the sidebar is a sheet, so the badge is read with it open.
+// On a phone the sidebar is a closed sheet, so the badge is on the button
+// that opens it.
 test('an announcement posted while a contestant is on a problem page is toasted and badged until Q&A is open', async ({
   page,
-}, info) => {
-  const phone = info.project.name === 'phone';
+}) => {
   const badge = page.getByRole('status', { name: '1 new' });
-  const expectBadge = async (shown: boolean) => {
-    const toggle = page.getByRole('button', { name: 'Toggle Sidebar' });
-    if (phone) await toggle.click();
-    if (shown) {
-      await expect(badge).toBeVisible();
-    } else {
-      await expect(page.getByRole('link', { name: 'Q & A' })).toBeVisible();
-      await expect(badge).toBeHidden();
-    }
-    if (phone) await page.keyboard.press('Escape');
-  };
   await page.clock.install({ time: NOW });
   await mockApi(page, 'contestant');
   let posted = false;
@@ -53,7 +42,7 @@ test('an announcement posted while a contestant is on a problem page is toasted 
   await expect(
     page.getByRole('heading', { name: 'Sum of Two Integers' }).first(),
   ).toBeVisible();
-  await expectBadge(false);
+  await expect(badge).toBeHidden();
 
   posted = true;
   await runClockUntil(
@@ -65,9 +54,9 @@ test('an announcement posted while a contestant is on a problem page is toasted 
     { stepMs: 10_000, steps: 12 },
   );
   await expect(page.getByText('New announcement')).toBeVisible();
-  await expectBadge(true);
+  await expect(badge).toBeVisible();
 
   await page.getByRole('button', { name: 'Open Q & A' }).click();
   await expect(page).toHaveURL(/\/contests\/1\/qa$/i);
-  await expectBadge(false);
+  await expect(badge).toBeHidden();
 });
