@@ -254,7 +254,7 @@ impl SandboxManager for CountingSandboxManager {
 }
 
 async fn pg_url() -> (String, testcontainers::ContainerAsync<Postgres>) {
-    let container = Postgres::default()
+    let container = common::test_util::postgres_image()
         .start()
         .await
         .expect("failed to start Postgres container");

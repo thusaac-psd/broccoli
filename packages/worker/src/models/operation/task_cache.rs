@@ -305,11 +305,9 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_hung_cache_call_times_out_as_an_error() {
         use sea_orm::{ConnectionTrait, TransactionTrait};
-        use testcontainers::ImageExt;
         use testcontainers::runners::AsyncRunner;
 
-        let container = testcontainers_modules::postgres::Postgres::default()
-            .with_tag("17-alpine")
+        let container = common::test_util::postgres_image()
             .start()
             .await
             .expect("start postgres");

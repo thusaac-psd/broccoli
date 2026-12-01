@@ -550,10 +550,8 @@ mod tests {
         testcontainers::ContainerAsync<testcontainers_modules::postgres::Postgres>,
         String,
     ) {
-        use testcontainers::ImageExt;
         use testcontainers::runners::AsyncRunner;
-        let container = testcontainers_modules::postgres::Postgres::default()
-            .with_tag("17-alpine")
+        let container = common::test_util::postgres_image()
             .start()
             .await
             .expect("start postgres container");
@@ -976,12 +974,9 @@ mod tests {
     /// session is unbounded, so long DDL is not cut off.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn pooled_sessions_are_bounded_and_labelled() {
-        use testcontainers::ImageExt;
         use testcontainers::runners::AsyncRunner;
-        use testcontainers_modules::postgres::Postgres;
 
-        let container = Postgres::default()
-            .with_tag("17-alpine")
+        let container = common::test_util::postgres_image()
             .start()
             .await
             .expect("start postgres container");

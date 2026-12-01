@@ -157,7 +157,6 @@ host_fn!(pub timer_cancel(user_data: Arc<(String, DatabaseConnection)>; input: S
 mod tests {
     use super::*;
     use testcontainers::ContainerAsync;
-    use testcontainers::ImageExt;
     use testcontainers::runners::AsyncRunner;
     use testcontainers_modules::postgres::Postgres;
 
@@ -177,8 +176,7 @@ mod tests {
     }
 
     async fn test_db() -> TestDb {
-        let container = Postgres::default()
-            .with_tag("17-alpine")
+        let container = common::test_util::postgres_image()
             .start()
             .await
             .expect("start postgres container");

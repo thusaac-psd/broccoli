@@ -1,8 +1,9 @@
-//! A real Redis for tests, at the version the message queue needs.
+//! A real Redis and Postgres for tests, at the versions the platform needs.
 
 use testcontainers::core::ContainerPort;
 use testcontainers::runners::AsyncRunner;
 use testcontainers::{ContainerAsync, ContainerRequest, ImageExt};
+use testcontainers_modules::postgres::Postgres;
 use testcontainers_modules::redis::Redis;
 
 /// The Redis image tag every test runs against (the queue needs Redis 7).
@@ -11,6 +12,16 @@ pub const REDIS_TAG: &str = "7-alpine";
 /// The Redis image, for tests that adjust the container before starting it.
 pub fn redis_image() -> ContainerRequest<Redis> {
     Redis::default().with_tag(REDIS_TAG)
+}
+
+/// The Postgres image tag every test runs against, the version the
+/// platform supports.
+pub const POSTGRES_TAG: &str = "17-alpine";
+
+/// The Postgres image, for tests that adjust the container before starting
+/// it.
+pub fn postgres_image() -> ContainerRequest<Postgres> {
+    Postgres::default().with_tag(POSTGRES_TAG)
 }
 
 /// A started Redis and its URL.
