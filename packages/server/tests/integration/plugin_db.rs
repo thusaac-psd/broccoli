@@ -394,6 +394,45 @@ async fn the_plugin_pools_keep_to_one_budget() {
     drop((third, b_txn, b));
 }
 
+/// Calls that keep the budget busy reuse the pools' connections: a
+/// connection released while every permit is taken goes back to its pool,
+/// where the caller already waiting runs on it, instead of being closed for
+/// the connection that caller opened while it was on its way back. Opening a
+/// connection costs the database a process and an authentication, so a busy
+/// pool that opened one per statement would spend the database on logins.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_busy_budget_reuses_its_connections() {
+    const BUDGET: u32 = 2;
+    const CALLERS: usize = 8;
+    const STATEMENTS: usize = 50;
+    let f = Fixture::new().await;
+    let pools = f.pools(BUDGET);
+    let mut callers = Vec::new();
+    for _ in 0..CALLERS {
+        let pools = pools.clone();
+        callers.push(tokio::spawn(async move {
+            let mut pids = Vec::new();
+            for _ in 0..STATEMENTS {
+                pids.push(text(&pools, "alpha", "SELECT pg_backend_pid()::text").await);
+            }
+            pids
+        }));
+    }
+    let mut backends = std::collections::HashSet::new();
+    for caller in callers {
+        backends.extend(caller.await.expect("join"));
+    }
+    // A pool holds at most its budget plus a call's open transactions; twice
+    // that leaves room for connections closed once the callers thin out.
+    let most = 2 * (BUDGET as usize + 8);
+    assert!(
+        backends.len() <= most,
+        "{} statements ran on {} connections, more than {most}",
+        CALLERS * STATEMENTS,
+        backends.len()
+    );
+}
+
 /// What plugins may do with host relations: read the classified contest data,
 /// nothing else. Driven over every relation in schema `public`, so a host
 /// table added later is covered without a test change.

@@ -25,8 +25,10 @@
 //! - a connection released while the pools hold more than `budget` (first
 //!   uses racing past that check, or a connection still on its way back to
 //!   its pool, which sqlx does from a task of its own) is closed instead of
-//!   kept idle, so once released connections are back the pools hold at most
-//!   `budget`.
+//!   kept idle once a permit is free, so once the budget is no longer busy
+//!   and released connections are back the pools hold at most `budget`.
+//!   While every permit is taken it is kept: the next caller reuses it, and
+//!   a busy budget never opens a connection per statement.
 
 mod client_endpoint;
 pub mod schema;
@@ -578,7 +580,7 @@ impl PluginSqlPools {
         };
         let pools = Arc::downgrade(&self.inner);
         let options = spec.pool_options().after_release(move |conn, _| {
-            let keep = Weak::upgrade(&pools).is_none_or(|p| p.open() <= p.budget);
+            let keep = Weak::upgrade(&pools).is_none_or(|p| p.keeps_released());
             Box::pin(async move {
                 if !keep {
                     return Ok(false);
@@ -669,6 +671,19 @@ impl Inner {
             .iter()
             .map(|(_, db)| db.connections().open)
             .sum()
+    }
+
+    /// Whether a connection returning to its pool stays open. It does while
+    /// the pools hold at most `budget`, and while every permit is taken: a
+    /// caller holds or waits for each, and the connection is the one the
+    /// next of them reuses. A call gives its permit back as soon as its
+    /// statement ends, before its connection is back (sqlx returns it from a
+    /// task of its own), so the next caller finds no idle connection and
+    /// opens one; closing the returning connection then would cost the
+    /// database a process and a login for every statement of a busy budget.
+    /// Once a permit is free the pools close what they hold past `budget`.
+    fn keeps_released(&self) -> bool {
+        self.open() <= self.budget || self.leases.available_permits() == 0
     }
 
     /// Close an idle connection of another plugin when `plugin_id` would
