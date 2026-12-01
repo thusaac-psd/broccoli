@@ -264,3 +264,47 @@ fn a_plugin_scaffolded_by_a_bundled_cli_builds_offline_against_the_bundle_sdk() 
         .arg(sdk.join(".cargo/config.toml"));
     cargo_check_wasm_with(&plugin, cargo, "scaffold-target-bundle");
 }
+
+/// Every server plugin's module, the scaffold's and each one in the
+/// repository, is built for speed: guest code runs on every call the plugin
+/// serves (a board recomputed for each viewer class, an evaluator for every
+/// test case), while module size matters only to the bundle it ships in.
+#[test]
+fn every_plugin_module_is_built_for_speed() {
+    let root = repo_root();
+    // The `[profile.release]` table alone: the template's other tables hold
+    // placeholders that are not TOML.
+    let release_opt_level = |path: &Path| -> toml::Value {
+        let text = std::fs::read_to_string(path).unwrap();
+        let start = text
+            .find("[profile.release]")
+            .unwrap_or_else(|| panic!("{} has no [profile.release]", path.display()));
+        let table = &text[start..];
+        let end = table[1..].find("\n[").map_or(table.len(), |i| i + 1);
+        let profile: toml::Table = table[..end]
+            .parse()
+            .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        profile["profile"]["release"]["opt-level"].clone()
+    };
+    let mut manifests = vec![root.join("packages/dev-cli/templates/backend/Cargo.toml.tmpl")];
+    // A plugin's module is the crate beside a `plugin.toml` that declares a
+    // `[server]` entry; other crates under `plugins/` (shared test support)
+    // build no module.
+    for entry in std::fs::read_dir(root.join("plugins")).unwrap() {
+        let dir = entry.unwrap().path();
+        let declares_server = std::fs::read_to_string(dir.join("plugin.toml"))
+            .is_ok_and(|text| text.lines().any(|line| line.trim() == "[server]"));
+        if declares_server {
+            manifests.push(dir.join("Cargo.toml"));
+        }
+    }
+    assert!(manifests.len() > 5, "{manifests:?}");
+    for manifest in manifests {
+        assert_eq!(
+            release_opt_level(&manifest),
+            toml::Value::Integer(3),
+            "{}",
+            manifest.display()
+        );
+    }
+}

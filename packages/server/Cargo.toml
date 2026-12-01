@@ -96,6 +96,7 @@ worker = { path = "../worker", features = ["test-support"] }
 testcontainers.workspace = true
 testcontainers-modules = { workspace = true, features = ["postgres", "redis"] }
 test-support = { path = "../test-support" }
+tokio = { workspace = true, features = ["test-util"] }
 toml.workspace = true
 
 [target.'cfg(unix)'.dev-dependencies]

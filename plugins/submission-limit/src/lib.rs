@@ -175,6 +175,7 @@ mod plugin {
                     unlimited: true,
                     source: eff.source,
                 })?),
+                per_viewer: false,
             });
         }
 
@@ -207,6 +208,7 @@ mod plugin {
                 unlimited,
                 source: eff.source,
             })?),
+            per_viewer: false,
         })
     }
 }

@@ -112,6 +112,7 @@ pub fn handle_start(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
     Ok(PluginHttpResponse {
         status: 200,
         body: Some(serde_json::json!({ "state": updated.phase_name() })),
+        per_viewer: false,
     })
 }
 
@@ -155,6 +156,7 @@ pub fn handle_force_decide(
             "state": updated.phase_name(),
             "winner": updated.winner(),
         })),
+        per_viewer: false,
     })
 }
 
@@ -500,6 +502,7 @@ pub fn handle_get_bracket(
         return Ok(PluginHttpResponse {
             status: 200,
             body: Some(serde_json::json!({ "matches": [], "player_count": 0 })),
+            per_viewer: false,
         });
     };
     let matches = storage::load_all_matches(host, contest_id)?;
@@ -524,6 +527,7 @@ pub fn handle_get_bracket(
         body: Some(
             serde_json::json!({ "matches": views, "contest_end_ms": contest_end_ms, "player_count": setup.player_count(), "third_place_enabled": setup.third_place.is_some(), "total_matches": setup.total_matches(), "stages": stages }),
         ),
+        per_viewer: false,
     })
 }
 
@@ -572,6 +576,7 @@ pub fn handle_get_match(
     Ok(PluginHttpResponse {
         status: 200,
         body: Some(serde_json::to_value(view)?),
+        per_viewer: false,
     })
 }
 
@@ -649,6 +654,7 @@ mod tests {
             auth,
             contest: Some(bracket_contest(contest_id, ContestPhase::Running)),
             problem_id: None,
+            viewer: None,
         }
     }
 
@@ -1036,6 +1042,7 @@ mod tests {
             auth,
             contest: Some(bracket_contest(contest_id, ContestPhase::Running)),
             problem_id: None,
+            viewer: None,
         }
     }
 
@@ -1130,6 +1137,7 @@ mod tests {
             auth,
             contest: Some(bracket_contest(contest_id, ContestPhase::Running)),
             problem_id: None,
+            viewer: None,
         }
     }
 
