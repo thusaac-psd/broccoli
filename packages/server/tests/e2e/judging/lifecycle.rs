@@ -935,9 +935,9 @@ async fn work_whose_key_no_plugin_provides_stands_at_once_naming_it() {
 }
 
 /// A test case whose data is gone from storage fails every attempt the same
-/// way: the worker reports the missing input at once instead of retrying it,
-/// and the system error stands under `INPUT_MISSING`, naming the input, on
-/// the first attempt.
+/// way: once the worker's own retries find the input still missing, it
+/// reports it as `INPUT_MISSING`, and the system error stands under that
+/// code, naming the input, on the submission's first attempt.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_test_case_missing_from_storage_stands_at_once_naming_it() {
     use sea_orm::{ConnectionTrait, DbBackend, Statement};
