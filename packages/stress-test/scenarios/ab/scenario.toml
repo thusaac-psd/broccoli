@@ -117,3 +117,12 @@ files = [{ name = "solution.cpp", path = "solutions/ab_cpp_igncase.cpp" }]
 expected_status = "Judged"
 expected_verdict = "Accepted"
 weight = 175
+
+# What `--contest-id` submits to a problem of that contest: a program printing
+# the problem's first sample answer, judged only for finishing and judging the
+# same way every time. A problem whose checker format is not listed here (one
+# that does more than compare the output) is skipped.
+[echo]
+language = "python3"
+file = { name = "main.py", path = "echo.py" }
+checker_formats = ["exact", "lines", "tokens", "tokens-case-insensitive", "tokens-float"]

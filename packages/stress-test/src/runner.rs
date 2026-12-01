@@ -334,6 +334,7 @@ pub async fn run(cli: Cli) -> u8 {
             problem_id: cli.problem_id,
             concurrency: cli.contest_concurrency,
             per_job_timeout: Duration::from_secs(cli.per_job_timeout),
+            echo: scenario.echo,
         };
         match crate::passthrough::run(&client, &pt_config, &tx).await {
             Ok(outcome) => {

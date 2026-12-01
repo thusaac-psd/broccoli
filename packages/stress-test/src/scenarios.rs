@@ -93,6 +93,33 @@ pub struct AdditionalFile {
     pub content: &'static [u8],
 }
 
+/// The program the pass-through phase submits to a problem it did not
+/// create: it prints the problem's sample answer.
+#[derive(Debug, Clone, Copy)]
+pub struct Echo {
+    pub language: &'static str,
+    /// The file name it is submitted under.
+    pub filename: &'static str,
+    /// Its source, with `{{output_hex}}` standing for the answer's bytes in
+    /// hexadecimal.
+    pub template: &'static str,
+    /// The checker formats a printed answer passes.
+    pub checker_formats: &'static [&'static str],
+}
+
+impl Echo {
+    /// The program printing `output`.
+    pub fn source(&self, output: &str) -> String {
+        let hex: String = output.bytes().map(|b| format!("{b:02x}")).collect();
+        self.template.replace("{{output_hex}}", &hex)
+    }
+
+    /// Whether a printed answer passes checker format `format`.
+    pub fn passes(&self, format: &str) -> bool {
+        self.checker_formats.contains(&format)
+    }
+}
+
 /// One case: a solution to a problem, with the verdict it must get.
 ///
 /// A scenario is loaded once per run and lives for the whole process, so its
@@ -233,6 +260,8 @@ pub struct ScenarioSet {
     /// Each contest type's scoreboard route, for the mixed profile's
     /// scoreboard reads (`{contest_id}` marks the contest).
     pub scoreboards: &'static [(&'static str, &'static str)],
+    /// The pass-through phase's program, if the scenario has one.
+    pub echo: Option<&'static Echo>,
 }
 
 /// Where a scenario's files are read from: a directory on disk, or the
@@ -387,6 +416,15 @@ struct ScenarioFile {
     arrivals: Option<ArrivalsFile>,
     #[serde(default)]
     scoreboards: BTreeMap<String, String>,
+    echo: Option<EchoFile>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EchoFile {
+    language: String,
+    file: FileRef,
+    checker_formats: Vec<String>,
 }
 
 #[derive(Deserialize, Default, Clone)]
@@ -836,7 +874,28 @@ impl ScenarioSet {
             None => None,
         };
 
+        let echo = match file.echo {
+            Some(echo) => {
+                let template = text(source.read(&echo.file.path)?, &echo.file.path)?;
+                anyhow::ensure!(
+                    template.contains("{{output_hex}}"),
+                    "[echo] {} never prints {{{{output_hex}}}}",
+                    echo.file.path
+                );
+                Some(&*Box::leak(Box::new(Echo {
+                    language: leak(echo.language),
+                    filename: leak(echo.file.name),
+                    template,
+                    checker_formats: leak_slice(
+                        echo.checker_formats.into_iter().map(leak).collect(),
+                    ),
+                })))
+            }
+            None => None,
+        };
+
         Ok(Self {
+            echo,
             contest_type: file.contest_type.map(leak),
             problem_type: file.problem_type.map(leak),
             problems,
@@ -1049,6 +1108,56 @@ mod tests {
         .expect("a `from` problem that sets more is refused")
         .to_string();
         assert!(err.contains("sets nothing else"), "got: {err}");
+    }
+
+    #[test]
+    fn the_echo_prints_any_answer_through_its_template_and_names_the_formats_it_passes() {
+        let set = ScenarioSet::parse(
+            r#"
+            [[problem]]
+            id = "p"
+            time_limit_ms = 1
+            memory_limit_kb = 1
+            checker_format = "fmt"
+            test = [{ input = "", output = "" }]
+            solution = [{ id = "a", language = "lang", files = [{ name = "main", path = "a.src" }], expected_status = "CompilationError" }]
+
+            [echo]
+            language = "lang"
+            file = { name = "echo.src", path = "echo.src" }
+            checker_formats = ["fmt"]
+            "#,
+            &files(&[("a.src", "a"), ("echo.src", "print(hex '{{output_hex}}')")]),
+        )
+        .expect("parse");
+        let echo = set.echo.expect("the scenario's echo");
+        assert_eq!((echo.language, echo.filename), ("lang", "echo.src"));
+        assert_eq!(echo.source("A\n\"\u{ff}"), "print(hex '410a22c3bf')");
+        assert!(echo.passes("fmt"));
+        assert!(!echo.passes("other"));
+
+        let bare = files(&[("a.src", "a"), ("echo.src", "print()")]);
+        let err = ScenarioSet::parse(
+            r#"
+            [[problem]]
+            id = "p"
+            time_limit_ms = 1
+            memory_limit_kb = 1
+            checker_format = "fmt"
+            test = [{ input = "", output = "" }]
+            solution = [{ id = "a", language = "lang", files = [{ name = "main", path = "a.src" }], expected_status = "CompilationError" }]
+
+            [echo]
+            language = "lang"
+            file = { name = "echo.src", path = "echo.src" }
+            checker_formats = ["fmt"]
+            "#,
+            &bare,
+        )
+        .err()
+        .expect("an echo that prints no answer is refused")
+        .to_string();
+        assert!(err.contains("{{output_hex}}"), "got: {err}");
     }
 
     #[test]

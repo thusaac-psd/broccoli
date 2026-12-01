@@ -14,6 +14,7 @@ use crate::dto::{
 };
 use crate::error::{StressError, StressResult};
 use crate::events::{Event, Phase};
+use crate::scenarios::Echo;
 
 #[derive(Debug, Clone)]
 pub struct PassthroughConfig {
@@ -21,6 +22,8 @@ pub struct PassthroughConfig {
     pub problem_id: Option<i32>,
     pub concurrency: u32,
     pub per_job_timeout: Duration,
+    /// The program submitted: the scenario's `[echo]`.
+    pub echo: Option<&'static Echo>,
 }
 
 #[derive(Debug)]
@@ -115,6 +118,11 @@ async fn run_inner(
     config: &PassthroughConfig,
     tx: &mpsc::UnboundedSender<Event>,
 ) -> StressResult<PassthroughOutcome> {
+    let Some(echo) = config.echo else {
+        return Ok(skip(
+            "the scenario declares no [echo] program to submit".to_string(),
+        ));
+    };
     let contest = client.get_contest(config.contest_id).await?;
 
     let problems = client.list_contest_problems(config.contest_id).await?;
@@ -127,10 +135,10 @@ async fn run_inner(
 
     let chosen = pick_problem(&problems, config.problem_id, config.contest_id)?;
     let problem = client.get_problem(chosen.problem_id).await?;
-    if problem.checker_format == "testlib" {
+    if !echo.passes(&problem.checker_format) {
         return Ok(skip(format!(
-            "problem {} uses a Testlib checker; pass-through requires standard output matching",
-            chosen.problem_id,
+            "problem {} uses checker format `{}`, which the scenario's [echo] does not pass",
+            chosen.problem_id, problem.checker_format,
         )));
     }
 
@@ -153,7 +161,8 @@ async fn run_inner(
         .get_test_case(chosen.problem_id, sample_summary.id)
         .await?;
 
-    let request = build_sample_echo_request(&full_sample.expected_output, contest.contest_type);
+    let request =
+        build_sample_echo_request(echo, &full_sample.expected_output, contest.contest_type);
 
     info!(
         contest_id = config.contest_id,
@@ -208,25 +217,18 @@ fn pick_problem(
 }
 
 fn build_sample_echo_request(
+    echo: &Echo,
     expected_output: &str,
     contest_type: Option<String>,
 ) -> CreateSubmissionRequest {
     CreateSubmissionRequest {
         files: vec![SubmissionFileDto {
-            filename: "main.py".into(),
-            content: build_python_echo_source(expected_output),
+            filename: echo.filename.to_string(),
+            content: echo.source(expected_output),
         }],
-        language: "python3".into(),
+        language: echo.language.to_string(),
         contest_type,
     }
-}
-
-pub(crate) fn build_python_echo_source(expected_output: &str) -> String {
-    let mut escaped = String::with_capacity(expected_output.len() * 4);
-    for &b in expected_output.as_bytes() {
-        escaped.push_str(&format!("\\x{:02x}", b));
-    }
-    format!("import sys\nsys.stdout.buffer.write(b\"{escaped}\")\n")
 }
 
 async fn fan_out(
@@ -403,6 +405,7 @@ fn aggregate(results: Vec<SubResult>) -> PassthroughOutcome {
 mod tests {
     use super::*;
 
+    use crate::scenarios::ScenarioSet;
     use crate::test_support::*;
     use serde_json::{Value, json};
 
@@ -467,33 +470,6 @@ mod tests {
             .await;
 
         store
-    }
-
-    #[test]
-    fn python_echo_round_trips_arbitrary_bytes() {
-        let raw: Vec<u8> = (0u8..=255u8).collect();
-        let lossy = String::from_utf8_lossy(&raw).to_string();
-        let src = build_python_echo_source(&lossy);
-
-        assert!(src.contains("import sys\nsys.stdout.buffer.write(b\""));
-        assert!(src.ends_with("\")\n"));
-
-        for &b in lossy.as_bytes() {
-            let needle = format!("\\x{b:02x}");
-            assert!(
-                src.contains(&needle),
-                "byte 0x{b:02x} should appear as {needle:?}",
-            );
-        }
-    }
-
-    #[test]
-    fn python_echo_quotes_and_newlines_do_not_break_literal() {
-        let src = build_python_echo_source("hello\n\"world\"");
-        assert!(!src.contains("hello\n\"world\""));
-        assert!(src.contains("\\x68"));
-        assert!(src.contains("\\x0a"));
-        assert!(src.contains("\\x22"));
     }
 
     #[test]
@@ -608,6 +584,66 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_problem_whose_checker_the_echo_does_not_pass_is_skipped_naming_its_format() {
+        let server = MockServer::start().await;
+        let client = client_with_login(&server, "tok").await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/contests/42"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(contest_json(42, Some("alpha"))))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/contests/42/problems"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+                {
+                    "contest_id": 42,
+                    "problem_id": 5,
+                    "label": "A",
+                    "position": 0,
+                    "problem_title": "P",
+                }
+            ])))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/problems/5"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(problem_json(
+                5,
+                "problem-a",
+                "an-unlisted-format",
+                "alpha",
+            )))
+            .mount(&server)
+            .await;
+
+        let config = |echo| PassthroughConfig {
+            contest_id: 42,
+            problem_id: None,
+            concurrency: 1,
+            per_job_timeout: Duration::from_secs(5),
+            echo,
+        };
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let outcome = run(&client, &config(ScenarioSet::builtin().echo), &tx)
+            .await
+            .expect("setup ok");
+        match outcome {
+            PassthroughOutcome::Skipped { reason } => {
+                assert!(reason.contains("`an-unlisted-format`"), "reason: {reason}")
+            }
+            other => panic!("expected Skipped, got {other:?}"),
+        }
+
+        let outcome = run(&client, &config(None), &tx).await.expect("setup ok");
+        match outcome {
+            PassthroughOutcome::Skipped { reason } => {
+                assert!(reason.contains("[echo]"), "reason: {reason}")
+            }
+            other => panic!("expected Skipped, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
     async fn explicit_problem_id_not_in_contest_errors() {
         let server = MockServer::start().await;
         let client = client_with_login(&server, "tok").await;
@@ -639,6 +675,7 @@ mod tests {
                 problem_id: Some(999),
                 concurrency: 3,
                 per_job_timeout: Duration::from_secs(5),
+                echo: ScenarioSet::builtin().echo,
             },
             &tx,
         )
@@ -706,6 +743,7 @@ mod tests {
                 problem_id: None,
                 concurrency: 4,
                 per_job_timeout: Duration::from_secs(5),
+                echo: ScenarioSet::builtin().echo,
             },
             &tx,
         )
@@ -844,6 +882,7 @@ mod tests {
                 problem_id: None,
                 concurrency: 2,
                 per_job_timeout: Duration::from_secs(5),
+                echo: ScenarioSet::builtin().echo,
             },
             &tx,
         )

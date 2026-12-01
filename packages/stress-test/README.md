@@ -98,10 +98,12 @@ because we don't know your problem's right answer.
 
 The phase auto-skips with a clear reason in any of:
 
+- The scenario declares no `[echo]` program (the built-in one does).
 - The contest has zero problems.
 - The selected problem has no sample test cases.
-- The selected problem uses a Testlib checker (sample-echo cannot reliably match
-  a custom checker).
+- The selected problem's checker format is not one the scenario's `[echo]` lists
+  (a checker that does more than compare the output cannot be matched by
+  printing the sample answer).
 
 Skipping is **not** a failure. Pass `--problem-id <id>` to target a specific
 problem within the contest; otherwise the lowest-position problem is chosen.
@@ -169,7 +171,7 @@ known shape.
 
 `correctness` and `load` are `null` when the corresponding `--skip-*` flag was
 set. `passthrough.state` is one of `not_run` (no `--contest-id`), `skipped`
-(opted in but auto-skipped, e.g. Testlib checker), or `completed`. The
+(opted in but auto-skipped, e.g. an unlisted checker format), or `completed`. The
 `exit_code` field always matches the process exit status.
 
 The tool uses stderr for `tracing` log lines (filter via `RUST_LOG`); the JSON
@@ -254,6 +256,11 @@ value = { subtasks = [{ name = "All", scoring_method = "group_min", max_score = 
 
 [arrivals]                    # submissions per modeled second, piecewise
 phase = [{ until_s = 1800, rate = 3.0 }, { until_s = 18000, rate = 1.2 }]
+
+[echo]                        # what --contest-id submits: prints a sample answer
+language = "python3"
+file = { name = "main.py", path = "echo.py" }  # its source holds {{output_hex}}
+checker_formats = ["exact", "tokens"]          # the formats a printed answer passes
 ```
 
 A problem directory's `problem.toml` holds one problem's fields at its top level
