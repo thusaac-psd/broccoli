@@ -18,7 +18,7 @@ test('a submission whose polls fail stays on screen and is asked for ever more s
       json: {
         id: 1,
         contest_id: 1,
-        contest_type: 'icpc',
+        contest_type: 'alpha-rules',
         problem_id: 1,
         problem_title: 'Sum of Two Integers',
         user_id: 2,
@@ -172,7 +172,7 @@ test('a running contest page notices an outage that starts while it is open, and
     240,
     'running',
   );
-  const outage = { state: 'disabled', plugin_id: 'icpc' };
+  const outage = { state: 'disabled', plugin_id: 'alpha-rules' };
   let out = false;
   let asked = 0;
   await page.route(/\/api\/v1\/contests\/1(\?|$)/, (route) => {
@@ -184,7 +184,7 @@ test('a running contest page notices an outage that starts while it is open, and
   });
   const notice = page
     .getByText(
-      'Results for this contest are unavailable while its plugin icpc is disabled.',
+      'Results for this contest are unavailable while its plugin alpha-rules is disabled.',
     )
     .first();
   await page.goto('/contests/1');

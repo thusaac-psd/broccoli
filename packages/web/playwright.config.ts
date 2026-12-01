@@ -2,9 +2,15 @@ import { defineConfig, devices } from '@playwright/test';
 
 // Browser checks of the built app (`pnpm build` first), served by Vite's
 // preview server with every API call answered by `e2e/api.ts`: no backend,
-// no network, the same data and clock on every run.
+// no network, the same data and clock on every run. The core's checks live
+// in `e2e`, each plugin's beside it in `plugins/<plugin>/frontend/e2e`, found
+// by the glob, so a plugin's checks need no edit here.
 export default defineConfig({
-  testDir: 'e2e',
+  testDir: '../..',
+  testMatch: [
+    'packages/web/e2e/**/*.spec.ts',
+    'plugins/*/frontend/e2e/**/*.spec.ts',
+  ],
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   reporter: process.env.CI ? 'list' : 'line',

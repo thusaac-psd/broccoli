@@ -18,6 +18,13 @@
 'icpc.scoreboard.header.team' = '队伍'
 'icpc.scoreboard.header.solved' = '='
 'icpc.scoreboard.header.penalty' = '罚时'
+'icpc.export.rank' = '排名'
+'icpc.export.username' = '用户名'
+'icpc.export.displayName' = '显示名称'
+'icpc.export.solved' = '通过题数'
+'icpc.export.penalty' = '罚时'
+'icpc.export.attempts' = '{label} 尝试次数'
+'icpc.export.time' = '{label} 用时（分钟）'
 
 # IcpcContestInfo
 'icpc.contestInfo.loadFailed' = '无法加载本场比赛的 ICPC 规则。'

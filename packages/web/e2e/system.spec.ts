@@ -20,8 +20,11 @@ test('the system page says no worker takes work, counts the queued backlog and n
 
 // What a server lacks reads as the UI language lists names.
 for (const [locale, text] of [
-  ['en', 'Lacks, while another server serves it: icpc, ioi, and print'],
-  ['zh-CN', 'icpc、ioi和print'],
+  [
+    'en',
+    'Lacks, while another server serves it: alpha-rules, beta-rules, and sample-plugin',
+  ],
+  ['zh-CN', 'alpha-rules、beta-rules和sample-plugin'],
 ] as const) {
   test(`a server that lacks plugins lists them as ${locale} lists names`, async ({
     page,
@@ -39,7 +42,7 @@ for (const [locale, text] of [
             {
               server_id: 'server-1',
               ready: false,
-              missing: ['icpc', 'ioi', 'print'],
+              missing: ['alpha-rules', 'beta-rules', 'sample-plugin'],
             },
           ],
         },

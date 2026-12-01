@@ -397,6 +397,7 @@
 
 # Ranking
 'ranking.title' = "Ranking"
+'ranking.exportCsv' = "Export CSV"
 'ranking.user' = "User"
 'ranking.solved' = "Solved"
 'ranking.score' = "Score"

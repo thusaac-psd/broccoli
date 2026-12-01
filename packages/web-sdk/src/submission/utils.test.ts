@@ -8,7 +8,8 @@ const i18n: Parameters<typeof withheldLabel>[1] = {
     params ? `${key} ${JSON.stringify(params)}` : key) as Parameters<
     typeof withheldLabel
   >[1]['t'],
-  lookup: (key: string) => (key === 'plugin.ioi.name' ? 'IOI' : undefined),
+  lookup: (key: string) =>
+    key === 'plugin.beta-rules.name' ? 'Beta Rules' : undefined,
 };
 
 describe('a status', () => {
@@ -28,32 +29,32 @@ describe('a withheld status', () => {
       withheldLabel(
         {
           reason: 'plugin_outage',
-          outage: { state: 'disabled', plugin_id: 'ioi' },
+          outage: { state: 'disabled', plugin_id: 'beta-rules' },
         },
         i18n,
       ),
       // The disabled plugin is named, by its pack's name for it.
-      'submission.resultUnavailableDisabled {"plugin":"IOI"}',
+      'submission.resultUnavailableDisabled {"plugin":"Beta Rules"}',
     );
     assert.equal(
       withheldLabel(
         {
           reason: 'plugin_outage',
-          outage: { state: 'not_loaded', plugin_id: 'ioi' },
+          outage: { state: 'not_loaded', plugin_id: 'beta-rules' },
         },
         i18n,
       ),
-      'submission.resultUnavailableNotLoaded {"plugin":"IOI"}',
+      'submission.resultUnavailableNotLoaded {"plugin":"Beta Rules"}',
     );
     assert.equal(
       withheldLabel(
         {
           reason: 'plugin_outage',
-          outage: { state: 'not_loaded_here', plugin_id: 'ioi' },
+          outage: { state: 'not_loaded_here', plugin_id: 'beta-rules' },
         },
         i18n,
       ),
-      'submission.resultUnavailableNotLoadedHere {"plugin":"IOI"}',
+      'submission.resultUnavailableNotLoadedHere {"plugin":"Beta Rules"}',
     );
     assert.equal(
       withheldLabel(

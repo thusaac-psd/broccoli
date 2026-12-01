@@ -28,7 +28,7 @@ test('registries not loaded show the stored value on its own', () => {
 });
 
 test('no stored value offers what is registered', () => {
-  assert.deepEqual(registryChoices(['ioi'], ''), [
-    { value: 'ioi', unavailable: false },
+  assert.deepEqual(registryChoices(['beta-rules'], ''), [
+    { value: 'beta-rules', unavailable: false },
   ]);
 });
