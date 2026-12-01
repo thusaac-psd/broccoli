@@ -9,7 +9,7 @@ import {
   unsettledMessageKey,
   useQueryState,
 } from '@broccoli/web-sdk/hooks';
-import { useFormat, useTranslation } from '@broccoli/web-sdk/i18n';
+import { useTranslation } from '@broccoli/web-sdk/i18n';
 import {
   CONTEST_MANAGE,
   isStaff,
@@ -28,6 +28,7 @@ import {
   SheetHeader,
   SheetTitle,
   Skeleton,
+  Timestamp,
 } from '@broccoli/web-sdk/ui';
 import { cn } from '@broccoli/web-sdk/utils';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -703,7 +704,6 @@ function SubmissionFeed({
   problems: ReadonlyMap<number, ProblemInfo>;
 }) {
   const { t } = useTranslation();
-  const format = useFormat();
   const { data, isLoading, isError } = usePlayerSubmissions(
     contestId,
     userId,
@@ -743,7 +743,7 @@ function SubmissionFeed({
                   </span>
                   <OutcomeBadge submission={s} />
                   <span className="ml-auto font-mono text-xs tabular-nums text-muted-foreground">
-                    {format.time(s.created_at)}
+                    <Timestamp value={s.created_at} format="time" />
                   </span>
                   <span className="font-mono text-xs text-muted-foreground">
                     #{s.id}

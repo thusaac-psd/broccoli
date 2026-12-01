@@ -1,6 +1,6 @@
 import { useApiClient } from '@broccoli/web-sdk/api';
 import { useLanguageName } from '@broccoli/web-sdk/hooks';
-import { useFormat, useTranslation } from '@broccoli/web-sdk/i18n';
+import { useTranslation } from '@broccoli/web-sdk/i18n';
 import type {
   Submission,
   SubmissionSummary,
@@ -9,7 +9,7 @@ import {
   getVerdictBadge,
   submissionViewKeys,
 } from '@broccoli/web-sdk/submission';
-import { Badge, Button, QueryView } from '@broccoli/web-sdk/ui';
+import { Badge, Button, QueryView, Timestamp } from '@broccoli/web-sdk/ui';
 import { formatKibibytes, getUserDisplayName } from '@broccoli/web-sdk/utils';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -292,7 +292,6 @@ function SubmissionRow({
 }) {
   const { t, lookup } = useTranslation();
   const languageName = useLanguageName();
-  const format = useFormat();
   const { onSubmissionClick } = useSubmissionNavigation();
   const { label: verdictLabel, variant: verdictVariant } = getVerdictBadge(
     submission,
@@ -437,7 +436,7 @@ function SubmissionRow({
         key="submitted"
         className={`${px} ${py} text-muted-foreground text-right whitespace-nowrap ${compact ? 'pr-3' : ''}`}
       >
-        {format.relative(submission.created_at)}
+        <Timestamp value={submission.created_at} format="relative" />
       </td>
     ),
   };

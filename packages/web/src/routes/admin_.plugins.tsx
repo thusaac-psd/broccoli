@@ -21,6 +21,7 @@ import {
   CardHeader,
   QueryErrorState,
   Skeleton,
+  Timestamp,
   useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -179,7 +180,7 @@ export default function PluginsPage() {
                 <li key={contest.id}>
                   {contest.title}{' '}
                   <span className="text-muted-foreground">
-                    ({format.dateTime(contest.end_time)})
+                    (<Timestamp value={contest.end_time} />)
                   </span>
                 </li>
               ))}

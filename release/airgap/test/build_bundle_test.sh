@@ -13,7 +13,16 @@ grep -q 'bundle.json'     "$bb" || { echo "FAIL: does not write bundle.json"; ex
 # --skip-images --skip-sdk assembles a tree with no docker or network (CI-safe)
 grep -q 'stage-sdk.sh" "$B"' "$bb" || { echo "FAIL: does not stage the plugin SDKs"; exit 1; }
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
-bash "$bb" --version testv --output "$T" --skip-images --skip-sdk >/dev/null
+# The structural builds run where no toolchain is installed: a cargo or pnpm
+# call here fails the build instead of reaching for one.
+mkdir -p "$T/no-toolchain"
+for tool in cargo rustup pnpm npm; do
+  printf '#!/bin/sh\necho "FAIL: a --skip-images --skip-sdk build ran %s $*" >&2\nexit 1\n' "$tool" \
+    > "$T/no-toolchain/$tool"
+  chmod +x "$T/no-toolchain/$tool"
+done
+skip_build() { PATH="$T/no-toolchain:$PATH" bash "$bb" "$@" --skip-images --skip-sdk >/dev/null; }
+skip_build --version testv --output "$T"
 b="$T/broccoli-airgap-testv"
 for p in bundle.json manifest.sha256 ca/root.crt caddy/Caddyfile.airgap \
          compose/docker-compose.gateway-airgap.yaml.template compose/docker-compose.server-airgap.yaml.template \
@@ -69,7 +78,7 @@ grep -qE '^BROCCOLI_SERVER_HOST=' "$cls" && { echo "FAIL: server host baked with
 grep -q 'cluster-secret' "$b/manifest.sha256" && { echo "FAIL: cluster-secret path leaked into manifest"; exit 1; } || true
 
 # second build WITH --lan-host bakes BROCCOLI_SERVER_HOST
-bash "$bb" --version testv2 --output "$T" --lan-host contest.lan --skip-images >/dev/null
+skip_build --version testv2 --output "$T" --lan-host contest.lan
 cls2="$T/broccoli-airgap-testv2.cluster-secret/cluster-secrets.env"
 grep -qx 'BROCCOLI_SERVER_HOST=contest.lan' "$cls2" \
   || { echo "FAIL: --lan-host not baked into cluster-secret as BROCCOLI_SERVER_HOST"; exit 1; }
