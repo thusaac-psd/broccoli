@@ -21,6 +21,7 @@ build-profiling-crate crate *args:
 test: build-plugins
     cargo fetch --locked
     cargo test --workspace --exclude stress-test
+    cargo test -p broccoli-server-sdk --features guest
 
 # Run every Rust workspace test, including the stress-test harness
 test-workspace-all: build-plugins
