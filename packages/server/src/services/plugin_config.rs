@@ -1435,6 +1435,28 @@ fn read_validate_answer(
     })
 }
 
+/// Stores `config` as `stored_namespace` for every problem that has no
+/// config there, unchecked: a bench's archive of many problems, whose
+/// plugins are rows the claim reads rather than loaded plugins a check asks.
+#[cfg(test)]
+pub(crate) async fn store_for_every_problem_unchecked<C: ConnectionTrait>(
+    db: &C,
+    stored_namespace: &str,
+    config: &serde_json::Value,
+) -> Result<(), sea_orm::DbErr> {
+    db.execute_raw(sea_orm::Statement::from_sql_and_values(
+        sea_orm::DbBackend::Postgres,
+        "INSERT INTO plugin_config (scope, ref_id, namespace, config, secret_refs, position, \
+                                    updated_at) \
+         SELECT 'problem', p.id::text, $1, $2, '[]', 0, NOW() FROM problem p \
+          WHERE NOT EXISTS (SELECT 1 FROM plugin_config c WHERE c.scope = 'problem' \
+                              AND c.ref_id = p.id::text AND c.namespace = $1)",
+        [stored_namespace.into(), config.clone().into()],
+    ))
+    .await
+    .map(drop)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -2456,9 +2456,9 @@ async fn queue_copies(db: &DatabaseConnection, seed: i32, seed_judgement: i32, n
     exec(db, "ANALYZE submission_judgement").await;
 }
 
-/// Adds `n` copies of problem `seed`, each with a stored checker source
-/// whose file the checker compiles (`all:checker_source`), and gives `seed`
-/// one too when it has none: an archive no queued unit names.
+/// Adds `n` copies of problem `seed` and gives every problem without one a
+/// stored checker source whose file the checker compiles
+/// (`all:checker_source`): an archive no queued unit names.
 async fn archive_copies(db: &DatabaseConnection, seed: i32, n: i64) {
     let row = db
         .query_one_raw(Statement::from_string(
@@ -2472,34 +2472,21 @@ async fn archive_copies(db: &DatabaseConnection, seed: i32, n: i64) {
         .unwrap()
         .unwrap();
     let columns: String = row.try_get("", "c").unwrap();
-    let source = |problem: &str| {
-        format!(
-            "INSERT INTO plugin_config (scope, ref_id, namespace, config, secret_refs, position, \
-                                        updated_at) \
-             SELECT 'problem', {problem}::text, 'all:checker_source', \
-                    '{{\"files\": [{{\"filename\": \"checker.cpp\"}}]}}', '{{}}', 0, NOW()"
-        )
-    };
     exec(
         db,
         &format!(
-            "WITH copies AS (INSERT INTO problem ({columns}) \
-                             SELECT {columns} FROM problem, generate_series(1, {n}) \
-                             WHERE id = {seed} RETURNING id) \
-             {} FROM copies",
-            source("copies.id")
+            "INSERT INTO problem ({columns}) \
+             SELECT {columns} FROM problem, generate_series(1, {n}) WHERE id = {seed}"
         ),
     )
     .await;
-    exec(
+    crate::services::plugin_config::store_for_every_problem_unchecked(
         db,
-        &format!(
-            "{} WHERE NOT EXISTS (SELECT 1 FROM plugin_config WHERE scope = 'problem' \
-                                    AND ref_id = '{seed}' AND namespace = 'all:checker_source')",
-            source(&seed.to_string())
-        ),
+        "all:checker_source",
+        &serde_json::json!({ "files": [{ "filename": "checker.cpp" }] }),
     )
-    .await;
+    .await
+    .unwrap();
     exec(db, "ANALYZE problem").await;
     exec(db, "ANALYZE plugin_config").await;
 }
