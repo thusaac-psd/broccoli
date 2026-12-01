@@ -100,6 +100,9 @@ RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
 
 COPY packages/web packages/web
 COPY packages/web-sdk packages/web-sdk
+# The web build embeds the language packs it finds under plugins/
+# (packages/web/scripts/language-packs.ts) as its offline snapshot.
+COPY plugins plugins
 
 RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
     pnpm --filter @broccoli/web-sdk build && \

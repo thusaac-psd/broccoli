@@ -20,6 +20,11 @@ on:
       - "third_party/**"
       - "release/**"
       - "docker-entrypoint*.sh"
+      # The server image stages the plugins and builds the web app from
+      # inputs of its own (the web build embeds the language packs).
+      - "plugins/**"
+      - "packages/web/**"
+      - "packages/web-sdk/**"
       - "package.json"
       - "pnpm-lock.yaml"
       - "pnpm-workspace.yaml"
