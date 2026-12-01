@@ -398,6 +398,7 @@
 
 # Ranking
 'ranking.title' = "排名"
+'ranking.exportCsv' = "导出 CSV"
 'ranking.user' = "用户"
 'ranking.solved' = "解题数"
 'ranking.score' = "分数"

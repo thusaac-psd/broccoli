@@ -1,6 +1,7 @@
 import { expect, runClockUntil, test } from '../../../../packages/web/e2e/api';
 import { checkPage } from '../../../../packages/web/e2e/page-check';
 import {
+  exportButton,
   openScoreboardContest,
   UNAVAILABLE,
 } from '../../../../packages/web/e2e/scoreboard-checks';
@@ -39,4 +40,15 @@ test('a bracket whose refreshes fail keeps the bracket and says it is not curren
     expect(page.getByText('Could not refresh')).toBeVisible({ timeout: 500 }),
   );
   await expect(bracket).toBeVisible();
+});
+
+test('a bracket publishes no table, so the page offers no export', async ({
+  page,
+}) => {
+  await openScoreboardContest(page, 'codelink-bracket');
+  await page.goto('/contests/1/rankings');
+  await expect(
+    page.getByText('The bracket has not been set up yet.'),
+  ).toBeVisible();
+  await expect(exportButton(page)).toHaveCount(0);
 });

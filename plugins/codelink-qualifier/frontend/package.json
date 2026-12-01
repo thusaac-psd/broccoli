@@ -34,6 +34,7 @@
         "react-router",
         "@tanstack/react-query",
         "@broccoli/web-sdk/api",
+        "@broccoli/web-sdk/contest",
         "@broccoli/web-sdk/i18n",
         "@broccoli/web-sdk/slot",
         "@broccoli/web-sdk/submission",

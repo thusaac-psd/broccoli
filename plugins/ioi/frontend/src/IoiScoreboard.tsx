@@ -1,13 +1,14 @@
 import { serverNow } from '@broccoli/web-sdk/api';
-import { liveBoardPace } from '@broccoli/web-sdk/contest';
+import { liveBoardPace, useScoreboardExport } from '@broccoli/web-sdk/contest';
 import { pollInterval } from '@broccoli/web-sdk/hooks';
 import { formatRelativeSeconds, useTranslation } from '@broccoli/web-sdk/i18n';
 import { useContestSlotContext } from '@broccoli/web-sdk/slot';
 import { Label, QueryView, Switch } from '@broccoli/web-sdk/ui';
 import { cn, getUserDisplayName } from '@broccoli/web-sdk/utils';
 import { useQuery } from '@tanstack/react-query';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
+import { scoreboardTable } from './export-table';
 import { useIoiApi } from './hooks/useIoiApi';
 import { ioiKeys } from './query-keys';
 import type { ScoreboardEntry, ScoreboardResponse } from './types';
@@ -198,6 +199,22 @@ export function IoiScoreboard({ contestId }: IoiScoreboardProps) {
     }),
   });
   const { data: scoreboard, dataUpdatedAt } = query;
+  // The page exports the scores as they are, not as the cells draw them.
+  const exportTable = useMemo(
+    () =>
+      scoreboard
+        ? scoreboardTable(scoreboard, {
+            rank: t('ioi.export.rank'),
+            username: t('ioi.export.username'),
+            displayName: t('ioi.export.displayName'),
+            totalScore: t('ioi.export.totalScore'),
+            totalTime: t('ioi.export.totalTime'),
+            score: (label) => t('ioi.export.score', { label }),
+          })
+        : null,
+    [scoreboard, t],
+  );
+  useScoreboardExport(exportTable);
 
   useEffect(() => {
     const currentPhase = scoreboard?.phase ?? null;
