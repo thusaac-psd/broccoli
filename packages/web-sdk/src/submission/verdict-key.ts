@@ -17,13 +17,13 @@ export type VerdictKey =
  * A per-test-case `verdict` of `null`/`undefined` is ambiguous: it means
  * EITHER "not yet judged" (the submission/judgement hasn't reached this test
  * case yet) OR "judged, but this field was blanked by a visibility field
- * mask" (IOI's `subtask_scores`/`total_only` feedback levels -- see
- * `plugins/ioi/src/feedback.rs`'s `per_test_case_mask_fields`). A mask can
+ * mask" (a contest plugin's feedback level that hides per-test-case
+ * results from a viewer). A mask can
  * only blank a value, never author one, so the wire cannot
  * distinguish the two cases by verdict alone.
  *
  * `status` (the enclosing submission's or judgement's status, never itself
- * masked by any IOI mask) disambiguates: once a judgement reaches a
+ * masked by any such mask) disambiguates: once a judgement reaches a
  * terminal status (`isTerminalStatus`), every test case it ran has *some*
  * verdict on the wire -- a `null` at that point can only be a redaction, so
  * it renders exactly like an authored `"Skipped"` value (equivalence is defined at the rendered level, not the wire
@@ -39,9 +39,7 @@ export type VerdictKey =
  * never genuine "not run yet", and that holds at `Running` too (a case can
  * finish and be masked while the judgement as a whole is still `Running`).
  * The backend encodes exactly this: its own guard is
- * `is_terminal() || status == Running` (see
- * `hidden_result_mask_covers_every_list_shape_result_field` and
- * sibling tests in `plugins/icpc/src/lib.rs`). Without the `Running` half,
+ * `is_terminal() || status == Running`. Without the `Running` half,
  * a masked test case under a still-`Running` judgement would render
  * "pending" instead of "skipped". `isTerminalStatus` leaves `Running` out on
  * purpose (pollers must keep polling), so the extra check belongs here, at

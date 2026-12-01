@@ -357,9 +357,20 @@ pub(crate) const PLUGIN_DEADLINE_MARGIN: std::time::Duration = std::time::Durati
 /// The deadline of a request's plugin calls, measured from its start.
 const PLUGIN_DEADLINE: std::time::Duration = REQUEST_TIMEOUT.saturating_sub(PLUGIN_DEADLINE_MARGIN);
 
+/// What the plugin calls of the request being handled share.
+#[derive(Clone, Copy)]
+struct RequestScope {
+    /// When they reach their deadline.
+    deadline: std::time::Instant,
+    /// Whether the request changes something (any method but `GET`, `HEAD`
+    /// and `OPTIONS`): its calls are admitted as [`CallKind::Write`].
+    ///
+    /// [`CallKind::Write`]: plugin_core::admission::CallKind::Write
+    writes: bool,
+}
+
 tokio::task_local! {
-    /// When the plugin calls of the request being handled reach their deadline.
-    static REQUEST_DEADLINE: std::time::Instant;
+    static REQUEST_SCOPE: RequestScope;
 }
 
 /// The deadline of every interactive plugin call the request this task is
@@ -367,30 +378,70 @@ tokio::task_local! {
 /// Outside a request (a test driving a handler's logic directly) that long
 /// from now.
 pub(crate) fn request_deadline() -> std::time::Instant {
-    REQUEST_DEADLINE
-        .try_with(|deadline| *deadline)
+    REQUEST_SCOPE
+        .try_with(|scope| scope.deadline)
         .unwrap_or_else(|_| std::time::Instant::now() + PLUGIN_DEADLINE)
+}
+
+/// Options for an interactive plugin call of `read` kind made by the current
+/// request: a [`CallKind::Write`] when the request changes something, so a
+/// person's action is admitted ahead of reads, whatever plugin or function
+/// it reaches. It is a route write when `read` is a plugin route, so only a
+/// plugin's own routes count against its plugin cap, never the host's calls
+/// (a submission's hooks and visibility queries).
+///
+/// [`CallKind::Write`]: plugin_core::admission::CallKind::Write
+pub(crate) fn request_call(
+    read: plugin_core::admission::CallKind,
+    deadline: std::time::Instant,
+) -> plugin_core::executor::CallOptions {
+    let writes = REQUEST_SCOPE
+        .try_with(|scope| scope.writes)
+        .unwrap_or(false);
+    let kind = if writes {
+        plugin_core::admission::CallKind::Write {
+            route: read == plugin_core::admission::CallKind::Route,
+        }
+    } else {
+        read
+    };
+    plugin_core::executor::CallOptions::new(kind, deadline)
 }
 
 /// Options for a host plugin call (a visibility query) made by the current
 /// request.
 pub(crate) fn interactive_call() -> plugin_core::executor::CallOptions {
-    plugin_core::executor::CallOptions::interactive(request_deadline())
+    request_call(
+        plugin_core::admission::CallKind::Request,
+        request_deadline(),
+    )
 }
 
 /// Options for the plugin route call the current request proxies to.
 pub(crate) fn route_call() -> plugin_core::executor::CallOptions {
-    plugin_core::executor::CallOptions::route(request_deadline())
+    request_call(plugin_core::admission::CallKind::Route, request_deadline())
 }
 
-/// Records the request's deadline for [`request_deadline`].
-async fn with_request_deadline(
+/// Whether a request of `method` changes something: any method but `GET`,
+/// `HEAD` and `OPTIONS`.
+pub(crate) fn writes(method: &axum::http::Method) -> bool {
+    use axum::http::Method;
+    !matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS)
+}
+
+/// Records the request's deadline and whether it writes, for
+/// [`request_deadline`] and [`request_call`].
+async fn with_request_scope(
     request: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> axum::response::Response {
-    REQUEST_DEADLINE
+    let writes = writes(request.method());
+    REQUEST_SCOPE
         .scope(
-            std::time::Instant::now() + PLUGIN_DEADLINE,
+            RequestScope {
+                deadline: std::time::Instant::now() + PLUGIN_DEADLINE,
+                writes,
+            },
             next.run(request),
         )
         .await
@@ -434,7 +485,7 @@ pub fn build_router(state: AppState) -> anyhow::Result<axum::Router> {
             StatusCode::REQUEST_TIMEOUT,
             REQUEST_TIMEOUT,
         ))
-        .layer(axum::middleware::from_fn(with_request_deadline));
+        .layer(axum::middleware::from_fn(with_request_scope));
     let router = router.layer(axum::middleware::from_fn_with_state(
         state.clone(),
         middleware::idempotency_middleware,
@@ -650,6 +701,67 @@ fn http_date(at: chrono::DateTime<chrono::Utc>) -> axum::http::HeaderValue {
 
 #[cfg(test)]
 mod tests {
+
+    /// Every interactive plugin call a request makes is admitted as a write
+    /// when the request changes something, and as the read it is otherwise:
+    /// the rule is the method, never the plugin or the route.
+    #[tokio::test]
+    async fn a_requests_plugin_calls_are_writes_exactly_when_it_changes_something() {
+        use plugin_core::admission::CallKind;
+        use tower::ServiceExt;
+        let kinds = || async {
+            let kinds = [
+                interactive_call().kind(),
+                route_call().kind(),
+                request_call(CallKind::Request, request_deadline()).kind(),
+            ];
+            format!("{kinds:?}")
+        };
+        let app = axum::Router::new()
+            .route("/", axum::routing::any(kinds))
+            .layer(axum::middleware::from_fn(with_request_scope));
+        let kinds_for = |method: &'static str| {
+            let app = app.clone();
+            async move {
+                let response = app
+                    .oneshot(
+                        axum::http::Request::builder()
+                            .method(method)
+                            .uri("/")
+                            .body(axum::body::Body::empty())
+                            .unwrap(),
+                    )
+                    .await
+                    .unwrap();
+                let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                    .await
+                    .unwrap();
+                String::from_utf8(body.to_vec()).unwrap()
+            }
+        };
+        let reads = format!(
+            "{:?}",
+            [
+                Some(CallKind::Request),
+                Some(CallKind::Route),
+                Some(CallKind::Request)
+            ]
+        );
+        let writes = format!(
+            "{:?}",
+            [
+                Some(CallKind::Write { route: false }),
+                Some(CallKind::Write { route: true }),
+                Some(CallKind::Write { route: false })
+            ]
+        );
+        for method in ["GET", "OPTIONS"] {
+            assert_eq!(kinds_for(method).await, reads, "{method}");
+        }
+        for method in ["POST", "PUT", "PATCH", "DELETE"] {
+            assert_eq!(kinds_for(method).await, writes, "{method}");
+        }
+    }
     use super::*;
     use axum::Json;
 

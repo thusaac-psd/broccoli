@@ -352,6 +352,50 @@ pub struct ServerRouteConfig {
     /// found.
     #[serde(default)]
     pub contest_type: Option<String>,
+
+    /// The route's answer is a read every viewer of one class shares: see
+    /// [`SharedRead`]. Only a `GET` route may declare it.
+    #[serde(default)]
+    pub shared: Option<SharedRead>,
+}
+
+/// A `[server.routes.shared]` table: the host computes the route's answer
+/// once for every viewer of one class and serves that answer, with an
+/// `ETag`, to each of them until it is `max_age_ms` old or the plugin's
+/// state changes.
+///
+/// The handler of a shared read never learns who is asking: the request it
+/// gets carries no `auth`, no headers and no body, only the viewer's class
+/// ([`crate::types::SharedViewer`]: signed in or not, and the
+/// permissions held) and whether the viewer is registered in the route's
+/// contest. Its path parameters name the contest and problem by the ids the
+/// host resolved, and its query holds only the parameters the route
+/// declares in `query`. The host keys the answer by exactly that request, so an answer
+/// can never depend on anything the key leaves out and no viewer is ever
+/// served another's view. A handler that needs to know the viewer for some
+/// request answers [`crate::types::PluginHttpResponse::per_viewer`],
+/// and the host then calls it with the full request, unshared.
+#[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct SharedRead {
+    /// How long an answer is served before it is computed again, in
+    /// milliseconds: what a viewer may see late. At most
+    /// [`SharedRead::MAX_AGE_MS`].
+    pub max_age_ms: u64,
+    /// The query parameters the handler reads. Every other parameter a
+    /// client sends is left out of the request the handler gets, so a client
+    /// varying the query is served the one answer and never makes the host
+    /// compute or keep another. At most [`SharedRead::MAX_QUERY`].
+    #[serde(default)]
+    pub query: Vec<String>,
+}
+
+impl SharedRead {
+    /// The longest a shared answer may be served.
+    pub const MAX_AGE_MS: u64 = 60_000;
+    /// The most query parameters a shared read may declare.
+    pub const MAX_QUERY: usize = 8;
 }
 
 /// The `access` key of a route.
@@ -411,6 +455,40 @@ pub struct ContestTarget {
 }
 
 impl ServerRouteConfig {
+    /// The route's [`SharedRead`], checked: only a `GET` route shares its
+    /// answer, for between 1 ms and [`SharedRead::MAX_AGE_MS`].
+    pub fn shared(&self) -> Result<Option<SharedRead>, String> {
+        let Some(shared) = self.shared.clone() else {
+            return Ok(None);
+        };
+        if !self.method.eq_ignore_ascii_case("GET") {
+            return Err("only a GET route may declare `shared`".into());
+        }
+        if !(1..=SharedRead::MAX_AGE_MS).contains(&shared.max_age_ms) {
+            return Err(format!(
+                "`shared.max_age_ms` must be between 1 and {}",
+                SharedRead::MAX_AGE_MS
+            ));
+        }
+        if shared.query.len() > SharedRead::MAX_QUERY {
+            return Err(format!(
+                "`shared.query` may name at most {} parameters",
+                SharedRead::MAX_QUERY
+            ));
+        }
+        let mut names = std::collections::HashSet::new();
+        if let Some(bad) = shared
+            .query
+            .iter()
+            .find(|name| name.is_empty() || !names.insert(name.as_str()))
+        {
+            return Err(format!(
+                "`shared.query` names `{bad}` empty or twice; name each parameter once"
+            ));
+        }
+        Ok(Some(shared))
+    }
+
     /// The checked form of this route's access keys, or why they do not make
     /// a rule the host can enforce.
     pub fn access(&self) -> Result<RouteAccess, String> {
@@ -1420,6 +1498,30 @@ impl SchemaProperty {
 
 #[cfg(test)]
 mod tests {
+    fn shared_route(shared: &str) -> ServerRouteConfig {
+        toml::from_str(&format!(
+            "method = \"GET\"\npath = \"/board\"\nhandler = \"board\"\nshared = {shared}"
+        ))
+        .expect("a route")
+    }
+
+    /// A shared read names the query parameters its handler reads, each
+    /// once; with none named it reads none.
+    #[test]
+    fn a_shared_read_declares_the_query_parameters_it_reads() {
+        let declared = shared_route("{ max_age_ms = 1000, query = [\"page\"] }");
+        assert_eq!(declared.shared().unwrap().unwrap().query, ["page"]);
+        let none = shared_route("{ max_age_ms = 1000 }");
+        assert!(none.shared().unwrap().unwrap().query.is_empty());
+        for bad in [
+            "{ max_age_ms = 1000, query = [\"\"] }",
+            "{ max_age_ms = 1000, query = [\"a\", \"a\"] }",
+            "{ max_age_ms = 1000, query = [\"a\", \"b\", \"c\", \"d\", \"e\", \"f\", \"g\", \"h\", \"i\"] }",
+        ] {
+            assert!(shared_route(bad).shared().is_err(), "{bad}");
+        }
+    }
+
     use super::*;
     use serde_json::json;
 

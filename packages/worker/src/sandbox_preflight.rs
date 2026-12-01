@@ -85,13 +85,22 @@ pub fn gate_on_probe(outcome: ProbeOutcome) -> Result<(), String> {
 /// ENABLED: isolate only emits the `cg-oom-killed` meta key under `--cg`, and
 /// `--cg-mem` (not `--mem`) is what actually OOM-kills the box, so a
 /// cgroups-off manager would always report `Ok(false)` regardless of the host.
+///
+/// The probe runs in a box id it holds from `box_ids`, the host's allocator
+/// that operations take their boxes from, so workers starting together on one
+/// host, or one starting beside running operations, never share its box.
 pub async fn probe_isolate_oom(
-    mgr: &crate::models::operation::sandbox::isolate::IsolateSandboxManager,
+    mgr: &(dyn crate::models::operation::sandbox::SandboxManager + Send + Sync),
+    box_ids: &std::sync::Arc<crate::models::operation::handler::BoxIds>,
 ) -> ProbeOutcome {
     // Python that grabs far more than the cgroup memory cap, in 10 MiB chunks,
     // so it blows past the 64 MiB `--cg-mem` cap within a handful of iterations.
     const OOM_SRC: &str = "b=bytearray()\nwhile True:\n b.extend(bytearray(10*1024*1024))\n";
-    match run_oom_probe(mgr, OOM_SRC).await {
+    let held = match box_ids.reserve(1).await {
+        Ok(mut ids) => ids.remove(0),
+        Err(e) => return ProbeOutcome::Failed(format!("no box id for the probe: {e}")),
+    };
+    match run_oom_probe(mgr, held.as_str(), OOM_SRC).await {
         Ok(true) => ProbeOutcome::Ok,
         Ok(false) => ProbeOutcome::OomNotReported,
         Err(e) => ProbeOutcome::Failed(e),
@@ -101,30 +110,21 @@ pub async fn probe_isolate_oom(
 /// Returns `Ok(true)` if the run reported `cg_oom_killed`, `Ok(false)` if it
 /// ran but did not, `Err(msg)` if the box could not be initialised or run.
 ///
-/// Self-contained: it touches only the sandbox manager (no queue/db/executor).
-/// A dedicated box id (`990`) is used so the probe never collides with the
-/// operation boxes (`0`..). The box is torn down on EVERY path — success,
-/// `Ok(false)`, and the error paths — via an explicit cleanup before each
-/// return (no scopeguard / new crates).
+/// It runs in box `box_id`, which the caller holds. The box is torn down on
+/// every path: success, `Ok(false)`, and the error paths.
 async fn run_oom_probe(
-    mgr: &crate::models::operation::sandbox::isolate::IsolateSandboxManager,
+    mgr: &(dyn crate::models::operation::sandbox::SandboxManager + Send + Sync),
+    box_id: &str,
     src: &str,
 ) -> Result<bool, String> {
-    use crate::models::operation::sandbox::{ResourceLimits, RunOptions, SandboxManager};
+    use crate::models::operation::sandbox::{ResourceLimits, RunOptions};
 
-    const PROBE_BOX_ID: &str = "990";
+    // Clear a stale box a crashed process left in this id. A missing box makes
+    // `--cleanup` a harmless error, so its result is ignored.
+    let _ = mgr.remove_sandbox(box_id).await;
 
-    // Best-effort: clear any stale box left by a crashed prior probe. A missing
-    // box makes `--cleanup` a no-op / harmless error, so ignore the result.
-    let _ = mgr.remove_sandbox(PROBE_BOX_ID).await;
-
-    if let Err(e) = mgr.create_sandbox(Some(PROBE_BOX_ID)).await {
-        // If init failed because a stale box `990` still exists (best-effort
-        // pre-cleanup silently failed), reclaim it here so the NEXT boot's init
-        // can succeed — otherwise every subsequent boot hits the same stale box
-        // and the probe can never self-heal. Keeps the doc-comment invariant:
-        // every return path attempts cleanup.
-        let _ = mgr.remove_sandbox(PROBE_BOX_ID).await;
+    if let Err(e) = mgr.create_sandbox(Some(box_id)).await {
+        let _ = mgr.remove_sandbox(box_id).await;
         return Err(format!("failed to init probe sandbox: {e}"));
     }
 
@@ -145,12 +145,12 @@ async fn run_oom_probe(
         src.to_string(),
     ];
 
-    let exec_result = mgr.execute(PROBE_BOX_ID, argv, &run_options).await;
+    let exec_result = mgr.execute(box_id, argv, &run_options).await;
 
     // Always tear the probe box down, whether the run succeeded or errored, so a
     // refused boot never leaks an isolate box. Cleanup failure is non-fatal to
     // the probe verdict itself.
-    let _ = mgr.remove_sandbox(PROBE_BOX_ID).await;
+    let _ = mgr.remove_sandbox(box_id).await;
 
     match exec_result {
         Ok(result) => Ok(result.cg_oom_killed),
@@ -259,5 +259,89 @@ mod tests {
         assert!(uses_isolate("Isolate"));
         assert!(!uses_isolate("mock"));
         assert!(!uses_isolate("MOCK"));
+    }
+
+    /// A sandbox that, as isolate does, refuses to init a box that is already
+    /// initialised and lets anyone clean a box up, so a run whose box another
+    /// holder cleaned up and initialised again fails. Every probe run that
+    /// keeps its box reports an OOM kill.
+    #[derive(Default)]
+    struct SharedBoxes {
+        /// Each initialised box, by id, with the generation it was initialised in.
+        live: std::sync::Mutex<std::collections::HashMap<String, u64>>,
+        generations: std::sync::atomic::AtomicU64,
+    }
+
+    #[async_trait::async_trait]
+    impl crate::models::operation::sandbox::SandboxManager for SharedBoxes {
+        async fn create_sandbox(
+            &self,
+            id: Option<&str>,
+        ) -> Result<std::path::PathBuf, crate::models::operation::sandbox::error::SandboxError>
+        {
+            let id = id.unwrap().to_string();
+            let generation = self
+                .generations
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let mut live = self.live.lock().unwrap();
+            if live.contains_key(&id) {
+                return Err(
+                    crate::models::operation::sandbox::error::SandboxError::Initialization(
+                        format!("box {id} is currently in use by another process"),
+                    ),
+                );
+            }
+            live.insert(id, generation);
+            Ok(std::env::temp_dir())
+        }
+
+        async fn remove_sandbox(
+            &self,
+            id: &str,
+        ) -> Result<(), crate::models::operation::sandbox::error::SandboxError> {
+            self.live.lock().unwrap().remove(id);
+            Ok(())
+        }
+
+        async fn execute(
+            &self,
+            box_id: &str,
+            _argv: Vec<String>,
+            _run_options: &crate::models::operation::sandbox::RunOptions,
+        ) -> Result<
+            crate::models::operation::sandbox::ExecutionResult,
+            crate::models::operation::sandbox::error::SandboxError,
+        > {
+            let generation = || self.live.lock().unwrap().get(box_id).copied();
+            let started = generation();
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            if started.is_none() || generation() != started {
+                return Err(
+                    crate::models::operation::sandbox::error::SandboxError::Execution(format!(
+                        "box {box_id} was cleaned up under the run"
+                    )),
+                );
+            }
+            Ok(crate::models::operation::sandbox::ExecutionResult {
+                cg_oom_killed: true,
+                ..Default::default()
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn workers_starting_together_on_one_host_probe_in_boxes_of_their_own() {
+        use crate::models::operation::handler::BoxIds;
+        let dir = tempfile::tempdir().unwrap();
+        let sandbox = SharedBoxes::default();
+        // Each worker opens the host's shared lock dir itself.
+        let first = BoxIds::open(dir.path(), 4).unwrap();
+        let second = BoxIds::open(dir.path(), 4).unwrap();
+        let (a, b) = tokio::join!(
+            probe_isolate_oom(&sandbox, &first),
+            probe_isolate_oom(&sandbox, &second)
+        );
+        assert!(matches!(a, ProbeOutcome::Ok), "{a:?}");
+        assert!(matches!(b, ProbeOutcome::Ok), "{b:?}");
     }
 }

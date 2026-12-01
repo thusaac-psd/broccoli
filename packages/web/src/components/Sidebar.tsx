@@ -33,6 +33,7 @@ import {
   SidebarGroupLabel,
   SidebarHeader,
   SidebarMenu,
+  SidebarMenuBadge,
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarRail,
@@ -61,6 +62,7 @@ import {
 import { useEffect } from 'react';
 import { Link, useLocation } from 'react-router';
 
+import { useUnseenNoticeCount } from '@/features/clarification/notice-store';
 import { useContest } from '@/features/contest/contexts/contest-context';
 import { useContestProblems } from '@/features/contest/hooks/use-contest-problems';
 import type { MessageKey } from '@/lib/i18n/catalog';
@@ -75,6 +77,8 @@ interface MenuItem {
   url: string;
   exact: boolean;
   requiredPermissions?: string[];
+  /** A count of new things behind the item, shown as a badge when not 0. */
+  badge?: number;
 }
 
 const adminMenuItems: MenuItem[] = [
@@ -162,7 +166,7 @@ function MenuGroupItems({
 }) {
   return (
     <>
-      {items.map(({ key, icon: Icon, url, exact }) => {
+      {items.map(({ key, icon: Icon, url, exact, badge }) => {
         const title = t(key);
         const active = exact ? pathname === url : pathname.startsWith(url);
         return (
@@ -173,6 +177,15 @@ function MenuGroupItems({
                 <span>{title}</span>
               </Link>
             </SidebarMenuButton>
+            {!!badge && (
+              <SidebarMenuBadge
+                className="bg-primary text-primary-foreground"
+                role="status"
+                aria-label={t('sidebar.newCount', { count: badge })}
+              >
+                {badge}
+              </SidebarMenuBadge>
+            )}
           </SidebarMenuItem>
         );
       })}
@@ -195,6 +208,7 @@ function ContestProblemsGroup() {
 
   const contestId = ctxContestId ?? urlContestId;
   const { hideLabels } = useProblemPresentation(contestId, user?.id);
+  const unseenNotices = useUnseenNoticeCount(contestId);
 
   const { data: contestData } = useQuery({
     queryKey: ['contest', contestId],
@@ -237,6 +251,7 @@ function ContestProblemsGroup() {
                 icon: MessageCircle,
                 url: `/contests/${contestId}/qa`,
                 exact: false,
+                badge: unseenNotices,
               },
               {
                 key: 'sidebar.submissions',

@@ -38,7 +38,7 @@ test('a problem whose types this server does not offer shows them as unavailable
         ...registries,
         problem_types: ['communication'],
         checker_formats: ['lines'],
-        contest_types: ['ioi'],
+        contest_types: ['beta-rules'],
         practice_contest_types: [],
       },
     }),
@@ -97,7 +97,7 @@ test('a contest whose type this server does not offer shows it as unavailable', 
 }) => {
   await mockApi(page, 'admin');
   await page.route('**/api/v1/plugins/registries', (route) =>
-    route.fulfill({ json: { ...registries, contest_types: ['ioi'] } }),
+    route.fulfill({ json: { ...registries, contest_types: ['beta-rules'] } }),
   );
   await page.goto('/contests/1');
   await page.getByRole('button', { name: 'Edit', exact: true }).click();

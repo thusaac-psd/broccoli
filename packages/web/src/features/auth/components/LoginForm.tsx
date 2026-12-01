@@ -11,10 +11,11 @@ import {
   Input,
   Label,
 } from '@broccoli/web-sdk/ui';
-import { type FormEvent, useState } from 'react';
+import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 
 import { useRegistrationOpen } from '@/features/auth/hooks/use-registration-status';
+import { signInRetryDelay } from '@/features/auth/utils/sign-in-retry';
 
 export default function LoginForm() {
   const { t } = useTranslation();
@@ -29,6 +30,15 @@ export default function LoginForm() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  // A sign-in the server is too busy to check is tried again on its own
+  // while the form is on screen.
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -36,12 +46,25 @@ export default function LoginForm() {
     setIsSubmitting(true);
 
     try {
-      await login({ username, password });
+      for (let failures = 1; ; failures += 1) {
+        try {
+          await login({ username, password });
+          break;
+        } catch (err) {
+          const delay = signInRetryDelay(err, failures);
+          if (delay === null || !mounted.current) throw err;
+          setError(t('auth.signInRetrying'));
+          await new Promise((resolve) => setTimeout(resolve, delay));
+          if (!mounted.current) return;
+        }
+      }
       navigate(next);
     } catch (err) {
-      setError(errorMessage(err, t('auth.invalidCredentials')));
+      if (mounted.current) {
+        setError(errorMessage(err, t('auth.invalidCredentials')));
+      }
     } finally {
-      setIsSubmitting(false);
+      if (mounted.current) setIsSubmitting(false);
     }
   };
 

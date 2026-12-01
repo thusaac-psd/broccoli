@@ -414,6 +414,59 @@ mod tests {
         assert!(!refusal(signed_at + chrono::Duration::seconds(30)).is_clock_skew(signed_at));
     }
 
+    /// Tencent COS, like most S3-compatible stores, takes hosted-style
+    /// addressing: the bucket (`name-appid`) is the first label of the host,
+    /// the key the whole path, and the request is signed for that host in
+    /// the endpoint's region. Path style (`path_style = true`) puts the
+    /// bucket in the path instead, for stores that ask for it.
+    #[test]
+    fn a_cos_endpoint_is_addressed_hosted_style_and_signed_for_its_region() {
+        let client = S3Client::new(
+            "https://cos.ap-guangzhou.myqcloud.com".into(),
+            "broccoli-1250000000".into(),
+            "ap-guangzhou".into(),
+            false,
+            Some(("AKID".into(), "secret".into())),
+        )
+        .expect("client");
+        let (url, host) = client.url_and_host("ab/cd");
+        assert_eq!(
+            url,
+            "https://broccoli-1250000000.cos.ap-guangzhou.myqcloud.com/ab/cd"
+        );
+        assert_eq!(host, "broccoli-1250000000.cos.ap-guangzhou.myqcloud.com");
+        assert_eq!(client.canonical_uri("ab/cd"), "/ab/cd");
+        let authorization = sign(&SigningInput {
+            method: "GET",
+            canonical_uri: &client.canonical_uri("ab/cd"),
+            host: &host,
+            amz_date: "20261201T000000Z",
+            payload_sha256: EMPTY_PAYLOAD_SHA256,
+            region: "ap-guangzhou",
+            access_key: "AKID",
+            secret_key: "secret",
+        });
+        assert!(
+            authorization.starts_with(
+                "AWS4-HMAC-SHA256 Credential=AKID/20261201/ap-guangzhou/s3/aws4_request,"
+            ),
+            "{authorization}"
+        );
+
+        let path_style = S3Client::new(
+            "https://cos.ap-guangzhou.myqcloud.com".into(),
+            "broccoli-1250000000".into(),
+            "ap-guangzhou".into(),
+            true,
+            None,
+        )
+        .expect("client");
+        assert_eq!(
+            path_style.url_and_host("ab/cd").0,
+            "https://cos.ap-guangzhou.myqcloud.com/broccoli-1250000000/ab/cd"
+        );
+    }
+
     #[test]
     fn encodes_keys_as_sigv4_canonicalizes_them() {
         assert_eq!(encode_path("ab/cd-ef_1.~"), "ab/cd-ef_1.~");

@@ -103,6 +103,9 @@ pub enum AppError {
     /// may not act in it (submit, run code) until they do.
     ContestNotRegistered,
     NotFound(String),
+    /// The record exists, but storage holds none of the content it names
+    /// (`StorageError::NotFound`): the data is lost, not the record.
+    ContentMissing(String),
     MethodNotAllowed,
     Conflict(String),
     /// The usernames an active account already holds (case-insensitively).
@@ -156,6 +159,12 @@ pub enum AppError {
     /// 503 means "the system as a whole is past capacity". Used for
     /// durable-queue depth backpressure.
     Overloaded {
+        retry_after: u64,
+    },
+    /// This server's password checks are too far behind to check a sign-in
+    /// within its budget (`utils::hash::SIGN_IN_WAIT_BUDGET`); the client
+    /// retries after `retry_after` seconds. Nothing was checked or counted.
+    SignInBusy {
         retry_after: u64,
     },
     /// A plugin the request needs could not answer before the request's
@@ -319,6 +328,9 @@ impl AppError {
                 ),
             ),
             AppError::NotFound(msg) => (StatusCode::NOT_FOUND, simple(HostCode::NotFound, msg)),
+            AppError::ContentMissing(msg) => {
+                (StatusCode::NOT_FOUND, simple(HostCode::ContentMissing, msg))
+            }
             AppError::MethodNotAllowed => (
                 StatusCode::METHOD_NOT_ALLOWED,
                 simple(
@@ -447,6 +459,13 @@ impl AppError {
                         "Server is temporarily overloaded; retry in {} seconds",
                         retry_after
                     ),
+                ),
+            ),
+            AppError::SignInBusy { retry_after } => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                simple(
+                    HostCode::SignInBusy,
+                    format!("Too many sign-ins at once; retry in {retry_after} seconds"),
                 ),
             ),
             AppError::PluginUnavailable => (
@@ -626,9 +645,9 @@ impl IntoResponse for AppError {
         // the status code differs in what's "tired" - the client (429) vs
         // the service as a whole (503).
         let retry_after = match &self {
-            AppError::RateLimited { retry_after } | AppError::Overloaded { retry_after } => {
-                Some(*retry_after)
-            }
+            AppError::RateLimited { retry_after }
+            | AppError::Overloaded { retry_after }
+            | AppError::SignInBusy { retry_after } => Some(*retry_after),
             AppError::ContestTypeUnavailable(_) => Some(CONTEST_TYPE_RETRY_AFTER_SECS),
             AppError::PluginUnavailable => Some(PLUGIN_RETRY_AFTER_SECS),
             AppError::PluginDisabled(_)
@@ -751,7 +770,10 @@ impl From<redis::RedisError> for AppError {
 impl From<StorageError> for AppError {
     fn from(err: StorageError) -> Self {
         match err {
-            StorageError::NotFound(_) => AppError::NotFound(err.to_string()),
+            StorageError::NotFound(_) => {
+                tracing::warn!("Stored content is missing: {err}");
+                AppError::ContentMissing("This content is missing from storage".into())
+            }
             StorageError::SizeLimitExceeded { .. } => AppError::Validation(err.to_string()),
             StorageError::InvalidHash(_) => AppError::Validation(err.to_string()),
             StorageError::Io(_) => AppError::Internal(err.to_string()),
@@ -925,6 +947,7 @@ mod tests {
         let answers = [
             AppError::RateLimited { retry_after: 3 },
             AppError::Overloaded { retry_after: 3 },
+            AppError::SignInBusy { retry_after: 3 },
             AppError::ContestTypeUnavailable("alpha".into()),
             AppError::ContestTypeDisabled {
                 contest_type: "alpha".into(),

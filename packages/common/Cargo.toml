@@ -17,6 +17,9 @@ test-util = ["dep:testcontainers", "dep:testcontainers-modules"]
 test-hooks = ["sea-orm", "sea-orm/mock"]
 
 [dependencies]
+# The process-level TLS crypto provider every rustls client here uses
+# (`tls::install_crypto_provider`).
+rustls = "0.23"
 libc = "0.2"
 anyhow.workspace = true
 broccoli-api-types.workspace = true
@@ -61,3 +64,5 @@ tempfile = "3"
 tokio = { workspace = true, features = ["test-util"] }
 testcontainers.workspace = true
 testcontainers-modules = { workspace = true, features = ["redis"] }
+rcgen = "0.14"
+tokio-rustls = "0.26"

@@ -138,6 +138,59 @@ Other path parameters, such as a match or submission id, are yours to read with
 `req.param::<T>("name")`. A missing or unparsable value is a `400
 INVALID_PATH_PARAMETER` response.
 
+## Share an expensive read
+
+A `GET` route whose answer is the same for every viewer of one kind, such as a
+scoreboard, can declare `shared`. The server then computes the answer once per
+class of viewers and serves it to all of them, with an `ETag`, until it is
+`max_age_ms` old (at most 60 000) or any plugin config changes. A client that
+holds the answer gets a bodiless `304`; the web SDK's `api.get` sends
+`If-None-Match` for you.
+
+```toml
+[[server.routes]]
+method = "GET"
+path = "/api/plugins/icpc/contests/{contest_id}/standings"
+contest = "{contest_id}"
+handler = "api_standings"
+shared = { max_age_ms = 2000 }
+```
+
+The handler of a shared read is never told who asks. Its request has no `auth`,
+no headers and no body. `req.viewer` names the class instead: whether the
+viewers are signed in and which permissions they hold. `req.contest()` still
+says whether they are registered (`participant`). `req.is_shared()` is true,
+`req.user_id()` is `None`, and `req.is_signed_in()`, `req.is_staff()` and
+`req.has_permission()` answer for the class. The server keys the answer by that
+request, so viewers share an answer exactly when the handler could not tell
+them apart. One viewer's view is never served to another.
+
+A shared read sees only the query parameters it declares, at most 8; any
+other parameter a client adds never reaches the handler, so `?_=1`, `?_=2` and
+so on share one answer. Contest and problem ids in the path reach it as the ids
+the server resolved, so `/contests/007/...` and `/contests/7/...` are one
+request too.
+
+```toml
+shared = { max_age_ms = 2000, query = ["page"] }
+```
+
+When the answer does depend on who asks, for example a contestant's own row on
+a private board, return `PluginHttpResponse::per_viewer()`. The server then
+calls the handler again with that caller's full request, unshared:
+
+```rust
+if req.is_shared() && board_is_private && req.is_signed_in() && !req.is_staff() {
+    return Ok(PluginHttpResponse::per_viewer());
+}
+```
+
+A shared answer shows the plugin's data as it was when it was computed, so a
+viewer sees it up to `max_age_ms` late. Pick the longest delay your page can
+show. A write one of your routes accepts, such as an organizer revealing a
+frozen board, makes the server that took it compute your shared answers again
+at once; other servers catch up within `max_age_ms`.
+
 ## Errors
 
 A handler returns `Result<PluginHttpResponse, ApiError>`, and an `ApiError` is

@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use common::metrics::Metrics;
 use common::retry::{RetryCleanupGuard, RetryDecision, RetryTracker, calculate_backoff};
-use common::worker::{Task, TaskResult};
+use common::worker::{OperationFault, Task, TaskResult};
 use common::{DlqConfig, DlqEnvelope, DlqErrorCode, DlqMessageType};
 use mq::{Delivery, Mq, StreamRole};
 use opentelemetry::KeyValue;
@@ -13,6 +13,7 @@ use common::cancel::RedisCancelChecker;
 
 use crate::metrics::{TaskMetricGuard, WorkerPermitMetricGuard, record_mq_consume};
 use crate::models::worker::Worker;
+use crate::runtime::Slot;
 use crate::task_runner::{PublishRetry, execute_task, publish_result};
 
 /// What the consume loop does with a delivery once its handler is done.
@@ -27,6 +28,13 @@ pub enum Settlement {
     Abandon,
 }
 
+/// What the waiting server is told of a task that failed: why, and the fault
+/// that decides it, if one does.
+struct FailedReply {
+    error: String,
+    fault: Option<OperationFault>,
+}
+
 #[derive(Clone)]
 pub struct WorkerConsumer {
     worker: Arc<Worker>,
@@ -38,6 +46,29 @@ pub struct WorkerConsumer {
     worker_id: String,
     publish_retry: PublishRetry,
     clock: common::clock::PlatformClock,
+    /// Whether the result of the last task this worker ran has landed, when
+    /// that run failed a step: a task read ahead of it asks for its cancel
+    /// answer afresh once the host has seen that failure, which may cancel
+    /// the submission's other cases.
+    failed_result: Arc<std::sync::Mutex<Option<tokio::sync::watch::Receiver<bool>>>>,
+}
+
+/// How long a task waits for the failed result of the task before it to land
+/// before asking for its cancel answer anyway.
+const FAILED_RESULT_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Whether every step of an operation's result succeeded.
+fn ran_clean(result: &common::worker::TaskResult) -> bool {
+    result.success
+        && result
+            .output
+            .get("task_results")
+            .and_then(|steps| steps.as_object())
+            .is_none_or(|steps| {
+                steps
+                    .values()
+                    .all(|step| step.get("success").and_then(|s| s.as_bool()) == Some(true))
+            })
 }
 
 pub struct WorkerConsumerDeps {
@@ -52,6 +83,30 @@ pub struct WorkerConsumerDeps {
     pub clock: common::clock::PlatformClock,
 }
 
+impl crate::runtime::TaskHandler for WorkerConsumer {
+    /// Ask whether the task is cancelled and fetch the blobs it reads while it
+    /// waits for the slot, so its run waits on neither.
+    fn prepare(&self, delivery: &Delivery<Task>) {
+        let Ok(task) = &delivery.payload else {
+            return;
+        };
+        self.worker.prefetch(task);
+        if let Some(checker) = self.cancel_checker.clone() {
+            let (batch, task_id) = (task.operation_batch_id.clone(), task.id.clone());
+            tokio::spawn(async move { checker.check_ahead(batch.as_deref(), &task_id).await });
+        }
+    }
+
+    fn run(
+        &self,
+        delivery: Delivery<Task>,
+        slot: Slot,
+    ) -> impl std::future::Future<Output = Settlement> + Send + 'static {
+        let this = self.clone();
+        async move { this.run_task(delivery, slot).await }
+    }
+}
+
 impl WorkerConsumer {
     pub fn new(deps: WorkerConsumerDeps) -> Self {
         Self {
@@ -63,6 +118,7 @@ impl WorkerConsumer {
             metrics: deps.metrics,
             worker_id: deps.worker_id,
             publish_retry: PublishRetry::default(),
+            failed_result: Arc::default(),
             clock: deps.clock,
         }
     }
@@ -72,13 +128,17 @@ impl WorkerConsumer {
     /// The consume loop in `crate::runtime` stops reading the instant shutdown
     /// is signaled, so a delivery handed to this is always run to completion
     /// during the drain window.
-    pub async fn run_task(&self, delivery: Delivery<Task>) -> Settlement {
-        let _worker_permit_guard = WorkerPermitMetricGuard::new(&self.metrics, &self.worker_id);
-        self.process_delivery(delivery).await
+    pub async fn run_task(&self, delivery: Delivery<Task>, slot: Slot) -> Settlement {
+        self.process_delivery(delivery, slot).await
     }
 
-    #[tracing::instrument(skip(self, delivery), fields(job_id, task_type, executor))]
-    pub async fn process_delivery(&self, delivery: Delivery<Task>) -> Settlement {
+    #[tracing::instrument(skip(self, delivery, slot), fields(job_id, task_type, executor))]
+    pub async fn process_delivery(&self, delivery: Delivery<Task>, slot: Slot) -> Settlement {
+        // The slot and its metric go together, once the sandbox run ends.
+        let slot = (
+            slot,
+            WorkerPermitMetricGuard::new(&self.metrics, &self.worker_id),
+        );
         let consume_start = std::time::Instant::now();
         let stream = self
             .mq
@@ -153,6 +213,18 @@ impl WorkerConsumer {
         }
 
         if let Some(checker) = self.cancel_checker.as_ref() {
+            // The answer taken ahead predates the failure of the task that
+            // just ran here, which may cancel this one: ask afresh once that
+            // result has landed and the host has had it to act on.
+            let after_failure = self
+                .failed_result
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .clone();
+            if let Some(mut landed) = after_failure {
+                let _ = tokio::time::timeout(FAILED_RESULT_WAIT, landed.wait_for(|l| *l)).await;
+                checker.forget_ahead(&task_id).await;
+            }
             match checker
                 .is_cancelled(task.operation_batch_id.as_deref(), &task_id)
                 .await
@@ -209,11 +281,29 @@ impl WorkerConsumer {
             .await
             {
                 Ok(result) => {
+                    let landed = {
+                        let mut failed =
+                            self.failed_result.lock().unwrap_or_else(|p| p.into_inner());
+                        if ran_clean(&result) {
+                            *failed = None;
+                            None
+                        } else {
+                            let (tx, rx) = tokio::sync::watch::channel(false);
+                            *failed = Some(rx);
+                            Some(tx)
+                        }
+                    };
+                    // The result is computed: the worker takes its next task
+                    // while this one's is published and settled.
+                    drop(slot);
                     self.retry_tracker.lock().await.clear(&task_id);
                     cleanup_guard.defuse();
                     let published =
                         publish_result(&task, &result, &self.mq, &self.metrics, self.publish_retry)
                             .await;
+                    if let Some(landed) = landed {
+                        let _ = landed.send(true);
+                    }
 
                     let outcome = match (&published, result.success) {
                         (Err(_), _) => "publish_failed",
@@ -236,6 +326,10 @@ impl WorkerConsumer {
                 }
                 Err(e) => {
                     let error_str = format!("{e:#}");
+                    let fault = match &e {
+                        crate::error::WorkerError::Fault { fault, .. } => Some(*fault),
+                        _ => None,
+                    };
                     let decision = self.retry_tracker.lock().await.record_failure(
                         &task_id,
                         &error_str,
@@ -292,7 +386,10 @@ impl WorkerConsumer {
                                 .dead_letter_with_reply(
                                     &task,
                                     &task_attrs,
-                                    message,
+                                    FailedReply {
+                                        error: message,
+                                        fault,
+                                    },
                                     DlqErrorCode::MaxRetriesExceeded,
                                     error_str,
                                     history,
@@ -336,7 +433,10 @@ impl WorkerConsumer {
         self.dead_letter_with_reply(
             task,
             task_attrs,
-            reason.clone(),
+            FailedReply {
+                error: reason.clone(),
+                fault: None,
+            },
             DlqErrorCode::RedeliveryExhausted,
             reason,
             vec![],
@@ -344,13 +444,13 @@ impl WorkerConsumer {
         .await
     }
 
-    /// Tell the waiting server the task failed with `reply_error`, then hand
+    /// Tell the waiting server the task failed as `reply` says, then hand
     /// the task to the dead-letter stream.
     async fn dead_letter_with_reply(
         &self,
         task: &Task,
         task_attrs: &[KeyValue],
-        reply_error: String,
+        reply: FailedReply,
         error_code: DlqErrorCode,
         error_message: String,
         retry_history: Vec<common::retry::RetryAttempt>,
@@ -363,11 +463,11 @@ impl WorkerConsumer {
             task_id: task.id.clone(),
             success: false,
             output: serde_json::json!({}),
-            error: Some(reply_error),
+            error: Some(reply.error),
             task_type: None,
             operation: None,
             worker_id: None,
-            fault: None,
+            fault: reply.fault,
         };
         error_result.attach_worker_metadata(task, &self.worker_id);
         if publish_result(
@@ -426,8 +526,9 @@ mod tests {
         async fn execute(&self, task: Task) -> anyhow::Result<TaskResult> {
             self.calls.fetch_add(1, Ordering::SeqCst);
             Ok(TaskResult {
+                // A task named `fails...` runs a step that fails.
+                success: !task.id.starts_with("fails"),
                 task_id: task.id,
-                success: true,
                 output: serde_json::json!({ "executed": true }),
                 error: None,
                 task_type: None,
@@ -501,9 +602,9 @@ mod tests {
             mq: mq.clone(),
             dlq_config: DlqConfig::default(),
             retry_tracker: Arc::new(Mutex::new(RetryTracker::default())),
-            cancel_checker: Some(Arc::new(
-                RedisCancelChecker::new(&url).expect("cancel checker should connect"),
-            )),
+            cancel_checker: Some(Arc::new(RedisCancelChecker::new(
+                redis::Client::open(url.as_str()).unwrap(),
+            ))),
             metrics,
             worker_id: "worker-test".into(),
             clock: common::clock::PlatformClock::local_for_tests(),
@@ -552,6 +653,85 @@ mod tests {
         }
     }
 
+    /// Fails every run as an input missing from storage would.
+    struct MissingInput {
+        calls: Arc<AtomicUsize>,
+    }
+
+    #[async_trait]
+    impl Executor for MissingInput {
+        fn if_accept(&self, _task_type: &str) -> bool {
+            true
+        }
+
+        async fn execute(&self, _task: Task) -> anyhow::Result<TaskResult> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Err(anyhow::Error::new(
+                crate::models::operation::file_cacher::InputMissing {
+                    hash: "ab".repeat(32),
+                    path: "tests/1.in".into(),
+                },
+            ))
+        }
+    }
+
+    /// An input a store says it lacks may be one a lagging replica is still
+    /// receiving: the worker runs the task again within its retries, and only
+    /// once they are spent tells the server it failed as `InputMissing`, the
+    /// fault that makes the failure stand.
+    #[tokio::test]
+    async fn a_missing_input_is_retried_then_reported_with_its_fault() {
+        let h = harness().await;
+        let calls = Arc::new(AtomicUsize::new(0));
+        let mut consumer = h.consumer.clone();
+        consumer.cancel_checker = None;
+        consumer.worker = Arc::new(Worker::new([(
+            "operation".to_string(),
+            Arc::new(MissingInput {
+                calls: calls.clone(),
+            }) as Arc<dyn Executor>,
+        )]));
+        consumer.dlq_config = DlqConfig {
+            max_retries: 2,
+            base_delay_ms: 1,
+            max_delay_ms: 1,
+            ..DlqConfig::default()
+        };
+        consumer.retry_tracker = Arc::new(Mutex::new(RetryTracker::new(2)));
+
+        let d = h.deliver(&task("missing-input", None)).await;
+        assert!(matches!(
+            consumer.process_delivery(d, Slot::standalone()).await,
+            Settlement::DeadLetter(_)
+        ));
+
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            3,
+            "the first run and two retries"
+        );
+        let mut inbox = h.mq.reply_inbox(SERVER);
+        let replies = inbox.next_batch().await.unwrap();
+        let completed: Vec<&TaskResult> = replies
+            .iter()
+            .filter_map(|reply| match reply {
+                Ok(common::worker::TaskReply::Completed { result }) => Some(result),
+                _ => None,
+            })
+            .collect();
+        let [result] = completed[..] else {
+            panic!("one completed reply: {replies:?}");
+        };
+        assert_eq!(result.fault, Some(OperationFault::InputMissing));
+        assert!(
+            result
+                .error
+                .as_deref()
+                .unwrap_or_default()
+                .contains("tests/1.in")
+        );
+    }
+
     #[tokio::test]
     async fn redis_cancel_keys_preempt_execution() {
         let h = harness().await;
@@ -563,7 +743,7 @@ mod tests {
             .expect("op cancel key should be written");
         let d = h.deliver(&op_cancelled).await;
         assert!(matches!(
-            h.consumer.process_delivery(d).await,
+            h.consumer.process_delivery(d, Slot::standalone()).await,
             Settlement::Ack
         ));
 
@@ -573,7 +753,7 @@ mod tests {
             .expect("batch cancel key should be written");
         let d = h.deliver(&batch_cancelled).await;
         assert!(matches!(
-            h.consumer.process_delivery(d).await,
+            h.consumer.process_delivery(d, Slot::standalone()).await,
             Settlement::Ack
         ));
 
@@ -581,6 +761,53 @@ mod tests {
             h.calls.load(Ordering::SeqCst),
             0,
             "cancelled tasks must not reach the executor"
+        );
+    }
+
+    /// The cancel answer taken ahead of a task predates the failure of the
+    /// task run just before it on this worker. The host answers that failure
+    /// by cancelling the submission's other cases; the task asks afresh once
+    /// the failed result has landed, and is skipped. The tasks are built as
+    /// the server builds a judging task: no batch id, a judgement.
+    #[tokio::test]
+    async fn a_task_after_a_failure_asks_for_its_cancel_afresh() {
+        let h = harness().await;
+        let checker = h.consumer.cancel_checker.clone().unwrap();
+        let judged = |id: &str| Task {
+            judgement: Some(common::worker::JudgementRef {
+                submission_id: 7,
+                judgement_id: 9,
+            }),
+            ..task(id, None)
+        };
+        let failing = judged("fails-case-1");
+        let next = judged("case-2");
+        let d_failing = h.deliver(&failing).await;
+        let d_next = h.deliver(&next).await;
+        // Read ahead while the first runs: not cancelled yet.
+        checker.check_ahead(None, &next.id).await;
+
+        assert!(matches!(
+            h.consumer
+                .process_delivery(d_failing, Slot::standalone())
+                .await,
+            Settlement::Ack
+        ));
+        // The host saw the failure and cancels the rest of the group.
+        let client = redis::Client::open(h.url.as_str()).unwrap();
+        set_cancel_op_keys(&client, std::slice::from_ref(&next.id))
+            .await
+            .unwrap();
+        assert!(matches!(
+            h.consumer
+                .process_delivery(d_next, Slot::standalone())
+                .await,
+            Settlement::Ack
+        ));
+        assert_eq!(
+            h.calls.load(Ordering::SeqCst),
+            1,
+            "the cancelled case never ran"
         );
     }
 
@@ -615,7 +842,8 @@ mod tests {
             .unwrap();
         let _: () = config("1").query_async(&mut h.admin).await.unwrap();
 
-        let run = tokio::spawn(async move { consumer.process_delivery(d).await });
+        let run =
+            tokio::spawn(async move { consumer.process_delivery(d, Slot::standalone()).await });
         // Wait until the publish has failed (and been retried) twice, then
         // relieve the memory pressure.
         while h.oom_rejections().await < 2 {
@@ -663,7 +891,7 @@ mod tests {
             .unwrap();
 
         assert!(matches!(
-            consumer.process_delivery(d).await,
+            consumer.process_delivery(d, Slot::standalone()).await,
             Settlement::Abandon
         ));
         assert_eq!(h.calls.load(Ordering::SeqCst), 1);
@@ -679,7 +907,7 @@ mod tests {
         t.reply_to = "gone".into();
         let d = h.deliver(&t).await;
         assert!(matches!(
-            consumer.process_delivery(d).await,
+            consumer.process_delivery(d, Slot::standalone()).await,
             Settlement::Ack
         ));
         assert_eq!(h.replies().await, 0);
@@ -701,8 +929,12 @@ mod tests {
         h.mq.publish_task(&t, None).await.unwrap();
         let mut d = group.reader().read(1).await.unwrap().remove(0);
         let mut owner = "worker-test".to_string();
-        // Each worker that takes it dies holding it.
+        // Each worker that takes it starts it and dies running it.
         for n in 0..mq::MAX_DELIVERIES {
+            h.mq.task_consumer(&owner)
+                .mark_started(&d.entry)
+                .await
+                .unwrap();
             common::test_util::age_entry(
                 &mut h.admin,
                 &d.entry.stream,
@@ -722,7 +954,7 @@ mod tests {
         }
         assert!(d.is_poison());
 
-        let settlement = h.consumer.process_delivery(d).await;
+        let settlement = h.consumer.process_delivery(d, Slot::standalone()).await;
         let Settlement::DeadLetter(envelope) = settlement else {
             panic!("expected a dead letter, got {settlement:?}");
         };

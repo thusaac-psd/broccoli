@@ -42,8 +42,8 @@ async function mockSettings(page: Page, { enabled = true } = {}) {
           json_schema: LIMITS_SCHEMA,
         },
         {
-          plugin_id: 'print',
-          namespace: 'print',
+          plugin_id: 'zeta-tools',
+          namespace: 'archive',
           config: null,
           config_withheld: true,
           unavailable: 'PLUGIN_NOT_LOADED_HERE',
@@ -133,9 +133,9 @@ test('the editor shows each setting judging reads and where it comes from', asyn
   await expect(limits.getByText('Off for this problem')).toHaveCount(0);
 
   // A plugin this server does not serve says why, naming it.
-  const print = page.getByRole('region', { name: 'print › print' });
-  await expect(print.getByRole('status')).toContainText('print');
-  await expect(print).not.toContainText('PLUGIN_NOT_LOADED_HERE');
+  const unserved = page.getByRole('region', { name: 'zeta-tools › archive' });
+  await expect(unserved.getByRole('status')).toContainText('zeta-tools');
+  await expect(unserved).not.toContainText('PLUGIN_NOT_LOADED_HERE');
 
   await page.getByRole('button', { name: 'Edit settings' }).click();
   await expect(

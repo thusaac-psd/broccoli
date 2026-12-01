@@ -22,7 +22,7 @@ use worker::models::operation::file_cacher::{BlobStoreFileCacher, UnavailableFil
 use worker::models::operation::handler::OperationHandler;
 use worker::models::operation::models::{
     Channel, Environment, IOConfig, IOTarget, MountSource, MountSpec, OperationResult,
-    OperationTask, SessionFile, Step, StepKind,
+    OperationTask, OutputSpec, SessionFile, Step, StepKind,
 };
 use worker::models::operation::sandbox::{
     DirectoryOptions, DirectoryRule, RunOptions, SandboxManager,
@@ -350,7 +350,7 @@ async fn run_with_blob_store<B: Backend>(operation: OperationTask) -> OperationR
 fn collected_stderr(command: &str) -> OperationTask {
     let mut step = sh("step-1", "env-1", command);
     step.io.stderr = file("stderr.txt");
-    step.collect = vec!["stderr.txt".to_string()];
+    step.collect = vec![OutputSpec::file("stderr.txt")];
     operation(vec![env("env-1")], vec![step], vec![])
 }
 

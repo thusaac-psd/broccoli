@@ -1,4 +1,8 @@
-import { useApiClient, useErrorMessage } from '@broccoli/web-sdk/api';
+import {
+  useApiClient,
+  useErrorMessage,
+  useServerTimeReached,
+} from '@broccoli/web-sdk/api';
 import { useAuth, useAuthReady, viewerCacheKey } from '@broccoli/web-sdk/auth';
 import {
   loadedData,
@@ -9,9 +13,16 @@ import {
   useRegistries,
 } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { PROBLEM_EDIT, SYSTEM_ADMIN } from '@broccoli/web-sdk/permissions';
+import {
+  CONTEST_MANAGE,
+  PROBLEM_EDIT,
+  SYSTEM_ADMIN,
+} from '@broccoli/web-sdk/permissions';
 import {
   isProblemContentQuery,
+  type StoredText,
+  storedTextOf,
+  storedTextStateKey,
   useProblemPresentation,
 } from '@broccoli/web-sdk/problem';
 import type { SubmissionSummary } from '@broccoli/web-sdk/submission';
@@ -32,10 +43,12 @@ import { SubmitClosureNotice } from '@/features/contest/components/PluginOutageN
 import { useContestInfo } from '@/features/contest/hooks/use-contest-info';
 import { useContestProblems } from '@/features/contest/hooks/use-contest-problems';
 import { useProblemLanguages } from '@/features/problem/hooks/use-supported-languages';
+import { submitInFlight } from '@/features/submission/hooks/submission-entries';
 import { useRestoreSubmissionScroll } from '@/features/submission/hooks/use-submission-navigation';
 import { useSubmissions } from '@/features/submission/hooks/use-submissions';
 
 import { fetchProblem, fetchSampleCase } from '../api/problem-scope';
+import type { SampleContentMap } from '../utils/sample-contents';
 import { problemClosed, submitClosure } from '../utils/submit-closure';
 import { ProblemCodingTab } from './ProblemCodingTab';
 import { ProblemContentTabs, type ProblemViewTab } from './ProblemContentTabs';
@@ -45,7 +58,6 @@ import { ProblemViewHeader } from './ProblemViewHeader';
 
 const INLINE_SAMPLE_MAX_SIZE = 1024;
 const RECENT_SUBMISSION_OVERVIEW_COUNT = 3;
-type SampleContentMap = Record<number, { input?: string; output?: string }>;
 
 const NO_SAMPLE_CONTENTS: SampleContentMap = {};
 type CopiedNotice = { text: string; top: number; left: number } | null;
@@ -293,7 +305,12 @@ export default function ProblemView({
         return;
       }
 
-      const content = type === 'input' ? data.input : data.expected_output;
+      const body = type === 'input' ? data.input : data.expected_output;
+      const content = storedTextOf(body);
+      if (content === undefined) {
+        toast.error(t(storedTextStateKey(body) ?? 'problem.sampleLoadFailed'));
+        return;
+      }
       const ext = type === 'input' ? 'in' : 'out';
       const fileName = `sample${sampleIndex}.${ext}`;
       const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
@@ -314,10 +331,10 @@ export default function ProblemView({
       sampleIndex: number,
       type: 'input' | 'output',
       anchorEl: HTMLElement,
-      inlineContent?: string,
+      inlineContent?: StoredText,
     ) => {
-      let content = inlineContent;
-      if (content === undefined) {
+      let body = inlineContent;
+      if (body === undefined) {
         let data;
         try {
           data = await getSampleCaseData(tcId);
@@ -325,7 +342,12 @@ export default function ProblemView({
           toast.error(errorMessage(err, t('problem.sampleLoadFailed')));
           return;
         }
-        content = type === 'input' ? data.input : data.expected_output;
+        body = type === 'input' ? data.input : data.expected_output;
+      }
+      const content = storedTextOf(body);
+      if (content === undefined) {
+        toast.error(t(storedTextStateKey(body) ?? 'problem.sampleLoadFailed'));
+        return;
       }
 
       try {
@@ -412,6 +434,12 @@ export default function ProblemView({
   const latestEntry = submissions.submissionEntries[0] ?? null;
   const latestSubmission = latestEntry?.submission ?? null;
   const isSubmitting = submissions.isAnySubmitting;
+  // The server refuses a contest submission after the contest's end unless
+  // the viewer manages the contest.
+  const submitEndsAt =
+    contest && !user?.permissions.includes(CONTEST_MANAGE)
+      ? Date.parse(contest.end_time)
+      : null;
   const canEdit = !!user && user.permissions.includes(PROBLEM_EDIT);
 
   // A link to the editor waits for the session before deciding whether the
@@ -485,6 +513,10 @@ export default function ProblemView({
   return (
     <SubmitGatingProvider>
       <ProblemLoadedGate loaded={!!problem} />
+      <ContestEndedGate endsAt={submitEndsAt} />
+      <SubmitInFlightGate
+        inFlight={submitInFlight(submissions.submissionEntries)}
+      />
       <div className="flex flex-col flex-1 min-h-0">
         {copiedNotice && (
           <div
@@ -569,6 +601,28 @@ export default function ProblemView({
       </div>
     </SubmitGatingProvider>
   );
+}
+
+/**
+ * Closes Submit once the contest has ended by the server's clock, for a
+ * viewer the server would refuse then (one who does not manage the contest),
+ * saying why.
+ */
+function ContestEndedGate({ endsAt }: { endsAt: number | null }) {
+  const { t } = useTranslation();
+  const ended = useServerTimeReached(endsAt);
+  useSubmitGate(
+    'contest-ended',
+    ended,
+    ended ? t('problem.contestEnded') : undefined,
+  );
+  return null;
+}
+
+/** Holds Submit back while a submission is on its way to the server. */
+function SubmitInFlightGate({ inFlight }: { inFlight: boolean }) {
+  useSubmitGate('submit-in-flight', inFlight);
+  return null;
 }
 
 /** Holds Submit back until the problem it submits to has loaded. */

@@ -6,7 +6,7 @@ sidebar_position: 9
 
 # 数据库迁移
 
-服务器以 `packages/server/src/migration` 中一组有序的前向迁移来管理数据库结构。worker 和存储层读写它们的表（`task_cache`、`blob_data`），但从不创建或修改这些表。
+服务器以 `packages/server/src/migration` 中一组有序的前向迁移来管理数据库结构。存储层读写它的表（`blob_data`），但从不创建或修改该表。
 
 ## 启动时做什么
 
@@ -35,7 +35,7 @@ sidebar_position: 9
 
 `migration::tests::the_migrations_create_the_schema_the_code_expects` 在空数据库上执行迁移，并将结果与代码的预期比较：
 
-- 它先为系统目录拍下快照（列及其类型、可空性和默认值、约束、索引、触发器、函数、序列），然后执行实体结构同步，创建 `blob_data` 和 `task_cache` 的实体表，并执行代码中维护的触发器定义（`judging::notify::expected` 与 `plugin_config_cache::expected`）。系统目录的任何变化都会使测试失败。
+- 它先为系统目录拍下快照（列及其类型、可空性和默认值、约束、索引、触发器、函数、序列），然后执行实体结构同步，创建 `blob_data` 的实体表，并执行代码中维护的触发器定义（`judging::notify::expected` 与 `plugin_config_cache::expected`）。系统目录的任何变化都会使测试失败。
 - 同步从不修改已存在的列，因此它还会仅凭实体建立第二个数据库，逐列比较实体列的类型和可空性。
 
 `the_claim_indexes_match_the_predicates_the_queue_scans_use` 检查每个用于认领的部分索引的谓词与队列扫描中内联的谓词一致，使查询规划器始终能使用它。

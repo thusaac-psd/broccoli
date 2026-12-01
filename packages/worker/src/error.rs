@@ -14,6 +14,15 @@ pub enum WorkerError {
     #[error("External error: {0}")]
     External(String),
 
+    /// An operation that failed for a cause the server classifies
+    /// (`common::worker::OperationFault`): retried like any failure, and
+    /// reported with its fault once the retries are spent.
+    #[error("{message}")]
+    Fault {
+        fault: common::worker::OperationFault,
+        message: String,
+    },
+
     #[error("Internal error: {0}")]
     Internal(String),
 

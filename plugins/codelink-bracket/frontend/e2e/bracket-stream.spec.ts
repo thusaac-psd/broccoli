@@ -1,16 +1,21 @@
-import { expect, test } from '@playwright/test';
-
-import { cursorPage, mockApi, NOW, PLUGIN_ROUTES, submission } from './api';
+import {
+  cursorPage,
+  expect,
+  mockApi,
+  NOW,
+  submission,
+  test,
+} from '../../../../packages/web/e2e/api';
 
 // While a player's live bracket stream is connected, it alone keeps the
 // bracket current: the server re-reads the bracket for it every second, so
 // the page does not read the same route again over HTTP.
 
 const BRACKET =
-  /^\/p\/codelink-bracket\/api\/plugins\/codelink-bracket\/contests\/5\/bracket$/;
+  /^\/p\/codelink-bracket\/api\/plugins\/codelink-bracket\/contests\/1\/bracket$/;
 
 const MATCH =
-  /^\/p\/codelink-bracket\/api\/plugins\/codelink-bracket\/contests\/5\/matches\/1$/;
+  /^\/p\/codelink-bracket\/api\/plugins\/codelink-bracket\/contests\/1\/matches\/1$/;
 
 /** Alice's (user 2) first-round match, waiting for both orders. */
 const SNAPSHOT = {
@@ -81,6 +86,7 @@ test('a connected bracket stream stops the bracket polls', async ({ page }) => {
   let polls = 0;
   await mockApi(page, 'contestant', {
     plugins: ['codelink-bracket'],
+    contestType: 'codelink-bracket',
     pluginRoutes: [
       [
         'GET',
@@ -90,12 +96,11 @@ test('a connected bracket stream stops the bracket polls', async ({ page }) => {
           return SNAPSHOT;
         },
       ],
-      ...PLUGIN_ROUTES,
     ],
   });
-  await page.goto('/contests/5');
+  await page.goto('/contests/1');
   await expect(
-    page.getByRole('heading', { name: 'Bracket Final' }),
+    page.getByRole('heading', { name: 'Spring Training Contest 2026' }),
   ).toBeVisible();
   await expect(page.getByRole('complementary')).toContainText('game reminders');
   await expect(page.getByText('Connecting to game reminders…')).toHaveCount(0);
@@ -112,19 +117,19 @@ test("a match's submission feed names outcomes and times in the UI language", as
   );
   await mockApi(page, 'admin', {
     plugins: ['codelink-bracket'],
+    contestType: 'codelink-bracket',
     pluginRoutes: [
       ['GET', BRACKET, () => SNAPSHOT],
       ['GET', MATCH, () => SNAPSHOT.matches[0]],
-      ...PLUGIN_ROUTES,
     ],
   });
-  await page.route(/\/api\/v1\/contests\/5\/submissions(\?|$)/, (route) =>
+  await page.route(/\/api\/v1\/contests\/1\/submissions(\?|$)/, (route) =>
     route.fulfill({
       json: cursorPage([
-        { ...submission(7, 2, 'WrongAnswer'), contest_id: 5, problem_id: 1 },
+        { ...submission(7, 2, 'WrongAnswer'), contest_id: 1, problem_id: 1 },
         {
           ...submission(8, 2, 'Accepted'),
-          contest_id: 5,
+          contest_id: 1,
           problem_id: 2,
           status: 'Queued',
           verdict: null,
@@ -137,7 +142,7 @@ test("a match's submission feed names outcomes and times in the UI language", as
       ]),
     }),
   );
-  await page.goto('/contests/5/rankings');
+  await page.goto('/contests/1/rankings');
   await page.getByText('alice').first().click();
   const sheet = page.getByRole('dialog');
   await expect(sheet.getByText('答案错误').first()).toBeVisible();
@@ -155,7 +160,8 @@ test('a bracket stream the server refused for a while waits as long as it asked,
   await page.clock.install({ time: NOW });
   await mockApi(page, 'contestant', {
     plugins: ['codelink-bracket'],
-    pluginRoutes: [['GET', BRACKET, () => SNAPSHOT], ...PLUGIN_ROUTES],
+    contestType: 'codelink-bracket',
+    pluginRoutes: [['GET', BRACKET, () => SNAPSHOT]],
   });
   // A wait spreads by half again (its jitter at the middle): the retry
   // after a 60 s refusal comes at 90 s, the next one 90 s later, so at
@@ -189,7 +195,7 @@ test('a bracket stream the server refused for a while waits as long as it asked,
   });
   const streams = () =>
     page.evaluate(() => (window as unknown as { streams: number }).streams);
-  await page.goto('/contests/5');
+  await page.goto('/contests/1');
   await expect.poll(streams).toBe(1);
   // Coming back online says nothing about the server's own wait.
   await page.evaluate(() => window.dispatchEvent(new Event('online')));

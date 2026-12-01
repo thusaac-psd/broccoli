@@ -285,6 +285,7 @@ impl SystemErrorClass {
             DispatchFault::SqlContended => Self::Capped(HandBackCap::Contention),
             DispatchFault::ConnectionLost => Self::Capped(HandBackCap::ConnectionLost),
             DispatchFault::NotLoaded
+            | DispatchFault::Operation(OperationFault::InputMissing)
             | DispatchFault::CheckerFailed
             | DispatchFault::ProblemFailed => Self::Stands,
         }

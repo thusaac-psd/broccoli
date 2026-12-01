@@ -439,7 +439,10 @@ const HOOK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 fn hook_call(class: CallClass) -> CallOptions {
     let deadline = std::time::Instant::now() + HOOK_TIMEOUT;
     match class {
-        CallClass::Interactive => CallOptions::interactive(deadline.min(crate::request_deadline())),
+        CallClass::Interactive => crate::request_call(
+            plugin_core::admission::CallKind::Request,
+            deadline.min(crate::request_deadline()),
+        ),
         CallClass::Background => CallOptions::background_hook(deadline),
     }
 }

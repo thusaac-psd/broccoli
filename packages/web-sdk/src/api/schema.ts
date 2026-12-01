@@ -2224,7 +2224,7 @@ export interface paths {
     put?: never;
     /**
      * Create a user
-     * @description Requires user:manage. Creates accounts with default roles and supplied or generated passwords. Bulk imports accept 1-100 entries and are atomic: a conflict or invalid entry creates no accounts. Existing accounts are never modified.
+     * @description Requires user:manage. Creates accounts with default roles and supplied or generated passwords. Bulk imports accept 1-1000 entries and are atomic: a conflict or invalid entry creates no accounts. Existing accounts are never modified.
      */
     post: operations['createUser'];
     delete?: never;
@@ -2244,7 +2244,7 @@ export interface paths {
     put?: never;
     /**
      * Create users in bulk
-     * @description Requires user:manage. Creates accounts with default roles and supplied or generated passwords. Bulk imports accept 1-100 entries and are atomic: a conflict or invalid entry creates no accounts. Existing accounts are never modified.
+     * @description Requires user:manage. Creates accounts with default roles and supplied or generated passwords. Bulk imports accept 1-1000 entries and are atomic: a conflict or invalid entry creates no accounts. Existing accounts are never modified.
      */
     post: operations['bulkCreateUsers'];
     delete?: never;
@@ -3798,6 +3798,28 @@ export interface components {
       ref_id: string;
       scope: components['schemas']['ConfigScope'];
     };
+    /**
+     * @description A live worker whose heartbeat this server cannot read: a worker of another
+     *     version. It takes no work from this server's fleet decisions; servers and
+     *     workers upgrade together.
+     */
+    IncompatibleWorker: {
+      /** @example worker-1 */
+      id: string;
+      /** @description Why the heartbeat could not be read. */
+      reason: string;
+      /**
+       * Format: int64
+       * @description Seconds since the worker last renewed its liveness key.
+       * @example 3
+       */
+      seconds_since_last_seen: number;
+      /**
+       * @description The version the heartbeat names, when it names one.
+       * @example 0.1.0
+       */
+      version?: string | null;
+    };
     JudgeResultResponse: {
       compile_output?: string | null;
       /**
@@ -4704,8 +4726,8 @@ export interface components {
     SampleCase: {
       /** @description Optional markdown note explaining this sample (author-written). */
       description?: string | null;
-      input: string;
-      output: string;
+      input: components['schemas']['StoredText'];
+      output: components['schemas']['StoredText'];
     };
     /**
      * @description How an evaluator checks a problem's samples. A client checks samples
@@ -4785,7 +4807,63 @@ export interface components {
        *     problem there.
        */
       problem?: string | null;
+      shared?: components['schemas']['SharedRead'] | null;
     };
+    /**
+     * @description A `[server.routes.shared]` table: the host computes the route's answer
+     *     once for every viewer of one class and serves that answer, with an
+     *     `ETag`, to each of them until it is `max_age_ms` old or the plugin's
+     *     state changes.
+     *
+     *     The handler of a shared read never learns who is asking: the request it
+     *     gets carries no `auth`, no headers and no body, only the viewer's class
+     *     ([`crate::types::SharedViewer`]: signed in or not, and the
+     *     permissions held) and whether the viewer is registered in the route's
+     *     contest. Its path parameters name the contest and problem by the ids the
+     *     host resolved, and its query holds only the parameters the route
+     *     declares in `query`. The host keys the answer by exactly that request, so an answer
+     *     can never depend on anything the key leaves out and no viewer is ever
+     *     served another's view. A handler that needs to know the viewer for some
+     *     request answers [`crate::types::PluginHttpResponse::per_viewer`],
+     *     and the host then calls it with the full request, unshared.
+     */
+    SharedRead: {
+      /**
+       * Format: int64
+       * @description How long an answer is served before it is computed again, in
+       *     milliseconds: what a viewer may see late. At most
+       *     [`SharedRead::MAX_AGE_MS`].
+       */
+      max_age_ms: number;
+      /**
+       * @description The query parameters the handler reads. Every other parameter a
+       *     client sends is left out of the request the handler gets, so a client
+       *     varying the query is served the one answer and never makes the host
+       *     compute or keep another. At most [`SharedRead::MAX_QUERY`].
+       */
+      query?: string[];
+    };
+    /**
+     * @description A body the server keeps in storage (test case input and expected output),
+     *     as a response carries it. Content the store no longer holds is
+     *     [`StoredText::MissingFromStorage`], never an empty text, so a reader
+     *     cannot take lost content for an empty body and the rest of the response
+     *     still answers.
+     */
+    StoredText:
+      | {
+          /** @enum {string} */
+          state: 'text';
+          text: string;
+        }
+      | {
+          /** @enum {string} */
+          state: 'binary';
+        }
+      | {
+          /** @enum {string} */
+          state: 'missing_from_storage';
+        };
     SubmissionFileDto: {
       /**
        * @example #include <iostream>
@@ -5089,6 +5167,11 @@ export interface components {
        * @example 0
        */
       dlq_unresolved_count: number;
+      /**
+       * @description Live workers of another version, whose heartbeats this server cannot
+       *     read; empty while the queue is unreachable.
+       */
+      incompatible_workers: components['schemas']['IncompatibleWorker'][];
       /** @description Whether the fleet takes work, as this server's claim gate sees it. */
       intake: components['schemas']['FleetIntake'];
       /** @description Whether the worker list and queue depths below were read just now. */
@@ -5186,31 +5269,15 @@ export interface components {
       created_at: string;
       /** @example Basic case */
       description?: string | null;
-      /**
-       * @description The whole expected output; empty when [`Self::expected_output_is_binary`].
-       * @example 0 1
-       */
-      expected_output: string;
-      /** @description The expected output is binary, like [`Self::input_is_binary`]. */
-      expected_output_is_binary: boolean;
+      /** @description The whole expected output, like [`Self::input`]. */
+      expected_output: components['schemas']['StoredText'];
       /**
        * Format: int32
        * @example 1
        */
       id: number;
-      /**
-       * @description The whole input; empty when [`Self::input_is_binary`].
-       * @example 4
-       *     2 7 11 15
-       *     9
-       */
-      input: string;
-      /**
-       * @description The input is binary (not UTF-8, or holds a NUL): it is judged byte for
-       *     byte but has no text form, so it is not sent, and an editor leaves it
-       *     as it is.
-       */
-      input_is_binary: boolean;
+      /** @description The whole input. An editor leaves a binary or missing one as it is. */
+      input: components['schemas']['StoredText'];
       /**
        * @example 4
        *     2 7 11 15
@@ -5245,13 +5312,13 @@ export interface components {
     };
     TestCaseResultResponse: {
       checker_output?: string | null;
-      expected_output?: string | null;
+      expected_output?: components['schemas']['StoredText'] | null;
       /**
        * Format: int32
        * @example 1
        */
       id: number;
-      input?: string | null;
+      input?: components['schemas']['StoredText'] | null;
       /**
        * Format: int32
        * @example 256
@@ -5686,6 +5753,11 @@ export interface components {
       worker_id: string;
     };
     WorkersResponse: {
+      /**
+       * @description Live workers of another version, whose heartbeats this server cannot
+       *     read; empty while the queue is unreachable.
+       */
+      incompatible_workers: components['schemas']['IncompatibleWorker'][];
       /** @description Whether the worker list below was read just now. */
       queue_state: components['schemas']['QueueState'];
       /**
@@ -6986,6 +7058,15 @@ export interface operations {
       };
       /** @description Rate limited (RATE_LIMITED): too many failed sign-ins for this account from this address (`auth.login_failure_limit`, 10 a minute by default, counted across every server). Other accounts' failures never refuse a sign-in, and a successful sign-in clears the account's count. Includes Retry-After. */
       429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description This server's password checks are too far behind to check this one within half the request timeout (SIGN_IN_BUSY), as in a sign-in rush: nothing was checked or counted, and the same request succeeds after its Retry-After. */
+      503: {
         headers: {
           [name: string]: unknown;
         };

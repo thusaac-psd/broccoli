@@ -121,10 +121,25 @@ fn merged_plugins_dir() -> tempfile::TempDir {
 }
 
 pub(crate) async fn spawn_bracket_app() -> (TestApp, tempfile::TempDir) {
+    spawn_bracket_app_with(Timers::Background).await
+}
+
+/// Who delivers the plugin's timers in a bracket app.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Timers {
+    /// The dispatcher's loop, about once a second, as in production.
+    Background,
+    /// Only the test, with `tick_once` after it moves the clock: nothing
+    /// delivers a due timer behind its back while it reads the effects.
+    Manual,
+}
+
+pub(crate) async fn spawn_bracket_app_with(timers: Timers) -> (TestApp, tempfile::TempDir) {
     let tmp = merged_plugins_dir();
     let app = TestApp::spawn_with_plugins_and_options(SpawnOptions {
         plugins_dir: Some(tmp.path().to_path_buf()),
         start_dispatcher: true,
+        manual_timers: timers == Timers::Manual,
         // The judge fixture's `SYSTEM_ERROR` source always judges to
         // `SystemError`, so a reaper retry only re-judges it to the same
         // verdict, and can land after a test writes the submission's late

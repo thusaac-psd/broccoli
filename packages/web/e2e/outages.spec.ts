@@ -13,7 +13,10 @@ import registries from './fixture-registries.json' with { type: 'json' };
 // A plugin outage is temporary: what it closes or withholds is asked for
 // again, slowly, and opens or shows again once the plugin is back.
 
-const DISABLED_OUTAGE = { state: 'disabled', plugin_id: 'icpc' } as const;
+const DISABLED_OUTAGE = {
+  state: 'disabled',
+  plugin_id: 'alpha-rules',
+} as const;
 
 const headers = { date: new Date(NOW).toUTCString() };
 
@@ -80,7 +83,9 @@ test('a submission an outage withholds is asked for slowly, and shows its result
   await page.goto('/submissions/4');
   await expect(
     page
-      .getByText('Result unavailable while its contest plugin icpc is disabled')
+      .getByText(
+        'Result unavailable while its contest plugin alpha-rules is disabled',
+      )
       .first(),
   ).toBeVisible();
 
@@ -127,7 +132,7 @@ test('a contest problem closed by an outage opens for submitting once the plugin
   await expect(
     page
       .getByText(
-        'Results for this contest are unavailable while its plugin icpc is disabled.',
+        'Results for this contest are unavailable while its plugin alpha-rules is disabled.',
       )
       .first(),
   ).toBeVisible();
@@ -154,7 +159,7 @@ test('a practice problem closed by an outage opens for submitting once the plugi
           ...problem(1),
           plugin_outage: DISABLED_OUTAGE,
           closed_by: {
-            plugin_id: 'icpc',
+            plugin_id: 'alpha-rules',
             provides: 'contest_type',
             reason: 'disabled',
           },
@@ -175,7 +180,7 @@ test('a practice problem closed by an outage opens for submitting once the plugi
 // problem's evaluator as much as its contest type's plugin. The page says
 // which one, once, and offers no Submit the server would refuse.
 const EVALUATOR_CLOSED = {
-  plugin_id: 'batch-evaluator',
+  plugin_id: 'alpha-evaluator',
   provides: 'problem_type',
   reason: 'disabled',
 } as const;
@@ -204,7 +209,7 @@ for (const [name, path, api] of [
     await page.goto(path);
     await expect(
       page.getByText(
-        'Submitting is unavailable while batch-evaluator, the plugin that evaluates this problem, is disabled.',
+        'Submitting is unavailable while alpha-evaluator, the plugin that evaluates this problem, is disabled.',
       ),
     ).toHaveCount(1);
     await expect(page.getByRole('button', { name: 'Submit' })).toHaveCount(0);
@@ -221,18 +226,18 @@ for (const [name, path, api] of [
 // A parked submission names what parks it, as the server records it: the
 // plugin's role and the plugin itself, by its translated name where its pack
 // gives one and by its id where none does.
-for (const [name, locale, plugins, parkedBy, label] of [
+for (const [name, locale, translations, parkedBy, label] of [
   [
     'its contest type plugin, by its translated name',
     'zh-CN',
-    ['icpc'],
-    { plugin_id: 'icpc', provides: 'contest_type', reason: 'disabled' },
-    '等待中：其比赛插件「ICPC 赛制」已被禁用',
+    { 'zh-CN': { 'plugin.alpha-rules.name': 'Alpha 赛制' } },
+    { plugin_id: 'alpha-rules', provides: 'contest_type', reason: 'disabled' },
+    '等待中：其比赛插件「Alpha 赛制」已被禁用',
   ],
   [
     'its evaluator plugin, by its id when no pack names it',
     'en',
-    [],
+    {},
     { plugin_id: 'some-plugin', provides: 'problem_type', reason: 'disabled' },
     'Waiting: its evaluator plugin some-plugin is disabled',
   ],
@@ -242,7 +247,7 @@ for (const [name, locale, plugins, parkedBy, label] of [
       (l) => localStorage.setItem('broccoli-locale', l),
       locale,
     );
-    await mockApi(page, 'contestant', { plugins: [...plugins] });
+    await mockApi(page, 'contestant', { translations });
     await answerGets(page, /\/api\/v1\/submissions\/4(\?|$)/, () => ({
       ...submission(4, 2, 'Accepted'),
       status: 'Queued',
@@ -264,7 +269,7 @@ for (const [name, locale, plugins, parkedBy, label] of [
 // problem says so before any code is written, naming the plugin, and never
 // falls back to a plain-text editor whose submit the server refuses.
 const LANGUAGES_CLOSED = {
-  plugin_id: 'standard-languages',
+  plugin_id: 'alpha-languages',
   provides: 'language',
   reason: 'disabled',
 } as const;
@@ -288,7 +293,7 @@ test('a problem whose every language is closed names the language plugin and off
   await page.goto('/problems/1?tab=coding');
   await expect(
     page.getByText(
-      "Submitting is unavailable while standard-languages, the plugin for this problem's language, is disabled.",
+      "Submitting is unavailable while alpha-languages, the plugin for this problem's language, is disabled.",
     ),
   ).toBeVisible();
   await expect(page.getByRole('button', { name: 'Submit' })).toHaveCount(0);
@@ -382,7 +387,7 @@ for (const [name, path, api, submitApi, code] of [
       enabled ? registries : { ...registries, languages: [] },
     );
     await page.goto(path);
-    await expect(page.getByText(/standard-languages/).first()).toBeVisible();
+    await expect(page.getByText(/alpha-languages/).first()).toBeVisible();
     await expect(page.getByRole('button', { name: 'Submit' })).toHaveCount(0);
 
     enabled = true;
@@ -416,7 +421,7 @@ for (const [name, path, api, submitApi, code] of [
         json: {
           code,
           message: 'refused',
-          details: { plugin_id: 'standard-languages' },
+          details: { plugin_id: 'alpha-languages' },
         },
       });
     });
@@ -424,7 +429,7 @@ for (const [name, path, api, submitApi, code] of [
     await page.getByRole('button', { name: 'Submit' }).click();
     await expect(page.getByRole('button', { name: 'Submit' })).toHaveCount(0);
     await expect(
-      page.getByRole('status').filter({ hasText: 'standard-languages' }),
+      page.getByRole('status').filter({ hasText: 'alpha-languages' }),
     ).toBeVisible();
   });
 }
@@ -455,13 +460,13 @@ test('a practice problem whose contest plugin is not loaded here says so and reo
       ? problem(1)
       : {
           ...problem(1),
-          plugin_outage: { state: 'not_loaded_here', plugin_id: 'icpc' },
+          plugin_outage: { state: 'not_loaded_here', plugin_id: 'alpha-rules' },
         },
   );
   await page.goto('/problems/1?tab=coding');
   await expect(
     page.getByText(
-      'Submitting is unavailable here: its contest plugin icpc is not loaded on this server. Try again in a moment, on a server that serves it.',
+      'Submitting is unavailable here: its contest plugin alpha-rules is not loaded on this server. Try again in a moment, on a server that serves it.',
     ),
   ).toBeVisible();
   await expect(page.getByRole('button', { name: 'Submit' })).toHaveCount(0);

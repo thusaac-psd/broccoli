@@ -18,6 +18,11 @@ export function useIcpcApi() {
       getStandings: (contestId: number) =>
         api.get<StandingsResponse>(`${ROUTES}/contests/${contestId}/standings`),
 
+      getOwnStanding: (contestId: number) =>
+        api.get<StandingsResponse>(
+          `${ROUTES}/contests/${contestId}/standings/own`,
+        ),
+
       reveal: (contestId: number) =>
         api.post<{ revealed: boolean }>(
           `${ROUTES}/contests/${contestId}/reveal`,
