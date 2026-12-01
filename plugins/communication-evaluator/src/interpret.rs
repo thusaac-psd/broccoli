@@ -149,18 +149,6 @@ pub fn interpret_result(
         }
     }
 
-    // A contestant the host killed from outside, with none of its limits
-    // reached, tells nothing of the submission: judged again.
-    if let Some(i) = contestants
-        .iter()
-        .position(|run| RunOutcome::of(run) == RunOutcome::KilledOutside)
-    {
-        return outcome(
-            Verdict::SystemError,
-            format!("Contestant {i} was killed from outside the sandbox"),
-        );
-    }
-
     // A contestant that ran out of wall-clock time while the manager spent
     // at least as long on its own CPU waited on a manager too slow for the
     // problem's limits: every attempt fails alike.
@@ -260,7 +248,7 @@ fn contestant_failure(
     time_limit_ms: i32,
 ) -> Option<(Verdict, String)> {
     let sandbox = &run.sandbox_result;
-    match RunOutcome::of(run) {
+    match RunOutcome::of_contestant(run) {
         RunOutcome::Stopped if sandbox.time_used * 1000.0 > f64::from(time_limit_ms) => Some((
             Verdict::TimeLimitExceeded,
             format!("Time limit exceeded (contestant {i})"),
@@ -269,7 +257,6 @@ fn contestant_failure(
         | RunOutcome::Stopped
         | RunOutcome::ReaderGone
         | RunOutcome::SandboxFault
-        | RunOutcome::KilledOutside
         | RunOutcome::NotRun => None,
         RunOutcome::MemoryLimitExceeded => Some((
             Verdict::MemoryLimitExceeded,
@@ -282,7 +269,9 @@ fn contestant_failure(
             Verdict::TimeLimitExceeded,
             format!("Time limit exceeded (contestant {i})"),
         )),
-        RunOutcome::Signaled(_) => Some((
+        // `of_contestant` gives no `KilledOutside`: a contestant's SIGKILL
+        // with no limit reached is its own signal.
+        RunOutcome::Signaled(_) | RunOutcome::KilledOutside => Some((
             Verdict::RuntimeError,
             format!("Signal received (contestant {i}): {}", sandbox.message),
         )),
@@ -1478,7 +1467,7 @@ mod tests {
                 },
             ),
             (
-                "is killed outside",
+                "kills itself",
                 ended(SandboxStatus::Signaled, None, Some(9)),
             ),
             ("is stopped past its time limit", stopped_past_its_limit),
@@ -1487,14 +1476,14 @@ mod tests {
         // failure. "SE" alone is judged again.
         #[rustfmt::skip]
         let expected: [[&str; 9]; 7] = [
-            // exits  stopped late   crash  tle    idle   mle    killed stopped past
-            ["AC",   "AC",   "AC",   "RE",  "TLE", "TLE", "MLE", "SE",  "TLE"], // decides AC
-            ["WA",   "WA",   "WA",   "RE",  "TLE", "TLE", "MLE", "SE",  "TLE"], // decides WA
-            ["PF",   "PF",   "PF",   "RE",  "TLE", "TLE", "MLE", "SE",  "TLE"], // crashes
+            // exits  stopped late   crash  tle    idle   mle    sigkill stopped past
+            ["AC",   "AC",   "AC",   "RE",  "TLE", "TLE", "MLE", "RE",  "TLE"], // decides AC
+            ["WA",   "WA",   "WA",   "RE",  "TLE", "TLE", "MLE", "RE",  "TLE"], // decides WA
+            ["PF",   "PF",   "PF",   "RE",  "TLE", "TLE", "MLE", "RE",  "TLE"], // crashes
             ["SE",   "SE",   "SE",   "SE",  "SE",  "SE",  "SE",  "SE",  "SE"],  // killed outside
-            ["PF",   "PF",   "PF",   "RE",  "TLE", "TLE", "MLE", "SE",  "TLE"], // times out
-            ["PF",   "PF",   "PF",   "RE",  "TLE", "TLE", "MLE", "SE",  "TLE"], // no score
-            ["WA",   "WA",   "WA",   "RE",  "TLE", "TLE", "MLE", "SE",  "TLE"], // left
+            ["PF",   "PF",   "PF",   "RE",  "TLE", "TLE", "MLE", "RE",  "TLE"], // times out
+            ["PF",   "PF",   "PF",   "RE",  "TLE", "TLE", "MLE", "RE",  "TLE"], // no score
+            ["WA",   "WA",   "WA",   "RE",  "TLE", "TLE", "MLE", "RE",  "TLE"], // left
         ];
         let mut wrong = Vec::new();
         for (m, (manager_name, manager_run)) in managers.iter().enumerate() {

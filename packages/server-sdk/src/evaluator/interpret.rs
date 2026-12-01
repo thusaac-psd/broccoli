@@ -247,7 +247,7 @@ pub(crate) fn precheck_verdict(
         });
     };
     let sandbox = &exec.sandbox_result;
-    let (verdict, message) = match RunOutcome::of(exec) {
+    let (verdict, message) = match RunOutcome::of_contestant(exec) {
         // The checker stopped reading and has its verdict. A batch operation
         // names no arbiter, so nothing stops its solution.
         RunOutcome::Exited | RunOutcome::ReaderGone | RunOutcome::Stopped => return None,
@@ -279,11 +279,11 @@ pub(crate) fn precheck_verdict(
                 extract_time_used(result).map_or("?".into(), |t| t.to_string())
             ),
         ),
-        RunOutcome::KilledOutside => (
-            Verdict::SystemError,
-            "The solution was killed from outside the sandbox".to_string(),
-        ),
-        RunOutcome::Signaled(_) => (Verdict::RuntimeError, sandbox.message.clone()),
+        // `of_contestant` gives no `KilledOutside`: a solution's SIGKILL with
+        // no limit reached is its own signal.
+        RunOutcome::Signaled(_) | RunOutcome::KilledOutside => {
+            (Verdict::RuntimeError, sandbox.message.clone())
+        }
         RunOutcome::NonZeroExit(code) => (Verdict::RuntimeError, format!("Exit code: {code}")),
     };
     Some(TestCaseVerdict {
@@ -625,6 +625,26 @@ mod tests {
                 status: "SG".into(),
                 sandbox_status: SandboxStatus::Signaled,
                 message: "Caught fatal signal 11".into(),
+                ..Default::default()
+            },
+        );
+        let v = precheck_verdict(1, &op(vec![("exec", exec)])).unwrap();
+        assert_eq!(v.verdict, Verdict::RuntimeError);
+    }
+
+    /// A solution that SIGKILLs itself reached none of its limits, and only
+    /// an OOM kill reaches it from outside (as `cg_oom_killed`): the kill is
+    /// its own, and judging it again would only repeat it.
+    #[test]
+    fn precheck_a_solution_that_kills_itself_is_a_runtime_error() {
+        let exec = task(
+            false,
+            ExecutionResult {
+                exit_code: None,
+                signal: Some(9),
+                status: "SG".into(),
+                sandbox_status: SandboxStatus::Signaled,
+                message: "Caught fatal signal 9".into(),
                 ..Default::default()
             },
         );

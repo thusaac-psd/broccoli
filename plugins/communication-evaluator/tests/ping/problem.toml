@@ -199,6 +199,12 @@ verdict = "RuntimeError"
 why = "aborts before its first answer"
 
 [[solution]]
+file = "solutions/kills-itself.cpp"
+language = "cpp"
+verdict = "RuntimeError"
+why = "sends itself SIGKILL before its first answer, with none of its limits reached"
+
+[[solution]]
 file = "solutions/compile-error.cpp"
 language = "cpp"
 verdict = "CompileError"

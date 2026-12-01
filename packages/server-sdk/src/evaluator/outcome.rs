@@ -44,6 +44,13 @@ impl CompileOutcome {
                     .to_string(),
             };
         }
+        // The compiler is the process the memory limit kills: the source asks
+        // more memory of it than a compile may take, on every attempt alike.
+        if sandbox.cg_oom_killed {
+            return Self::Rejected {
+                diagnostics: "Compilation exceeded its memory limit".to_string(),
+            };
+        }
         match sandbox.sandbox_status {
             SandboxStatus::TimedOut => {
                 return Self::Rejected {
@@ -133,9 +140,10 @@ pub enum RunOutcome {
     /// is its own failure, [`RunOutcome::Signaled`].
     ReaderGone,
     /// SIGKILL with none of its limits reached and not stopped by the
-    /// worker: something outside the sandbox killed it (the machine's OOM
-    /// killer, an operator). What it would have done is unknown, so the
-    /// platform judges it again.
+    /// worker: for a trusted program (a manager, a checker), something
+    /// outside the sandbox killed it, so what it would have done is unknown
+    /// and the platform judges it again. A submission's own program is
+    /// classified with [`RunOutcome::of_contestant`], which never gives this.
     KilledOutside,
     /// A signal terminated it.
     Signaled(Option<i32>),
@@ -148,9 +156,11 @@ impl RunOutcome {
     pub fn of(step: &TaskExecutionResult) -> Self {
         let sandbox = &step.sandbox_result;
         match sandbox.sandbox_status {
-            _ if sandbox.stopped => Self::Stopped,
             SandboxStatus::InternalError => Self::SandboxFault,
+            // An OOM kill is the program's own ending, even when the stop
+            // reached it in the same pass of the keeper.
             _ if sandbox.cg_oom_killed => Self::MemoryLimitExceeded,
+            _ if sandbox.stopped => Self::Stopped,
             SandboxStatus::TimedOut | SandboxStatus::WallTimedOut => Self::TimedOut,
             SandboxStatus::Signaled
                 if sandbox.signal == Some(SIGPIPE) && sandbox.reader_finished =>
@@ -167,64 +177,124 @@ impl RunOutcome {
     }
 }
 
+impl RunOutcome {
+    /// Classify a run step of the submission's own program. Nothing outside
+    /// the sandbox kills it except the OOM killer, which reports as
+    /// `cg_oom_killed`, so a SIGKILL with none of its limits reached is the
+    /// program's own (`raise(SIGKILL)`, `kill -9 $$`): a runtime error, the
+    /// same on every attempt. [`RunOutcome::KilledOutside`] stays for the
+    /// trusted programs beside it, such as a manager or a checker.
+    pub fn of_contestant(step: &TaskExecutionResult) -> Self {
+        match Self::of(step) {
+            Self::KilledOutside => Self::Signaled(Some(SIGKILL)),
+            outcome => outcome,
+        }
+    }
+}
+
 fn nonempty(s: &str) -> Option<&str> {
     (!s.trim().is_empty()).then_some(s)
 }
 
-/// Whether a **failed compile step's** captured output is the signature of an
-/// infrastructure fault rather than a genuine, diagnosable source error.
+/// Whether a **failed compile step's** captured output says the toolchain
+/// could not run, rather than that it rejected the source.
 ///
-/// A real source rejection from any supported compiler (gcc/g++/javac/py_compile)
-/// names the offending construct: `error: expected ';'`, a `SyntaxError`
-/// traceback, and so on. It never reports that the toolchain itself could not
-/// start. When a compile step fails under host pressure the driver instead emits
-/// an OS/runtime fault. Observed under a Java burst: the `javac` JVM cannot spawn
-/// its helper threads and prints
+/// A compiler echoes the source it rejects, so a marker counts only when two
+/// things hold:
 ///
-/// ```text
-/// [0.028s][warning][os,thread] Failed to start thread "Unknown thread" -
-///     pthread_create failed (EAGAIN) for attributes: stacksize: 1024k ...
-/// Error occurred during initialization of VM
-/// java.lang.OutOfMemoryError: unable to create native thread: possibly out of
-///     memory or process/resource limits reached
-/// ```
+/// - No line is a source-positioned diagnostic (`main.cpp:3:5: `,
+///   `Main.java:3: `, `File "solution.py", line 3`, ` --> main.rs:3:5`,
+///   `solution.pas(3,5) `). Every compile error has one; a toolchain that
+///   failed to start has none.
+/// - A line has the exact shape its runtime prints when it cannot start: the
+///   JVM's thread and memory failures (javac and kotlinc are JVMs), the Go
+///   runtime refused a thread, or a C/C++ driver that could not start its
+///   backend.
 ///
-/// then exits non-zero -- indistinguishable from a source `CompileError` by exit
-/// code alone, but it is transient infrastructure (per-uid `RLIMIT_NPROC` /
-/// thread exhaustion), not the contestant's fault. The C/C++ drivers show the
-/// same class of fault when they cannot fork their backend (`cannot execute
-/// 'cc1'`, `Resource temporarily unavailable`, `Cannot allocate memory`).
-///
-/// Classifying these as a terminal `CompileError` pins a permanent wrong verdict
-/// on valid code; classifying them as a retryable `SystemError` lets the server's
-/// SystemError-retry reaper requeue the judgement so it self-heals once pressure
-/// clears. Every marker below only appears when the *compiler process itself*
-/// failed to run -- none is producible by a compiler diagnosing submitted source
-/// -- so this is safe against demoting a real `CompileError` to infra on the
-/// compile path. Match is case-insensitive.
+/// Such a failure is transient host pressure (thread or process exhaustion),
+/// so the platform judges it again instead of pinning a compile error on
+/// valid code.
 fn compile_output_is_infra_fault(output: &str) -> bool {
-    const MARKERS: &[&str] = &[
-        // A JVM (javac is itself a Java program) that cannot create its native
-        // threads or otherwise initialize under thread/memory pressure.
-        "unable to create native thread",
-        "failed to start thread",
-        "failed to start the native thread",
-        "pthread_create failed",
+    let lines = || {
+        output
+            .lines()
+            .map(|line| line.trim_start().to_ascii_lowercase())
+    };
+    !lines().any(|line| is_source_positioned(&line))
+        && lines().any(|line| is_toolchain_failure(&line))
+}
+
+/// A line the runtime prints, lower-cased and trimmed at the start, when the
+/// toolchain itself cannot run.
+fn is_toolchain_failure(line: &str) -> bool {
+    const LINE_STARTS: &[&str] = &[
+        // The JVM cannot create its threads or reserve its memory.
         "error occurred during initialization of vm",
-        "cannot create gc thread",
-        "insufficient memory for the java runtime environment",
-        // The Go runtime (the `go` command or the compiler it starts) refused
-        // a thread: `go build` reports it as the compiler's exit status.
-        "failed to create new os thread",
-        // Native allocation / fork-exec failures shared by the C/C++ drivers and
-        // the interpreters (strerror(ENOMEM)/strerror(EAGAIN) text, driver fork).
-        "cannot allocate memory",
-        "resource temporarily unavailable",
-        "cannot fork",
-        "out of system resources",
+        "java.lang.outofmemoryerror: unable to create native thread",
+        "# there is insufficient memory for the java runtime environment",
+        // The Go runtime (the `go` command or the compiler it starts) was
+        // refused a thread.
+        "runtime: failed to create new os thread",
+        "fatal error: newosproc",
     ];
-    let haystack = output.to_ascii_lowercase();
-    MARKERS.iter().any(|marker| haystack.contains(marker))
+    // A C/C++ driver that could not start its compiler proper.
+    const DRIVERS: &[&str] = &["gcc", "g++", "cc", "c++"];
+    const DRIVER_FAILURES: &[&str] = &["cannot execute", "cannot fork", "vfork:", "fork:"];
+    if LINE_STARTS.iter().any(|start| line.starts_with(start)) {
+        return true;
+    }
+    // `Exception in thread "main" java.lang.OutOfMemoryError: unable to create native thread`
+    if line.starts_with("exception in thread ")
+        && line.contains(" java.lang.outofmemoryerror: unable to create native thread")
+    {
+        return true;
+    }
+    // `[0.028s][warning][os,thread] Failed to start thread ...`
+    if line.starts_with('[') && line.contains("][warning][os,thread] failed to start") {
+        return true;
+    }
+    if let Some((driver, rest)) = line.split_once(": fatal error: ") {
+        return DRIVERS.contains(&driver)
+            && DRIVER_FAILURES
+                .iter()
+                .any(|failure| rest.starts_with(failure));
+    }
+    false
+}
+
+/// Whether a line, lower-cased and trimmed at the start, names a place in a
+/// source file, as a compiler's diagnostic does.
+fn is_source_positioned(line: &str) -> bool {
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    // Python: `File "solution.py", line 3`.
+    if line.starts_with("file \"") && line.contains("\", line ") {
+        return true;
+    }
+    // rustc: `--> main.rs:3:5`.
+    if let Some(place) = line.strip_prefix("--> ") {
+        return place.split(':').nth(1).is_some_and(digits);
+    }
+    // gcc, clang, javac, kotlinc, go: `<file>:<line>:` or `<file>:<line>:<col>:`.
+    let mut parts = line.splitn(4, ':');
+    if let (Some(file), Some(line_no), Some(rest)) = (parts.next(), parts.next(), parts.next())
+        && !file.is_empty()
+        && !file.contains(char::is_whitespace)
+        && digits(line_no)
+        && (rest.is_empty() || rest.starts_with(' ') || digits(rest))
+    {
+        return true;
+    }
+    // fpc: `<file>(<line>,<col>) `.
+    if let Some((file, rest)) = line.split_once('(')
+        && !file.is_empty()
+        && !file.contains(char::is_whitespace)
+        && let Some((place, after)) = rest.split_once(')')
+        && after.starts_with(' ')
+        && let Some((line_no, col)) = place.split_once(',')
+    {
+        return digits(line_no) && digits(col);
+    }
+    false
 }
 
 #[cfg(test)]
@@ -480,6 +550,112 @@ mod tests {
             RunOutcome::of(&step(false, oom)),
             RunOutcome::MemoryLimitExceeded
         );
+    }
+
+    #[test]
+    fn a_contestants_sigkill_with_no_limit_reached_is_its_own() {
+        assert_eq!(
+            RunOutcome::of_contestant(&step(false, signaled_like_sigkill())),
+            RunOutcome::Signaled(Some(9))
+        );
+        let oom = ExecutionResult {
+            cg_oom_killed: true,
+            ..signaled_like_sigkill()
+        };
+        assert_eq!(
+            RunOutcome::of_contestant(&step(false, oom)),
+            RunOutcome::MemoryLimitExceeded
+        );
+    }
+
+    /// An OOM kill and the stop can land in the same pass of the keeper: the
+    /// program's own ending decides.
+    #[test]
+    fn an_oom_kill_outranks_the_stop() {
+        let both = ExecutionResult {
+            cg_oom_killed: true,
+            stopped: true,
+            ..signaled_like_sigkill()
+        };
+        assert_eq!(
+            RunOutcome::of(&step(false, both)),
+            RunOutcome::MemoryLimitExceeded
+        );
+    }
+
+    /// A compiler echoes the source it rejects, so a marker the source spells
+    /// out sits beside a diagnostic that names a file and line.
+    #[test]
+    fn a_source_that_spells_out_a_marker_is_rejected() {
+        let echoes = [
+            "main.cpp:1:2: error: #error cannot allocate memory\n    1 | #error cannot allocate memory\n      |  ^~~~~",
+            "main.cpp:1:2: error: #error Resource temporarily unavailable",
+            "main.cpp:1:2: error: #error Error occurred during initialization of VM",
+            "./main.go:3:8: package failed to create new os thread is not in std (/usr/lib/go-1.13/src/failed to create new os thread)",
+            "./main.go:5:2: runtime: failed to create new OS thread\n./main.go:5:2: syntax error",
+            "Main.java:3: error: not a statement\nError occurred during initialization of VM\n^",
+            "Main.java:1: error: class, interface, or enum expected\njava.lang.OutOfMemoryError: unable to create native thread\n^",
+            "  File \"solution.py\", line 1\n    pthread_create failed (EAGAIN)\n                  ^\nSyntaxError: invalid syntax",
+            "solution.pas(1,1) Fatal: Syntax error, \"BEGIN\" expected but \"identifier CANNOT\" found\ncannot fork",
+            "error: expected item, found `g`\n --> solution.rs:1:1\n  |\n1 | g++: fatal error: cannot execute 'cc1'",
+        ];
+        for output in echoes {
+            assert!(
+                matches!(
+                    CompileOutcome::of(&step(false, exited(1, output))),
+                    CompileOutcome::Rejected { .. }
+                ),
+                "{output}"
+            );
+        }
+    }
+
+    /// A marker counts only in the line shape its runtime prints, not
+    /// anywhere in the output.
+    #[test]
+    fn a_marker_counts_only_in_the_shape_its_runtime_prints() {
+        for output in [
+            "note: cannot allocate memory",
+            "warning: Resource temporarily unavailable",
+            "something says: failed to create new os thread",
+        ] {
+            assert!(
+                matches!(
+                    CompileOutcome::of(&step(false, exited(1, output))),
+                    CompileOutcome::Rejected { .. }
+                ),
+                "{output}"
+            );
+        }
+        for output in [
+            "[0.028s][warning][os,thread] Failed to start thread \"Unknown thread\" - pthread_create failed (EAGAIN) for attributes: stacksize: 1024k\n#\n# There is insufficient memory for the Java Runtime Environment to continue.",
+            "Exception in thread \"main\" java.lang.OutOfMemoryError: unable to create native thread: possibly out of memory",
+            "g++: fatal error: cannot fork: Resource temporarily unavailable\ncompilation terminated.",
+            "gcc: fatal error: vfork: Resource temporarily unavailable",
+        ] {
+            assert!(
+                matches!(
+                    CompileOutcome::of(&step(false, exited(1, output))),
+                    CompileOutcome::Fault { .. }
+                ),
+                "{output}"
+            );
+        }
+    }
+
+    /// The compiler (rustc, fpc, a Python byte-compile) is the process the
+    /// memory limit kills, so a source that makes it blow its memory asks
+    /// more than a compile may take, on every attempt alike.
+    #[test]
+    fn a_compile_killed_for_memory_is_rejected() {
+        let oom = ExecutionResult {
+            cg_oom_killed: true,
+            ..signaled_like_sigkill()
+        };
+        assert!(matches!(
+            CompileOutcome::of(&step(false, oom)),
+            CompileOutcome::Rejected { .. }
+        ));
     }
 
     fn signaled_like_sigkill() -> ExecutionResult {
