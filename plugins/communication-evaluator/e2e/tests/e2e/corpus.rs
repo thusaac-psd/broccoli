@@ -556,6 +556,27 @@ async fn judged(
     }
 }
 
+/// A test case's stderr, as the failure detail shows it: its first lines,
+/// bounded, or nothing when it has none.
+fn stderr_detail(stderr: &Value) -> String {
+    const MAX_CHARS: usize = 600;
+    const MAX_LINES: usize = 8;
+    let stderr = stderr.as_str().unwrap_or_default().trim();
+    if stderr.is_empty() {
+        return String::new();
+    }
+    let joined = stderr
+        .lines()
+        .take(MAX_LINES)
+        .collect::<Vec<_>>()
+        .join(" / ");
+    let mut shown: String = joined.chars().take(MAX_CHARS).collect();
+    if stderr.lines().count() > MAX_LINES || joined.chars().count() > MAX_CHARS {
+        shown.push_str(" ...");
+    }
+    format!(" [stderr: {shown}]")
+}
+
 /// Whether `got` is the outcome `solution` names on `spec`'s problem.
 fn matches(solution: &Solution, got: &Judged) -> bool {
     // A failure of the problem's own stands as a system error, which the
@@ -695,7 +716,7 @@ pub async fn judge(name: &str, rows: Rows) -> Vec<String> {
                 got.rows
                     .iter()
                     .map(|r| format!(
-                        "#{} {} {}ms: {}",
+                        "#{} {} {}ms: {}{}",
                         r["test_case_id"],
                         r["verdict"].as_str().unwrap_or_default(),
                         r["time_used"],
@@ -704,7 +725,8 @@ pub async fn judge(name: &str, rows: Rows) -> Vec<String> {
                             .unwrap_or_default()
                             .lines()
                             .next()
-                            .unwrap_or_default()
+                            .unwrap_or_default(),
+                        stderr_detail(&r["stderr"]),
                     ))
                     .collect::<Vec<_>>()
                     .join("; "),
