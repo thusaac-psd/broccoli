@@ -1,7 +1,7 @@
 # The A+B workload: three problems and their solutions, each solution judged
 # once for correctness and then submitted in proportion to its `weight` under
 # load. A scenario is data: `broccoli-stress-test --scenario <dir>` runs any
-# directory holding a `scenario.toml` (see ../README.md for the format), and
+# directory holding a `scenario.toml` (see ../../README.md for the format), and
 # this one is built into the binary as the scenario it runs by default.
 #
 # The identifiers are the server's: `problem_type`, a solution's `language`

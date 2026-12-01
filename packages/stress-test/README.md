@@ -120,10 +120,10 @@ problem within the contest; otherwise the lowest-position problem is chosen.
 
 ### What the test creates and tears down
 
-The stress test creates 9 problems titled `stress-test:<scenario-id>` plus one
-test case per problem. After every run it deletes them unconditionally
-(best-effort). Failures here surface as warnings and exit code `5` rather than
-`0`, but never flip a passing run to FAIL.
+The stress test creates the scenario's problems, titled
+`stress-test:<problem-id>`, with their test cases. After every run it deletes
+them unconditionally (best-effort). Failures here surface as warnings and exit
+code `5` rather than `0`, but never flip a passing run to FAIL.
 
 To inspect what's left after a run, pass `--keep-fixtures`. The summary will
 then list the resource ids.
@@ -186,15 +186,102 @@ for these runs.
 ### Scenarios
 
 A run's workload is a scenario: a directory holding a `scenario.toml` and the
-solution files it names. Each `[[case]]` is a problem with one test case and a
-solution with the `(expected_status, expected_verdict)` it must get, plus its
-`load_weight` in the load mix (`0` keeps it out); `[defaults]` fills what a case
-leaves out, and `[scoreboards]` gives each contest type's scoreboard route for
-the mixed profile. [`scenarios/ab`](scenarios/ab/scenario.toml) is the built-in
-A+B scenario, embedded in the binary by `build.rs`; `--scenario <dir>` (and
-`perf --scenario-dir <dir>`) runs another one, such as a plugin's own. To add a
-case to the built-in one, drop its solution under `scenarios/ab/` and add a
-`[[case]]`: no code changes.
+files it names, every path relative to that directory.
+[`scenarios/ab`](scenarios/ab/scenario.toml) is the built-in A+B scenario,
+embedded in the binary by `build.rs`; `--scenario <dir>` (and
+`perf --scenario-dir <dir>`) runs another one, such as
+[`plugins/e2e-support/scenarios/contest-day`](../../plugins/e2e-support/scenarios/contest-day/scenario.toml),
+a whole contest day. Adding a problem, a solution or a contest is a data change:
+the code names no contest type, problem type, language, checker format or
+plugin.
+
+```toml
+seed = 1                      # the workload's mix, unless --seed
+problem_type = "batch"        # unless a problem or --problem-type says
+contest_type = "icpc"         # the default profiles' contest type, unless --contest-type
+
+[defaults]                    # what a problem leaves out
+time_limit_ms = 2000
+memory_limit_kb = 262144
+checker_format = "exact"
+
+[scoreboards]                 # the route the mixed profile polls, by contest type
+icpc = "/api/v1/p/icpc/api/plugins/icpc/contests/{contest_id}/standings"
+
+[[problem]]
+id = "sum"
+title = "Sum"
+problem_type = "batch"        # optional, as are the [defaults] fields
+# Its tests, one of:
+test = [{ input = "1 2\n", output = "3\n" }]                # inline
+tests = "sum/tests"           # a directory of <name>.in and <name>.ans (or .out) pairs
+generate = { count = 70, input = ["python3", "sum/gen.py", "{index}"], answer = ["python3", "sum/answer.py"] }
+# Files uploaded as config blobs before the configs are written.
+upload = [{ name = "manager", path = "sum/manager.cpp" }]
+# Files linked into a language's programs.
+additional_file = [{ language = "cpp", name = "grader.cpp", path = "sum/grader.cpp" }]
+submission_format = { cpp = ["solution.cpp"] }               # optional
+
+[[problem.config]]            # a plugin config at the problem's scope
+plugin = "communication-evaluator"
+namespace = "communication"
+value = { manager_sources = ["{{upload.manager}}"] }
+
+[[problem.solution]]
+id = "sum-ac"
+language = "cpp"
+files = [{ name = "solution.cpp", path = "sum/ac.cpp" }]
+expected_status = "Judged"
+expected_verdict = "Accepted"
+weight = 25                   # its share of the mix; 0 judges it only for correctness
+
+[[contest]]                   # for the workload command
+id = "day"
+contest_type = "ioi"
+problems = ["sum"]
+contestants = 5000
+weight = 1                    # its share of the arrivals
+
+[[contest.config]]            # a plugin config at the contest's scope, or with
+plugin = "ioi"                # `problem`, at that contest problem's
+namespace = "task"
+problem = "sum"
+value = { subtasks = [{ name = "All", scoring_method = "group_min", max_score = 100.0, test_cases = ["1", "2"] }] }
+
+[arrivals]                    # submissions per modeled second, piecewise
+phase = [{ until_s = 1800, rate = 3.0 }, { until_s = 18000, rate = 1.2 }]
+```
+
+A generated test's input is the standard output of `input`, run in the scenario
+directory with `{index}` the test's index from 1; its expected output is that of
+`answer` given the input, or empty without one. A test is labeled by its file's
+stem in a directory and by its index otherwise, so a subtask names tests by
+those labels. In a config value, `"{{upload.NAME}}"` becomes the uploaded file's
+`{ filename, hash }` and `"{{upload.NAME.hash}}"` its hash.
+
+The default profiles create the problems, judge every solution once
+(correctness) and submit them in proportion to their weights (load).
+
+### A contest day
+
+`workload` runs a scenario's contests: it creates its problems, uploads and
+configs, creates each contest with its problems and configs, enrolls its
+contestants (contestant `i` is one user in every contest that enrolls more than
+`i`), and replays `[arrivals]` as contest submissions, each a seeded pick of
+contest, contestant, problem and solution, checking every verdict. It exits `0`
+when every submission got its expected verdict and `1` otherwise.
+
+```sh
+broccoli-stress-test workload --url ... --admin-username ... --admin-password ... \
+    --scenario plugins/e2e-support/scenarios/contest-day --time-scale 0.1
+```
+
+`--time-scale` is real seconds per modeled second (`0` submits as fast as
+`--concurrency` allows). `--max-contestants`, `--max-arrivals` and
+`--skip-expected <VERDICT>` cut a smaller run from the same data: the cut keeps
+the arrivals' shape, and on a sandbox that enforces no limits the time and
+memory limit solutions are left out. `plugin-e2e-support`'s `contest_day` test
+runs such a cut against the shipped plugins in process.
 
 ### Module layout
 

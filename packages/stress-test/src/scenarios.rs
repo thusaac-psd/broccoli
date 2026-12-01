@@ -2,7 +2,7 @@
 //!
 //! A scenario is a directory holding a `scenario.toml` and the files it names
 //! (see `scenarios/ab/scenario.toml` for a small one and
-//! `scenarios/README.md` for the format). It declares, all as data:
+//! the stress test's README for the format). It declares, all as data:
 //!
 //! - `[[problem]]`: a problem's fields, its test cases (inline or a directory
 //!   of `<name>.in` / `<name>.ans` pairs), files to upload as config blobs,
