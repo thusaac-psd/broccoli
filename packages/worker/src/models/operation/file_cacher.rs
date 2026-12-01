@@ -112,19 +112,43 @@ fn ensure_world_readable(path: &Path) {
 #[cfg(not(unix))]
 fn ensure_world_readable(_path: &Path) {}
 
-/// Why a blob could not be fetched.
+/// Why a blob could not be fetched or stored.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum FetchError {
+pub enum BlobError {
     /// The store answered that it holds no blob with this hash. The operation
     /// named an input that does not exist, so fetching it again finds nothing
     /// more.
     #[error("blob {0} is not in storage")]
     Missing(String),
+    /// The store refuses this blob (a malformed hash, a blob over its size
+    /// limit): every attempt would be refused the same way.
+    #[error("{0}")]
+    Refused(String),
     /// Anything else: the store did not answer, or the cache could not be
     /// written.
     #[error("{0}")]
     Failed(String),
 }
+
+impl BlobError {
+    /// What a store's `err` means for the blob `hash`.
+    fn of_store(err: common::storage::StorageError, hash: &str) -> Self {
+        use common::storage::StorageError;
+        match err {
+            StorageError::NotFound(_) => Self::Missing(hash.to_string()),
+            StorageError::InvalidHash(_) | StorageError::SizeLimitExceeded { .. } => {
+                Self::Refused(err.to_string())
+            }
+            other => Self::Failed(other.to_string()),
+        }
+    }
+}
+
+/// An operation failure every attempt would repeat, reported at once instead
+/// of retried.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{0}")]
+pub struct Deterministic(pub String);
 
 /// An input an operation names whose blob the store does not hold.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -134,7 +158,7 @@ pub struct InputMissing {
     pub path: String,
 }
 
-impl From<String> for FetchError {
+impl From<String> for BlobError {
     fn from(message: String) -> Self {
         Self::Failed(message)
     }
@@ -144,14 +168,14 @@ impl From<String> for FetchError {
 #[allow(clippy::double_must_use)]
 #[async_trait]
 pub trait FileCacher: Send + Sync {
-    async fn fetch_to_path(&self, content_hash: &str, dest: &Path) -> Result<(), FetchError>;
+    async fn fetch_to_path(&self, content_hash: &str, dest: &Path) -> Result<(), BlobError>;
 
-    async fn upload_from_path(&self, src: &Path) -> Result<String, String>;
+    async fn upload_from_path(&self, src: &Path) -> Result<String, BlobError>;
 
     /// Ensure `content_hash` is present in the local cache without materializing
     /// it to any destination (used by the pre-warm path). Returns bytes fetched
     /// from the blob store (0 on a cache hit).
-    async fn warm(&self, content_hash: &str) -> Result<u64, FetchError>;
+    async fn warm(&self, content_hash: &str) -> Result<u64, BlobError>;
 }
 
 /// Caches nothing and fetches nothing, for tests.
@@ -161,13 +185,13 @@ pub struct NoopFileCacher;
 #[cfg(any(test, feature = "test-support"))]
 #[async_trait]
 impl FileCacher for NoopFileCacher {
-    async fn fetch_to_path(&self, _content_hash: &str, _dest: &Path) -> Result<(), FetchError> {
+    async fn fetch_to_path(&self, _content_hash: &str, _dest: &Path) -> Result<(), BlobError> {
         Ok(())
     }
-    async fn upload_from_path(&self, _src: &Path) -> Result<String, String> {
+    async fn upload_from_path(&self, _src: &Path) -> Result<String, BlobError> {
         Ok("0".repeat(64))
     }
-    async fn warm(&self, _content_hash: &str) -> Result<u64, FetchError> {
+    async fn warm(&self, _content_hash: &str) -> Result<u64, BlobError> {
         Ok(0)
     }
 }
@@ -190,23 +214,23 @@ impl UnavailableFileCacher {
 #[cfg(any(test, feature = "test-support"))]
 #[async_trait]
 impl FileCacher for UnavailableFileCacher {
-    async fn fetch_to_path(&self, content_hash: &str, _dest: &Path) -> Result<(), FetchError> {
-        Err(FetchError::Failed(format!(
+    async fn fetch_to_path(&self, content_hash: &str, _dest: &Path) -> Result<(), BlobError> {
+        Err(BlobError::Failed(format!(
             "blob storage is unavailable; cannot fetch blob {content_hash}: {}",
             self.reason
         )))
     }
 
-    async fn upload_from_path(&self, src: &Path) -> Result<String, String> {
-        Err(format!(
+    async fn upload_from_path(&self, src: &Path) -> Result<String, BlobError> {
+        Err(BlobError::Failed(format!(
             "blob storage is unavailable; cannot upload {}: {}",
             src.display(),
             self.reason
-        ))
+        )))
     }
 
-    async fn warm(&self, content_hash: &str) -> Result<u64, FetchError> {
-        Err(FetchError::Failed(format!(
+    async fn warm(&self, content_hash: &str) -> Result<u64, BlobError> {
+        Err(BlobError::Failed(format!(
             "blob storage is unavailable; cannot warm blob {content_hash}: {}",
             self.reason
         )))
@@ -425,7 +449,7 @@ impl BlobStoreFileCacher {
     /// `fetch_to_path` (which then links the cached file to a dest) and `warm`
     /// (cache-only, no dest). Concurrent callers for the same hash coalesce on
     /// the per-hash fetch lock.
-    async fn ensure_cached(&self, hash: &ContentHash, hash_hex: &str) -> Result<u64, FetchError> {
+    async fn ensure_cached(&self, hash: &ContentHash, hash_hex: &str) -> Result<u64, BlobError> {
         let cached = self.cache_path(hash_hex);
 
         if cached.exists() {
@@ -469,10 +493,11 @@ impl BlobStoreFileCacher {
             )
         })?;
 
-        let mut reader = self.store.get_stream(hash).await.map_err(|e| match e {
-            common::storage::StorageError::NotFound(_) => FetchError::Missing(hash_hex.to_string()),
-            other => FetchError::Failed(other.to_string()),
-        })?;
+        let mut reader = self
+            .store
+            .get_stream(hash)
+            .await
+            .map_err(|e| BlobError::of_store(e, hash_hex))?;
 
         let file_size = tokio::io::copy(&mut reader, &mut temp_file)
             .await
@@ -487,7 +512,7 @@ impl BlobStoreFileCacher {
         // Flush + close before re-reading for verification.
         if let Err(e) = temp_file.flush().await {
             let _ = tokio::fs::remove_file(&temp_path).await;
-            return Err(FetchError::Failed(format!(
+            return Err(BlobError::Failed(format!(
                 "Failed to flush cache temp file: {e}"
             )));
         }
@@ -505,14 +530,14 @@ impl BlobStoreFileCacher {
             Ok(actual) if actual == *hash => {}
             Ok(actual) => {
                 let _ = tokio::fs::remove_file(&temp_path).await;
-                return Err(FetchError::Failed(format!(
+                return Err(BlobError::Failed(format!(
                     "blob {hash_hex} failed integrity check: fetched {file_size} bytes hashing to {} (expected {hash_hex})",
                     actual.to_hex()
                 )));
             }
             Err(e) => {
                 let _ = tokio::fs::remove_file(&temp_path).await;
-                return Err(FetchError::Failed(format!(
+                return Err(BlobError::Failed(format!(
                     "Failed to verify cached blob {hash_hex}: {e}"
                 )));
             }
@@ -538,8 +563,9 @@ impl BlobStoreFileCacher {
 #[async_trait]
 impl FileCacher for BlobStoreFileCacher {
     #[tracing::instrument(name = "file_cacher_fetch", skip(self, dest), fields(content_hash, dest = %dest.display()))]
-    async fn fetch_to_path(&self, content_hash: &str, dest: &Path) -> Result<(), FetchError> {
-        let hash = ContentHash::from_hex(content_hash).map_err(|e| e.to_string())?;
+    async fn fetch_to_path(&self, content_hash: &str, dest: &Path) -> Result<(), BlobError> {
+        let hash =
+            ContentHash::from_hex(content_hash).map_err(|e| BlobError::Refused(e.to_string()))?;
         let hash_hex = hash.to_hex();
 
         // Ensure the blob is cached (fetching on a miss, coalescing concurrent
@@ -566,21 +592,22 @@ impl FileCacher for BlobStoreFileCacher {
                     })?;
                 Ok(())
             }
-            Err(e) => Err(FetchError::Failed(format!(
+            Err(e) => Err(BlobError::Failed(format!(
                 "Failed to materialize cached file: {e}"
             ))),
         }
     }
 
     #[tracing::instrument(name = "file_cacher_warm", skip(self), fields(content_hash))]
-    async fn warm(&self, content_hash: &str) -> Result<u64, FetchError> {
-        let hash = ContentHash::from_hex(content_hash).map_err(|e| e.to_string())?;
+    async fn warm(&self, content_hash: &str) -> Result<u64, BlobError> {
+        let hash =
+            ContentHash::from_hex(content_hash).map_err(|e| BlobError::Refused(e.to_string()))?;
         let hash_hex = hash.to_hex();
         self.ensure_cached(&hash, &hash_hex).await
     }
 
     #[tracing::instrument(name = "file_cacher_upload", skip(self, src), fields(src = %src.display()))]
-    async fn upload_from_path(&self, src: &Path) -> Result<String, String> {
+    async fn upload_from_path(&self, src: &Path) -> Result<String, BlobError> {
         let meta = tokio::fs::metadata(src)
             .await
             .map_err(|e| format!("Failed to read metadata: {e}"))?;
@@ -621,7 +648,7 @@ impl FileCacher for BlobStoreFileCacher {
                 .store
                 .put_stream(reader)
                 .await
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| BlobError::of_store(e, &hash_hex))?;
             debug_assert_eq!(
                 uploaded.to_hex(),
                 hash_hex,
@@ -770,7 +797,7 @@ mod tests {
             .await
             .expect_err("fetching a blob with unavailable storage must fail");
 
-        let FetchError::Failed(message) = err else {
+        let BlobError::Failed(message) = err else {
             panic!("an unavailable store is not a missing blob: {err:?}");
         };
         assert!(message.contains("blob storage is unavailable"));
@@ -789,8 +816,8 @@ mod tests {
             .await;
         let warmed = cacher.warm(&absent).await;
 
-        assert_eq!(fetched, Err(FetchError::Missing(absent.clone())));
-        assert_eq!(warmed, Err(FetchError::Missing(absent)));
+        assert_eq!(fetched, Err(BlobError::Missing(absent.clone())));
+        assert_eq!(warmed, Err(BlobError::Missing(absent)));
     }
 
     #[tokio::test]

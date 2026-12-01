@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::error::WorkerError;
+use crate::models::operation::file_cacher::Deterministic;
 
 /// Runs tasks on the executor registered under each task's `executor_name`.
 /// The executors are fixed at construction.
@@ -31,12 +32,13 @@ impl Worker {
                 Ok(result) => result,
                 Err(e) => {
                     let error_msg = format!("{e:#}");
-                    if !is_permanent_execution_failure(&error_msg) {
+                    if e.downcast_ref::<Deterministic>().is_none() {
                         // Transient infra/IO failure (cold blob fetch under load,
                         // interrupted stream, sandbox hiccup). Return an error so the
                         // consumer's RetryTracker retries with backoff; only after
                         // retries are exhausted does it become a terminal failure.
-                        // Genuine, deterministic failures fall through to success=false.
+                        // A failure every attempt would repeat falls through to
+                        // success=false.
                         return Err(WorkerError::External(error_msg));
                     }
                     TaskResult {
@@ -69,59 +71,64 @@ impl Worker {
     }
 }
 
-/// Classify an operation execution error as permanent (deterministic - retrying
-/// cannot help) vs transient (an infra/IO hiccup worth retrying).
-///
-/// Conservative by design: only clearly-genuine failures are permanent;
-/// everything else is treated as transient so that a cold-blob-fetch thrash under
-/// load, an interrupted stream, or a sandbox hiccup retries (bounded by the
-/// RetryTracker) instead of surfacing as a spurious SystemError. A
-/// genuinely-permanent error that isn't matched here still terminates - it just
-/// burns the (bounded) retry budget first.
-fn is_permanent_execution_failure(msg: &str) -> bool {
-    let m = msg.to_ascii_lowercase();
-    // StorageError::NotFound / InvalidHash / SizeLimitExceeded, and the
-    // unavailable-blob-store config error - none recover on retry.
-    m.contains("blob not found")
-        || m.contains("invalid content hash")
-        || m.contains("exceeds size limit")
-        || m.contains("blob storage is unavailable")
-}
-
 #[cfg(test)]
-mod execution_failure_classification_tests {
-    use super::is_permanent_execution_failure;
+mod tests {
+    use super::*;
+    use async_trait::async_trait;
 
-    #[test]
-    fn transient_blob_io_errors_are_retryable() {
-        // These are wrapped as: "Failed to fetch blob <hash>: <inner>".
-        assert!(!is_permanent_execution_failure(
-            "Failed to fetch blob abc: Failed to stream blob to cache: connection reset"
-        ));
-        assert!(!is_permanent_execution_failure(
-            "Failed to fetch blob abc: Failed to finalize cache file: No space left"
-        ));
-        assert!(!is_permanent_execution_failure(
-            "Failed to fetch blob abc: storage IO error: broken pipe"
-        ));
-        assert!(!is_permanent_execution_failure(
-            "storage backend error: temporary failure"
-        ));
+    struct Failing(fn() -> anyhow::Error);
+
+    #[async_trait]
+    impl Executor for Failing {
+        fn if_accept(&self, _task_type: &str) -> bool {
+            true
+        }
+
+        async fn execute(&self, _task: Task) -> anyhow::Result<TaskResult> {
+            Err((self.0)())
+        }
     }
 
-    #[test]
-    fn genuinely_permanent_errors_are_terminal() {
-        assert!(is_permanent_execution_failure(
-            "Failed to fetch blob abc: blob not found: abc"
-        ));
-        assert!(is_permanent_execution_failure(
-            "Failed to fetch blob abc: invalid content hash: bad length"
-        ));
-        assert!(is_permanent_execution_failure(
-            "Failed to fetch blob abc: blob exceeds size limit (5 > 4 bytes)"
-        ));
-        assert!(is_permanent_execution_failure(
-            "blob storage is unavailable; cannot fetch blob abc: init failed"
-        ));
+    async fn run(error: fn() -> anyhow::Error) -> Result<TaskResult, WorkerError> {
+        let worker = Worker::new([(
+            "operation".to_string(),
+            Arc::new(Failing(error)) as Arc<dyn Executor>,
+        )]);
+        worker
+            .execute_task(Task {
+                id: "t".into(),
+                task_type: "operation".into(),
+                executor_name: "operation".into(),
+                payload: serde_json::json!({}),
+                reply_to: "s".into(),
+                operation_batch_id: None,
+                trace_context: None,
+                judgement: None,
+            })
+            .await
+    }
+
+    /// A failure every attempt would repeat is a failed result at once, by
+    /// its type wherever it sits in the cause chain; anything else is an
+    /// error the consumer retries.
+    #[tokio::test]
+    async fn only_a_deterministic_failure_is_reported_without_a_retry() {
+        let reported = run(|| {
+            anyhow::Error::new(Deterministic("blob over its size limit".into()))
+                .context("Failed to load environment files")
+        })
+        .await
+        .expect("a result, not an error");
+        assert!(!reported.success);
+        assert!(reported.error.unwrap().contains("blob over its size limit"));
+
+        let retried =
+            run(|| anyhow::anyhow!("connection reset").context("Failed to create sandbox"))
+                .await
+                .expect_err("an error the consumer retries");
+        assert!(
+            retried.to_string().contains("connection reset"),
+            "{retried}"
+        );
     }
 }
