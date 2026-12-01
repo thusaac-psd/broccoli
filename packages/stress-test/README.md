@@ -18,10 +18,13 @@ admin user.
   create one. Registration on Broccoli always assigns the `contestant` role
   only. If you don't have an admin yet, seed one via the DB or whatever
   provisioning tool your deployment uses.
-- At least one contest plugin and one evaluator (e.g. `batch-evaluator`) loaded
-  on the server. The stress test discovers them via
-  `GET /api/v1/plugins/registries`; if either list is empty, the tool fails fast
-  with a message naming `batch-evaluator` as the canonical fix.
+- Plugins on the server that provide the scenario's contest type, problem
+  type, languages and checker formats. The stress test reads the server's
+  registries (`GET /api/v1/plugins/registries`): the contest type is
+  `--contest-type`, else the scenario's `contest_type`, else the first contest
+  type (by name) that judges practice; the problem type is `--problem-type`,
+  else the scenario's `problem_type`, else the server's only one. A type the
+  server lacks fails the run fast, naming what it has.
 
 ### Running
 
@@ -180,19 +183,18 @@ for these runs.
 
 ## For developers
 
-### Adding a correctness scenario
+### Scenarios
 
-Scenarios are static data in [`src/scenarios.rs`](src/scenarios.rs). Each entry
-gives a scenario id, a language, source files (plain `&str`s embedded via
-`include_str!`), problem limits, a checker format, the test input/output, and
-the expected `(SubmissionStatus, Option<Verdict>)` pair. To add one:
-
-1. Drop the source file under `fixtures/solutions/` (or `fixtures/multi-file/`).
-2. Add the corresponding `pub const X: &str = include_str!(...)` in
-   [`src/fixtures.rs`](src/fixtures.rs).
-3. Add a `Scenario { ... }` entry in `SCENARIOS`.
-4. Optional: tweak the load-phase mix in `src/load.rs` if the new scenario
-   should appear in the workload.
+A run's workload is a scenario: a directory holding a `scenario.toml` and the
+solution files it names. Each `[[case]]` is a problem with one test case and a
+solution with the `(expected_status, expected_verdict)` it must get, plus its
+`load_weight` in the load mix (`0` keeps it out); `[defaults]` fills what a
+case leaves out, and `[scoreboards]` gives each contest type's scoreboard
+route for the mixed profile. [`scenarios/ab`](scenarios/ab/scenario.toml) is
+the built-in A+B scenario, embedded in the binary by `build.rs`;
+`--scenario <dir>` (and `perf --scenario-dir <dir>`) runs another one, such as
+a plugin's own. To add a case to the built-in one, drop its solution under
+`scenarios/ab/` and add a `[[case]]`: no code changes.
 
 ### Module layout
 
@@ -205,8 +207,7 @@ src/
 ├── dto.rs            # mirrored server request/response types
 ├── error.rs          # StressError / StressResult
 ├── events.rs         # Event enum sent runners → ui
-├── fixtures.rs       # include_str! / include_bytes! of every fixture
-├── scenarios.rs      # the 9 correctness scenarios as static data
+├── scenarios.rs      # scenario.toml loader and the embedded built-in scenario
 ├── bootstrap.rs      # registry resolution + problem creation
 ├── correctness.rs    # phase 1 runner
 ├── load.rs           # phase 2 runner (rate limiter + hdrhistogram)

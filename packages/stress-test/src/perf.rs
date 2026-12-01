@@ -37,7 +37,7 @@ use crate::client::{AuthCreds, Client};
 use crate::dto::{
     AddContestProblemRequest, CreateSubmissionRequest, CreateTestCaseRequest, SubmissionFileDto,
 };
-use crate::scenarios::SCENARIOS;
+use crate::scenarios::ScenarioSet;
 
 #[derive(Parser, Debug, Clone)]
 pub struct PerfArgs {
@@ -48,15 +48,21 @@ pub struct PerfArgs {
     pub admin_username: String,
     #[arg(long)]
     pub admin_password: String,
-    /// Contest type to judge under (e.g. `icpc`, `ioi`).
-    #[arg(long, default_value = "icpc")]
-    pub contest_type: String,
-    /// Problem type; defaults to the first registered one.
+    /// Contest type to judge under. Defaults to the scenario's, else the first
+    /// contest type the server's registries list as judging practice.
+    #[arg(long)]
+    pub contest_type: Option<String>,
+    /// Problem type. Defaults to the scenario's, else the server's only one.
     #[arg(long)]
     pub problem_type: Option<String>,
-    /// Built-in scenario whose solution is submitted (`ab-cpp-ac`, `ab-py-ac`).
+    /// The case whose solution is submitted (`ab-cpp-ac`, `ab-py-ac` in the
+    /// built-in scenario).
     #[arg(long, default_value = "ab-cpp-ac")]
     pub scenario: String,
+    /// A scenario directory to take the case from instead of the built-in
+    /// A+B scenario.
+    #[arg(long, value_name = "DIR")]
+    pub scenario_dir: Option<std::path::PathBuf>,
     /// Test cases on the scratch problem.
     #[arg(long, default_value_t = 1)]
     pub test_cases: usize,
@@ -119,8 +125,13 @@ struct Fixture {
     problem_id: i32,
 }
 
-async fn run_inner(args: PerfArgs) -> anyhow::Result<bool> {
-    let scenario = SCENARIOS
+async fn run_inner(mut args: PerfArgs) -> anyhow::Result<bool> {
+    let set = match &args.scenario_dir {
+        Some(dir) => ScenarioSet::load(dir)?,
+        None => ScenarioSet::builtin(),
+    };
+    let scenario = set
+        .cases
         .iter()
         .find(|s| s.id == args.scenario)
         .with_context(|| format!("unknown scenario `{}`", args.scenario))?;
@@ -136,6 +147,18 @@ async fn run_inner(args: PerfArgs) -> anyhow::Result<bool> {
                 .with_context(|| format!("login to {url}"))?,
         );
     }
+    let registries = clients[0].list_registries().await?;
+    let named = args
+        .contest_type
+        .clone()
+        .or(set.contest_type.map(str::to_string));
+    args.contest_type = Some(crate::bootstrap::resolve_contest_type(
+        &registries,
+        named.as_deref(),
+    )?);
+    if args.problem_type.is_none() {
+        args.problem_type = set.problem_type.map(str::to_string);
+    }
     let fixture = setup(&clients[0], &args, scenario).await?;
     let req = CreateSubmissionRequest {
         files: scenario
@@ -147,7 +170,7 @@ async fn run_inner(args: PerfArgs) -> anyhow::Result<bool> {
             })
             .collect(),
         language: scenario.language.to_string(),
-        contest_type: Some(args.contest_type.clone()),
+        contest_type: args.contest_type.clone(),
     };
 
     for i in 0..args.warmup {
@@ -281,8 +304,9 @@ async fn setup(
     let registries = client.list_registries().await?;
     let problem_type =
         crate::bootstrap::resolve_problem_type(&registries, args.problem_type.as_deref())?;
-    let practice_type = crate::bootstrap::resolve_practice_type(&registries, &args.contest_type)?;
-    let contest = create_scratch_contest(client, &args.contest_type).await?;
+    let contest_type = args.contest_type.as_deref().expect("resolved in run_inner");
+    let practice_type = crate::bootstrap::resolve_practice_type(&registries, contest_type)?;
+    let contest = create_scratch_contest(client, contest_type).await?;
     let problem = client
         .create_problem(&build_create_problem_request(
             scenario,

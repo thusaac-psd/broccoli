@@ -212,7 +212,7 @@ fn scenario_passes(
 mod tests {
     use super::*;
 
-    use crate::scenarios::SCENARIOS;
+    use crate::scenarios::builtin_scenarios;
     use crate::test_support::*;
 
     use std::collections::HashMap;
@@ -223,10 +223,10 @@ mod tests {
 
     fn make_state() -> BootstrapState {
         BootstrapState {
-            contest_type: "icpc".into(),
-            problem_type: "batch".into(),
+            contest_type: "alpha".into(),
+            problem_type: "problem-a".into(),
             contest_id: TEST_CONTEST_ID,
-            problem_ids_by_scenario: SCENARIOS
+            problem_ids_by_scenario: builtin_scenarios()
                 .iter()
                 .enumerate()
                 .map(|(i, s)| (s.id, 100 + i as i32))
@@ -240,7 +240,7 @@ mod tests {
         state: &BootstrapState,
         outcomes: &HashMap<&'static str, (SubmissionStatus, Option<Verdict>)>,
     ) {
-        for (idx, scenario) in SCENARIOS.iter().enumerate() {
+        for (idx, scenario) in builtin_scenarios().iter().enumerate() {
             let problem_id = state.problem_ids_by_scenario[scenario.id];
             let submission_id = 1000 + idx as i32;
             let post_path = format!(
@@ -285,12 +285,19 @@ mod tests {
         mount_per_scenario_mocks(&server, &state, &outcomes).await;
 
         let (tx, mut rx) = mpsc::unbounded_channel();
-        let outcome = run(&client, &state, SCENARIOS, Duration::from_secs(5), &tx).await;
+        let outcome = run(
+            &client,
+            &state,
+            builtin_scenarios(),
+            Duration::from_secs(5),
+            &tx,
+        )
+        .await;
         drop(tx);
 
         assert!(outcome.is_ok(), "all 9 scenarios should pass");
-        assert_eq!(outcome.total, SCENARIOS.len());
-        assert_eq!(outcome.passed, SCENARIOS.len());
+        assert_eq!(outcome.total, builtin_scenarios().len());
+        assert_eq!(outcome.passed, builtin_scenarios().len());
         assert!(outcome.failed_scenarios.is_empty());
 
         let events = drain(&mut rx);
@@ -318,7 +325,7 @@ mod tests {
         assert_eq!(finished.len(), 9);
         for (i, (id, ok)) in finished.iter().enumerate() {
             assert!(*ok, "scenario {} ({}) should pass", i, id);
-            assert_eq!(id.as_str(), SCENARIOS[i].id);
+            assert_eq!(id.as_str(), builtin_scenarios()[i].id);
         }
     }
 
@@ -328,7 +335,7 @@ mod tests {
         let client = client_with_login(&server, "tok").await;
         let state = make_state();
 
-        let target_scenario = &SCENARIOS[2];
+        let target_scenario = &builtin_scenarios()[2];
         let bad_verdict = if target_scenario.expected_verdict == Some(Verdict::WrongAnswer) {
             Verdict::Accepted
         } else {
@@ -343,11 +350,18 @@ mod tests {
         mount_per_scenario_mocks(&server, &state, &outcomes).await;
 
         let (tx, mut rx) = mpsc::unbounded_channel();
-        let outcome = run(&client, &state, SCENARIOS, Duration::from_secs(5), &tx).await;
+        let outcome = run(
+            &client,
+            &state,
+            builtin_scenarios(),
+            Duration::from_secs(5),
+            &tx,
+        )
+        .await;
         drop(tx);
 
         assert!(!outcome.is_ok(), "phase must fail");
-        assert_eq!(outcome.total, SCENARIOS.len());
+        assert_eq!(outcome.total, builtin_scenarios().len());
         assert_eq!(outcome.passed, 2, "first two scenarios passed before break");
         assert_eq!(
             outcome.failed_scenarios,
@@ -366,9 +380,9 @@ mod tests {
             })
             .collect();
         assert_eq!(started.len(), 3, "exactly 3 scenarios should have started");
-        assert_eq!(started[0], SCENARIOS[0].id);
-        assert_eq!(started[1], SCENARIOS[1].id);
-        assert_eq!(started[2], SCENARIOS[2].id);
+        assert_eq!(started[0], builtin_scenarios()[0].id);
+        assert_eq!(started[1], builtin_scenarios()[1].id);
+        assert_eq!(started[2], builtin_scenarios()[2].id);
 
         let finished: Vec<_> = events
             .iter()
@@ -393,12 +407,12 @@ mod tests {
         let server = MockServer::start().await;
         let client = client_with_login(&server, "tok").await;
 
-        let scenario = &SCENARIOS[0];
+        let scenario = &builtin_scenarios()[0];
         assert_eq!(scenario.expected_status, SubmissionStatus::Judged);
 
         let state = BootstrapState {
-            contest_type: "icpc".into(),
-            problem_type: "batch".into(),
+            contest_type: "alpha".into(),
+            problem_type: "problem-a".into(),
             contest_id: 555,
             problem_ids_by_scenario: [(scenario.id, 200)].into_iter().collect(),
             owns_fixtures: true,
@@ -457,10 +471,10 @@ mod tests {
         let server = MockServer::start().await;
         let client = client_with_login(&server, "tok").await;
 
-        let scenario = &SCENARIOS[0];
+        let scenario = &builtin_scenarios()[0];
         let state = BootstrapState {
-            contest_type: "icpc".into(),
-            problem_type: "batch".into(),
+            contest_type: "alpha".into(),
+            problem_type: "problem-a".into(),
             contest_id: 555,
             problem_ids_by_scenario: [(scenario.id, 300)].into_iter().collect(),
             owns_fixtures: true,
@@ -531,7 +545,7 @@ mod tests {
         let client = client_with_login(&server, "tok").await;
         let state = make_state();
 
-        let target = &SCENARIOS[5];
+        let target = &builtin_scenarios()[5];
         let bad_verdict = if target.expected_verdict == Some(Verdict::Accepted) {
             Verdict::WrongAnswer
         } else {
@@ -543,9 +557,16 @@ mod tests {
         mount_per_scenario_mocks(&server, &state, &outcomes).await;
 
         let (tx, _rx) = mpsc::unbounded_channel();
-        let outcome = run(&client, &state, SCENARIOS, Duration::from_secs(5), &tx).await;
+        let outcome = run(
+            &client,
+            &state,
+            builtin_scenarios(),
+            Duration::from_secs(5),
+            &tx,
+        )
+        .await;
 
-        assert_eq!(outcome.total, SCENARIOS.len());
+        assert_eq!(outcome.total, builtin_scenarios().len());
         assert_eq!(outcome.passed, 5);
         assert_eq!(outcome.failed_scenarios, vec![target.id.to_string()]);
         assert!(!outcome.is_ok());

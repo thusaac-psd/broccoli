@@ -13,7 +13,7 @@ use crate::events::{Event, Phase};
 use crate::report::{
     DlqDelta, LoadSummary, MixedSummary, PassthroughSummary, RunSummary, format_summary,
 };
-use crate::scenarios::SCENARIOS;
+use crate::scenarios::ScenarioSet;
 use crate::version_check::{ServerVersion, VersionCheck, compare, warning_message};
 
 async fn perform_version_check(base_url: &str) {
@@ -151,6 +151,16 @@ pub async fn run(cli: Cli) -> u8 {
         .unwrap_or_else(|| format!("stress-{}", Uuid::now_v7()));
     let _ = writeln!(io::stderr(), "stress-test: run id -> {}", run_id);
 
+    let scenario = match &cli.scenario {
+        Some(dir) => match ScenarioSet::load(dir) {
+            Ok(set) => set,
+            Err(e) => {
+                eprintln!("setup error: {e}");
+                return exit_code::SETUP_FAIL;
+            }
+        },
+        None => ScenarioSet::builtin(),
+    };
     let creds = build_creds(&cli);
     let client = match Client::new_with_run_id(cli.url.clone(), creds, run_id).await {
         Ok(c) => c,
@@ -178,22 +188,23 @@ pub async fn run(cli: Cli) -> u8 {
     })
     .ok();
 
-    let bootstrap_config = BootstrapConfig {
-        contest_type: cli.contest_type.clone(),
-        problem_type: cli.problem_type.clone(),
-    };
+    let bootstrap_config = BootstrapConfig::for_scenario(
+        &scenario,
+        cli.contest_type.clone(),
+        cli.problem_type.clone(),
+    );
     let uses_existing_contest_for_load = cli.contest_id.is_some() && !cli.skip_load;
     let state_result = if uses_existing_contest_for_load {
         crate::bootstrap::load_existing_contest(
             &client,
             cli.contest_id.expect("checked above"),
             cli.problem_id,
-            SCENARIOS,
+            scenario.cases,
             &bootstrap_config,
         )
         .await
     } else {
-        crate::bootstrap::bootstrap(&client, SCENARIOS, &bootstrap_config).await
+        crate::bootstrap::bootstrap(&client, scenario.cases, &bootstrap_config).await
     };
     let state = match state_result {
         Ok(s) => s,
@@ -258,7 +269,7 @@ pub async fn run(cli: Cli) -> u8 {
         let outcome = crate::correctness::run(
             &client,
             &state,
-            SCENARIOS,
+            scenario.cases,
             Duration::from_secs(cli.per_job_timeout),
             &tx,
         )
@@ -281,7 +292,8 @@ pub async fn run(cli: Cli) -> u8 {
                     seed: cli.seed,
                     validate_expected_verdicts: state.owns_fixtures,
                 };
-                let outcome = crate::load::run(&client, &state, SCENARIOS, &load_config, &tx).await;
+                let outcome =
+                    crate::load::run(&client, &state, scenario.cases, &load_config, &tx).await;
                 summary.load = Some(LoadSummary::from_outcome(
                     &outcome,
                     cli.total,
@@ -302,9 +314,10 @@ pub async fn run(cli: Cli) -> u8 {
                     contestants: cli.contestants,
                     final_burst_duration: Duration::from_secs(cli.final_burst_duration),
                     final_burst_multiplier: cli.final_burst_multiplier,
+                    scoreboard: scenario.scoreboard(&state.contest_type),
                 };
                 let outcome =
-                    crate::mixed::run(&client, &state, SCENARIOS, &mixed_config, &tx).await;
+                    crate::mixed::run(&client, &state, scenario.cases, &mixed_config, &tx).await;
                 summary.mixed = Some(MixedSummary::from_outcome(&outcome));
                 if !outcome.passed_overall {
                     overall_exit = exit_code::LOAD_FAIL;
