@@ -238,13 +238,10 @@ fn load_best_tokened_or_last_scoreboard_cells(
         .map(|user_id| format!("tokens:{contest_id}:{user_id}"))
         .collect();
     let token_key_refs: Vec<&str> = token_keys.iter().map(|key| key.as_str()).collect();
-    let raw_token_states = host.storage.get(&token_key_refs)?;
+    let token_states = host.storage.get_json::<TokenState>(&token_key_refs)?;
     let mut tokened_submission_ids = Vec::new();
-    for key in &token_keys {
-        if let Some(raw) = raw_token_states.get(key) {
-            let state: TokenState = serde_json::from_str(raw).unwrap_or_default();
-            tokened_submission_ids.extend(state.tokened_submission_ids);
-        }
+    for state in token_states.into_values() {
+        tokened_submission_ids.extend(state.tokened_submission_ids);
     }
     tokened_submission_ids.sort_unstable();
     tokened_submission_ids.dedup();

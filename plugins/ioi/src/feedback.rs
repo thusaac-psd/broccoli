@@ -139,11 +139,10 @@ pub(crate) fn decide_visibility_decisions(
                     .map(|cid| format!("tokens:{cid}:{viewer}"))
                     .collect();
                 let key_refs: Vec<&str> = keys.iter().map(String::as_str).collect();
-                let raw = host.storage.get(&key_refs)?;
+                let mut stored = host.storage.get_json::<TokenState>(&key_refs)?;
                 for (contest_id, key) in contest_ids.iter().zip(keys.iter()) {
-                    if let Some(json) = raw.get(key) {
-                        token_states
-                            .insert(*contest_id, serde_json::from_str(json).unwrap_or_default());
+                    if let Some(state) = stored.remove(key) {
+                        token_states.insert(*contest_id, state);
                     }
                 }
             }
