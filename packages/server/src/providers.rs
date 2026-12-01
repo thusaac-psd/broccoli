@@ -440,6 +440,10 @@ pub(crate) struct NeedsOf<'a> {
     pub contest_type: &'a str,
     pub language: &'a str,
     pub problem_id: &'a str,
+    /// SQL: a query of the ids of every problem a row the statement may read
+    /// names, so the problems read per statement are those its work names,
+    /// never the whole archive.
+    pub waiting_problems: &'a str,
 }
 
 /// Which rule a unit's needs are read by.
@@ -502,7 +506,7 @@ fn needs_pass(row: &NeedsOf, reading: Reading) -> String {
         contest = key_text(Provided::ContestType, row.contest_type),
         language = key_text(Provided::Language, row.language),
         problem = row.problem_id,
-        problems = blocked_problems(&blocked),
+        problems = blocked_problems(&blocked, row.waiting_problems),
     )
 }
 
@@ -512,11 +516,14 @@ fn key_text(kind: Provided, key: &str) -> String {
     format!("('{field}' || chr(31) || ({key}))", field = field(kind))
 }
 
-/// SQL: the ids of the problems one of whose keys (its type, its checker
-/// format when its evaluator uses a checker, its checker language;
-/// [`sql_needs`]) is in `blocked` (the SQL of [`blocked_keys`]), as an
-/// array computed once per statement.
-fn blocked_problems(blocked: &str) -> String {
+/// SQL: the ids of the problems among `waiting` (a query of problem ids)
+/// one of whose keys (its type, its checker format when its evaluator uses a
+/// checker, its checker language; [`sql_needs`]) is in `blocked` (the SQL of
+/// [`blocked_keys`]), as an array computed once per statement. It reads only
+/// the problems waiting work names, and a problem's checker language, the
+/// costly key, only when its type and format pass and some language is
+/// blocked, so its cost follows the work, never the size of the archive.
+fn blocked_problems(blocked: &str, waiting: &str) -> String {
     let needs = sql_needs(
         "NULL",
         "bp.problem_type",
@@ -524,20 +531,30 @@ fn blocked_problems(blocked: &str) -> String {
         "NULL",
         "bp.id",
     );
-    let keys: Vec<String> = needs
-        .iter()
-        .filter(|(kind, _)| {
-            matches!(
-                kind,
-                Provided::ProblemType | Provided::CheckerFormat | Provided::CheckerLanguage
-            )
-        })
-        .map(|(kind, key)| key_text(*kind, key))
-        .collect();
+    let key = |wanted: Provided| {
+        needs
+            .iter()
+            .find(|(kind, _)| *kind == wanted)
+            .map(|(kind, key)| key_text(*kind, key))
+            .expect("sql_needs lists every kind")
+    };
     format!(
-        "(SELECT COALESCE(array_agg(bp.id), '{{}}') FROM problem bp \
-           WHERE ARRAY[{keys}] && ({blocked})::text[])",
-        keys = keys.join(", "),
+        "(SELECT COALESCE(array_agg(bp.id), '{{}}') \
+            FROM (SELECT DISTINCT waiting.id FROM ({waiting}) waiting(id)) w \
+            CROSS JOIN (SELECT ({blocked})::text[] AS keys OFFSET 0) b \
+            CROSS JOIN LATERAL (SELECT * FROM problem p WHERE p.id = w.id) bp \
+           WHERE CASE WHEN cardinality(b.keys) = 0 THEN FALSE \
+                      WHEN {problem_type} = ANY(b.keys) THEN TRUE \
+                      WHEN {checker_format} = ANY(b.keys) THEN TRUE \
+                      WHEN NOT EXISTS (SELECT 1 FROM unnest(b.keys) k \
+                                        WHERE starts_with(k, '{languages}' || chr(31))) \
+                           THEN FALSE \
+                      ELSE {checker_language} = ANY(b.keys) \
+                 END)",
+        problem_type = key(Provided::ProblemType),
+        checker_format = key(Provided::CheckerFormat),
+        checker_language = key(Provided::CheckerLanguage),
+        languages = field(Provided::CheckerLanguage),
     )
 }
 

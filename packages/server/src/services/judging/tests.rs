@@ -2456,6 +2456,54 @@ async fn queue_copies(db: &DatabaseConnection, seed: i32, seed_judgement: i32, n
     exec(db, "ANALYZE submission_judgement").await;
 }
 
+/// Adds `n` copies of problem `seed`, each with a stored checker source
+/// whose file the checker compiles (`all:checker_source`), and gives `seed`
+/// one too when it has none: an archive no queued unit names.
+async fn archive_copies(db: &DatabaseConnection, seed: i32, n: i64) {
+    let row = db
+        .query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT string_agg(quote_ident(column_name), ', ') AS c \
+               FROM information_schema.columns \
+              WHERE table_name = 'problem' AND column_name <> 'id'"
+                .to_string(),
+        ))
+        .await
+        .unwrap()
+        .unwrap();
+    let columns: String = row.try_get("", "c").unwrap();
+    let source = |problem: &str| {
+        format!(
+            "INSERT INTO plugin_config (scope, ref_id, namespace, config, secret_refs, position, \
+                                        updated_at) \
+             SELECT 'problem', {problem}::text, 'all:checker_source', \
+                    '{{\"files\": [{{\"filename\": \"checker.cpp\"}}]}}', '{{}}', 0, NOW()"
+        )
+    };
+    exec(
+        db,
+        &format!(
+            "WITH copies AS (INSERT INTO problem ({columns}) \
+                             SELECT {columns} FROM problem, generate_series(1, {n}) \
+                             WHERE id = {seed} RETURNING id) \
+             {} FROM copies",
+            source("copies.id")
+        ),
+    )
+    .await;
+    exec(
+        db,
+        &format!(
+            "{} WHERE NOT EXISTS (SELECT 1 FROM plugin_config WHERE scope = 'problem' \
+                                    AND ref_id = '{seed}' AND namespace = 'all:checker_source')",
+            source(&seed.to_string())
+        ),
+    )
+    .await;
+    exec(db, "ANALYZE problem").await;
+    exec(db, "ANALYZE plugin_config").await;
+}
+
 /// A statement that reads the fleet predicates, built for the transaction
 /// that turned JIT off for it.
 type FleetStatement = fn(&crate::providers::JitOff, &crate::providers::Loaded) -> Statement;
@@ -2515,72 +2563,150 @@ async fn timed(
 async fn the_claims_plan_stays_cheap_however_long_the_queue() {
     // What a queued unit may add to a plan: its scan, not a subplan.
     const COST_PER_UNIT: f64 = 1.0;
-    let (_pg, db, url) = crate::test_support::postgres_with_url().await;
-    // A session that sends no startup options: JIT is on, as the database has it.
-    let jit_on = common::db::connect(
-        &url,
-        &common::db::PgPoolSpec::single_session(),
-        &common::db::PgSession::new(crate::database::APP_NAME, 0, false),
-    )
-    .await
-    .unwrap();
-    let shown: String = jit_on
-        .query_one_raw(Statement::from_string(DbBackend::Postgres, "SHOW jit"))
-        .await
-        .unwrap()
-        .unwrap()
-        .try_get_by_index(0)
-        .unwrap();
-    assert_eq!(shown, "on", "the session measured has JIT on");
-    let (seed, seed_judgement) = new_submission(&db).await;
-    let problem = crate::entity::problem::Entity::find()
-        .one(&db)
-        .await
-        .unwrap()
-        .unwrap();
-    exec(
-        &db,
-        &format!(
-            "INSERT INTO plugin (id, is_enabled, governs) VALUES ('all', TRUE, \
-             '{{\"visibility\": false, \"contest_types\": [\"standard\"], \
-               \"problem_types\": [\"{}\"], \"checker_formats\": [\"{}\"], \
-               \"languages\": [\"cpp\"], \"unchecked_problem_types\": [], \"hooks\": [], \
-               \"judging_inputs\": [], \"checker_languages\": [], \
-               \"practice_contest_types\": [], \"config_namespaces\": [], \
-               \"outside_contest\": []}}')",
-            problem.problem_type, problem.checker_format
-        ),
-    )
-    .await;
-    let loaded = running_everything(&db, "srv").await;
-    let claim: FleetStatement =
-        |jit, loaded| super::unit::claim_statement(Unit::Judgement, "srv", TEN, loaded, jit);
-    let parked: FleetStatement = |jit, _| {
-        Statement::from_string(
-            DbBackend::Postgres,
-            format!(
-                "SELECT count(*) FROM {} WHERE NOT {}",
-                Unit::Judgement.scan_from(),
-                Unit::Judgement.runnable(jit)
-            ),
-        )
-    };
-
+    let bench = Bench::new().await;
     let mut queued = 1;
     let mut empty = None;
     for n in [1, 1_000, 5_000, 20_000] {
-        queue_copies(&db, seed.id, seed_judgement.id, n - queued).await;
+        queue_copies(&bench.db, bench.seed, bench.seed_judgement, n - queued).await;
         queued = n;
+        bench
+            .assert_flat(&format!("queued {n}"), &mut empty, n as f64 * COST_PER_UNIT)
+            .await;
+    }
+}
+
+/// The same statements read the problems their work names, never the whole
+/// archive: a problem no waiting unit names adds nothing to their plans, nor
+/// does its stored checker source, even while a language is blocked, the
+/// case that derives a problem's checker language.
+#[tokio::test]
+async fn the_claims_plan_stays_cheap_however_large_the_archive() {
+    // What a problem outside the work may add to a plan: nothing per row a
+    // statement reads, at most an index's growth. The plans are measured
+    // from an archive large enough that the planner looks problems up by
+    // index rather than scanning a table of a few rows.
+    const COST_PER_PROBLEM: f64 = 0.01;
+    let bench = Bench::new().await;
+    let mut problems = 1;
+    let mut first = None;
+    for n in [1_000, 5_000, 20_000] {
+        archive_copies(&bench.db, bench.problem, n - problems).await;
+        problems = n;
+        bench
+            .assert_flat(
+                &format!("problems {n}"),
+                &mut first,
+                (n - 1_000) as f64 * COST_PER_PROBLEM,
+            )
+            .await;
+    }
+}
+
+/// One queued judgement, judged by a fleet plugin whose checker compiles a
+/// stored checker source, with a language recorded by a disabled plugin
+/// only (so blocked), measured on a session that has JIT on, as a server
+/// behind a pooler or on a database it does not own has.
+struct Bench {
+    _pg: testcontainers::ContainerAsync<testcontainers_modules::postgres::Postgres>,
+    db: DatabaseConnection,
+    jit_on: DatabaseConnection,
+    loaded: crate::providers::Loaded,
+    seed: i32,
+    seed_judgement: i32,
+    problem: i32,
+}
+
+impl Bench {
+    async fn new() -> Self {
+        let (pg, db, url) = crate::test_support::postgres_with_url().await;
+        let jit_on = common::db::connect(
+            &url,
+            &common::db::PgPoolSpec::single_session(),
+            &common::db::PgSession::new(crate::database::APP_NAME, 0, false),
+        )
+        .await
+        .unwrap();
+        let shown: String = jit_on
+            .query_one_raw(Statement::from_string(DbBackend::Postgres, "SHOW jit"))
+            .await
+            .unwrap()
+            .unwrap()
+            .try_get_by_index(0)
+            .unwrap();
+        assert_eq!(shown, "on", "the session measured has JIT on");
+        let (seed, seed_judgement) = new_submission(&db).await;
+        let problem = crate::entity::problem::Entity::find()
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        let governs = |languages: &str, checker_languages: &str| {
+            format!(
+                "{{\"visibility\": false, \"contest_types\": [\"standard\"], \
+                  \"problem_types\": [\"{}\"], \"checker_formats\": [\"{}\"], \
+                  \"languages\": {languages}, \"unchecked_problem_types\": [], \"hooks\": [], \
+                  \"judging_inputs\": [], \"checker_languages\": {checker_languages}, \
+                  \"practice_contest_types\": [], \"config_namespaces\": [], \
+                  \"outside_contest\": []}}",
+                problem.problem_type, problem.checker_format
+            )
+        };
+        exec(
+            &db,
+            &format!(
+                "INSERT INTO plugin (id, is_enabled, governs) VALUES \
+                 ('all', TRUE, '{}'), ('off', FALSE, '{}')",
+                governs(
+                    "[\"cpp\"]",
+                    &format!(
+                        "[{{\"namespace\": \"checker_source\", \"format\": \"{}\", \
+                           \"extension\": \"cpp\", \"language\": \"cpp\"}}]",
+                        problem.checker_format
+                    )
+                ),
+                governs("[\"py\"]", "[]"),
+            ),
+        )
+        .await;
+        let loaded = running_everything(&db, "srv").await;
+        let bench = Self {
+            _pg: pg,
+            db,
+            jit_on,
+            loaded,
+            seed: seed.id,
+            seed_judgement: seed_judgement.id,
+            problem: problem.id,
+        };
+        archive_copies(&bench.db, bench.problem, 0).await;
+        bench
+    }
+
+    /// Measures the claim and the parked count, and asserts neither is JIT
+    /// compiled and that each costs at most what it cost first plus `growth`.
+    async fn assert_flat(&self, step: &str, first: &mut Option<(f64, f64)>, growth: f64) {
+        let claim: FleetStatement =
+            |jit, loaded| super::unit::claim_statement(Unit::Judgement, "srv", TEN, loaded, jit);
+        let parked: FleetStatement = |jit, _| {
+            Statement::from_string(
+                DbBackend::Postgres,
+                format!(
+                    "SELECT count(*) FROM {} WHERE NOT {}",
+                    Unit::Judgement.scan_from(),
+                    Unit::Judgement.runnable(jit)
+                ),
+            )
+        };
         let (claim_cost, parked_cost) = (
-            plan_cost(&jit_on, claim, &loaded).await,
-            plan_cost(&jit_on, parked, &loaded).await,
+            plan_cost(&self.jit_on, claim, &self.loaded).await,
+            plan_cost(&self.jit_on, parked, &self.loaded).await,
         );
         let ((claim_ms, claim_jit), (parked_ms, parked_jit)) = (
-            timed(&jit_on, claim, &loaded).await,
-            timed(&jit_on, parked, &loaded).await,
+            timed(&self.jit_on, claim, &self.loaded).await,
+            timed(&self.jit_on, parked, &self.loaded).await,
         );
         eprintln!(
-            "queued {n}: claim cost {claim_cost:.0}, {claim_ms:.1} ms (JIT {claim_jit:.1} ms); \
+            "{step}: claim cost {claim_cost:.0}, {claim_ms:.1} ms (JIT {claim_jit:.1} ms); \
              parked scan cost {parked_cost:.0}, {parked_ms:.1} ms (JIT {parked_jit:.1} ms)"
         );
         assert_eq!(
@@ -2588,15 +2714,14 @@ async fn the_claims_plan_stays_cheap_however_long_the_queue() {
             (0.0, 0.0),
             "no statement is JIT compiled"
         );
-        let (claim_base, parked_base) = *empty.get_or_insert((claim_cost, parked_cost));
-        let bound = |base: f64| base + n as f64 * COST_PER_UNIT;
+        let (claim_base, parked_base) = *first.get_or_insert((claim_cost, parked_cost));
         assert!(
-            claim_cost <= bound(claim_base),
-            "claim at {n} queued costs {claim_cost}"
+            claim_cost <= claim_base + growth,
+            "claim at {step} costs {claim_cost}, from {claim_base}"
         );
         assert!(
-            parked_cost <= bound(parked_base),
-            "parked scan at {n} queued costs {parked_cost}"
+            parked_cost <= parked_base + growth,
+            "parked scan at {step} costs {parked_cost}, from {parked_base}"
         );
     }
 }

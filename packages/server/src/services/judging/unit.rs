@@ -77,13 +77,35 @@ impl Unit {
                 contest_type: "s.contest_type",
                 language: "s.language",
                 problem_id: "s.problem_id",
+                waiting_problems: self.waiting_problems(),
             },
             Unit::CodeRun => crate::providers::NeedsOf {
                 contest_type: "u.contest_type",
                 language: "u.language",
                 problem_id: "u.problem_id",
+                waiting_problems: self.waiting_problems(),
             },
         }
+    }
+
+    /// SQL: the problem of every unit of this kind not yet finished, queued
+    /// or in flight: every unit a statement reading the fleet predicates
+    /// reads ([`crate::providers::NeedsOf::waiting_problems`]).
+    fn waiting_problems(self) -> &'static str {
+        static JUDGEMENT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        static CODE_RUN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        let (cell, problem) = match self {
+            Unit::Judgement => (&JUDGEMENT, "s.problem_id"),
+            Unit::CodeRun => (&CODE_RUN, "u.problem_id"),
+        };
+        cell.get_or_init(|| {
+            format!(
+                "SELECT {problem} FROM {from} WHERE u.status IN {queued} OR u.status IN {in_flight}",
+                from = self.scan_from(),
+                queued = StatusPhase::Queued.sql_list(),
+                in_flight = StatusPhase::InFlight.sql_list(),
+            )
+        })
     }
 
     /// SQL over a judgement's [`Unit::scan_from`] scan: each plugin the
