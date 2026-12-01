@@ -138,6 +138,15 @@ testcontainers = "0.27"
 testcontainers-modules = "0.15"
 redis = { version = "1.0", features = ["tokio-comp"] }
 
+# Password hashing runs at release speed in dev and test builds too. Unoptimized
+# argon2 is about 20 times slower, so a test that signs many users in at once
+# would measure the debug build, not the server, and time out.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3
+
 # Keep line tables in release builds so perf-based flame graphs resolve symbols.
 # Cost: ~20% binary size, no runtime impact. Drop for size-sensitive production builds.
 [profile.release]
