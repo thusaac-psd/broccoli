@@ -784,14 +784,25 @@ impl Client {
             req.send().await.map_err(StressError::Network)
         };
 
+        // A read is sent again once when its connection fails, as the web app
+        // retries a query that lost its connection: a kept-alive connection
+        // the server closes as the request goes out fails that way.
+        let send = async |token: String| -> StressResult<reqwest::Response> {
+            match send_once(token.clone()).await {
+                Err(StressError::Network(_)) if method == reqwest::Method::GET => {
+                    send_once(token).await
+                }
+                sent => sent,
+            }
+        };
         let mut busy = 0;
         loop {
             let token = self.token_snapshot().await;
-            let mut resp = send_once(token).await?;
+            let mut resp = send(token).await?;
             if resp.status() == StatusCode::UNAUTHORIZED && self.can_relogin() {
                 self.login().await?;
                 let new_token = self.token_snapshot().await;
-                resp = send_once(new_token).await?;
+                resp = send(new_token).await?;
             }
             if resp.status() != StatusCode::SERVICE_UNAVAILABLE || busy == BUSY_RETRIES {
                 return Ok(resp);
@@ -910,6 +921,48 @@ mod tests {
         let submission = client.get_submission(7).await.expect("the third answer");
         assert_eq!(submission.status, Some(SubmissionStatus::Judged));
         assert_eq!(client.meter().busy_retries(), 2);
+    }
+
+    /// A server that drops its first connection unanswered and answers the
+    /// next with `body`.
+    async fn drops_the_first_connection(body: serde_json::Value) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let address = listener.local_addr().expect("address");
+        tokio::spawn(async move {
+            let (first, _) = listener.accept().await.expect("first connection");
+            drop(first);
+            let (mut second, _) = listener.accept().await.expect("second connection");
+            let mut request = [0u8; 4096];
+            let _ = second.read(&mut request).await;
+            let body = body.to_string();
+            let response = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            second.write_all(response.as_bytes()).await.expect("answer");
+        });
+        format!("http://{address}")
+    }
+
+    #[tokio::test]
+    async fn a_read_whose_connection_fails_is_sent_once_more() {
+        let url = drops_the_first_connection(submission_json(
+            7,
+            SubmissionStatus::Judged,
+            Some(Verdict::Accepted),
+        ))
+        .await;
+        let client = Client::new(url, AuthCreds::Token("tok".into()))
+            .await
+            .expect("client builds");
+        let submission = client
+            .get_submission(7)
+            .await
+            .expect("the second connection");
+        assert_eq!(submission.status, Some(SubmissionStatus::Judged));
     }
 
     #[tokio::test]
