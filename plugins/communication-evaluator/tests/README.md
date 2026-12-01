@@ -11,8 +11,11 @@ end by `plugins/communication-evaluator/e2e` (one test per problem):
 - `gen.py`: `python3 gen.py <index>` prints test `index`'s input.
 - `solutions/`: correct, partial and failing solutions.
 
-On the mock sandbox
-(`E2E_SANDBOX_BACKEND=mock cargo test -p communication-evaluator-e2e`) the
-programs run as host processes, so the solutions marked `isolate = true` (CPU
-time and memory limits) are left out. `./run-on-isolate.sh` judges every
-solution on isolate, three times each, with all submissions in flight at once.
+Each problem has two tests. `judges` judges the solutions any sandbox decides
+alike, on the backend `E2E_SANDBOX_BACKEND` selects
+(`E2E_SANDBOX_BACKEND=mock cargo test -p communication-evaluator-e2e` runs them
+on host processes). `judges_on_isolate`, ignored elsewhere and run by the
+sandbox CI job, judges the solutions marked `isolate = true`, whose outcome
+needs isolate's CPU time or memory limits. `./run-on-isolate.sh` runs both on
+isolate, three times each, with all of a problem's submissions in flight at
+once.

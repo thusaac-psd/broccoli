@@ -12,4 +12,4 @@ cd "${root}"
 
 ./scripts/build-plugins.sh
 E2E_SANDBOX_BACKEND=isolate COMM_CORPUS_RUNS="${COMM_CORPUS_RUNS:-3}" \
-  cargo test -p communication-evaluator-e2e --locked -- --test-threads=1 --nocapture "$@"
+  cargo test -p communication-evaluator-e2e --locked -- --include-ignored --test-threads=1 --nocapture "$@"

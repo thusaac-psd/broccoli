@@ -531,9 +531,8 @@ async fn judged(
     }
 }
 
-/// Whether `got` is the outcome `solution` names on a problem with
-/// `time_limit_ms`.
-fn matches(solution: &Solution, got: &Judged, time_limit_ms: i32) -> bool {
+/// Whether `got` is the outcome `solution` names on `spec`'s problem.
+fn matches(solution: &Solution, got: &Judged, spec: &Spec) -> bool {
     // A failure of the problem's own stands as a system error, which the
     // submission's status may carry too.
     let finished = got.status == "Judged"
@@ -542,13 +541,14 @@ fn matches(solution: &Solution, got: &Judged, time_limit_ms: i32) -> bool {
     let score = solution
         .score
         .is_none_or(|score| got.score.is_some_and(|got| (got - score).abs() < 1e-6));
-    // A case's time is the contestant's own CPU time, never the time it
-    // spent waiting on the manager, so an accepted solution is never
-    // charged more than the limit.
+    // A case's time is its contestants' own CPU time added up, never the
+    // time they spent waiting on the manager, and each contestant has the
+    // limit to itself, so an accepted solution is never charged more than
+    // the limit for each of its processes.
     let within_limit = solution.verdict != "Accepted"
         || got
             .max_time_ms
-            .is_none_or(|ms| ms <= i64::from(time_limit_ms));
+            .is_none_or(|ms| ms <= i64::from(spec.time_limit_ms) * i64::from(spec.processes));
     finished
         && got.verdict == solution.verdict
         && got.problem_failure == solution.problem_failure
@@ -556,15 +556,37 @@ fn matches(solution: &Solution, got: &Judged, time_limit_ms: i32) -> bool {
         && within_limit
 }
 
-/// Judges every solution of the problem named `name` [`runs`] times, all
-/// submissions in flight at once, prints a row per solution, and returns
-/// each outcome that differs from what its solution names. A solution
-/// that needs isolate is left out on the mock sandbox, and one whose
-/// language's toolchain this host lacks is left out and named there, and
-/// fails on isolate.
-pub async fn judge(app: &E2eTestApp, name: &str) -> Vec<String> {
+/// Which of a problem's solutions a test judges.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Rows {
+    /// Those whose outcome any sandbox decides alike.
+    Anywhere,
+    /// Those whose outcome needs isolate's CPU time or memory limits.
+    NeedingIsolate,
+}
+
+impl Rows {
+    fn takes(self, solution: &Solution) -> bool {
+        solution.isolate == (self == Rows::NeedingIsolate)
+    }
+}
+
+/// Judges the `rows` solutions of the problem named `name` [`runs`] times,
+/// all submissions in flight at once, on a server of its own, prints a row
+/// per solution, and returns each outcome that differs from what its
+/// solution names. A solution whose language's toolchain this host lacks is
+/// left out and named on the mock sandbox, and fails on isolate.
+pub async fn judge(name: &str, rows: Rows) -> Vec<String> {
     let problem = Problem::load(name);
     let spec = &problem.spec;
+    if !spec.solutions.iter().any(|solution| rows.takes(solution)) {
+        return Vec::new();
+    }
+    if rows == Rows::NeedingIsolate {
+        require_real_sandbox();
+    }
+    let app = app().await;
+    let app = &app;
     let mut admin = Admin::new(app, &format!("corpus_{}", name.replace('-', "_"))).await;
     let created = create(app, &problem, &admin.token).await;
     let on_isolate = SandboxBackend::from_env() == SandboxBackend::Isolate;
@@ -573,8 +595,7 @@ pub async fn judge(app: &E2eTestApp, name: &str) -> Vec<String> {
     let mut submitted = Vec::new();
     for _ in 0..runs() {
         for solution in &spec.solutions {
-            if solution.isolate && !on_isolate {
-                eprintln!("{name} / {}: needs isolate, not judged here", solution.file);
+            if !rows.takes(solution) {
                 continue;
             }
             let missing = missing_tools(&solution.language);
@@ -615,7 +636,7 @@ pub async fn judge(app: &E2eTestApp, name: &str) -> Vec<String> {
     let mut mismatches = mismatches_before;
     for (solution, id, started) in submitted {
         let got = judged(app, id, problem.full_marks(), started, &mut admin).await;
-        let ok = matches(solution, &got, spec.time_limit_ms);
+        let ok = matches(solution, &got, spec);
         eprintln!(
             "{} {name} | {} | {} | {} {:?} | got {} {:?}{} | max {} ms | {:.1} s",
             if ok { "ok  " } else { "FAIL" },
@@ -676,22 +697,33 @@ pub async fn judge(app: &E2eTestApp, name: &str) -> Vec<String> {
     mismatches
 }
 
-/// One test per problem directory, each judging every solution of the
-/// problem on the sandbox `E2E_SANDBOX_BACKEND` selects. On the mock sandbox
-/// the programs are real host processes, so interaction, flushing, early
-/// exits, signals and wall time are real, and each step is charged its own
-/// CPU time; the solutions whose outcome needs isolate's limits are judged
-/// only on isolate, which `plugins/communication-evaluator/tests/run-on-isolate.sh`
-/// runs.
+/// Two tests per problem directory. `judges` judges the solutions any
+/// sandbox decides alike on the one `E2E_SANDBOX_BACKEND` selects: on the
+/// mock sandbox the programs are real host processes, so interaction,
+/// flushing, early exits, signals and wall time are real, and each step is
+/// charged its own CPU time. `judges_on_isolate`, ignored elsewhere, judges
+/// those whose outcome needs isolate's CPU time or memory limits; the
+/// sandbox CI job runs it, and
+/// `plugins/communication-evaluator/tests/run-on-isolate.sh` runs both.
 mod problems {
     macro_rules! problems {
         ($($test:ident => $dir:literal,)+) => {
             $(
-                #[tokio::test(flavor = "multi_thread")]
-                async fn $test() {
-                    let app = super::app().await;
-                    let mismatches = super::judge(&app, $dir).await;
-                    assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
+                mod $test {
+                    use super::super::{Rows, judge};
+
+                    #[tokio::test(flavor = "multi_thread")]
+                    async fn judges() {
+                        let mismatches = judge($dir, Rows::Anywhere).await;
+                        assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
+                    }
+
+                    #[tokio::test(flavor = "multi_thread")]
+                    #[ignore = "judges on isolate; the sandbox CI job runs it"]
+                    async fn judges_on_isolate() {
+                        let mismatches = judge($dir, Rows::NeedingIsolate).await;
+                        assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
+                    }
                 }
             )+
 
