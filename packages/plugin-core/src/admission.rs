@@ -1335,9 +1335,13 @@ mod tests {
             writes.push(a.admit(ROUTE_WRITE, "print", "press", far()).await.unwrap());
         }
         let mut pending = Vec::new();
+        // Polls of many routes of the plugin, so no one route's lane fills.
+        let polls = std::cell::Cell::new(0);
         let press = |pending: &mut Vec<_>| {
             pending.push(spawn_admit(&a, ROUTE_WRITE, "print", "press", far()));
-            pending.push(spawn_admit(&a, CallKind::Route, "contest", "own0", far()));
+            polls.set(polls.get() + 1);
+            let route = format!("poll{}", polls.get());
+            pending.push(spawn_admit(&a, CallKind::Route, "contest", &route, far()));
         };
         press(&mut pending);
         press(&mut pending);
