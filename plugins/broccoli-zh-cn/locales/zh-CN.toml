@@ -561,6 +561,22 @@
 'admin.createProblemInContestDesc' = "创建新题目并将其添加到此比赛。"
 'admin.editContest' = "编辑比赛"
 'admin.editProblem' = "编辑题目"
+'admin.contestProblemSettings' = "本比赛中的设置"
+'admin.editor.sections' = "题目各部分"
+'admin.editor.statement' = "题面与限制"
+'admin.editor.judging' = "评测文件"
+'admin.editor.judgingDescription' = "评测时使用、选手看不到的文件。"
+'admin.editor.settings' = "插件设置"
+'admin.editor.settingsDescription' = "评测此题时读取的设置，以及每个值的来源。"
+'admin.editor.editSettings' = "编辑设置"
+'admin.editor.pluginOff' = "此题已关闭"
+'admin.editor.settingsUnresolved' = "服务器未返回此题在此处读取的设置。"
+'admin.editor.noFields' = "无设置。"
+'admin.editor.field' = "设置项"
+'admin.editor.value' = "值"
+'admin.editor.source' = "来源"
+'admin.editor.sourceDefault' = "默认值"
+'admin.editor.items' = "{count} 项"
 'admin.editError' = "更新失败，请检查输入。"
 'admin.actions' = "操作"
 'admin.saving' = "保存中…"
@@ -684,8 +700,8 @@
 'admin.contest.contestTypeLocked' = "已固定：比赛已有提交，所有提交都按同一种比赛类型评测。"
 
 # Additional Files (admin)
-'admin.additionalFiles.title' = "附加文件"
-'admin.additionalFiles.description' = "评测私有文件（交互库、头文件等），会与提交代码一起编译。"
+'admin.additionalFiles.title' = "交互库与头文件"
+'admin.additionalFiles.description' = "按语言与每份提交一起编译、但不会展示给选手的文件，例如交互库或提交代码包含的头文件。若提交按文件名包含该文件，请填写路径。"
 'admin.additionalFiles.empty' = "暂无附加文件。"
 'admin.additionalFiles.loadFailed' = "无法加载附加文件。"
 'admin.additionalFiles.languagesLoadFailed' = "无法加载语言列表。"
@@ -707,7 +723,6 @@
 'admin.additionalFiles.uploadAll' = "全部上传"
 'admin.additionalFiles.clear' = "清空"
 'admin.additionalFiles.upload' = "上传"
-'admin.manageAdditionalFiles' = "管理附加文件"
 
 # Attachments (admin)
 'admin.attachments.title' = "附件"
@@ -736,10 +751,8 @@
 'admin.attachments.insertFile' = "插入文件"
 'admin.attachments.pickerTitle' = "附件"
 'admin.attachments.pickerHint' = "点击或拖入编辑器以插入"
-'admin.manageAttachments' = "管理附件"
 
 # Checker Source (admin)
-'admin.manageCheckerSource' = "管理校验器源码"
 'admin.checkerSource.title' = "校验器源码"
 'admin.checkerSource.description' = "上传自定义校验器的源文件（例如 checker.cpp 和 testlib.h）。使用 testlib 校验器格式时，这些文件会被编译并运行，用于评测提交。"
 'admin.checkerSource.empty' = "暂无校验器源文件。"
@@ -758,7 +771,6 @@
 'admin.checkerSource.fileCount' = "{count} 个文件"
 
 # Test Cases (admin)
-'admin.manageTestCases' = "管理测试点"
 'admin.configIssues.onProblem' = "本题的 {config}"
 'admin.configIssues.onContest' = "本比赛的 {config}"
 'admin.configIssues.forProblem' = "题目 {problem} 的 {config}"

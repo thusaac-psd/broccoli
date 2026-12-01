@@ -560,6 +560,22 @@
 'admin.createProblemInContestDesc' = "Create a new problem and add it to this contest."
 'admin.editContest' = "Edit Contest"
 'admin.editProblem' = "Edit Problem"
+'admin.contestProblemSettings' = "Settings in this contest"
+'admin.editor.sections' = "Problem sections"
+'admin.editor.statement' = "Statement and limits"
+'admin.editor.judging' = "Judging files"
+'admin.editor.judgingDescription' = "Files the judge uses that contestants never see."
+'admin.editor.settings' = "Plugin settings"
+'admin.editor.settingsDescription' = "What judging reads for this problem, and where each value comes from."
+'admin.editor.editSettings' = "Edit settings"
+'admin.editor.pluginOff' = "Off for this problem"
+'admin.editor.settingsUnresolved' = "The server did not say what this problem reads here."
+'admin.editor.noFields' = "No settings."
+'admin.editor.field' = "Setting"
+'admin.editor.value' = "Value"
+'admin.editor.source' = "Comes from"
+'admin.editor.sourceDefault' = "Default"
+'admin.editor.items' = "{count, plural, one {# item} other {# items}}"
 'admin.editError' = "Failed to update. Please check your input."
 'admin.actions' = "Actions"
 'admin.saving' = "Saving..."
@@ -683,8 +699,8 @@
 'admin.contest.contestTypeLocked' = "Fixed: the contest has submissions, and all of them are judged under one contest type."
 
 # Additional Files (admin)
-'admin.additionalFiles.title' = "Additional Files"
-'admin.additionalFiles.description' = "Judge-private files (graders, headers) compiled alongside submissions."
+'admin.additionalFiles.title' = "Grader and header files"
+'admin.additionalFiles.description' = "Files compiled with every submission in their language but never shown to contestants, such as a grader or a header the submission includes. Give a path when the submission includes the file by name."
 'admin.additionalFiles.empty' = "No additional files yet."
 'admin.additionalFiles.loadFailed' = "Could not load the additional files."
 'admin.additionalFiles.languagesLoadFailed' = "Could not load the languages."
@@ -706,7 +722,6 @@
 'admin.additionalFiles.uploadAll' = "Upload All"
 'admin.additionalFiles.clear' = "Clear"
 'admin.additionalFiles.upload' = "Upload"
-'admin.manageAdditionalFiles' = "Manage Additional Files"
 
 # Attachments (admin)
 'admin.attachments.title' = "Attachments"
@@ -735,10 +750,8 @@
 'admin.attachments.insertFile' = "Insert file"
 'admin.attachments.pickerTitle' = "Attachments"
 'admin.attachments.pickerHint' = "Click or drag into editor to insert"
-'admin.manageAttachments' = "Manage Attachments"
 
 # Checker Source (admin)
-'admin.manageCheckerSource' = "Manage Checker Source"
 'admin.checkerSource.title' = "Checker Source"
 'admin.checkerSource.description' = "Upload source files for a custom checker (e.g. checker.cpp and testlib.h). These are compiled and run to judge submissions when using the testlib checker format."
 'admin.checkerSource.empty' = "No checker source files."
@@ -757,7 +770,6 @@
 'admin.checkerSource.fileCount' = "{count, plural, one {# file} other {# files}}"
 
 # Test Cases (admin)
-'admin.manageTestCases' = "Manage Test Cases"
 'admin.configIssues.onProblem' = "{config} on this problem"
 'admin.configIssues.onContest' = "{config} on this contest"
 'admin.configIssues.forProblem' = "{config} for problem {problem}"

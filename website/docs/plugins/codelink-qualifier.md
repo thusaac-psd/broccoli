@@ -59,7 +59,7 @@ Open the contest's **Configure** dialog in the admin area and choose the
 | **Advancement Places** (`advancement_slots`) | 16 | Total places for direct qualifiers and reserves. |
 | **Scoreboard Refresh Interval** (`scoreboard_refresh_seconds`) | 5 | Seconds between automatic refreshes. 0 means manual refresh only. |
 
-Add 20 problems. In each contest problem's **Configure** dialog, choose the
+Add 20 problems. In each contest problem's **Settings in this contest** dialog, choose the
 `codelink-qualifier` plugin's `problem` settings. **Points per Scoring Slot**
 (`points`) defaults to 1 and accepts only 1 or 2. Set four problems to 2 and
 leave the other sixteen at 1. Values belong to this contest, so the same problem
