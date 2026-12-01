@@ -31,7 +31,7 @@ use crate::bootstrap::{
     resolve_practice_type, resolve_problem_type,
 };
 use crate::cli::AdminCreds;
-use crate::client::{AuthCreds, Client};
+use crate::client::{AuthCreds, Client, Meter};
 use crate::dto::{AddContestProblemRequest, BulkAddParticipantsRequest, CreateUserEntry, Verdict};
 use crate::scenarios::{Arrivals, ContestSpec, Scenario, ScenarioSet};
 
@@ -222,6 +222,11 @@ pub struct Summary {
     pub verdicts_per_s: f64,
     /// The same, per phase of `[arrivals]`.
     pub phases: Vec<PhaseSummary>,
+    /// Requests the server answered busy (503) and that were sent again.
+    pub busy_retries: u64,
+    /// Polls that found a submission's outcome withheld because a plugin
+    /// could not decide on it right now.
+    pub outage_polls: u64,
     /// Per solution id: submitted, passed.
     pub by_solution: BTreeMap<String, (u64, u64)>,
     /// The first mismatches and errors, each a line.
@@ -263,7 +268,7 @@ fn print_summary(summary: &Summary) {
     println!(
         "workload: {} submitted, {} passed, {} mismatched ({} SystemError), {} errors \
          in {:.1}s ({:.2} verdicts/s); verdict latency p50 {} ms, p95 {} ms, max {} ms; \
-         submit lag max {} ms",
+         submit lag max {} ms; {} busy answers retried, {} polls withheld by a plugin outage",
         summary.submitted,
         summary.passed,
         summary.mismatched,
@@ -275,6 +280,8 @@ fn print_summary(summary: &Summary) {
         summary.latency_ms_p95,
         summary.latency_ms_max,
         summary.submit_lag_ms_max,
+        summary.busy_retries,
+        summary.outage_polls,
     );
     for phase in &summary.phases {
         println!(
@@ -501,6 +508,7 @@ pub(crate) fn contestant_password(run_id: &str, index: u32) -> String {
 struct Contestants {
     base_url: String,
     run_id: String,
+    meter: Arc<Meter>,
     signed_in: Arc<Mutex<HashMap<u32, Arc<tokio::sync::OnceCell<Client>>>>>,
 }
 
@@ -515,13 +523,14 @@ impl Contestants {
             .clone();
         let client = cell
             .get_or_try_init(|| {
-                Client::new_with_run_id(
+                Client::new_with_meter(
                     self.base_url.clone(),
                     AuthCreds::UsernamePassword {
                         username: contestant_username(&self.run_id, index),
                         password: contestant_password(&self.run_id, index),
                     },
                     format!("{}-u{index}", self.run_id),
+                    self.meter.clone(),
                 )
             })
             .await?;
@@ -543,6 +552,7 @@ pub async fn replay(
     let contestants = Contestants {
         base_url: admin.base_url().to_string(),
         run_id: admin.run_id().to_string(),
+        meter: admin.meter().clone(),
         signed_in: Arc::default(),
     };
     let permits = Arc::new(Semaphore::new(concurrency.max(1)));
@@ -652,6 +662,8 @@ pub async fn replay(
     summary.latency_ms_p50 = latencies.value_at_quantile(0.5);
     summary.latency_ms_p95 = latencies.value_at_quantile(0.95);
     summary.latency_ms_max = latencies.max();
+    summary.busy_retries = admin.meter().busy_retries();
+    summary.outage_polls = admin.meter().outage_polls();
     summary.verdicts_per_s = summary.submitted as f64 / summary.wall_s.max(f64::EPSILON);
     summary.phases = by_phase
         .into_iter()

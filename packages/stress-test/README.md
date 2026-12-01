@@ -290,6 +290,13 @@ broccoli-stress-test workload --url ... --admin-username ... --admin-password ..
     --scenario plugins/e2e-support/scenarios/contest-day --time-scale 0.1
 ```
 
+Every client of the run answers the server's back-pressure as the web app does:
+a request answered busy (503) is sent again after its `Retry-After`, up to six
+times, and a submission whose outcome is withheld because a plugin cannot decide
+on it right now is polled on. The summary counts both, next to the throughput,
+the verdict latency and how late submissions went out, over the run and per
+phase of `[arrivals]`, and the `SystemError` verdicts among the mismatches.
+
 `--time-scale` is real seconds per modeled second (`0` submits as fast as
 `--concurrency` allows). `--max-contestants`, `--max-arrivals` and
 `--skip-expected <VERDICT>` cut a smaller run from the same data: the cut keeps
