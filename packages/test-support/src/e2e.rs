@@ -1108,9 +1108,13 @@ impl E2eTestApp {
             ));
 
             let redis = redis::Client::open(redis_url.as_str()).expect("redis client");
+            let worker_ids: Vec<String> = (0..worker_tools.len())
+                .map(|i| format!("e2e-worker-{test_id}-{i}"))
+                .collect();
             // A remote worker reaches Redis and its blobs across links of its
-            // own; an in-cloud one shares the server's.
-            let (worker_mq, worker_redis, worker_db_url, worker_blobs) = if remote_worker {
+            // own, as a Redis user of its own (`mq::acl::worker`); an
+            // in-cloud one shares the server's.
+            let (worker_conns, worker_db_url, worker_blobs) = if remote_worker {
                 let pg_port = crate::shared_pg_port().await;
                 let links = WorkerLinks {
                     redis: common::test_util::link::Link::start(
@@ -1136,29 +1140,54 @@ impl E2eTestApp {
                 )
                 .await
                 .expect("the remote worker's blob store");
-                let mq = mq::Mq::connect(&redis_url, &operation_queue)
+                let mut admin = redis
+                    .get_multiplexed_async_connection()
                     .await
-                    .expect("the remote worker's MQ");
+                    .expect("connect to create the remote worker's Redis user");
+                let mut conns = Vec::new();
+                for worker_id in &worker_ids {
+                    let mut setuser = redis::cmd("ACL");
+                    setuser
+                        .arg("SETUSER")
+                        .arg(worker_id)
+                        .arg("on")
+                        .arg(">lab-secret");
+                    for rule in mq::acl::worker(&operation_queue, Some(worker_id)) {
+                        setuser.arg(rule);
+                    }
+                    let () = setuser
+                        .query_async(&mut admin)
+                        .await
+                        .expect("create the remote worker's Redis user");
+                    let url = redis_url.replacen(
+                        "redis://",
+                        &format!("redis://{worker_id}:lab-secret@"),
+                        1,
+                    );
+                    let mq = mq::Mq::connect(&url, &operation_queue)
+                        .await
+                        .expect("the remote worker's MQ");
+                    conns.push((mq, redis::Client::open(url.as_str()).expect("redis client")));
+                }
                 worker_links = Some(links);
-                (
-                    mq,
-                    redis::Client::open(redis_url.as_str()).expect("redis client"),
-                    db_url,
-                    blobs,
-                )
+                (conns, db_url, blobs)
             } else {
                 (
-                    mq.clone(),
-                    redis.clone(),
+                    worker_ids
+                        .iter()
+                        .map(|_| (mq.clone(), redis.clone()))
+                        .collect::<Vec<_>>(),
                     db_url.clone(),
                     blob_store.clone(),
                 )
             };
-            for (i, tools_dir) in worker_tools.into_iter().enumerate() {
+            for ((tools_dir, worker_id), (worker_mq, worker_redis)) in
+                worker_tools.into_iter().zip(&worker_ids).zip(&worker_conns)
+            {
                 let (handle, heartbeat) = spawn_worker(
-                    &format!("e2e-worker-{test_id}-{i}"),
-                    &worker_mq,
-                    &worker_redis,
+                    worker_id,
+                    worker_mq,
+                    worker_redis,
                     &operation_queue,
                     &worker_db_url,
                     worker_blobs.clone(),

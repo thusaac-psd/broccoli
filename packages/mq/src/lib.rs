@@ -8,6 +8,7 @@
 //! [`Mq::dead_letter_consumer`]). The design, with its tradeoffs, is in the
 //! "Message queue" internals page of the docs site.
 
+pub mod acl;
 mod error;
 mod group;
 mod keys;
