@@ -90,13 +90,18 @@ fn output_patterns(output: &OutputSpec) -> Result<Vec<glob::Pattern>> {
 
 /// The paths, relative to `base`, that `output` names: a file's own path,
 /// whether or not it exists, or every path a glob matches, sorted. A glob
-/// component matches entries of one directory level, and only a real
-/// directory (never a symlink) is descended into.
+/// component matches entries of one directory level, never a hidden entry
+/// unless the component itself starts with a dot, and only a real directory
+/// (never a symlink) is descended into.
 async fn output_paths(base: &Path, output: &OutputSpec) -> Result<Vec<String>> {
     let components = output_patterns(output)?;
     if let OutputSpec::File(path) = output {
         return Ok(vec![path.clone()]);
     }
+    let options = glob::MatchOptions {
+        require_literal_leading_dot: true,
+        ..glob::MatchOptions::new()
+    };
     let mut level = vec![String::new()];
     for (depth, component) in components.iter().enumerate() {
         let last = depth + 1 == components.len();
@@ -111,7 +116,7 @@ async fn output_paths(base: &Path, output: &OutputSpec) -> Result<Vec<String>> {
                 let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
                     continue;
                 };
-                if !component.matches(&name) {
+                if !component.matches_with(&name, options) {
                     continue;
                 }
                 let path = if dir.is_empty() {

@@ -772,6 +772,32 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_glob_matches_no_hidden_file_unless_it_names_the_leading_dot() {
+        use crate::models::operation::models::OutputSpec;
+        let dir = tempfile::tempdir().unwrap();
+        let runs = dir.path().join("runs");
+        let op = build_with(
+            &runs,
+            "echo main > Main.class; echo hidden > .Hidden.class; echo dot > .dot",
+            vec![
+                OutputSpec::Glob("*.class".into()),
+                OutputSpec::Glob(".d?t".into()),
+            ],
+        );
+        let (handler, _cache) = inspectable_handler(dir.path()).await;
+
+        let result = execute_bounded(&handler, &op).await;
+
+        let mut collected: Vec<_> = result.task_results["build"]
+            .collected_outputs
+            .keys()
+            .cloned()
+            .collect();
+        collected.sort();
+        assert_eq!(collected, [".dot", "Main.class"]);
+    }
+
+    #[tokio::test]
     async fn an_unreliable_toolchain_fingerprint_builds_no_cache_key() {
         let argv = vec!["g++".to_string()];
         let dir = std::env::temp_dir();
