@@ -1233,6 +1233,41 @@ mod judgement_history {
         (submission_id, old.id, current.id)
     }
 
+    /// The store has lost a judged test case's input: the submission still
+    /// answers, its result's input marked missing from storage, never 500.
+    #[tokio::test]
+    async fn a_result_whose_input_is_missing_from_storage_is_marked_and_the_rest_answers() {
+        let app = TestApp::spawn().await;
+        let admin_token = app
+            .create_user_with_role("admin_jlost1", "pass1234", "admin")
+            .await;
+        let problem_id = app.create_problem(&admin_token, "Lost Input Problem").await;
+        let (submission_id, _, _) = seed_history(&app, "admin_jlost1", problem_id).await;
+        {
+            use sea_orm::ConnectionTrait;
+            app.db
+                .execute_unprepared(&format!(
+                    "UPDATE test_case SET input = '', input_blob_hash = \
+                     'abababababababababababababababababababababababababababababababab' \
+                     WHERE problem_id = {problem_id}"
+                ))
+                .await
+                .unwrap();
+        }
+
+        let res = app
+            .get_with_token(&routes::submission(submission_id), &admin_token)
+            .await;
+
+        assert_eq!(res.status, 200, "unexpected body: {}", res.body);
+        let result = &res.body["result"]["test_case_results"][0];
+        assert_eq!(result["input"], json!({"state": "missing_from_storage"}));
+        assert_eq!(
+            result["expected_output"],
+            json!({"state": "text", "text": "3\n"})
+        );
+    }
+
     #[tokio::test]
     async fn get_submission_only_returns_current_judgement_results() {
         let app = TestApp::spawn().await;
@@ -1339,9 +1374,12 @@ mod judgement_history {
             .await;
         assert_eq!(detail.status, 200, "{}", detail.body);
         assert_eq!(detail.body["test_case_results"][0]["score"], 40.0);
-        assert_eq!(detail.body["test_case_results"][0]["input"], "1 2\n");
         assert_eq!(
-            detail.body["test_case_results"][0]["expected_output"],
+            detail.body["test_case_results"][0]["input"]["text"],
+            "1 2\n"
+        );
+        assert_eq!(
+            detail.body["test_case_results"][0]["expected_output"]["text"],
             "3\n"
         );
     }

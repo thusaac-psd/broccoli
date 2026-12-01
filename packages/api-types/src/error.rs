@@ -170,6 +170,9 @@ host_codes! {
     PermissionDenied = "PERMISSION_DENIED";
     ContestNotRegistered = "CONTEST_NOT_REGISTERED";
     NotFound = "NOT_FOUND", generic;
+    /// The record exists, but the content the server keeps for it in
+    /// storage (a file's bytes, a test case body) is missing there.
+    ContentMissing = "CONTENT_MISSING";
     MethodNotAllowed = "METHOD_NOT_ALLOWED";
     Conflict = "CONFLICT", generic;
     RegistrationClosed = "REGISTRATION_CLOSED";
