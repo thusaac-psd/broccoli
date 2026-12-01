@@ -1733,7 +1733,7 @@ mod tests {
                     problem_id: *problem_id,
                     problem_title: title.to_string(),
                     contest_id: Some(1),
-                    contest_type: "icpc".into(),
+                    contest_type: "alpha".into(),
                     judge_epoch: 0,
                     target_worker_id: None,
                     created_at: ts("2026-06-25T10:00:00Z"),

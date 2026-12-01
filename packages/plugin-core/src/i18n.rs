@@ -333,27 +333,27 @@ mod tests {
             pack(
                 "zh-CN",
                 &[
-                    ("plugin.ioi.name", "IOI 赛制"),
-                    ("plugin.ioi.description", "子任务计分"),
-                    ("config.ioi.task.description", "子任务"),
-                    ("identifier.contestType.ioi", "IOI"),
-                    ("ioi.tokenPanel.title", "令牌"),
+                    ("plugin.beta.name", "Beta 赛制"),
+                    ("plugin.beta.description", "子任务计分"),
+                    ("config.beta.task.description", "子任务"),
+                    ("identifier.contestType.beta", "Beta"),
+                    ("beta.tokenPanel.title", "令牌"),
                     ("plugin.ioix.name", "冒名"),
                     ("sidebar.plugins", "改写"),
                 ],
             ),
-            pack("fr", &[("plugin.ioi.name", "IOI")]),
+            pack("fr", &[("plugin.beta.name", "Beta")]),
         ];
         let owners = IdentifierOwners::default();
         let served = served_translations(
             [
                 InstalledPacks {
-                    plugin_id: "ioi",
+                    plugin_id: "beta",
                     loaded: false,
                     host_locale: None,
                     packs: &disabled,
                 },
-                language_pack("broccoli-zh-cn", "zh-CN", &host),
+                language_pack("pack-zh-cn", "zh-CN", &host),
             ],
             &owners,
             &RecordedNames::default(),
@@ -361,13 +361,13 @@ mod tests {
         assert_eq!(served.keys().collect::<Vec<_>>(), vec!["zh-CN"]);
         let expected = HashMap::from([
             ("sidebar.plugins".to_string(), "插件".to_string()),
-            ("plugin.ioi.name".to_string(), "IOI 赛制".to_string()),
+            ("plugin.beta.name".to_string(), "Beta 赛制".to_string()),
             (
-                "plugin.ioi.description".to_string(),
+                "plugin.beta.description".to_string(),
                 "子任务计分".to_string(),
             ),
             (
-                "config.ioi.task.description".to_string(),
+                "config.beta.task.description".to_string(),
                 "子任务".to_string(),
             ),
         ]);
@@ -383,23 +383,23 @@ mod tests {
             "zh-CN",
             &[
                 ("identifier.problemType.batch", "传统题"),
-                ("identifier.contestType.icpc", "冒名"),
+                ("identifier.contestType.alpha", "冒名"),
             ],
         )];
         let host = [pack("zh-CN", &[("sidebar.plugins", "插件")])];
         let mut owners = IdentifierOwners::default();
-        owners.insert(IdentifierKind::ContestType, "icpc", "icpc");
-        owners.insert_last_provider(IdentifierKind::ProblemType, "batch", "batch-evaluator");
-        owners.insert_last_provider(IdentifierKind::ContestType, "icpc", "batch-evaluator");
+        owners.insert(IdentifierKind::ContestType, "alpha", "alpha");
+        owners.insert_last_provider(IdentifierKind::ProblemType, "batch", "evaluator-a");
+        owners.insert_last_provider(IdentifierKind::ContestType, "alpha", "evaluator-a");
         let served = served_translations(
             [
                 InstalledPacks {
-                    plugin_id: "batch-evaluator",
+                    plugin_id: "evaluator-a",
                     loaded: false,
                     host_locale: None,
                     packs: &batch,
                 },
-                language_pack("broccoli-zh-cn", "zh-CN", &host),
+                language_pack("pack-zh-cn", "zh-CN", &host),
             ],
             &owners,
             &RecordedNames::default(),
@@ -408,7 +408,7 @@ mod tests {
         assert!(
             !served["zh-CN"]
                 .0
-                .contains_key("identifier.contestType.icpc")
+                .contains_key("identifier.contestType.alpha")
         );
     }
 
@@ -418,13 +418,13 @@ mod tests {
             "en",
             &[
                 ("identifier.checker.lines", "Lines (a)"),
-                ("identifier.contestType.icpc", "Renamed by a"),
+                ("identifier.contestType.alpha", "Renamed by a"),
             ],
         )];
         let b = [pack("en", &[("identifier.checker.lines", "Lines (b)")])];
         let mut owners = IdentifierOwners::default();
         owners.insert(IdentifierKind::Checker, "lines", "b");
-        owners.insert(IdentifierKind::ContestType, "icpc", "icpc");
+        owners.insert(IdentifierKind::ContestType, "alpha", "alpha");
         let forward = served_translations(
             [loaded("a", &a), loaded("b", &b)],
             &owners,
@@ -454,7 +454,7 @@ mod tests {
         let hijack = [pack("en", &[("nav.signIn", "HIJACKED SIGN IN")])];
         let owners = IdentifierOwners::default();
         let one = served_translations(
-            [language_pack("broccoli-en", "en", &real)],
+            [language_pack("pack-en", "en", &real)],
             &owners,
             &RecordedNames::default(),
         );
@@ -462,7 +462,7 @@ mod tests {
         let two = served_translations(
             [
                 language_pack("aaa-qa", "en", &hijack),
-                language_pack("broccoli-en", "en", &real),
+                language_pack("pack-en", "en", &real),
             ],
             &owners,
             &RecordedNames::default(),
@@ -476,16 +476,16 @@ mod tests {
     #[test]
     fn a_plugin_no_pack_here_names_keeps_its_recorded_name() {
         let host = [pack("en", &[("nav.signIn", "Sign in")])];
-        let here = [pack("en", &[("plugin.icpc.name", "ICPC here")])];
+        let here = [pack("en", &[("plugin.alpha.name", "Alpha here")])];
         let mut recorded = RecordedNames::default();
-        recorded.insert("ioi", "en", "IOI");
-        recorded.insert("ioi", "fr", "IOI (fr)");
-        recorded.insert("icpc", "en", "ICPC recorded");
+        recorded.insert("beta", "en", "Beta");
+        recorded.insert("beta", "fr", "Beta (fr)");
+        recorded.insert("alpha", "en", "Alpha recorded");
         let served = served_translations(
             [
-                language_pack("broccoli-en", "en", &host),
+                language_pack("pack-en", "en", &host),
                 InstalledPacks {
-                    plugin_id: "icpc",
+                    plugin_id: "alpha",
                     loaded: false,
                     host_locale: None,
                     packs: &here,
@@ -494,8 +494,8 @@ mod tests {
             &IdentifierOwners::default(),
             &recorded,
         );
-        assert_eq!(served["en"].0["plugin.ioi.name"], "IOI");
-        assert_eq!(served["en"].0["plugin.icpc.name"], "ICPC here");
+        assert_eq!(served["en"].0["plugin.beta.name"], "Beta");
+        assert_eq!(served["en"].0["plugin.alpha.name"], "Alpha here");
         assert!(!served.contains_key("fr"), "only locales served");
     }
 
@@ -503,7 +503,7 @@ mod tests {
     fn a_plugin_provides_only_its_own_keys() {
         let manifest = manifest(
             r#"
-name = "cooldown"
+name = "gamma"
 version = "0.1.0"
 
 [web]
@@ -517,29 +517,29 @@ en = "i18n/en.toml"
         let (_, map) = pack(
             "en",
             &[
-                ("cooldown.ready", "Ready"),
-                ("cooldown.apiError.COOLDOWN_ACTIVE", "Wait"),
-                ("plugin.cooldown.name", "Cooldown"),
-                ("config.cooldown.contest.description", "Gap"),
-                ("identifier.contestType.cooldown", "Cooldown"),
+                ("gamma.ready", "Ready"),
+                ("gamma.apiError.COOLDOWN_ACTIVE", "Wait"),
+                ("plugin.gamma.name", "Gamma"),
+                ("config.gamma.contest.description", "Gap"),
+                ("identifier.contestType.gamma", "Gamma"),
                 ("apiError.COOLDOWN_ACTIVE", "Wait"),
                 ("apiError.TOKEN_INVALID", "Signed out"),
                 ("sidebar.plugins", "Hijacked"),
-                ("ioi.tokenPanel.title", "Hijacked"),
+                ("beta.tokenPanel.title", "Hijacked"),
                 ("cooldownx.ready", "Hijacked"),
-                ("plugin.ioi.name", "Hijacked"),
+                ("plugin.beta.name", "Hijacked"),
                 ("identifier.role.admin", "Hijacked"),
             ],
         );
         assert_eq!(
-            foreign_keys("cooldown", &manifest, "en", &map),
+            foreign_keys("gamma", &manifest, "en", &map),
             [
                 "apiError.COOLDOWN_ACTIVE",
                 "apiError.TOKEN_INVALID",
+                "beta.tokenPanel.title",
                 "cooldownx.ready",
                 "identifier.role.admin",
-                "ioi.tokenPanel.title",
-                "plugin.ioi.name",
+                "plugin.beta.name",
                 "sidebar.plugins",
             ]
         );

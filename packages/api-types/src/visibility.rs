@@ -176,14 +176,14 @@ mod tests {
     #[test]
     fn markers_serialize_as_tagged_objects() {
         let disabled = PluginOutage::Disabled {
-            plugin_id: "ioi".into(),
+            plugin_id: "beta".into(),
         };
         assert_eq!(
             serde_json::to_value(Withheld::PluginOutage {
                 outage: disabled.clone()
             })
             .unwrap(),
-            serde_json::json!({"reason": "plugin_outage", "outage": {"state": "disabled", "plugin_id": "ioi"}})
+            serde_json::json!({"reason": "plugin_outage", "outage": {"state": "disabled", "plugin_id": "beta"}})
         );
         assert_eq!(
             serde_json::to_value(Withheld::Hidden).unwrap(),
@@ -245,17 +245,17 @@ mod tests {
             assert_eq!(b.worst(a), worst);
         }
         assert_eq!(
-            serde_json::to_value(not_loaded("ioi")).unwrap(),
-            serde_json::json!({"state": "not_loaded", "plugin_id": "ioi"})
+            serde_json::to_value(not_loaded("beta")).unwrap(),
+            serde_json::json!({"state": "not_loaded", "plugin_id": "beta"})
         );
         // A plugin that closes work is out for the same reason.
         assert_eq!(
             PluginOutage::from(ClosedBy {
-                plugin_id: "ioi".into(),
+                plugin_id: "beta".into(),
                 provides: Provided::ContestType,
                 reason: ClosedReason::NotLoaded,
             }),
-            not_loaded("ioi")
+            not_loaded("beta")
         );
     }
 }

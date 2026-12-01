@@ -14,6 +14,7 @@ mod cli_client;
 mod code_run;
 mod common;
 mod contest;
+mod core_names_no_plugin;
 mod database_metric;
 mod database_outage;
 mod device_flow;
