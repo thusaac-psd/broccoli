@@ -50,10 +50,13 @@ pub const MAX_BYTES: usize = 64 << 20;
 /// others.
 const ANSWER_SHARE: usize = 256;
 
-/// What one decision costs beyond its masked paths: the enum, and a
-/// collection node per path.
+/// What one decision costs beyond its masked paths: the enum.
 const DECISION_BYTES: usize = std::mem::size_of::<Decision>();
-const PATH_BYTES: usize = 64;
+
+/// What a masked path costs beyond its text: its share of a `BTreeSet`
+/// node (a one-path set allocates a whole leaf, about 270 B) and the
+/// string's allocation.
+const PATH_BYTES: usize = 320;
 
 /// A digest of the rows the host read for one resource of a batch (its
 /// submission, its contest, the viewer's registration there). Part of the
@@ -200,8 +203,13 @@ impl PluginAnswers {
         if bytes > self.max_bytes / ANSWER_SHARE {
             return;
         }
-        let key: Arc<[u8]> = key.into();
         let mut kept = self.kept();
+        // A key kept again shares the cached allocation, so the age queue
+        // holds no copies the budget does not count.
+        let key: Arc<[u8]> = match kept.answers.get_key_value(&key[..]) {
+            Some((cached, _)) => cached.clone(),
+            None => key.into(),
+        };
         kept.order.push_back((key.clone(), now));
         if let Some(old) = kept.answers.insert(
             key,
@@ -316,9 +324,9 @@ mod tests {
         let answers =
             PluginAnswers::with_budget(Duration::from_secs(3), Duration::from_secs(60), budget);
         let t0 = Instant::now();
-        let page = redacted_page(20);
+        let page = redacted_page(5);
         let one = weight(&key("page 0"), &page);
-        assert!(one <= budget / ANSWER_SHARE, "a page of 20 is kept");
+        assert!(one <= budget / ANSWER_SHARE, "a page of 5 is kept");
 
         for i in 0..2_000 {
             answers.remember(key(&format!("page {i}")), page.clone(), t0);
@@ -375,6 +383,42 @@ mod tests {
             answers.recall(&key("small"), t0),
             Recall::Fresh(vec![Decision::Allow]),
             "a refused answer pushes nothing out"
+        );
+    }
+
+    #[test]
+    fn a_masked_path_weighs_what_its_set_allocates() {
+        // A one-path mask allocates a B-tree leaf (about 270 B for
+        // `BTreeSet<String>`) and the string's own buffer beside the enum.
+        let path = "verdict";
+        let one = Decision::Redact(super::super::FieldMask::new([path.to_string()]));
+        let counted = weight(b"", &[one]) - DECISION_BYTES;
+        assert!(
+            counted >= 280 + path.len(),
+            "a one-path mask is counted as {counted} B"
+        );
+    }
+
+    #[test]
+    fn keeping_a_cached_key_again_copies_no_key() {
+        let answers = PluginAnswers::default();
+        let t0 = Instant::now();
+        for i in 0..3 {
+            answers.remember(
+                key("polled"),
+                vec![Decision::Allow],
+                t0 + Duration::from_secs(i),
+            );
+        }
+        let kept = answers.kept();
+        let (cached, _) = kept
+            .answers
+            .get_key_value(&key("polled")[..])
+            .expect("kept");
+        assert_eq!(kept.order.len(), 3);
+        assert!(
+            kept.order.iter().all(|(k, _)| Arc::ptr_eq(k, cached)),
+            "every record of the age queue shares the cached key"
         );
     }
 }
