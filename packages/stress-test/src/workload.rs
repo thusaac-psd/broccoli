@@ -31,7 +31,7 @@ use crate::bootstrap::{
     resolve_practice_type, resolve_problem_type,
 };
 use crate::cli::AdminCreds;
-use crate::client::{AuthCreds, Client, Meter};
+use crate::client::{AuthCreds, Client, Meter, Pace};
 use crate::dto::{AddContestProblemRequest, BulkAddParticipantsRequest, CreateUserEntry, Verdict};
 use crate::scenarios::{Arrivals, ContestSpec, Scenario, ScenarioSet};
 
@@ -210,7 +210,8 @@ pub struct Summary {
     /// The mismatches whose verdict is `SystemError`.
     pub system_errors: u64,
     pub errors: u64,
-    /// Submit to verdict, in milliseconds.
+    /// Submit to verdict as a contestant sees it, polling at the web app's
+    /// pace ([`Pace::CONTESTANT`]), in milliseconds.
     pub latency_ms_p50: u64,
     pub latency_ms_p95: u64,
     pub latency_ms_max: u64,
@@ -579,7 +580,9 @@ pub async fn replay(
                         &arrival.case.submission_request(&contest_type),
                     )
                     .await?;
-                let (status, response) = client.wait_for_submission(submission.id, timeout).await?;
+                let (status, response) = client
+                    .wait_for_submission_at(submission.id, timeout, Pace::CONTESTANT)
+                    .await?;
                 anyhow::Ok((submission.id, status, response, submitted_at.elapsed()))
             }
             .await;

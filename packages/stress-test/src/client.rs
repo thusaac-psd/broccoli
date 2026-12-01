@@ -20,6 +20,30 @@ use crate::error::{StressError, StressResult};
 /// How often the `wait_for_*` helpers re-fetch a pending submission or code run.
 pub const TERMINAL_POLL_INTERVAL: Duration = Duration::from_millis(200);
 
+/// How often a pending submission is polled, while it is judged and while a
+/// plugin outage withholds its outcome.
+#[derive(Debug, Clone, Copy)]
+pub struct Pace {
+    pub judging: Duration,
+    pub outage: Duration,
+}
+
+impl Pace {
+    /// The pace of the run's own checks: [`TERMINAL_POLL_INTERVAL`] throughout.
+    pub const CHECK: Pace = Pace {
+        judging: TERMINAL_POLL_INTERVAL,
+        outage: TERMINAL_POLL_INTERVAL,
+    };
+
+    /// The web app's pace on a contestant's open submission (the web SDK's
+    /// `JUDGING_POLL_MS` and `PLUGIN_OUTAGE_POLL_MS`), so a modeled contestant
+    /// asks the server as often as a real one.
+    pub const CONTESTANT: Pace = Pace {
+        judging: Duration::from_secs(1),
+        outage: Duration::from_secs(30),
+    };
+}
+
 /// How many times a request the server answers busy (503, with
 /// `Retry-After`) is sent again, as the web app retries a busy query.
 pub const BUSY_RETRIES: u32 = 6;
@@ -449,10 +473,21 @@ impl Client {
         id: i32,
         timeout: Duration,
     ) -> StressResult<(SubmissionStatus, SubmissionResponse)> {
+        self.wait_for_submission_at(id, timeout, Pace::CHECK).await
+    }
+
+    /// [`Self::wait_for_submission`], polling at `pace`.
+    pub async fn wait_for_submission_at(
+        &self,
+        id: i32,
+        timeout: Duration,
+        pace: Pace,
+    ) -> StressResult<(SubmissionStatus, SubmissionResponse)> {
         self.wait_until_terminal(
             "submission",
             id,
             timeout,
+            pace,
             || self.get_submission(id),
             |s| match (s.status, &s.withheld) {
                 (Some(status), _) => Polled::Status(status),
@@ -475,6 +510,7 @@ impl Client {
             "code run",
             id,
             timeout,
+            Pace::CHECK,
             || self.get_code_run(id),
             |r| Polled::Status(r.status),
         )
@@ -489,6 +525,7 @@ impl Client {
         what: &str,
         id: i32,
         timeout: Duration,
+        pace: Pace,
         fetch: impl Fn() -> F,
         status: impl Fn(&T) -> Polled,
     ) -> StressResult<(SubmissionStatus, T)>
@@ -498,12 +535,12 @@ impl Client {
         let deadline = Instant::now() + timeout;
         loop {
             let value = fetch().await?;
-            let last = match status(&value) {
+            let (last, wait) = match status(&value) {
                 Polled::Status(last) if last.is_terminal() => return Ok((last, value)),
-                Polled::Status(last) => format!("{last:?}"),
+                Polled::Status(last) => (format!("{last:?}"), pace.judging),
                 Polled::Outage(outage) => {
                     self.0.meter.outage_polls.fetch_add(1, Ordering::Relaxed);
-                    format!("withheld, {outage}")
+                    (format!("withheld, {outage}"), pace.outage)
                 }
                 Polled::Withheld => {
                     return Err(StressError::Other(anyhow::anyhow!(
@@ -516,7 +553,7 @@ impl Client {
                     "{what} {id} did not reach a terminal status within {timeout:?} (last status = {last})"
                 )));
             }
-            tokio::time::sleep(TERMINAL_POLL_INTERVAL).await;
+            tokio::time::sleep(wait).await;
         }
     }
 
