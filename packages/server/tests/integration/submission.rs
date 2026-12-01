@@ -1461,8 +1461,12 @@ mod judgement_history {
             cases[0]["id"],
             first.body["result"]["test_case_results"][0]["id"]
         );
-        for field in ["input", "expected_output", "stdout", "checker_output"] {
-            assert_eq!(cases[0][field], "x\nx\nx\nx\nx\n… (truncated)");
+        let preview = "x\nx\nx\nx\nx\n… (truncated)";
+        for field in ["input", "expected_output"] {
+            assert_eq!(cases[0][field]["text"], preview, "{field}");
+        }
+        for field in ["stdout", "checker_output"] {
+            assert_eq!(cases[0][field], preview, "{field}");
         }
         let full_url = format!("{url}?result_id={result_id}&full_output=true");
         let expanded = app.get_with_token(&full_url, &admin).await;
