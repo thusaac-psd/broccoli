@@ -28,7 +28,7 @@
 'config.communication-evaluator.communication.manager_sources.hash.title' = '内容哈希'
 'config.communication-evaluator.communication.manager_sources.hash.description' = '该文件在二进制存储中的 SHA-256 内容哈希'
 'config.communication-evaluator.communication.manager_time_limit_s.title' = '管理程序时间限制（秒）'
-'config.communication-evaluator.communication.manager_time_limit_s.description' = '管理程序进程的最长墙钟时间'
+'config.communication-evaluator.communication.manager_time_limit_s.description' = '管理程序可使用的 CPU 时间。其墙钟时间为该值乘以沙箱的执行墙钟时间倍数，并且总是长于任何选手可运行的时间。'
 'config.communication-evaluator.communication.manager_time_limit_s.unit' = '秒'
 'config.communication-evaluator.communication.manager_memory_limit_kb.title' = '管理程序内存限制（KB）'
 'config.communication-evaluator.communication.manager_memory_limit_kb.description' = '管理程序进程的最大内存'

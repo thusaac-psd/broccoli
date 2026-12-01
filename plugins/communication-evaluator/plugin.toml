@@ -69,6 +69,7 @@ default = []
 [config.communication.properties.manager_sources.items]
 type = "object"
 format = "blob-ref"
+required = ["filename", "hash"]
 
 [config.communication.properties.manager_sources.items.properties.filename]
 type = "string"
@@ -85,7 +86,7 @@ min_length = 1
 [config.communication.properties.manager_time_limit_s]
 type = "number"
 title = "Manager Time Limit (seconds)"
-description = "Maximum wall-clock time for the manager process"
+description = "CPU time the manager may use. Its wall time is this times the sandbox's execution wall time multiplier, and always longer than any contestant may run."
 default = 30.0
 min = 1.0
 step = 1.0
