@@ -5,6 +5,7 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 df="$here/../../../Dockerfile.worker"
+lib="$here/../../image/cn-mirrors.sh"
 
 fail=0
 check()  { grep -Eq -- "$1" "$df" || { echo "MISSING: $1"; fail=1; }; }
@@ -27,8 +28,10 @@ check 'statically linked'
 
 # --- focal deltas ---
 refute 'tini=0\.19\.0-1\+b3'                        # Debian binNMU pin gone
-check 'archive\.ubuntu\.com'                        # focal classic mirror host (absent from bookworm deb822)
-check 'old-releases\.ubuntu\.com'                   # EOL-mirror fallback
+# focal's classic sources.list and its end-of-life fallback, both in apt_install,
+# which every apt step of the image uses
+grep -Eq 'archive\.ubuntu\.com.*old-releases\.ubuntu\.com' "$lib" || { echo "MISSING in cn-mirrors.sh: old-releases fallback for archive.ubuntu.com"; fail=1; }
+check 'apt_install'
 
 # --- gcc 9.3.0 parity ---
 check 'ARG GCC_VERSION=9\.3\.0'
