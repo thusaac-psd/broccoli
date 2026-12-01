@@ -1262,7 +1262,7 @@ async fn icpc_a_frozen_board_stays_live_after_the_end_until_it_is_revealed() {
 /// frozen-window results, whichever of the two they read.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_frozen_board_is_shared_and_each_participant_reads_only_their_own_frozen_results() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app
         .create_user_with_role("icpc_shared_freeze_admin", "password", "admin")
         .await;
