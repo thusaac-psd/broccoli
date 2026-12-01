@@ -96,7 +96,7 @@ impl CallOptions {
     /// Any interactive call made for a request that changes something (see
     /// [`CallKind::Write`]).
     pub fn write(deadline: Instant) -> Self {
-        Self::new(CallKind::Write, deadline)
+        Self::new(CallKind::Write { route: false }, deadline)
     }
 
     /// A plugin HTTP route.

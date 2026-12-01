@@ -63,11 +63,15 @@ never decides what happens to a cheap visibility query.
   kind's cap (at least `lane_cap`), parked or running, so one function whose
   calls all wait on a slow database leaves the other half of its kind's cap
   to every other function.
-- One plugin's `Route` and `Write` calls together, over all its routes, hold at most
+- One plugin's route calls together, reads (`Route`) and writes (`Write`
+  for a route), over all its routes, hold at most
   `Capacity::plugin_cap` tokens, `max(1, C - 2)`. With three or more
   tokens a plugin with many slow routes always leaves one token for the host's
   `Request` calls and one for another plugin's routes, however many of its
-  calls are writes. With two tokens its
+  route calls are writes. The host's own calls of a write request (a
+  submission's hooks and visibility queries) are not the plugin's routes and
+  are never counted here, so a submission is not held back by the routes
+  people poll on its contest's plugin. With two tokens its
   routes hold at most one and the other is shared, host calls first. A
   plugin's `Request` work (its visibility querier, its request hooks) is not
   counted here: the host makes those calls for the core API, and its own lanes
@@ -94,11 +98,12 @@ never decides what happens to a cheap visibility query.
   and `Route` call while writes hold fewer than
   `Capacity::write_priority_cap` tokens (half the interactive share); past it
   writes queue behind reads, so a flood of writes (a script pressing Print)
-  always leaves reads their share. A write lane's queue holds at most
-  `WRITE_QUEUE_PER_LANE_CAP` (4) times `lane_cap` calls; a call past it is
-  shed at once. Otherwise a write is never shed for its expected wait: a
-  person's action runs as soon as a guest frees, and a submission at the
-  contest's last second is not refused while the server has CPU for it.
+  always leaves reads their share. A write whose lane is full is refused at
+  once only when the lane's queue is expected to take longer than
+  `admission::write_wait_budget`, half the time left to its deadline, to
+  drain; otherwise it waits, however many are queued. A person's action runs
+  as soon as a guest frees, and a burst of submissions at the contest's last
+  second is not refused while the server can serve it in time.
 - Background calls are never shed and queue until their deadline.
 
 Every admitted call holds one guest thread until it returns, parked or not,

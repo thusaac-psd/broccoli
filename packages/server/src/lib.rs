@@ -386,8 +386,10 @@ pub(crate) fn request_deadline() -> std::time::Instant {
 
 /// Options for an interactive plugin call of `read` kind made by the current
 /// request: a [`CallKind::Write`] when the request changes something, so a
-/// person's action is admitted ahead of every read and never shed, whatever
-/// plugin or function it reaches.
+/// person's action is admitted ahead of reads, whatever plugin or function
+/// it reaches. It is a route write when `read` is a plugin route, so only a
+/// plugin's own routes count against its plugin cap, never the host's calls
+/// (a submission's hooks and visibility queries).
 ///
 /// [`CallKind::Write`]: plugin_core::admission::CallKind::Write
 pub(crate) fn request_call(
@@ -398,7 +400,9 @@ pub(crate) fn request_call(
         .try_with(|scope| scope.writes)
         .unwrap_or(false);
     let kind = if writes {
-        plugin_core::admission::CallKind::Write
+        plugin_core::admission::CallKind::Write {
+            route: read == plugin_core::admission::CallKind::Route,
+        }
     } else {
         read
     };
@@ -744,7 +748,14 @@ mod tests {
                 Some(CallKind::Request)
             ]
         );
-        let writes = format!("{:?}", [Some(CallKind::Write); 3]);
+        let writes = format!(
+            "{:?}",
+            [
+                Some(CallKind::Write { route: false }),
+                Some(CallKind::Write { route: true }),
+                Some(CallKind::Write { route: false })
+            ]
+        );
         for method in ["GET", "OPTIONS"] {
             assert_eq!(kinds_for(method).await, reads, "{method}");
         }
