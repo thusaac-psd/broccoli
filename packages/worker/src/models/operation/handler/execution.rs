@@ -9,7 +9,7 @@ use super::box_id::{BoxIds, next_channel_seq};
 use super::metrics::{sandbox_exit_kind, sandbox_status_label, step_kind};
 use super::paths::{
     create_fifo, platform_tool_directory_rule, resolve_step_output_src, stage_step_output_file,
-    validate_pipe_name,
+    validate_outputs, validate_pipe_name,
 };
 use super::teardown::Leftovers;
 use super::{EnvironmentList, OperationHandler, StepMetricRecord};
@@ -575,7 +575,8 @@ impl OperationHandler {
                     success: false,
                     // Reaching here means execute_step returned Err BEFORE the
                     // sandbox ran the step: a malformed operation (invalid pipe
-                    // name, unsafe redirect path) or an environment setup failure.
+                    // name, unsafe redirect path, malformed output) or an
+                    // environment setup failure.
                     // Such errors are deterministic -- they fail identically on
                     // retry -- so they stay a terminal default (status "UNKNOWN").
                     // The self-healing InternalError is reserved for genuine sandbox
@@ -629,6 +630,11 @@ impl OperationHandler {
             .get(&step.env_ref)
             .ok_or_else(|| anyhow!("Environment not found: {}", step.env_ref))?;
 
+        validate_outputs(
+            step.collect
+                .iter()
+                .chain(step.cache.iter().flat_map(|cache| &cache.outputs)),
+        )?;
         let (stdin_path, stdout_path, stderr_path) = self
             .prepare_io(
                 &env.working_dir,
@@ -711,8 +717,8 @@ impl OperationHandler {
                 // SystemError instead of letting a default "UNKNOWN" fall through to
                 // the checker, which -- now that the channel keep-alive delivers EOF
                 // -- would score the empty channel as a terminal WrongAnswer that
-                // never self-heals. Malformed-operation errors fail earlier, in
-                // prepare_io, and deliberately never reach this arm.
+                // never self-heals. Malformed-operation errors fail before the
+                // step runs and deliberately never reach this arm.
                 error!(step_id = %step.id, error = %e, "Step execution failed");
                 return Ok(TaskExecutionResult {
                     task_id: step.id.clone(),
@@ -748,8 +754,8 @@ impl OperationHandler {
                 // to `execute_step_with_deps`, whose catch arm substitutes a terminal
                 // `ExecutionResult::default()` ("UNKNOWN"): a transient upload blip
                 // would then finalize a permanent wrong verdict that never resolves
-                // on retry. Malformed-operation errors fail earlier, in prepare_io,
-                // and never reach this arm.
+                // on retry. Malformed-operation errors, a malformed output among
+                // them, fail before the step runs and never reach this arm.
                 error!(step_id = %step.id, error = %e, "Step output collection failed");
                 return Ok(TaskExecutionResult {
                     task_id: step.id.clone(),

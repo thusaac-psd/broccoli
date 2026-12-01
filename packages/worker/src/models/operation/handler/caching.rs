@@ -798,6 +798,38 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_malformed_output_glob_fails_the_step_before_it_runs_and_is_not_retried() {
+        use crate::models::operation::models::OutputSpec;
+        use crate::models::operation::sandbox::SandboxStatus;
+        for (collect, cached) in [
+            (OutputSpec::Glob("[".into()), OutputSpec::file("out.bin")),
+            (OutputSpec::file("out.bin"), OutputSpec::Glob("**".into())),
+            (OutputSpec::file("out.bin"), OutputSpec::Glob("a/[".into())),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let runs = dir.path().join("runs");
+            let mut op = counted_build(&runs);
+            op.tasks[0].collect = vec![collect.clone()];
+            op.tasks[0].cache.as_mut().unwrap().outputs = vec![cached.clone()];
+            let (handler, _cache) = inspectable_handler(dir.path()).await;
+
+            let result = execute_bounded(&handler, &op).await;
+
+            let step = &result.task_results["build"];
+            assert!(!step.success, "{collect:?} / {cached:?}");
+            assert_ne!(
+                step.sandbox_result.sandbox_status,
+                SandboxStatus::InternalError,
+                "a malformed output is the operation's fault, never retried: {collect:?} / {cached:?}"
+            );
+            assert!(
+                !runs.exists(),
+                "the step never runs: {collect:?} / {cached:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn an_unreliable_toolchain_fingerprint_builds_no_cache_key() {
         let argv = vec!["g++".to_string()];
         let dir = std::env::temp_dir();

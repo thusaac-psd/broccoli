@@ -72,6 +72,17 @@ pub(super) async fn box_files(base: &Path, output: &OutputSpec) -> Result<Vec<Bo
     Ok(files)
 }
 
+/// Check that every output in `outputs` is well formed, before the step that
+/// leaves them runs: a malformed output is the operation's fault.
+pub(super) fn validate_outputs<'a>(
+    outputs: impl IntoIterator<Item = &'a OutputSpec>,
+) -> Result<()> {
+    for output in outputs {
+        output_patterns(output)?;
+    }
+    Ok(())
+}
+
 /// The pattern of each path component a glob output names, none for a
 /// single file.
 fn output_patterns(output: &OutputSpec) -> Result<Vec<glob::Pattern>> {
