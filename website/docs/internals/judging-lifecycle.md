@@ -430,17 +430,19 @@ failing (`CHECKER_FAILED`), or another program the problem supplies failing
 the reaper reads; the submission shows it at once. A checker plugin reports
 the checker failing on its verdict
 (`CheckerVerdict::checker_failure`, set by the standard testlib checker when
-the checker does not compile, was killed by a signal, failed to start, or
-exited with a code testlib gives no meaning or with a partial score that is not
-a finite number); the host records it as the dispatch's fault, so the
+the checker does not compile, was killed by a signal, failed to start,
+declared its own failure with testlib's `_fail` (exit code 3), or exited with a
+code testlib gives no meaning or with a partial score that is not a finite
+number); the host records it as the dispatch's fault, so the
 system error carries the code and how the checker failed (staff only, like
 every system-error diagnostic). An evaluator plugin reports a program of the
 problem failing (a manager whose source the compiler rejects, or that
-exits non-zero, dies of a signal of its own or prints no valid score, however
-early the contestants exited, since contestants normally exit before the
-manager scores; only a manager killed by SIGPIPE wrote to contestants that had
-left, which is theirs, a wrong answer, and a manager that judges a short
-interaction says so with its score) on the case's verdict (`TestCaseVerdict::problem_failure`, set by the
+exits non-zero, dies of a signal of its own or prints no valid score while no
+contestant failed on its own, however early the contestants exited, since
+contestants normally exit before the manager scores; a contestant's own
+failure stands over the manager's, a manager killed by SIGPIPE wrote to
+contestants that had left, which is theirs, a wrong answer, and a manager that
+judges a short interaction says so with its score) on the case's verdict (`TestCaseVerdict::problem_failure`, set by the
 communication evaluator); the host records it the same way, as
 `PROBLEM_FAILED`, where it receives the evaluator's verdict
 (`evaluate_batch::dispatch`), so the system error the contest plugin ends the

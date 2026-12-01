@@ -203,7 +203,7 @@ pub(crate) mod tests {
         let comm = default_comm();
         for time_limit_s in [0.5, 2.0, 60.0] {
             let contestant = sandbox.run_limits(&manager, time_limit_s, 262144);
-            let limits = manager_limits(&sandbox, &manager, &comm, time_limit_s);
+            let limits = manager_limits(&sandbox, &manager, &comm, &contestant);
             let contestant_wall =
                 contestant.wall_time_limit.unwrap() + contestant.extra_time.unwrap_or(0.0);
             assert!(
@@ -236,7 +236,9 @@ pub(crate) mod tests {
             extra_files: vec![],
             min_process_limit: Some(64),
         };
-        let limits = manager_limits(&default_sandbox(), &manager, &comm, 1.0);
+        let sandbox = default_sandbox();
+        let contestant = sandbox.run_limits(&manager, 1.0, 262144);
+        let limits = manager_limits(&sandbox, &manager, &comm, &contestant);
         assert_eq!(limits.open_files_limit, Some(88));
         assert_eq!(limits.process_limit, Some(64));
         assert_eq!(limits.time_limit, Some(comm.manager_time_limit_s));
@@ -263,7 +265,7 @@ pub fn manager_limits(
     sandbox: &SandboxConfig,
     manager: &RunSpec,
     comm: &CommConfig,
-    contestant_time_limit_s: f64,
+    contestant: &ResourceLimits,
 ) -> ResourceLimits {
     let fds = 2 * comm.num_processes + 8;
     let mut limits = sandbox.run_limits(
@@ -273,7 +275,6 @@ pub fn manager_limits(
     );
     // The manager waits on its contestants, so it outlives the longest any of
     // them may run: an idle contestant runs out of time before its manager.
-    let contestant = sandbox.run_limits(manager, contestant_time_limit_s, 0);
     let contestant_wall =
         contestant.wall_time_limit.unwrap_or(0.0) + contestant.extra_time.unwrap_or(0.0);
     limits.wall_time_limit = Some(

@@ -20,7 +20,7 @@ use std::collections::{HashMap, HashSet};
 use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tracing::{Instrument, debug, error, info, instrument, warn};
 
@@ -254,15 +254,13 @@ impl OperationHandler {
         let mut task_results = HashMap::new();
         let mut global_success = true;
 
-        // The arbiter's end stops every step still running beside it; every
-        // step that runs is numbered in the order its program ended.
+        // The arbiter's end stops every step still running beside it.
         if let Some(arbiter) = &operation.arbiter
             && !operation.tasks.iter().any(|t| &t.id == arbiter)
         {
             return Err(anyhow!("the operation's arbiter '{arbiter}' names no step"));
         }
         let (arbiter_ended, arbiter_watch) = tokio::sync::watch::channel(false);
-        let end_order = AtomicU32::new(0);
 
         // Channel keep-alive write fds. Each channel is a named FIFO the
         // producer step writes and the consumer step reads via a concurrent
@@ -274,7 +272,9 @@ impl OperationHandler {
         // `release_channel_keepalive` when the producer resolves, which
         // delivers EOF once the consumer can receive it. The per-consumer
         // `ConsumerDone` ends the release as soon as that consumer finishes.
-        let mut channel_keepalives: HashMap<String, Vec<KeepAlive>> = HashMap::new();
+        // Each keep-alive is stored with its channel's consumer step, if known.
+        let mut channel_keepalives: HashMap<String, Vec<(KeepAlive, Option<String>)>> =
+            HashMap::new();
         let mut consumer_flags: HashMap<String, Arc<ConsumerDone>> = HashMap::new();
         if let Some(ref dir) = shared_channels_dir {
             let (producer_of, consumer_of) =
@@ -296,11 +296,14 @@ impl OperationHandler {
                     channel_keepalives
                         .entry(producer_id.clone())
                         .or_default()
-                        .push(KeepAlive {
-                            fifo_path: dir.join(&channel.name),
-                            file,
-                            consumer_done,
-                        });
+                        .push((
+                            KeepAlive {
+                                fifo_path: dir.join(&channel.name),
+                                file,
+                                consumer_done,
+                            },
+                            consumer_of.get(&channel.name).cloned(),
+                        ));
                 }
             }
         }
@@ -336,7 +339,14 @@ impl OperationHandler {
                 let produced_keepalives = channel_keepalives.remove(task_id);
                 let own_done = consumer_flags.get(task_id).cloned();
                 let is_arbiter = operation.arbiter.as_ref() == Some(task_id);
-                let stop = if operation.arbiter.is_some() && !is_arbiter {
+                // Only the steps running beside the arbiter stop when it ends:
+                // a step in a later layer starts after it and runs to its own
+                // end.
+                let beside_arbiter = operation
+                    .arbiter
+                    .as_ref()
+                    .is_some_and(|arbiter| layer.contains(arbiter));
+                let stop = if beside_arbiter && !is_arbiter {
                     Stop::when(arbiter_watch.clone())
                 } else {
                     Stop::never()
@@ -349,8 +359,34 @@ impl OperationHandler {
                     shared_channels_dir.as_deref(),
                     &channel_names,
                     stop,
-                    &end_order,
                 );
+                // The arbiter's end never reaches a step it stops through a
+                // channel: such a step must not read an EOF or write into an
+                // EPIPE the arbiter's exit caused, and act on it before its
+                // stop lands. So a channel from such a step to the arbiter is
+                // never cut, and a channel from the arbiter to such a step
+                // keeps its writer until that step has ended. A step that ends
+                // on its own still reaches the arbiter as usual.
+                let arbiter = operation.arbiter.as_deref();
+                let stopped_by_arbiter = |step: &str| {
+                    beside_arbiter && arbiter != Some(step) && layer.iter().any(|s| s == step)
+                };
+                let mut keepalives = Vec::new();
+                let mut never_cut = Vec::new();
+                let mut held_for_consumer = Vec::new();
+                for (keepalive, consumer) in produced_keepalives.unwrap_or_default() {
+                    match consumer.as_deref() {
+                        Some(consumer)
+                            if stopped_by_arbiter(task_id) && arbiter == Some(consumer) =>
+                        {
+                            never_cut.push(keepalive)
+                        }
+                        Some(consumer) if is_arbiter && stopped_by_arbiter(consumer) => {
+                            held_for_consumer.push(keepalive)
+                        }
+                        _ => keepalives.push(keepalive),
+                    }
+                }
                 let arbiter_ended = &arbiter_ended;
                 futures.push(async move {
                     // A channel whose consumer finishes while this step still
@@ -358,23 +394,33 @@ impl OperationHandler {
                     // there fail with EPIPE, as on any pipe whose reader has
                     // gone, instead of blocking on a full pipe until its wall
                     // time.
-                    let mut keepalives = produced_keepalives.unwrap_or_default();
+                    let mut cut_any = false;
                     tokio::pin!(step_future);
-                    let result = loop {
+                    let mut result = loop {
                         tokio::select! {
                             result = &mut step_future => break result,
                             finished = finished_consumer(&keepalives) => {
                                 cut_channel(keepalives.swap_remove(finished));
+                                cut_any = true;
+                            }
+                            finished = finished_consumer(&held_for_consumer) => {
+                                cut_channel(held_for_consumer.swap_remove(finished));
+                                cut_any = true;
                             }
                         }
                     };
+                    result.sandbox_result.reader_finished = cut_any;
                     if is_arbiter {
                         arbiter_ended.send_replace(true);
                     }
                     if let Some(flag) = &own_done {
                         flag.set();
                     }
-                    release_channel_keepalives(keepalives).await;
+                    keepalives.extend(never_cut);
+                    tokio::join!(
+                        release_channel_keepalives(keepalives),
+                        join_all(held_for_consumer.into_iter().map(hold_until_consumer_ends)),
+                    );
                     result
                 });
             }
@@ -473,7 +519,6 @@ impl OperationHandler {
         shared_channels_dir: Option<&Path>,
         channel_names: &HashSet<String>,
         stop: Stop,
-        end_order: &AtomicU32,
     ) -> TaskExecutionResult {
         let start = std::time::Instant::now();
 
@@ -580,7 +625,6 @@ impl OperationHandler {
                 shared_channels_dir,
                 channel_names,
                 stop,
-                end_order,
             )
             .instrument(tracing::info_span!(
                 "operation_step",
@@ -656,7 +700,6 @@ impl OperationHandler {
         shared_channels_dir: Option<&Path>,
         channel_names: &HashSet<String>,
         stop: Stop,
-        end_order: &AtomicU32,
     ) -> Result<TaskExecutionResult> {
         debug!(step_id = %step.id, "Executing step");
 
@@ -733,12 +776,7 @@ impl OperationHandler {
             .execute_until(env.box_id.as_str(), step.argv.clone(), &run_opts, stop)
             .await
         {
-            // Numbered the moment the program ended, before its outputs are
-            // collected, so the order is the order the programs ended in.
-            Ok(result) => ExecutionResult {
-                end_order: Some(end_order.fetch_add(1, Ordering::SeqCst)),
-                ..result
-            },
+            Ok(result) => result,
             Err(e) => {
                 // The sandbox failed to run the step AT ALL (fork/spawn EAGAIN,
                 // isolate init failure, ...). This is an infrastructure fault, never
@@ -1114,6 +1152,15 @@ async fn finished_consumer(keepalives: &[KeepAlive]) -> usize {
         return std::future::pending().await;
     }
     futures::future::select_all(waits).await.0
+}
+
+/// Holds a channel's writer until its consumer has ended, then closes it: the
+/// consumer never reads an end of input while it runs.
+async fn hold_until_consumer_ends(keepalive: KeepAlive) {
+    if let Some(done) = keepalive.consumer_done.as_ref() {
+        while !done.wait(Duration::from_secs(3600)).await {}
+    }
+    drop(keepalive.file);
 }
 
 /// Cuts a channel whose consumer has finished while its producer still runs,
@@ -1864,7 +1911,6 @@ mod step_execution_tests {
                 None,
                 &HashSet::new(),
                 Stop::never(),
-                &AtomicU32::new(0),
             )
             .await
             .expect(

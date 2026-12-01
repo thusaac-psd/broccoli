@@ -279,6 +279,10 @@ pub(crate) fn precheck_verdict(
                 extract_time_used(result).map_or("?".into(), |t| t.to_string())
             ),
         ),
+        RunOutcome::KilledOutside => (
+            Verdict::SystemError,
+            "The solution was killed from outside the sandbox".to_string(),
+        ),
         RunOutcome::Signaled(_) => (Verdict::RuntimeError, sandbox.message.clone()),
         RunOutcome::NonZeroExit(code) => (Verdict::RuntimeError, format!("Exit code: {code}")),
     };
@@ -416,11 +420,30 @@ mod tests {
                 signal: Some(13),
                 status: "SG".into(),
                 sandbox_status: SandboxStatus::Signaled,
+                reader_finished: true,
                 ..Default::default()
             },
         );
         let result = op(vec![("compile", compile_ok()), ("exec", exec)]);
         assert!(precheck_verdict(1, &result).is_none());
+    }
+
+    /// A solution writing a file has no reader to lose: SIGPIPE from a pipe
+    /// of its own is its runtime error, never a partial output judged.
+    #[test]
+    fn precheck_judges_a_sigpipe_of_a_solution_that_writes_no_channel() {
+        let exec = task(
+            false,
+            ExecutionResult {
+                signal: Some(13),
+                status: "SG".into(),
+                sandbox_status: SandboxStatus::Signaled,
+                ..Default::default()
+            },
+        );
+        let result = op(vec![("compile", compile_ok()), ("exec", exec)]);
+        let verdict = precheck_verdict(1, &result).expect("a verdict before the checker");
+        assert_eq!(verdict.verdict, Verdict::RuntimeError);
     }
 
     #[test]

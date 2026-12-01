@@ -78,42 +78,46 @@ interactor runs as `interactor input.txt tout.txt`, reads the test from
 on its standard output. A testlib interactor serves exactly one contestant, so
 the number of contestant processes must be 1.
 
-Its exit code is the verdict, as with a testlib checker.
+Its exit code is the verdict, as with a testlib checker. No checker runs after
+it: whatever it writes to `tout.txt` is not read, so the interactor decides the
+verdict itself.
 
 | The interactor ends with | Verdict |
 | --- | --- |
 | `quitf(_ok, ...)` | Accepted |
 | `quitf(_wa, ...)` or `quitf(_pe, ...)` | Wrong Answer |
 | `quitp(0.5, ...)` | the score it names, Accepted when it is 1 |
-| `quitf(_fail, ...)` | System Error, judged again |
+| `quitf(_fail, ...)` | System Error that stands, marked as the problem's failure |
 
 ## Verdicts
 
-The contestant's own failure decides first. A copy that crashes or exits with a
-nonzero code gets Runtime Error, one that runs past its time limit gets Time
-Limit Exceeded, and one that runs past its memory limit gets Memory Limit
-Exceeded. Otherwise the manager's verdict stands.
+The contestant's own failure decides first, whenever it happens, even after
+the manager has its verdict and even when the manager fails after it. A copy
+that crashes or exits with a nonzero code gets Runtime Error, one that runs past
+its time limit gets Time Limit Exceeded, and one that runs past its memory limit
+gets Memory Limit Exceeded. Otherwise the manager's verdict stands.
 
 * A contestant that forgets to flush its output waits for a reply that never
   comes and gets Time Limit Exceeded.
-* A contestant that keeps writing after the manager has its verdict, for
-  example one that ignores `-1` after too many queries, is stopped by
-  `SIGPIPE` and the manager's verdict stands.
+* A contestant still running when the manager ends, for example one that
+  ignores `-1` after too many queries and keeps writing, is stopped, and the
+  manager's verdict stands. The manager ending never shows the contestant an
+  end of input or a broken pipe first.
 * A contestant that leaves before the interaction is over gets the verdict the
   manager gives, Wrong Answer when it scores nothing.
-* A program must end. One that keeps running after the interaction, for
-  example sleeping with its output closed, gets Time Limit Exceeded, as under
-  CMS and Codeforces.
 
 A contestant's time is its own CPU time. Time spent waiting for the manager
 does not count, so a slow manager never pushes a contestant over its limit. The
 manager always outlives its contestants, so it can give a verdict after any of
-them runs out of time.
+them runs out of time. A manager that computes for so long that a contestant
+waiting on it reaches its wall-clock limit fails as the problem's own fault.
 
 ## A broken manager
 
-A manager that crashes, exits with a nonzero code, runs out of its own time or
-memory, or ends without printing a score fails every submission the same way.
+A manager that fails to compile (its compiler rejects it or spends its whole
+CPU time limit on it), crashes, exits with a nonzero code, runs out of its own
+time or memory, or ends without printing a score fails every submission the
+same way.
 Such a submission ends as a System Error that stands, marked as the problem's
 failure, and it is not judged again. Fix the manager and rejudge the problem.
 A failure of the judging machine is judged again on its own.

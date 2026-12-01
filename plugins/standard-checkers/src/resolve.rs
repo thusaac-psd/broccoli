@@ -423,6 +423,7 @@ fn testlib_crash(result: &CheckerRunOutcome) -> Option<String> {
         SandboxStatus::NonZeroExit => "Checker failed at run time without an exit code".to_string(),
         SandboxStatus::Ok
         | SandboxStatus::TimedOut
+        | SandboxStatus::WallTimedOut
         | SandboxStatus::InternalError
         | SandboxStatus::Unknown => return None,
     };
@@ -456,7 +457,9 @@ fn sandbox_failure_verdict(label: &str, result: &CheckerRunOutcome) -> CheckerVe
     let step = &result.step_id;
     let detail = result.sandbox.stderr.trim();
     let how = match result.sandbox.sandbox_status {
-        SandboxStatus::TimedOut => format!("{label} step '{step}' timed out"),
+        SandboxStatus::TimedOut | SandboxStatus::WallTimedOut => {
+            format!("{label} step '{step}' timed out")
+        }
         SandboxStatus::Signaled => format!("{label} step '{step}' was terminated by a signal"),
         SandboxStatus::Unknown => format!("{label} step '{step}' did not run"),
         SandboxStatus::Ok | SandboxStatus::NonZeroExit | SandboxStatus::InternalError => {
@@ -784,7 +787,7 @@ mod tests {
             success: exit_code == Some(0),
             sandbox: ExecutionResult {
                 exit_code,
-                sandbox_status: SandboxStatus::from_isolate(&status),
+                sandbox_status: SandboxStatus::from_isolate(&status, ""),
                 status,
                 stderr: stderr.to_string(),
                 ..Default::default()

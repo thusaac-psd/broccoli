@@ -12,13 +12,17 @@ use crate::types::{ExecutionResult, SandboxStatus, TaskExecutionResult};
 pub enum CompileOutcome {
     /// It compiled, or its outputs came from the cache.
     Compiled,
-    /// The compiler rejected the source and said why. The submission is at
-    /// fault: a compile error.
+    /// The compiler rejected the source and said why, or spent its whole CPU
+    /// time limit on it: the source asks more of the compiler than a compile
+    /// may take, on every attempt alike. The submission is at fault: a
+    /// compile error.
     Rejected { diagnostics: String },
     /// The compile did not get to judge the source: the sandbox failed, the
-    /// compiler was killed or timed out, it could not start (its output says
-    /// it could not create a thread or fork), or it exited non-zero without a
-    /// word. The platform is at fault and judges it again.
+    /// compiler was killed, ran out of wall-clock time while still under its
+    /// CPU limit (it waited for a CPU the host did not give it), could not
+    /// start (its output says it could not create a thread or fork), or
+    /// exited non-zero without a word. The platform is at fault and judges it
+    /// again.
     Fault { reason: String },
 }
 
@@ -39,6 +43,21 @@ impl CompileOutcome {
                     .unwrap_or("the compilation sandbox reported an internal error")
                     .to_string(),
             };
+        }
+        match sandbox.sandbox_status {
+            SandboxStatus::TimedOut => {
+                return Self::Rejected {
+                    diagnostics: "Compilation exceeded its CPU time limit".to_string(),
+                };
+            }
+            SandboxStatus::WallTimedOut => {
+                return Self::Fault {
+                    reason: "compilation ran out of wall-clock time while under its CPU \
+                             time limit: the host did not give it a CPU"
+                        .to_string(),
+                };
+            }
+            _ => {}
         }
         match sandbox.exit_code {
             Some(0) => Self::Compiled,
@@ -78,6 +97,9 @@ impl CompileOutcome {
 /// POSIX signal number for SIGPIPE.
 const SIGPIPE: i32 = 13;
 
+/// POSIX signal number for SIGKILL.
+const SIGKILL: i32 = 9;
+
 /// How a run of a program ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RunOutcome {
@@ -96,10 +118,17 @@ pub enum RunOutcome {
     /// (`OperationTask::arbiter`): the arbiter's outcome decides, whatever
     /// the program would have done next.
     Stopped,
-    /// SIGPIPE terminated it: it wrote to a pipe whose reader had finished
-    /// (a checker or manager with its verdict). What decides is that reader,
-    /// not the incidental signal.
+    /// SIGPIPE terminated it after a channel it wrote lost its reader (a
+    /// checker or manager with its verdict,
+    /// [`ExecutionResult::reader_finished`]). What decides is that reader,
+    /// not the incidental signal. A SIGPIPE of a step that writes no channel
+    /// is its own failure, [`RunOutcome::Signaled`].
     ReaderGone,
+    /// SIGKILL with none of its limits reached and not stopped by the
+    /// worker: something outside the sandbox killed it (the machine's OOM
+    /// killer, an operator). What it would have done is unknown, so the
+    /// platform judges it again.
+    KilledOutside,
     /// A signal terminated it.
     Signaled(Option<i32>),
     /// It exited with this non-zero code.
@@ -114,8 +143,13 @@ impl RunOutcome {
             _ if sandbox.stopped => Self::Stopped,
             SandboxStatus::InternalError => Self::SandboxFault,
             _ if sandbox.cg_oom_killed => Self::MemoryLimitExceeded,
-            SandboxStatus::TimedOut => Self::TimedOut,
-            SandboxStatus::Signaled if sandbox.signal == Some(SIGPIPE) => Self::ReaderGone,
+            SandboxStatus::TimedOut | SandboxStatus::WallTimedOut => Self::TimedOut,
+            SandboxStatus::Signaled
+                if sandbox.signal == Some(SIGPIPE) && sandbox.reader_finished =>
+            {
+                Self::ReaderGone
+            }
+            SandboxStatus::Signaled if sandbox.signal == Some(SIGKILL) => Self::KilledOutside,
             SandboxStatus::Signaled => Self::Signaled(sandbox.signal),
             SandboxStatus::NonZeroExit => Self::NonZeroExit(sandbox.exit_code.unwrap_or(-1)),
             SandboxStatus::Ok => Self::Exited,
@@ -244,13 +278,13 @@ mod tests {
             sandbox_status: SandboxStatus::InternalError,
             ..exited(1, "error: x.cpp vanished")
         };
-        let killed = ExecutionResult {
+        let starved = ExecutionResult {
             exit_code: None,
             status: "TO".into(),
-            sandbox_status: SandboxStatus::TimedOut,
+            sandbox_status: SandboxStatus::WallTimedOut,
             ..Default::default()
         };
-        for sandbox in [silent, jvm, fork, internal, killed] {
+        for sandbox in [silent, jvm, fork, internal, starved] {
             assert!(
                 matches!(
                     CompileOutcome::of(&step(false, sandbox.clone())),
@@ -259,6 +293,26 @@ mod tests {
                 "{sandbox:?}"
             );
         }
+    }
+
+    /// A compiler that spends its whole CPU time limit on a source does so on
+    /// every attempt: the source is at fault, never the platform.
+    #[test]
+    fn a_compile_out_of_cpu_time_is_the_sources_fault() {
+        let out_of_cpu = ExecutionResult {
+            exit_code: None,
+            status: "TO".into(),
+            sandbox_status: SandboxStatus::TimedOut,
+            message: "Time limit exceeded".into(),
+            ..Default::default()
+        };
+        assert!(
+            matches!(
+                CompileOutcome::of(&step(false, out_of_cpu)),
+                CompileOutcome::Rejected { .. }
+            ),
+            "a compile out of CPU time is rejected"
+        );
     }
 
     #[test]
@@ -344,11 +398,42 @@ mod tests {
         assert_eq!(RunOutcome::of(&step(false, stopped)), RunOutcome::Stopped);
         let sigpipe = ExecutionResult {
             signal: Some(13),
+            reader_finished: true,
             ..signaled_like_sigkill()
         };
         assert_eq!(
             RunOutcome::of(&step(false, sigpipe)),
             RunOutcome::ReaderGone
+        );
+    }
+
+    #[test]
+    fn a_sigpipe_of_a_step_whose_channel_never_lost_its_reader_is_its_own_failure() {
+        // A batch solution writes a file; a SIGPIPE comes from a pipe of its
+        // own and judges it, never a reader it has not got.
+        let sigpipe = ExecutionResult {
+            signal: Some(13),
+            ..signaled_like_sigkill()
+        };
+        assert_eq!(
+            RunOutcome::of(&step(false, sigpipe)),
+            RunOutcome::Signaled(Some(13))
+        );
+    }
+
+    #[test]
+    fn a_sigkill_no_limit_explains_was_from_outside() {
+        assert_eq!(
+            RunOutcome::of(&step(false, signaled_like_sigkill())),
+            RunOutcome::KilledOutside
+        );
+        let oom = ExecutionResult {
+            cg_oom_killed: true,
+            ..signaled_like_sigkill()
+        };
+        assert_eq!(
+            RunOutcome::of(&step(false, oom)),
+            RunOutcome::MemoryLimitExceeded
         );
     }
 

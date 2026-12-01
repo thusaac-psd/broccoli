@@ -278,8 +278,12 @@ pub struct TaskExecutionResult {
 pub enum SandboxStatus {
     /// The program ran to completion and exited with code 0.
     Ok,
-    /// The program exceeded its CPU or wall-clock time limit.
+    /// The program exceeded its CPU time limit: it spent the time itself.
     TimedOut,
+    /// The program exceeded its wall-clock limit while still under its CPU
+    /// limit: it spent the time waiting, on input, on a peer, or for a CPU
+    /// the host did not give it.
+    WallTimedOut,
     /// The program was terminated by a signal.
     Signaled,
     /// The program exited with a non-zero exit code.
@@ -293,11 +297,13 @@ pub enum SandboxStatus {
 
 impl SandboxStatus {
     /// Map an isolate `meta` status code (or the empty/`OK`/`UNKNOWN` sentinels)
-    /// to a normalized status. This is the single place raw isolate status
-    /// strings are interpreted.
-    pub fn from_isolate(status: &str) -> Self {
+    /// and its `message` to a normalized status. This is the single place raw
+    /// isolate status strings are interpreted: isolate reports both time
+    /// limits as `TO` and names the wall clock in the message.
+    pub fn from_isolate(status: &str, message: &str) -> Self {
         match status {
             "OK" => Self::Ok,
+            "TO" if message.contains("wall clock") => Self::WallTimedOut,
             "TO" => Self::TimedOut,
             "SG" => Self::Signaled,
             "RE" => Self::NonZeroExit,
@@ -339,15 +345,15 @@ pub struct ExecutionResult {
     pub stderr: String,
     /// The worker stopped the program because its operation's arbiter
     /// ([`OperationTask::arbiter`]) had ended: it was still running when the
-    /// decision was made. Its CPU time and memory are not known.
+    /// decision was made. It reports the CPU time it used up to then.
     #[serde(default)]
     pub stopped: bool,
-    /// The order this step's program ended in among its operation's steps,
-    /// from 0, as the worker saw them end; `None` for a step that never ran.
-    /// It tells whether one step ended before another: a contestant that
-    /// failed before its manager decided, or after.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub end_order: Option<u32>,
+    /// A channel this step wrote had its reader finish while the step still
+    /// ran, so a write the step made after that failed (SIGPIPE): the reader
+    /// had what it needed. `false` for a step that writes no channel, whose
+    /// SIGPIPE is its own doing.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reader_finished: bool,
 }
 
 impl Default for ExecutionResult {
@@ -366,7 +372,7 @@ impl Default for ExecutionResult {
             stdout: String::new(),
             stderr: String::new(),
             stopped: false,
-            end_order: None,
+            reader_finished: false,
         }
     }
 }
@@ -379,20 +385,30 @@ mod tests {
 
     #[test]
     fn sandbox_status_maps_isolate_codes() {
-        assert_eq!(SandboxStatus::from_isolate("OK"), SandboxStatus::Ok);
-        assert_eq!(SandboxStatus::from_isolate("TO"), SandboxStatus::TimedOut);
-        assert_eq!(SandboxStatus::from_isolate("SG"), SandboxStatus::Signaled);
+        assert_eq!(SandboxStatus::from_isolate("OK", ""), SandboxStatus::Ok);
         assert_eq!(
-            SandboxStatus::from_isolate("RE"),
+            SandboxStatus::from_isolate("TO", "Time limit exceeded"),
+            SandboxStatus::TimedOut
+        );
+        assert_eq!(
+            SandboxStatus::from_isolate("TO", "Time limit exceeded (wall clock)"),
+            SandboxStatus::WallTimedOut
+        );
+        assert_eq!(
+            SandboxStatus::from_isolate("SG", ""),
+            SandboxStatus::Signaled
+        );
+        assert_eq!(
+            SandboxStatus::from_isolate("RE", ""),
             SandboxStatus::NonZeroExit
         );
         assert_eq!(
-            SandboxStatus::from_isolate("XX"),
+            SandboxStatus::from_isolate("XX", ""),
             SandboxStatus::InternalError
         );
-        assert_eq!(SandboxStatus::from_isolate(""), SandboxStatus::Unknown);
+        assert_eq!(SandboxStatus::from_isolate("", ""), SandboxStatus::Unknown);
         assert_eq!(
-            SandboxStatus::from_isolate("UNKNOWN"),
+            SandboxStatus::from_isolate("UNKNOWN", ""),
             SandboxStatus::Unknown
         );
     }

@@ -81,6 +81,11 @@ macro_rules! sandbox_suite {
             stdin_fifo_consumer_observes_eof_when_writer_closes,
             a_producer_whose_consumer_finished_is_never_blocked_writing,
             the_arbiter_ending_stops_the_steps_still_running,
+            the_arbiters_end_reaches_no_step_through_a_channel,
+            a_step_ending_before_the_arbiter_keeps_its_ending,
+            a_stopped_step_reports_the_cpu_time_it_used,
+            a_step_after_the_arbiter_runs_to_its_end,
+            a_step_whose_own_pipe_kills_it_had_no_reader_finish,
             fused_builtin_stream_accepts_matching_output,
             fused_builtin_stream_rejects_mismatched_output,
             fused_solution_env_cannot_read_answer,
@@ -912,10 +917,12 @@ pub async fn a_producer_whose_consumer_finished_is_never_blocked_writing<B: Back
         step.conf.resource_limits.wall_time_limit = Some(20.0);
         step
     };
+    // A producer that writes without end ends only by its reader's end,
+    // however much a pipe holds on this host.
     let mut producer = sh(
         "producer",
         "producer-env",
-        "head -c 1048576 /dev/zero; echo \"head $?\" >&2",
+        "cat /dev/zero; echo \"cat $?\" >&2",
     );
     producer.io.stdout = pipe("big");
     let mut consumer = sh("consumer", "consumer-env", "head -c 10 > /dev/null");
@@ -944,13 +951,14 @@ pub async fn a_producer_whose_consumer_finished_is_never_blocked_writing<B: Back
         SandboxStatus::TimedOut,
         "the producer is not left blocked: {producer:?}"
     );
-    // `head` dies of SIGPIPE (exit status 128 + 13) writing to the gone reader.
-    assert!(producer.stderr.contains("head 141"), "{producer:?}");
+    // `cat` dies of SIGPIPE (exit status 128 + 13) writing to the gone reader.
+    assert!(producer.stderr.contains("cat 141"), "{producer:?}");
+    assert!(producer.reader_finished, "{producer:?}");
 }
 
 // An operation's arbiter decides it: once the arbiter ends, a step still
 // running beside it is stopped at once, instead of holding the worker until
-// its wall time, and every step that ran says in which order it ended.
+// its wall time.
 pub async fn the_arbiter_ending_stops_the_steps_still_running<B: Backend>() {
     let guard = |mut step: Step| {
         step.conf.resource_limits.wall_time_limit = Some(60.0);
@@ -976,10 +984,134 @@ pub async fn the_arbiter_ending_stops_the_steps_still_running<B: Backend>() {
         "the step it outlived is stopped: {player:?}"
     );
     assert_ne!(player.sandbox_status, SandboxStatus::TimedOut, "{player:?}");
-    let (Some(judge_end), Some(player_end)) = (judge.end_order, player.end_order) else {
-        panic!("both steps ran: {judge:?} {player:?}");
+}
+
+// The arbiter's end never reaches a step it stops through a channel: a step
+// still reading the arbiter's channel reads no end of input and a step still
+// writing the arbiter's channel gets no EPIPE, so neither acts on the
+// arbiter's exit before its stop lands.
+pub async fn the_arbiters_end_reaches_no_step_through_a_channel<B: Backend>() {
+    let guard = |mut step: Step| {
+        step.conf.resource_limits.wall_time_limit = Some(60.0);
+        step
     };
-    assert!(judge_end < player_end, "the arbiter ended first");
+    let mut judge = sh("judge", "judge-env", "head -c 1 > /dev/null; exit 0");
+    judge.io.stdout = pipe("to-reader");
+    judge.io.stdin = pipe("from-writer");
+    let mut writer = sh("writer", "writer-env", "while :; do echo a; done");
+    writer.io.stdout = pipe("from-writer");
+    let mut reader = sh("reader", "reader-env", "cat > /dev/null; exit 3");
+    reader.io.stdin = pipe("to-reader");
+    let mut op = operation(
+        vec![env("judge-env"), env("writer-env"), env("reader-env")],
+        vec![guard(judge), guard(writer), guard(reader)],
+        vec![channel("to-reader"), channel("from-writer")],
+    );
+    op.arbiter = Some("judge".to_string());
+
+    let (_result, operation_result) = run_task::<B>("task-arbiter-channels", op).await;
+
+    let writer = &operation_result.task_results["writer"].sandbox_result;
+    let reader = &operation_result.task_results["reader"].sandbox_result;
+    assert!(
+        writer.stopped,
+        "the writer is stopped, not piped: {writer:?}"
+    );
+    assert!(!writer.reader_finished, "{writer:?}");
+    assert!(
+        reader.stopped,
+        "the reader is stopped, not ended: {reader:?}"
+    );
+    assert_ne!(reader.exit_code, Some(3), "{reader:?}");
+}
+
+// A step that ends on its own just before the arbiter does keeps its own
+// ending: its end reaches the arbiter, and the arbiter's end stops nothing.
+pub async fn a_step_ending_before_the_arbiter_keeps_its_ending<B: Backend>() {
+    let guard = |mut step: Step| {
+        step.conf.resource_limits.wall_time_limit = Some(60.0);
+        step
+    };
+    let mut judge = sh("judge", "judge-env", "cat > /dev/null; exit 0");
+    judge.io.stdin = pipe("from-player");
+    let mut player = sh("player", "player-env", "echo a; kill -SEGV $$");
+    player.io.stdout = pipe("from-player");
+    let mut op = operation(
+        vec![env("judge-env"), env("player-env")],
+        vec![guard(judge), guard(player)],
+        vec![channel("from-player")],
+    );
+    op.arbiter = Some("judge".to_string());
+
+    let (_result, operation_result) = run_task::<B>("task-ends-first", op).await;
+
+    let judge = &operation_result.task_results["judge"];
+    let player = &operation_result.task_results["player"].sandbox_result;
+    assert!(judge.success, "the judge reads the player's end: {judge:?}");
+    assert!(!player.stopped, "{player:?}");
+    assert_eq!(player.signal, Some(libc::SIGSEGV), "{player:?}");
+}
+
+// A step stopped because its arbiter ended is charged the CPU time it used up
+// to then, so a contestant that had already overrun its limit is judged on it.
+pub async fn a_stopped_step_reports_the_cpu_time_it_used<B: Backend>() {
+    let guard = |mut step: Step| {
+        step.conf.resource_limits.wall_time_limit = Some(60.0);
+        step
+    };
+    let mut op = operation(
+        vec![env("judge-env"), env("player-env")],
+        vec![
+            guard(sh("judge", "judge-env", "sleep 1")),
+            guard(sh("player", "player-env", "while :; do :; done")),
+        ],
+        vec![],
+    );
+    op.arbiter = Some("judge".to_string());
+
+    let (_result, operation_result) = run_task::<B>("task-stopped-cpu", op).await;
+
+    let player = &operation_result.task_results["player"].sandbox_result;
+    assert!(player.stopped, "{player:?}");
+    assert!(
+        player.time_used > 0.5,
+        "a second of spinning is charged: {player:?}"
+    );
+}
+
+// The arbiter stops only the steps running beside it: a step that depends on
+// the arbiter starts after it ended and runs to its own end.
+pub async fn a_step_after_the_arbiter_runs_to_its_end<B: Backend>() {
+    let mut after = sh("after", "after-env", "echo done");
+    after.depends_on = vec!["judge".to_string()];
+    let mut op = operation(
+        vec![env("judge-env"), env("after-env")],
+        vec![sh("judge", "judge-env", "exit 0"), after],
+        vec![],
+    );
+    op.arbiter = Some("judge".to_string());
+
+    let (_result, operation_result) = run_task::<B>("task-after-arbiter", op).await;
+
+    let after = &operation_result.task_results["after"];
+    assert!(!after.sandbox_result.stopped, "{after:?}");
+    assert!(after.success, "{after:?}");
+}
+
+// A SIGPIPE of a step's own making (a pipe inside it) is not a channel's
+// reader finishing: the step writes no channel.
+pub async fn a_step_whose_own_pipe_kills_it_had_no_reader_finish<B: Backend>() {
+    let op = operation(
+        vec![env("env")],
+        vec![sh("solo", "env", "kill -PIPE $$")],
+        vec![],
+    );
+
+    let (_result, operation_result) = run_task::<B>("task-own-sigpipe", op).await;
+
+    let solo = &operation_result.task_results["solo"].sandbox_result;
+    assert_eq!(solo.signal, Some(13), "{solo:?}");
+    assert!(!solo.reader_finished, "{solo:?}");
 }
 
 // ---------------------------------------------------------------------------

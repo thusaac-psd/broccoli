@@ -1,3 +1,20 @@
+//! A sandbox of plain host processes, for machines without isolate and for
+//! tests. It runs each step in a directory of its own, with only the
+//! environment its rules name, ends every process of the step's process
+//! group with it, and charges it CPU time as isolate does, with two gaps it
+//! does not close:
+//!
+//! - A step is charged its main process's CPU time and that of the children
+//!   that process waited for. isolate charges the whole control group, so a
+//!   child the step leaves running, or one it never waits for, costs the step
+//!   CPU time only on isolate.
+//! - A process that leaves the step's process group (`setsid`) outlives the
+//!   step here; isolate ends every process of the box.
+//!
+//! It enforces only a step's wall-clock limit, never its CPU time or memory
+//! limit, so what needs those is judged on isolate (the corpus rows marked
+//! `isolate = true`).
+
 use super::capture::{INLINE_OUTPUT_PREVIEW_BYTES, read_text_preview, text_preview_from_bytes};
 use super::error::SandboxError;
 use super::{
@@ -73,7 +90,6 @@ fn apply_env_rules(command: &mut Command, rules: &[EnvRule]) {
     }
 }
 
-/// Kills every process left in the process group a step's main process led.
 /// Waits for `child` to exit and returns its status with the CPU time it
 /// was charged, as isolate charges a step: its own user and system time and
 /// that of the children it waited for, read from its process entry after it
@@ -120,6 +136,7 @@ fn cpu_seconds(pid: u32) -> Option<f64> {
     (per_second > 0).then(|| ticks as f64 / per_second as f64)
 }
 
+/// Kills every process left in the process group a step's main process led.
 fn end_process_group(group: Option<u32>) {
     #[cfg(unix)]
     if let Some(group) = group.and_then(|g| i32::try_from(g).ok()) {
@@ -668,7 +685,10 @@ impl SandboxManager for MockSandboxManager {
         let timeout_dur = time_limit_secs.map(Duration::from_secs_f64);
         let mut stopped = false;
         let mut cpu_time = None;
+        // `biased`: a program that has already ended is reported as it ended,
+        // never as timed out or stopped.
         let (timed_out, exit_status) = tokio::select! {
+            biased;
             result = wait_charging_cpu(&mut child) => {
                 let (status, cpu) = result.map_err(|err| {
                     SandboxError::Execution(format!("failed to wait mock sandbox process: {err}"))
@@ -690,9 +710,24 @@ impl SandboxManager for MockSandboxManager {
             _ = stop.requested() => {
                 end_process_group(group);
                 let _ = child.kill().await;
-                let (status, cpu) = wait_charging_cpu(&mut child).await.unwrap_or_default();
+                let (status, cpu) = wait_charging_cpu(&mut child)
+                    .await
+                    .map_err(|err| {
+                        SandboxError::Execution(format!(
+                            "failed to wait mock sandbox process: {err}"
+                        ))
+                    })?;
                 cpu_time = cpu;
-                stopped = true;
+                // A program that ended on its own before the kill reached it
+                // is reported as it ended.
+                #[cfg(unix)]
+                {
+                    stopped = status.signal() == Some(libc::SIGKILL);
+                }
+                #[cfg(not(unix))]
+                {
+                    stopped = true;
+                }
                 (false, status)
             }
         };
@@ -776,7 +811,12 @@ impl SandboxManager for MockSandboxManager {
             memory_used: None,
             killed: timed_out || signal.is_some(),
             cg_oom_killed: false,
-            sandbox_status: SandboxStatus::from_isolate(&status),
+            // The mock enforces only the wall clock.
+            sandbox_status: if timed_out {
+                SandboxStatus::WallTimedOut
+            } else {
+                SandboxStatus::from_isolate(&status, "")
+            },
             status,
             message: if timed_out {
                 "wall-time limit exceeded".to_string()
@@ -788,7 +828,7 @@ impl SandboxManager for MockSandboxManager {
             stdout,
             stderr,
             stopped,
-            end_order: None,
+            reader_finished: false,
         })
     }
 }

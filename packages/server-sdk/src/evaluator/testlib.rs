@@ -27,25 +27,19 @@ pub fn verdict_of_exit(exit_code: i32, stderr: &str) -> CheckerVerdict {
             score: 0.0,
             message: message_of(stderr).or_else(|| Some("Presentation error".into())),
         },
-        // testlib _fail also covers a file the checker could not open, which
-        // the platform can cause, so it is judged again rather than standing.
-        3 => CheckerVerdict {
-            checker_failure: None,
-            verdict: Verdict::SystemError,
-            score: 0.0,
-            message: message_of(stderr)
-                .or_else(|| Some("Checker reported judge failure (exit code 3)".into())),
-        },
+        // testlib _fail: the program declares its own failure, which every
+        // attempt repeats.
+        3 => checker_failure(
+            message_of(stderr)
+                .unwrap_or_else(|| "Checker reported judge failure (exit code 3)".into()),
+        ),
         // testlib DIRT_EXIT_CODE (4). Emitted by testlib's OWN epilogue when a
         // checker reports _ok/_points/_partially but the participant left extra
         // unread non-whitespace output ("Extra information in the output file").
         // This is the DEFAULT behavior (no -D flags; only EJUDGE remaps it to 6),
         // so any fixed-read checker rejecting trailing junk lands here. It is a
         // REJECTION of the participant output, not a judge failure -- testlib does
-        // NOT downgrade _dirt to _pe. The old `other =>` catch-all mapped it to
-        // SystemError, converting a deterministic WrongAnswer into a NON-self-
-        // healing infra error that reproduces on every re-dispatch and never
-        // resolves to the real WA.
+        // NOT downgrade _dirt to _pe.
         4 => CheckerVerdict {
             checker_failure: None,
             verdict: Verdict::WrongAnswer,
@@ -178,11 +172,19 @@ mod tests {
         assert_eq!(v.checker_failure, None);
     }
 
+    /// testlib's `_fail` is the program declaring its own failure, which
+    /// every attempt repeats: it stands as the problem's failure.
     #[test]
-    fn exit_3_system_error() {
+    fn a_fail_exit_is_the_checkers_own_failure() {
         let v = verdict_of_exit(3, "FAIL checker bug\n");
         assert_eq!(v.verdict, Verdict::SystemError);
         assert_eq!(v.score, 0.0);
+        assert!(
+            v.checker_failure
+                .as_deref()
+                .is_some_and(|f| f.contains("checker bug")),
+            "{v:?}"
+        );
     }
 
     #[test]

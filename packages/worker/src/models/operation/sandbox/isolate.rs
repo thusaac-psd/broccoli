@@ -320,6 +320,7 @@ async fn parse_meta_file(meta_path: &Path) -> Result<ExecutionResult, SandboxErr
             .unwrap_or(0.0)
     };
 
+    let message = raw.get("message").map(String::as_str).unwrap_or("");
     // isolate omits the status line on a clean exit-0 run; treat that as "OK".
     let status = raw
         .get("status")
@@ -346,13 +347,13 @@ async fn parse_meta_file(meta_path: &Path) -> Result<ExecutionResult, SandboxErr
         memory_used: parse_u32("max-rss").or(parse_u32("cg-mem")),
         cg_oom_killed: parse_i32("cg-oom-killed").map(|v| v != 0).unwrap_or(false),
         killed: parse_i32("killed").map(|v| v != 0).unwrap_or(false),
-        sandbox_status: SandboxStatus::from_isolate(&status),
+        sandbox_status: SandboxStatus::from_isolate(&status, message),
         status,
-        message: raw.get("message").cloned().unwrap_or_default(),
+        message: message.to_string(),
         stdout: String::new(),
         stderr: String::new(),
         stopped: false,
-        end_order: None,
+        reader_finished: false,
     })
 }
 
@@ -649,6 +650,13 @@ fn is_fork_eagain(err: &std::io::Error) -> bool {
     err.raw_os_error() == Some(libc::EAGAIN)
 }
 
+/// The message isolate's keeper records when an interrupt (SIGTERM) ended
+/// its program.
+const ISOLATE_INTERRUPTED: &str = "Interrupted";
+
+/// The message of a step stopped because its operation's arbiter ended.
+const STOPPED_MESSAGE: &str = "stopped: the operation's arbiter had ended";
+
 /// Worker-side hard-timeout backstop for a single `isolate --run`.
 ///
 /// isolate's `--wall-time`/`--extra-time` bound the guest program's own run,
@@ -686,6 +694,23 @@ fn cpu_time_offset(enable_cgroups: bool, prior_cpu: f64) -> f64 {
 }
 
 impl IsolateSandboxManager {
+    /// Kill an `isolate --run` that will not report, and clean its box: the
+    /// keeper's box processes survive its death by reparenting and would
+    /// keep holding the step's channels.
+    async fn kill_and_clean(&self, box_id: &str, child: &mut tokio::process::Child, when: &str) {
+        let _ = child.start_kill();
+        let _ = child.wait().await;
+        let mut cleanup = Command::new(&self.isolate_bin);
+        cleanup.arg(format!("--box-id={box_id}"));
+        if self.enable_cgroups {
+            cleanup.arg("--cg");
+        }
+        cleanup.arg("--cleanup");
+        if let Err(err) = cleanup.output().await {
+            tracing::warn!(box_id = %box_id, error = %err, "isolate --cleanup {when} failed");
+        }
+    }
+
     /// Run `isolate --box-id=<id> [--cg] <action>` (`--init` or `--cleanup`).
     async fn isolate_box(
         &self,
@@ -900,66 +925,63 @@ impl IsolateSandboxManager {
         // retryable SystemError (self-heals via the bounded stuck/system-error
         // retry) rather than a terminal misverdict.
         let hard_timeout = worker_hard_timeout(&run_options.resource_limits);
+        let deadline = tokio::time::Instant::now() + hard_timeout;
+        // `biased`: a keeper that has already exited is reported as its
+        // program ended, never as stopped.
+        let mut stop_requested = false;
         let waited = tokio::select! {
-            waited = tokio::time::timeout(hard_timeout, child.wait()) => Some(waited),
-            _ = stop.requested() => None,
+            biased;
+            waited = tokio::time::timeout_at(deadline, child.wait()) => waited,
+            _ = stop.requested() => {
+                // The operation's arbiter ended while this step still ran.
+                // SIGTERM is isolate's interrupt: its keeper kills everything
+                // in the box, records the CPU time and memory the program used
+                // up to here in its meta file, releases the box and exits.
+                // A keeper already past its program's end finishes reporting
+                // that end instead.
+                tracing::debug!(box_id = %box_id, "Stopping a step its operation's arbiter outlived");
+                stop_requested = true;
+                if let Some(pid) = child.id().and_then(|pid| i32::try_from(pid).ok()) {
+                    // SAFETY: `kill` only sends a signal to our own child.
+                    unsafe {
+                        libc::kill(pid, libc::SIGTERM);
+                    }
+                }
+                tokio::time::timeout_at(deadline, child.wait()).await
+            }
         };
+        // A keeper the SIGTERM reached before it set up its own handling dies
+        // of it without a report: kill and clean what it may have left.
+        if stop_requested
+            && let Ok(Ok(status)) = &waited
+            && status.code().is_none()
+        {
+            self.kill_and_clean(&box_id, &mut child, "stopping a step")
+                .await;
+            stdout_task.abort();
+            stderr_task.abort();
+            return Ok(ExecutionResult {
+                killed: true,
+                stopped: true,
+                signal: Some(libc::SIGTERM),
+                sandbox_status: SandboxStatus::Signaled,
+                status: "SG".to_string(),
+                message: STOPPED_MESSAGE.to_string(),
+                ..Default::default()
+            });
+        }
         let status = match waited {
-            Some(Ok(wait_res)) => wait_res.map_err(|err| {
+            Ok(wait_res) => wait_res.map_err(|err| {
                 SandboxError::Execution(format!("failed to wait for isolate --run: {err}"))
             })?,
-            // The operation's arbiter ended while this step still ran: kill it
-            // and everything in its box, as the hard timeout below does.
-            None => {
-                tracing::debug!(box_id = %box_id, "Stopping a step its operation's arbiter outlived");
-                let _ = child.start_kill();
-                let _ = child.wait().await;
-                let mut cleanup = Command::new(&self.isolate_bin);
-                cleanup.arg(format!("--box-id={box_id}"));
-                if self.enable_cgroups {
-                    cleanup.arg("--cg");
-                }
-                cleanup.arg("--cleanup");
-                if let Err(err) = cleanup.output().await {
-                    tracing::warn!(
-                        box_id = %box_id,
-                        error = %err,
-                        "isolate --cleanup after stopping a step failed"
-                    );
-                }
-                stdout_task.abort();
-                stderr_task.abort();
-                return Ok(ExecutionResult {
-                    killed: true,
-                    stopped: true,
-                    signal: Some(libc::SIGKILL),
-                    sandbox_status: SandboxStatus::Signaled,
-                    status: "SG".to_string(),
-                    message: "stopped: the operation's arbiter had ended".to_string(),
-                    ..Default::default()
-                });
-            }
-            Some(Err(_elapsed)) => {
+            Err(_elapsed) => {
                 tracing::error!(
                     box_id = %box_id,
                     timeout_secs = hard_timeout.as_secs_f64(),
                     "isolate --run exceeded the worker hard timeout; killing and cleaning the box"
                 );
-                let _ = child.start_kill();
-                let _ = child.wait().await;
-                let mut cleanup = Command::new(&self.isolate_bin);
-                cleanup.arg(format!("--box-id={box_id}"));
-                if self.enable_cgroups {
-                    cleanup.arg("--cg");
-                }
-                cleanup.arg("--cleanup");
-                if let Err(err) = cleanup.output().await {
-                    tracing::warn!(
-                        box_id = %box_id,
-                        error = %err,
-                        "isolate --cleanup after hard-timeout failed"
-                    );
-                }
+                self.kill_and_clean(&box_id, &mut child, "after hard-timeout")
+                    .await;
                 stdout_task.abort();
                 stderr_task.abort();
                 return Ok(ExecutionResult {
@@ -1036,6 +1058,12 @@ impl IsolateSandboxManager {
                             "sandbox output file missing after execution (internal error)"
                                 .to_string();
                     }
+                }
+                // Stopped only when the stop is what ended it: a keeper that
+                // reported its program's own end first reports that.
+                if stop_requested && result.message == ISOLATE_INTERRUPTED {
+                    result.stopped = true;
+                    result.message = STOPPED_MESSAGE.to_string();
                 }
                 Ok(result)
             }

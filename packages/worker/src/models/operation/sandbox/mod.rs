@@ -64,7 +64,9 @@ pub trait SandboxManager {
     async fn remove_sandbox(&self, id: &str) -> Result<(), SandboxError>;
     /// Runs `argv` in box `box_id` until it ends, or until `stop` comes:
     /// then the backend kills it and every process it started, and reports
-    /// it [`ExecutionResult::stopped`].
+    /// it [`ExecutionResult::stopped`], with the CPU time it had used. A
+    /// program that ended on its own before the stop reached it is reported
+    /// as it ended.
     async fn execute_until(
         &self,
         box_id: &str,

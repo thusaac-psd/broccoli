@@ -36,9 +36,8 @@ pub fn build_operation(
         // `IOTarget::Pipe` on stdio, so the worker's keep-alive scan cannot see
         // them. Without these hints the argv-opened channels get no keep-alive and
         // a peer that fails to open its end (an early exit, or an EAGAIN-failed
-        // exec under burst) strands the other side until its wall-time (the
-        // manager's is `manager_time_limit_s * exec_wall_time_multiplier`, 150s by
-        // default). The ids match the steps pushed below and hold in both modes;
+        // exec under burst) strands the other side until its wall-time
+        // (`config::manager_limits` for the manager's). The ids match the steps pushed below and hold in both modes;
         // in `redirect` they simply agree with the stdio-pipe detection.
         channels.push(Channel {
             name: format!("c{i}_to_m"),
@@ -173,6 +172,8 @@ pub fn build_operation(
         }
     };
 
+    let contestant_limits =
+        sandbox_config.run_limits(&contestant_lang.run, time_limit_s, memory_limit_kb);
     steps.push(Step {
         id: "run_manager".to_string(),
         kind: StepKind::Testcase,
@@ -183,7 +184,7 @@ pub fn build_operation(
                 sandbox_config,
                 &manager_lang.run,
                 comm_config,
-                time_limit_s,
+                &contestant_limits,
             ),
             wait: true,
             env_rules: vec![],
@@ -232,11 +233,7 @@ pub fn build_operation(
             env_ref: format!("contestant_{i}"),
             argv,
             conf: RunOptions {
-                resource_limits: sandbox_config.run_limits(
-                    &contestant_lang.run,
-                    time_limit_s,
-                    memory_limit_kb,
-                ),
+                resource_limits: contestant_limits.clone(),
                 wait: true,
                 env_rules: vec![],
                 ..Default::default()
