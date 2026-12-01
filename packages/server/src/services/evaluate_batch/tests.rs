@@ -158,18 +158,20 @@ fn callback_path_decodes_operation_results_from_task_result_output() {
         fault: None,
     };
 
-    let decoded = operation_results_from_task_results(vec![task_result]).unwrap();
+    let decoded = operation_results_from_task_results(vec![task_result]);
 
     assert_eq!(decoded.len(), 1);
     assert!(decoded[0].success);
 }
 
+/// An operation that ended without a result (lost, dead-lettered) reads as a
+/// failed result that carries the reason, never as a bare worker reply.
 #[test]
-fn callback_path_rejects_task_result_without_operation_output() {
+fn an_operation_that_ended_without_a_result_reads_as_a_failed_result_with_its_reason() {
     let task_result = TaskResult {
         task_id: "op-1".to_string(),
         success: false,
-        output: serde_json::Value::Null,
+        output: serde_json::json!({}),
         error: Some("worker failed".to_string()),
         task_type: Some("operation".to_string()),
         operation: Some("operation".to_string()),
@@ -177,12 +179,10 @@ fn callback_path_rejects_task_result_without_operation_output() {
         fault: None,
     };
 
-    let err = operation_results_from_task_results(vec![task_result]).unwrap_err();
+    let decoded = operation_results_from_task_results(vec![task_result]);
 
-    assert!(
-        err.to_string().contains("worker failed"),
-        "worker error should be preserved in callback decode error: {err}"
-    );
+    assert!(!decoded[0].success);
+    assert_eq!(decoded[0].error.as_deref(), Some("worker failed"));
 }
 
 #[test]

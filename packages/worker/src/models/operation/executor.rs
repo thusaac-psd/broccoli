@@ -8,7 +8,7 @@ use super::cache_leader::{
 #[cfg(any(test, feature = "test-support"))]
 use super::file_cacher::NoopFileCacher;
 use super::file_cacher::{BlobStoreFileCacher, FileCacher};
-use super::models::{MountSource, OperationTask};
+use super::models::{MountSource, OperationResult, OperationTask};
 use super::sandbox::SandboxManager;
 use super::sandbox::isolate::IsolateSandboxManager;
 use super::sandbox::mock::MockSandboxManager;
@@ -253,17 +253,11 @@ impl OperationTaskExecutor {
         if first {
             error!(error = %missing, "Handing back jobs that need a platform tool this worker does not have");
         }
-        let message = missing.to_string();
-        TaskResult {
+        fault_result(
             task_id,
-            success: false,
-            output: serde_json::json!({ "error": message }),
-            error: Some(message),
-            task_type: None,
-            operation: None,
-            worker_id: None,
-            fault: Some(OperationFault::PlatformToolMissing),
-        }
+            OperationFault::PlatformToolMissing,
+            missing.to_string(),
+        )
     }
 
     fn cache_leader_from_config(config: &WorkerAppConfig) -> Arc<dyn CacheLeaderElector> {
@@ -481,6 +475,8 @@ impl Executor for OperationTaskExecutor {
                 worker_id: None,
                 fault: None,
             }),
+            // An input missing from storage fails every attempt the same way:
+            // it is reported, never retried.
             // Propagate infra/execution errors (blob fetch, sandbox setup, IO) so
             // the worker can classify transient failures and retry them via the
             // RetryTracker instead of finalizing a spurious SystemError. A *ran*
@@ -488,6 +484,27 @@ impl Executor for OperationTaskExecutor {
             // Ok arm with result.success=false and is unaffected.
             Err(e) => Err(e),
         }
+    }
+}
+
+/// The result of an operation that ended in `fault` before its programs
+/// decided anything. Its output is an [`OperationResult`] that failed with
+/// `message`, the shape every operation's output has.
+fn fault_result(task_id: String, fault: OperationFault, message: String) -> TaskResult {
+    let output = OperationResult {
+        success: false,
+        task_results: Default::default(),
+        error: Some(message.clone()),
+    };
+    TaskResult {
+        task_id,
+        success: false,
+        output: serde_json::to_value(output).expect("an operation result serializes"),
+        error: Some(message),
+        task_type: None,
+        operation: None,
+        worker_id: None,
+        fault: Some(fault),
     }
 }
 
@@ -632,6 +649,78 @@ mod platform_tool_validation_tests {
             .expect("a result, not an error");
         assert!(!result.success);
         assert!(result.error.unwrap().contains("broccoli-compare"));
+    }
+
+    /// An operation naming an input the store does not hold fails as that
+    /// fault (`OperationFault::InputMissing`), naming the input: an error the
+    /// consumer retries, since a lagging store can still be receiving it, and
+    /// reports with its fault once the retries are spent.
+    #[tokio::test]
+    async fn an_input_missing_from_storage_fails_as_its_fault() {
+        use crate::models::operation::models::{Environment, SessionFile};
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(
+            common::storage::filesystem::FilesystemBlobStore::new(
+                dir.path().join("blobs"),
+                1 << 20,
+            )
+            .await
+            .unwrap(),
+        );
+        let file_cacher = BlobStoreFileCacher::new(store, dir.path().join("cache"), 1 << 20, None)
+            .await
+            .unwrap();
+        let (metrics, _provider) =
+            common::observability::init_metrics_local("broccoli-worker-test");
+        let executor = OperationTaskExecutor {
+            operation_executor: OperationHandler::new(
+                Box::new(MockSandboxManager::default()),
+                Box::new(file_cacher),
+                Box::new(NoopTaskCacheStore),
+                toolchain_fingerprint::ToolchainFingerprint::Known(String::new()),
+                metrics,
+            ),
+            reported_missing: Default::default(),
+        };
+        let absent = "c".repeat(64);
+        let mut operation = operation_with_steps(vec![step_with_mounts("run", vec![])]);
+        operation.environments = vec![Environment {
+            id: "env".to_string(),
+            files_in: vec![(
+                "tests/1.in".to_string(),
+                SessionFile::Blob {
+                    hash: absent.clone(),
+                },
+            )],
+        }];
+        let task = Task {
+            id: "t".into(),
+            task_type: "operation".into(),
+            executor_name: "operation".into(),
+            payload: serde_json::to_value(&operation).unwrap(),
+            reply_to: "s".into(),
+            operation_batch_id: None,
+            trace_context: None,
+            judgement: None,
+        };
+
+        let worker = crate::models::worker::Worker::new([(
+            "operation".to_string(),
+            std::sync::Arc::new(executor) as std::sync::Arc<dyn Executor>,
+        )]);
+        let failed = worker
+            .execute_task(task)
+            .await
+            .expect_err("an error the consumer retries");
+
+        let crate::error::WorkerError::Fault { fault, message } = failed else {
+            panic!("not the input's fault: {failed:?}");
+        };
+        assert_eq!(fault, OperationFault::InputMissing);
+        assert!(
+            message.contains("tests/1.in") && message.contains(&absent),
+            "{message}"
+        );
     }
 
     #[test]

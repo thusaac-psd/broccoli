@@ -368,20 +368,19 @@ fn operation_wait<'a>(
     BatchWait::open(plugin_id, batches, batch_id, OperationWait { ceiling })
 }
 
-/// The operation result a plugin reads for a finished operation task: the
-/// worker's own result, or, when the worker sent none (it gave up on the
-/// operation and replied with only why), a failed result with no steps that
-/// carries the worker's words, so a plugin always reads why its operation
-/// failed.
-pub fn operation_output(task: TaskResult) -> OperationResult {
+/// What a plugin reads for an operation: the [`OperationResult`] its worker
+/// reported or, when the operation ended without one (the queue lost it, the
+/// worker dead-lettered it), a failed result carrying the reason it ended. A
+/// plugin always reads an operation result, never a bare worker reply.
+pub(crate) fn operation_result_of(task: TaskResult) -> OperationResult {
     match serde_json::from_value::<OperationResult>(task.output) {
         Ok(result) => result,
-        Err(_) => OperationResult {
+        Err(unread) => OperationResult {
             success: false,
-            task_results: Default::default(),
+            task_results: std::collections::HashMap::new(),
             error: Some(task.error.unwrap_or_else(|| {
                 format!(
-                    "operation task {} ended with neither a result nor an error",
+                    "operation {} ended without a result: {unread}",
                     task.task_id
                 )
             })),
@@ -553,7 +552,7 @@ mod tests {
             error: Some("Operation failed after 3 retries: box ids exhausted".into()),
             ..dummy_task_result("t1")
         };
-        let result = operation_output(reply);
+        let result = operation_result_of(reply);
         assert!(!result.success);
         assert!(result.task_results.is_empty());
         assert_eq!(
@@ -561,7 +560,7 @@ mod tests {
             Some("Operation failed after 3 retries: box ids exhausted")
         );
 
-        let silent = operation_output(TaskResult {
+        let silent = operation_result_of(TaskResult {
             success: false,
             ..dummy_task_result("t2")
         });
@@ -575,7 +574,7 @@ mod tests {
             task_results: Default::default(),
             error: None,
         };
-        let result = operation_output(TaskResult {
+        let result = operation_result_of(TaskResult {
             output: serde_json::to_value(&ran).unwrap(),
             ..dummy_task_result("t3")
         });

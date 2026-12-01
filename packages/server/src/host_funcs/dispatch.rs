@@ -85,10 +85,8 @@ fn get_next_operation_result_fn(
         super::within_call_deadline(Duration::from_millis(input.timeout_ms)),
     )?;
 
-    // The guest reads what the worker reported for the operation, always as
-    // an operation result.
     let result = NextResultOutput {
-        result: result.map(operation_batch::operation_output),
+        result: result.map(operation_batch::operation_result_of),
     };
     super::write_json(plugin, outputs, &result, "result")
 }
