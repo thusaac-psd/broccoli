@@ -75,7 +75,7 @@ fn password_threads() -> usize {
 /// A sign-in whose password check would not start within this long of
 /// arriving is refused at once ([`PasswordChecksBusy`]) instead of waiting:
 /// half the request's budget, so a check that is admitted finishes well
-/// inside [`crate::REQUEST_TIMEOUT`] and the gateways' own timeouts, and a
+/// inside the request timeout (`REQUEST_TIMEOUT`) and the gateways' own timeouts, and a
 /// client that is refused learns it in milliseconds, not after a minute.
 pub const SIGN_IN_WAIT_BUDGET: Duration = Duration::from_secs(crate::REQUEST_TIMEOUT.as_secs() / 2);
 
