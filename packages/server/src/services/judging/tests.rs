@@ -2694,29 +2694,77 @@ async fn timed(
     )
 }
 
-/// The claim and the runnable scans read every queued unit, so what they
-/// cost per unit decides how judging keeps up with a burst. Their fleet
-/// predicates are read once per statement, never once per unit: a unit adds
-/// only the scan's own cost to their plans, never a subplan, so a long queue
-/// does not slow them. And they run without JIT whatever the database's
-/// setting (`providers::JitOff`): measured on a session that has it on, as a
-/// server behind a pooler or on a database it does not own has.
+/// The claim takes the first units it may run, so what it reads follows
+/// what it takes and what the fleet blocks, never the length of the queue.
+/// With nothing blocked it reads the same rows at 5,000 queued units as at
+/// 20,000 (a queue of a thousand the planner reads whole, as cheaply as by
+/// its index). A blocked language no checker compiles in (a disabled
+/// language plugin, a common standing state) adds no row per unit to that.
+/// Only a blocked key a problem may need (its type, its checker format, a
+/// checker's language) has it read the problems of the queue: at most each
+/// unit's row and one probe of its submission. Measured by the rows its
+/// plan reads, not its estimated cost; it runs without JIT whatever the
+/// database's setting (`providers::JitOff`), measured on a session that has
+/// it on, as a server behind a pooler or on a database it does not own has.
 #[tokio::test]
-async fn the_claims_plan_stays_cheap_however_long_the_queue() {
-    // What a queued unit may add to a plan: its scan and one index probe of
-    // its submission (the problems a statement's work names), not a
-    // subplan.
-    const COST_PER_UNIT: f64 = 10.0;
+async fn the_claim_reads_what_it_takes_however_long_the_queue() {
+    // What the claim may read beyond a bound that holds no row per unit:
+    // an index's growth, the rows of the plugin tables.
+    const FLAT_ROWS: f64 = 100.0;
+    // The queue from which the planner takes the claim's units by its index.
+    const FLAT_FROM: i64 = 5_000;
+    // What a queued unit may add while a checker's language is blocked: its
+    // row and its submission's.
+    const ROWS_PER_UNIT: f64 = 2.5;
     let bench = Bench::new().await;
+    let claim: FleetStatement =
+        |jit, loaded| super::unit::claim_statement(Unit::Judgement, "srv", TEN, loaded, jit);
     let mut queued = 1;
-    let mut empty = None;
+    let mut flat = None;
+    let mut over = Vec::new();
     for n in [1, 1_000, 5_000, 20_000] {
         queue_copies(&bench.db, bench.seed, bench.seed_judgement, n - queued).await;
         queued = n;
-        bench
-            .assert_flat(&format!("queued {n}"), &mut empty, n as f64 * COST_PER_UNIT)
-            .await;
+        exec(&bench.db, "VACUUM ANALYZE submission").await;
+        exec(&bench.db, "VACUUM ANALYZE submission_judgement").await;
+        let mut unblocked = 0.0;
+        for blocked in [
+            Blocked::Nothing,
+            Blocked::Language,
+            Blocked::CheckerLanguage,
+        ] {
+            bench.block(blocked).await;
+            bench
+                .measure(&format!("queued {n}, {blocked:?} blocked"))
+                .await;
+            let (rows, ms, heaviest) = rows_read(&bench.jit_on, claim, &bench.loaded).await;
+            eprintln!(
+                "queued {n}, {blocked:?} blocked: claim reads {rows:.0} rows, {ms:.1} ms, \
+                 most in {heaviest:?}"
+            );
+            let allowed = match blocked {
+                Blocked::Nothing => {
+                    unblocked = rows;
+                    if n < FLAT_FROM {
+                        continue;
+                    }
+                    *flat.get_or_insert(rows) + FLAT_ROWS
+                }
+                Blocked::Language => unblocked + FLAT_ROWS,
+                Blocked::CheckerLanguage => unblocked + FLAT_ROWS + n as f64 * ROWS_PER_UNIT,
+            };
+            if rows > allowed {
+                over.push(format!(
+                    "at {n} queued, {blocked:?} blocked: {rows} rows, at most {allowed}, \
+                     most in {heaviest:?}"
+                ));
+            }
+        }
     }
+    assert!(
+        over.is_empty(),
+        "the claim reads more than it takes: {over:#?}"
+    );
 }
 
 /// The same statements read the problems their work names, never the whole
@@ -2863,6 +2911,21 @@ impl Bench {
     /// Measures the claim and the parked count, and asserts neither is JIT
     /// compiled and that each costs at most what it cost first plus `growth`.
     async fn assert_flat(&self, step: &str, first: &mut Option<(f64, f64)>, growth: f64) {
+        let (claim_cost, parked_cost) = self.measure(step).await;
+        let (claim_base, parked_base) = *first.get_or_insert((claim_cost, parked_cost));
+        assert!(
+            claim_cost <= claim_base + growth,
+            "claim at {step} costs {claim_cost}, from {claim_base}"
+        );
+        assert!(
+            parked_cost <= parked_base + growth,
+            "parked scan at {step} costs {parked_cost}, from {parked_base}"
+        );
+    }
+
+    /// The plan costs of the claim and the parked count, logged with how
+    /// long each took, asserting neither is JIT compiled.
+    async fn measure(&self, step: &str) -> (f64, f64) {
         let claim: FleetStatement =
             |jit, loaded| super::unit::claim_statement(Unit::Judgement, "srv", TEN, loaded, jit);
         let parked: FleetStatement = |jit, _| {
@@ -2892,14 +2955,51 @@ impl Bench {
             (0.0, 0.0),
             "no statement is JIT compiled"
         );
-        let (claim_base, parked_base) = *first.get_or_insert((claim_cost, parked_cost));
-        assert!(
-            claim_cost <= claim_base + growth,
-            "claim at {step} costs {claim_cost}, from {claim_base}"
-        );
-        assert!(
-            parked_cost <= parked_base + growth,
-            "parked scan at {step} costs {parked_cost}, from {parked_base}"
-        );
+        (claim_cost, parked_cost)
     }
+
+    /// Sets what the fleet blocks to `blocked`, by the plugin rows alone:
+    /// the disabled plugin `off` records the language `py` or nothing, and
+    /// the fleet plugin `all` declares its checker compiles `py` sources or
+    /// only `cpp` ones.
+    async fn block(&self, blocked: Blocked) {
+        let (languages, checker_py) = match blocked {
+            Blocked::Nothing => ("[]", false),
+            Blocked::Language => ("[\"py\"]", false),
+            Blocked::CheckerLanguage => ("[\"py\"]", true),
+        };
+        exec(
+            &self.db,
+            &format!(
+                "UPDATE plugin SET governs = jsonb_set(governs, '{{languages}}', '{languages}') \
+                  WHERE id = 'off'"
+            ),
+        )
+        .await;
+        exec(
+            &self.db,
+            &format!(
+                "UPDATE plugin SET governs = jsonb_set(governs, '{{checker_languages}}', \
+                        (SELECT COALESCE(jsonb_agg(l), '[]') FROM jsonb_array_elements(governs->'checker_languages') l \
+                          WHERE l->>'language' <> 'py') \
+                        || CASE WHEN {checker_py} \
+                                THEN jsonb_build_array(governs->'checker_languages'->0 \
+                                     || '{{\"extension\": \"py\", \"language\": \"py\"}}') \
+                                ELSE '[]'::jsonb END) \
+                  WHERE id = 'all'"
+            ),
+        )
+        .await;
+    }
+}
+
+/// What a [`Bench`]'s fleet blocks ([`Bench::block`]).
+#[derive(Debug, Clone, Copy)]
+enum Blocked {
+    Nothing,
+    /// A language no checker compiles in: no problem's checker language can
+    /// be it.
+    Language,
+    /// A language the fleet's checker compiles sources in.
+    CheckerLanguage,
 }
