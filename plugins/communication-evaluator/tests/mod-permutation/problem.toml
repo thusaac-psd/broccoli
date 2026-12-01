@@ -21,7 +21,8 @@ file = "solutions/pairs.py"
 language = "python3"
 verdict = "Accepted"
 score = 100.0
-why = "two questions a pair"
+isolate = true
+why = "two questions a pair: 2 * 10^5 round trips fit its CPU time, which only isolate measures"
 
 [[solution]]
 file = "solutions/Pairs.java"
