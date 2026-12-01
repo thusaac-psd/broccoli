@@ -249,11 +249,15 @@ fn worker_connections<'a>(payloads: impl Iterator<Item = &'a str>) -> u32 {
     payloads
         .map(|payload| {
             serde_json::from_str::<common::worker::HeartbeatPayload>(payload)
-                .map(|p| p.database_connections)
+                .map(|p| p.database_connections.min(WORKER_CONNECTIONS_CAP))
                 .unwrap_or_else(|_| common::worker::database_connections(1))
         })
-        .sum()
+        .fold(0u32, u32::saturating_add)
 }
+
+/// The most connections one worker's report counts for: a worker holds its
+/// slots plus two, and a report beyond this is no worker's real pool.
+const WORKER_CONNECTIONS_CAP: u32 = 64;
 
 /// The live fleet in Redis. Without Redis this server is taken to be alone.
 async fn fleet_at_boot(config: &crate::config::AppConfig, server_id: &str) -> Fleet {
@@ -411,7 +415,9 @@ impl BootSession {
 
 #[cfg(test)]
 mod pool_size_tests {
-    use super::{Fleet, POOL_FLOOR, PoolSizes, server_share, worker_connections};
+    use super::{
+        Fleet, POOL_FLOOR, PoolSizes, WORKER_CONNECTIONS_CAP, server_share, worker_connections,
+    };
 
     #[test]
     fn pools_grow_with_the_host_and_stay_within_a_fixed_budget() {
@@ -450,6 +456,12 @@ mod pool_size_tests {
         };
         let lab = vec![payload(0); 300];
         assert_eq!(worker_connections(lab.iter().map(String::as_str)), 0);
+        let absurd = [payload(u32::MAX), payload(u32::MAX)];
+        assert_eq!(
+            worker_connections(absurd.iter().map(String::as_str)),
+            2 * WORKER_CONNECTIONS_CAP,
+            "each report is capped and the sum never overflows"
+        );
         let mixed = [payload(3), payload(0), "not a payload".to_string()];
         assert_eq!(
             worker_connections(mixed.iter().map(String::as_str)),

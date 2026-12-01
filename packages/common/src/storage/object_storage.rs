@@ -87,6 +87,34 @@ impl ObjectStorageBlobStore {
 /// `<2 hex>/<62 hex>`, so no blob is ever stored here.
 const BUCKET_CHECK_KEY: &str = "broccoli-bucket-check";
 
+/// What the bucket check's answer says about the bucket and the credentials.
+#[derive(Debug, PartialEq, Eq)]
+enum BucketCheck {
+    Reachable,
+    NoBucket,
+    UnknownKey,
+    BadSignature,
+    Unexpected,
+}
+
+/// Classify the answer to a GET of [`BUCKET_CHECK_KEY`]. `NoSuchKey` means
+/// the bucket is there and these credentials may read it. `AccessDenied`
+/// means the bucket is there and the signature checked out, but these
+/// credentials may not read that key: a least-privilege key may read only
+/// what it needs, which the probe key is not, so it is reachable too; a
+/// credential that lacks a permission it does need fails at that request.
+fn bucket_check(status: u16, code: Option<&str>) -> BucketCheck {
+    match (status, code) {
+        (200..300, _) | (404, Some("NoSuchKey")) | (403, Some("AccessDenied")) => {
+            BucketCheck::Reachable
+        }
+        (404, _) => BucketCheck::NoBucket,
+        (_, Some("InvalidAccessKeyId")) => BucketCheck::UnknownKey,
+        (_, Some("SignatureDoesNotMatch")) => BucketCheck::BadSignature,
+        _ => BucketCheck::Unexpected,
+    }
+}
+
 const MAX_S3_RETRIES: u32 = 3;
 /// Retries start only within this long of an operation's first attempt, so
 /// with the client's connect and read timeouts an unreachable or stalled
@@ -258,27 +286,21 @@ impl ObjectStorageBlobStore {
             }
             Err(e) => return Err(e),
         };
-        match (resp.status, resp.error_code()) {
-            (200..300, _) | (404, Some("NoSuchKey")) => Ok(()),
-            (404, _) => Err(StorageError::Backend(format!(
+        match bucket_check(resp.status, resp.error_code()) {
+            BucketCheck::Reachable => Ok(()),
+            BucketCheck::NoBucket => Err(StorageError::Backend(format!(
                 "object storage bucket `{bucket}` does not exist at {endpoint}. Create it (the \
                  infra init job normally does) or fix storage.object_storage.bucket"
             ))),
-            (_, Some("InvalidAccessKeyId")) => Err(StorageError::Backend(format!(
+            BucketCheck::UnknownKey => Err(StorageError::Backend(format!(
                 "object storage at {endpoint} does not know the access key: check \
                  storage.object_storage.access_key"
             ))),
-            (_, Some("SignatureDoesNotMatch")) => Err(StorageError::Backend(format!(
+            BucketCheck::BadSignature => Err(StorageError::Backend(format!(
                 "object storage at {endpoint} rejected the request signature: check \
                  storage.object_storage.secret_key"
             ))),
-            (401 | 403, code) => Err(StorageError::Backend(format!(
-                "object storage refused access to bucket `{bucket}` (HTTP {}{}): grant these \
-                 credentials read and write on it",
-                resp.status,
-                code.map(|c| format!(", {c}")).unwrap_or_default()
-            ))),
-            _ => Err(unexpected("bucket check", &resp)),
+            BucketCheck::Unexpected => Err(unexpected("bucket check", &resp)),
         }
     }
 
@@ -512,9 +534,7 @@ impl BlobStore for ObjectStorageBlobStore {
             .await
             .unwrap_or_else(|_| Err(S3TransportError::Body(std::io::ErrorKind::TimedOut.into())))
         {
-            Ok(resp)
-                if (200..300).contains(&resp.status) || resp.error_code() == Some("NoSuchKey") =>
-            {
+            Ok(resp) if bucket_check(resp.status, resp.error_code()) == BucketCheck::Reachable => {
                 Ok(())
             }
             Ok(resp) => Err(format!("bucket check returned status {}", resp.status)),
@@ -682,6 +702,29 @@ pub mod testing {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_least_privilege_key_denied_the_probe_key_reaches_the_bucket() {
+        use super::{BucketCheck, bucket_check};
+        assert_eq!(bucket_check(404, Some("NoSuchKey")), BucketCheck::Reachable);
+        assert_eq!(
+            bucket_check(403, Some("AccessDenied")),
+            BucketCheck::Reachable
+        );
+        assert_eq!(
+            bucket_check(404, Some("NoSuchBucket")),
+            BucketCheck::NoBucket
+        );
+        assert_eq!(
+            bucket_check(403, Some("InvalidAccessKeyId")),
+            BucketCheck::UnknownKey
+        );
+        assert_eq!(
+            bucket_check(403, Some("SignatureDoesNotMatch")),
+            BucketCheck::BadSignature
+        );
+        assert_eq!(bucket_check(401, None), BucketCheck::Unexpected);
+    }
+
     use super::*;
     use std::sync::atomic::{AtomicU32, Ordering};
 

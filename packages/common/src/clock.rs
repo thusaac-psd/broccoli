@@ -83,6 +83,56 @@ pub const SAMPLE_QUERY: &str = "SELECT clock_timestamp()";
 /// it. A node keeps serving time from the samples it has meanwhile.
 const RELAY_TTL: Duration = Duration::from_secs(300);
 
+/// How far apart the database's and Redis's clocks may drift, in parts per
+/// million: a relayed difference's error bound grows by this much of its age.
+const RELAY_DRIFT_PPM: i64 = 500;
+
+/// The largest error bound a relay may carry, and the largest difference
+/// between the database's clock and Redis's it may report: anything beyond
+/// is not a clock relay.
+const RELAY_MAX_ERROR_US: i64 = 60 * 1_000_000;
+const RELAY_MAX_OFFSET_US: i64 = 10 * 365 * 24 * 3_600 * 1_000_000;
+
+/// A relayed clock as Redis holds it: `database - Redis` in microseconds, the
+/// error bound of that difference, and the Redis time it was taken at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Relayed {
+    offset_us: i64,
+    error_us: i64,
+    at_redis_us: i64,
+}
+
+impl Relayed {
+    fn encode(&self) -> String {
+        format!("{} {} {}", self.offset_us, self.error_us, self.at_redis_us)
+    }
+
+    /// Read a relay as Redis holds it at Redis time `now_redis_us`, refusing
+    /// one out of range, and widening its bound by the drift its age allows.
+    fn decode(text: &str, now_redis_us: i64) -> anyhow::Result<(i64, i64)> {
+        let mut parts = text.split(' ').map(str::parse::<i64>);
+        let (Some(Ok(offset_us)), Some(Ok(error_us)), Some(Ok(at_redis_us)), None) =
+            (parts.next(), parts.next(), parts.next(), parts.next())
+        else {
+            anyhow::bail!("the relayed clock is not `offset error at`: {text:?}");
+        };
+        anyhow::ensure!(
+            (0..=RELAY_MAX_ERROR_US).contains(&error_us),
+            "the relayed clock's error bound {error_us} us is out of range"
+        );
+        anyhow::ensure!(
+            offset_us.abs() <= RELAY_MAX_OFFSET_US,
+            "the relayed clock's offset {offset_us} us is out of range"
+        );
+        let age_us = now_redis_us.saturating_sub(at_redis_us);
+        anyhow::ensure!(
+            (0..=RELAY_TTL.as_micros() as i64 * 2).contains(&age_us),
+            "the relayed clock was taken {age_us} us from now by Redis's clock"
+        );
+        Ok((offset_us, error_us + age_us * RELAY_DRIFT_PPM / 1_000_000))
+    }
+}
+
 /// The Redis key servers publish the platform clock under for `namespace`
 /// (the operation queue's name): `"<database minus Redis TIME, us> <error
 /// bound, us>"`.
@@ -341,11 +391,9 @@ async fn take_relayed_sample(
              once it runs"
         )
     })?;
-    let (offset_us, error_us) = relayed
-        .split_once(' ')
-        .and_then(|(o, e)| Some((o.parse::<i64>().ok()?, e.parse::<i64>().ok()?)))
-        .ok_or_else(|| anyhow::anyhow!("`{key}` holds no relayed clock: {relayed:?}"))?;
     let redis_us = secs.parse::<i64>()? * 1_000_000 + micros.parse::<i64>()?;
+    let (offset_us, error_us) =
+        Relayed::decode(&relayed, redis_us).map_err(|e| anyhow::anyhow!("`{key}`: {e}"))?;
     let half_rtt_us = rtt.as_micros() as i64 / 2;
     let db_us = redis_us + offset_us;
     let sample = Sample {
@@ -497,8 +545,12 @@ impl PlatformClock {
 
     /// The platform's current wall time.
     pub fn now(&self) -> DateTime<Utc> {
-        DateTime::from_timestamp_micros(self.inner.now_us())
-            .expect("platform time is within chrono's range")
+        let us = self.inner.now_us();
+        DateTime::from_timestamp_micros(us).unwrap_or(if us < 0 {
+            DateTime::<Utc>::MIN_UTC
+        } else {
+            DateTime::<Utc>::MAX_UTC
+        })
     }
 
     /// Take a fresh burst of samples, discarding older ones, and serve time
@@ -537,7 +589,7 @@ async fn publish_relay(
         *conn = Some(client.get_multiplexed_async_connection().await?);
     }
     let c = conn.as_mut().expect("connected above");
-    let mut best: Option<(i64, i64)> = None;
+    let mut best: Option<(i64, i64, i64)> = None;
     for _ in 0..BURST {
         let started = Instant::now();
         let (secs, micros): (String, String) =
@@ -548,17 +600,22 @@ async fn publish_relay(
         let half_rtt_us = rtt.as_micros() as i64 / 2;
         let redis_us = secs.parse::<i64>()? * 1_000_000 + micros.parse::<i64>()?;
         let platform_us = inner.mono_to_platform(started + rtt / 2);
-        if best.is_none_or(|(_, h)| half_rtt_us < h) {
-            best = Some((platform_us - redis_us, half_rtt_us));
+        if best.is_none_or(|(_, h, _)| half_rtt_us < h) {
+            best = Some((platform_us - redis_us, half_rtt_us, redis_us));
         }
     }
-    let (offset_us, half_rtt_us) = best.expect("BURST is at least one");
+    let (offset_us, half_rtt_us, at_redis_us) = best.expect("BURST is at least one");
     let error_us = half_rtt_us + inner.error_us().unwrap_or(0);
+    let relayed = Relayed {
+        offset_us,
+        error_us,
+        at_redis_us,
+    };
     tokio::time::timeout(
         SAMPLE_TIMEOUT,
         redis::cmd("SET")
             .arg(key)
-            .arg(format!("{offset_us} {error_us}"))
+            .arg(relayed.encode())
             .arg("EX")
             .arg(RELAY_TTL.as_secs())
             .query_async::<()>(c),
@@ -590,6 +647,37 @@ fn spawn_resampler(clock: Weak<Inner>) {
 
 #[cfg(test)]
 mod tests {
+    use super::Relayed;
+
+    #[test]
+    fn a_relay_out_of_range_is_refused_and_its_bound_widens_with_age() {
+        let now = 1_700_000_000_000_000;
+        let fresh = Relayed {
+            offset_us: 5_000,
+            error_us: 300,
+            at_redis_us: now,
+        };
+        assert_eq!(Relayed::decode(&fresh.encode(), now).unwrap(), (5_000, 300));
+        // A minute old: 500 ppm of it on top.
+        assert_eq!(
+            Relayed::decode(&fresh.encode(), now + 60_000_000).unwrap(),
+            (5_000, 300 + 30_000)
+        );
+        for bad in [
+            "5000 -1 1700000000000000",
+            "5000 300",
+            "5000 300 1700000000000000 9",
+            "x 300 1700000000000000",
+            "5000 99999999999 1700000000000000",
+            "999999999999999999 300 1700000000000000",
+        ] {
+            assert!(Relayed::decode(bad, now).is_err(), "{bad}");
+        }
+        // Taken in the future by Redis's clock, or long before the TTL.
+        assert!(Relayed::decode(&fresh.encode(), now - 1).is_err());
+        assert!(Relayed::decode(&fresh.encode(), now + 3_600_000_000).is_err());
+    }
+
     use super::*;
 
     /// A node that reaches no database reads the platform time a server
