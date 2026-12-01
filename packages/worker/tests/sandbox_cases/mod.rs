@@ -24,7 +24,7 @@ use worker::models::operation::models::{
     OperationTask, SessionFile, Step, StepKind,
 };
 use worker::models::operation::sandbox::{
-    DirectoryOptions, DirectoryRule, RunOptions, SandboxManager,
+    DirectoryOptions, DirectoryRule, RunOptions, SandboxManager, SandboxStatus,
 };
 use worker::models::operation::task_cache::NoopTaskCacheStore;
 use worker::models::worker::Worker;
@@ -78,6 +78,7 @@ macro_rules! sandbox_suite {
             step_output_mount_exposes_only_that_file_to_dependent_step,
             step_output_mount_without_declared_dependency_fails_the_step,
             stdin_fifo_consumer_observes_eof_when_writer_closes,
+            a_producer_whose_consumer_finished_is_never_blocked_writing,
             fused_builtin_stream_accepts_matching_output,
             fused_builtin_stream_rejects_mismatched_output,
             fused_solution_env_cannot_read_answer,
@@ -881,6 +882,53 @@ pub async fn stdin_fifo_consumer_observes_eof_when_writer_closes<B: Backend>() {
         "consumer should have read the streamed bytes; got: {:?}",
         consumer.sandbox_result.stdout
     );
+}
+
+// A consumer that stops reading early (a manager that has its verdict, a
+// checker that found a mismatch) leaves its producer writing to a channel
+// nobody reads. As on any pipe whose reader has gone, the producer's writes
+// fail (EPIPE, SIGPIPE by default) instead of blocking on a full pipe until its
+// wall time.
+pub async fn a_producer_whose_consumer_finished_is_never_blocked_writing<B: Backend>() {
+    let guard = |step: Step| {
+        let mut step = multi_process(step);
+        step.conf.resource_limits.wall_time_limit = Some(20.0);
+        step
+    };
+    let mut producer = sh(
+        "producer",
+        "producer-env",
+        "head -c 1048576 /dev/zero; echo \"head $?\" >&2",
+    );
+    producer.io.stdout = pipe("big");
+    let mut consumer = sh("consumer", "consumer-env", "head -c 10 > /dev/null");
+    consumer.io.stdin = pipe("big");
+
+    let operation = operation(
+        vec![env("producer-env"), env("consumer-env")],
+        vec![guard(producer), guard(consumer)],
+        vec![channel("big")],
+    );
+
+    let (_result, operation_result) = run_task::<B>("task-cut-producer", operation).await;
+
+    let consumer = operation_result.task_results.get("consumer").unwrap();
+    assert!(
+        consumer.success,
+        "the consumer reads its ten bytes: {consumer:?}"
+    );
+    let producer = &operation_result
+        .task_results
+        .get("producer")
+        .unwrap()
+        .sandbox_result;
+    assert_ne!(
+        producer.sandbox_status,
+        SandboxStatus::TimedOut,
+        "the producer is not left blocked: {producer:?}"
+    );
+    // `head` dies of SIGPIPE (exit status 128 + 13) writing to the gone reader.
+    assert!(producer.stderr.contains("head 141"), "{producer:?}");
 }
 
 // ---------------------------------------------------------------------------

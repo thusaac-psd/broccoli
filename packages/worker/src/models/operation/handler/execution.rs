@@ -398,13 +398,25 @@ impl OperationHandler {
                     &channel_names,
                 );
                 futures.push(async move {
-                    let result = step_future.await;
+                    // A channel whose consumer finishes while this step still
+                    // runs is cut (see `cut_channel`): this step's writes
+                    // there fail with EPIPE, as on any pipe whose reader has
+                    // gone, instead of blocking on a full pipe until its wall
+                    // time.
+                    let mut keepalives = produced_keepalives.unwrap_or_default();
+                    tokio::pin!(step_future);
+                    let result = loop {
+                        tokio::select! {
+                            result = &mut step_future => break result,
+                            finished = finished_consumer(&keepalives) => {
+                                cut_channel(keepalives.swap_remove(finished));
+                            }
+                        }
+                    };
                     if let Some(flag) = &own_done {
                         flag.set();
                     }
-                    if let Some(keepalives) = produced_keepalives {
-                        release_channel_keepalives(keepalives).await;
-                    }
+                    release_channel_keepalives(keepalives).await;
                     result
                 });
             }
@@ -1167,6 +1179,55 @@ async fn release_channel_keepalive(keepalive: KeepAlive) {
         // leaves `held` empty for this round.
         held = open_channel_keepalive(&fifo_path);
     }
+}
+
+/// The index of a keep-alive in `keepalives` whose consumer has finished;
+/// pending while none has.
+async fn finished_consumer(keepalives: &[KeepAlive]) -> usize {
+    let waits: Vec<_> = keepalives
+        .iter()
+        .enumerate()
+        .filter_map(|(index, keepalive)| {
+            let done = keepalive.consumer_done.clone()?;
+            Some(Box::pin(async move {
+                while !done.wait(Duration::from_secs(3600)).await {}
+                index
+            }))
+        })
+        .collect();
+    if waits.is_empty() {
+        return std::future::pending().await;
+    }
+    futures::future::select_all(waits).await.0
+}
+
+/// Cuts a channel whose consumer has finished while its producer still runs,
+/// so the producer sees what any pipe's writer sees once its reader has gone:
+/// the channel's path becomes `/dev/null`, so a producer that opens it only
+/// now writes to nothing instead of waiting for a reader forever, and the
+/// keep-alive (a reader too) closes, so a producer that already holds it
+/// open gets EPIPE (SIGPIPE, unless it ignores it) instead of blocking on a
+/// full pipe until its wall time.
+fn cut_channel(keepalive: KeepAlive) {
+    let fifo_path = keepalive.fifo_path;
+    let null = fifo_path.with_file_name(format!(
+        ".{}.cut",
+        fifo_path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    ));
+    let replaced = std::os::unix::fs::symlink("/dev/null", &null)
+        .and_then(|()| std::fs::rename(&null, &fifo_path));
+    if let Err(e) = replaced {
+        let _ = std::fs::remove_file(&null);
+        warn!(
+            path = %fifo_path.display(),
+            error = %e,
+            "Failed to point a cut channel at /dev/null; a producer that opens it late waits for its wall time"
+        );
+    }
+    drop(keepalive.file);
 }
 
 /// Open a keep-alive fd on a channel FIFO. `O_RDWR` is deliberate: unlike

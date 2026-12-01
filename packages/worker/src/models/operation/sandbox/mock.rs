@@ -199,16 +199,46 @@ impl MockSandboxManager {
         stream_name: &str,
     ) -> Result<std::fs::File, SandboxError> {
         if Self::is_fifo(path) {
-            return OpenOptions::new()
-                .read(true)
-                .write(true)
-                .open(path)
-                .map_err(|err| {
-                    SandboxError::Execution(format!(
-                        "failed to open {stream_name} pipe {}: {err}",
-                        path.display()
-                    ))
-                });
+            // Write-only, as isolate opens it: a read end of its own would
+            // keep the program from ever seeing EPIPE once its reader has
+            // gone. Opened without blocking (the worker's keep-alive is the
+            // reader it needs), then made blocking for the program.
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                use std::os::unix::io::AsRawFd;
+
+                let file = OpenOptions::new()
+                    .write(true)
+                    .custom_flags(libc::O_NONBLOCK)
+                    .open(path)
+                    .map_err(|err| {
+                        SandboxError::Execution(format!(
+                            "failed to open {stream_name} pipe {}: {err}",
+                            path.display()
+                        ))
+                    })?;
+                let fd = file.as_raw_fd();
+                // SAFETY: `fd` is a valid open descriptor owned by `file`.
+                let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+                if flags < 0
+                    || unsafe { libc::fcntl(fd, libc::F_SETFL, flags & !libc::O_NONBLOCK) } < 0
+                {
+                    return Err(SandboxError::Execution(format!(
+                        "failed to make {stream_name} pipe {} blocking: {}",
+                        path.display(),
+                        std::io::Error::last_os_error()
+                    )));
+                }
+                return Ok(file);
+            }
+            #[cfg(not(unix))]
+            return OpenOptions::new().write(true).open(path).map_err(|err| {
+                SandboxError::Execution(format!(
+                    "failed to open {stream_name} pipe {}: {err}",
+                    path.display()
+                ))
+            });
         }
 
         std::fs::File::create(path).map_err(|err| {
