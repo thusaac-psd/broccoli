@@ -124,6 +124,7 @@ pub async fn register(
         (status = 400, description = "Validation error (VALIDATION_ERROR)", body = ErrorBody),
         (status = 401, description = "Invalid credentials (INVALID_CREDENTIALS)", body = ErrorBody),
         (status = 429, description = "Rate limited (RATE_LIMITED): too many failed sign-ins for this account from this address (`auth.login_failure_limit`, 10 a minute by default, counted across every server). Other accounts' failures never refuse a sign-in, and a successful sign-in clears the account's count. Includes Retry-After.", body = ErrorBody),
+        (status = 503, description = "This server's password checks are too far behind to check this one within half the request timeout (SIGN_IN_BUSY), as in a sign-in rush: nothing was checked or counted, and the same request succeeds after its Retry-After.", body = ErrorBody),
     ),
 )]
 #[instrument(skip(state, payload, jar), fields(username = %payload.username))]
@@ -149,12 +150,19 @@ pub async fn login(
 
     // An unknown username and an account without a password are checked
     // against a dummy hash, so every refusal costs the same and reads the same.
-    let is_valid = hash::verify_password_off_thread(
+    let is_valid = hash::verify_sign_in_off_thread(
         payload.password.clone(),
         maybe_user.as_ref().and_then(|u| u.password.clone()),
     )
     .await
-    .map_err(|e| AppError::Internal(format!("Password verify error: {e}")))?;
+    .map_err(|e| match e {
+        hash::SignInCheckError::Busy(busy) => AppError::SignInBusy {
+            retry_after: busy.retry_after.as_secs(),
+        },
+        hash::SignInCheckError::Failed(e) => {
+            AppError::Internal(format!("Password verify error: {e}"))
+        }
+    })?;
 
     // Settled by the outcome before it is answered, so attempts that passed
     // the check together learn no more failures than the quota allows.

@@ -242,6 +242,31 @@ async fn usable_connections(db: &DatabaseConnection) -> Result<u32, DbErr> {
     Ok(u32::try_from(usable).unwrap_or(0))
 }
 
+/// Connections the live workers whose heartbeat payloads these are hold,
+/// each as it reports; a payload this build cannot read counts as a worker of
+/// one slot with its blobs in the database.
+fn worker_connections<'a>(payloads: impl Iterator<Item = &'a str>) -> u32 {
+    payloads
+        .map(
+            |payload| match serde_json::from_str::<common::worker::HeartbeatPayload>(payload) {
+                Ok(p) => p.database_connections.min(WORKER_CONNECTIONS_CAP),
+                Err(e) => {
+                    tracing::warn!(
+                        error = %e,
+                        "A live worker's heartbeat does not parse; counting it as one slot \
+                         with its blobs in the database"
+                    );
+                    common::worker::database_connections(1)
+                }
+            },
+        )
+        .fold(0u32, u32::saturating_add)
+}
+
+/// The most connections one worker's report counts for: a worker holds its
+/// slots plus two, and a report beyond this is no worker's real pool.
+const WORKER_CONNECTIONS_CAP: u32 = 64;
+
 /// The live fleet in Redis. Without Redis this server is taken to be alone.
 async fn fleet_at_boot(config: &crate::config::AppConfig, server_id: &str) -> Fleet {
     use common::liveness::{NodeRole, live_nodes};
@@ -256,27 +281,7 @@ async fn fleet_at_boot(config: &crate::config::AppConfig, server_id: &str) -> Fl
     match tokio::time::timeout(std::time::Duration::from_secs(5), read).await {
         Ok(Ok((servers, workers))) => Fleet {
             other_servers: servers.iter().filter(|s| s.id != server_id).count() as u32,
-            worker_connections: workers
-                .iter()
-                .map(|w| {
-                    // Worker concurrency is one fleet-wide, so a heartbeat
-                    // this build cannot read counts as one slot, said aloud.
-                    let slots = match serde_json::from_str::<common::worker::HeartbeatPayload>(
-                        &w.payload,
-                    ) {
-                        Ok(payload) => payload.max_concurrency.unwrap_or(1),
-                        Err(e) => {
-                            tracing::warn!(
-                                worker = %w.id,
-                                error = %e,
-                                "A live worker's heartbeat does not parse; counting it as one slot"
-                            );
-                            1
-                        }
-                    };
-                    common::worker::database_connections(slots)
-                })
-                .sum(),
+            worker_connections: worker_connections(workers.iter().map(|w| w.payload.as_str())),
         },
         Ok(Err(e)) => {
             tracing::warn!(error = %e, "Reading the live fleet failed; sizing pools as if alone");
@@ -418,7 +423,9 @@ impl BootSession {
 
 #[cfg(test)]
 mod pool_size_tests {
-    use super::{Fleet, POOL_FLOOR, PoolSizes, server_share};
+    use super::{
+        Fleet, POOL_FLOOR, PoolSizes, WORKER_CONNECTIONS_CAP, server_share, worker_connections,
+    };
 
     #[test]
     fn pools_grow_with_the_host_and_stay_within_a_fixed_budget() {
@@ -427,6 +434,53 @@ mod pool_size_tests {
         let large = PoolSizes::derive(128, 256);
         assert_eq!((large.main, large.plugin, large.host_fn), (40, 8, 16));
         assert_eq!(large.connections(), 66);
+    }
+
+    /// A lab worker with its blobs in object storage holds no database
+    /// connection, so three hundred of them leave every server its full pools.
+    #[test]
+    fn workers_count_the_connections_they_report() {
+        let payload = |connections: u32| {
+            serde_json::to_value(common::worker::HeartbeatPayload {
+                id: "w".into(),
+                started_at: chrono::DateTime::from_timestamp(1_700_000_000, 0).unwrap(),
+                last_seen: chrono::DateTime::from_timestamp(1_700_000_000, 0).unwrap(),
+                in_flight: 0,
+                max_concurrency: Some(1),
+                fairness_mode: "strict".into(),
+                sandbox_backend: "isolate".into(),
+                version: "0".into(),
+                hostname: None,
+                ip_addresses: vec![],
+                os: None,
+                arch: None,
+                cpu_count: None,
+                pid: None,
+                intake: common::worker::Intake::Accepting,
+                database_connections: connections,
+            })
+            .unwrap()
+            .to_string()
+        };
+        let lab = vec![payload(0); 300];
+        assert_eq!(worker_connections(lab.iter().map(String::as_str)), 0);
+        let absurd = [payload(u32::MAX), payload(u32::MAX)];
+        assert_eq!(
+            worker_connections(absurd.iter().map(String::as_str)),
+            2 * WORKER_CONNECTIONS_CAP,
+            "each report is capped and the sum never overflows"
+        );
+        let mixed = [payload(3), payload(0), "not a payload".to_string()];
+        assert_eq!(
+            worker_connections(mixed.iter().map(String::as_str)),
+            3 + common::worker::database_connections(1)
+        );
+        let fleet = Fleet {
+            other_servers: 4,
+            worker_connections: 0,
+        };
+        let large = PoolSizes::derive(128, 256);
+        assert_eq!(large.fit(server_share(497, fleet)), Some(large));
     }
 
     #[test]

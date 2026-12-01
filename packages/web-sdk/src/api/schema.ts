@@ -3786,6 +3786,28 @@ export interface components {
       ref_id: string;
       scope: components['schemas']['ConfigScope'];
     };
+    /**
+     * @description A live worker whose heartbeat this server cannot read: a worker of another
+     *     version. It takes no work from this server's fleet decisions; servers and
+     *     workers upgrade together.
+     */
+    IncompatibleWorker: {
+      /** @example worker-1 */
+      id: string;
+      /** @description Why the heartbeat could not be read. */
+      reason: string;
+      /**
+       * Format: int64
+       * @description Seconds since the worker last renewed its liveness key.
+       * @example 3
+       */
+      seconds_since_last_seen: number;
+      /**
+       * @description The version the heartbeat names, when it names one.
+       * @example 0.1.0
+       */
+      version?: string | null;
+    };
     JudgeResultResponse: {
       compile_output?: string | null;
       /**
@@ -5052,6 +5074,11 @@ export interface components {
        * @example 0
        */
       dlq_unresolved_count: number;
+      /**
+       * @description Live workers of another version, whose heartbeats this server cannot
+       *     read; empty while the queue is unreachable.
+       */
+      incompatible_workers: components['schemas']['IncompatibleWorker'][];
       /** @description Whether the fleet takes work, as this server's claim gate sees it. */
       intake: components['schemas']['FleetIntake'];
       /** @description Whether the worker list and queue depths below were read just now. */
@@ -5636,6 +5663,11 @@ export interface components {
       worker_id: string;
     };
     WorkersResponse: {
+      /**
+       * @description Live workers of another version, whose heartbeats this server cannot
+       *     read; empty while the queue is unreachable.
+       */
+      incompatible_workers: components['schemas']['IncompatibleWorker'][];
       /** @description Whether the worker list below was read just now. */
       queue_state: components['schemas']['QueueState'];
       /**
@@ -6936,6 +6968,15 @@ export interface operations {
       };
       /** @description Rate limited (RATE_LIMITED): too many failed sign-ins for this account from this address (`auth.login_failure_limit`, 10 a minute by default, counted across every server). Other accounts' failures never refuse a sign-in, and a successful sign-in clears the account's count. Includes Retry-After. */
       429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description This server's password checks are too far behind to check this one within half the request timeout (SIGN_IN_BUSY), as in a sign-in rush: nothing was checked or counted, and the same request succeeds after its Retry-After. */
+      503: {
         headers: {
           [name: string]: unknown;
         };

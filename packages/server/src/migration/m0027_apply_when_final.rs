@@ -18,7 +18,7 @@ pub struct Migration;
 
 impl MigrationName for Migration {
     fn name(&self) -> &str {
-        "m0026_apply_when_final"
+        "m0027_apply_when_final"
     }
 }
 

@@ -1,5 +1,7 @@
 //! A real Redis and Postgres for tests, at the versions the platform needs.
 
+pub mod link;
+
 use testcontainers::core::ContainerPort;
 use testcontainers::runners::AsyncRunner;
 use testcontainers::{ContainerAsync, ContainerRequest, ImageExt};
