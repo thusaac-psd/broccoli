@@ -1896,6 +1896,111 @@ mod contest_submissions {
         assert_eq!(res.body["contest_id"], contest_id);
     }
 
+    /// A submission's time is the instant its contest window was checked,
+    /// not when its row was written: the hooks and the database pool can
+    /// hold an accepted submission past the end under a last-minute rush,
+    /// and a time past the end would count it as late (outside the contest
+    /// for a format that filters by the window, an extra penalty minute for
+    /// another). Here the platform clock is held two minutes behind the time
+    /// the database stamps a row it writes, so the row is written past the
+    /// end of a window the server checked as open.
+    #[tokio::test]
+    async fn an_accepted_submission_is_timed_when_its_window_was_checked() {
+        use sea_orm::{ConnectionTrait, EntityTrait};
+        use server::entity::{contest, submission};
+
+        let app = TestApp::spawn().await;
+        app.create_user_with_role("admin1", "pass1234", "admin")
+            .await;
+        app.create_authenticated_user("user1", "pass1234").await;
+        // `now()` and the platform clock run two minutes behind the
+        // database's own time, which a row's column defaults read. The
+        // accounts' credentials are restamped by that clock so the sessions
+        // opened next are fresh by it.
+        app.db
+            .execute_unprepared(
+                "UPDATE broccoli_test_clock.state SET offset_us = offset_us - 120000000",
+            )
+            .await
+            .unwrap();
+        app.clock().advance(std::time::Duration::ZERO).await;
+        app.db
+            .execute_unprepared(r#"UPDATE "user" SET credentials_changed_at = now()"#)
+            .await
+            .unwrap();
+        let sign_in = |username: &'static str| {
+            let app = &app;
+            async move {
+                let res = app
+                    .post_without_token(
+                        routes::LOGIN,
+                        &json!({"username": username, "password": "pass1234"}),
+                    )
+                    .await;
+                assert_eq!(res.status, 200, "{}", res.text);
+                res.body["token"].as_str().expect("a token").to_owned()
+            }
+        };
+        let admin_token = sign_in("admin1").await;
+        let user_token = sign_in("user1").await;
+
+        let problem_id = app.create_problem(&admin_token, "Contest Problem").await;
+        let now_ms = app.clock().now_ms().await;
+        let at = |ms: i64| {
+            chrono::DateTime::from_timestamp_millis(ms)
+                .expect("valid instant")
+                .to_rfc3339()
+        };
+        // The window ends a minute from now by the platform clock, a minute
+        // before the time a row written now is stamped at.
+        let created = app
+            .post_with_token(
+                routes::CONTESTS,
+                &json!({
+                    "title": "Ending",
+                    "description": "Ends in a minute.",
+                    "activate_time": "2020-01-01T00:00:00Z",
+                    "start_time": at(now_ms - 3_600_000),
+                    "end_time": at(now_ms + 60_000),
+                    "is_public": true,
+                    "contest_type": "standard",
+                }),
+                &admin_token,
+            )
+            .await;
+        assert_eq!(created.status, 201, "{}", created.text);
+        let contest_id = created.id();
+        app.add_problem_to_contest(contest_id, problem_id, &admin_token)
+            .await;
+        app.register_for_contest(contest_id, &user_token).await;
+
+        let res = app
+            .post_with_token(
+                &routes::contest_problem_submissions(contest_id, problem_id),
+                &valid_submission_body("cpp"),
+                &user_token,
+            )
+            .await;
+        assert_eq!(res.status, 201, "{}", res.text);
+
+        let row = submission::Entity::find_by_id(res.id())
+            .one(&app.db)
+            .await
+            .unwrap()
+            .expect("the submission row");
+        let contest = contest::Entity::find_by_id(contest_id)
+            .one(&app.db)
+            .await
+            .unwrap()
+            .expect("the contest row");
+        assert!(
+            row.created_at < contest.end_time,
+            "accepted inside the window but timed {} after an end of {}",
+            row.created_at,
+            contest.end_time
+        );
+    }
+
     /// The refusal names the reason, so the UI can offer to register instead.
     #[tokio::test]
     async fn non_participant_cannot_submit_to_public_contest() {
