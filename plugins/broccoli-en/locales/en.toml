@@ -172,6 +172,7 @@
 'problem.closedBy.notLoaded' = "Submitting is unavailable until a server loads {plugin}, a plugin this problem needs."
 'problem.sampleLoadFailed' = "Could not load this sample."
 'problem.notAvailableNow' = "This problem is not available right now."
+'problem.contestEnded' = "This contest has ended."
 'problem.loadError' = "Failed to load problem."
 'problem.copy' = "Copy"
 'problem.copied' = "Copied {file}"
