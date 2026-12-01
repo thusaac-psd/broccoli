@@ -411,6 +411,13 @@ Server and worker nodes must use the same
 `BROCCOLI__STORAGE__OBJECT_STORAGE__ACCESS_KEY`, and
 `BROCCOLI__STORAGE__OBJECT_STORAGE__SECRET_KEY`.
 
+Content the store has lost (a bucket emptied or switched, a blob deleted by
+hand) never fails the page that shows it. A test case body reads as "missing
+from storage" in submissions, samples and the test case editor, and the rest of
+each page still loads. A download of a lost attachment or additional file
+answers `404 CONTENT_MISSING`, and the server logs a warning with the content
+hash. Restore the bucket from a backup, or upload the test data or file again.
+
 ## LAN Credential Files
 
 Infra and single-host installs generate two copyable files:

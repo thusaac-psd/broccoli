@@ -777,6 +777,7 @@
 'admin.testCases.uploadFile' = "上传文件"
 'admin.testCases.fileReadError' = "读取文件失败。"
 'admin.testCases.binaryBody' = "二进制数据，{size, number} 字节。评测时逐字节比较，无法在此编辑；如需替换，请以 ZIP 上传测试用例。"
+'admin.testCases.missingBody' = "此测试数据在服务器存储中缺失。请输入或上传新数据以替换。"
 'admin.testCases.uploadedHidden' = "文件已上传，内容已隐藏。长度：{length} 个字符。点击清除。"
 'admin.testCases.descriptionPlaceholder' = "对此样例的说明（支持 Markdown）"
 'admin.testCases.sample' = "样例"
@@ -1328,6 +1329,7 @@
 'apiError.TOKEN_MISSING' = "请登录后继续。"
 'apiError.TOKEN_INVALID' = "登录已失效，请重新登录。"
 'apiError.PERMISSION_DENIED' = "您没有执行此操作的权限。"
+'apiError.CONTENT_MISSING' = "此文件在服务器存储中缺失，请告知管理员。"
 'apiError.CONTEST_NOT_REGISTERED' = "请先报名参加此比赛。"
 'apiError.PLUGIN_EXISTS' = "插件「{plugin}」已存在，请以替换方式上传。"
 'apiError.LANGUAGE_PACK_TAKEN' = "语言包「{plugin}」已提供 {locale}，请先禁用它。"
@@ -1399,3 +1401,5 @@
 'apiError.DISPATCH_TIMEOUT' = "评测插件响应超时。"
 'plugin.broccoli-zh-cn.name' = '简体中文'
 'plugin.broccoli-en.name' = '英语'
+'storage.binary' = "二进制数据，不显示"
+'storage.missingFromStorage' = "服务器存储中缺失"

@@ -1,18 +1,19 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { type StoredText, StoredTextState } from '@broccoli/web-sdk/problem';
 import { Button } from '@broccoli/web-sdk/ui';
 import { formatBytes } from '@broccoli/web-sdk/utils';
 import { Check, Copy } from 'lucide-react';
 
 import { Markdown } from '@/components/Markdown';
 
-type SampleContentMap = Record<number, { input?: string; output?: string }>;
+import type { SampleContentMap } from '../utils/sample-contents';
 
 type CopySampleHandler = (
   tcId: number,
   sampleIndex: number,
   type: 'input' | 'output',
   anchorEl: HTMLElement,
-  inlineContent?: string,
+  inlineContent?: StoredText,
 ) => Promise<void>;
 
 type DownloadSampleHandler = (
@@ -89,10 +90,14 @@ export function ProblemSamplesSection({
                   </Button>
                 </div>
                 <div className="overflow-hidden rounded-lg border">
-                  {sampleContent.input !== undefined ? (
+                  {sampleContent.input?.state === 'text' ? (
                     <pre className="mb-0 overflow-x-auto p-4 font-mono text-sm">
-                      {sampleContent.input}
+                      {sampleContent.input.text}
                     </pre>
+                  ) : sampleContent.input !== undefined ? (
+                    <div className="p-4">
+                      <StoredTextState body={sampleContent.input} />
+                    </div>
                   ) : (
                     <div className="p-4 text-sm">
                       <button
@@ -140,10 +145,14 @@ export function ProblemSamplesSection({
                   </Button>
                 </div>
                 <div className="overflow-hidden rounded-lg border">
-                  {sampleContent.output !== undefined ? (
+                  {sampleContent.output?.state === 'text' ? (
                     <pre className="mb-0 overflow-x-auto p-4 font-mono text-sm">
-                      {sampleContent.output}
+                      {sampleContent.output.text}
                     </pre>
+                  ) : sampleContent.output !== undefined ? (
+                    <div className="p-4">
+                      <StoredTextState body={sampleContent.output} />
+                    </div>
                   ) : (
                     <div className="p-4 text-sm">
                       <button

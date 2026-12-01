@@ -825,7 +825,7 @@ mod test_case_creation {
 
         assert_eq!(res.status, 201, "response body: {}", res.body);
         assert_eq!(res.body["label"], "large_input");
-        assert_eq!(res.body["input"], large_input);
+        assert_eq!(res.body["input"]["text"], large_input);
         assert_eq!(res.body["input_size"], large_input.len());
         // A truncated body's preview is the first 100 chars plus a "..." marker
         // (see `truncate_preview`); the 100-char core is a genuine prefix.
@@ -841,8 +841,8 @@ mod test_case_creation {
             .get_with_token(&routes::test_case(pid, tc_id), &token)
             .await;
         assert_eq!(get_res.status, 200, "get body: {}", get_res.body);
-        assert_eq!(get_res.body["input"], large_input);
-        assert_eq!(get_res.body["expected_output"], "ok");
+        assert_eq!(get_res.body["input"]["text"], large_input);
+        assert_eq!(get_res.body["expected_output"]["text"], "ok");
 
         let list_res = app.get_with_token(&routes::test_cases(pid), &token).await;
         assert_eq!(list_res.status, 200, "list body: {}", list_res.body);
@@ -1182,8 +1182,8 @@ mod test_case_detail {
 
         assert_eq!(res.status, 200);
         assert_eq!(res.body["id"], tc_id);
-        assert!(res.body["input"].is_string());
-        assert!(res.body["expected_output"].is_string());
+        assert!(res.body["input"]["text"].is_string());
+        assert!(res.body["expected_output"]["text"].is_string());
     }
 
     #[tokio::test]
@@ -1381,7 +1381,7 @@ mod test_case_update {
             .await;
 
         assert_eq!(res.status, 200, "patch body: {}", res.body);
-        assert_eq!(res.body["expected_output"], large_output);
+        assert_eq!(res.body["expected_output"]["text"], large_output);
         assert_eq!(res.body["output_size"], large_output.len());
         let output_preview = res.body["output_preview"].as_str().unwrap();
         let core = output_preview
@@ -1394,7 +1394,7 @@ mod test_case_update {
             .get_with_token(&routes::test_case(pid, tc_id), &token)
             .await;
         assert_eq!(get_res.status, 200, "get body: {}", get_res.body);
-        assert_eq!(get_res.body["expected_output"], large_output);
+        assert_eq!(get_res.body["expected_output"]["text"], large_output);
     }
 
     #[tokio::test]
@@ -3084,5 +3084,134 @@ mod sample_check {
                 json!("server_only")
             ]
         );
+    }
+}
+
+mod missing_from_storage {
+    use super::*;
+    use common::storage::ContentHash;
+    use sea_orm::{ConnectionTrait, EntityTrait};
+    use server::entity::{additional_file, problem_attachment};
+
+    /// A well-formed hash the store holds nothing under.
+    const LOST: &str = "abababababababababababababababababababababababababababababababab";
+
+    /// The store has lost a test case's input: the samples and the test
+    /// case answer with the rest of themselves, the input marked missing
+    /// from storage, never 500.
+    #[tokio::test]
+    async fn a_test_case_body_missing_from_storage_is_marked_and_the_rest_answers() {
+        let app = TestApp::spawn().await;
+        let admin = app
+            .create_user_with_role("admin_lost_body", "password123", "admin")
+            .await;
+        let contestant = app
+            .create_authenticated_user("contestant_lost_body", "password123")
+            .await;
+        let pid = app.create_problem(&admin, "Lost Body").await;
+        let created = app
+            .post_with_token(
+                &routes::test_cases(pid),
+                &json!({
+                    "input": "1 2",
+                    "expected_output": "3",
+                    "score": 10,
+                    "is_sample": true,
+                }),
+                &admin,
+            )
+            .await;
+        assert_eq!(created.status, 201);
+        let tc = created.id();
+        app.db
+            .execute_unprepared(&format!(
+                "UPDATE test_case SET input = '', input_blob_hash = '{LOST}' WHERE id = {tc}"
+            ))
+            .await
+            .unwrap();
+        let cid = app
+            .create_contest(&admin, "Lost Body Contest", true, true)
+            .await;
+        app.add_problem_to_contest(cid, pid, &admin).await;
+
+        let samples = app
+            .get_with_token(&routes::contest_problem_samples(cid, pid), &contestant)
+            .await;
+        assert_eq!(samples.status, 200, "{}", samples.body);
+        assert_eq!(
+            samples.body["samples"][0]["input"],
+            json!({"state": "missing_from_storage"})
+        );
+        assert_eq!(
+            samples.body["samples"][0]["output"],
+            json!({"state": "text", "text": "3"})
+        );
+
+        let detail = app
+            .get_with_token(&routes::test_case(pid, tc), &admin)
+            .await;
+        assert_eq!(detail.status, 200, "{}", detail.body);
+        assert_eq!(
+            detail.body["input"],
+            json!({"state": "missing_from_storage"})
+        );
+        assert_eq!(
+            detail.body["expected_output"],
+            json!({"state": "text", "text": "3"})
+        );
+    }
+
+    /// A download whose bytes the store has lost answers `CONTENT_MISSING`,
+    /// for an attachment and an additional file alike, never 500.
+    #[tokio::test]
+    async fn a_download_missing_from_storage_answers_content_missing() {
+        let app = TestApp::spawn().await;
+        let admin = app
+            .create_user_with_role("admin_lost_file", "password123", "admin")
+            .await;
+        let pid = app.create_problem(&admin, "Lost File").await;
+        let attachment = app
+            .upload_attachment(pid, "notes.txt", b"notes".to_vec(), None, &admin)
+            .await;
+        assert_eq!(attachment.status, 201, "{}", attachment.text);
+        let additional = app
+            .upload_additional_file(pid, "grader.h", b"// grader".to_vec(), "cpp", &admin)
+            .await;
+        assert_eq!(additional.status, 201, "{}", additional.text);
+
+        for model_hash in [
+            problem_attachment::Entity::find()
+                .all(&app.db)
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|m| m.content_hash)
+                .collect::<Vec<_>>(),
+            additional_file::Entity::find()
+                .all(&app.db)
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|m| m.content_hash)
+                .collect(),
+        ]
+        .concat()
+        {
+            app.state
+                .blob_store
+                .delete(&ContentHash::from_hex(&model_hash).unwrap())
+                .await
+                .unwrap();
+        }
+
+        for path in [
+            routes::attachment(pid, attachment.body["id"].as_str().unwrap()),
+            routes::additional_file(pid, additional.body["id"].as_str().unwrap()),
+        ] {
+            let res = app.download_raw(&path, &admin).await;
+            assert_eq!(res.status().as_u16(), 404, "{path}");
+            let body: serde_json::Value = res.json().await.unwrap();
+            assert_eq!(body["code"], "CONTENT_MISSING", "{path}: {body}");
+        }
     }
 }
