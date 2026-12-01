@@ -11,7 +11,7 @@
 //! `pinned by <test>`, which the guard accepts, and it gets an entry in
 //! `docs/plans/dedup-backlog.md`.
 
-use repo_guards::{CommentStyle, Finding, assert_no_findings, comment_of, relative, source_files};
+use repo_guards::{CommentStyle, Finding, assert_no_findings, comments, relative, source_files};
 
 const FIX: &str = "fix the code or open a GitHub issue and delete the comment; \
     a copy a boundary forces names its drift test (`pinned by <test>`) and gets \
@@ -20,22 +20,23 @@ const FIX: &str = "fix the code or open a GitHub issue and delete the comment; \
 /// Markers that are written in capitals when they are excuses.
 const CAPITAL_MARKERS: &[&str] = &["TODO", "FIXME", "XXX", "HACK"];
 
-/// Phrases of the excuse genre, matched without regard to case, as whole
-/// words.
+/// Phrases that only ever excuse, matched without regard to case, as whole
+/// words. Words that are also domain language ("hack" is a Codeforces
+/// phase, "mirror" a download source) are left out.
 const PHRASES: &[&str] = &[
-    "hack",
-    "hacky",
     "workaround",
-    "work around",
     "for now",
     "stopgap",
     "band-aid",
     "temporary fix",
     "temporary workaround",
     "temporary solution",
-    "in sync",
-    "mirror of",
 ];
+
+/// A promise to keep two copies equal: one of these words, then `in sync`
+/// within a few words, anywhere in one comment block.
+const KEEP_WORDS: &[&str] = &["keep", "keeps", "kept", "keeping"];
+const IN_SYNC: &str = "in sync";
 
 /// The comment that accepts a copy: it names the test that pins it.
 const PINNED: &str = "pinned by";
@@ -69,6 +70,27 @@ fn excuse_in(comment: &str) -> Option<&'static str> {
     PHRASES.iter().copied().find(|p| find_word(&lower, p))
 }
 
+/// The line of a block that promises to keep a copy `in sync`: a keep word
+/// at most five words before it, across the block's lines.
+fn keeps_in_sync(block: &[(usize, &str)]) -> Option<usize> {
+    let mut words: Vec<(usize, String)> = Vec::new();
+    for (line, comment) in block {
+        for word in comment.split(|c: char| !c.is_alphanumeric()) {
+            if !word.is_empty() {
+                words.push((*line, word.to_lowercase()));
+            }
+        }
+    }
+    let sync: Vec<&str> = IN_SYNC.split(' ').collect();
+    (0..words.len().saturating_sub(1)).find_map(|i| {
+        let at_sync = words[i].1 == sync[0] && words[i + 1].1 == sync[1];
+        let kept = words[i.saturating_sub(5)..i]
+            .iter()
+            .any(|(_, w)| KEEP_WORDS.contains(&w.as_str()));
+        (at_sync && kept).then_some(words[i].0)
+    })
+}
+
 /// Every excuse in `text`, by line, written in `style`. A comment block
 /// (consecutive comment lines) that says `pinned by` makes none.
 fn excuses(text: &str, style: CommentStyle) -> Vec<(usize, &'static str)> {
@@ -82,11 +104,14 @@ fn excuses(text: &str, style: CommentStyle) -> Vec<(usize, &'static str)> {
                     found.push((*line, excuse));
                 }
             }
+            if let Some(line) = keeps_in_sync(block) {
+                found.push((line, "keep ... in sync"));
+            }
         }
         block.clear();
     };
-    for (i, line) in text.lines().enumerate() {
-        match comment_of(line, style) {
+    for (i, comment) in comments(text, style).into_iter().enumerate() {
+        match comment {
             Some(comment) => block.push((i + 1, comment)),
             None => flush(&mut block),
         }
@@ -166,12 +191,13 @@ fn the_guard_fires_on_each_excuse() {
     let planted = [
         "let x = 1; // TODO: handle the error",
         "// FIXME this leaks",
-        "/// A hack until the host learns to batch.",
+        "/// HACK until the host learns to batch.",
         "// Workaround for the plugin returning null.",
-        "  * Temporary fix: skip the second pass.",
+        "/*\n * Temporary fix: skip the second pass.\n */",
         "// Use the default for now.",
         "// Keep this in sync with plugins/ioi/src/score.rs.",
-        "// Mirror of `finalize_code_run` in the server SDK.",
+        "// Keep this table\n// in sync with plugins/ioi/src/score.rs.",
+        "/* A workaround\n   until the host batches. */",
     ];
     for code in planted {
         assert_eq!(
@@ -181,7 +207,7 @@ fn the_guard_fires_on_each_excuse() {
         );
     }
     assert_eq!(
-        excuses("set -e # hack around bash 3", CommentStyle::Hash).len(),
+        excuses("set -e # a workaround for bash 3", CommentStyle::Hash).len(),
         1
     );
 }
@@ -195,6 +221,10 @@ fn the_guard_passes_explanations_code_and_pinned_copies() {
         "/// Decodes `\\XXXX` escapes into the real identifier.",
         "// Writes to a temporary file, so memory stays bounded.",
         "// The hackathon contest type.",
+        "// A hack (a challenge of another contestant's solution) ends the phase.",
+        "// The mirror of the package registry the bundle carries.",
+        "// The clocks are in sync with the database's.",
+        "*slot = value; let s = \"for now\";",
         "// A copy of `Verdict::rank` across the WASM boundary,\n// pinned by `rank_matches_host`: keep it in sync.",
     ];
     for code in fine {

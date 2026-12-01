@@ -126,49 +126,103 @@ impl CommentStyle {
     }
 }
 
-/// The comment on one line, if any: the text after the comment opener, or
-/// the whole line inside a block comment. Lines inside a block comment are
-/// recognised by their leading `*`, the way every block comment here is
-/// written.
-pub fn comment_of(line: &str, style: CommentStyle) -> Option<&str> {
-    let trimmed = line.trim_start();
-    match style {
-        CommentStyle::Slash => {
-            if trimmed.starts_with('*') || trimmed.starts_with("/*") || trimmed.starts_with("//") {
-                return Some(trimmed);
-            }
-            let bytes = line.as_bytes();
-            (1..bytes.len()).find_map(|i| {
-                let starts = bytes[i - 1] == b'/' && matches!(bytes[i], b'/' | b'*');
-                // A `//` after a `:` is a URL, not a comment.
-                let before = if i >= 2 { bytes[i - 2] } else { b' ' };
-                (starts && matches!(before, b' ' | b'\t' | b';' | b',' | b')' | b'{' | b'}'))
-                    .then(|| &line[i - 1..])
-            })
-        }
-        CommentStyle::Hash => {
-            if trimmed.starts_with('#') {
-                // A shebang is not a comment.
-                return (!trimmed.starts_with("#!")).then_some(trimmed);
-            }
-            line.find(" #").map(|i| &line[i + 1..])
-        }
-    }
+/// The comment on each line of `text`, if any: from the comment opener to the
+/// end of the line, or the whole line inside a block comment. Block comments
+/// are tracked across lines, and an opener inside a string literal is not one,
+/// so a line such as `*slot = value;` or `"Round #2"` is code.
+pub fn comments(text: &str, style: CommentStyle) -> Vec<Option<&str>> {
+    let mut in_block = false;
+    text.lines()
+        .map(|line| match style {
+            CommentStyle::Slash => slash_comment(line, &mut in_block),
+            CommentStyle::Hash => hash_comment(line),
+        })
+        .collect()
 }
 
-/// `code` with every `//` comment blanked to spaces, so a scan for code
-/// never matches a comment that quotes it. Offsets and lines are kept.
+fn slash_comment<'a>(line: &'a str, in_block: &mut bool) -> Option<&'a str> {
+    if *in_block {
+        if line.contains("*/") {
+            *in_block = false;
+        }
+        return Some(line.trim_start());
+    }
+    let bytes = line.as_bytes();
+    let mut quote: Option<u8> = None;
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        match quote {
+            Some(q) => {
+                if b == b'\\' {
+                    i += 1;
+                } else if b == q {
+                    quote = None;
+                }
+            }
+            None if b == b'"' || b == b'`' => quote = Some(b),
+            None if b == b'/' && matches!(bytes.get(i + 1), Some(b'/' | b'*')) => {
+                // A `//` after a `:` is a URL, not a comment.
+                let before = i.checked_sub(1).map(|j| bytes[j]);
+                let opens = before
+                    .is_none_or(|c| matches!(c, b' ' | b'\t' | b';' | b',' | b')' | b'{' | b'}'));
+                if opens {
+                    if bytes[i + 1] == b'*' && !line[i + 2..].contains("*/") {
+                        *in_block = true;
+                    }
+                    return Some(&line[i..]);
+                }
+            }
+            None => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+fn hash_comment(line: &str) -> Option<&str> {
+    let trimmed = line.trim_start();
+    if trimmed.starts_with('#') {
+        // A shebang is not a comment.
+        return (!trimmed.starts_with("#!")).then_some(trimmed);
+    }
+    let bytes = line.as_bytes();
+    let mut quote: Option<u8> = None;
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        match quote {
+            Some(q) => {
+                if b == b'\\' && q == b'"' {
+                    i += 1;
+                } else if b == q {
+                    quote = None;
+                }
+            }
+            None if b == b'"' || b == b'\'' => quote = Some(b),
+            None if b == b'#' && i > 0 && matches!(bytes[i - 1], b' ' | b'\t') => {
+                return Some(&line[i..]);
+            }
+            None => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+/// `code` with every `//` and `/* */` comment blanked to spaces, so a scan
+/// for code never matches a comment that quotes it. Offsets and lines are
+/// kept.
 pub fn without_line_comments(code: &str) -> String {
+    let found = comments(code, CommentStyle::Slash);
     code.split_inclusive('\n')
-        .map(|line| match comment_of(line, CommentStyle::Slash) {
+        .zip(found.into_iter().chain(std::iter::repeat(None)))
+        .map(|(line, comment)| match comment {
             Some(comment) => {
-                let start = line.len() - comment.len();
-                let kept = &line[..start];
-                let blank: String = line[start..]
-                    .chars()
-                    .map(|c| if c == '\n' { '\n' } else { ' ' })
-                    .collect();
-                format!("{kept}{blank}")
+                let body = line.trim_end_matches(['\n', '\r']);
+                let start = body.len() - comment.len();
+                let blank = " ".repeat(comment.len());
+                format!("{}{blank}{}", &line[..start], &line[body.len()..])
             }
             None => line.to_string(),
         })
@@ -205,21 +259,27 @@ pub fn matching_close(text: &str, open: usize) -> Option<usize> {
 mod tests {
     use super::*;
 
+    fn one(line: &str, style: CommentStyle) -> Option<&str> {
+        comments(line, style)[0]
+    }
+
     #[test]
-    fn comments_are_found_after_code_but_not_in_urls() {
+    fn comments_are_found_after_code_but_not_in_urls_or_strings() {
         let s = CommentStyle::Slash;
-        assert_eq!(comment_of("let x = 1; // why", s), Some("// why"));
-        assert_eq!(comment_of("   /// doc", s), Some("/// doc"));
-        assert_eq!(
-            comment_of("  * inside a block", s),
-            Some("* inside a block")
-        );
-        assert_eq!(comment_of(r#"let u = "http://x";"#, s), None);
+        assert_eq!(one("let x = 1; // why", s), Some("// why"));
+        assert_eq!(one("   /// doc", s), Some("/// doc"));
+        assert_eq!(one(r#"let u = "http://x";"#, s), None);
+        assert_eq!(one(r#"let u = "a // b";"#, s), None);
+        assert_eq!(one("*slot = value;", s), None);
+        let block = comments("/**\n * inside\n */\n*slot = v;", s);
+        assert_eq!(block, vec![Some("/**"), Some("* inside"), Some("*/"), None]);
         let h = CommentStyle::Hash;
-        assert_eq!(comment_of("#!/usr/bin/env bash", h), None);
-        assert_eq!(comment_of("  # note", h), Some("# note"));
-        assert_eq!(comment_of("run x # note", h), Some("# note"));
-        assert_eq!(comment_of("echo ${#arr[@]}", h), None);
+        assert_eq!(one("#!/usr/bin/env bash", h), None);
+        assert_eq!(one("  # note", h), Some("# note"));
+        assert_eq!(one("run x # note", h), Some("# note"));
+        assert_eq!(one("echo ${#arr[@]}", h), None);
+        assert_eq!(one(r#"title = "Round #2""#, h), None);
+        assert_eq!(one("echo 'a #b' # c", h), Some("# c"));
     }
 
     #[test]
