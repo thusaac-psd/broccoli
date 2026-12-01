@@ -1,6 +1,7 @@
 // CMS manager: argv[1] is the FIFO to the contestant, argv[2] the one from
-// it; stdin is the test input (n, the array, q, a seed); stdout's first line
-// is the score and stderr the message.
+// it; stdin is the test input (n, the array, q, a seed, and 1 when every
+// question spans almost the whole array); stdout's first line is the score
+// and stderr the message.
 #include <csignal>
 #include <cstdio>
 #include <vector>
@@ -29,13 +30,19 @@ int main(int argc, char** argv) {
         prefix[i] = prefix[i - 1] + a;
         fprintf(to, i == n ? "%lld\n" : "%lld ", a);
     }
-    if (scanf("%d %llu", &q, &state) != 2) return 1;
+    int wide;
+    if (scanf("%d %llu %d", &q, &state, &wide) != 3) return 1;
+    // A wide question starts in the array's first hundredth and ends in its
+    // last.
+    int span = wide ? n / 100 + 1 : n;
     fprintf(to, "%d\n", q);
     fflush(to);
     long long last = 0;
     for (int k = 1; k <= q; k++) {
-        int l = (int)((next() ^ (unsigned long long)last) % n) + 1;
-        int r = l + (int)(next() % (unsigned long long)(n - l + 1));
+        int l = (int)((next() ^ (unsigned long long)last) % span) + 1;
+        int r = wide ? n - (int)(next() % (unsigned long long)span)
+                     : l + (int)(next() % (unsigned long long)(n - l + 1));
+        if (r < l) r = l;
         fprintf(to, "%d %d\n", l, r);
         fflush(to);
         long long got;

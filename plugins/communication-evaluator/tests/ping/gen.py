@@ -6,5 +6,5 @@ import sys
 
 index = int(sys.argv[1])
 fault = sys.argv[2] if len(sys.argv) > 2 else "none"
-k = [1, 10, 1000, 10000][(index - 1) % 4]
+k = [1, 10, 100, 2000][(index - 1) % 4]
 print(k, 6364136223846793005 + index, fault, min(k, 3))

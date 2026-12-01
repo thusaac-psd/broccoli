@@ -2,9 +2,10 @@
 # Judges every problem of the communication corpus on isolate: every
 # solution, those needing isolate's CPU time and memory limits included,
 # COMM_CORPUS_RUNS times each (3 unless set), all of a problem's submissions
-# in flight at once over four workers. Needs isolate (cgroup v2), Docker for
-# the test database, and every language's toolchain at the paths the
-# languages plugin names; a solution whose toolchain is missing fails.
+# in flight at once over as many workers as the CPUs allow. Needs isolate
+# (cgroup v2), Docker for the test database, and every language's toolchain at
+# the paths the languages plugin names; a solution whose toolchain is missing
+# fails.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"

@@ -1,10 +1,12 @@
 // CMS manager: argv[1] is the FIFO to the contestant, argv[2] the one from
 // it; stdin is the test input (k, a seed, and the jury's own fault for the
 // corpus's broken-manager problems: none, crash, kill, spin or silent,
-// after which round); stdout's first line is the score and stderr the
-// message.
+// after which round, or fragile: it keeps SIGPIPE and aborts on a failed
+// read, as a manager that asserts on its input does); stdout's first line is
+// the score and stderr the message.
 #include <csignal>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 static unsigned long long state;
@@ -24,6 +26,8 @@ int main(int argc, char** argv) {
     long long k, at;
     char fault[16];
     if (scanf("%lld %llu %15s %lld", &k, &state, fault, &at) != 4 || !to || !from) return 1;
+    bool fragile = strcmp(fault, "fragile") == 0;
+    if (fragile) signal(SIGPIPE, SIG_DFL);
     fprintf(to, "%lld\n", k);
     fflush(to);
     for (long long round = 1; round <= k; round++) {
@@ -42,6 +46,7 @@ int main(int argc, char** argv) {
         fflush(to);
         unsigned long long got;
         if (fscanf(from, "%llu", &got) != 1) {
+            if (fragile) abort();
             printf("0\n");
             fprintf(stderr, "no answer in round %lld\n", round);
             return 0;

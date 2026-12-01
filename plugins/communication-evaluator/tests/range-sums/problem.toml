@@ -50,7 +50,8 @@ file = "solutions/naive.cpp"
 language = "cpp"
 verdict = "TimeLimitExceeded"
 score = 30.0
-why = "sums each range on the spot: subtask 1 only"
+isolate = true
+why = "sums each range on the spot: subtask 1 only, and 2·10^10 additions on each of the last three tests"
 
 [[solution]]
 file = "solutions/overflow.cpp"

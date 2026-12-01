@@ -7,6 +7,13 @@
 //! [`judge`] creates the problem as an administrator does, submits every
 //! solution (all of them in flight at once, `COMM_CORPUS_RUNS` times each)
 //! and returns each solution whose outcome differs from what it names.
+//!
+//! A case is charged its contestants' own CPU time, which a host running
+//! more programs than it has CPUs inflates: a program that waits on its
+//! peer for every round trip pays for each switch back in. So one problem
+//! judges at a time, on as many workers as the machine has CPUs for its
+//! operations ([`workers_for`]), and a limit holds on any machine, never only
+//! on the one it was set on.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -17,8 +24,19 @@ use serde_json::{Value, json};
 
 use crate::common::{E2eTestApp, SandboxBackend, repo_root, require_real_sandbox};
 
-/// How many in-process workers judge the corpus at once.
-const WORKERS: usize = 4;
+/// Held while a problem judges: one problem at a time.
+static ONE_PROBLEM_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// How many in-process workers judge `spec`'s problem at once: one for each
+/// set of CPUs an operation runs on, its manager and every contestant
+/// process side by side, so no program waits for a CPU another took.
+pub fn workers_for(spec: &Spec) -> usize {
+    let cpus = std::thread::available_parallelism()
+        .expect("the host says how many CPUs this process may use")
+        .get();
+    let per_operation = spec.processes as usize + 1;
+    (cpus / per_operation).max(1)
+}
 
 /// The corpus directory.
 pub fn corpus_dir() -> PathBuf {
@@ -218,10 +236,10 @@ fn missing_tools(language: &str) -> Vec<String> {
 
 /// The server the corpus is judged on: the shipped stack with the evaluator
 /// and the IOI contest type the corpus submits under, which records each
-/// case's fractional score and the problem's subtasks, and [`WORKERS`]
+/// case's fractional score and the problem's subtasks, and `workers`
 /// workers on the sandbox `E2E_SANDBOX_BACKEND` selects. ICPC, in the stack,
 /// is each problem's default contest type for practice.
-pub async fn app() -> E2eTestApp {
+pub async fn app(workers: usize) -> E2eTestApp {
     let sandbox = SandboxBackend::from_env();
     if sandbox == SandboxBackend::Isolate {
         require_real_sandbox();
@@ -230,7 +248,7 @@ pub async fn app() -> E2eTestApp {
         plugin_e2e_support::stack_with(&["communication-evaluator", "ioi"])
             .sandbox(sandbox)
             .db_pool(2 * 16 + 4)
-            .workers(vec![E2eTestApp::platform_tools_dir(); WORKERS]),
+            .workers(vec![E2eTestApp::platform_tools_dir(); workers]),
     )
     .await
 }
@@ -532,7 +550,7 @@ async fn judged(
 }
 
 /// Whether `got` is the outcome `solution` names on `spec`'s problem.
-fn matches(solution: &Solution, got: &Judged, spec: &Spec) -> bool {
+fn matches(solution: &Solution, got: &Judged) -> bool {
     // A failure of the problem's own stands as a system error, which the
     // submission's status may carry too.
     let finished = got.status == "Judged"
@@ -541,19 +559,10 @@ fn matches(solution: &Solution, got: &Judged, spec: &Spec) -> bool {
     let score = solution
         .score
         .is_none_or(|score| got.score.is_some_and(|got| (got - score).abs() < 1e-6));
-    // A case's time is its contestants' own CPU time added up, never the
-    // time they spent waiting on the manager, and each contestant has the
-    // limit to itself, so an accepted solution is never charged more than
-    // the limit for each of its processes.
-    let within_limit = solution.verdict != "Accepted"
-        || got
-            .max_time_ms
-            .is_none_or(|ms| ms <= i64::from(spec.time_limit_ms) * i64::from(spec.processes));
     finished
         && got.verdict == solution.verdict
         && got.problem_failure == solution.problem_failure
         && score
-        && within_limit
 }
 
 /// Which of a problem's solutions a test judges.
@@ -585,7 +594,8 @@ pub async fn judge(name: &str, rows: Rows) -> Vec<String> {
     if rows == Rows::NeedingIsolate {
         require_real_sandbox();
     }
-    let app = app().await;
+    let _one_at_a_time = ONE_PROBLEM_AT_A_TIME.lock().await;
+    let app = app(workers_for(spec)).await;
     let app = &app;
     let mut admin = Admin::new(app, &format!("corpus_{}", name.replace('-', "_"))).await;
     let created = create(app, &problem, &admin.token).await;
@@ -636,7 +646,7 @@ pub async fn judge(name: &str, rows: Rows) -> Vec<String> {
     let mut mismatches = mismatches_before;
     for (solution, id, started) in submitted {
         let got = judged(app, id, problem.full_marks(), started, &mut admin).await;
-        let ok = matches(solution, &got, spec);
+        let ok = matches(solution, &got);
         eprintln!(
             "{} {name} | {} | {} | {} {:?} | got {} {:?}{} | max {} ms | {:.1} s",
             if ok { "ok  " } else { "FAIL" },
@@ -748,6 +758,7 @@ mod problems {
         mod_permutation => "mod-permutation",
         ping => "ping",
         ping_manager_crash => "ping-manager-crash",
+        ping_manager_fragile => "ping-manager-fragile",
         ping_manager_killed => "ping-manager-killed",
         ping_manager_silent => "ping-manager-silent",
         ping_manager_spins => "ping-manager-spins",

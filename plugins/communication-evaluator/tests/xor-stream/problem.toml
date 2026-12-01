@@ -14,7 +14,7 @@ file = "solutions/answer.cpp"
 language = "cpp"
 verdict = "Accepted"
 score = 100.0
-why = "one answer per question, 3e5 round trips on the largest tests"
+why = "one answer per question, 10^4 round trips on the largest tests"
 
 [[solution]]
 file = "solutions/answer.c"
