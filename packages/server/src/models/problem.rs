@@ -189,7 +189,7 @@ pub struct UploadTestCasesResponse {
 pub async fn problem_response(
     state: &crate::state::AppState,
     m: crate::entity::problem::Model,
-) -> Result<ProblemResponse, sea_orm::DbErr> {
+) -> Result<ProblemResponse, crate::error::AppError> {
     let plugin_outage =
         crate::plugin_lifecycle::contest_type_outage(state, &m.default_contest_type).await;
     let checker_language = crate::providers::checker_language_of(&state.db, m.id).await?;
@@ -230,7 +230,7 @@ pub fn submit_closure(
     contest_type: &str,
     m: &crate::entity::problem::Model,
     checker_language: Option<&str>,
-) -> Result<crate::plugin_lifecycle::ProblemClosure, sea_orm::DbErr> {
+) -> Result<crate::plugin_lifecycle::ProblemClosure, crate::error::AppError> {
     let format = m.get_submission_format()?.filter(|f| !f.is_empty());
     let accepted: Option<std::collections::HashSet<&str>> = format
         .as_ref()

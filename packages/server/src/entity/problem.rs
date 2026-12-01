@@ -83,19 +83,39 @@ impl SoftDeletable for Entity {
     }
 }
 
+/// A problem whose stored submission format does not parse.
+#[derive(Debug)]
+pub struct BrokenSubmissionFormat {
+    pub problem_id: i32,
+    pub why: String,
+}
+
+impl From<BrokenSubmissionFormat> for crate::error::AppError {
+    fn from(broken: BrokenSubmissionFormat) -> Self {
+        tracing::error!(
+            problem_id = broken.problem_id,
+            why = %broken.why,
+            "A problem's stored submission format does not parse"
+        );
+        crate::error::AppError::SubmissionFormatBroken(broken.problem_id)
+    }
+}
+
 impl Model {
     /// The stored submission format; `None` when the problem has none. The
-    /// host writes the column, so a value that does not parse is a broken
-    /// row: an error, never a problem that accepts any files.
-    pub fn get_submission_format(&self) -> Result<Option<HashMap<String, Vec<String>>>, DbErr> {
+    /// host writes the column through `parse_submission_format`, and bundle
+    /// import refuses a row that breaks it, so a value that does not parse is
+    /// a broken row (a manual edit): an error naming the problem, never a
+    /// problem that accepts any files.
+    pub fn get_submission_format(
+        &self,
+    ) -> Result<Option<HashMap<String, Vec<String>>>, BrokenSubmissionFormat> {
         self.submission_format
             .as_ref()
             .map(|value| {
-                serde_json::from_value(value.clone()).map_err(|e| {
-                    DbErr::Json(format!(
-                        "problem {}'s submission format does not parse: {e}",
-                        self.id
-                    ))
+                serde_json::from_value(value.clone()).map_err(|e| BrokenSubmissionFormat {
+                    problem_id: self.id,
+                    why: e.to_string(),
                 })
             })
             .transpose()

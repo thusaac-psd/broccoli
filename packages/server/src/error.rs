@@ -136,6 +136,9 @@ pub enum AppError {
     /// The plugin providing the problem's checker format declares no checker
     /// source, so the problem `id` has none to set.
     CheckerSourceUnsupported(i32),
+    /// Problem `.0`'s stored submission format does not parse
+    /// ([`crate::entity::problem::BrokenSubmissionFormat`]).
+    SubmissionFormatBroken(i32),
     /// Plugin `plugin_id`, the first provider of `contest_type`, and every
     /// other one are disabled fleet-wide. The work waits parked; a client asks again after
     /// [`DISABLED_RETRY_AFTER_SECS`], since it serves once an admin enables
@@ -396,6 +399,13 @@ impl AppError {
                 simple(
                     HostCode::CheckerSourceUnsupported,
                     format!("Problem {id}'s checker format takes no checker source"),
+                ),
+            ),
+            AppError::SubmissionFormatBroken(id) => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                simple(
+                    HostCode::SubmissionFormatBroken,
+                    format!("Problem {id}'s stored submission format does not parse"),
                 ),
             ),
             AppError::PracticeNotJudged(contest_type) => (
