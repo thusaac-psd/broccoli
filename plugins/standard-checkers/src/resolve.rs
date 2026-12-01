@@ -822,6 +822,8 @@ mod tests {
 
     #[test]
     fn a_checker_compile_the_platform_broke_is_judged_again() {
+        let mut starved = checker_compile(None, "", "TO");
+        starved.sandbox.sandbox_status = SandboxStatus::WallTimedOut;
         for outcome in [
             checker_compile(Some(1), "", "RE"),
             checker_compile(
@@ -829,13 +831,22 @@ mod tests {
                 "g++: fatal error: cannot execute 'cc1': Resource temporarily unavailable",
                 "RE",
             ),
-            checker_compile(None, "", "TO"),
+            starved,
             checker_compile(Some(1), "error: x", "XX"),
         ] {
             let v = interpret_checker("testlib", &outcome);
             assert_eq!(v.verdict, Verdict::SystemError);
             assert_eq!(v.checker_failure, None, "{outcome:?}");
         }
+    }
+
+    /// A checker whose compile spent its whole CPU time limit fails the same
+    /// way on every attempt: the checker's own failure.
+    #[test]
+    fn a_checker_compile_out_of_cpu_time_is_a_checker_failure() {
+        let v = interpret_checker("testlib", &checker_compile(None, "", "TO"));
+        assert_eq!(v.verdict, Verdict::SystemError);
+        assert!(v.checker_failure.is_some(), "{v:?}");
     }
 
     #[test]
@@ -914,7 +925,6 @@ mod tests {
             small(None, "", Some("TO")),
             small(None, "", Some("UNKNOWN")),
             small(None, "", Some("XX")),
-            small(Some(3), "FAIL jury answer is wrong", None),
             small(Some(1), "wrong answer", None),
         ] {
             let v = interpret_checker("testlib", &outcome);
@@ -923,6 +933,17 @@ mod tests {
         let mut builtin = small(None, "", Some("SG"));
         builtin.sandbox.signal = Some(11);
         assert_eq!(interpret_checker("tokens", &builtin).checker_failure, None);
+        // testlib's `_fail`: the checker declares its own failure.
+        let failed = interpret_checker(
+            "testlib",
+            &small(Some(3), "FAIL jury answer is wrong", None),
+        );
+        assert!(
+            failed
+                .checker_failure
+                .is_some_and(|f| f.contains("jury answer is wrong")),
+            "{failed:?}"
+        );
     }
 
     #[test]
