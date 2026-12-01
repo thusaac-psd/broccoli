@@ -418,6 +418,10 @@ pub struct WorkerLinks {
 }
 
 impl WorkerLinks {
+    /// How long a task a worker holds outlives a partition before another
+    /// worker may take it over ([`mq::CLAIM_IDLE`]).
+    pub const TAKEOVER_AFTER: Duration = mq::CLAIM_IDLE;
+
     /// Every link delays each byte `one_way`.
     pub fn set_one_way_delay(&self, one_way: Duration) {
         self.redis.set_one_way_delay(one_way);

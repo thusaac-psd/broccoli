@@ -147,11 +147,10 @@ async fn a_slow_lossy_link_with_resets_judges_each_submission_once() {
 /// How long a partition lasts: `E2E_PARTITION_SECS`, or past the claim
 /// threshold, so another consumer could take what the worker holds.
 fn partition_for() -> Duration {
-    std::env::var("E2E_PARTITION_SECS")
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .map(Duration::from_secs)
-        .unwrap_or(mq::CLAIM_IDLE + Duration::from_secs(5))
+    match std::env::var("E2E_PARTITION_SECS") {
+        Ok(secs) => Duration::from_secs(secs.parse().expect("E2E_PARTITION_SECS is whole seconds")),
+        Err(_) => WorkerLinks::TAKEOVER_AFTER + Duration::from_secs(5),
+    }
 }
 
 /// The lab loses the cloud in the middle of a submission, for longer than

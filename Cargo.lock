@@ -682,7 +682,6 @@ dependencies = [
  "common",
  "flate2",
  "futures",
- "mq",
  "plugin-e2e-support",
  "reqwest",
  "sea-orm",
