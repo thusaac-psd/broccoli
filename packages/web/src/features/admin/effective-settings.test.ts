@@ -119,7 +119,7 @@ test('a plugin switched off here says so', () => {
 
 test('a plugin this server does not serve keeps its place with the code it answers', () => {
   const settings = effectiveSettings(
-    [entry('print', 'print', undefined, 'PLUGIN_NOT_LOADED_HERE')],
+    [entry('zeta-tools', 'zeta-tools', undefined, 'PLUGIN_NOT_LOADED_HERE')],
     [],
   );
   assert.deepEqual(
@@ -128,7 +128,13 @@ test('a plugin this server does not serve keeps its place with the code it answe
       unavailable,
       fields,
     })),
-    [{ pluginId: 'print', unavailable: 'PLUGIN_NOT_LOADED_HERE', fields: [] }],
+    [
+      {
+        pluginId: 'zeta-tools',
+        unavailable: 'PLUGIN_NOT_LOADED_HERE',
+        fields: [],
+      },
+    ],
   );
 });
 
