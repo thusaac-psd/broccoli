@@ -12,7 +12,7 @@ mod subject;
 mod visible;
 
 pub use decision::{Decision, FieldMask};
-pub(crate) use host_rules::{HostScopes, host_decide};
+pub(crate) use host_rules::{HostScopes, clarifications_rule_10_shows, host_decide};
 pub use mask::apply_mask;
 pub use plugin_query::ResourceScope;
 pub(crate) use plugin_query::{ResourceContest, query_plugins};
