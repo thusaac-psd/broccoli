@@ -18,6 +18,15 @@ impl Worker {
         }
     }
 
+    /// Start fetching what `task` will read (see [`Executor::prefetch`]).
+    pub fn prefetch(&self, task: &Task) {
+        if let Some(executor) = self.executors.get(&task.executor_name)
+            && executor.if_accept(&task.task_type)
+        {
+            executor.prefetch(task);
+        }
+    }
+
     pub async fn execute_task(&self, task: Task) -> Result<TaskResult, WorkerError> {
         let executor = self.executors.get(&task.executor_name).cloned();
 

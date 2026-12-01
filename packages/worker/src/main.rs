@@ -26,6 +26,7 @@ struct Cli {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    common::tls::install_crypto_provider();
     let cli = <Cli as clap::Parser>::parse();
     if cli.node_id {
         println!(
@@ -48,6 +49,7 @@ async fn main() -> anyhow::Result<()> {
     common::config::warn_misnamed_env_settings();
     config.resolve_worker_id()?;
     nofile.log();
+    config.check_transports();
     let runtime = WorkerRuntime::build(config).await?;
     runtime.run().await
 }
@@ -100,22 +102,26 @@ async fn run_healthcheck() -> anyhow::Result<()> {
     let mut config = WorkerAppConfig::load().context("Failed to load config")?;
     config.resolve_worker_id()?;
 
-    let db = common::db::connect(
-        &config.database.url,
-        &common::db::PgPoolSpec {
-            acquire_timeout: Duration::from_secs(5),
-            ..common::db::PgPoolSpec::new(1, 0)
-        },
-        &config.database.session(),
-    )
-    .await
-    .context("Failed to connect to database")?;
-    db.execute_raw(Statement::from_string(
-        DbBackend::Postgres,
-        "SELECT 1".to_string(),
-    ))
-    .await
-    .context("Database ping failed")?;
+    // The database only holds this worker's blobs with the database backend;
+    // otherwise the worker reaches none.
+    if config.storage.blob_store.backend == "database" {
+        let db = common::db::connect(
+            &config.database.url,
+            &common::db::PgPoolSpec {
+                acquire_timeout: Duration::from_secs(5),
+                ..common::db::PgPoolSpec::new(1, 0)
+            },
+            &config.database.session(),
+        )
+        .await
+        .context("Failed to connect to database")?;
+        db.execute_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT 1".to_string(),
+        ))
+        .await
+        .context("Database ping failed")?;
+    }
 
     tokio::time::timeout(
         Duration::from_secs(5),
@@ -174,6 +180,7 @@ mod tests {
             cpu_count: None,
             pid: None,
             intake: common::worker::Intake::Accepting,
+            database_connections: 0,
         })
         .unwrap();
         let client = redis::Client::open(url).unwrap();

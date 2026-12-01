@@ -260,7 +260,7 @@ async fn run_probe_phase(
         let misses = Arc::clone(&misses);
         let errors = Arc::clone(&errors);
         handles.push(tokio::spawn(async move {
-            let checker = RedisCancelChecker::new(&url)?;
+            let checker = RedisCancelChecker::new(redis::Client::open(url.as_str())?);
             let stride = batch_ids.len().div_ceil(64).max(1);
             let start = reader_idx * stride % batch_ids.len();
             for offset in 0..batch_ids.len() {

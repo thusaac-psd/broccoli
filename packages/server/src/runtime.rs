@@ -108,9 +108,10 @@ impl ServerRuntime {
             &db_session,
         );
         info!("Initialized the plugin SQL and host function DB pools");
-        let blob_store = create_blob_store(&app_config.storage, db.clone(), Some(metrics.clone()))
-            .await
-            .context("Failed to initialize blob storage")?;
+        let blob_store =
+            create_blob_store(&app_config.storage, Some(db.clone()), Some(metrics.clone()))
+                .await
+                .context("Failed to initialize blob storage")?;
         info!(
             "Blob storage initialized (backend: {})",
             app_config.storage.backend
@@ -119,6 +120,13 @@ impl ServerRuntime {
         let clock = crate::clock::PlatformClock::connect(&app_config.database.url)
             .await
             .context("Failed to read the database clock")?;
+        // Workers reach no database: they read this clock through Redis.
+        if let Some(client) = redis_client.as_deref() {
+            clock.relay(
+                client.clone(),
+                common::clock::relay_key(&app_config.mq.operation_queue_name),
+            );
+        }
 
         // Claim the server ID before consuming this replica's reply stream or
         // recovering leases under it: a second live replica with the same ID

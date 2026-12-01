@@ -72,11 +72,26 @@ impl DecodeError {
     }
 }
 
+/// Which deliveries of an entry count toward [`MAX_DELIVERIES`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Attempts {
+    /// Every delivery: a consumer that handles an entry as soon as it reads
+    /// it.
+    Deliveries,
+    /// Only deliveries the consumer started ([`GroupConsumer::mark_started`]),
+    /// plus the current one: a consumer that reads entries ahead of running
+    /// them. An entry it read and lost unrun (its owner died) is not an
+    /// attempt, so machines switching off one after another never make a
+    /// poison message of an entry none of them ran.
+    Starts,
+}
+
 /// An entry handed to this consumer.
 #[derive(Debug)]
 pub struct Delivery<T> {
     pub entry: EntryRef,
-    /// Times the group has handed this entry out, this delivery included.
+    /// Attempts at this entry, this delivery included, as the consumer's
+    /// [`Attempts`] counts them.
     pub deliveries: u32,
     pub payload: Result<T, DecodeError>,
     /// Time from publish to this delivery, on the Redis clock.
@@ -103,6 +118,7 @@ struct Inner {
     group: &'static str,
     consumer: String,
     dead_letter: String,
+    attempts: Attempts,
 }
 
 /// One consumer of one group over a fixed set of streams. Cheap to clone.
@@ -127,6 +143,7 @@ impl<T: DeserializeOwned> GroupConsumer<T> {
         group: &'static str,
         consumer: &str,
         dead_letter: String,
+        attempts: Attempts,
     ) -> Self {
         Self {
             inner: Arc::new(Inner {
@@ -135,6 +152,7 @@ impl<T: DeserializeOwned> GroupConsumer<T> {
                 group,
                 consumer: consumer.to_string(),
                 dead_letter,
+                attempts,
             }),
             _payload: PhantomData,
         }
@@ -194,10 +212,12 @@ impl<T: DeserializeOwned> GroupConsumer<T> {
                 .run_or_regroup(|mut c| async move {
                     scripts::RECLAIM
                         .key(&**stream)
+                        .key(crate::keys::started(stream))
                         .arg(self.inner.group)
                         .arg(&self.inner.consumer)
                         .arg(CLAIM_IDLE.as_millis() as u64)
                         .arg(room)
+                        .arg(self.every_delivery_counts())
                         .invoke_async(&mut c)
                         .await
                 })
@@ -214,7 +234,8 @@ impl<T: DeserializeOwned> GroupConsumer<T> {
 
     /// Take back up to `max` of this consumer's own pending entries that are
     /// not in `tracked`: those it held before a restart, or whose read reply
-    /// was lost with a dropped connection. Each counts as a delivery.
+    /// was lost with a dropped connection. Each counts as a delivery if the
+    /// consumer's [`Attempts`] say so.
     pub async fn adopt_own(
         &self,
         max: usize,
@@ -236,9 +257,11 @@ impl<T: DeserializeOwned> GroupConsumer<T> {
                 .run_or_regroup(|mut c| async move {
                     scripts::ADOPT
                         .key(&**stream)
+                        .key(crate::keys::started(stream))
                         .arg(self.inner.group)
                         .arg(&self.inner.consumer)
                         .arg(room)
+                        .arg(self.every_delivery_counts())
                         .arg(ids)
                         .invoke_async(&mut c)
                         .await
@@ -296,6 +319,38 @@ impl<T: DeserializeOwned> GroupConsumer<T> {
         Ok(lost)
     }
 
+    /// `1` when every delivery counts ([`Attempts::Deliveries`]), for the
+    /// claim scripts.
+    fn every_delivery_counts(&self) -> u8 {
+        u8::from(self.inner.attempts == Attempts::Deliveries)
+    }
+
+    /// Mark an entry this consumer still owns as started: from here on a
+    /// consumer that claims it after this one is lost counts an attempt
+    /// ([`Attempts::Starts`]). An entry another consumer took over, or this
+    /// one settled, is left unmarked. Does nothing for a consumer that counts
+    /// every delivery.
+    pub async fn mark_started(&self, entry: &EntryRef) -> Result<(), MqError> {
+        if self.inner.attempts == Attempts::Deliveries {
+            return Ok(());
+        }
+        let started = crate::keys::started(&entry.stream);
+        self.inner
+            .conn
+            .run(|mut c| async move {
+                scripts::MARK_STARTED
+                    .key(&*entry.stream)
+                    .key(&started)
+                    .arg(self.inner.group)
+                    .arg(&self.inner.consumer)
+                    .arg(&entry.id)
+                    .invoke_async::<i64>(&mut c)
+                    .await
+            })
+            .await?;
+        Ok(())
+    }
+
     /// Acknowledge and delete an entry this consumer owns.
     pub async fn ack(&self, entry: &EntryRef) -> Result<Settled, MqError> {
         self.settle(entry, "ack", "", 0).await
@@ -335,6 +390,7 @@ impl<T: DeserializeOwned> GroupConsumer<T> {
                 scripts::SETTLE
                     .key(&*entry.stream)
                     .key(&self.inner.dead_letter)
+                    .key(crate::keys::started(&entry.stream))
                     .arg(self.inner.group)
                     .arg(&self.inner.consumer)
                     .arg(&entry.id)
@@ -382,12 +438,27 @@ impl<T: DeserializeOwned> GroupReader<T> {
     /// Wait up to [`BLOCK`] for new entries and return them, at most `max` per
     /// stream. Empty on timeout, and after recreating a missing group.
     pub async fn read(&mut self, max: usize) -> Result<Vec<Delivery<T>>, MqError> {
+        self.read_for(max, BLOCK).await
+    }
+
+    /// Wait up to `block` (at least a millisecond, at most [`BLOCK`]) for new
+    /// entries and return them, at most `max` per stream. Redis hands a new entry to the reader
+    /// that has been blocked longest, so a reader that re-blocks briefly
+    /// queues behind readers that block for longer.
+    pub async fn read_for(
+        &mut self,
+        max: usize,
+        block: Duration,
+    ) -> Result<Vec<Delivery<T>>, MqError> {
+        // `BLOCK 0` would wait forever.
+        let block = block.clamp(Duration::from_millis(1), BLOCK);
         let inner = &self.consumer.inner;
         let streams: Vec<&str> = inner.streams.iter().map(|s| &**s).collect();
         let result: Result<(Option<StreamReadReply>, (String, String)), _> = self
             .conn
             .run(|mut c| async move {
-                redis::pipe()
+                let mut pipe = redis::pipe();
+                let read = pipe
                     .cmd("XREADGROUP")
                     .arg("GROUP")
                     .arg(inner.group)
@@ -395,8 +466,8 @@ impl<T: DeserializeOwned> GroupReader<T> {
                     .arg("COUNT")
                     .arg(max.max(1))
                     .arg("BLOCK")
-                    .arg(BLOCK.as_millis() as u64)
-                    .arg("STREAMS")
+                    .arg(block.as_millis() as u64);
+                read.arg("STREAMS")
                     .arg(&streams)
                     .arg(vec![">"; streams.len()])
                     // Redis time right after the read returned, for queue age.

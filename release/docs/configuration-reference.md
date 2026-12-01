@@ -27,12 +27,17 @@ can serve both.
 
 | Setting                                                                    | Server         | Worker         | What it is                                   |
 | -------------------------------------------------------------------------- | -------------- | -------------- | -------------------------------------------- |
-| `database.url`                                                             | yes            | yes            | Postgres URL of the app role (see below)     |
+| `database.url`                                                             | yes            | database blobs | Postgres URL of the app role (see below)     |
 | `mq.url`                                                                   | yes            | yes            | Redis URL                                    |
 | `auth.jwt_secret`                                                          | yes            |                | Token signing key, at least 32 bytes         |
 | `bootstrap.admin_username`, `bootstrap.admin_password`                     | first boot     |                | The first admin account                      |
 | `storage.backend`                                                          | yes            | yes            | `object_storage`, `database` or `filesystem` |
 | `storage.object_storage.endpoint`, `.access_key`, `.secret_key`, `.bucket` | object storage | object storage | The S3 store                                 |
+
+A worker reaches the database only to keep blobs there
+(`storage.backend = "database"`): it keeps its step cache in Redis and reads the
+platform clock through Redis as the servers relay it, so with object storage it
+needs no `database.url` and no database credentials.
 
 A required setting has no default: when one is missing, or `auth.jwt_secret` is
 shorter than 32 bytes, the binary exits at once with the name of the setting and
@@ -72,17 +77,17 @@ Without `CREATEROLE` the server boots, but plugin SQL fails with 503.
 
 These have no setting.
 
-| What                                                          | How                                                                                                                                                                                                                                                                 |
-| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Wall time (contest phases, token expiry, rate limits, `Date`) | The database clock, sampled every 30 to 60 s                                                                                                                                                                                                                        |
+| What                                                          | How                                                                                                                                                                                                                                                                     |
+| ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Wall time (contest phases, token expiry, rate limits, `Date`) | The database clock, sampled every 30 to 60 s                                                                                                                                                                                                                            |
 | Server database pools                                         | Handlers: 4 per CPU, 16 to 40. Plugin host functions: one per plugin CPU token, 4 to 16. Plugin SQL: one per token, 2 to 12, shared by every plugin's own pool, plus 8 kept while plugin calls use them. Shrunk at boot to the server's share of `max_connections` (see Database connections in the runbook) |
-| Worker database pool                                          | `worker.max_concurrency` + 2                                                                                                                                                                                                                                        |
-| Claim loop                                                    | Notification driven, with a 1 s fallback tick and 32 rows per statement                                                                                                                                                                                             |
-| In-flight cap per server                                      | 8 per live worker slot, at least 256                                                                                                                                                                                                                                |
-| Queue cap (queued units at which new submissions get 503)     | 200 per live worker slot, at least 5000                                                                                                                                                                                                                             |
-| `Secure` session cookie                                       | Set when the request arrived over HTTPS, as a trusted proxy reports it                                                                                                                                                                                              |
-| Log format                                                    | `pretty` on a terminal, JSON otherwise                                                                                                                                                                                                                              |
-| Server and worker IDs                                         | From the machine ID (`install.sh` writes them)                                                                                                                                                                                                                      |
+| Worker database pool (database blobs only)                    | `worker.max_concurrency` + 2                                                                                                                                                                                                                                            |
+| Claim loop                                                    | Notification driven, with a 1 s fallback tick and 32 rows per statement                                                                                                                                                                                                 |
+| In-flight cap per server                                      | 8 per live worker slot, at least 256                                                                                                                                                                                                                                    |
+| Queue cap (queued units at which new submissions get 503)     | 200 per live worker slot, at least 5000                                                                                                                                                                                                                                 |
+| `Secure` session cookie                                       | Set when the request arrived over HTTPS, as a trusted proxy reports it                                                                                                                                                                                                  |
+| Log format                                                    | `pretty` on a terminal, JSON otherwise                                                                                                                                                                                                                                  |
+| Server and worker IDs                                         | From the machine ID (`install.sh` writes them)                                                                                                                                                                                                                          |
 
 ## Advanced overrides
 
