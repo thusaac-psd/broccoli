@@ -219,6 +219,7 @@ mod tests {
             outputs: vec![OutputSpec::File("solution".into())],
             resource_limits,
             min_process_limit: None,
+            start_failure: Default::default(),
         }
     }
 

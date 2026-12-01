@@ -1,5 +1,6 @@
 use broccoli_server_sdk::types::{
     CompileSpec, OutputSpec, ResolveLanguageInput, ResolveLanguageOutput, RunSpec,
+    StartFailureSigns,
 };
 use std::path::Path;
 
@@ -44,6 +45,78 @@ pub enum Kind {
         /// Arguments the interpreter takes before the program's file.
         before_primary: &'static [&'static str],
     },
+}
+
+impl Kind {
+    /// What the toolchain prints first when the host refused it a thread or
+    /// a process before it judged the source, `tool` being the configured
+    /// compiler, whose name a driver prints its own failures under.
+    fn start_failure(&self, tool: &str) -> StartFailureSigns {
+        let name = Path::new(tool)
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| tool.to_string());
+        let sign = |fragments: &[&str]| fragments.iter().map(|f| f.to_string()).collect();
+        const EAGAIN: &str = ": resource temporarily unavailable";
+        match self {
+            // The driver could not start the compiler proper, the assembler
+            // or the linker; collect2 is the linker's wrapper.
+            Kind::Gcc { .. } => StartFailureSigns {
+                preamble: vec![],
+                signs: ["cannot execute", "cannot fork", "vfork:", "fork:"]
+                    .iter()
+                    .map(|failure| vec![format!("{name}: fatal error: {failure}")])
+                    .chain([sign(&["collect2: fatal error: vfork:"])])
+                    .collect(),
+            },
+            // rustc could not start the linker, or a thread of its own: a
+            // panic names the thread on its first line and may give the
+            // reason on the next.
+            Kind::Rustc => StartFailureSigns {
+                preamble: vec!["thread '".to_string()],
+                signs: vec![
+                    sign(&["error: could not exec the linker `"]),
+                    sign(&["failed to spawn thread", "Resource temporarily unavailable"]),
+                    sign(&[
+                        "thread '",
+                        "failed to spawn thread",
+                        "Resource temporarily unavailable",
+                    ]),
+                ],
+            },
+            // The `go` command, or the compiler or linker it starts under a
+            // `# <package>` heading, was refused a thread or a process.
+            Kind::Go => StartFailureSigns {
+                preamble: vec!["# ".to_string()],
+                signs: vec![
+                    sign(&["runtime: failed to create new OS thread"]),
+                    sign(&["fatal error: newosproc"]),
+                    vec![format!("{name} build: fork/exec "), EAGAIN.to_string()],
+                    vec![
+                        format!("{name}: "),
+                        "fork/exec ".to_string(),
+                        EAGAIN.to_string(),
+                    ],
+                    sign(&["fork/exec ", EAGAIN]),
+                ],
+            },
+            // javac and kotlinc are JVMs: the VM could not create its threads
+            // or reserve its memory, after its own warnings and banner.
+            Kind::Javac | Kind::Kotlinc => StartFailureSigns {
+                preamble: vec!["[".to_string(), "#".to_string()],
+                signs: vec![
+                    sign(&["Error occurred during initialization of VM"]),
+                    sign(&["java.lang.OutOfMemoryError: unable to create native thread"]),
+                    sign(&[
+                        "Exception in thread \"",
+                        " java.lang.OutOfMemoryError: unable to create native thread",
+                    ]),
+                    sign(&["# There is insufficient memory for the Java Runtime Environment"]),
+                ],
+            },
+            Kind::Fpc | Kind::Interpreter { .. } => StartFailureSigns::default(),
+        }
+    }
 }
 
 pub const LANGUAGES: &[LanguageMeta] = &[
@@ -276,6 +349,7 @@ impl LanguageMeta {
                 outputs,
                 resource_limits: None,
                 min_process_limit: compile_floor,
+                start_failure: self.kind.start_failure(tools.tool),
             }),
             run,
         }

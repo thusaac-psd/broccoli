@@ -617,3 +617,255 @@ mod compilation_config {
         assert!(load_lang_config(&host, "cobol", Some(7), None).is_err());
     }
 }
+
+/// How a failed compile of `language`, with its default toolchain, that
+/// printed `output` is judged.
+fn judged(
+    language: &str,
+    file: &str,
+    output: &str,
+) -> broccoli_server_sdk::evaluator::CompileOutcome {
+    let resolved = resolve_default(language, vec![file]);
+    let signs = resolved.compile.expect("a compiled language").start_failure;
+    let sandbox = broccoli_server_sdk::types::ExecutionResult {
+        exit_code: Some(1),
+        stderr: output.to_string(),
+        status: "RE".into(),
+        sandbox_status: broccoli_server_sdk::types::SandboxStatus::NonZeroExit,
+        ..Default::default()
+    };
+    broccoli_server_sdk::evaluator::CompileOutcome::classify(false, &sandbox, || Ok(signs))
+}
+
+fn rejected(outcome: &broccoli_server_sdk::evaluator::CompileOutcome) -> bool {
+    matches!(
+        outcome,
+        broccoli_server_sdk::evaluator::CompileOutcome::Rejected { .. }
+    )
+}
+
+/// Each toolchain's own failure to start, as it prints it, is the
+/// platform's: the compile is judged again.
+#[test]
+fn a_toolchain_refused_a_thread_or_a_process_is_judged_again() {
+    for (language, file, output) in [
+        (
+            "cpp",
+            "main.cpp",
+            "g++: fatal error: cannot fork: Resource temporarily unavailable\ncompilation terminated.",
+        ),
+        (
+            "cpp",
+            "main.cpp",
+            "g++: fatal error: cannot execute 'cc1plus': vfork: Resource temporarily unavailable\ncompilation terminated.",
+        ),
+        (
+            "c",
+            "main.c",
+            "gcc: fatal error: vfork: Resource temporarily unavailable",
+        ),
+        (
+            "c",
+            "main.c",
+            "gcc: fatal error: cannot execute 'cc1': posix_spawn: Resource temporarily unavailable\ncompilation terminated.",
+        ),
+        // javac under an N=96, CONC=48 Java burst, verbatim.
+        (
+            "java",
+            "Main.java",
+            "[0.028s][warning][os,thread] Failed to start thread \"Unknown thread\" - pthread_create failed (EAGAIN) for attributes: stacksize: 1024k, guardsize: 0k, detached.\nError occurred during initialization of VM\njava.lang.OutOfMemoryError: unable to create native thread: possibly out of memory or process/resource limits reached",
+        ),
+        (
+            "cpp",
+            "main.cpp",
+            "collect2: fatal error: vfork: Resource temporarily unavailable\ncompilation terminated.",
+        ),
+        (
+            "java",
+            "Main.java",
+            "[0.028s][warning][os,thread] Failed to start thread \"Unknown thread\" - pthread_create failed (EAGAIN) for attributes: stacksize: 1024k, guardsize: 0k, detached.\n#\n# There is insufficient memory for the Java Runtime Environment to continue.\n# Cannot create worker GC thread. Out of system resources.",
+        ),
+        (
+            "java",
+            "Main.java",
+            "Error occurred during initialization of VM\njava.lang.OutOfMemoryError: unable to create native thread: possibly out of memory or process/resource limits reached",
+        ),
+        (
+            "kotlin",
+            "solution.kt",
+            "Exception in thread \"main\" java.lang.OutOfMemoryError: unable to create native thread: possibly out of memory or process/resource limits reached\n\tat java.base/java.lang.Thread.start0(Native Method)",
+        ),
+        (
+            "go",
+            "solution.go",
+            "# command-line-arguments\nruntime: failed to create new OS thread (have 2 already; errno=11)\nruntime: may need to increase max user processes (ulimit -u)\nfatal error: newosproc\n\ngoroutine 1 [running]:\n\t/usr/lib/go-1.13/src/runtime/proc.go:166 +0x121\ngo tool compile: exit status 2",
+        ),
+        (
+            "go",
+            "solution.go",
+            "runtime: failed to create new OS thread (have 2 already; errno=11)\nfatal error: newosproc",
+        ),
+        (
+            "go",
+            "solution.go",
+            "go build: fork/exec /usr/lib/go-1.13/pkg/tool/linux_amd64/compile: resource temporarily unavailable",
+        ),
+        (
+            "go",
+            "solution.go",
+            "# command-line-arguments\nfork/exec /usr/lib/go-1.13/pkg/tool/linux_amd64/link: resource temporarily unavailable",
+        ),
+        (
+            "rust",
+            "solution.rs",
+            "error: could not exec the linker `cc`\n  |\n  = note: Resource temporarily unavailable (os error 11)\n  = note: \"cc\" \"-m64\" \"solution.o\"",
+        ),
+        (
+            "rust",
+            "solution.rs",
+            "thread 'rustc' panicked at library/std/src/thread/mod.rs:722:29:\nfailed to spawn thread: Os { code: 11, kind: WouldBlock, message: \"Resource temporarily unavailable\" }",
+        ),
+        (
+            "rust",
+            "solution.rs",
+            "thread 'main' panicked at 'failed to spawn thread: Os { code: 11, kind: WouldBlock, message: \"Resource temporarily unavailable\" }', library/std/src/thread/mod.rs:686:29",
+        ),
+    ] {
+        assert!(
+            matches!(
+                judged(language, file, output),
+                broccoli_server_sdk::evaluator::CompileOutcome::Fault { .. }
+            ),
+            "{language}: {output}"
+        );
+    }
+}
+
+/// What a source makes its compiler print, however it spells a toolchain's
+/// failure, comes after the compiler's own diagnostic: the compile error
+/// stands.
+#[test]
+fn a_source_that_prints_a_toolchain_failure_is_a_compile_error() {
+    for (language, file, output) in [
+        // static_assert(0, "x\n\x45rror occurred during initialization of VM");
+        (
+            "cpp",
+            "main.cpp",
+            "main.cpp: In function 'int main()':\nmain.cpp:1:13: error: static assertion failed: x\nError occurred during initialization of VM\n    1 | int main(){ static_assert(0, \"x\\n\\x45rror occurred during initialization of VM\"); }\n      |             ^~~~~~~~~~~~~",
+        ),
+        // static_assert(0, "x\n" "Err" "or occurred during initialization of VM");
+        (
+            "cpp",
+            "main.cpp",
+            "main.cpp: In function 'int main()':\nmain.cpp:1:13: error: static assertion failed: x\nError occurred during initialization of VM",
+        ),
+        // static_assert(0, "\ng++: fatal error: cannot fork");
+        (
+            "cpp",
+            "main.cpp",
+            "main.cpp:1:1: error: static assertion failed: \ng++: fatal error: cannot fork",
+        ),
+        // _Static_assert(0, "\ngcc: fatal error: vfork: x");
+        (
+            "c",
+            "main.c",
+            "main.c:1:1: error: static assertion failed: \"\\ngcc: fatal error: vfork: x\"",
+        ),
+        // #pragma message "\ng++: fatal error: cannot fork"
+        (
+            "cpp",
+            "main.cpp",
+            "main.cpp:1:9: note: '#pragma message: \ng++: fatal error: cannot fork'\n    1 | #pragma message \"\\ng++: fatal error: cannot fork\"\n      |         ^~~~~~~\n/usr/bin/ld: cannot find main",
+        ),
+        (
+            "cpp",
+            "main.cpp",
+            "main.cpp:1:2: error: #error g++: fatal error: cannot execute cc1",
+        ),
+        // #[link(name = "x\ng++: fatal error: cannot execute cc1")]
+        (
+            "rust",
+            "solution.rs",
+            "error: linking with `cc` failed: exit status: 1\n  |\n  = note: LC_ALL=\"C\" \"cc\" \"-m64\" \"solution.o\" \"-l\" \"x\ng++: fatal error: cannot execute cc1\" \"-o\" \"solution\"\n  = note: /usr/bin/ld: cannot find -lx\n          collect2: error: ld returned 1 exit status",
+        ),
+        // compile_error!("could not exec the linker `cc`");
+        (
+            "rust",
+            "solution.rs",
+            "error: could not exec the linker `cc`\n --> solution.rs:1:1\n  |\n1 | compile_error!(\"could not exec the linker `cc`\");",
+        ),
+        // @Deprecated(message = "\nError occurred during initialization of VM")
+        (
+            "kotlin",
+            "solution.kt",
+            "solution.kt:4:5: warning: 'f(): Unit' is deprecated. \nError occurred during initialization of VM\nsolution.kt:5:1: error: expecting a top level declaration",
+        ),
+        (
+            "java",
+            "Main.java",
+            "Main.java:3: error: not a statement\nError occurred during initialization of VM\n^",
+        ),
+        (
+            "go",
+            "solution.go",
+            "# command-line-arguments\n./solution.go:3:8: package failed to create new os thread is not in std",
+        ),
+        // A JVM that fails after javac had already spoken reads as the
+        // compile error it then is.
+        (
+            "java",
+            "Main.java",
+            "Note: Main.java uses unchecked or unsafe operations.\nError occurred during initialization of VM",
+        ),
+    ] {
+        assert!(
+            rejected(&judged(language, file, output)),
+            "{language}: {output}"
+        );
+    }
+}
+
+/// A toolchain's signs are its own: another language's failure in words is
+/// a compile error.
+#[test]
+fn a_sign_counts_only_for_its_own_toolchain() {
+    for (language, file, output) in [
+        (
+            "cpp",
+            "main.cpp",
+            "Error occurred during initialization of VM",
+        ),
+        ("java", "Main.java", "g++: fatal error: cannot fork"),
+        (
+            "rust",
+            "solution.rs",
+            "runtime: failed to create new OS thread",
+        ),
+        ("go", "solution.go", "error: could not exec the linker `cc`"),
+    ] {
+        assert!(
+            rejected(&judged(language, file, output)),
+            "{language}: {output}"
+        );
+    }
+}
+
+/// A driver prints its failures under the name it was started by.
+#[test]
+fn a_driver_sign_follows_the_configured_compiler() {
+    let resolved = resolve_cpp(
+        &req("cpp", vec!["main.cpp"]),
+        None,
+        "/opt/gcc-13/bin/g++-13",
+        &[],
+        &[],
+    );
+    let signs = resolved.compile.unwrap().start_failure;
+    assert!(
+        signs
+            .signs
+            .iter()
+            .any(|sign| sign == &vec!["g++-13: fatal error: cannot fork".to_string()]),
+        "{signs:?}"
+    );
+}

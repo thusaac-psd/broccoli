@@ -254,6 +254,7 @@ mod tests {
                 outputs: vec![OutputSpec::File("solution".to_string())],
                 resource_limits: None,
                 min_process_limit: None,
+                start_failure: Default::default(),
             }),
             run: RunSpec {
                 command: vec!["./solution".to_string()],

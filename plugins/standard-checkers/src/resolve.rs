@@ -310,11 +310,17 @@ pub fn build_testlib_checker_stage(
 
 /// Dispatch interpretation by format: built-in comparison formats use the
 /// broccoli-compare exit-code mapping; `testlib` reuses the testlib mapping.
-pub fn interpret_checker(format: &str, result: &CheckerRunOutcome) -> CheckerVerdict {
+/// `signs` reads the start-failure signs of the toolchains that compile a
+/// testlib checker, for a compile that failed.
+pub fn interpret_checker(
+    format: &str,
+    result: &CheckerRunOutcome,
+    signs: &dyn Fn() -> Result<StartFailureSigns, String>,
+) -> CheckerVerdict {
     if builtin_compare_mode(format).is_some() {
         interpret_builtin(result)
     } else if format == "testlib" {
-        interpret_testlib(result)
+        interpret_testlib(result, signs)
     } else if format == "none" {
         // `none` performs no output comparison. The evaluator interprets it
         // inline (no check step is scheduled), so this is reached only by a
@@ -366,9 +372,12 @@ fn interpret_builtin(result: &CheckerRunOutcome) -> CheckerVerdict {
 /// testlib's exit-code mapping (0/1/2/3/4/7/8/other) for a check that ran;
 /// a checker that did not compile or did not exit is told apart by how its
 /// step ended.
-fn interpret_testlib(result: &CheckerRunOutcome) -> CheckerVerdict {
+fn interpret_testlib(
+    result: &CheckerRunOutcome,
+    signs: &dyn Fn() -> Result<StartFailureSigns, String>,
+) -> CheckerVerdict {
     if result.step_id == crate::checkers::testlib::COMPILE_CHECKER_STEP_ID {
-        return interpret_testlib_compile(result);
+        return interpret_testlib_compile(result, signs);
     }
     match result.sandbox.exit_code {
         Some(code) => {
@@ -390,9 +399,11 @@ fn interpret_testlib(result: &CheckerRunOutcome) -> CheckerVerdict {
 /// A compiler that rejected the checker's source fails every attempt alike:
 /// the checker failure stands, with the compiler's diagnostics for staff. A
 /// compile the platform broke is judged again.
-fn interpret_testlib_compile(result: &CheckerRunOutcome) -> CheckerVerdict {
-    // The checker is the problem's own code: no submission wrote its source.
-    match CompileOutcome::classify(result.success, &result.sandbox, &[]) {
+fn interpret_testlib_compile(
+    result: &CheckerRunOutcome,
+    signs: &dyn Fn() -> Result<StartFailureSigns, String>,
+) -> CheckerVerdict {
+    match CompileOutcome::classify(result.success, &result.sandbox, signs) {
         CompileOutcome::Rejected { diagnostics } => CheckerVerdict {
             checker_failure: Some(crate::util::truncate(
                 &format!("The checker does not compile: {}", diagnostics.trim()),
@@ -609,14 +620,21 @@ pub fn resolve_standard_checker(input: String) -> FnResult<String> {
 #[cfg(target_arch = "wasm32")]
 #[plugin_fn]
 pub fn interpret_standard_checker_result(input: String) -> FnResult<String> {
+    let host = Host::new();
     let req: InterpretCheckerInput = serde_json::from_str(&input)?;
-    let verdict = interpret_checker(&req.format, &req.result);
+    let verdict = interpret_checker(&req.format, &req.result, &|| {
+        crate::checkers::testlib::checker_start_failure_signs(&host)
+    });
     Ok(serde_json::to_string(&verdict)?)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn no_signs() -> Result<StartFailureSigns, String> {
+        Ok(StartFailureSigns::default())
+    }
 
     fn tokens_resolve_input(channel: &str) -> ResolveCheckerInput {
         ResolveCheckerInput {
@@ -815,6 +833,7 @@ mod tests {
                 "checker.cpp:3:5: error: 'ouf' was not declared",
                 "RE",
             ),
+            &no_signs,
         );
         assert_eq!(v.verdict, Verdict::SystemError);
         let failure = v.checker_failure.expect("the checker's own failure stands");
@@ -838,7 +857,13 @@ mod tests {
             starved,
             checker_compile(Some(1), "error: x", "XX"),
         ] {
-            let v = interpret_checker("testlib", &outcome);
+            let gcc = || {
+                Ok(StartFailureSigns {
+                    preamble: vec![],
+                    signs: vec![vec!["g++: fatal error: cannot execute".into()]],
+                })
+            };
+            let v = interpret_checker("testlib", &outcome, &gcc);
             assert_eq!(v.verdict, Verdict::SystemError);
             assert_eq!(v.checker_failure, None, "{outcome:?}");
         }
@@ -848,14 +873,14 @@ mod tests {
     /// way on every attempt: the checker's own failure.
     #[test]
     fn a_checker_compile_out_of_cpu_time_is_a_checker_failure() {
-        let v = interpret_checker("testlib", &checker_compile(None, "", "TO"));
+        let v = interpret_checker("testlib", &checker_compile(None, "", "TO"), &no_signs);
         assert_eq!(v.verdict, Verdict::SystemError);
         assert!(v.checker_failure.is_some(), "{v:?}");
     }
 
     #[test]
     fn interpret_builtin_exit_0_accepted() {
-        let v = interpret_checker("tokens", &small(Some(0), "", Some("OK")));
+        let v = interpret_checker("tokens", &small(Some(0), "", Some("OK")), &no_signs);
         assert_eq!(v.verdict, Verdict::Accepted);
         assert_eq!(v.score, 1.0);
     }
@@ -865,6 +890,7 @@ mod tests {
         let v = interpret_checker(
             "tokens",
             &small(Some(1), "token 3: expected 4, got 5", Some("OK")),
+            &no_signs,
         );
         assert_eq!(v.verdict, Verdict::WrongAnswer);
         assert_eq!(v.score, 0.0);
@@ -873,7 +899,7 @@ mod tests {
 
     #[test]
     fn interpret_builtin_exit_2_presentation_error() {
-        let v = interpret_checker("exact", &small(Some(2), "", Some("OK")));
+        let v = interpret_checker("exact", &small(Some(2), "", Some("OK")), &no_signs);
         assert_eq!(v.verdict, Verdict::WrongAnswer);
         assert!(v.message.unwrap().contains("Presentation error"));
     }
@@ -881,13 +907,17 @@ mod tests {
     #[test]
     fn interpret_builtin_unexpected_exit_is_system_error() {
         // broccoli-compare emits 64 on usage/IO error.
-        let v = interpret_checker("tokens", &small(Some(64), "bad args", Some("OK")));
+        let v = interpret_checker(
+            "tokens",
+            &small(Some(64), "bad args", Some("OK")),
+            &no_signs,
+        );
         assert_eq!(v.verdict, Verdict::SystemError);
     }
 
     #[test]
     fn interpret_builtin_sandbox_timeout_is_system_error() {
-        let v = interpret_checker("tokens", &small(None, "", Some("TO")));
+        let v = interpret_checker("tokens", &small(None, "", Some("TO")), &no_signs);
         assert_eq!(v.verdict, Verdict::SystemError);
         assert_eq!(v.score, 0.0);
         assert!(v.message.unwrap().to_lowercase().contains("timed out"));
@@ -897,10 +927,14 @@ mod tests {
     fn interpret_testlib_routes_to_testlib_mapping() {
         // 3 -> judge failure (SystemError), 7 -> partial - testlib-specific codes
         // a built-in comparator never emits.
-        let se = interpret_checker("testlib", &small(Some(3), "FAIL bug", None));
+        let se = interpret_checker("testlib", &small(Some(3), "FAIL bug", None), &no_signs);
         assert_eq!(se.verdict, Verdict::SystemError);
 
-        let partial = interpret_checker("testlib", &small(Some(7), "points 0.5 half", None));
+        let partial = interpret_checker(
+            "testlib",
+            &small(Some(7), "points 0.5 half", None),
+            &no_signs,
+        );
         assert_eq!(partial.verdict, Verdict::WrongAnswer);
         assert_eq!(partial.score, 0.5);
     }
@@ -909,7 +943,7 @@ mod tests {
     fn a_crashing_testlib_checker_is_a_checker_failure_naming_how_it_crashed() {
         let mut aborted = small(None, "checker.cpp:9: main: Assertion failed", Some("SG"));
         aborted.sandbox.signal = Some(6);
-        let v = interpret_checker("testlib", &aborted);
+        let v = interpret_checker("testlib", &aborted, &no_signs);
         assert_eq!(v.verdict, Verdict::SystemError);
         assert_eq!(
             v.checker_failure.as_deref(),
@@ -917,9 +951,9 @@ mod tests {
                 "Checker was terminated by signal 6 (SIGABRT): checker.cpp:9: main: Assertion failed"
             )
         );
-        let v = interpret_checker("testlib", &small(None, "", Some("RE")));
+        let v = interpret_checker("testlib", &small(None, "", Some("RE")), &no_signs);
         assert!(v.checker_failure.unwrap().contains("without an exit code"));
-        let v = interpret_checker("testlib", &small(Some(42), "", Some("RE")));
+        let v = interpret_checker("testlib", &small(Some(42), "", Some("RE")), &no_signs);
         assert!(v.checker_failure.unwrap().contains("code 42"));
     }
 
@@ -931,16 +965,20 @@ mod tests {
             small(None, "", Some("XX")),
             small(Some(1), "wrong answer", None),
         ] {
-            let v = interpret_checker("testlib", &outcome);
+            let v = interpret_checker("testlib", &outcome, &no_signs);
             assert_eq!(v.checker_failure, None, "{outcome:?}");
         }
         let mut builtin = small(None, "", Some("SG"));
         builtin.sandbox.signal = Some(11);
-        assert_eq!(interpret_checker("tokens", &builtin).checker_failure, None);
+        assert_eq!(
+            interpret_checker("tokens", &builtin, &no_signs).checker_failure,
+            None
+        );
         // testlib's `_fail`: the checker declares its own failure.
         let failed = interpret_checker(
             "testlib",
             &small(Some(3), "FAIL jury answer is wrong", None),
+            &no_signs,
         );
         assert!(
             failed
@@ -953,7 +991,7 @@ mod tests {
 
     #[test]
     fn interpret_unknown_format_is_system_error() {
-        let v = interpret_checker("bogus", &small(Some(0), "", None));
+        let v = interpret_checker("bogus", &small(Some(0), "", None), &no_signs);
         assert_eq!(v.verdict, Verdict::SystemError);
     }
 
@@ -962,7 +1000,7 @@ mod tests {
         // `none` performs no comparison; the evaluator interprets it inline and
         // normally never calls this, but a direct caller must get a coherent
         // Accepted (never SystemError) regardless of the unused check result.
-        let v = interpret_checker("none", &small(Some(0), "", Some("OK")));
+        let v = interpret_checker("none", &small(Some(0), "", Some("OK")), &no_signs);
         assert_eq!(v.verdict, Verdict::Accepted);
         assert_eq!(v.score, 1.0);
         assert!(v.message.is_none());
@@ -981,6 +1019,7 @@ mod tests {
                 outputs: vec![OutputSpec::File("checker".to_string())],
                 resource_limits: None,
                 min_process_limit: None,
+                start_failure: Default::default(),
             }),
             run: RunSpec {
                 command: vec!["./checker".to_string()],

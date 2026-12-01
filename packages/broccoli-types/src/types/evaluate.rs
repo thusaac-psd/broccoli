@@ -640,6 +640,36 @@ pub struct CompileSpec {
     /// `max(configured_limit, min_process_limit)` the way [`RunSpec`] does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_process_limit: Option<u32>,
+    /// How the toolchain says it could not start at all, which an evaluator
+    /// reads a failed compile's output against.
+    #[serde(default, skip_serializing_if = "StartFailureSigns::is_empty")]
+    pub start_failure: StartFailureSigns,
+}
+
+/// The lines a toolchain prints when the host refused it a thread or a
+/// process before it got to judge the source: a failure the platform judges
+/// again, where a compiler that rejected the source is a compile error.
+///
+/// A sign counts only on the first non-empty line of the output, after any
+/// lines of the [`preamble`](Self::preamble), and only when no line of the
+/// output names a place in a source file: a toolchain that fails to start
+/// prints its failure first, where a compiler starts with a diagnostic.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StartFailureSigns {
+    /// Prefixes of the lines the toolchain may print before a sign: its
+    /// runtime's warnings and banners.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub preamble: Vec<String>,
+    /// Each sign: fragments that appear on one line in this order, the first
+    /// at its start.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub signs: Vec<Vec<String>>,
+}
+
+impl StartFailureSigns {
+    pub fn is_empty(&self) -> bool {
+        self.preamble.is_empty() && self.signs.is_empty()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
