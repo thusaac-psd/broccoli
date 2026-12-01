@@ -634,6 +634,27 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 
 [[package]]
+name = "batch-evaluator-e2e"
+version = "0.0.0"
+dependencies = [
+ "broccoli-api-types",
+ "broccoli-server-sdk",
+ "chrono",
+ "common",
+ "flate2",
+ "futures",
+ "plugin-e2e-support",
+ "reqwest",
+ "sea-orm",
+ "serde_json",
+ "server",
+ "tempfile",
+ "test-support",
+ "tokio",
+ "zip",
+]
+
+[[package]]
 name = "bigdecimal"
 version = "0.4.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1149,6 +1170,48 @@ dependencies = [
 ]
 
 [[package]]
+name = "codelink-bracket-e2e"
+version = "0.0.0"
+dependencies = [
+ "broccoli-api-types",
+ "broccoli-server-sdk",
+ "chrono",
+ "common",
+ "flate2",
+ "futures",
+ "plugin-e2e-support",
+ "reqwest",
+ "sea-orm",
+ "serde_json",
+ "server",
+ "tempfile",
+ "test-support",
+ "tokio",
+ "zip",
+]
+
+[[package]]
+name = "codelink-qualifier-e2e"
+version = "0.0.0"
+dependencies = [
+ "broccoli-api-types",
+ "broccoli-server-sdk",
+ "chrono",
+ "common",
+ "flate2",
+ "futures",
+ "plugin-e2e-support",
+ "reqwest",
+ "sea-orm",
+ "serde_json",
+ "server",
+ "tempfile",
+ "test-support",
+ "tokio",
+ "zip",
+]
+
+[[package]]
 name = "colorchoice"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1211,6 +1274,27 @@ dependencies = [
  "tracing-subscriber",
  "utoipa",
  "uuid",
+]
+
+[[package]]
+name = "communication-evaluator-e2e"
+version = "0.0.0"
+dependencies = [
+ "broccoli-api-types",
+ "broccoli-server-sdk",
+ "chrono",
+ "common",
+ "flate2",
+ "futures",
+ "plugin-e2e-support",
+ "reqwest",
+ "sea-orm",
+ "serde_json",
+ "server",
+ "tempfile",
+ "test-support",
+ "tokio",
+ "zip",
 ]
 
 [[package]]
@@ -1367,6 +1451,27 @@ dependencies = [
  "serde_json",
  "time",
  "url",
+]
+
+[[package]]
+name = "cooldown-e2e"
+version = "0.0.0"
+dependencies = [
+ "broccoli-api-types",
+ "broccoli-server-sdk",
+ "chrono",
+ "common",
+ "flate2",
+ "futures",
+ "plugin-e2e-support",
+ "reqwest",
+ "sea-orm",
+ "serde_json",
+ "server",
+ "tempfile",
+ "test-support",
+ "tokio",
+ "zip",
 ]
 
 [[package]]
@@ -2996,6 +3101,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "icpc-e2e"
+version = "0.0.0"
+dependencies = [
+ "broccoli-api-types",
+ "broccoli-server-sdk",
+ "chrono",
+ "common",
+ "flate2",
+ "futures",
+ "plugin-e2e-support",
+ "reqwest",
+ "sea-orm",
+ "serde_json",
+ "server",
+ "tempfile",
+ "test-support",
+ "tokio",
+ "zip",
+]
+
+[[package]]
 name = "icu_collections"
 version = "2.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3215,6 +3341,27 @@ name = "io-lifetimes"
 version = "3.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2f0fb0570afe1fed943c5c3d4102d5358592d8625fda6a0007fdbe65a92fba96"
+
+[[package]]
+name = "ioi-e2e"
+version = "0.0.0"
+dependencies = [
+ "broccoli-api-types",
+ "broccoli-server-sdk",
+ "chrono",
+ "common",
+ "flate2",
+ "futures",
+ "plugin-e2e-support",
+ "reqwest",
+ "sea-orm",
+ "serde_json",
+ "server",
+ "tempfile",
+ "test-support",
+ "tokio",
+ "zip",
+]
 
 [[package]]
 name = "ipnet"
@@ -4647,6 +4794,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "plugin-e2e-support"
+version = "0.0.0"
+dependencies = [
+ "test-support",
+]
+
+[[package]]
 name = "pluralizer"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4705,6 +4859,27 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "85eae3c4ed2f50dcfe72643da4befc30deadb458a9b590d720cde2f2b1e97da9"
 dependencies = [
  "zerocopy",
+]
+
+[[package]]
+name = "print-e2e"
+version = "0.0.0"
+dependencies = [
+ "broccoli-api-types",
+ "broccoli-server-sdk",
+ "chrono",
+ "common",
+ "flate2",
+ "futures",
+ "plugin-e2e-support",
+ "reqwest",
+ "sea-orm",
+ "serde_json",
+ "server",
+ "tempfile",
+ "test-support",
+ "tokio",
+ "zip",
 ]
 
 [[package]]
@@ -6003,6 +6178,7 @@ dependencies = [
  "time",
  "tokio",
  "tokio-util",
+ "toml 0.9.12+spec-1.1.0",
  "tower",
  "tower-http",
  "tracing",
@@ -6415,6 +6591,48 @@ dependencies = [
 ]
 
 [[package]]
+name = "standard-checkers-e2e"
+version = "0.0.0"
+dependencies = [
+ "broccoli-api-types",
+ "broccoli-server-sdk",
+ "chrono",
+ "common",
+ "flate2",
+ "futures",
+ "plugin-e2e-support",
+ "reqwest",
+ "sea-orm",
+ "serde_json",
+ "server",
+ "tempfile",
+ "test-support",
+ "tokio",
+ "zip",
+]
+
+[[package]]
+name = "standard-languages-e2e"
+version = "0.0.0"
+dependencies = [
+ "broccoli-api-types",
+ "broccoli-server-sdk",
+ "chrono",
+ "common",
+ "flate2",
+ "futures",
+ "plugin-e2e-support",
+ "reqwest",
+ "sea-orm",
+ "serde_json",
+ "server",
+ "tempfile",
+ "test-support",
+ "tokio",
+ "zip",
+]
+
+[[package]]
 name = "static_assertions"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6444,6 +6662,7 @@ dependencies = [
  "testcontainers-modules",
  "thiserror 2.0.21",
  "tokio",
+ "toml 0.9.12+spec-1.1.0",
  "tracing",
  "tracing-subscriber",
  "uuid",
@@ -6509,6 +6728,27 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "submission-limit-e2e"
+version = "0.0.0"
+dependencies = [
+ "broccoli-api-types",
+ "broccoli-server-sdk",
+ "chrono",
+ "common",
+ "flate2",
+ "futures",
+ "plugin-e2e-support",
+ "reqwest",
+ "sea-orm",
+ "serde_json",
+ "server",
+ "tempfile",
+ "test-support",
+ "tokio",
+ "zip",
 ]
 
 [[package]]
@@ -6710,9 +6950,16 @@ dependencies = [
 name = "test-support"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
+ "broccoli-api-types",
+ "broccoli-server-sdk",
+ "chrono",
  "common",
+ "dashmap",
  "libc",
+ "mq",
  "plugin-core",
+ "redis",
  "reqwest",
  "sea-orm",
  "serde_json",
@@ -6722,6 +6969,8 @@ dependencies = [
  "testcontainers-modules",
  "tokio",
  "toml 0.9.12+spec-1.1.0",
+ "tracing",
+ "worker",
 ]
 
 [[package]]

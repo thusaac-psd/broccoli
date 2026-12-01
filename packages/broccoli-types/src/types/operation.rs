@@ -188,11 +188,11 @@ pub struct Channel {
     /// argv path instead of an `IOTarget::Pipe` on its stdio. The worker's
     /// keep-alive machinery infers a channel's producer/consumer from
     /// `IOTarget::Pipe` targets (see `step_produced_channels`); a step that hands
-    /// the FIFO path to its program as an argument -- the communication-evaluator
-    /// manager opens 2 FIFOs per contestant this way -- is invisible to that scan,
+    /// the FIFO path to its program as an argument -- an arbiter
+    /// step opening 2 FIFOs per contestant does this -- is invisible to that scan,
     /// so it MUST name itself here or the channel gets no keep-alive and a peer
     /// that never opens its end wedges until the wall-time. `None` keeps the
-    /// pure `IOTarget::Pipe` detection (e.g. the batch-evaluator fused-checker
+    /// pure `IOTarget::Pipe` detection (e.g. an evaluator's fused-checker
     /// pipe, where both ends are stdio pipes).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub producer_step: Option<String>,

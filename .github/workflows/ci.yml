@@ -169,12 +169,15 @@ jobs:
           cargo test -p worker --locked --test worker_isolate_sandbox --
           --ignored --test-threads=1
 
-      - name: Server e2e on isolate
+      # Every crate's `e2e` target: the server's and each plugin's
+      # (`plugins/<plugin>/e2e`).
+      - name: E2e suites on isolate
         timeout-minutes: 40
         env:
           E2E_SANDBOX_BACKEND: isolate
         run:
-          cargo test -p server --locked --test e2e -- --ignored --test-threads=1
+          cargo test --workspace --exclude stress-test --locked --test e2e --
+          --ignored --test-threads=1
 
   frontend:
     name: Frontend

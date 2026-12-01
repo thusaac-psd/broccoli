@@ -1,0 +1,11 @@
+# The shipped plugins' judging stack for the plugins' own end-to-end tests
+# (`plugins/<plugin>/e2e`). A member of the root workspace, like those crates.
+[package]
+name = "plugin-e2e-support"
+version = "0.0.0"
+edition = "2024"
+publish = false
+workspace = "../.."
+
+[dependencies]
+test-support = { path = "../../packages/test-support" }

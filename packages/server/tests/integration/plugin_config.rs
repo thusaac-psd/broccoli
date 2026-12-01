@@ -1234,7 +1234,7 @@ mod contest_config {
             .await;
         let contest_id = app.create_contest(&token, "C1", true, true).await;
 
-        let body = json!({"config": {"type": "icpc"}});
+        let body = json!({"config": {"type": "alpha"}});
         let res = app
             .put_with_token(
                 &routes::contest_config_ns(contest_id, "test-plugin", "contest-type"),
@@ -1245,7 +1245,7 @@ mod contest_config {
 
         assert_eq!(res.status, 200);
         assert_eq!(res.body["namespace"], "contest-type");
-        assert_eq!(res.body["config"]["type"], "icpc");
+        assert_eq!(res.body["config"]["type"], "alpha");
 
         let res = app
             .get_with_token(
@@ -1254,7 +1254,7 @@ mod contest_config {
             )
             .await;
         assert_eq!(res.status, 200);
-        assert_eq!(res.body["config"]["type"], "icpc");
+        assert_eq!(res.body["config"]["type"], "alpha");
     }
 
     #[tokio::test]

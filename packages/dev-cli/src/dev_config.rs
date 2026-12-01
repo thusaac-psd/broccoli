@@ -372,7 +372,7 @@ mod tests {
         assert!(is_workspace_member(&[], &patterns));
         assert!(is_workspace_member(&rel("packages/web"), &patterns));
         assert!(is_workspace_member(
-            &rel("plugins/icpc/frontend"),
+            &rel("plugins/alpha/frontend"),
             &patterns
         ));
         assert!(is_workspace_member(&rel("docs/a/b"), &patterns));
@@ -380,7 +380,7 @@ mod tests {
             &rel("plugins/old/frontend"),
             &patterns
         ));
-        assert!(!is_workspace_member(&rel("plugins/icpc"), &patterns));
+        assert!(!is_workspace_member(&rel("plugins/alpha"), &patterns));
         assert!(!is_workspace_member(&rel("examples/p/frontend"), &patterns));
         assert!(is_workspace_member(
             &rel("packages/web-sdk"),
