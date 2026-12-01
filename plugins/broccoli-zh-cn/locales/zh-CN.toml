@@ -1357,6 +1357,7 @@
 'apiError.JUDGED_ON_OTHER_INPUTS' = "此版本评测时使用的测试数据、限制、检查器或文件此后已被修改。"
 'apiError.CONFIG_WOULD_BREAK' = "此修改会使引用本题测试点的设置失效。"
 'apiError.CHECKER_SOURCE_UNSUPPORTED' = "此题目的检查器格式不使用检查器源代码。"
+'apiError.SUBMISSION_FORMAT_BROKEN' = "此题目存储的提交格式已损坏，需要管理员重新保存。"
 'apiError.STORAGE_UNAVAILABLE' = "文件存储暂时不可用，请稍后重试。"
 'apiError.DATABASE_UNAVAILABLE' = "服务器数据库暂时不可用，请稍后重试。"
 'apiError.DATABASE_BUSY' = "服务器正忙，请稍后重试。"

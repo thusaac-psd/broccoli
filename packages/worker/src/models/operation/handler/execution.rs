@@ -880,8 +880,9 @@ fn step_produced_channels(step: &Step, channel_names: &HashSet<String>) -> Vec<S
 }
 
 /// Channels this step *consumes* (reads): a `Pipe` on `stdin` whose name is a
-/// declared operation channel. Mirror of `step_produced_channels`; used to map a
-/// channel to the consumer whose completion releases the producer's keep-alive.
+/// declared operation channel. The reading counterpart of
+/// `step_produced_channels`; used to map a channel to the consumer whose
+/// completion releases the producer's keep-alive.
 fn step_consumed_channels(step: &Step, channel_names: &HashSet<String>) -> Vec<String> {
     let mut consumed = Vec::new();
     if let IOTarget::Pipe { name } = &step.io.stdin

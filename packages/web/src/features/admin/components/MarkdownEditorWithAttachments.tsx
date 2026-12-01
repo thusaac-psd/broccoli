@@ -51,7 +51,7 @@ export function MarkdownEditorWithAttachments({
   const [isDragOver, setIsDragOver] = useState(false);
   const dragCounter = useRef(0);
 
-  // Keep attachments ref in sync
+  // The drop and paste handlers read the latest attachments through the ref.
   useEffect(() => {
     attachmentsRef.current = attachments;
   }, [attachments]);

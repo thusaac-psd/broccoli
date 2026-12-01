@@ -129,13 +129,13 @@ async fn list_config_inner<C: ConnectionTrait>(
 
             seen_keys.insert((plugin_id.clone(), namespace.clone()));
 
-            let refs = secret_refs(&r.secret_refs);
+            let refs = secret_refs(&r.secret_refs)?;
             let shown = shown(schemas, &plugin_id, &namespace, r.config, &refs);
             let unavailable = schemas
                 .served_here(&plugin_id)
                 .err()
                 .map(|not_served| not_served.code().as_str().to_string());
-            PluginConfigResponse {
+            Ok(PluginConfigResponse {
                 plugin_id,
                 namespace,
                 config: shown.config,
@@ -146,9 +146,9 @@ async fn list_config_inner<C: ConnectionTrait>(
                 updated_at: Some(r.updated_at),
                 json_schema: matching_schema.map(|s| s.json_schema.clone()),
                 description: matching_schema.and_then(|s| s.description.clone()),
-            }
+            })
         })
-        .collect();
+        .collect::<Result<_, sea_orm::DbErr>>()?;
 
     // A resource's list names every namespace a plugin it does not serve
     // declares here, stored or not, withheld with why.

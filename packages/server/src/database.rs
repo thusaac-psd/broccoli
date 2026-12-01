@@ -259,11 +259,21 @@ async fn fleet_at_boot(config: &crate::config::AppConfig, server_id: &str) -> Fl
             worker_connections: workers
                 .iter()
                 .map(|w| {
-                    let slots =
-                        serde_json::from_str::<common::worker::HeartbeatPayload>(&w.payload)
-                            .ok()
-                            .and_then(|p| p.max_concurrency)
-                            .unwrap_or(1);
+                    // Worker concurrency is one fleet-wide, so a heartbeat
+                    // this build cannot read counts as one slot, said aloud.
+                    let slots = match serde_json::from_str::<common::worker::HeartbeatPayload>(
+                        &w.payload,
+                    ) {
+                        Ok(payload) => payload.max_concurrency.unwrap_or(1),
+                        Err(e) => {
+                            tracing::warn!(
+                                worker = %w.id,
+                                error = %e,
+                                "A live worker's heartbeat does not parse; counting it as one slot"
+                            );
+                            1
+                        }
+                    };
                     common::worker::database_connections(slots)
                 })
                 .sum(),

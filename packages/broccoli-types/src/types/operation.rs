@@ -196,8 +196,8 @@ pub struct Channel {
     /// pipe, where both ends are stdio pipes).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub producer_step: Option<String>,
-    /// Step id that READS this channel FIFO via a raw argv path. Mirror of
-    /// `producer_step`: lets the keep-alive release routine wait for this
+    /// Step id that READS this channel FIFO via a raw argv path. The reading
+    /// counterpart of `producer_step`: lets the keep-alive release routine wait for this
     /// consumer's open before delivering EOF (preserving buffered bytes) even
     /// though the read end is argv-opened, not an `IOTarget::Pipe` on stdin.
     #[serde(default, skip_serializing_if = "Option::is_none")]
