@@ -45,7 +45,7 @@ function fullSubmission(
     problem_id: 1,
     problem_title: 'Two Sum',
     contest_id: null,
-    contest_type: 'icpc',
+    contest_type: 'alpha-rules',
     judge_epoch: 0,
     target_worker_id: targetWorkerId,
     created_at: '2025-10-01T14:30:00Z',

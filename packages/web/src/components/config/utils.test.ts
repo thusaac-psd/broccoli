@@ -154,7 +154,7 @@ test("a plugin's refusal keeps its pack key, its parameters and its words", () =
           path: 'subtasks[0].name',
           message: "another subtask is already named 'a'",
           kind: 'plugin',
-          key: 'ioi.config.task.nameTaken',
+          key: 'beta-rules.config.task.nameTaken',
           params: { name: 'a', nested: { dropped: true } },
         },
         { path: 'stations[1].token', message: 'taken', kind: 'plugin' },
@@ -162,7 +162,7 @@ test("a plugin's refusal keeps its pack key, its parameters and its words", () =
     },
   });
   assert.deepEqual(errors['subtasks.0.name'], {
-    pluginKey: 'ioi.config.task.nameTaken',
+    pluginKey: 'beta-rules.config.task.nameTaken',
     params: { name: 'a' },
     message: "another subtask is already named 'a'",
   });

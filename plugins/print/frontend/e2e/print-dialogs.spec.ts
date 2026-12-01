@@ -1,6 +1,11 @@
-import { expect, type Page, type Route, test } from '@playwright/test';
-
-import { mockApi, NOW, PLUGIN_ROUTES } from './api';
+import {
+  expect,
+  mockApi,
+  NOW,
+  type Page,
+  type Route,
+  test,
+} from '../../../../packages/web/e2e/api';
 
 // A print dialog closes only once its job is queued, cannot be dismissed
 // while it is being sent, and never closes or clears on a timer: a dialog
@@ -8,17 +13,7 @@ import { mockApi, NOW, PLUGIN_ROUTES } from './api';
 
 async function openPrinting(page: Page) {
   await page.clock.install({ time: NOW });
-  await mockApi(page, 'contestant', {
-    plugins: ['print'],
-    pluginRoutes: [
-      ...PLUGIN_ROUTES,
-      [
-        'GET',
-        /^\/p\/print\/api\/plugins\/print\/jobs\/mine$/,
-        () => ({ data: [] }),
-      ],
-    ],
-  });
+  await mockApi(page, 'contestant', { plugins: ['print'] });
 }
 
 const QUEUED = {

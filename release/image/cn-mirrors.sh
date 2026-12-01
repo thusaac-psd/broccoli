@@ -11,6 +11,7 @@
 #   install_pinned_toolchain ...  # rust-toolchain.toml's toolchain via rsproxy
 #   cn_npm                        # npm, pnpm and corepack -> npmmirror
 #   cn_choose UPSTREAM MIRROR     # MIRROR when it is set and CN is on
+#   apt_install PACKAGE...        # apt-get update + install, retried
 
 # rustup reads both: the channel manifests and toolchain archives from the dist
 # server, rustup itself from the update root. rsproxy carries dated nightlies
@@ -113,4 +114,34 @@ cn_choose() {
   else
     printf '%s\n' "$1"
   fi
+}
+
+# apt_update: refresh the package lists, failing when any list did not fetch.
+# apt-get update exits 0 when a list fails to download and leaves the lists
+# stale or missing, so a retry or a fallback that tests its exit status would
+# never run, and the install after it fails as "Unable to locate package".
+apt_update() {
+  apt_log=$(mktemp)
+  apt-get update -o Acquire::Retries=5 > "$apt_log" 2>&1
+  apt_status=$?
+  cat "$apt_log"
+  if grep -qE '^(W|E): (Failed to fetch|Some index files failed)' "$apt_log"; then
+    apt_status=1
+  fi
+  rm -f "$apt_log"
+  return "$apt_status"
+}
+
+# apt_install PACKAGE...: refresh the lists and install PACKAGEs without
+# recommends, retrying a mirror or archive that drops connections. When the
+# lists still do not fetch, the release may have left the archive for
+# old-releases (an end-of-life Ubuntu), so the sources move there once.
+apt_install() {
+  if ! retry 3 apt_update; then
+    [ -f /etc/apt/sources.list ] || return 1
+    sed -i -e 's|archive.ubuntu.com|old-releases.ubuntu.com|g' \
+      -e 's|security.ubuntu.com|old-releases.ubuntu.com|g' /etc/apt/sources.list
+    retry 3 apt_update || return 1
+  fi
+  retry 3 apt-get install -y --no-install-recommends -o Acquire::Retries=5 "$@"
 }

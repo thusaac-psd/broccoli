@@ -18,6 +18,7 @@ pub mod plugin_storage;
 pub mod privileges;
 pub(crate) mod readiness;
 pub mod registration;
+pub mod shared_reads;
 pub mod submission_dispatch;
 pub mod submission_feedback;
 pub(crate) mod test_data;

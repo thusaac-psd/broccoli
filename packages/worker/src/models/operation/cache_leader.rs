@@ -2,9 +2,12 @@
 //!
 //! When N workers compute the same `cache_key`, this module ensures that at
 //! most one of them actually runs the expensive step (e.g. compile). The
-//! follower returns and is expected to poll the durable `task_cache` until
-//! the leader stores its output - or until a max-wait elapses and the
-//! follower falls back to executing on its own.
+//! follower returns and is expected to poll the shared task cache until
+//! the leader stores its output. A leader stores before it releases its
+//! lock, so once `is_held` says the lock is gone and the cache still misses,
+//! no result is coming (the step failed, its outputs could not be stored, or
+//! the leader died) and the follower runs the step on its own. A max-wait
+//! bounds the poll for a leader that keeps its lock without storing.
 //!
 //! Design notes:
 //! - `acquire` uses `SET key token NX EX ttl`. On NX-success we are leader.
@@ -111,11 +114,21 @@ pub enum LeaderRole {
 #[async_trait]
 pub trait CacheLeaderElector: Send + Sync {
     async fn acquire(&self, cache_key: &str) -> Result<LeaderRole, String>;
+
+    /// Whether some leader still holds the lock on `cache_key`.
+    async fn is_held(&self, cache_key: &str) -> Result<bool, String>;
 }
 
-/// RAII guard for a held cache-leader lock. Drop spawns a detached release.
+/// RAII guard for a held cache-leader lock. Drop releases it.
 pub struct LeaderLease {
-    inner: Option<LeaseInner>,
+    inner: Option<LeaseRelease>,
+}
+
+enum LeaseRelease {
+    /// A Redis lock, released by a detached CAS-delete.
+    Redis(Box<LeaseInner>),
+    /// A lock an elector keeps itself, released by calling this.
+    Local(Box<dyn FnOnce() + Send + Sync>),
 }
 
 struct LeaseInner {
@@ -131,12 +144,25 @@ impl LeaderLease {
     pub fn noop() -> Self {
         Self { inner: None }
     }
+
+    /// A lease that calls `release` when dropped, for an elector that keeps
+    /// its locks itself.
+    pub fn releasing_with(release: impl FnOnce() + Send + Sync + 'static) -> Self {
+        Self {
+            inner: Some(LeaseRelease::Local(Box::new(release))),
+        }
+    }
 }
 
 impl Drop for LeaderLease {
     fn drop(&mut self) {
-        let Some(inner) = self.inner.take() else {
-            return;
+        let inner = match self.inner.take() {
+            None => return,
+            Some(LeaseRelease::Local(release)) => {
+                release();
+                return;
+            }
+            Some(LeaseRelease::Redis(inner)) => *inner,
         };
         let LeaseInner {
             redis_key,
@@ -277,6 +303,28 @@ impl CacheLeaderElector for RedisCacheLeaderElector {
             }
         }
     }
+
+    async fn is_held(&self, cache_key: &str) -> Result<bool, String> {
+        let redis_key = format!("{KEY_PREFIX}{cache_key}");
+        let mut conn = match self.get_conn().await {
+            Ok(c) => c,
+            Err(e) => {
+                self.invalidate_conn().await;
+                return Err(format!("cache-leader: redis connect failed: {e}"));
+            }
+        };
+        let exists: Result<bool, _> = redis::cmd("EXISTS")
+            .arg(&redis_key)
+            .query_async(&mut conn)
+            .await;
+        match exists {
+            Ok(held) => Ok(held),
+            Err(e) => {
+                self.invalidate_conn().await;
+                Err(format!("cache-leader: redis EXISTS failed: {e}"))
+            }
+        }
+    }
 }
 
 fn spawn_heartbeat(
@@ -342,13 +390,13 @@ fn spawn_heartbeat(
     });
 
     LeaderLease {
-        inner: Some(LeaseInner {
+        inner: Some(LeaseRelease::Redis(Box::new(LeaseInner {
             redis_key,
             token,
             cancel: cancel_tx,
             heartbeat: join,
             client,
-        }),
+        }))),
     }
 }
 
@@ -360,6 +408,10 @@ pub struct NoopCacheLeaderElector;
 impl CacheLeaderElector for NoopCacheLeaderElector {
     async fn acquire(&self, _cache_key: &str) -> Result<LeaderRole, String> {
         Ok(LeaderRole::Leader(LeaderLease::noop()))
+    }
+
+    async fn is_held(&self, _cache_key: &str) -> Result<bool, String> {
+        Ok(false)
     }
 }
 
