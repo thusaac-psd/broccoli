@@ -29,14 +29,13 @@ const ALLOWED: [(&str, &str); 2] = [
          and a shipped migration is never edited",
     ),
     (
-        "packages/server/tests/integration/core_names_no_plugin.rs",
+        "packages/repo-guards/tests/core_names_no_plugin.rs",
         "this guard lists the plugin names that are ordinary words",
     ),
 ];
 
 fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
+    repo_guards::repo_root()
         .canonicalize()
         .expect("the repository root")
 }

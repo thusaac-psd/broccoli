@@ -12,7 +12,10 @@ use std::path::{Path, PathBuf};
 const SOURCE_LOCALE: &str = "en";
 
 fn main() {
-    let plugins = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins");
+    // Read at run time: a build script compiled in one checkout is reused by
+    // another sharing its target directory, and `env!` would keep the first.
+    let manifest_dir = std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR");
+    let plugins = Path::new(&manifest_dir).join("../../plugins");
     println!("cargo:rerun-if-changed={}", plugins.display());
     let catalog = source_catalog(&plugins);
     println!("cargo:rerun-if-changed={}", catalog.display());

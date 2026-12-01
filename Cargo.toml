@@ -12,6 +12,7 @@ members = [
   "packages/stress-test",
   "packages/broccoli-compare",
   "packages/contestant-cli",
+  "packages/repo-guards",
   # Each plugin's host-side tests: a native crate beside the plugin, which
   # itself builds to WASM as its own workspace root (its `[workspace]`).
   "plugins/e2e-support",
@@ -31,6 +32,7 @@ default-members = [
   "packages/worker",
   "packages/dev-cli",
   "packages/contestant-cli",
+  "packages/repo-guards",
 ]
 exclude = [
   "examples",

@@ -37,7 +37,7 @@ struct Cli {
 /// Exit codes: 0 on success, 1 on an error, 2 on a usage error (from clap),
 /// [`Rejected::EXIT_CODE`] when a verdict is not Accepted or a sample fails,
 /// [`StillWaiting::EXIT_CODE`] when a wait for the judge gave up, and
-/// [`ResultHidden::EXIT_CODE`] when the contest hides the verdict for now.
+/// [`ResultHidden::EXIT_CODE`] when the contest hides the verdict.
 fn main() -> ExitCode {
     configure_colors();
     let cli = Cli::parse();

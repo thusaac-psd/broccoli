@@ -181,6 +181,10 @@ host_codes! {
     PluginUploadDisabled = "PLUGIN_UPLOAD_DISABLED";
     RateLimited = "RATE_LIMITED", retryable;
     CheckerSourceUnsupported = "CHECKER_SOURCE_UNSUPPORTED";
+    /// A problem's stored submission format does not parse: its row is
+    /// broken, and it takes no submission until an admin saves the format
+    /// again.
+    SubmissionFormatBroken = "SUBMISSION_FORMAT_BROKEN";
     ContestTypeLocked = "CONTEST_TYPE_LOCKED";
     PracticeNotJudged = "PRACTICE_NOT_JUDGED";
     PluginSqlContended = "PLUGIN_SQL_CONTENDED";
