@@ -427,15 +427,18 @@ mod tests {
         let slots = WorkerSlots::default();
         let fanout = Fanout::with_floor(slots.clone(), 4, None);
         slots.observe(&[heartbeat(10, &[])], 3);
-        // 20 outstanding across the fleet, 7 per server rounded up.
-        assert_eq!(fanout.limit(), 7);
-        assert_eq!(slots.share(20), 7);
+        // Split three ways, each server's share rounded up.
+        let fleet = 10 * TEST_CASES_PER_WORKER_SLOT;
+        assert_eq!(fanout.limit(), fleet.div_ceil(3));
+        assert_eq!(slots.share(fleet), fleet.div_ceil(3));
     }
 
     #[tokio::test]
     async fn an_acquire_waits_for_a_release_at_the_limit() {
         let fanout = Fanout::with_floor(WorkerSlots::default(), 1, None);
-        let held: Vec<_> = futures::future::join_all((0..2).map(|_| fanout.acquire())).await;
+        let held: Vec<_> =
+            futures::future::join_all((0..TEST_CASES_PER_WORKER_SLOT).map(|_| fanout.acquire()))
+                .await;
         let waiter = parked(&fanout).await;
         assert!(!waiter.is_finished());
         drop(held);
@@ -447,12 +450,14 @@ mod tests {
     async fn more_live_slots_let_waiters_through() {
         let slots = WorkerSlots::default();
         let fanout = Fanout::with_floor(slots.clone(), 1, None);
-        let _held: Vec<_> = futures::future::join_all((0..2).map(|_| fanout.acquire())).await;
+        let _held: Vec<_> =
+            futures::future::join_all((0..TEST_CASES_PER_WORKER_SLOT).map(|_| fanout.acquire()))
+                .await;
         let waiter = parked(&fanout).await;
         assert!(!waiter.is_finished());
         slots.observe(&[heartbeat(4, &[])], 1);
         let _permit = waiter.await.unwrap();
-        assert_eq!(fanout.outstanding(), 3);
+        assert_eq!(fanout.outstanding(), TEST_CASES_PER_WORKER_SLOT + 1);
     }
 
     #[test]
