@@ -126,13 +126,15 @@ jobs:
         run: ./scripts/doc-plugins.sh
 
   # The plugins' end-to-end crates (`plugins/<plugin>/e2e`), listed from the
-  # workspace by scripts/plugin-e2e-crates.sh: a new plugin's crate gets its
-  # job without a workflow edit.
+  # workspace by scripts/plugin-e2e-crates.sh and dealt into a few shards: a
+  # job's fixed cost (building the plugins and the test binaries) outweighs
+  # most crates' tests, and a new plugin's crate joins a shard without a
+  # workflow edit.
   plugin-e2e-crates:
     name: Plugin e2e crates
     runs-on: ubuntu-latest
     outputs:
-      crates: ${{ steps.list.outputs.crates }}
+      shards: ${{ steps.list.outputs.shards }}
     steps:
       - uses: actions/checkout@v4
 
@@ -140,19 +142,19 @@ jobs:
         run: rustup toolchain install
 
       - id: list
-        name: List the crates
-        run: echo "crates=$(./scripts/plugin-e2e-crates.sh --json)" >> "$GITHUB_OUTPUT"
+        name: Shard the crates
+        run: echo "shards=$(./scripts/plugin-e2e-crates.sh --shards 3)" >> "$GITHUB_OUTPUT"
 
-  # One job per crate, each with its own Postgres and Redis containers, on the
+  # One job per shard, each with its own Postgres and Redis containers, on the
   # mock sandbox; the sandbox job runs their isolate tests.
   plugin-e2e:
-    name: Plugin e2e (${{ matrix.crate }})
+    name: Plugin e2e (shard ${{ matrix.shard.shard }})
     needs: plugin-e2e-crates
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        crate: ${{ fromJSON(needs.plugin-e2e-crates.outputs.crates) }}
+        shard: ${{ fromJSON(needs.plugin-e2e-crates.outputs.shards) }}
     steps:
       - uses: actions/checkout@v4
 
@@ -177,7 +179,7 @@ jobs:
         timeout-minutes: 45
         env:
           E2E_SANDBOX_BACKEND: mock
-        run: cargo test -p ${{ matrix.crate }} --locked -- --test-threads=4
+        run: cargo test ${{ matrix.shard.packages }} --locked -- --test-threads=4
 
   # The suites that judge real programs: the worker's isolate suite and the
   # e2e tests, the server's and every plugin's, marked `#[ignore]` for needing

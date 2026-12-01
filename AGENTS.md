@@ -510,7 +510,7 @@ on host and guest and nothing notices. Rules:
   depends on `test-support`; `plugins/e2e-support` holds the shipped judging
   stack (`stack()`, `stack_with(..)`) those crates boot with. Its unit tests
   stay in the plugin crate (`just test-plugins`). `cargo test --workspace` runs
-  every e2e crate; CI runs each in a job of its own, listed by
+  every e2e crate; CI runs them in a few shards, dealt by
   `scripts/plugin-e2e-crates.sh`, and the `#[ignore]`d tests that judge real
   programs run on isolate in the sandbox job (`just test-sandbox`).
 - The stress test's workloads are data: a scenario directory
