@@ -313,7 +313,7 @@ pub struct ConfigViolation {
     /// config as a whole.
     pub path: String,
     pub message: String,
-    /// A key of the plugin's pack, under the plugin's id (`ioi.config.…`).
+    /// A key of the plugin's pack, under the plugin's id (`<plugin>.config.…`).
     /// The host drops a key outside it, so the message shows instead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,

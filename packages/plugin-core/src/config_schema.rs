@@ -374,7 +374,7 @@ mod tests {
         toml::from_str(toml_src).expect("namespace parses")
     }
 
-    fn icpc() -> ConfigNamespace {
+    fn alpha() -> ConfigNamespace {
         ns(r#"
             scopes = ["contest"]
             [properties.penalty_minutes]
@@ -440,7 +440,7 @@ mod tests {
     #[test]
     fn a_value_of_the_wrong_type_is_reported_at_its_path() {
         let errors = paths(validate(
-            &icpc(),
+            &alpha(),
             &json!({"freeze_minutes": 15, "penalty_minutes": "20"}),
         ));
         assert_eq!(
@@ -455,7 +455,7 @@ mod tests {
     #[test]
     fn bounds_enums_and_unknown_fields_are_enforced() {
         let errors = paths(validate(
-            &icpc(),
+            &alpha(),
             &json!({"penalty_minutes": -1, "bogus": 1}),
         ));
         assert_eq!(
@@ -479,7 +479,7 @@ mod tests {
 
     #[test]
     fn a_field_error_names_its_kind_and_the_schema_numbers_beside_the_message() {
-        let errors = validate(&icpc(), &json!({"penalty_minutes": -1})).expect_err("invalid");
+        let errors = validate(&alpha(), &json!({"penalty_minutes": -1})).expect_err("invalid");
         assert_eq!(
             serde_json::to_value(&errors).expect("serializes"),
             json!([{
@@ -539,18 +539,18 @@ mod tests {
 
     #[test]
     fn a_non_object_config_is_rejected() {
-        assert_eq!(paths(validate(&icpc(), &json!([1])))[0].0, "");
+        assert_eq!(paths(validate(&alpha(), &json!([1])))[0].0, "");
         assert!(validate(&ns("scopes = []"), &json!({"anything": 1})).is_ok());
     }
 
     #[test]
     fn resolve_fills_every_default_the_stored_config_leaves_out() {
         assert_eq!(
-            icpc().resolve(Some(&json!({"freeze_minutes": 15}))),
+            alpha().resolve(Some(&json!({"freeze_minutes": 15}))),
             json!({"freeze_minutes": 15, "penalty_minutes": 20, "public_standings": false})
         );
         assert_eq!(
-            icpc().resolve(None),
+            alpha().resolve(None),
             json!({"freeze_minutes": 0, "penalty_minutes": 20, "public_standings": false})
         );
     }
@@ -672,17 +672,17 @@ mod tests {
             r#"
             name = "p"
             version = "1.0.0"
-            [config.print]
+            [config.stations]
             scopes = ["contest"]
-            [config.print.properties.stations]
+            [config.stations.properties.stations]
             type = "array"
             {array}
-            [config.print.properties.stations.items]
+            [config.stations.properties.stations.items]
             type = "object"
             {items}
-            [config.print.properties.stations.items.properties.name]
+            [config.stations.properties.stations.items.properties.name]
             type = "string"
-            [config.print.properties.stations.items.properties.token]
+            [config.stations.properties.stations.items.properties.token]
             type = "string"
             secret = true
         "#
@@ -713,7 +713,7 @@ mod tests {
     #[test]
     fn a_keyed_array_refuses_two_items_with_one_key() {
         let manifest = stations_manifest(r#"key = "name""#, r#"required = ["name"]"#);
-        let ns = &manifest.config["print"];
+        let ns = &manifest.config["stations"];
         let errors = validate(
             ns,
             &serde_json::json!({"stations": [

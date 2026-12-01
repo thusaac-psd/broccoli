@@ -1,10 +1,8 @@
 #!/usr/bin/env bash
 # Runs the Rust test suite for every plugin crate under `plugins/`.
 #
-# The root Cargo.toml lists `plugins` in its `exclude` array (those crates
-# target wasm32 and pin their own `[workspace]` root so they build standalone
-# even when nested inside another workspace), so `cargo test --workspace`
-# skips every plugin crate. This script discovers plugin crates by searching
+# Plugin crates target wasm32 and pin their own `[workspace]` root, so they
+# build standalone and `cargo test --workspace` at the repo root skips them. This script discovers plugin crates by searching
 # for manifests rather than keeping a list, so a new plugin is covered
 # without editing it.
 #
@@ -21,6 +19,11 @@
 # directory*, not from `--manifest-path`, so running from the repo root
 # (which carries no such override) keeps `cargo test` on the host target,
 # where the produced test binaries can actually execute.
+#
+# Each plugin's host-side test crate (`plugins/<plugin>/e2e`, with the
+# fixture plugins it builds) and `plugins/e2e-support` are members of the root
+# workspace, which `cargo test --workspace` and `just clippy` cover, so the
+# search prunes them.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
@@ -43,7 +46,7 @@ while IFS= read -r -d '' manifest; do
   echo "==> Testing plugin: ${plugin_name}"
   cargo test --manifest-path "${manifest}" --locked -- --test-threads=4
   tested_any=1
-done < <(find "${PLUGINS_DIR}" -name target -prune -o -name Cargo.toml -print0 | sort -z)
+done < <(find "${PLUGINS_DIR}" \( -name target -o -name e2e -o -name e2e-support \) -prune -o -name Cargo.toml -print0 | sort -z)
 
 if [[ ${tested_any} -eq 0 ]]; then
   echo "error: no plugin crates were found to test" >&2

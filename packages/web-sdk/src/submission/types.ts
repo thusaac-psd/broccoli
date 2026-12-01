@@ -33,7 +33,8 @@ export type SubmissionStatusFilterValue = 'all' | SubmissionStatus;
 
 /**
  * Why a submission's outcome (status, verdict, score, result) is left out of
- * a response: the contest's plugin hides it for now, or cannot decide it.
+ * a response: the contest's plugin hides it (a freeze, results released
+ * later), or cannot decide it.
  */
 export type Withheld = components['schemas']['Withheld'];
 

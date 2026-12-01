@@ -620,7 +620,7 @@ mod tests {
 
         Mock::given(method("GET"))
             .and(path("/api/v1/contests/42"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(contest_json(42, Some("icpc"))))
+            .respond_with(ResponseTemplate::new(200).set_body_json(contest_json(42, Some("alpha"))))
             .mount(&server)
             .await;
         Mock::given(method("GET"))
@@ -662,7 +662,7 @@ mod tests {
 
         Mock::given(method("GET"))
             .and(path("/api/v1/contests/42"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(contest_json(42, Some("icpc"))))
+            .respond_with(ResponseTemplate::new(200).set_body_json(contest_json(42, Some("alpha"))))
             .mount(&server)
             .await;
         Mock::given(method("GET"))
@@ -680,9 +680,12 @@ mod tests {
             .await;
         Mock::given(method("GET"))
             .and(path("/api/v1/problems/5"))
-            .respond_with(
-                ResponseTemplate::new(200).set_body_json(problem_json(5, "batch", "exact", "icpc")),
-            )
+            .respond_with(ResponseTemplate::new(200).set_body_json(problem_json(
+                5,
+                "problem-a",
+                "exact",
+                "alpha",
+            )))
             .mount(&server)
             .await;
         Mock::given(method("GET"))
@@ -760,7 +763,7 @@ mod tests {
 
         Mock::given(method("GET"))
             .and(path("/api/v1/contests/42"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(contest_json(42, Some("icpc"))))
+            .respond_with(ResponseTemplate::new(200).set_body_json(contest_json(42, Some("alpha"))))
             .mount(&server)
             .await;
         Mock::given(method("GET"))
@@ -778,9 +781,12 @@ mod tests {
             .await;
         Mock::given(method("GET"))
             .and(path("/api/v1/problems/5"))
-            .respond_with(
-                ResponseTemplate::new(200).set_body_json(problem_json(5, "batch", "exact", "icpc")),
-            )
+            .respond_with(ResponseTemplate::new(200).set_body_json(problem_json(
+                5,
+                "problem-a",
+                "exact",
+                "alpha",
+            )))
             .mount(&server)
             .await;
         Mock::given(method("GET"))

@@ -5,8 +5,8 @@ use crate::types::*;
 use super::outcome::{CompileOutcome, RunOutcome};
 
 /// Canonical id of the fused `check` step. This is a contract between the
-/// checker resolver (standard-checkers emits a step with this id and sets it as
-/// the stage's `result_step_id`) and the batch-evaluator interpreter (looks the
+/// checker resolver (a checker plugin emits a step with this id and sets it as
+/// the stage's `result_step_id`) and an evaluator's interpreter (looks the
 /// step up by this id when turning the op result into a verdict). Both plugins
 /// import this const so the two ends can never drift out of agreement.
 pub const DEFAULT_CHECK_STEP_ID: &str = "check";
@@ -756,7 +756,7 @@ mod tests {
     fn fused_clean_run_consults_the_checker() {
         // Clean exec + a check step present -> interpret is consulted. The mock
         // checker returns Err, surfaced as SystemError "Checker interpret failed"
-        // (the real verdict mapping is unit-tested in standard-checkers).
+        // (the real verdict mapping is unit-tested in the checker plugin).
         let host = Host::mock();
         let check = task(
             true,

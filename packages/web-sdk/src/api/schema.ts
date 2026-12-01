@@ -2880,7 +2880,7 @@ export interface components {
       inherited: components['schemas']['ConfigCascadeView'];
       /** @example compilation */
       namespace: string;
-      /** @example standard-languages */
+      /** @example my-plugin */
       plugin_id: string;
       /**
        * @description Why every field is withheld when this server does not serve the
@@ -3553,7 +3553,7 @@ export interface components {
       interpret_function_name?: string | null;
       /**
        * @description Plugin that registered this evaluator.
-       * @example communication-evaluator
+       * @example my-evaluator
        */
       plugin_id: string;
       /**
@@ -3721,7 +3721,7 @@ export interface components {
       mode: string;
       /**
        * @description Plugin that registered the hook.
-       * @example submission-limit
+       * @example my-hook-plugin
        */
       plugin_id: string;
       /**
@@ -3832,7 +3832,7 @@ export interface components {
     LanguagePackHolder: {
       /** @example en */
       locale: string;
-      /** @example broccoli-en */
+      /** @example english-pack */
       plugin_id: string;
     };
     LanguageRegistryItem: {
@@ -4080,7 +4080,7 @@ export interface components {
       json_schema?: unknown;
       /** @example checker */
       namespace: string;
-      /** @example cooldown */
+      /** @example my-plugin */
       plugin_id: string;
       /** Format: int32 */
       position: number;
@@ -4528,7 +4528,7 @@ export interface components {
        *     contest: what a problem may default to (its provider's manifest
        *     declares it in `practice_contest_types`).
        * @example [
-       *       "icpc"
+       *       "contest-rules"
        *     ]
        */
       practice_contest_types: string[];

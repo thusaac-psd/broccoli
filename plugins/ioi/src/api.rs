@@ -20,7 +20,7 @@ use crate::refusal::Refusal;
 #[cfg(target_arch = "wasm32")]
 use crate::score::load_current_judged_subtasks;
 #[cfg(target_arch = "wasm32")]
-use crate::scoreboard::load_scoreboard_cells;
+use crate::scoreboard::{ScoreboardCells, load_scoreboard_cells};
 #[cfg(target_arch = "wasm32")]
 use crate::scoreboard::{
     combined_score_time_seconds, compare_scoreboard_entries, full_scoreboard_visible_for_phase,
@@ -540,7 +540,10 @@ pub(crate) fn handle_scoreboard(
 
     let entries: Vec<RankEntry> = if level.shows_total() {
         let visible_user_ids: Vec<i32> = visible_participants.iter().map(|p| p.user_id).collect();
-        let scoreboard_cells = load_scoreboard_cells(
+        let ScoreboardCells {
+            cells: scoreboard_cells,
+            undecided,
+        } = load_scoreboard_cells(
             host,
             &contest_config,
             contest_id,
@@ -550,6 +553,7 @@ pub(crate) fn handle_scoreboard(
 
         let mut scored: Vec<(RankScore, &UserIdentity)> = visible_participants
             .iter()
+            .filter(|participant| !undecided.contains(&participant.user_id))
             .map(|participant| {
                 let mut total = 0.0;
                 let mut problem_score_times = Vec::with_capacity(problem_ids.len());
@@ -614,10 +618,17 @@ pub(crate) fn handle_scoreboard(
             };
             ranks.push(rank);
         }
+        // A contestant whose cells cannot be decided is listed after the
+        // ranked rows, unranked and without a score.
+        let undecided_rows = visible_participants
+            .iter()
+            .filter(|participant| undecided.contains(&participant.user_id))
+            .map(|participant| entry(participant, None, None));
         scored
             .into_iter()
             .zip(ranks)
             .map(|((score, participant), rank)| entry(participant, rank, Some(score)))
+            .chain(undecided_rows)
             .collect()
     } else {
         // No scores to rank by: list the rows by name, so their order says

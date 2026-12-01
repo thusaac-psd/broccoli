@@ -2895,6 +2895,56 @@ mod submission_format_normalisation {
     }
 }
 
+mod broken_submission_format {
+    use super::*;
+    use sea_orm::ConnectionTrait;
+
+    /// A stored submission format that does not parse (a manual edit: the
+    /// write paths and bundle import refuse one) answers a designed code
+    /// naming the problem, on its page and on submit, never a bare 500 and
+    /// never a problem that accepts any files.
+    #[tokio::test]
+    async fn a_broken_submission_format_answers_its_code_on_the_page_and_on_submit() {
+        let app = TestApp::spawn().await;
+        let token = app
+            .create_user_with_role("bf_admin", "password123", "admin")
+            .await;
+        let pid = app.create_problem(&token, "Broken format").await;
+        app.db
+            .execute_unprepared(&format!(
+                r#"UPDATE problem SET submission_format = '{{"cpp": "main.cpp"}}', is_public = true WHERE id = {pid}"#
+            ))
+            .await
+            .unwrap();
+
+        let page = app.get_with_token(&routes::problem(pid), &token).await;
+        assert_eq!(page.status, 500, "{}", page.text);
+        assert_eq!(
+            page.body["code"], "SUBMISSION_FORMAT_BROKEN",
+            "{}",
+            page.text
+        );
+        assert!(
+            page.body["message"]
+                .as_str()
+                .unwrap()
+                .contains(&format!("Problem {pid}")),
+            "{}",
+            page.text
+        );
+
+        let sub = app
+            .post_with_token(
+                &routes::problem_submissions(pid),
+                &json!({"language": "cpp", "files": [{"filename": "main.cpp", "content": "int main(){}"}]}),
+                &token,
+            )
+            .await;
+        assert_eq!(sub.status, 500, "{}", sub.text);
+        assert_eq!(sub.body["code"], "SUBMISSION_FORMAT_BROKEN", "{}", sub.text);
+    }
+}
+
 mod soft_deleted_problem_children {
     use super::*;
 

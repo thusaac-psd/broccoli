@@ -95,7 +95,7 @@ async fn a_plugin_may_signal_only_its_own_backends() {
     let pools = f.pools(1);
     let held = |sql: &'static str| {
         let pools = &pools;
-        async move { text(pools, "print", sql).await }
+        async move { text(pools, "epsilon", sql).await }
     };
     for function in [
         "pg_catalog.pg_cancel_backend(integer)",
@@ -103,7 +103,7 @@ async fn a_plugin_may_signal_only_its_own_backends() {
     ] {
         let check = format!("SELECT has_function_privilege('{function}', 'EXECUTE')::text");
         assert_eq!(
-            text(&pools, "print", &check).await,
+            text(&pools, "epsilon", &check).await,
             "true",
             "plugin: {function}"
         );
@@ -133,13 +133,13 @@ async fn a_plugin_may_signal_only_its_own_backends() {
         .unwrap();
     denied(
         &pools,
-        "print",
+        "epsilon",
         &format!("SELECT pg_cancel_backend({host_pid})"),
     )
     .await;
     denied(
         &pools,
-        "print",
+        "epsilon",
         &format!("SELECT pg_terminate_backend({host_pid})"),
     )
     .await;
@@ -162,22 +162,22 @@ async fn a_plugin_has_full_ddl_and_dml_in_its_own_schema() {
         "DROP VIEW job_view",
         "DROP TABLE child",
     ] {
-        exec(&pools, "print", sql)
+        exec(&pools, "epsilon", sql)
             .await
             .unwrap_or_else(|e| panic!("{sql}: {e}"));
     }
     // Unqualified DDL landed in the plugin's schema, owned by its role.
-    let names = f.names("print");
+    let names = f.names("epsilon");
     let owner = text(
         &pools,
-        "print",
-        "SELECT tableowner::text FROM pg_tables WHERE schemaname = 'plugin_print' \
+        "epsilon",
+        "SELECT tableowner::text FROM pg_tables WHERE schemaname = 'plugin_epsilon' \
          AND tablename = 'job'",
     )
     .await;
     assert_eq!(owner, names.role);
     assert_eq!(
-        text(&pools, "print", "SELECT current_user::text").await,
+        text(&pools, "epsilon", "SELECT current_user::text").await,
         names.role
     );
 }
@@ -186,34 +186,30 @@ async fn a_plugin_has_full_ddl_and_dml_in_its_own_schema() {
 async fn a_plugin_cannot_touch_another_plugins_schema() {
     let f = Fixture::new().await;
     let pools = f.pools(2);
-    exec(
-        &pools,
-        "cooldown",
-        "CREATE TABLE claim (k TEXT PRIMARY KEY)",
-    )
-    .await
-    .expect("cooldown creates its table");
+    exec(&pools, "gamma", "CREATE TABLE claim (k TEXT PRIMARY KEY)")
+        .await
+        .expect("gamma creates its table");
     // The intruder's own schema exists, so only the privilege boundary is
     // in the way.
     exec(&pools, "intruder", "SELECT 1")
         .await
         .expect("intruder");
     for sql in [
-        "SELECT * FROM plugin_cooldown.claim",
-        "INSERT INTO plugin_cooldown.claim VALUES ('x')",
-        "UPDATE plugin_cooldown.claim SET k = 'y'",
-        "DELETE FROM plugin_cooldown.claim",
-        "TRUNCATE plugin_cooldown.claim",
-        "DROP TABLE plugin_cooldown.claim",
-        "ALTER TABLE plugin_cooldown.claim ADD COLUMN v INT",
-        "CREATE TABLE plugin_cooldown.planted (v INT)",
-        "DROP SCHEMA plugin_cooldown CASCADE",
-        "GRANT USAGE ON SCHEMA plugin_cooldown TO PUBLIC",
+        "SELECT * FROM plugin_gamma.claim",
+        "INSERT INTO plugin_gamma.claim VALUES ('x')",
+        "UPDATE plugin_gamma.claim SET k = 'y'",
+        "DELETE FROM plugin_gamma.claim",
+        "TRUNCATE plugin_gamma.claim",
+        "DROP TABLE plugin_gamma.claim",
+        "ALTER TABLE plugin_gamma.claim ADD COLUMN v INT",
+        "CREATE TABLE plugin_gamma.planted (v INT)",
+        "DROP SCHEMA plugin_gamma CASCADE",
+        "GRANT USAGE ON SCHEMA plugin_gamma TO PUBLIC",
     ] {
         denied(&pools, "intruder", sql).await;
     }
     // Neither can it become the other plugin's role.
-    let other = f.names("cooldown").role;
+    let other = f.names("gamma").role;
     denied(&pools, "intruder", &format!("SET ROLE \"{other}\"")).await;
 }
 
@@ -223,30 +219,30 @@ async fn a_role_escape_lands_on_the_plugins_own_role() {
     // One connection: a role change would persist into the next statement,
     // as it would into the plugin's next call.
     let pools = f.pools(1);
-    let names = f.names("print");
-    exec(&pools, "print", "RESET ROLE").await.expect("reset");
+    let names = f.names("epsilon");
+    exec(&pools, "epsilon", "RESET ROLE").await.expect("reset");
     assert_eq!(
         text(
             &pools,
-            "print",
+            "epsilon",
             "SELECT current_user::text || ',' || session_user::text"
         )
         .await,
         format!("{0},{0}", names.role)
     );
-    denied(&pools, "print", "SET ROLE postgres").await;
+    denied(&pools, "epsilon", "SET ROLE postgres").await;
     // Its group role holds less than the plugin role, so stepping down
     // gains nothing.
     let step_down = format!("SET ROLE \"{}\"", names.group);
     denied(
         &pools,
-        "print",
-        &format!("{step_down}; CREATE TABLE plugin_print.t (v INT)"),
+        "epsilon",
+        &format!("{step_down}; CREATE TABLE plugin_epsilon.t (v INT)"),
     )
     .await;
     denied(
         &pools,
-        "print",
+        "epsilon",
         &format!("{step_down}; SELECT password FROM plugin_login_secret"),
     )
     .await;
@@ -255,7 +251,7 @@ async fn a_role_escape_lands_on_the_plugins_own_role() {
     // one held connection, so the reset runs on the connection that stepped
     // down rather than whichever the next lease happens to get.
     let lease = pools
-        .lease("print", &[], &SqlCall::default())
+        .lease("epsilon", &[], &SqlCall::default())
         .await
         .expect("lease");
     let mut conn = lease
@@ -277,9 +273,11 @@ async fn a_role_escape_lands_on_the_plugins_own_role() {
     drop(conn);
     drop(lease);
     // Whichever connection serves the next call, it runs as the plugin.
-    exec(&pools, "print", &step_down).await.expect("step down");
+    exec(&pools, "epsilon", &step_down)
+        .await
+        .expect("step down");
     assert_eq!(
-        text(&pools, "print", "SELECT current_user::text").await,
+        text(&pools, "epsilon", "SELECT current_user::text").await,
         names.role
     );
 }
@@ -295,8 +293,18 @@ async fn current_user(conn: &mut sea_orm::sqlx::PgConnection) -> String {
 async fn a_plugin_cannot_read_the_plugin_logins() {
     let f = Fixture::new().await;
     let pools = f.pools(1);
-    denied(&pools, "print", "SELECT password FROM plugin_login_secret").await;
-    denied(&pools, "print", "SELECT * FROM public.plugin_login_secret").await;
+    denied(
+        &pools,
+        "epsilon",
+        "SELECT password FROM plugin_login_secret",
+    )
+    .await;
+    denied(
+        &pools,
+        "epsilon",
+        "SELECT * FROM public.plugin_login_secret",
+    )
+    .await;
 }
 
 /// Replicas booting together provision the same plugins at once: every lease
@@ -307,7 +315,7 @@ async fn concurrent_first_uses_on_several_replicas_converge() {
     let replicas: Vec<PluginSqlPools> = (0..4).map(|_| f.pools(4)).collect();
     let mut calls = Vec::new();
     for pools in &replicas {
-        for plugin in ["icpc", "ioi", "print"] {
+        for plugin in ["alpha", "beta", "epsilon"] {
             let pools = pools.clone();
             calls.push(tokio::spawn(async move {
                 exec(&pools, plugin, "SELECT 1").await
@@ -406,7 +414,7 @@ mod grants {
             sql: &str,
         ) -> Result<(), DbErr> {
             let lease = pools
-                .lease("print", read, &SqlCall::default())
+                .lease("epsilon", read, &SqlCall::default())
                 .await
                 .expect("lease");
             lease.db.execute_unprepared(sql).await.map(drop)
@@ -422,7 +430,7 @@ mod grants {
             let err = run(&pools, &files, sql).await.expect_err(sql).to_string();
             assert!(err.contains("permission denied"), "{sql}: {err}");
         }
-        denied(&pools, "icpc", "SELECT files FROM submission").await;
+        denied(&pools, "alpha", "SELECT files FROM submission").await;
         // The next version of the manifest drops the scope.
         let err = run(&pools, &[], "SELECT files FROM submission")
             .await
@@ -539,12 +547,12 @@ mod grants {
             .into_iter()
             .chain(table_only)
             {
-                denied(&pools, "print", &sql).await;
+                denied(&pools, "epsilon", &sql).await;
             }
             // No privilege that writes, references or hooks the relation.
             let held = text(
                 &pools,
-                "print",
+                "epsilon",
                 &format!(
                     "SELECT concat_ws(',', \
                        CASE WHEN has_table_privilege('{t}', 'INSERT') THEN 'INSERT' END, \
@@ -580,7 +588,7 @@ mod grants {
                 format!("SELECT setval('public.\"{sequence}\"', 1)"),
                 format!("SELECT last_value FROM public.\"{sequence}\""),
             ] {
-                denied(&pools, "print", &sql).await;
+                denied(&pools, "epsilon", &sql).await;
             }
         }
         for sql in [
@@ -589,7 +597,7 @@ mod grants {
             "CREATE FUNCTION public.planted() RETURNS int LANGUAGE sql AS 'SELECT 1'",
             "CREATE SCHEMA planted",
         ] {
-            denied(&pools, "print", sql).await;
+            denied(&pools, "epsilon", sql).await;
         }
     }
 
@@ -601,12 +609,12 @@ mod grants {
         let pools = f.pools(1);
         for relation in ["submission", "submission_judgement", "code_run"] {
             let sql = format!("SELECT error_message FROM public.\"{relation}\"");
-            denied(&pools, "icpc", &sql).await;
+            denied(&pools, "alpha", &sql).await;
             let scope =
                 plugin_core::manifest::SqlReadScope::parse(&format!("{relation}.error_message"))
                     .expect("a grantable scope");
             pools
-                .lease("print", &[scope], &SqlCall::default())
+                .lease("epsilon", &[scope], &SqlCall::default())
                 .await
                 .expect("lease")
                 .db
@@ -639,7 +647,7 @@ mod grants {
                 .join(", ");
             exec(
                 &pools,
-                "icpc",
+                "alpha",
                 &format!("SELECT {plain} FROM public.\"{relation}\" LIMIT 1"),
             )
             .await
@@ -647,7 +655,7 @@ mod grants {
             for column in &content {
                 denied(
                     &pools,
-                    "icpc",
+                    "alpha",
                     &format!("SELECT \"{column}\" FROM public.\"{relation}\""),
                 )
                 .await;
@@ -655,7 +663,7 @@ mod grants {
             if !content.is_empty() {
                 denied(
                     &pools,
-                    "icpc",
+                    "alpha",
                     &format!("SELECT * FROM public.\"{relation}\""),
                 )
                 .await;
@@ -663,7 +671,7 @@ mod grants {
         }
         exec(
             &pools,
-            "icpc",
+            "alpha",
             "SELECT u.id, u.username, u.display_name, u.created_at, u.deleted_at \
              FROM \"user\" u LIMIT 1",
         )
@@ -674,13 +682,13 @@ mod grants {
             "SELECT credentials_changed_at FROM \"user\"",
             "SELECT * FROM \"user\"",
         ] {
-            denied(&pools, "icpc", sql).await;
+            denied(&pools, "alpha", sql).await;
         }
         for relation in host_relations(&f).await {
             if HIDDEN.contains(&relation.as_str()) {
                 denied(
                     &pools,
-                    "icpc",
+                    "alpha",
                     &format!("SELECT 1 FROM public.\"{relation}\" LIMIT 1"),
                 )
                 .await;
@@ -703,7 +711,7 @@ async fn a_call_reuses_its_permit_at_a_full_budget() {
         ..SqlCall::default()
     };
 
-    let lease = pools.lease("icpc", &[], &call).await.expect("first lease");
+    let lease = pools.lease("alpha", &[], &call).await.expect("first lease");
     let txn = lease
         .db
         .begin()
@@ -714,7 +722,7 @@ async fn a_call_reuses_its_permit_at_a_full_budget() {
 
     // A lease that needed a second permit would wait out the acquire
     // timeout and fail; this one reuses the call's.
-    let statement = pools.lease("icpc", &[], &call).await.expect("lease");
+    let statement = pools.lease("alpha", &[], &call).await.expect("lease");
     assert!(std::sync::Arc::ptr_eq(&statement.permit, &held));
     statement
         .db
@@ -723,7 +731,7 @@ async fn a_call_reuses_its_permit_at_a_full_budget() {
         .expect("statement beside the transaction");
     drop(statement);
     // A nested call shares its parent's call locals.
-    let nested = pools.lease("ioi", &[], &call).await.expect("lease");
+    let nested = pools.lease("beta", &[], &call).await.expect("lease");
     assert!(std::sync::Arc::ptr_eq(&nested.permit, &held));
     let nested_txn = nested.db.begin().await.expect("nested transaction");
 
@@ -731,7 +739,7 @@ async fn a_call_reuses_its_permit_at_a_full_budget() {
         locals: Some(std::sync::Arc::new(CallLocals::default())),
         ..SqlCall::default()
     };
-    let waiting = pools.lease("icpc", &[], &other);
+    let waiting = pools.lease("alpha", &[], &other);
     tokio::pin!(waiting);
     assert!(
         (&mut waiting).now_or_never().is_none(),
@@ -754,13 +762,13 @@ async fn failed_provisioning_backs_off() {
     use server::plugin_db::Unavailable;
     let f = Fixture::new().await;
     let pools = f.pools(1);
-    let group = f.names("print").group;
+    let group = f.names("epsilon").group;
     f.app
         .execute_unprepared("DELETE FROM plugin_group_role")
         .await
         .expect("hide the group");
     let first = pools
-        .lease("print", &[], &SqlCall::default())
+        .lease("epsilon", &[], &SqlCall::default())
         .await
         .err()
         .expect("unprovisionable");
@@ -773,7 +781,7 @@ async fn failed_provisioning_backs_off() {
         .await
         .expect("restore the group");
     let again = pools
-        .lease("print", &[], &SqlCall::default())
+        .lease("epsilon", &[], &SqlCall::default())
         .await
         .err()
         .expect("still backing off");
@@ -782,7 +790,7 @@ async fn failed_provisioning_backs_off() {
         "{again}"
     );
     // Another server, with no failure behind it, provisions the plugin.
-    exec(&f.pools(1), "print", "SELECT 1")
+    exec(&f.pools(1), "epsilon", "SELECT 1")
         .await
         .expect("provisioned once the cause is gone");
 }
@@ -795,7 +803,7 @@ async fn a_returned_connection_drops_its_session_state() {
     let f = Fixture::new().await;
     let pools = f.pools(1);
     let lease = pools
-        .lease("print", &[], &SqlCall::default())
+        .lease("epsilon", &[], &SqlCall::default())
         .await
         .expect("lease");
     // One held connection, so the reset runs on the connection that holds the
@@ -841,7 +849,7 @@ async fn a_returned_connection_drops_its_session_state() {
     .await
     .expect("session state");
     // The search_path is the role's again, and the LISTEN is gone.
-    assert_eq!(state, (f.names("print").schema, 0));
+    assert_eq!(state, (f.names("epsilon").schema, 0));
 }
 
 /// A plugin removed from the fleet can no longer log in. Installing the same
@@ -852,12 +860,12 @@ async fn a_removed_plugin_cannot_log_in_until_it_is_installed_again() {
     let pools = f.pools(1);
     exec(
         &pools,
-        "print",
+        "epsilon",
         "CREATE TABLE job (v INT); INSERT INTO job VALUES (7)",
     )
     .await
     .expect("the plugin keeps data");
-    let role = f.names("print").role;
+    let role = f.names("epsilon").role;
     let can_login = || async {
         f.app
             .query_one_raw(Statement::from_string(
@@ -871,14 +879,14 @@ async fn a_removed_plugin_cannot_log_in_until_it_is_installed_again() {
             .expect("bool")
     };
 
-    pools.forget("print").await;
-    server::plugin_db::schema::retire(&f.app, "print")
+    pools.forget("epsilon").await;
+    server::plugin_db::schema::retire(&f.app, "epsilon")
         .await
         .expect("retire");
     assert!(!can_login().await, "a removed plugin's role cannot log in");
 
     assert_eq!(
-        text(&pools, "print", "SELECT v::text FROM job").await,
+        text(&pools, "epsilon", "SELECT v::text FROM job").await,
         "7",
         "the reinstalled plugin logs in and finds its data"
     );
@@ -900,21 +908,21 @@ async fn a_call_of_an_unloaded_plugin_never_provisions_its_role_again() {
     };
     drop(
         pools
-            .lease("print", &[], &call)
+            .lease("epsilon", &[], &call)
             .await
             .expect("a live call leases"),
     );
-    let role = f.names("print").role;
+    let role = f.names("epsilon").role;
 
     // The unload: the instance is retired, then the pool forgotten and the
     // role retired.
     instance.retire();
-    pools.forget("print").await;
-    server::plugin_db::schema::retire(&f.app, "print")
+    pools.forget("epsilon").await;
+    server::plugin_db::schema::retire(&f.app, "epsilon")
         .await
         .expect("retire");
 
-    let refused = pools.lease("print", &[], &call).await;
+    let refused = pools.lease("epsilon", &[], &call).await;
     assert!(
         matches!(refused, Err(server::plugin_db::Unavailable::Unloaded)),
         "the stale call is refused"

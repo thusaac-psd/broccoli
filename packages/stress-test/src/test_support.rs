@@ -66,7 +66,7 @@ pub fn submission_json(id: i32, status: SubmissionStatus, verdict: Option<Verdic
         "problem_id": 100,
         "problem_title": "stress-test",
         "contest_id": null,
-        "contest_type": "icpc",
+        "contest_type": "alpha",
         "judge_epoch": 0,
         "created_at": "2026-05-01T00:00:00Z",
         "result": result,

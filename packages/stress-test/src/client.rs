@@ -712,7 +712,7 @@ mod tests {
                 "problem_id": 3,
                 "problem_title": "P",
                 "contest_id": null,
-                "contest_type": "ioi",
+                "contest_type": "beta",
                 "judge_epoch": 0,
                 "created_at": "2026-05-01T00:00:00Z",
                 "result": null
@@ -751,7 +751,7 @@ mod tests {
                 "problem_id": 3,
                 "problem_title": "P",
                 "contest_id": null,
-                "contest_type": "ioi",
+                "contest_type": "beta",
                 "judge_epoch": 0,
                 "created_at": "2026-05-01T00:00:00Z",
                 "result": null
@@ -806,7 +806,7 @@ mod tests {
                 "problem_id": 3,
                 "problem_title": "P",
                 "contest_id": null,
-                "contest_type": "ioi",
+                "contest_type": "beta",
                 "judge_epoch": 0,
                 "created_at": "2026-05-01T00:00:00Z",
                 "result": null
@@ -887,7 +887,7 @@ mod tests {
             .await;
 
         client
-            .upload_plugin_archive("ioi", archive)
+            .upload_plugin_archive("beta", archive)
             .await
             .expect("upload ok");
     }
@@ -983,14 +983,14 @@ mod tests {
                 "activate_time": "2030-01-01T09:59:00Z",
                 "start_time": "2030-01-01T09:59:00Z",
                 "end_time": "2030-01-02T10:00:00Z",
-                "contest_type": "icpc"
+                "contest_type": "alpha"
             })))
-            .respond_with(ResponseTemplate::new(201).set_body_json(contest_json(7, Some("icpc"))))
+            .respond_with(ResponseTemplate::new(201).set_body_json(contest_json(7, Some("alpha"))))
             .expect(1)
             .mount(&server)
             .await;
 
-        let contest = crate::bootstrap::create_scratch_contest(&client, "icpc")
+        let contest = crate::bootstrap::create_scratch_contest(&client, "alpha")
             .await
             .expect("contest created");
         assert_eq!(contest.id, 7);
@@ -1007,9 +1007,9 @@ mod tests {
             .and(body_partial_json(json!({
                 "title": "stress-test scratch",
                 "is_public": false,
-                "contest_type": "icpc"
+                "contest_type": "alpha"
             })))
-            .respond_with(ResponseTemplate::new(201).set_body_json(contest_json(7, Some("icpc"))))
+            .respond_with(ResponseTemplate::new(201).set_body_json(contest_json(7, Some("alpha"))))
             .expect(1)
             .mount(&server)
             .await;
@@ -1025,7 +1025,7 @@ mod tests {
             submissions_visible: None,
             show_compile_output: None,
             show_participants_list: None,
-            contest_type: "icpc".into(),
+            contest_type: "alpha".into(),
         };
         let resp = client.create_contest(&req).await.expect("ok");
         assert_eq!(resp.id, 7);
@@ -1094,7 +1094,7 @@ mod tests {
                 "problem_id": 11,
                 "problem_title": "stress-test:ab-cpp-ac",
                 "contest_id": 7,
-                "contest_type": "icpc",
+                "contest_type": "alpha",
                 "judge_epoch": 0,
                 "created_at": "2026-05-01T00:00:00Z",
                 "result": null
@@ -1125,11 +1125,11 @@ mod tests {
             .and(path("/api/v1/plugins/registries"))
             .and(NoBearerHeader)
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "problem_types": ["batch", "interactive"],
+                "problem_types": ["problem-a", "interactive"],
                 "checker_formats": ["exact", "tokens"],
                 "default_checker_format": "lines",
-                "contest_types": ["icpc", "ioi"],
-                "practice_contest_types": ["icpc"],
+                "contest_types": ["alpha", "beta"],
+                "practice_contest_types": ["alpha"],
                 "languages": [],
                 "evaluators": [],
                 "contest_type_handlers": [],
@@ -1140,8 +1140,8 @@ mod tests {
             .await;
 
         let r = client.list_registries().await.expect("registries ok");
-        assert_eq!(r.problem_types, vec!["batch", "interactive"]);
-        assert_eq!(r.contest_types, vec!["icpc", "ioi"]);
+        assert_eq!(r.problem_types, vec!["problem-a", "interactive"]);
+        assert_eq!(r.contest_types, vec!["alpha", "beta"]);
         assert_eq!(r.checker_formats, vec!["exact", "tokens"]);
     }
 

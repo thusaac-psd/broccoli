@@ -230,7 +230,7 @@ mod tests {
     #[test]
     fn non_json_output_fails_closed_reject() {
         // The regression guard: a broken guest emitting garbage must REJECT so a
-        // Blocking gate (cooldown / submission-limit) blocks, not silently passes.
+        // A blocking gate (a submission cooldown or limit) blocks, not silently passes.
         let action = interpret_hook_output(b"kaboom, not json", TOPIC, "p", "f");
         assert!(matches!(action, GenericHookAction::Reject(_)));
     }
@@ -266,8 +266,8 @@ mod tests {
     }
 
     // A response that names an action but
-    // mistypes a field must not turn a Blocking gate (cooldown /
-    // submission-limit) into an allow; it fails closed like non-JSON output.
+    // mistypes a field must not turn a blocking gate (a submission
+    // cooldown or limit) into an allow; it fails closed like non-JSON output.
     const MISTYPED_REJECTS: &[&[u8]] = &[
         br#"{"action":"reject","status_code":"429"}"#,
         br#"{"action":"reject","status_code":70000}"#,

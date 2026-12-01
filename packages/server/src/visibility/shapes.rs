@@ -226,7 +226,7 @@ mod tests {
         assert_every_answer_parses::<SubmissionResponse>(serde_json::json!({
             "id": 1, "files": [{"filename": "a.cpp", "content": "int main(){}"}],
             "language": "cpp", "status": "Judged", "user_id": 2, "username": "alice",
-            "problem_id": 3, "problem_title": "A", "contest_id": 4, "contest_type": "icpc",
+            "problem_id": 3, "problem_title": "A", "contest_id": 4, "contest_type": "alpha",
             "judge_epoch": 1, "target_worker_id": "w", "created_at": "2026-01-01T00:00:00Z",
             "result": result, "withheld": null, "parked_by": parked_by,
             "judged_on_earlier_inputs": true,
@@ -234,7 +234,7 @@ mod tests {
         assert_every_answer_parses::<SubmissionListItem>(serde_json::json!({
             "id": 1, "language": "cpp", "status": "Judged", "verdict": "Accepted",
             "user_id": 2, "username": "alice", "display_name": "Alice", "problem_id": 3,
-            "problem_title": "A", "contest_id": 4, "contest_type": "icpc", "judge_epoch": 1,
+            "problem_title": "A", "contest_id": 4, "contest_type": "alpha", "judge_epoch": 1,
             "target_worker_id": "w", "created_at": "2026-01-01T00:00:00Z", "score": 100.0,
             "time_used": 5, "memory_used": 256, "withheld": null, "parked_by": parked_by,
         }));

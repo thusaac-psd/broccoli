@@ -1441,7 +1441,7 @@ fn contest_submission(user_id: i32, problem_id: i32, contest_id: i32) -> submiss
         user_id: Set(user_id),
         problem_id: Set(problem_id),
         contest_id: Set(Some(contest_id)),
-        contest_type: Set("ioi".into()),
+        contest_type: Set("beta".into()),
         created_at: Set(Utc::now()),
         ..Default::default()
     }
@@ -1455,7 +1455,7 @@ fn contest_submission(user_id: i32, problem_id: i32, contest_id: i32) -> submiss
 async fn a_submission_is_refused_once_its_contest_type_changed_under_it() {
     let (_pg, db) = crate::test_support::postgres().await;
     let (user_id, problem_id) = owner_ids(&db).await;
-    let contest_id = typed_contest(&db, "ioi").await;
+    let contest_id = typed_contest(&db, "beta").await;
 
     // The change: the contest row held FOR UPDATE, as `update_contest` holds
     // it, with no submission yet and the new type written.
@@ -1463,7 +1463,7 @@ async fn a_submission_is_refused_once_its_contest_type_changed_under_it() {
     change
         .execute_unprepared(&format!(
             "SELECT id FROM contest WHERE id = {contest_id} FOR UPDATE; \
-             UPDATE contest SET contest_type = 'icpc' WHERE id = {contest_id}"
+             UPDATE contest SET contest_type = 'alpha' WHERE id = {contest_id}"
         ))
         .await
         .unwrap();
@@ -1501,7 +1501,7 @@ async fn a_submission_is_refused_once_its_contest_type_changed_under_it() {
 async fn a_type_change_after_a_pending_submission_finds_it() {
     let (_pg, db) = crate::test_support::postgres().await;
     let (user_id, problem_id) = owner_ids(&db).await;
-    let contest_id = typed_contest(&db, "ioi").await;
+    let contest_id = typed_contest(&db, "beta").await;
 
     let insert = db.begin().await.unwrap();
     create_submission(&insert, contest_submission(user_id, problem_id, contest_id))

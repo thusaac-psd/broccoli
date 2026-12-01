@@ -1,6 +1,6 @@
 //! Shared driver for detached windowed evaluation.
 //!
-//! A contest-type plugin (ICPC, IOI, ...) judges a submission by streaming its
+//! A contest-type plugin judges a submission by streaming its
 //! test cases through the host's windowed evaluator and reacting to each result
 //! as it lands. The *mechanics* of that loop are identical across contest types
 //! and safety-critical to get right: the epoch-guarded status transitions, the
@@ -61,7 +61,7 @@ pub const EVALUATION_PERSIST_FAILED: &str = "EVALUATION_PERSIST_FAILED";
 /// One finished test case, as scored by a [`ContestJudge`].
 ///
 /// This is the single retained per-case record shared by every contest type.
-/// `score` is the policy's own per-case number (ICPC: 1.0 for AC else 0.0; IOI:
+/// `score` is the policy's own per-case number (1.0 for AC else 0.0 under all-or-nothing rules; or
 /// the normalized 0..1 raw score) and is what [`ContestJudge::finalize`] reads
 /// back to compute the submission verdict. `stdout`/`stderr` are populated only
 /// transiently while the row is being written and are stripped from the copy the
@@ -172,7 +172,7 @@ impl JudgeStep {
 /// and *when the batch stops*; the driver owns the rest (see module docs).
 ///
 /// The policy value is itself part of the serialized session state, so it may
-/// carry whatever it needs across callbacks (IOI keeps its subtask short-circuit
+/// carry whatever it needs across callbacks (a subtask policy keeps its short-circuit
 /// tracker and definitions here).
 pub trait ContestJudge: Serialize + DeserializeOwned + Sized {
     /// Score one finished test case. Typically
@@ -180,7 +180,7 @@ pub trait ContestJudge: Serialize + DeserializeOwned + Sized {
     fn score(&self, result: &TestCaseVerdict) -> CaseOutcome;
 
     /// The score written to the persisted test-case-result row. Defaults to the
-    /// outcome's own per-case score; override to weight it by the case (IOI:
+    /// outcome's own per-case score; override to weight it by the case (a subtask policy:
     /// `raw * tc.score`).
     fn db_score(&self, outcome: &CaseOutcome, _tc: &ScoringCase) -> f64 {
         outcome.score

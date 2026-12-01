@@ -139,6 +139,9 @@ pub enum AppError {
     /// The plugin providing the problem's checker format declares no checker
     /// source, so the problem `id` has none to set.
     CheckerSourceUnsupported(i32),
+    /// Problem `.0`'s stored submission format does not parse
+    /// ([`crate::entity::problem::BrokenSubmissionFormat`]).
+    SubmissionFormatBroken(i32),
     /// Plugin `plugin_id`, the first provider of `contest_type`, and every
     /// other one are disabled fleet-wide. The work waits parked; a client asks again after
     /// [`DISABLED_RETRY_AFTER_SECS`], since it serves once an admin enables
@@ -402,6 +405,13 @@ impl AppError {
                 simple(
                     HostCode::CheckerSourceUnsupported,
                     format!("Problem {id}'s checker format takes no checker source"),
+                ),
+            ),
+            AppError::SubmissionFormatBroken(id) => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                simple(
+                    HostCode::SubmissionFormatBroken,
+                    format!("Problem {id}'s stored submission format does not parse"),
                 ),
             ),
             AppError::PracticeNotJudged(contest_type) => (
@@ -934,17 +944,17 @@ mod tests {
         let answers = [
             AppError::RateLimited { retry_after: 3 },
             AppError::Overloaded { retry_after: 3 },
-            AppError::ContestTypeUnavailable("icpc".into()),
+            AppError::ContestTypeUnavailable("alpha".into()),
             AppError::ContestTypeDisabled {
-                contest_type: "icpc".into(),
-                plugin_id: "ioi".into(),
+                contest_type: "alpha".into(),
+                plugin_id: "beta".into(),
             },
             AppError::PluginUnavailable,
-            AppError::PluginDisabled("ioi".into()),
-            AppError::PluginNotLoaded("ioi".into()),
-            AppError::PluginServedUnready("ioi".into()),
-            AppError::PluginNotLoadedHere("ioi".into()),
-            AppError::PluginOutdatedHere("ioi".into()),
+            AppError::PluginDisabled("beta".into()),
+            AppError::PluginNotLoaded("beta".into()),
+            AppError::PluginServedUnready("beta".into()),
+            AppError::PluginNotLoadedHere("beta".into()),
+            AppError::PluginOutdatedHere("beta".into()),
             AppError::StorageUnavailable,
             AppError::DatabaseUnavailable,
             AppError::DatabaseBusy,
@@ -1185,7 +1195,7 @@ mod tests {
     /// plugin's config writes as a retryable 503 that names the plugin.
     #[tokio::test]
     async fn a_write_on_a_server_behind_the_published_version_is_a_503_to_retry() {
-        let response = AppError::PluginOutdatedHere("print".into()).into_response();
+        let response = AppError::PluginOutdatedHere("epsilon".into()).into_response();
         assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(
             response.headers().get("Retry-After").unwrap(),
@@ -1194,7 +1204,7 @@ mod tests {
         let body = to_bytes(response.into_body(), 4096).await.unwrap();
         let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(body["code"], "PLUGIN_OUTDATED_HERE");
-        assert_eq!(body["details"]["plugin_id"], "print", "{body}");
+        assert_eq!(body["details"]["plugin_id"], "epsilon", "{body}");
     }
 
     #[tokio::test]
@@ -1220,20 +1230,20 @@ mod tests {
     #[tokio::test]
     async fn every_answer_about_a_plugin_names_it_in_its_details() {
         let answers = [
-            AppError::PluginExists("ioi".into()),
+            AppError::PluginExists("beta".into()),
             AppError::LanguagePackTaken {
                 locale: "en".into(),
-                plugin_id: "ioi".into(),
+                plugin_id: "beta".into(),
             },
             AppError::ContestTypeDisabled {
-                contest_type: "icpc".into(),
-                plugin_id: "ioi".into(),
+                contest_type: "alpha".into(),
+                plugin_id: "beta".into(),
             },
-            AppError::PluginDisabled("ioi".into()),
-            AppError::PluginNotLoaded("ioi".into()),
-            AppError::PluginServedUnready("ioi".into()),
-            AppError::PluginNotLoadedHere("ioi".into()),
-            AppError::PluginOutdatedHere("ioi".into()),
+            AppError::PluginDisabled("beta".into()),
+            AppError::PluginNotLoaded("beta".into()),
+            AppError::PluginServedUnready("beta".into()),
+            AppError::PluginNotLoadedHere("beta".into()),
+            AppError::PluginOutdatedHere("beta".into()),
         ];
         let mut answered = std::collections::BTreeSet::new();
         for answer in answers {
@@ -1241,7 +1251,7 @@ mod tests {
                 .await
                 .unwrap();
             let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
-            assert_eq!(body["details"]["plugin_id"], "ioi", "{body}");
+            assert_eq!(body["details"]["plugin_id"], "beta", "{body}");
             answered.insert(body["code"].as_str().unwrap().to_string());
         }
         let naming: std::collections::BTreeSet<String> = HostCode::ALL
@@ -1262,7 +1272,7 @@ mod tests {
     async fn a_plugin_missing_here_is_a_503_naming_it_retried_after_the_gateway_moves() {
         use broccoli_api_types::visibility::PluginOutage;
         let response = AppError::from(PluginOutage::NotLoadedHere {
-            plugin_id: "ioi".into(),
+            plugin_id: "beta".into(),
         })
         .into_response();
         assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
@@ -1273,7 +1283,7 @@ mod tests {
         let body = to_bytes(response.into_body(), 4096).await.unwrap();
         let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(body["code"], "PLUGIN_NOT_LOADED_HERE");
-        assert_eq!(body["details"], serde_json::json!({ "plugin_id": "ioi" }));
+        assert_eq!(body["details"], serde_json::json!({ "plugin_id": "beta" }));
     }
 
     /// Every 503 is retryable and says when to ask again. A disabled plugin
@@ -1283,8 +1293,8 @@ mod tests {
     async fn a_disabled_plugin_is_a_503_naming_it_with_retry_after() {
         use broccoli_api_types::visibility::PluginOutage;
         let disabled = AppError::ContestTypeDisabled {
-            contest_type: "icpc".into(),
-            plugin_id: "ioi".into(),
+            contest_type: "alpha".into(),
+            plugin_id: "beta".into(),
         }
         .into_response();
         assert_eq!(disabled.status(), StatusCode::SERVICE_UNAVAILABLE);
@@ -1293,7 +1303,7 @@ mod tests {
             &DISABLED_RETRY_AFTER_SECS.to_string()
         );
         let response = AppError::from(PluginOutage::Disabled {
-            plugin_id: "ioi".into(),
+            plugin_id: "beta".into(),
         })
         .into_response();
         assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
@@ -1305,19 +1315,19 @@ mod tests {
         let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(body["code"], "PLUGIN_DISABLED");
         assert!(
-            body["message"].as_str().unwrap().contains("'ioi'"),
+            body["message"].as_str().unwrap().contains("'beta'"),
             "{body}"
         );
         // The plugin is named in the details too, for clients that say it in
         // the user's language.
-        assert_eq!(body["details"], serde_json::json!({ "plugin_id": "ioi" }));
+        assert_eq!(body["details"], serde_json::json!({ "plugin_id": "beta" }));
         // So is a plugin that is loaded on no server.
-        let response = AppError::PluginNotLoaded("ioi".into()).into_response();
+        let response = AppError::PluginNotLoaded("beta".into()).into_response();
         assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
         let body = to_bytes(response.into_body(), 4096).await.unwrap();
         let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(body["code"], "PLUGIN_NOT_LOADED");
-        assert_eq!(body["details"], serde_json::json!({ "plugin_id": "ioi" }));
+        assert_eq!(body["details"], serde_json::json!({ "plugin_id": "beta" }));
 
         let response = AppError::from(PluginOutage::Unavailable).into_response();
         assert_eq!(
