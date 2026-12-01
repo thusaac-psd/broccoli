@@ -2,7 +2,6 @@ use crate::host_funcs::context::OperationHostDeps;
 use crate::services::operation_batch;
 use broccoli_server_sdk::types::OperationTask;
 use broccoli_server_sdk::types::host_io::{BatchId, NextResultInput, NextResultOutput};
-use common::worker::TaskResult;
 use extism::{Function, UserData, Val, ValType};
 use std::sync::Arc;
 use std::time::Duration;
@@ -86,9 +85,10 @@ fn get_next_operation_result_fn(
         super::within_call_deadline(Duration::from_millis(input.timeout_ms)),
     )?;
 
-    // The guest reads what the worker reported for the operation.
+    // The guest reads what the worker reported for the operation, always as
+    // an operation result.
     let result = NextResultOutput {
-        result: result.map(|task: TaskResult| task.output),
+        result: result.map(operation_batch::operation_output),
     };
     super::write_json(plugin, outputs, &result, "result")
 }

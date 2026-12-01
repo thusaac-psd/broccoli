@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, anyhow};
 use async_trait::async_trait;
-use broccoli_server_sdk::types::{OperationTask, SessionFile};
+use broccoli_server_sdk::types::{OperationResult, OperationTask, SessionFile};
 use common::storage::BlobStore;
 use common::worker::{Task, TaskResult};
 use futures::stream::{self, StreamExt, TryStreamExt};
@@ -368,6 +368,27 @@ fn operation_wait<'a>(
     BatchWait::open(plugin_id, batches, batch_id, OperationWait { ceiling })
 }
 
+/// The operation result a plugin reads for a finished operation task: the
+/// worker's own result, or, when the worker sent none (it gave up on the
+/// operation and replied with only why), a failed result with no steps that
+/// carries the worker's words, so a plugin always reads why its operation
+/// failed.
+pub fn operation_output(task: TaskResult) -> OperationResult {
+    match serde_json::from_value::<OperationResult>(task.output) {
+        Ok(result) => result,
+        Err(_) => OperationResult {
+            success: false,
+            task_results: Default::default(),
+            error: Some(task.error.unwrap_or_else(|| {
+                format!(
+                    "operation task {} ended with neither a result nor an error",
+                    task.task_id
+                )
+            })),
+        },
+    }
+}
+
 /// Wait for the batch's next operation result, blocking the calling thread.
 /// Kept for the Extism host-function boundary, which runs in a sync plugin
 /// context and cannot await.
@@ -523,6 +544,43 @@ mod tests {
             worker_id: None,
             fault: None,
         }
+    }
+
+    #[test]
+    fn a_worker_reply_without_a_result_reads_as_a_failed_operation_naming_why() {
+        let reply = TaskResult {
+            success: false,
+            error: Some("Operation failed after 3 retries: box ids exhausted".into()),
+            ..dummy_task_result("t1")
+        };
+        let result = operation_output(reply);
+        assert!(!result.success);
+        assert!(result.task_results.is_empty());
+        assert_eq!(
+            result.error.as_deref(),
+            Some("Operation failed after 3 retries: box ids exhausted")
+        );
+
+        let silent = operation_output(TaskResult {
+            success: false,
+            ..dummy_task_result("t2")
+        });
+        assert!(silent.error.is_some_and(|why| why.contains("t2")));
+    }
+
+    #[test]
+    fn a_worker_result_reads_as_itself() {
+        let ran = OperationResult {
+            success: true,
+            task_results: Default::default(),
+            error: None,
+        };
+        let result = operation_output(TaskResult {
+            output: serde_json::to_value(&ran).unwrap(),
+            ..dummy_task_result("t3")
+        });
+        assert!(result.success);
+        assert_eq!(result.error, None);
     }
 
     #[tokio::test]
