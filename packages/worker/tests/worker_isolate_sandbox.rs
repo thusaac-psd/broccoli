@@ -59,7 +59,9 @@ sandbox_suite!(
 async fn boot_probe_reports_oom_when_cgroups_enabled() {
     assert!(isolate_available(), "isolate is not available");
     let mgr = IsolateSandboxManager::new(isolate_bin(), true);
-    let outcome = worker::sandbox_preflight::probe_isolate_oom(&mgr).await;
+    let ids = tempfile::tempdir().unwrap();
+    let box_ids = worker::models::operation::handler::BoxIds::open(ids.path(), 4).unwrap();
+    let outcome = worker::sandbox_preflight::probe_isolate_oom(&mgr, &box_ids).await;
     assert!(
         matches!(outcome, worker::sandbox_preflight::ProbeOutcome::Ok),
         "expected Ok, got {outcome:?}"

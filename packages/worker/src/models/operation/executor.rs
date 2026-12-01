@@ -116,11 +116,13 @@ pub fn tools_dir_from_config(config: &WorkerAppConfig) -> Option<PathBuf> {
 }
 
 impl OperationTaskExecutor {
+    /// The executor `config` describes, taking its box ids from `box_ids`
+    /// (see [`Self::box_ids_from_config`]).
     pub async fn from_app_config(
         config: &WorkerAppConfig,
         metrics: common::metrics::Metrics,
+        box_ids: Arc<BoxIds>,
     ) -> Result<Self> {
-        let box_ids = Self::box_ids_from_config(config)?;
         let fingerprint = toolchain_fingerprint::SharedFingerprint::probe(
             toolchain_fingerprint::default_probes(),
         )
@@ -173,7 +175,7 @@ impl OperationTaskExecutor {
     /// `0..num_boxes` from the isolate config with the isolate backend. A lock
     /// dir that cannot hold locks, or an isolate config that cannot be read,
     /// stops the worker here rather than letting it share ids it cannot lock.
-    fn box_ids_from_config(config: &WorkerAppConfig) -> Result<Arc<BoxIds>> {
+    pub fn box_ids_from_config(config: &WorkerAppConfig) -> Result<Arc<BoxIds>> {
         let dir = match &config.worker.box_id_lock_dir {
             Some(dir) => PathBuf::from(dir),
             None => {
