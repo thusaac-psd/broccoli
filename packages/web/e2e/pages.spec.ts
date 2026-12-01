@@ -1,8 +1,8 @@
-import AxeBuilder from '@axe-core/playwright';
-import { expect, type Page, test } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 
-import { mockApi, type Viewer } from './api';
+import { frontendPlugins, mockApi, type Viewer } from './api';
 import fixturePlugin from './fixture-plugin.json' with { type: 'json' };
+import { APP_NAME, checkPage } from './page-check';
 
 // The pages each kind of visitor opens, checked in both themes: no WCAG A/AA
 // violation axe can find, a name in the browser tab, the document language
@@ -39,49 +39,15 @@ const PAGES: Record<Viewer, string[]> = {
   ],
 };
 
-// Pages and slots of the plugins this repository ships, checked like the
-// host's: each page opens with every frontend plugin loaded.
-const FRONTEND_PLUGINS = [
-  'print',
-  'icpc',
-  'ioi',
-  'codelink-bracket',
-  'codelink-qualifier',
-  'cooldown',
-  'standard-languages',
-  'communication-evaluator',
-];
+// The core's pages opened with every plugin that has a frontend loaded
+// (found by its manifest's `[web]`): no plugin's slot breaks a host page. A
+// plugin's own pages are checked in its own browser checks
+// (`plugins/<plugin>/frontend/e2e`).
 const PLUGIN_PAGES: Record<Viewer, string[]> = {
   guest: [],
-  admin: ['/print-queue', '/admin/plugins', '/contests/1/rankings'],
+  admin: ['/admin/plugins', '/contests/1/rankings'],
   contestant: ['/contests/1/rankings', '/contests/1/problems/2'],
 };
-
-const APP_NAME = 'Broccoli OJ';
-
-async function open(
-  page: Page,
-  viewer: Viewer,
-  path: string,
-  theme: string,
-  plugins: string[] = [],
-) {
-  const unanswered = await mockApi(page, viewer, { plugins });
-  const failures: string[] = [];
-  page.on('response', (response) => {
-    if (response.status() >= 400 && response.url().includes('/api/')) {
-      failures.push(`${response.status()} ${response.url()}`);
-    }
-  });
-  page.on('console', (message) => {
-    if (message.type() === 'error') failures.push(message.text());
-  });
-  page.on('pageerror', (error) => failures.push(error.message));
-  await page.addInitScript((t) => localStorage.setItem('theme', t), theme);
-  await page.goto(path);
-  await page.waitForLoadState('networkidle');
-  return { unanswered, failures };
-}
 
 const CASES = [
   ...(Object.entries(PAGES) as [Viewer, string[]][]).flatMap(
@@ -90,7 +56,7 @@ const CASES = [
   ),
   ...(Object.entries(PLUGIN_PAGES) as [Viewer, string[]][]).flatMap(
     ([viewer, paths]) =>
-      paths.map((path) => ({ viewer, path, plugins: FRONTEND_PLUGINS })),
+      paths.map((path) => ({ viewer, path, plugins: frontendPlugins() })),
   ),
 ];
 
@@ -98,59 +64,12 @@ for (const { viewer, path, plugins } of CASES) {
   for (const theme of ['light', 'dark']) {
     const name = `${viewer} ${path}${plugins.length ? ' with plugins' : ''}`;
     test(`${name} (${theme})`, async ({ page }, info) => {
-      const { unanswered, failures } = await open(
-        page,
+      await checkPage(page, info, {
         viewer,
         path,
         theme,
-        plugins,
-      );
-
-      const { violations } = await new AxeBuilder({ page })
-        .withTags(['wcag2a', 'wcag2aa'])
-        .analyze();
-      // Soft: a failing page reports every problem, not just the first.
-      expect
-        .soft(
-          violations.map((v) => ({
-            rule: v.id,
-            nodes: v.nodes.map((n) => n.target.join(' ')),
-          })),
-        )
-        .toEqual([]);
-
-      await expect
-        .soft(page)
-        .toHaveTitle(
-          path === '/' && viewer === 'guest'
-            ? APP_NAME
-            : new RegExp(`. · ${APP_NAME}$`),
-        );
-      await expect.soft(page.locator('html')).toHaveAttribute('lang', 'en');
-
-      // Toggles in a list say which item they toggle.
-      const toggles = (await page.locator('body').ariaSnapshot())
-        .split('\n')
-        .map((line) => /- (?:switch|checkbox) "(.*)"/.exec(line)?.[1])
-        .filter((name) => name !== undefined);
-      expect
-        .soft(
-          toggles.filter((name, i) => toggles.indexOf(name) !== i),
-          'toggles that share a name',
-        )
-        .toEqual([]);
-
-      if (info.project.name === 'phone') {
-        const overflow = await page.evaluate(
-          () =>
-            document.documentElement.scrollWidth -
-            document.documentElement.clientWidth,
-        );
-        expect.soft(overflow, 'page scrolls sideways').toBe(0);
-      }
-
-      expect.soft(unanswered, 'API calls the mock does not answer').toEqual([]);
-      expect(failures).toEqual([]);
+        served: { plugins },
+      });
     });
   }
 }
@@ -160,7 +79,7 @@ test('a contest whose plugin is disabled says so on every page', async ({
 }) => {
   await mockApi(page, 'contestant');
   const notice =
-    'Results for this contest are unavailable while its plugin icpc is disabled.';
+    'Results for this contest are unavailable while its plugin alpha-rules is disabled.';
 
   await page.goto('/contests/3');
   await expect(page.getByText(notice)).toBeVisible();
@@ -182,7 +101,9 @@ test('a contest whose plugin is disabled says so on every page', async ({
   await page.goto('/contests/3/submissions');
   await expect(
     page
-      .getByText('Result unavailable while its contest plugin icpc is disabled')
+      .getByText(
+        'Result unavailable while its contest plugin alpha-rules is disabled',
+      )
       .first(),
   ).toBeVisible();
 });
@@ -317,7 +238,7 @@ test('a plugin failing on a server says why in the UI language, with the raw err
     localStorage.setItem('broccoli-locale', 'zh-CN'),
   );
   await mockApi(page, 'admin');
-  const raw = 'Plugin not found: print';
+  const raw = 'Plugin not found: sample-plugin';
   await page.route(/\/api\/v1\/admin\/plugins$/, (route) =>
     route.fulfill({
       json: [

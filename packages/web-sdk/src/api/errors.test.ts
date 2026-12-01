@@ -141,39 +141,42 @@ test('an already translated error is shown as it is', () => {
 
 test("an error code a plugin raised reads only from that plugin's pack", () => {
   const catalog: Record<string, string> = {
-    'icpc.apiError.NO_TEST_CASES': 'ICPC: no test cases',
+    'alpha-rules.apiError.NO_TEST_CASES': 'Alpha Rules: no test cases',
     'apiError.NO_TEST_CASES': 'Host: no test cases',
     'apiError.OPERATION_LOST': 'Host: operation lost',
     'apiError.SHARED': 'Host: shared',
   };
   const translator = { lookup: (key: string) => catalog[key] };
   assert.equal(
-    errorCodeText('icpc.NO_TEST_CASES', translator),
-    'ICPC: no test cases',
+    errorCodeText('alpha-rules.NO_TEST_CASES', translator),
+    'Alpha Rules: no test cases',
   );
   // Another plugin raising the same code without its own text reads neither
   // the first plugin's text nor the host's: the caller's generic message.
   assert.equal(
-    errorCodeText('codelink-bracket.NO_TEST_CASES', translator),
+    errorCodeText('gamma-rules.NO_TEST_CASES', translator),
     undefined,
   );
-  assert.equal(errorCodeText('ioi.SHARED', translator), undefined);
+  assert.equal(errorCodeText('beta-rules.SHARED', translator), undefined);
   // A plugin's code named like a host fault never reads as that fault.
-  assert.equal(errorCodeText('ioi.OPERATION_LOST', translator), undefined);
+  assert.equal(
+    errorCodeText('beta-rules.OPERATION_LOST', translator),
+    undefined,
+  );
   // A host code carries no plugin id.
   assert.equal(
     errorCodeText('OPERATION_LOST', translator),
     'Host: operation lost',
   );
   // No translation anywhere: the caller shows its generic message.
-  assert.equal(errorCodeText('icpc.UNKNOWN', translator), undefined);
+  assert.equal(errorCodeText('alpha-rules.UNKNOWN', translator), undefined);
   assert.equal(errorCodeText('UNKNOWN', translator), undefined);
 });
 
 test("a plugin's refusal is described from that plugin's pack only", () => {
   const catalog: Record<string, string> = {
     'apiError.withDetail': '{message} ({detail})',
-    'cooldown.apiError.COOLDOWN_ACTIVE': 'Wait {seconds}s',
+    'alpha-gate.apiError.COOLDOWN_ACTIVE': 'Wait {seconds}s',
     'apiError.COOLDOWN_ACTIVE': 'Host text',
     'apiError.PLUGIN_UNAVAILABLE': 'Busy, retrying',
     'apiError.kind.forbidden': 'Not allowed',
@@ -183,7 +186,7 @@ test("a plugin's refusal is described from that plugin's pack only", () => {
     lookup: (key: string, params?: Record<string, string | number>) =>
       catalog[key]?.replace(/\{(\w+)\}/g, (_, name) => String(params?.[name])),
   };
-  const refusal = new RequestError(429, 'cooldown.COOLDOWN_ACTIVE', 'wait', {
+  const refusal = new RequestError(429, 'alpha-gate.COOLDOWN_ACTIVE', 'wait', {
     seconds: 5,
   });
   assert.deepEqual(describeError(refusal, 'Failed', translator), {
@@ -221,7 +224,11 @@ test("an error answer carries the server's Retry-After in seconds, and nothing e
 test('an untranslated refusal of any client-error kind shows what the server said', () => {
   const said = 'Print limit reached (2 jobs per contestant)';
   for (const status of [400, 401, 403, 404, 409, 422, 429]) {
-    const refusal = new RequestError(status, 'print.LIMIT_REACHED', said);
+    const refusal = new RequestError(
+      status,
+      'sample-plugin.LIMIT_REACHED',
+      said,
+    );
     assert.equal(
       describeError(refusal, 'Could not print', translator).message,
       `Could not print (${said})`,
@@ -283,7 +290,7 @@ test('a refusal of this viewer is nothing to show; any other failure stays', () 
 test("an error that names a plugin says it by the plugin's translated name, else its id", () => {
   const catalog: Record<string, string> = {
     'apiError.PLUGIN_DISABLED': 'Enable {plugin}',
-    'plugin.icpc.name': 'ICPC',
+    'plugin.alpha-rules.name': 'Alpha Rules',
   };
   const translator = {
     locale: 'en',
@@ -293,8 +300,8 @@ test("an error that names a plugin says it by the plugin's translated name, else
   const disabled = (plugin_id: string) =>
     new RequestError(503, 'PLUGIN_DISABLED', 'off', { plugin_id });
   assert.equal(
-    describeError(disabled('icpc'), 'Failed', translator).message,
-    'Enable ICPC',
+    describeError(disabled('alpha-rules'), 'Failed', translator).message,
+    'Enable Alpha Rules',
   );
   assert.equal(
     describeError(disabled('other'), 'Failed', translator).message,

@@ -10,7 +10,7 @@ import {
   submitClosure,
 } from './submit-closure.ts';
 
-const CONTEST_OUT = { state: 'disabled', plugin_id: 'icpc' } as const;
+const CONTEST_OUT = { state: 'disabled', plugin_id: 'alpha-rules' } as const;
 const EVALUATOR = {
   plugin_id: 'batch',
   provides: 'problem_type',
@@ -21,7 +21,7 @@ test("a contest's plugin outage is the one notice under the contest", () => {
   assert.deepEqual(
     submitClosure('contest', CONTEST_OUT, {
       closed_by: {
-        plugin_id: 'icpc',
+        plugin_id: 'alpha-rules',
         provides: 'contest_type',
         reason: 'disabled',
       },
@@ -42,10 +42,10 @@ test('a disabled evaluator closes submitting in a contest and in practice', () =
 // Every state a practice problem's contest type can be out in: a state the
 // server adds fails to compile here until it is listed.
 const PRACTICE_OUTAGES = {
-  disabled: { state: 'disabled', plugin_id: 'icpc' },
-  not_loaded: { state: 'not_loaded', plugin_id: 'icpc' },
-  not_loaded_here: { state: 'not_loaded_here', plugin_id: 'icpc' },
-  served_unready: { state: 'served_unready', plugin_id: 'icpc' },
+  disabled: { state: 'disabled', plugin_id: 'alpha-rules' },
+  not_loaded: { state: 'not_loaded', plugin_id: 'alpha-rules' },
+  not_loaded_here: { state: 'not_loaded_here', plugin_id: 'alpha-rules' },
+  served_unready: { state: 'served_unready', plugin_id: 'alpha-rules' },
   unavailable: { state: 'unavailable' },
 } as const satisfies {
   [S in PluginOutage['state']]: PluginOutage & { state: S };
