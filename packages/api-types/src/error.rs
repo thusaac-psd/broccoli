@@ -192,6 +192,9 @@ host_codes! {
     ContestTypeUnavailable = "CONTEST_TYPE_UNAVAILABLE", retryable;
     ContestTypeDisabled = "CONTEST_TYPE_DISABLED", names_plugin, retryable;
     QueueOverloaded = "QUEUE_OVERLOADED", retryable;
+    /// The server's password checks are too far behind to check a sign-in
+    /// in time: the sign-in was neither checked nor counted.
+    SignInBusy = "SIGN_IN_BUSY", retryable;
     PluginUnavailable = "PLUGIN_UNAVAILABLE", retryable;
     PluginDisabled = "PLUGIN_DISABLED", names_plugin, retryable;
     StorageUnavailable = "STORAGE_UNAVAILABLE", retryable, infrastructure;

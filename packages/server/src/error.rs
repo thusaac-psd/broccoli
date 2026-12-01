@@ -161,6 +161,12 @@ pub enum AppError {
     Overloaded {
         retry_after: u64,
     },
+    /// This server's password checks are too far behind to check a sign-in
+    /// within its budget (`utils::hash::SIGN_IN_WAIT_BUDGET`); the client
+    /// retries after `retry_after` seconds. Nothing was checked or counted.
+    SignInBusy {
+        retry_after: u64,
+    },
     /// A plugin the request needs could not answer before the request's
     /// deadline: this server is too busy right now. Never a decision about
     /// the request; the client retries after [`PLUGIN_RETRY_AFTER_SECS`].
@@ -459,6 +465,13 @@ impl AppError {
                     ),
                 ),
             ),
+            AppError::SignInBusy { retry_after } => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                simple(
+                    HostCode::SignInBusy,
+                    format!("Too many sign-ins at once; retry in {retry_after} seconds"),
+                ),
+            ),
             AppError::PluginUnavailable => (
                 StatusCode::SERVICE_UNAVAILABLE,
                 simple(
@@ -636,9 +649,9 @@ impl IntoResponse for AppError {
         // the status code differs in what's "tired" - the client (429) vs
         // the service as a whole (503).
         let retry_after = match &self {
-            AppError::RateLimited { retry_after } | AppError::Overloaded { retry_after } => {
-                Some(*retry_after)
-            }
+            AppError::RateLimited { retry_after }
+            | AppError::Overloaded { retry_after }
+            | AppError::SignInBusy { retry_after } => Some(*retry_after),
             AppError::ContestTypeUnavailable(_) => Some(CONTEST_TYPE_RETRY_AFTER_SECS),
             AppError::PluginUnavailable => Some(PLUGIN_RETRY_AFTER_SECS),
             AppError::PluginDisabled(_)
