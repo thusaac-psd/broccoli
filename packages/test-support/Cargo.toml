@@ -8,6 +8,7 @@ description = "Shared harness for the server's test trees and every plugin's end
 [dependencies]
 common = { workspace = true, features = ["test-util"] }
 async-trait.workspace = true
+broccoli-api-types.workspace = true
 chrono.workspace = true
 dashmap.workspace = true
 libc = "0.2"

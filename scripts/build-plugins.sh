@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Builds every plugin in `plugins/*` that has buildable server or web assets in
-# plugin.toml, and every server test fixture plugin (a plugin.toml next to a
-# Cargo.toml under packages/server/tests). The CLI copies produced WASM modules
+# plugin.toml, and every test fixture plugin (a plugin.toml next to a
+# Cargo.toml under packages/server/tests, or under a plugin's own test crate,
+# `plugins/<plugin>/e2e`). The CLI copies produced WASM modules
 # to manifest entry paths and builds plugin frontend bundles into their
 # manifest web roots. Plugin frontends are pnpm workspace members, so one root
 # install covers them all.
@@ -63,7 +64,7 @@ while IFS= read -r -d '' manifest; do
   if [[ -f "${fixture_dir}/Cargo.toml" ]]; then
     build "${fixture_dir}"
   fi
-done < <(find "${FIXTURES_DIR}" -name target -prune -o -name plugin.toml -print0 | sort -z)
+done < <(find "${FIXTURES_DIR}" "${PLUGINS_DIR}"/*/e2e -name target -prune -o -name plugin.toml -print0 | sort -z)
 
 if [[ ${built_any} -eq 0 ]]; then
   echo "warning: no plugins with [server] or [web] entries were built" >&2

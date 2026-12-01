@@ -1738,3 +1738,57 @@ impl E2eTestApp {
         }
     }
 }
+
+/// Each kind of key a plugin names in its own packs, with the kind as its
+/// identifier keys write it (`identifier.<kind>.<key>`). A language and a
+/// checker language carry the display name their resolver registers, so no
+/// pack names them.
+const NAMED_BY_PACKS: [(broccoli_api_types::visibility::Provided, &str); 3] = [
+    (
+        broccoli_api_types::visibility::Provided::ContestType,
+        "contestType",
+    ),
+    (
+        broccoli_api_types::visibility::Provided::ProblemType,
+        "problemType",
+    ),
+    (
+        broccoli_api_types::visibility::Provided::CheckerFormat,
+        "checker",
+    ),
+];
+
+/// Asserts that every contest type, problem type and checker format
+/// `plugin_id` registers on this server has its `identifier.<kind>.<key>`
+/// text in every pack the plugin ships, so no picker or page shows a raw key
+/// in any language. Panics if the plugin registers none of them.
+pub async fn assert_provided_keys_named(app: &E2eTestApp, plugin_id: &str) {
+    let state = app.state();
+    let loaded = server::providers::Loaded::here(&state.registries).await;
+    let registry = state.plugins.get_registry().read().unwrap();
+    let entry = registry
+        .get(plugin_id)
+        .unwrap_or_else(|| panic!("{plugin_id} is not loaded"));
+
+    let mut keys = 0;
+    let mut missing = Vec::new();
+    for (kind, kind_key) in NAMED_BY_PACKS {
+        for (key, plugin_ids) in loaded.of(kind) {
+            if !plugin_ids.iter().any(|id| id == plugin_id) {
+                continue;
+            }
+            keys += 1;
+            let text = format!("identifier.{kind_key}.{key}");
+            if entry.translations.is_empty() {
+                missing.push(format!("{plugin_id} ships no pack to name {text}"));
+            }
+            for (locale, pack) in &entry.translations {
+                if pack.get(&text).is_none() {
+                    missing.push(format!("{plugin_id} ({locale}) has no {text}"));
+                }
+            }
+        }
+    }
+    assert!(keys > 0, "{plugin_id} registers no named key");
+    assert!(missing.is_empty(), "{}", missing.join("\n"));
+}

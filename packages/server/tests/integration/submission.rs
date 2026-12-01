@@ -3664,7 +3664,7 @@ mod bulk_rejudge_limits {
 
 mod standalone_submit_to_hidden_contest_problem {
     use super::*;
-    use crate::codelink_bracket::visible_problem_ids;
+    use crate::common::visible_problem_ids;
     use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter};
     use serde_json::Value;
 

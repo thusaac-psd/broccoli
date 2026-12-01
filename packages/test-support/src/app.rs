@@ -1679,3 +1679,30 @@ pub fn worker_heartbeat(intake: common::worker::Intake) -> common::worker::Heart
         intake,
     }
 }
+
+/// The real problem ids visible to `token` in the contest's problem list -
+/// the ONE HTTP path (`list_contest_problems`) that calls
+/// `kernel.fetch_visible_batch`, i.e. the one path that actually proves the
+/// host asked the plugin's `decide_visibility` and honoured the answer. A
+/// denied problem is OMITTED from the response array entirely (no
+/// placeholder), so absence from this list IS the denial signal.
+pub async fn visible_problem_ids(app: &TestApp, contest_id: i32, token: &str) -> Vec<i64> {
+    let res = app
+        .get_with_token(&routes::contest_problems(contest_id), token)
+        .await;
+    assert_eq!(
+        res.status, 200,
+        "list_contest_problems failed: {}",
+        res.text
+    );
+    res.body
+        .as_array()
+        .expect("contest problems response should be an array")
+        .iter()
+        .map(|p| {
+            p["problem_id"]
+                .as_i64()
+                .expect("each entry should carry problem_id")
+        })
+        .collect()
+}
