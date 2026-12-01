@@ -378,15 +378,16 @@ fn operation_wait<'a>(
 pub(crate) fn operation_result_of(task: TaskResult) -> OperationResult {
     match serde_json::from_value::<OperationResult>(task.output) {
         Ok(result) => result,
-        Err(_) => {
-            OperationResult {
-                success: false,
-                task_results: Default::default(),
-                error: Some(task.error.unwrap_or_else(|| {
-                    format!("operation {} ended without a result", task.task_id)
-                })),
-            }
-        }
+        Err(unread) => OperationResult {
+            success: false,
+            task_results: std::collections::HashMap::new(),
+            error: Some(task.error.unwrap_or_else(|| {
+                format!(
+                    "operation {} ended without a result: {unread}",
+                    task.task_id
+                )
+            })),
+        },
     }
 }
 
