@@ -4797,7 +4797,9 @@ dependencies = [
 name = "plugin-e2e-support"
 version = "0.0.0"
 dependencies = [
+ "stress-test",
  "test-support",
+ "tokio",
 ]
 
 [[package]]
