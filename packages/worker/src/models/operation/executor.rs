@@ -131,7 +131,9 @@ impl OperationTaskExecutor {
         );
         let sandbox_manager =
             Self::sandbox_manager_from_config(Some(config), Some(metrics.clone()));
-        let (file_cacher, task_cache) = Self::caching_from_config(config, metrics.clone()).await?;
+        let timed_runs = super::timed_runs::TimedRuns::default();
+        let (file_cacher, task_cache) =
+            Self::caching_from_config(config, metrics.clone(), timed_runs.clone()).await?;
         let cache_leader = Self::cache_leader_from_config(config);
         let follower_poll = Duration::from_millis(config.worker.cache_follower_poll_interval_ms);
         let follower_max_wait = Duration::from_secs(config.worker.cache_follower_max_wait_secs);
@@ -149,11 +151,13 @@ impl OperationTaskExecutor {
                     follower_poll_interval: follower_poll,
                     follower_max_wait,
                     toolchain_fingerprint: fingerprint,
+                    program_hashes: Default::default(),
                 },
                 metrics,
             )
             .with_tools_dir(tools_dir)
-            .with_box_ids(box_ids),
+            .with_box_ids(box_ids)
+            .with_timed_runs(timed_runs),
             reported_missing: Default::default(),
         })
     }
@@ -323,9 +327,11 @@ impl OperationTaskExecutor {
         metrics: common::metrics::Metrics,
         tools_dir: Option<PathBuf>,
     ) -> Result<Self> {
+        let timed_runs = super::timed_runs::TimedRuns::default();
         let file_cacher = BlobStoreFileCacher::new(blob_store, cache_dir, 1_000_000_000, None)
             .await
-            .map_err(anyhow::Error::msg)?;
+            .map_err(anyhow::Error::msg)?
+            .with_timed_runs(timed_runs.clone());
         Ok(Self {
             operation_executor: OperationHandler::new(
                 sandbox_manager,
@@ -334,7 +340,8 @@ impl OperationTaskExecutor {
                 toolchain_fingerprint::ToolchainFingerprint::Known(String::new()),
                 metrics,
             )
-            .with_tools_dir(tools_dir),
+            .with_tools_dir(tools_dir)
+            .with_timed_runs(timed_runs),
             reported_missing: Default::default(),
         })
     }
@@ -376,6 +383,7 @@ impl OperationTaskExecutor {
     async fn caching_from_config(
         config: &WorkerAppConfig,
         metrics: common::metrics::Metrics,
+        timed_runs: super::timed_runs::TimedRuns,
     ) -> Result<(Arc<dyn FileCacher>, Box<dyn TaskCacheStore>)> {
         let blob_store_config = config.storage.blob_store.clone();
         let cache_dir = config.storage.cache_dir.clone();
@@ -427,7 +435,7 @@ impl OperationTaskExecutor {
         )
         .await
         {
-            Ok(cacher) => Arc::new(cacher),
+            Ok(cacher) => Arc::new(cacher.with_timed_runs(timed_runs)),
             Err(e) => {
                 error!(
                     error = %e,

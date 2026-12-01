@@ -60,6 +60,68 @@ async fn link_or_copy(src: &Path, dest: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Whether a blob is fetched for a task about to run or ahead of one.
+#[derive(Clone, Copy)]
+enum Ahead {
+    /// The task needs it now: its own run is not timed yet.
+    ForItsTask,
+    /// Fetched while another task's run may be timed (a read-ahead, a contest
+    /// pre-warm): it copies and hashes only between runs.
+    OfItsTask,
+}
+
+/// Copy `reader` to `writer` in chunks, each only while no run is timed when
+/// `quiet` is given: during a run the bytes wait in the socket's buffer.
+async fn copy_between_runs<R, W>(
+    reader: &mut R,
+    writer: &mut W,
+    quiet: Option<&super::timed_runs::TimedRuns>,
+) -> std::io::Result<u64>
+where
+    R: tokio::io::AsyncRead + Unpin + ?Sized,
+    W: tokio::io::AsyncWrite + Unpin + ?Sized,
+{
+    let Some(runs) = quiet else {
+        return tokio::io::copy(reader, writer).await;
+    };
+    let mut buf = vec![0u8; 64 * 1024];
+    let mut total = 0u64;
+    loop {
+        runs.quiet().await;
+        let n = reader.read(&mut buf).await?;
+        if n == 0 {
+            return Ok(total);
+        }
+        runs.quiet().await;
+        writer.write_all(&buf[..n]).await?;
+        total += n as u64;
+    }
+}
+
+/// [`hash_file`], each chunk only while no run is timed when `quiet` is given.
+async fn hash_file_between_runs(
+    src: &Path,
+    quiet: Option<&super::timed_runs::TimedRuns>,
+) -> std::io::Result<ContentHash> {
+    let Some(runs) = quiet else {
+        return hash_file(src).await;
+    };
+    let mut file = tokio::fs::File::open(src).await?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        runs.quiet().await;
+        let n = file.read(&mut buf).await?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    let mut bytes = [0u8; 32];
+    bytes.copy_from_slice(&hasher.finalize());
+    Ok(ContentHash::from_bytes(bytes))
+}
+
 /// Compute SHA-256 of `src` by streaming. Avoids loading the whole file.
 async fn hash_file(src: &Path) -> std::io::Result<ContentHash> {
     let mut file = tokio::fs::File::open(src).await?;
@@ -200,6 +262,9 @@ pub struct BlobStoreFileCacher {
     index: std::sync::Mutex<CacheIndex>,
     fetch_locks: std::sync::Mutex<std::collections::HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     metrics: Option<Metrics>,
+    /// The machine's timed runs: a fetch ahead of its task ([`FileCacher::warm`])
+    /// copies and hashes only while none is timed.
+    timed_runs: super::timed_runs::TimedRuns,
 }
 
 /// Which blobs the cache directory holds, by recency, and their total size,
@@ -304,6 +369,7 @@ impl BlobStoreFileCacher {
             index: std::sync::Mutex::new(index),
             fetch_locks: std::sync::Mutex::new(std::collections::HashMap::new()),
             metrics,
+            timed_runs: super::timed_runs::TimedRuns::default(),
         };
 
         // Reflect the initial scanned-on-disk size into the live gauge so
@@ -392,12 +458,28 @@ impl BlobStoreFileCacher {
         }
     }
 
+    /// Fetch ahead only between the runs `runs` times, the runs of the handler
+    /// this cacher fills sandboxes for.
+    pub fn with_timed_runs(mut self, runs: super::timed_runs::TimedRuns) -> Self {
+        self.timed_runs = runs;
+        self
+    }
+
     /// Ensure the blob `hash` is present in the local cache, fetching it from the
     /// blob store on a miss. Returns bytes fetched (0 on a cache hit). Shared by
     /// `fetch_to_path` (which then links the cached file to a dest) and `warm`
     /// (cache-only, no dest). Concurrent callers for the same hash coalesce on
     /// the per-hash fetch lock.
-    async fn ensure_cached(&self, hash: &ContentHash, hash_hex: &str) -> Result<u64, String> {
+    async fn ensure_cached(
+        &self,
+        hash: &ContentHash,
+        hash_hex: &str,
+        ahead: Ahead,
+    ) -> Result<u64, String> {
+        let quiet = match ahead {
+            Ahead::OfItsTask => Some(&self.timed_runs),
+            Ahead::ForItsTask => None,
+        };
         let cached = self.cache_path(hash_hex);
 
         if cached.exists() {
@@ -447,7 +529,7 @@ impl BlobStoreFileCacher {
             .await
             .map_err(|e| e.to_string())?;
 
-        let file_size = tokio::io::copy(&mut reader, &mut temp_file)
+        let file_size = copy_between_runs(&mut reader, &mut temp_file, quiet)
             .await
             .map_err(|e| {
                 let temp_path_clone = temp_path.clone();
@@ -472,7 +554,7 @@ impl BlobStoreFileCacher {
         // and return a transient error so the task layer retries the fetch
         // rather than poisoning the cache. Re-hashing is cheap next to the
         // network fetch it guards.
-        match hash_file(&temp_path).await {
+        match hash_file_between_runs(&temp_path, quiet).await {
             Ok(actual) if actual == *hash => {}
             Ok(actual) => {
                 let _ = tokio::fs::remove_file(&temp_path).await;
@@ -513,7 +595,8 @@ impl FileCacher for BlobStoreFileCacher {
 
         // Ensure the blob is cached (fetching on a miss, coalescing concurrent
         // fetches of the same hash), then materialize it to `dest`.
-        self.ensure_cached(&hash, &hash_hex).await?;
+        self.ensure_cached(&hash, &hash_hex, Ahead::ForItsTask)
+            .await?;
 
         // link_or_copy uses hard_link when the cached file is already world-
         // readable (common path), and falls back to read+write with explicit
@@ -527,7 +610,8 @@ impl FileCacher for BlobStoreFileCacher {
             // re-materializes the blob and re-records the LRU entry) and retry.
             // A second ENOENT is a real fault and propagates.
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                self.ensure_cached(&hash, &hash_hex).await?;
+                self.ensure_cached(&hash, &hash_hex, Ahead::ForItsTask)
+                    .await?;
                 link_or_copy(&self.cache_path(&hash_hex), dest)
                     .await
                     .map_err(|e| {
@@ -543,7 +627,7 @@ impl FileCacher for BlobStoreFileCacher {
     async fn warm(&self, content_hash: &str) -> Result<u64, String> {
         let hash = ContentHash::from_hex(content_hash).map_err(|e| e.to_string())?;
         let hash_hex = hash.to_hex();
-        self.ensure_cached(&hash, &hash_hex).await
+        self.ensure_cached(&hash, &hash_hex, Ahead::OfItsTask).await
     }
 
     #[tracing::instrument(name = "file_cacher_upload", skip(self, src), fields(src = %src.display()))]

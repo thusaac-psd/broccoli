@@ -50,10 +50,133 @@ pub fn default_probes() -> &'static [Probe] {
             command: "javac",
             args: &["-version"],
         },
+        // The C library every compiled program links against.
+        Probe {
+            name: "libc",
+            command: "ldd",
+            args: &["--version"],
+        },
+        // The C++ runtime a C++ program links against: the file the
+        // compiler links, named by its full versioned path.
+        Probe {
+            name: "libstdc++",
+            command: "sh",
+            args: &["-c", "readlink -f \"$(g++ -print-file-name=libstdc++.so)\""],
+        },
+        Probe {
+            name: "rustc",
+            command: "rustc",
+            args: &["--version"],
+        },
+        Probe {
+            name: "go",
+            command: "go",
+            args: &["version"],
+        },
+        Probe {
+            name: "kotlinc",
+            command: "kotlinc",
+            args: &["-version"],
+        },
+        Probe {
+            name: "pypy3",
+            command: "pypy3",
+            args: &["--version"],
+        },
     ]
 }
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// The contents of the program a step's `argv[0]` runs, by path, so a cache
+/// key names the very compiler that produced its outputs whatever language
+/// it is: a version flag only covers the toolchains [`default_probes`] lists.
+/// Hashed once per file version (device, inode, size, modification time).
+#[derive(Default)]
+pub struct ProgramHashes(
+    std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, (FileVersion, String)>>,
+);
+
+type FileVersion = (u64, u64, u64, i64, i64);
+
+/// Where a sandboxed step finds a program named without a path.
+const PROGRAM_PATH: &[&str] = &[
+    "/usr/local/sbin",
+    "/usr/local/bin",
+    "/usr/sbin",
+    "/usr/bin",
+    "/sbin",
+    "/bin",
+];
+
+impl ProgramHashes {
+    /// The content hash of the program `argv0` names, following symlinks;
+    /// `argv0` itself when no such file exists here.
+    pub async fn of(&self, argv0: &str) -> String {
+        let Some(path) = resolve(argv0) else {
+            return format!("unresolved:{argv0}");
+        };
+        let Ok(meta) = std::fs::metadata(&path) else {
+            return format!("unresolved:{argv0}");
+        };
+        use std::os::unix::fs::MetadataExt;
+        let version = (
+            meta.dev(),
+            meta.ino(),
+            meta.size(),
+            meta.mtime(),
+            meta.mtime_nsec(),
+        );
+        if let Some((seen, hash)) = self.0.lock().unwrap_or_else(|p| p.into_inner()).get(&path)
+            && *seen == version
+        {
+            return hash.clone();
+        }
+        let hashed = {
+            let path = path.clone();
+            tokio::task::spawn_blocking(move || -> std::io::Result<String> {
+                use sha2::{Digest, Sha256};
+                use std::io::Read;
+                let mut file = std::fs::File::open(&path)?;
+                let mut hasher = Sha256::new();
+                let mut buf = vec![0u8; 64 * 1024];
+                loop {
+                    let n = file.read(&mut buf)?;
+                    if n == 0 {
+                        break;
+                    }
+                    hasher.update(&buf[..n]);
+                }
+                Ok(hex::encode(hasher.finalize()))
+            })
+            .await
+        };
+        match hashed {
+            Ok(Ok(hash)) => {
+                self.0
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .insert(path, (version, hash.clone()));
+                hash
+            }
+            _ => format!("unreadable:{}", path.display()),
+        }
+    }
+}
+
+/// The file `argv0` runs: itself when it names a path, else the first match
+/// in [`PROGRAM_PATH`]; symlinks resolved.
+fn resolve(argv0: &str) -> Option<std::path::PathBuf> {
+    let candidate = if argv0.contains('/') {
+        std::path::PathBuf::from(argv0)
+    } else {
+        PROGRAM_PATH
+            .iter()
+            .map(|dir| std::path::Path::new(dir).join(argv0))
+            .find(|p| p.is_file())?
+    };
+    std::fs::canonicalize(candidate).ok()
+}
 
 /// The toolchains this worker compiles with, as far as its probes could tell.
 /// Part of every compile-cache key, so two workers share compiled artifacts
@@ -229,6 +352,33 @@ async fn probe_one(probe: &Probe) -> ProbeOutcome {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_program_hash_follows_the_file_argv0_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("cc");
+        std::fs::write(&program, "version one").unwrap();
+        let hashes = ProgramHashes::default();
+        let argv0 = program.to_str().unwrap();
+        let first = hashes.of(argv0).await;
+        assert_eq!(
+            hashes.of(argv0).await,
+            first,
+            "the same file, the same hash"
+        );
+        // Another compiler at the same path, as an upgrade leaves it.
+        std::fs::remove_file(&program).unwrap();
+        std::fs::write(&program, "version two").unwrap();
+        assert_ne!(hashes.of(argv0).await, first);
+        assert_eq!(
+            hashes.of("no-such-program-here").await,
+            "unresolved:no-such-program-here"
+        );
+        assert!(
+            !hashes.of("sh").await.starts_with("unresolved"),
+            "found on the path"
+        );
+    }
 
     #[tokio::test]
     async fn compute_returns_nonempty_for_empty_probe_list() {

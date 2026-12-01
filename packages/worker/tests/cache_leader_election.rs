@@ -297,6 +297,7 @@ async fn build_test_handler(
                 "deterministic-test-fingerprint".to_string(),
             )
             .into(),
+            program_hashes: Default::default(),
         },
         metrics,
     )
