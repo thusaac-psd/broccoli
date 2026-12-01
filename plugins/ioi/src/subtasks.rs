@@ -150,39 +150,7 @@ fn score_subtask_with_index(
             (ratio, members.weight(key))
         })
         .collect();
-    let score = if resolved.is_empty() {
-        0.0
-    } else {
-        match def.scoring_method {
-            SubtaskScoringMethod::GroupMin => {
-                if resolved.iter().all(|(score, _)| *score >= 1.0) {
-                    def.max_score
-                } else {
-                    0.0
-                }
-            }
-            SubtaskScoringMethod::Sum => {
-                let mut total_weight = 0.0;
-                let mut weighted_sum = 0.0;
-                for (score, weight) in &resolved {
-                    if *weight <= 0.0 {
-                        continue;
-                    }
-                    total_weight += weight;
-                    weighted_sum += score * weight;
-                }
-                if total_weight > 0.0 {
-                    def.max_score * (weighted_sum / total_weight)
-                } else {
-                    0.0
-                }
-            }
-            SubtaskScoringMethod::GroupMul => {
-                let product: f64 = resolved.iter().map(|(score, _)| score).product();
-                def.max_score * product
-            }
-        }
-    };
+    let score = def.scoring_method.score(def.max_score, &resolved);
 
     SubtaskResult {
         name: def.name.clone(),
@@ -459,12 +427,30 @@ mod tests {
         assert_eq!(result.score, 30.0);
     }
 
+    /// Every method over three equal-weight members: all pass, one scoring
+    /// half, one scoring zero. `group_min` is CMS GroupMin (the lowest
+    /// member's share), `all_or_nothing` scores only when every member
+    /// passes.
     #[test]
-    fn group_min_one_fail() {
-        let def = make_def(SubtaskScoringMethod::GroupMin, 30.0, vec!["1", "2", "3"]);
-        let (cases, s) = scored(&def, &[("1", 1.0), ("2", 0.5), ("3", 1.0)]);
-        let result = score_subtask(&def, &cases, &s);
-        assert_eq!(result.score, 0.0);
+    fn every_method_scores_all_pass_one_partial_and_one_zero() {
+        use SubtaskScoringMethod::*;
+        let cases: [(SubtaskScoringMethod, [f64; 3]); 4] = [
+            (GroupMin, [30.0, 15.0, 0.0]),
+            (AllOrNothing, [30.0, 0.0, 0.0]),
+            (Sum, [30.0, 25.0, 20.0]),
+            (GroupMul, [30.0, 15.0, 0.0]),
+        ];
+        for (method, [all_pass, one_partial, one_zero]) in cases {
+            let def = make_def(method, 30.0, vec!["1", "2", "3"]);
+            for (middle, expected) in [(1.0, all_pass), (0.5, one_partial), (0.0, one_zero)] {
+                let (tcs, s) = scored(&def, &[("1", 1.0), ("2", middle), ("3", 1.0)]);
+                assert_eq!(
+                    score_subtask(&def, &tcs, &s).score,
+                    expected,
+                    "{method:?} with a member at {middle}"
+                );
+            }
+        }
     }
 
     #[test]

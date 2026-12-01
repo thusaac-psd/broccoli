@@ -176,9 +176,9 @@ max_length = 50
 [config.task.properties.subtasks.items.properties.scoring_method]
 type = "string"
 title = "Scoring Method"
-description = "How a subtask scores from its tests: all must pass for any score, a share weighted by the tests' points, or the product of the tests' scores"
-enum = ["group_min", "sum", "group_mul"]
-enum_titles = ["All tests must pass (all-or-nothing)", "Sum", "Product of the group"]
+description = "How a subtask scores from its tests: the lowest test's share of the points, full points only when every test passes, a share weighted by the tests' points, or the product of the tests' shares"
+enum = ["group_min", "all_or_nothing", "sum", "group_mul"]
+enum_titles = ["Lowest test's share (CMS GroupMin)", "All tests must pass (all-or-nothing)", "Sum", "Product of the group"]
 default = "group_min"
 
 [config.task.properties.subtasks.items.properties.max_score]

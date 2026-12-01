@@ -78,12 +78,83 @@ pub enum TokenMode {
     Regenerating,
 }
 
+/// How a subtask scores from its members' score ratios. Each method owns
+/// both its score (`score`) and when one member settles the subtask so its
+/// remaining members need no judging (`settled_by`), so the two never
+/// disagree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SubtaskScoringMethod {
+    /// CMS GroupMin: the max score times the lowest member's ratio.
     GroupMin,
+    /// The max score only when every member scores in full, else 0.
+    AllOrNothing,
+    /// The max score times the members' ratios averaged by their weights.
     Sum,
+    /// The max score times the product of the members' ratios.
     GroupMul,
+}
+
+impl SubtaskScoringMethod {
+    /// Every method, in the order the manifest offers them.
+    pub const ALL: [Self; 4] = [
+        Self::GroupMin,
+        Self::AllOrNothing,
+        Self::Sum,
+        Self::GroupMul,
+    ];
+
+    /// The score of a subtask worth `max_score` whose members scored
+    /// `members`, each as (ratio, weight). A subtask with no member scores 0.
+    pub fn score(self, max_score: f64, members: &[(f64, f64)]) -> f64 {
+        if members.is_empty() {
+            return 0.0;
+        }
+        let ratios = members.iter().map(|(ratio, _)| *ratio);
+        match self {
+            Self::GroupMin => max_score * ratios.fold(f64::INFINITY, f64::min),
+            Self::AllOrNothing => {
+                if members.iter().all(|(ratio, _)| *ratio >= 1.0) {
+                    max_score
+                } else {
+                    0.0
+                }
+            }
+            Self::Sum => {
+                let (total_weight, weighted_sum) = members
+                    .iter()
+                    .filter(|(_, weight)| *weight > 0.0)
+                    .fold((0.0, 0.0), |(total, sum), (ratio, weight)| {
+                        (total + weight, sum + ratio * weight)
+                    });
+                if total_weight > 0.0 {
+                    max_score * (weighted_sum / total_weight)
+                } else {
+                    0.0
+                }
+            }
+            Self::GroupMul => max_score * ratios.product::<f64>(),
+        }
+    }
+
+    /// Whether one member scoring `ratio` settles the subtask at 0 whatever
+    /// its other members score, so they need no judging for it: a zero for
+    /// `group_min` and `group_mul` (a partial ratio can still be lowered, a
+    /// zero cannot be raised), anything below full for `all_or_nothing`,
+    /// never for `sum`.
+    pub fn settled_by(self, ratio: f64) -> bool {
+        match self {
+            Self::GroupMin | Self::GroupMul => ratio <= 0.0,
+            Self::AllOrNothing => ratio < 1.0,
+            Self::Sum => false,
+        }
+    }
+
+    /// Whether any member can settle the subtask early: a member scoring
+    /// nothing is the one every method that settles at all settles on.
+    pub fn can_settle_early(self) -> bool {
+        self.settled_by(0.0)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -165,6 +236,33 @@ mod tests {
     use super::*;
     use broccoli_server_sdk::Host;
     use serde_json::json;
+
+    /// The manifest offers exactly the methods scoring knows, by the names
+    /// they are stored under, and `ALL` lists every variant (the match fails
+    /// to compile when one is added).
+    #[test]
+    fn the_manifest_offers_every_scoring_method_and_only_those() {
+        for method in SubtaskScoringMethod::ALL {
+            match method {
+                SubtaskScoringMethod::GroupMin
+                | SubtaskScoringMethod::AllOrNothing
+                | SubtaskScoringMethod::Sum
+                | SubtaskScoringMethod::GroupMul => {}
+            }
+        }
+        let manifest = include_str!("../plugin.toml");
+        let section = manifest
+            .split("[config.task.properties.subtasks.items.properties.scoring_method]")
+            .nth(1)
+            .expect("the scoring method field");
+        let line = section
+            .lines()
+            .find_map(|line| line.strip_prefix("enum = "))
+            .expect("its enum");
+        let offered: Vec<SubtaskScoringMethod> =
+            serde_json::from_str(line).expect("the enum names stored methods");
+        assert_eq!(offered, SubtaskScoringMethod::ALL);
+    }
 
     #[test]
     fn a_partial_contest_config_reads_with_the_schema_defaults() {

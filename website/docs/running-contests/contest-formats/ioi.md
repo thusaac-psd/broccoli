@@ -22,7 +22,7 @@ name, a scoring method, a max score, and the test labels it covers.
 | Key              | Default | Meaning                                    |
 | ----------------- | ------- | ------------------------------------------- |
 | `name`            | Subtask | label shown to contestants                  |
-| `scoring_method`  | group_min | group_min, sum, or group_mul               |
+| `scoring_method`  | group_min | group_min, all_or_nothing, sum, or group_mul |
 | `max_score`       | 100     | points the subtask is worth in full          |
 | `test_cases`      | empty   | labels of the test cases the subtask covers  |
 
@@ -32,17 +32,21 @@ labels the same way, so they always agree on which test cases it covers. Saving
 the config fails when a label names no test case, or names more than one (one
 test case's label is another's ID). When a test data change forced through
 (`force=true`) leaves such a label behind, that entry counts as a failed test
-worth 0 points: it fails a `group_min` or `group_mul` subtask, and adds nothing
+worth 0 points: it fails a `group_min`, `all_or_nothing` or `group_mul` subtask, and adds nothing
 to a `sum` subtask, which the subtask's other tests score as if it were not
 there. The problem's config issues list the entry until the config is fixed.
 
-- `group_min` (shown as "All tests must pass (all-or-nothing)"), the subtask
-  scores its full max score only when every test in it passes, otherwise it
-  scores zero. This is stricter than CMS GroupMin, which scales the subtask by
-  its lowest test outcome, so a subtask with a half scoring test lands on zero
-  here and on half under CMS. A task ported from CMS whose tests award partial
-  scores keeps them with `sum`, or multiplied together with `group_mul`.
-  Once one of its tests fails, the subtask's remaining tests are not judged.
+- `group_min` (shown as "Lowest test's share (CMS GroupMin)"), the subtask
+  scores its max score times its lowest test's share, as CMS GroupMin does: a
+  subtask whose tests all pass scores in full, one whose weakest test scores
+  half scores half. A task ported from CMS with partial-score tests scores as
+  it did there. Once one of its tests scores zero, the subtask's remaining
+  tests are not judged; a partial score does not stop it, since a later test
+  can still score lower.
+- `all_or_nothing` (shown as "All tests must pass (all-or-nothing)"), the
+  subtask scores its full max score only when every test in it scores in
+  full, otherwise zero. Once one of its tests scores less than full, the
+  subtask's remaining tests are not judged.
 - `sum`, the subtask gives partial credit in proportion to the tests that
   pass, weighted by each test's own point value.
 - `group_mul`, the subtask multiplies the per test fractions together, so one
