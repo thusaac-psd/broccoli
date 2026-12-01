@@ -59,10 +59,15 @@ never decides what happens to a cheap visibility query.
   such as a participant's own scoreboard row, runs as many calls at once as
   its kind's cap allows, while calls running guest code still stop at half the
   tokens. A parked call resumes ahead of queued calls whatever its lane holds.
-- One plugin's `Route` calls together, over all its routes, hold at most
+  A lane also admits at most `Capacity::lane_admitted_cap` calls, half its
+  kind's cap (at least `lane_cap`), parked or running, so one function whose
+  calls all wait on a slow database leaves the other half of its kind's cap
+  to every other function.
+- One plugin's `Route` and `Write` calls together, over all its routes, hold at most
   `Capacity::plugin_cap` tokens, `max(1, C - 2)`. With three or more
   tokens a plugin with many slow routes always leaves one token for the host's
-  `Request` calls and one for another plugin's routes. With two tokens its
+  `Request` calls and one for another plugin's routes, however many of its
+  calls are writes. With two tokens its
   routes hold at most one and the other is shared, host calls first. A
   plugin's `Request` work (its visibility querier, its request hooks) is not
   counted here: the host makes those calls for the core API, and its own lanes
@@ -84,12 +89,16 @@ never decides what happens to a cheap visibility query.
   or function it reaches: a submission's `before_submission` hooks and
   visibility queries, a plugin route answering a `POST`. The request scope
   decides it (`server::request_call`), so no call site names a plugin. A
-  `Write` call takes a freed interactive token ahead of every `Request` and
-  `Route` call, queues in lanes of its own, so reads of the same function never
-  fill its lane, and is never shed: it waits for a token until its deadline.
-  However many people poll a scoreboard, a person's action runs as soon as one
-  guest finishes, and a submission at the contest's last second is not
-  refused while the server has CPU for it.
+  `Write` call queues in lanes of its own, so reads of the same function never
+  fill its lane, and takes a freed interactive token ahead of every `Request`
+  and `Route` call while writes hold fewer than
+  `Capacity::write_priority_cap` tokens (half the interactive share); past it
+  writes queue behind reads, so a flood of writes (a script pressing Print)
+  always leaves reads their share. A write lane's queue holds at most
+  `WRITE_QUEUE_PER_LANE_CAP` (4) times `lane_cap` calls; a call past it is
+  shed at once. Otherwise a write is never shed for its expected wait: a
+  person's action runs as soon as a guest frees, and a submission at the
+  contest's last second is not refused while the server has CPU for it.
 - Background calls are never shed and queue until their deadline.
 
 Every admitted call holds one guest thread until it returns, parked or not,
