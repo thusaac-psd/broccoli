@@ -587,7 +587,7 @@ async fn an_applied_earlier_judgement_scores_what_it_was_judged_with() {
         )
         .await;
     assert_eq!(res.status, 200, "{}", res.text);
-    let judged = app.wait_for_submission_terminal(sub_id, &admin, 60).await;
+    let judged = app.wait_for_rejudge_applied(sub_id, &admin, 60).await;
     assert_eq!(judged.body["status"], "Judged", "{}", judged.text);
     app.judging_idle().await;
     assert_ne!(current_judgement(&app, sub_id).await.id, first.id);

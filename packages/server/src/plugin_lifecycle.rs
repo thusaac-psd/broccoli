@@ -3023,11 +3023,9 @@ mod tests {
         testcontainers::ContainerAsync<testcontainers_modules::postgres::Postgres>,
         common::db::DatabaseConnection,
     ) {
-        use testcontainers::ImageExt;
         use testcontainers::runners::AsyncRunner;
 
-        let container = testcontainers_modules::postgres::Postgres::default()
-            .with_tag("17-alpine")
+        let container = common::test_util::postgres_image()
             .start()
             .await
             .expect("start postgres");
@@ -3691,11 +3689,9 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn replicas_registering_the_same_plugins_together_never_deadlock() {
         use sea_orm::TransactionTrait;
-        use testcontainers::ImageExt;
         use testcontainers::runners::AsyncRunner;
 
-        let container = testcontainers_modules::postgres::Postgres::default()
-            .with_tag("17-alpine")
+        let container = common::test_util::postgres_image()
             .start()
             .await
             .expect("start postgres");

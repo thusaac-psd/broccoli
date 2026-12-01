@@ -1150,6 +1150,13 @@ impl E2eTestApp {
                 state.clone(),
                 server_id.clone(),
                 0,
+                claim_cancel_rx.clone(),
+            ));
+            // As in production: a rejudge that finished on any path replaces
+            // the result it runs beside.
+            tokio::spawn(server::dispatcher::apply_when_final::run(
+                state.clone(),
+                server_id.clone(),
                 claim_cancel_rx,
             ));
 
@@ -1885,6 +1892,55 @@ impl E2eTestApp {
                 res.text
             );
 
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+    }
+
+    /// Waits until the submission's latest judgement, the one its last
+    /// rejudge opened, is its current one and the submission shows its
+    /// result, and returns the submission. A rejudge of a submission that
+    /// shows a result keeps showing that result until the new judgement is
+    /// final, so waiting for a terminal status alone would read the old one.
+    pub async fn wait_for_rejudge_applied(
+        &self,
+        submission_id: i32,
+        token: &str,
+        timeout_secs: u64,
+    ) -> TestResponse {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(timeout_secs);
+        loop {
+            let judgements = self
+                .get_with_token(
+                    &format!("/api/v1/submissions/{submission_id}/judgements"),
+                    token,
+                )
+                .await;
+            assert_eq!(
+                judgements.status, 200,
+                "Failed to list judgements: {}",
+                judgements.text
+            );
+            let latest_is_current = judgements
+                .body
+                .as_array()
+                .and_then(|all| all.iter().max_by_key(|j| j["version"].as_i64()))
+                .is_some_and(|j| j["is_current"].as_bool() == Some(true));
+            let res = self
+                .get_with_token(&format!("/api/v1/submissions/{submission_id}"), token)
+                .await;
+            assert_eq!(res.status, 200, "Failed to get submission: {}", res.text);
+            let status = res.body["status"].as_str().unwrap_or("");
+            if latest_is_current && matches!(status, "Judged" | "CompilationError" | "SystemError")
+            {
+                return res;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "Submission {submission_id}'s rejudge was not applied within {timeout_secs}s. \
+                 Judgements: {}, submission: {}",
+                judgements.text,
+                res.text
+            );
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
     }

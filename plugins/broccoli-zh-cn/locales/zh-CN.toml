@@ -1403,6 +1403,7 @@
 'apiError.MAX_RETRIES_EXCEEDED' = "某个操作在所有重试中均失败。"
 'apiError.REDELIVERY_EXHAUSTED' = "领取该任务的每台评测机都在完成前停止了。"
 'apiError.DESERIALIZATION_ERROR' = "无法读取一条排队的消息。"
+'apiError.REJUDGE_FAILED' = "重新评测因系统错误失败，因此该提交保留原有结果。请排除原因后再次重新评测。"
 'apiError.PLUGIN_NOT_READY' = "插件尚未就绪，请稍后重试。"
 'apiError.PLUGIN_LOAD_FAILED' = "无法加载该插件。请检查插件包后重试。"
 'apiError.PLUGIN_REJECTED' = "插件拒绝了此请求。"

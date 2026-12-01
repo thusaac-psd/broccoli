@@ -28,6 +28,7 @@ current judgement from the moment it exists.
 | exhaust | in flight | `SystemError` (finalized), dead-lettered | `reclaim_abandoned` |
 | system-error retry | finalized `SystemError` that does not stand, current | `Queued`, new epoch | `retry_system_errors` |
 | confirm | finalized `SystemError` that does not stand, current, budget spent | stands, shown on the submission | `retry_system_errors` |
+| apply when final | finalized replacement of a shown result | current, shown on the submission | `apply_when_final` |
 
 Only the claim fiber moves work into flight, so the in-flight cap and
 dispatcher admission apply to first dispatches and retries alike. Every
@@ -233,6 +234,58 @@ A viewer whose submission the plugin governs sees its outcome withheld under
 the contest's `plugin_outage`; staff see it `Queued`. Once the plugin is
 enabled, the next claim pass (at most the claim fiber's 1 s fallback tick
 later) takes the parked work.
+
+## A rejudge replaces a result once it is final
+
+A rejudge applied immediately (`apply_immediately`, the default) of a
+submission that shows a result (its current judgement is final and the
+submission shows it at a terminal status) does not touch that result. The new
+judgement runs beside it, not current, marked `apply_when_final`, so every
+board and plugin keeps reading the result it replaces: the submission row
+stays terminal, and the current judgement, which plugins join their own
+results on, stays the old one. Once the new judgement is final, one
+transaction makes it current and projects it (`apply_when_final`, through
+`apply_judgement`), and its after-judging hooks fire as for an applied
+judgement. A system error the system-error retry may still take back is not
+final: the retry decides a replacement as it decides a current judgement.
+
+The dispatch that finishes the judgement applies it at once. A dispatcher
+fiber applies every other final replacement within one scan (5 s), whatever
+path finalized it: the reaper's exhaustion, a confirmed system error, or a
+replica that stopped before applying it. Every replica's fiber and the
+dispatch may try one replacement at once: each locks the submission first, in
+a statement of its own, then claims the replacement with a write that reads
+it as it is under the lock, so one applies it and any other finds nothing.
+`apply_judgement` refuses a judgement that is current already, so a result is
+never applied, nor its hooks fired, twice.
+
+A later rejudge supersedes a replacement still waiting, and so does an
+admin's apply of another judgement; a replacement an admin applies no longer
+waits. A replacement judged on inputs the problem has changed since is queued
+again at a fresh epoch, to be judged on the current inputs, and still replaces
+the result once it is final. A system error is no verdict: a replacement whose
+system error stands (once the system-error retry has spent its budget, or at
+once for an error that always stands) is withdrawn instead of applied. The
+result it would have replaced stays current, the replacement stays in the
+version history, and it is dead-lettered as `REJUDGE_FAILED` under its
+judgement, so an admin sees that the rejudge failed for the submission. Applying a replacement resolves its own dead
+letter, filed if it spent its retries before it was judged. A rejudge of a
+submission still being judged has no result to keep: it becomes current at
+once and supersedes the attempt in flight.
+
+The claim takes a replacement in arrival order beside live submissions,
+before deferred rejudges (`idx_submission_judgement_claim` is on
+`(is_current OR apply_when_final) DESC, created_at`), so a rejudge during a
+busy contest is judged as soon as a new submission would be.
+
+While a replacement waits, the result it replaces may still change: the
+server SDK's `contest::results_may_change_in` holds for it, so a board after
+the contest keeps reporting itself live until the replacement applies. It finds
+the waiting replacements through the partial index on `apply_when_final`, so
+it reads only those, not every submission of the contest.
+
+A deferred rejudge (`apply_immediately: false`) runs beside the current
+judgement in the same way until an admin applies it.
 
 ## The submission row is a cache
 
