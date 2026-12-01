@@ -34,7 +34,7 @@ pub fn write(dir: &Path, answer: &ProblemSamplesResponse) -> anyhow::Result<()> 
     Ok(())
 }
 
-/// The answer [`write`] left under `dir`, or `None` when there is none.
+/// The answer [`write()`] left under `dir`, or `None` when there is none.
 pub fn read(dir: &Path) -> Option<ProblemSamplesResponse> {
     let bytes = std::fs::read(dir.join(ANSWER_FILE)).ok()?;
     serde_json::from_slice(&bytes).ok()

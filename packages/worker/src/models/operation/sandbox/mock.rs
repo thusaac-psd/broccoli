@@ -348,15 +348,45 @@ impl MockSandboxManager {
         Ok(resolved)
     }
 
-    fn resolve_runtime_path(sandbox_path: &Path, path: &Path) -> PathBuf {
-        if let Ok(stripped) = path.strip_prefix("/channels") {
-            sandbox_path.join("channels").join(stripped)
-        } else if let Ok(stripped) = path.strip_prefix("/box") {
-            sandbox_path.join(stripped)
-        } else if path.is_absolute() {
-            path.to_path_buf()
+    /// Refuse a program named by a host path the box does not see, as isolate
+    /// would: an absolute program path lies under `/box`, a directory rule's
+    /// inside path or one of [`super::BOX_SYSTEM_DIRS`].
+    fn check_program_in_box(program: &str, rules: &[DirectoryRule]) -> Result<(), SandboxError> {
+        let program = Path::new(program);
+        let in_box = !program.is_absolute()
+            || program.starts_with("/box")
+            || super::BOX_SYSTEM_DIRS
+                .iter()
+                .any(|dir| program.starts_with(dir))
+            || rules
+                .iter()
+                .any(|rule| program.starts_with(&rule.inside_path));
+        if in_box {
+            Ok(())
         } else {
-            sandbox_path.join(path)
+            Err(SandboxError::Execution(format!(
+                "program {} is outside the box: a step runs a program the box sees",
+                program.display()
+            )))
+        }
+    }
+
+    /// Where a redirect path lands, read the way isolate reads it: inside the
+    /// box, where `/box` is the working directory and `/channels` the shared
+    /// channels. A path naming the host's own filesystem is refused, since
+    /// isolate opens redirects after entering the box and never sees it.
+    fn resolve_runtime_path(sandbox_path: &Path, path: &Path) -> Result<PathBuf, SandboxError> {
+        if let Ok(stripped) = path.strip_prefix("/channels") {
+            Ok(sandbox_path.join("channels").join(stripped))
+        } else if let Ok(stripped) = path.strip_prefix("/box") {
+            Ok(sandbox_path.join(stripped))
+        } else if path.is_absolute() {
+            Err(SandboxError::Execution(format!(
+                "redirect {} is outside the box: a redirect names a path inside the box",
+                path.display()
+            )))
+        } else {
+            Ok(sandbox_path.join(path))
         }
     }
 
@@ -543,6 +573,7 @@ impl SandboxManager for MockSandboxManager {
             ));
         }
 
+        Self::check_program_in_box(&argv[0], &run_options.directory_rules)?;
         let sandbox_path = self.get_sandbox_path(box_id).await?;
         debug!(box_id = %box_id, argv = ?argv, cwd = %sandbox_path.display(), "Executing command in mock sandbox");
 
@@ -573,13 +604,13 @@ impl SandboxManager for MockSandboxManager {
         Self::apply_directory_rules(&sandbox_path, &run_options.directory_rules).await?;
 
         if let Some(stdin_path) = &run_options.stdin {
-            let stdin_path = Self::resolve_runtime_path(&sandbox_path, stdin_path);
+            let stdin_path = Self::resolve_runtime_path(&sandbox_path, stdin_path)?;
             let stdin_file = Self::open_stdin(&stdin_path)?;
             command.stdin(Stdio::from(stdin_file));
         }
 
         if let Some(stdout_path) = &run_options.stdout {
-            let stdout_path = Self::resolve_runtime_path(&sandbox_path, stdout_path);
+            let stdout_path = Self::resolve_runtime_path(&sandbox_path, stdout_path)?;
             if let Some(parent) = stdout_path.parent() {
                 tokio::fs::create_dir_all(parent).await.map_err(|err| {
                     SandboxError::Execution(format!(
@@ -595,7 +626,7 @@ impl SandboxManager for MockSandboxManager {
         }
 
         if let Some(stderr_path) = &run_options.stderr {
-            let stderr_path = Self::resolve_runtime_path(&sandbox_path, stderr_path);
+            let stderr_path = Self::resolve_runtime_path(&sandbox_path, stderr_path)?;
             if let Some(parent) = stderr_path.parent() {
                 tokio::fs::create_dir_all(parent).await.map_err(|err| {
                     SandboxError::Execution(format!(
@@ -683,7 +714,7 @@ impl SandboxManager for MockSandboxManager {
         };
 
         let stdout = if let Some(path) = &run_options.stdout {
-            let resolved = Self::resolve_runtime_path(&sandbox_path, path);
+            let resolved = Self::resolve_runtime_path(&sandbox_path, path)?;
             if Self::is_fifo(&resolved) {
                 String::new()
             } else {
@@ -696,7 +727,7 @@ impl SandboxManager for MockSandboxManager {
         };
 
         let stderr = if let Some(path) = &run_options.stderr {
-            let resolved = Self::resolve_runtime_path(&sandbox_path, path);
+            let resolved = Self::resolve_runtime_path(&sandbox_path, path)?;
             if Self::is_fifo(&resolved) {
                 String::new()
             } else {
@@ -919,5 +950,40 @@ mod tests {
             .rsplit_once(") ")
             .is_some_and(|(_, rest)| !rest.starts_with('Z'));
         assert!(!running, "the forked child outlived its step: {state}");
+    }
+
+    /// A host path isolate never sees fails the step under the mock too,
+    /// whether it names the program or a redirect.
+    #[tokio::test]
+    async fn a_host_path_outside_the_box_is_refused() {
+        let manager = MockSandboxManager::new(std::env::temp_dir().join(format!(
+            "broccoli-mock-sandbox-host-path-test-{}",
+            std::process::id()
+        )));
+        manager.create_sandbox(Some("host-path")).await.unwrap();
+        // A host directory isolate binds into no box.
+        let host_dir = Path::new("/srv/broccoli-host");
+        let program = host_dir.join("program").to_string_lossy().into_owned();
+
+        let ran_host_program = manager
+            .execute("host-path", vec![program], &RunOptions::default())
+            .await;
+        let redirect = RunOptions {
+            stdout: Some(host_dir.join("out.txt")),
+            ..RunOptions::default()
+        };
+        let redirected_to_host = manager
+            .execute("host-path", vec!["/bin/true".to_string()], &redirect)
+            .await;
+        manager.remove_sandbox("host-path").await.unwrap();
+
+        assert!(
+            matches!(ran_host_program, Err(SandboxError::Execution(ref m)) if m.contains("outside the box")),
+            "{ran_host_program:?}"
+        );
+        assert!(
+            matches!(redirected_to_host, Err(SandboxError::Execution(ref m)) if m.contains("outside the box")),
+            "{redirected_to_host:?}"
+        );
     }
 }
