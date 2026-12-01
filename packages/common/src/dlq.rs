@@ -13,6 +13,9 @@ pub enum DlqErrorCode {
     DeserializationError,
     StuckJob,
     DispatchRetryExhausted,
+    /// A rejudge ended in a system error that stands, so it replaced
+    /// nothing: the submission keeps the result it had.
+    RejudgeFailed,
 }
 
 impl DlqErrorCode {
@@ -24,6 +27,7 @@ impl DlqErrorCode {
             Self::DeserializationError => HostCode::DeserializationError,
             Self::StuckJob => HostCode::StuckJob,
             Self::DispatchRetryExhausted => HostCode::DispatchRetryExhausted,
+            Self::RejudgeFailed => HostCode::RejudgeFailed,
         }
     }
 

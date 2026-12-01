@@ -89,8 +89,7 @@ fn remove_at_exit(container_id: &str) {
 pub async fn shared_pg_port() -> u16 {
     let (_, port) = SHARED_PG
         .get_or_init(|| async {
-            let container = Postgres::default()
-                .with_tag("17-alpine")
+            let container = common::test_util::postgres_image()
                 // pg_stat_statements lets a test count the SQL a flow runs.
                 .with_cmd([
                     "postgres",

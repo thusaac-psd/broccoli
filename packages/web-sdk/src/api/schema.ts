@@ -2552,9 +2552,11 @@ export interface components {
     };
     BulkRejudgeRequest: {
       /**
-       * @description When true (default), the new judgement becomes current immediately
-       *     and the submission cache is reset to Pending. When false, the new
-       *     judgement runs as a non-current candidate until explicitly applied.
+       * @description When true (default), the new judgement replaces the submission's
+       *     result by itself: once it is final when the submission shows a
+       *     result, which every board reads until then, or at once when the
+       *     submission is still being judged. When false, the new judgement runs
+       *     as a non-current candidate until explicitly applied.
        * @default true
        */
       apply_immediately: boolean;
@@ -4564,9 +4566,11 @@ export interface components {
     };
     RejudgeRequest: {
       /**
-       * @description When true (default), the new judgement becomes current immediately
-       *     and the submission cache is reset to Pending. When false, the new
-       *     judgement runs as a non-current candidate until explicitly applied.
+       * @description When true (default), the new judgement replaces the submission's
+       *     result by itself: once it is final when the submission shows a
+       *     result, which every board reads until then, or at once when the
+       *     submission is still being judged. When false, the new judgement runs
+       *     as a non-current candidate until explicitly applied.
        * @default true
        */
       apply_immediately: boolean;
@@ -13980,7 +13984,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description The judgement was judged against inputs the problem has changed since (its test data, limits, checker or other files), which `force=true` applies anyway, marking it `judged_on_earlier_inputs` (JUDGED_ON_OTHER_INPUTS) */
+      /** @description The judgement is already the current one (CONFLICT), or was judged against inputs the problem has changed since (its test data, limits, checker or other files), which `force=true` applies anyway, marking it `judged_on_earlier_inputs` (JUDGED_ON_OTHER_INPUTS) */
       409: {
         headers: {
           [name: string]: unknown;

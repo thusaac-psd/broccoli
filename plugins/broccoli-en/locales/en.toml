@@ -1402,6 +1402,7 @@
 'apiError.MAX_RETRIES_EXCEEDED' = "An operation failed on every retry it was given."
 'apiError.REDELIVERY_EXHAUSTED' = "Every worker that took this task stopped before finishing it."
 'apiError.DESERIALIZATION_ERROR' = "A queued message could not be read."
+'apiError.REJUDGE_FAILED' = "The rejudge failed with a system error, so the submission keeps its previous result. Fix the cause, then rejudge again."
 'apiError.PLUGIN_NOT_READY' = "The plugin is not ready yet. Try again in a moment."
 'apiError.PLUGIN_LOAD_FAILED' = "The plugin could not be loaded. Check its archive and try again."
 'apiError.PLUGIN_REJECTED' = "A plugin refused this request."

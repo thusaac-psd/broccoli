@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 ///
 /// The first judgement is created at submit time and becomes
 /// `is_current = true`. Each subsequent rejudge inserts a new row;
-/// whether it becomes current immediately or has to be applied by an
-/// admin is decided at rejudge time. The denormalized result columns
+/// whether it becomes current once it is final (`apply_when_final`) or has
+/// to be applied by an admin is decided at rejudge time. The denormalized result columns
 /// on `submission` (`score`, `verdict`, `time_used`, `memory_used`,
 /// `compile_output`, `error_*`) are a cache of the current judgement
 /// for cheap list reads.
@@ -94,6 +94,12 @@ pub struct Model {
     /// verdicts show beside inputs it was not judged with.
     #[sea_orm(default_value = false)]
     pub judged_on_earlier_inputs: bool,
+    /// It replaces its submission's current judgement once it is final: a
+    /// rejudge of a submission that shows a result, which keeps showing it
+    /// until this judgement's verdict is in (`judging::apply_when_final`).
+    /// Cleared when it is applied, or when it can no longer be.
+    #[sea_orm(default_value = false)]
+    pub apply_when_final: bool,
     /// The inputs epoch (`plugin.inputs_epoch`) of each plugin it is judged
     /// by, read with its inputs version: a plugin-scope judging-input config
     /// changes only its own plugin's epoch, so it reaches only the work that

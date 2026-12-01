@@ -581,8 +581,9 @@ mod tests {
     }
 
     /// A deferred rejudge is still running when an immediate rejudge opens a
-    /// higher version. Each finalizes its OWN judgement; only the current one
-    /// drives the submission's visible verdict. Under the old
+    /// higher version. Each finalizes its OWN judgement; neither touches the
+    /// submission's visible verdict while it runs, and the immediate one
+    /// replaces it once it is final. Under the old
     /// `is_current OR version = MAX(version)` fence the deferred judgement was
     /// neither, so it could never finalize.
     #[tokio::test(flavor = "multi_thread")]
@@ -624,15 +625,21 @@ mod tests {
         let s = submission_row(&db, sub.id).await;
         assert_eq!(
             s.status,
-            common::SubmissionStatus::Queued,
+            common::SubmissionStatus::Judged,
             "visible state untouched"
         );
-        assert_eq!(s.verdict, None);
-        assert_eq!(s.judge_epoch, immediate.judge_epoch);
+        assert_eq!(s.verdict, Some(common::Verdict::Accepted));
+        assert_eq!(s.judge_epoch, 3);
 
-        // The immediate (current) run finishes and drives the submission.
+        // The immediate run finishes and, applied, drives the submission.
         let rows = submission_update(&db, finish(&immediate, Verdict::Accepted, 100.0)).await;
         assert_eq!(rows, 1);
+        assert!(
+            judging::apply_when_final(&db, immediate.id)
+                .await
+                .expect("apply")
+                .is_some()
+        );
         let i = judgement(&db, immediate.id).await;
         assert!(i.is_finalized && i.is_current);
         let s = submission_row(&db, sub.id).await;
@@ -847,6 +854,12 @@ mod tests {
             submission_update(&db, finish(&j, Verdict::WrongAnswer, 0.0)).await,
             1
         );
+        assert!(
+            judging::apply_when_final(&db, j.id)
+                .await
+                .expect("apply")
+                .is_some()
+        );
         let row = dead_letter_message::Entity::find()
             .one(&db)
             .await
@@ -857,9 +870,10 @@ mod tests {
         assert_eq!(row.resolved_by, None);
     }
 
-    /// A plugin's standing system error shows on the submission at once and
-    /// the system-error retry never re-judges it; the same error not marked
-    /// standing awaits the retry, which re-judges it.
+    /// A plugin's standing system error is final at once and the
+    /// system-error retry never re-judges it: ending a rejudge, it replaces
+    /// nothing, and the submission keeps its accepted result. The same error
+    /// not marked standing awaits the retry, which re-judges it.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_plugin_system_error_that_stands_is_never_re_judged() {
         use crate::services::judging::{RetryBudget, SystemErrorPass, retry_system_errors};
@@ -897,6 +911,7 @@ mod tests {
             )
             .await
             .expect("retry");
+            let applied = judging::apply_when_final(&db, j.id).await.expect("apply");
             let shown = submission::Entity::find_by_id(sub.id)
                 .one(&db)
                 .await
@@ -904,13 +919,25 @@ mod tests {
                 .expect("row");
             if stands {
                 assert_eq!(pass, SystemErrorPass::default(), "nothing to re-judge");
+                assert_eq!(applied, None, "it replaces nothing");
+                let ended = judgement(&db, j.id).await;
+                assert!(ended.is_finalized && !ended.is_current && !ended.apply_when_final);
+                assert_eq!(ended.error_code.as_deref(), Some("judge.NO_TEST_CASES"));
                 assert_eq!(shown.status, common::SubmissionStatus::Judged);
-                assert_eq!(shown.verdict, Some(common::Verdict::SystemError));
-                assert_eq!(shown.error_code.as_deref(), Some("judge.NO_TEST_CASES"));
+                assert_eq!(shown.verdict, Some(common::Verdict::Accepted));
                 assert_eq!(shown.system_error_retries, 0);
             } else {
                 assert_eq!(pass.requeued, 1, "re-judged within the budget");
-                assert_eq!(shown.status, common::SubmissionStatus::Queued);
+                assert_eq!(applied, None, "it is not final");
+                assert_eq!(
+                    judgement(&db, j.id).await.status,
+                    common::SubmissionStatus::Queued
+                );
+                assert_eq!(
+                    shown.status,
+                    common::SubmissionStatus::Judged,
+                    "the submission keeps showing its result"
+                );
             }
         }
     }
@@ -939,6 +966,11 @@ mod tests {
             ..finish(&j, Verdict::SystemError, 0.0)
         };
         assert_eq!(submission_update(&db, update).await, 1);
+        assert_eq!(
+            judging::apply_when_final(&db, j.id).await.expect("apply"),
+            None,
+            "a system error the retry may take back is not final"
+        );
         let shown = submission::Entity::find_by_id(sub.id)
             .one(&db)
             .await
@@ -946,8 +978,8 @@ mod tests {
             .expect("row");
         assert_eq!(
             shown.status,
-            common::SubmissionStatus::Queued,
-            "the submission keeps showing the attempt"
+            common::SubmissionStatus::Judged,
+            "the submission keeps showing its result"
         );
         let pass = retry_system_errors(
             &db,
