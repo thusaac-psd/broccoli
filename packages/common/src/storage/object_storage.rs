@@ -377,12 +377,6 @@ impl BlobStore for ObjectStorageBlobStore {
 
             debug!(key = %key, size = total_bytes, "streaming temp file to S3");
 
-            // Retry on transient failures, RE-OPENING the temp file every
-            // attempt. put_object_stream CONSUMES the reader (and for >=8 MiB
-            // bodies drains it via multipart); reusing a spent handle on retry
-            // would upload 0 bytes under the correct content hash - silent,
-            // permanent content-addressed corruption. A fresh handle each
-            // attempt always streams from byte 0.
             let payload_sha256 = hash.to_hex();
             let mut headers = HeaderMap::new();
             headers.insert(
@@ -424,12 +418,10 @@ impl BlobStore for ObjectStorageBlobStore {
     async fn get_stream(&self, hash: &ContentHash) -> Result<BoxReader, StorageError> {
         let key = Self::object_key(hash);
 
-        // The object streams as explicit byte ranges rather than through
-        // rust-s3's `get_object_stream`, whose `AsyncRead` adapter can end a
-        // chunked-transfer response from SeaweedFS after its first chunk. Each
-        // ranged GET has a definite Content-Length and reassembles losslessly,
-        // while memory stays bounded to a single window regardless of blob
-        // size.
+        // The object streams as explicit byte ranges. Each ranged GET has a
+        // definite Content-Length, so a chunked-transfer response that ends
+        // early cannot pass for the whole object, and memory stays bounded to
+        // a single window regardless of blob size.
         //
         // A HEAD up front gives us the AUTHORITATIVE total length (so the loop
         // terminates against a real total, not a fragile "short read == EOF"

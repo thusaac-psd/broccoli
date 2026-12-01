@@ -648,7 +648,8 @@ different shards.
 tunnel TLS is optional; across the open internet it is not.
 
 **COS.** Set the endpoint to the region's, the region, and hosted-style
-addressing (the default):
+addressing (the release templates default to path-style, which the bundled
+SeaweedFS needs):
 
 ```bash
 BROCCOLI__STORAGE__OBJECT_STORAGE__ENDPOINT=https://cos.ap-guangzhou.myqcloud.com

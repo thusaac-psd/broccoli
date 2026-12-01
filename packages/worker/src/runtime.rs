@@ -29,6 +29,9 @@ use crate::system_info::{SystemInfo, is_wsl};
 /// `isolate --cleanup` takes milliseconds; the bound only caps a wedged one.
 const SANDBOX_REMOVAL_BOUND: Duration = Duration::from_secs(10);
 
+/// How long a graceful shutdown waits for the tasks still running.
+const DRAIN_TIMEOUT: Duration = Duration::from_secs(30);
+
 pub struct WorkerRuntime {
     config: WorkerAppConfig,
     mq: Mq,
@@ -251,8 +254,6 @@ impl WorkerRuntime {
             shutdown_for_signal.store(true, Ordering::SeqCst);
         });
 
-        let drain_timeout = Duration::from_secs(30);
-
         let tasks = self.mq.task_consumer(&self.config.worker.id);
         info!(streams = ?tasks.streams(), "Consuming operation tasks");
         let consumer = self.consumer.clone();
@@ -263,7 +264,7 @@ impl WorkerRuntime {
             self.tools.clone(),
             self.in_flight.clone(),
             shutdown.clone(),
-            drain_timeout,
+            DRAIN_TIMEOUT,
             consumer,
         )
         .await;
@@ -720,6 +721,32 @@ async fn drain_in_flight(in_flight: &InFlightCounter, timeout: Duration) {
 mod tests {
     use super::*;
     use std::sync::atomic::AtomicUsize;
+
+    /// The released worker container is given time to drain, remove its
+    /// last sandboxes and stop its heartbeat before Docker kills it.
+    #[test]
+    fn the_worker_container_waits_out_the_drain_before_it_is_killed() {
+        let template = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../release/docker-compose.worker.yaml.template"
+        ))
+        .unwrap();
+        let grace = template
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("stop_grace_period:"))
+            .expect("the worker service sets stop_grace_period");
+        let grace = grace
+            .trim()
+            .strip_suffix('s')
+            .and_then(|s| s.parse::<u64>().ok())
+            .map(Duration::from_secs)
+            .expect("stop_grace_period is a whole number of seconds");
+        let margin = Duration::from_secs(10);
+        assert!(
+            grace >= DRAIN_TIMEOUT + SANDBOX_REMOVAL_BOUND + margin,
+            "stop_grace_period {grace:?} cuts the drain short"
+        );
+    }
     use testcontainers::runners::AsyncRunner;
     use testcontainers_modules::redis::Redis;
 
