@@ -2416,3 +2416,143 @@ async fn a_server_whose_own_heartbeat_is_stale_still_claims_what_it_runs() {
     let nothing = claim_judgements(&db, "other", TEN, NO_TYPES).await.unwrap();
     assert_eq!(nothing.units.len(), 0);
 }
+
+/// Queues `n` copies of submission `seed`, each with a copy of its
+/// judgement `seed_judgement`, as a burst of submits leaves them.
+async fn queue_copies(db: &DatabaseConnection, seed: i32, seed_judgement: i32, n: i64) {
+    let columns = |table: &str, skip: &str| {
+        format!(
+            "(SELECT string_agg(quote_ident(column_name), ', ') FROM information_schema.columns \
+              WHERE table_name = '{table}' AND column_name NOT IN ({skip}))"
+        )
+    };
+    let row = db
+        .query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            format!(
+                "SELECT {} AS s, {} AS j",
+                columns("submission", "'id', 'attempt_id'"),
+                columns("submission_judgement", "'id', 'submission_id'"),
+            ),
+        ))
+        .await
+        .unwrap()
+        .unwrap();
+    let (s, j): (String, String) = (row.try_get("", "s").unwrap(), row.try_get("", "j").unwrap());
+    exec(
+        db,
+        &format!(
+            "WITH copies AS (INSERT INTO submission ({s}) \
+                             SELECT {s} FROM submission, generate_series(1, {n}) \
+                             WHERE id = {seed} RETURNING id) \
+             INSERT INTO submission_judgement (submission_id, {j}) \
+             SELECT copies.id, {j} FROM copies, \
+                    (SELECT * FROM submission_judgement WHERE id = {seed_judgement}) seed"
+        ),
+    )
+    .await;
+    exec(db, "ANALYZE submission").await;
+    exec(db, "ANALYZE submission_judgement").await;
+}
+
+/// The plan of `statement`, unexecuted: its total cost.
+async fn plan_cost(db: &DatabaseConnection, statement: &Statement) -> f64 {
+    let explained = Statement {
+        sql: format!("EXPLAIN (FORMAT JSON) {}", statement.sql),
+        ..statement.clone()
+    };
+    let row = db.query_one_raw(explained).await.unwrap().unwrap();
+    let plan: serde_json::Value = row.try_get_by_index(0).unwrap();
+    plan[0]["Plan"]["Total Cost"].as_f64().unwrap()
+}
+
+/// How long `statement` takes run once, with the server's own settings
+/// (JIT as configured), rolled back: (total ms, of which JIT ms).
+async fn timed(db: &DatabaseConnection, statement: &Statement) -> (f64, f64) {
+    let txn = db.begin().await.unwrap();
+    let explained = Statement {
+        sql: format!("EXPLAIN (ANALYZE, FORMAT JSON) {}", statement.sql),
+        ..statement.clone()
+    };
+    let row = txn.query_one_raw(explained).await.unwrap().unwrap();
+    txn.rollback().await.unwrap();
+    let plan: serde_json::Value = row.try_get_by_index(0).unwrap();
+    let ms = |v: &serde_json::Value| v.as_f64().unwrap_or(0.0);
+    (
+        ms(&plan[0]["Planning Time"]) + ms(&plan[0]["Execution Time"]),
+        ms(&plan[0]["JIT"]["Timing"]["Total"]),
+    )
+}
+
+/// The claim and the runnable scans read every queued unit, so what they
+/// cost per unit decides how judging keeps up with a burst. Their fleet
+/// predicates are read once per statement, never once per unit: a unit adds
+/// only the scan's own cost to their plans, never a subplan, so a long queue
+/// neither slows them nor prices them into JIT compilation (which the
+/// database keeps off besides, `m0026_jit_off`).
+#[tokio::test]
+async fn the_claims_plan_stays_cheap_however_long_the_queue() {
+    // What a queued unit may add to a plan: its scan, not a subplan.
+    const COST_PER_UNIT: f64 = 1.0;
+    let (_pg, db) = crate::test_support::postgres().await;
+    let (seed, seed_judgement) = new_submission(&db).await;
+    let problem = crate::entity::problem::Entity::find()
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap();
+    exec(
+        &db,
+        &format!(
+            "INSERT INTO plugin (id, is_enabled, governs) VALUES ('all', TRUE, \
+             '{{\"visibility\": false, \"contest_types\": [\"standard\"], \
+               \"problem_types\": [\"{}\"], \"checker_formats\": [\"{}\"], \
+               \"languages\": [\"cpp\"], \"unchecked_problem_types\": [], \"hooks\": [], \
+               \"judging_inputs\": [], \"checker_languages\": [], \
+               \"practice_contest_types\": [], \"config_namespaces\": [], \
+               \"outside_contest\": []}}')",
+            problem.problem_type, problem.checker_format
+        ),
+    )
+    .await;
+    let loaded = running_everything(&db, "srv").await;
+    let claim = super::unit::claim_statement(Unit::Judgement, "srv", TEN, &loaded);
+    let parked = Statement::from_string(
+        DbBackend::Postgres,
+        format!(
+            "SELECT count(*) FROM {} WHERE NOT {}",
+            Unit::Judgement.scan_from(),
+            Unit::Judgement.runnable()
+        ),
+    );
+
+    let mut queued = 1;
+    let mut empty = None;
+    for n in [1, 1_000, 5_000, 20_000] {
+        queue_copies(&db, seed.id, seed_judgement.id, n - queued).await;
+        queued = n;
+        let (claim_cost, parked_cost) =
+            (plan_cost(&db, &claim).await, plan_cost(&db, &parked).await);
+        let ((claim_ms, claim_jit), (parked_ms, parked_jit)) =
+            (timed(&db, &claim).await, timed(&db, &parked).await);
+        eprintln!(
+            "queued {n}: claim cost {claim_cost:.0}, {claim_ms:.1} ms (JIT {claim_jit:.1} ms); \
+             parked scan cost {parked_cost:.0}, {parked_ms:.1} ms (JIT {parked_jit:.1} ms)"
+        );
+        assert_eq!(
+            (claim_jit, parked_jit),
+            (0.0, 0.0),
+            "no statement is JIT compiled"
+        );
+        let (claim_base, parked_base) = *empty.get_or_insert((claim_cost, parked_cost));
+        let bound = |base: f64| base + n as f64 * COST_PER_UNIT;
+        assert!(
+            claim_cost <= bound(claim_base),
+            "claim at {n} queued costs {claim_cost}"
+        );
+        assert!(
+            parked_cost <= bound(parked_base),
+            "parked scan at {n} queued costs {parked_cost}"
+        );
+    }
+}

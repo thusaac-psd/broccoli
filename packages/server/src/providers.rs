@@ -414,17 +414,40 @@ pub(crate) async fn checker_languages_of<C: sea_orm::ConnectionTrait>(
         .collect()
 }
 
-/// SQL: the unit may run now. For every key of `needs` (each an SQL
-/// expression, with its kind; a NULL key is no need): its fleet-wide
-/// [`provider`] is loaded on a live replica; or, with no provider enabled,
-/// no plugin ever recorded the key (an unknown key is not closed, so
-/// whoever takes the work fails it visibly). A key every recorded provider
-/// of which is disabled, or whose provider is loaded on no live replica,
-/// parks the work. The SQL form of `PluginLifecycle::closed_by`, over the
-/// rows it reads (`plugin.is_enabled`, `plugin.governs`,
-/// `plugin_replica.provides`).
-pub(crate) fn runnable(needs: &[(Provided, String)]) -> String {
-    runnable_with(needs, None)
+/// The columns of a unit's row its needs derive from, each an SQL
+/// expression over the row: the keys the row names itself (its contest type
+/// and language) and the problem the rest come from (its problem's type,
+/// checker format and checker language, [`sql_needs`]).
+pub(crate) struct NeedsOf<'a> {
+    pub contest_type: &'a str,
+    pub language: &'a str,
+    pub problem_id: &'a str,
+}
+
+/// Which rule a unit's needs are read by.
+#[derive(Clone, Copy)]
+enum Reading<'a> {
+    /// [`runnable`]: every key's fleet-wide provider is loaded on a live
+    /// replica, or no plugin ever recorded the key.
+    Runnable,
+    /// [`runnable_here`]: as [`Reading::Runnable`], this replica's own
+    /// loads (`local`) counting as live.
+    RunnableHere(&'a str),
+    /// [`runs_here`]: this replica has every key's fleet-wide provider
+    /// loaded (`local`).
+    RunsHere(&'a str),
+}
+
+/// SQL: the unit may run now. For every key it needs (a NULL key is no
+/// need): its fleet-wide [`provider`] is loaded on a live replica; or, with
+/// no provider enabled, no plugin ever recorded the key (an unknown key is
+/// not closed, so whoever takes the work fails it visibly). A key every
+/// recorded provider of which is disabled, or whose provider is loaded on no
+/// live replica, parks the work. The SQL form of
+/// `PluginLifecycle::closed_by`, over the rows it reads (`plugin.is_enabled`,
+/// `plugin.governs`, `plugin_replica.provides`).
+pub(crate) fn runnable(row: &NeedsOf) -> String {
+    needs_pass(row, Reading::Runnable)
 }
 
 /// [`runnable`] read by a replica that knows what it has loaded itself
@@ -432,56 +455,145 @@ pub(crate) fn runnable(needs: &[(Provided, String)]) -> String {
 /// count as live whatever its heartbeat row says, so a server whose
 /// heartbeat waited on a saturated pool never parks the work it runs. Every
 /// other replica counts only by its heartbeat.
-pub(crate) fn runnable_here(needs: &[(Provided, String)], local: &str) -> String {
-    runnable_with(needs, Some(local))
+pub(crate) fn runnable_here(row: &NeedsOf, local: &str) -> String {
+    needs_pass(row, Reading::RunnableHere(local))
 }
 
-fn runnable_with(needs: &[(Provided, String)], local: Option<&str>) -> String {
-    bound(needs, |kind, key, provider| {
-        let here = local.map_or(String::new(), |local| {
-            format!(" OR {}", loads(kind, key, provider, local))
-        });
-        format!(
-            "({key} IS NULL OR CASE \
-               WHEN {provider} IS NOT NULL THEN (EXISTS ({live} AND {there}){here}) \
-               ELSE NOT EXISTS (SELECT 1 FROM plugin p \
-                                 WHERE p.governs->'{field}' @> jsonb_build_array({key})) \
-             END)",
-            live = live_replicas(),
-            there = loads(kind, key, provider, "r.provides"),
-            field = field(kind),
-        )
-    })
+/// SQL: this replica may take the unit: for every key it needs (a NULL key
+/// is no need), this replica has its fleet-wide [`provider`] loaded
+/// (`local`, the placeholder [`Loaded::here`] is bound to). A key no plugin
+/// provides fleet-wide goes by whether any plugin loaded it here, or no live
+/// replica has: whoever takes it fails it visibly. A runnable unit
+/// ([`runnable`]) has every provider loaded on some live replica, so it
+/// waits for one of them.
+pub(crate) fn runs_here(row: &NeedsOf, local: &str) -> String {
+    needs_pass(row, Reading::RunsHere(local))
 }
 
-/// SQL: `predicate` over every need of `needs` (each an SQL expression, with
-/// its kind), AND-ed, with each need's key and its fleet-wide [`provider`]
-/// bound once (`predicate` gets the kind and the SQL names of the bound key
-/// and provider): a key derived by a subquery (a problem's checker language)
-/// is computed once per row, however often the predicate reads it.
-fn bound(
-    needs: &[(Provided, String)],
-    predicate: impl Fn(Provided, &str, &str) -> String,
-) -> String {
-    if needs.is_empty() {
-        return "TRUE".into();
-    }
-    let mut binds = Vec::new();
-    let mut each = Vec::new();
-    for (i, (kind, key)) in needs.iter().enumerate() {
-        let (key_name, provider_name) = (format!("need{i}.k"), format!("need{i}.p"));
-        binds.push(format!(
-            "LATERAL (SELECT k, {provider} AS p FROM (SELECT {key} AS k) bound_key) need{i}",
-            provider = provider(*kind, "bound_key.k"),
-        ));
-        each.push(predicate(*kind, &key_name, &provider_name));
-    }
+/// SQL over a unit's row: no key it needs is blocked by `reading`. Whether a
+/// key passes depends on the key and the fleet alone, never on the row, so
+/// the keys that fail are listed once per statement ([`blocked_keys`]), as
+/// are the problems one of whose keys fails ([`blocked_problems`]); a row
+/// then costs two array lookups, however many rows a scan reads, and the
+/// statement's plan does not grow with the queue.
+fn needs_pass(row: &NeedsOf, reading: Reading) -> String {
+    let blocked = blocked_keys(reading);
     format!(
-        "(SELECT {} FROM {})",
-        each.join(" AND "),
-        binds.join(" CROSS JOIN ")
+        "(NOT (ARRAY[{contest}, {language}] && ({blocked})::text[]) \
+          AND NOT (({problem}) = ANY(({problems})::int[])))",
+        contest = key_text(Provided::ContestType, row.contest_type),
+        language = key_text(Provided::Language, row.language),
+        problem = row.problem_id,
+        problems = blocked_problems(&blocked),
     )
 }
+
+/// SQL: the text a key of `kind` (an SQL expression) is listed by in
+/// [`blocked_keys`]; NULL for a NULL key, which matches nothing.
+fn key_text(kind: Provided, key: &str) -> String {
+    format!("('{field}' || chr(31) || ({key}))", field = field(kind))
+}
+
+/// SQL: the ids of the problems one of whose keys (its type, its checker
+/// format when its evaluator uses a checker, its checker language;
+/// [`sql_needs`]) is in `blocked` (the SQL of [`blocked_keys`]), as an
+/// array computed once per statement.
+fn blocked_problems(blocked: &str) -> String {
+    let needs = sql_needs(
+        "NULL",
+        "bp.problem_type",
+        "bp.checker_format",
+        "NULL",
+        "bp.id",
+    );
+    let keys: Vec<String> = needs
+        .iter()
+        .filter(|(kind, _)| {
+            matches!(
+                kind,
+                Provided::ProblemType | Provided::CheckerFormat | Provided::CheckerLanguage
+            )
+        })
+        .map(|(kind, key)| key_text(*kind, key))
+        .collect();
+    format!(
+        "(SELECT COALESCE(array_agg(bp.id), '{{}}') FROM problem bp \
+           WHERE ARRAY[{keys}] && ({blocked})::text[])",
+        keys = keys.join(", "),
+    )
+}
+
+/// SQL: the keys `reading` blocks, as an array of [`key_text`] computed once
+/// per statement. A key no plugin, no replica and this replica name is no
+/// one's: it is never blocked, so only the keys they name are read.
+fn blocked_keys(reading: Reading) -> String {
+    let local = match reading {
+        Reading::Runnable => None,
+        Reading::RunnableHere(local) | Reading::RunsHere(local) => Some(local),
+    };
+    let local_keys = local.map_or(String::new(), |local| {
+        format!(
+            " UNION SELECT jsonb_object_keys(CASE WHEN jsonb_typeof(({local})->f.field) = 'object' \
+                                                  THEN ({local})->f.field ELSE '{{}}' END)"
+        )
+    });
+    let (key, provider) = ("bk.key", "bk.provider");
+    let passes = match reading {
+        Reading::Runnable | Reading::RunnableHere(_) => {
+            let here = local.map_or(String::new(), |local| {
+                format!(" OR {}", loads(key, provider, local))
+            });
+            format!(
+                "CASE WHEN {provider} IS NOT NULL \
+                      THEN EXISTS ({live} AND {there}){here} \
+                      ELSE NOT EXISTS (SELECT 1 FROM plugin p \
+                                        WHERE p.governs->bk.field @> jsonb_build_array({key})) \
+                 END",
+                live = live_replicas(),
+                there = loads(key, provider, "r.provides"),
+            )
+        }
+        Reading::RunsHere(local) => format!(
+            "CASE WHEN {provider} IS NOT NULL THEN {here} \
+                  ELSE {here} OR NOT EXISTS ({live} AND {there}) \
+             END",
+            here = loads(key, provider, local),
+            live = live_replicas(),
+            there = loads(key, provider, "r.provides"),
+        ),
+    };
+    format!(
+        "(SELECT COALESCE(array_agg(bk.field || chr(31) || bk.key), '{{}}') \
+            FROM (SELECT named.field, named.key, \
+                         (SELECT min(pp.id COLLATE \"C\") FROM plugin pp \
+                           WHERE pp.is_enabled \
+                             AND pp.governs->named.field @> jsonb_build_array(named.key)) \
+                           AS provider \
+                    FROM (SELECT DISTINCT f.field, e.key \
+                            FROM (VALUES {fields}) f(field) \
+                            CROSS JOIN LATERAL ( \
+                              SELECT jsonb_array_elements_text(p.governs->f.field) FROM plugin p \
+                               WHERE jsonb_typeof(p.governs->f.field) = 'array' \
+                              UNION SELECT jsonb_object_keys(r.provides->f.field) \
+                                      FROM plugin_replica r \
+                                     WHERE jsonb_typeof(r.provides->f.field) = 'object'{local_keys} \
+                            ) e(key)) named) bk \
+           WHERE NOT ({passes}))",
+        fields = FIELDS
+            .iter()
+            .map(|f| format!("('{f}')"))
+            .collect::<Vec<_>>()
+            .join(", "),
+    )
+}
+
+/// Every [`field`] a kind's keys are recorded under, once each.
+const FIELDS: [&str; 4] = [
+    "contest_types",
+    "problem_types",
+    "checker_formats",
+    "languages",
+];
 
 /// SQL: the live replicas, as `r`, a `SELECT 1 FROM plugin_replica r WHERE`
 /// to extend with `AND`. Live by heartbeat on the database clock.
@@ -509,36 +621,14 @@ pub(crate) fn provider(kind: Provided, key: &str) -> String {
     )
 }
 
-/// SQL: this replica may take work with `needs` (each an SQL expression,
-/// with its kind; a NULL key is no need): for every key, this replica has
-/// its fleet-wide [`provider`] loaded (`local`, the placeholder
-/// [`Loaded::here`] is bound to). A key no plugin provides fleet-wide goes
-/// by whether any plugin loaded it here, or no live replica has: whoever
-/// takes it fails it visibly. A runnable unit ([`runnable`]) has every
-/// provider loaded on some live replica, so it waits for one of them.
-pub(crate) fn runs_here(needs: &[(Provided, String)], local: &str) -> String {
-    bound(needs, |kind, key, provider| {
-        format!(
-            "({key} IS NULL OR CASE \
-               WHEN {provider} IS NOT NULL THEN {here} \
-               ELSE {here} OR NOT EXISTS ({live} AND {there}) \
-             END)",
-            here = loads(kind, key, provider, local),
-            live = live_replicas(),
-            there = loads(kind, key, provider, "r.provides"),
-        )
-    })
-}
-
-/// SQL: `loaded` has `key` of `kind` loaded on its fleet-wide `provider` (the
-/// SQL of [`provider`] for it, bound by the caller), or,
-/// for a key none provides fleet-wide, on any plugin.
-fn loads(kind: Provided, key: &str, provider: &str, loaded: &str) -> String {
+/// SQL: `loaded` has the key `bk.key` of field `bk.field` loaded on its
+/// fleet-wide `provider`, or, for a key none provides fleet-wide, on any
+/// plugin.
+fn loads(key: &str, provider: &str, loaded: &str) -> String {
     format!(
         "COALESCE(CASE WHEN {provider} IS NULL \
-                       THEN ({loaded})->'{field}' ? ({key}) \
-                       ELSE ({loaded})->'{field}'->({key}) ? {provider} END, FALSE)",
-        field = field(kind),
+                       THEN ({loaded})->bk.field ? ({key}) \
+                       ELSE ({loaded})->bk.field->({key}) ? {provider} END, FALSE)"
     )
 }
 

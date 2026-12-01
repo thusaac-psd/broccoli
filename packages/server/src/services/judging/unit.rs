@@ -69,6 +69,23 @@ impl Unit {
         )
     }
 
+    /// The columns of a [`Unit::scan_from`] scan its needs derive from
+    /// ([`crate::providers::NeedsOf`]).
+    fn needs_of(self) -> crate::providers::NeedsOf<'static> {
+        match self {
+            Unit::Judgement => crate::providers::NeedsOf {
+                contest_type: "s.contest_type",
+                language: "s.language",
+                problem_id: "s.problem_id",
+            },
+            Unit::CodeRun => crate::providers::NeedsOf {
+                contest_type: "u.contest_type",
+                language: "u.language",
+                problem_id: "u.problem_id",
+            },
+        }
+    }
+
     /// SQL over a judgement's [`Unit::scan_from`] scan: each plugin the
     /// judgement is judged by (the fleet-wide provider of each key it needs)
     /// with its inputs epoch (`plugin.inputs_epoch`), as a JSON object. A
@@ -91,7 +108,7 @@ impl Unit {
     /// key it needs having a provider enabled fleet-wide
     /// ([`crate::providers::runnable`]). A unit that may not is parked.
     pub(crate) fn runnable(self) -> String {
-        crate::providers::runnable(&self.needs())
+        crate::providers::runnable(&self.needs_of())
     }
 
     /// SQL over a [`Unit::scan_from`] scan: this replica may take the unit,
@@ -100,14 +117,14 @@ impl Unit {
     /// ([`crate::providers::runs_here`]); `local` is the placeholder of
     /// what this replica has loaded.
     fn runs_here(self, local: &str) -> String {
-        crate::providers::runs_here(&self.needs(), local)
+        crate::providers::runs_here(&self.needs_of(), local)
     }
 
     /// [`Unit::runnable`] as this replica reads it, its own loads (`local`)
     /// counting as live ([`crate::providers::runnable_here`]): what a scan
     /// that takes work to run here reads.
     fn runnable_here(self, local: &str) -> String {
-        crate::providers::runnable_here(&self.needs(), local)
+        crate::providers::runnable_here(&self.needs_of(), local)
     }
 
     /// `SET` items, each led by `, `, that claiming a row of this unit adds to
@@ -513,7 +530,12 @@ fn in_flight_count(owner: &str) -> String {
 /// the cap left (`claim_room`) and the `plugin_config` change counter
 /// (`claim_epoch`); with nothing claimed it is that row alone, its unit
 /// columns NULL.
-fn claim_statement(unit: Unit, server_id: &str, limit: ClaimLimit, local: &Loaded) -> Statement {
+pub(crate) fn claim_statement(
+    unit: Unit,
+    server_id: &str,
+    limit: ClaimLimit,
+    local: &Loaded,
+) -> Statement {
     let mut b = Binds::default();
     let rows = b.bind(i64::from(limit.rows));
     let owner = b.bind(server_id);
