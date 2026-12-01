@@ -51,11 +51,16 @@ admitted per plugin function and kind, its lane: the calls of one function cost 
 functions of one plugin can cost a thousand times apart. A slow route therefore
 never decides what happens to a cheap visibility query.
 
-- One lane holds at most `Capacity::lane_cap` admitted calls, `max(1, C/2)`.
-  However many calls a slow function gets, the other half of the tokens stays
-  free for every other function, including other routes of the same plugin.
+- One lane holds at most `Capacity::lane_cap` tokens, `max(1, C/2)`. However
+  many calls a slow function gets, the other half of the tokens stays free for
+  every other function, including other routes of the same plugin. A call
+  parked in a host function (waiting on the database) holds no token, so it
+  leaves its lane's room to the next call: a cheap route that mostly waits,
+  such as a participant's own scoreboard row, runs as many calls at once as
+  its kind's cap allows, while calls running guest code still stop at half the
+  tokens. A parked call resumes ahead of queued calls whatever its lane holds.
 - One plugin's `Route` calls together, over all its routes, hold at most
-  `Capacity::plugin_cap` admitted calls, `max(1, C - 2)`. With three or more
+  `Capacity::plugin_cap` tokens, `max(1, C - 2)`. With three or more
   tokens a plugin with many slow routes always leaves one token for the host's
   `Request` calls and one for another plugin's routes. With two tokens its
   routes hold at most one and the other is shared, host calls first. A

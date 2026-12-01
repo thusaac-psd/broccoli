@@ -29,9 +29,11 @@
 //! plugin function, its *lane*: the calls of one function cost alike, while
 //! calls of two functions can cost a thousand times apart. So:
 //!
-//! - One lane holds at most [`Capacity::lane_cap`] admitted calls, half the
-//!   tokens: a slow function, however many calls it gets, leaves the other
-//!   half to every other function.
+//! - One lane holds at most [`Capacity::lane_cap`] tokens, half of them: a
+//!   slow function, however many calls it gets, leaves the other half to
+//!   every other function. A lane's calls parked in a host function (waiting
+//!   on the database) hold no token, so they leave its room to the next call:
+//!   a function that mostly waits is not held to a few calls in flight.
 //! - A call queues at most [`SHED_WAIT`], then is refused. A call whose lane
 //!   is full is refused at once when the lane's own queue would take longer
 //!   than that to drain, judged from how long that lane's calls have been
@@ -39,7 +41,7 @@
 //!   waiting out the request's deadline, and a cheap function is never
 //!   refused for what a slow one costs.
 //! - One plugin's routes together hold at most [`Capacity::plugin_cap`]
-//!   admitted calls, every token but two, so a plugin with many slow routes
+//!   tokens, every token but two, so a plugin with many slow routes
 //!   still leaves a token to the host and one to another plugin.
 //! - The host's own request path calls ([`CallKind::Request`]: visibility
 //!   queries, request hooks), which the core API depends on, take a freed
@@ -371,6 +373,8 @@ impl LaneKey {
 #[derive(Default)]
 struct Lane {
     admitted: usize,
+    /// Tokens its calls hold: its admitted calls not parked.
+    running: usize,
     /// Queued calls, oldest first.
     queued: BTreeMap<u64, oneshot::Sender<Grant>>,
     /// Running average of how long the lane's calls took, admitted to done;
@@ -406,11 +410,13 @@ struct State {
     /// lanes are the plugin functions manifests declare, so there are
     /// boundedly many; an idle lane keeps its running average.
     lanes: HashMap<LaneKey, Lane>,
-    /// Admitted route calls per plugin with any, for the plugin cap.
+    /// Tokens route calls hold per plugin with any, for the plugin cap.
     routes: HashMap<Box<str>, usize>,
-    /// Parked calls returning from a host function, per class. Within the
-    /// class a token goes to, they go ahead of its queued calls.
-    resuming: [VecDeque<SyncSender<Token>>; 2],
+    /// Parked calls returning from a host function, per class, with the lane
+    /// of the call each resumes. Within the class a token goes to, they go
+    /// ahead of its queued calls, whatever their lanes hold: they were
+    /// admitted already.
+    resuming: [VecDeque<(SyncSender<Token>, Option<LaneKey>)>; 2],
 }
 
 impl State {
@@ -422,7 +428,7 @@ impl State {
     /// a route, its plugin are all under their caps.
     fn has_room(&self, key: &LaneKey, lane: &Lane) -> bool {
         self.admitted[key.kind.index()] < self.capacity.caps.get(key.kind)
-            && lane.admitted < key.cap(&self.capacity)
+            && lane.running < key.cap(&self.capacity)
             && key.route_plugin().is_none_or(|plugin| {
                 self.routes.get(plugin).copied().unwrap_or(0) < self.capacity.plugin_cap()
             })
@@ -459,22 +465,40 @@ impl State {
     fn enter(&mut self, key: &LaneKey) {
         self.admitted[key.kind.index()] += 1;
         self.lanes.entry(key.clone()).or_default().admitted += 1;
-        if let Some(plugin) = key.route_plugin() {
-            *self.routes.entry(plugin.into()).or_default() += 1;
+    }
+
+    /// Count a token of `class` as taken, by a call of `lane` when it has one.
+    fn take(&mut self, class: CallClass, lane: Option<&LaneKey>) {
+        self.running[class.index()] += 1;
+        if let Some(key) = lane {
+            self.lanes.entry(key.clone()).or_default().running += 1;
+            if let Some(plugin) = key.route_plugin() {
+                *self.routes.entry(plugin.into()).or_default() += 1;
+            }
+        }
+    }
+
+    /// Count a token [`Self::take`] counted as free again.
+    fn give(&mut self, class: CallClass, lane: Option<&LaneKey>) {
+        self.running[class.index()] -= 1;
+        if let Some(key) = lane {
+            if let Some(lane) = self.lanes.get_mut(key) {
+                lane.running -= 1;
+            }
+            if let Some(plugin) = key.route_plugin()
+                && let Some(running) = self.routes.get_mut(plugin)
+            {
+                *running -= 1;
+                if *running == 0 {
+                    self.routes.remove(plugin);
+                }
+            }
         }
     }
 
     /// Count a call of `key` as no longer admitted; returns its lane.
     fn leave(&mut self, key: &LaneKey) -> &mut Lane {
         self.admitted[key.kind.index()] -= 1;
-        if let Some(plugin) = key.route_plugin()
-            && let Some(admitted) = self.routes.get_mut(plugin)
-        {
-            *admitted -= 1;
-            if *admitted == 0 {
-                self.routes.remove(plugin);
-            }
-        }
         let lane = self
             .lanes
             .get_mut(key)
@@ -493,7 +517,17 @@ pub struct Admission(Arc<Mutex<State>>);
 pub struct Token {
     admission: Admission,
     class: CallClass,
+    /// The lane of the top-level call it runs: what it counts against.
+    lane: Option<LaneKey>,
     armed: bool,
+}
+
+/// A parked call's token, given back: what [`Admission::resume`] needs to
+/// take one again for the same call.
+#[must_use = "a parked call resumes with it"]
+pub struct ParkedToken {
+    class: CallClass,
+    lane: Option<LaneKey>,
 }
 
 /// An admitted top-level call, held for the whole call: its place under its
@@ -610,8 +644,8 @@ impl Admission {
             if state.has_room(&key, &state.lanes[&key]) && (kind.class().is_none() || token_free) {
                 state.enter(&key);
                 let token = kind.class().map(|class| {
-                    state.running[class.index()] += 1;
-                    self.token(class)
+                    state.take(class, Some(&key));
+                    self.token(class, Some(key.clone()))
                 });
                 drop(guard);
                 return Ok((self.admission(key, false), token));
@@ -653,26 +687,28 @@ impl Admission {
     /// Take a token for a parked call of `class` returning to guest code,
     /// ahead of its class's queued calls. Blocks the calling thread; gives up
     /// at `deadline`, after which the guest is cancelled anyway.
-    pub fn resume(&self, class: CallClass, deadline: Instant) -> Option<Token> {
+    pub fn resume(&self, parked: ParkedToken, deadline: Instant) -> Option<Token> {
+        let ParkedToken { class, lane } = parked;
         let rx: Receiver<Token> = {
             let mut state = self.0.lock();
             if state.running_total() < state.capacity.tokens {
-                state.running[class.index()] += 1;
+                state.take(class, lane.as_ref());
                 drop(state);
-                return Some(self.token(class));
+                return Some(self.token(class, lane));
             }
             let (tx, rx) = sync_channel(1);
-            state.resuming[class.index()].push_back(tx);
+            state.resuming[class.index()].push_back((tx, lane));
             rx
         };
         rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
             .ok()
     }
 
-    fn token(&self, class: CallClass) -> Token {
+    fn token(&self, class: CallClass, lane: Option<LaneKey>) -> Token {
         Token {
             admission: self.clone(),
             class,
+            lane,
             armed: true,
         }
     }
@@ -712,14 +748,14 @@ impl Admission {
                 return;
             };
             let c = class.index();
-            if let Some(tx) = state.resuming[c].pop_front() {
-                state.running[c] += 1;
+            if let Some((tx, lane)) = state.resuming[c].pop_front() {
+                state.take(class, lane.as_ref());
                 if let Err(TrySendError::Full(mut token) | TrySendError::Disconnected(mut token)) =
-                    tx.try_send(self.token(class))
+                    tx.try_send(self.token(class, lane))
                 {
                     // The resumer stopped waiting; the token stays free.
                     token.armed = false;
-                    state.running[c] -= 1;
+                    state.give(class, token.lane.as_ref());
                 }
                 continue;
             }
@@ -733,11 +769,11 @@ impl Admission {
             else {
                 return;
             };
-            state.running[c] += 1;
             state.enter(&key);
-            if let Err(Some(mut token)) = tx.send(Some(self.token(class))) {
+            state.take(class, Some(&key));
+            if let Err(Some(mut token)) = tx.send(Some(self.token(class, Some(key.clone())))) {
                 token.armed = false;
-                state.running[c] -= 1;
+                state.give(class, Some(&key));
                 state.leave(&key);
             }
         }
@@ -796,6 +832,27 @@ impl Token {
     pub fn class(&self) -> CallClass {
         self.class
     }
+
+    /// Give the token back while the call waits in a host function; the
+    /// call takes one again with [`Admission::resume`].
+    pub fn park(self) -> ParkedToken {
+        ParkedToken {
+            class: self.class,
+            lane: self.lane.clone(),
+        }
+    }
+}
+
+impl ParkedToken {
+    /// What a nested call resumes with: a token of its parent's `class`,
+    /// counted against no lane (its parent's call already is).
+    pub fn nested(class: CallClass) -> Self {
+        Self { class, lane: None }
+    }
+
+    pub fn class(&self) -> CallClass {
+        self.class
+    }
 }
 
 impl Drop for Token {
@@ -804,7 +861,7 @@ impl Drop for Token {
             return;
         }
         let mut state = self.admission.0.lock();
-        state.running[self.class.index()] -= 1;
+        state.give(self.class, self.lane.as_ref());
         self.admission.grant(&mut state);
     }
 }
@@ -1084,6 +1141,54 @@ mod tests {
         ));
     }
 
+    /// A lane's cap counts the tokens its calls hold, not its calls: calls
+    /// parked in a host function (waiting on the database) leave room for
+    /// the next, so a cheap function that mostly waits is not held to a few
+    /// calls in flight, while calls running guest code still stop at half
+    /// the tokens.
+    #[tokio::test(start_paused = true)]
+    async fn a_lanes_parked_calls_leave_its_room_to_the_next_call() {
+        let a = Admission::new(roomy(8));
+        let cap = a.capacity().lane_cap();
+        let mut running = Vec::new();
+        for _ in 0..cap {
+            running.push(admit(&a, INTERACTIVE).await);
+        }
+        assert!(
+            try_admit(&a, INTERACTIVE, "f").is_none(),
+            "holding tokens, the lane is full"
+        );
+
+        // Each call parks in a host function: its token goes back.
+        let mut parked = Vec::new();
+        for (admitted, token) in running {
+            parked.push((
+                admitted,
+                token.expect("an interactive call holds a token").park(),
+            ));
+        }
+        let more: Vec<_> = (0..cap)
+            .map(|_| match try_admit(&a, INTERACTIVE, "f") {
+                Some(Ok(call)) => call,
+                other => panic!("room for the next call: {:?}", other.map(|r| r.err())),
+            })
+            .collect();
+        assert_eq!(a.admitted(INTERACTIVE), 2 * cap);
+        assert!(
+            try_admit(&a, INTERACTIVE, "f").is_none(),
+            "the new calls hold the lane's tokens"
+        );
+
+        // A parked call resumes ahead of the queue, whatever its lane holds.
+        let (_admitted, back) = parked.pop().unwrap();
+        let resumed = std::thread::spawn({
+            let a = a.clone();
+            move || a.resume(back, far()).map(|t| t.class())
+        });
+        drop(more);
+        assert_eq!(resumed.join().unwrap(), Some(CallClass::Interactive));
+    }
+
     #[tokio::test(start_paused = true)]
     async fn a_call_to_a_full_lane_is_refused_at_once_when_its_queue_would_outlast_the_shed_wait() {
         let a = Admission::new(roomy(4));
@@ -1326,7 +1431,10 @@ mod tests {
         let before = a.0.lock().resuming[class.index()].len();
         let handle = std::thread::spawn({
             let a = a.clone();
-            move || a.resume(class, far()).map(|t| t.class())
+            move || {
+                a.resume(ParkedToken::nested(class), far())
+                    .map(|t| t.class())
+            }
         });
         while a.0.lock().resuming[class.index()].len() == before {
             std::thread::yield_now();
