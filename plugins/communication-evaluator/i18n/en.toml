@@ -4,3 +4,4 @@
 
 # Communication config refusals (validate)
 'communication-evaluator.config.managerFilenameTaken' = 'Another manager source is already named “{filename}”.'
+'communication-evaluator.config.testlibOneProcess' = 'A testlib interactor talks to exactly one contestant: set the number of contestant processes to 1.'

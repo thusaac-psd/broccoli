@@ -46,6 +46,14 @@ enum = ["redirect", "fifo_args"]
 enum_titles = ["Standard input and output", "FIFO paths as arguments"]
 default = "redirect"
 
+[config.communication.properties.manager_protocol]
+type = "string"
+title = "Manager Protocol"
+description = "cms: the manager reads the test on stdin, gets each contestant's FIFOs as arguments and prints the score (0 to 1) on the first line of stdout and a message on stderr. testlib: the manager is a testlib interactor (registerInteraction) for one contestant, run as `interactor input.txt tout.txt`, that talks to the contestant on its stdin and stdout and gives its verdict by exit code."
+enum = ["cms", "testlib"]
+enum_titles = ["CMS manager", "testlib interactor"]
+default = "cms"
+
 [config.communication.properties.manager_language]
 type = "string"
 title = "Manager Language"

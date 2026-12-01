@@ -30,6 +30,21 @@ pub struct CommConfig {
     pub manager_sources: Vec<ManagerSourceEntry>,
     pub manager_time_limit_s: f64,
     pub manager_memory_limit_kb: u32,
+    pub manager_protocol: ManagerProtocol,
+}
+
+/// How the manager talks to the contestants and says its verdict.
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ManagerProtocol {
+    /// CMS: the manager reads the test on stdin, gets each contestant's two
+    /// FIFOs as arguments, and prints the score (0 to 1) as the first line of
+    /// stdout and a message on stderr.
+    Cms,
+    /// A Codeforces-style testlib interactor (`registerInteraction`): run as
+    /// `interactor input.txt tout.txt`, it talks to the one contestant on its
+    /// own stdin and stdout and says its verdict by testlib's exit code.
+    Testlib,
 }
 
 impl CommConfig {
@@ -38,7 +53,17 @@ impl CommConfig {
     /// only one.
     pub fn violations(&self) -> Vec<ConfigViolation> {
         let mut seen = HashSet::new();
-        self.manager_sources
+        let one_contestant = (self.manager_protocol == ManagerProtocol::Testlib
+            && self.num_processes != 1)
+            .then(|| {
+                ConfigViolation::new(
+                    "num_processes",
+                    "a testlib interactor talks to exactly one contestant",
+                )
+                .key("communication-evaluator.config.testlibOneProcess")
+            });
+        let filenames = self
+            .manager_sources
             .iter()
             .enumerate()
             .filter(|(_, source)| !seen.insert(source.filename.as_str()))
@@ -52,8 +77,8 @@ impl CommConfig {
                 )
                 .key("communication-evaluator.config.managerFilenameTaken")
                 .param("filename", source.filename.as_str())
-            })
-            .collect()
+            });
+        one_contestant.into_iter().chain(filenames).collect()
     }
 }
 
@@ -94,6 +119,27 @@ pub(crate) mod tests {
             ..default_comm()
         };
         assert_eq!(distinct.violations(), []);
+    }
+
+    #[test]
+    fn a_testlib_interactor_serves_exactly_one_contestant() {
+        let two = CommConfig {
+            num_processes: 2,
+            manager_protocol: ManagerProtocol::Testlib,
+            ..default_comm()
+        };
+        let paths: Vec<_> = two.violations().into_iter().map(|v| v.path).collect();
+        assert_eq!(paths, ["num_processes"]);
+        let one = CommConfig {
+            num_processes: 1,
+            ..two.clone()
+        };
+        assert_eq!(one.violations(), []);
+        let cms = CommConfig {
+            manager_protocol: ManagerProtocol::Cms,
+            ..two
+        };
+        assert_eq!(cms.violations(), []);
     }
 
     #[test]

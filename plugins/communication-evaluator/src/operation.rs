@@ -4,7 +4,9 @@ use broccoli_server_sdk::types::{
     ResolveLanguageOutput, RunOptions, SessionFile, Step, StepKind,
 };
 
-use crate::config::{CommConfig, CommunicationMode, ManagerSourceEntry, manager_limits};
+use crate::config::{
+    CommConfig, CommunicationMode, ManagerProtocol, ManagerSourceEntry, manager_limits,
+};
 
 /// Build the communication operation for one test case.
 pub fn build_operation(
@@ -144,6 +146,36 @@ pub fn build_operation(
         manager_argv.push(read_pipe);
     }
 
+    // A testlib interactor reads the test from the file it is given and talks
+    // to its one contestant on its own stdin and stdout.
+    let (manager_argv, manager_io) = match comm_config.manager_protocol {
+        ManagerProtocol::Cms => (
+            manager_argv,
+            IOConfig {
+                stdin: IOTarget::File {
+                    path: "input.txt".to_string(),
+                },
+                stdout: IOTarget::Inherit,
+                stderr: IOTarget::Inherit,
+            },
+        ),
+        ManagerProtocol::Testlib => {
+            let mut argv = manager_lang.run.command.clone();
+            argv.push("input.txt".to_string());
+            argv.push("tout.txt".to_string());
+            let io = IOConfig {
+                stdin: IOTarget::Pipe {
+                    name: "c0_to_m".to_string(),
+                },
+                stdout: IOTarget::Pipe {
+                    name: "m_to_c0".to_string(),
+                },
+                stderr: IOTarget::Inherit,
+            };
+            (argv, io)
+        }
+    };
+
     steps.push(Step {
         id: "run_manager".to_string(),
         kind: StepKind::Testcase,
@@ -155,13 +187,7 @@ pub fn build_operation(
             env_rules: vec![],
             ..Default::default()
         },
-        io: IOConfig {
-            stdin: IOTarget::File {
-                path: "input.txt".to_string(),
-            },
-            stdout: IOTarget::Inherit,
-            stderr: IOTarget::Inherit,
-        },
+        io: manager_io,
         collect: vec![],
         depends_on: all_compile_deps.clone(),
         mounts: Vec::new(),
@@ -374,6 +400,30 @@ mod tests {
                 .unwrap();
             assert_eq!(run.conf.resource_limits.process_limit, Some(64));
         }
+    }
+
+    /// A testlib interactor gets the test file and its output file as
+    /// arguments and the contestant's pipes as its own stdin and stdout.
+    #[test]
+    fn a_testlib_interactor_talks_to_its_contestant_on_stdio() {
+        let ops = build(
+            &make_req(),
+            &CommConfig {
+                manager_protocol: ManagerProtocol::Testlib,
+                ..default_comm()
+            },
+        );
+        let manager = ops[0].tasks.iter().find(|s| s.id == "run_manager").unwrap();
+        assert_eq!(manager.argv, ["./manager", "input.txt", "tout.txt"]);
+        assert!(matches!(&manager.io.stdin, IOTarget::Pipe { name } if name == "c0_to_m"));
+        assert!(matches!(&manager.io.stdout, IOTarget::Pipe { name } if name == "m_to_c0"));
+        let contestant = ops[0]
+            .tasks
+            .iter()
+            .find(|s| s.id == "run_contestant_0")
+            .unwrap();
+        assert!(matches!(&contestant.io.stdin, IOTarget::Pipe { name } if name == "m_to_c0"));
+        assert!(matches!(&contestant.io.stdout, IOTarget::Pipe { name } if name == "c0_to_m"));
     }
 
     #[test]

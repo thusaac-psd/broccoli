@@ -136,7 +136,12 @@ pub fn evaluate_communication(input: String) -> FnResult<String> {
     }
     let result = results.remove(0);
 
-    let verdict = interpret::interpret_result(tc_id, &result, comm_config.num_processes as usize);
+    let verdict = interpret::interpret_result(
+        tc_id,
+        &result,
+        comm_config.num_processes as usize,
+        comm_config.manager_protocol,
+    );
 
     Ok(serde_json::to_string(&verdict)?)
 }
