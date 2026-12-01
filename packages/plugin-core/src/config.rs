@@ -245,4 +245,95 @@ mod tests {
             Some(config)
         );
     }
+
+    /// Every file under `dir`, recursively.
+    fn files(dir: &std::path::Path) -> Vec<PathBuf> {
+        let mut found = Vec::new();
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                found.extend(files(&path));
+            } else {
+                found.push(path);
+            }
+        }
+        found
+    }
+
+    /// Servers sharing one cold cache that compile the same module at once
+    /// each get a working instance, and the cache ends with one whole
+    /// compiled module and no partial write: wasmtime writes each module
+    /// aside and renames it into place, and this file writes its config the
+    /// same way. A later build reads the module instead of writing it again.
+    #[test]
+    fn servers_compiling_one_module_at_once_share_one_whole_cached_copy() {
+        const SERVERS: usize = 8;
+        let dir = tempfile::tempdir().unwrap();
+        let cache_dir = dir.path().join("cache");
+        let wat = r#"(module (func (export "run") (result i32) i32.const 0))"#;
+        let build = |config: &std::path::Path| {
+            let manifest = extism::Manifest::new([extism::Wasm::data(wat.as_bytes().to_vec())]);
+            let mut plugin = extism::PluginBuilder::new(&manifest)
+                .with_cache_config(config)
+                .build()
+                .expect("build from the shared cache");
+            plugin.call::<&str, &[u8]>("run", "").expect("run").to_vec()
+        };
+        let start = std::sync::Barrier::new(SERVERS);
+        std::thread::scope(|scope| {
+            for _ in 0..SERVERS {
+                scope.spawn(|| {
+                    start.wait();
+                    let config = compile_cache_config(&cache_dir).expect("writable");
+                    assert!(build(&config).is_empty());
+                });
+            }
+        });
+
+        let compiled = cache_dir.join(COMPILED_MODULES_ENTRY);
+        let all = files(&compiled);
+        let partial: Vec<_> = all
+            .iter()
+            .filter(|p| {
+                let name = p.file_name().unwrap().to_string_lossy();
+                name.contains("wip-atomic-write-mod") || name.starts_with(".wasmtime-cache.toml.")
+            })
+            .collect();
+        assert!(
+            partial.is_empty(),
+            "partial writes left behind: {partial:?}"
+        );
+        // The modules one server compiling alone leaves (the guest and
+        // extism's own kernel module), each written once.
+        let modules = |root: &std::path::Path| -> std::collections::BTreeMap<std::ffi::OsString, std::time::SystemTime> {
+            files(&root.join(COMPILED_MODULES_ENTRY))
+                .into_iter()
+                .filter(|p| {
+                    p.extension().is_none()
+                        && p.parent()
+                            .and_then(|d| d.parent())
+                            .is_some_and(|m| m.ends_with("modules"))
+                })
+                .map(|p| {
+                    let written = std::fs::metadata(&p).unwrap().modified().unwrap();
+                    (p.file_name().unwrap().to_owned(), written)
+                })
+                .collect()
+        };
+        let alone = dir.path().join("alone");
+        assert!(build(&compile_cache_config(&alone).expect("writable")).is_empty());
+        let shared = modules(&cache_dir);
+        assert_eq!(
+            shared.keys().collect::<Vec<_>>(),
+            modules(&alone).keys().collect::<Vec<_>>(),
+            "the racing servers left the modules one server leaves: {all:?}"
+        );
+
+        assert!(build(&compile_cache_config(&cache_dir).expect("writable")).is_empty());
+        assert_eq!(
+            modules(&cache_dir),
+            shared,
+            "a later build reads the cached modules"
+        );
+    }
 }
