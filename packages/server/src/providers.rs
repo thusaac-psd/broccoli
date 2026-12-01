@@ -537,11 +537,15 @@ fn problem_text(problem_id: &str) -> String {
 /// among `problems` (a query of problem ids), each problem one of whose
 /// keys (its type, its checker format when its evaluator uses a checker,
 /// its checker language; [`sql_needs`]) is blocked (by [`problem_text`]).
-/// The problems are read only when a key of a problem's kind is blocked,
-/// and a problem's checker language, the costly key, only when its type
-/// and format pass and some language is blocked, so with nothing out the
-/// statement reads no problem, and its cost follows the work, never the
-/// size of the archive.
+/// The problems are read only when a key a problem may need is blocked:
+/// a problem type, a checker format, or a language an enabled checker
+/// declares it compiles sources in (`Governs::checker_languages`, the only
+/// languages [`checker_language_sql`] derives). A blocked language no
+/// checker compiles in, a disabled language plugin, has no problem read,
+/// so the statement then reads only the rows it visits. A problem's checker
+/// language, the costly key, is derived only when its type and format pass
+/// and a checker's language is blocked, so the cost follows the work, never
+/// the size of the archive.
 fn blocked(readings: &[Reading], problems: &str) -> String {
     let needs = sql_needs(
         "NULL",
@@ -565,21 +569,31 @@ fn blocked(readings: &[Reading], problems: &str) -> String {
     let problem_kind = |kind: Provided| format!("starts_with(k, '{}' || chr(31))", field(kind));
     format!(
         "(SELECT b.keys || CASE \
-             WHEN NOT EXISTS (SELECT 1 FROM unnest(b.keys) k \
-                               WHERE {problem_type_kind} OR {checker_format_kind} \
-                                  OR {language_kind}) \
-                  THEN '{{}}'::text[] \
+             WHEN cardinality(b.problem_keys) = 0 THEN '{{}}'::text[] \
              ELSE (SELECT COALESCE(array_agg({listed}), '{{}}') \
                      FROM (SELECT DISTINCT waiting.id FROM ({problems}) waiting(id)) w \
                      CROSS JOIN LATERAL (SELECT * FROM problem p WHERE p.id = w.id) bp \
-                    WHERE CASE WHEN {problem_type} = ANY(b.keys) THEN TRUE \
-                               WHEN {checker_format} = ANY(b.keys) THEN TRUE \
-                               WHEN NOT EXISTS (SELECT 1 FROM unnest(b.keys) k \
+                    WHERE CASE WHEN {problem_type} = ANY(b.problem_keys) THEN TRUE \
+                               WHEN {checker_format} = ANY(b.problem_keys) THEN TRUE \
+                               WHEN NOT EXISTS (SELECT 1 FROM unnest(b.problem_keys) k \
                                                  WHERE {language_kind}) THEN FALSE \
-                               ELSE {checker_language} = ANY(b.keys) \
+                               ELSE {checker_language} = ANY(b.problem_keys) \
                           END) \
            END \
-           FROM (SELECT {keys} AS keys OFFSET 0) b)",
+           FROM (SELECT b0.keys, \
+                        ARRAY(SELECT k FROM unnest(b0.keys) k \
+                               WHERE {problem_type_kind} OR {checker_format_kind} \
+                                  OR ({language_kind} AND EXISTS ( \
+                                      SELECT 1 FROM plugin c \
+                                      CROSS JOIN LATERAL jsonb_array_elements( \
+                                          CASE WHEN jsonb_typeof(c.governs->'checker_languages') \
+                                                    = 'array' \
+                                               THEN c.governs->'checker_languages' \
+                                               ELSE '[]'::jsonb END) l \
+                                       WHERE c.is_enabled \
+                                         AND k = '{languages}' || chr(31) || (l->>'language')))) \
+                          AS problem_keys \
+                   FROM (SELECT {keys} AS keys OFFSET 0) b0 OFFSET 0) b)",
         listed = problem_text("bp.id"),
         problem_type = key(Provided::ProblemType),
         checker_format = key(Provided::CheckerFormat),
@@ -587,6 +601,7 @@ fn blocked(readings: &[Reading], problems: &str) -> String {
         problem_type_kind = problem_kind(Provided::ProblemType),
         checker_format_kind = problem_kind(Provided::CheckerFormat),
         language_kind = problem_kind(Provided::CheckerLanguage),
+        languages = field(Provided::CheckerLanguage),
     )
 }
 
