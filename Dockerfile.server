@@ -46,6 +46,10 @@ RUN . /usr/local/lib/broccoli/cn-mirrors.sh && cn_cargo
 COPY --from=chef /usr/local/cargo/bin/cargo-chef /usr/local/cargo/bin/cargo-chef
 COPY --from=chef /app/recipe.json recipe.json
 COPY rust-toolchain.toml rust-toolchain.toml
+# The recipe carries only the workspace members' manifests; a crate the root
+# manifest reaches only through [patch] (third_party/) must be in place
+# before cook, or cargo finds no package at the patch path.
+COPY third_party third_party
 RUN . /usr/local/lib/broccoli/cn-mirrors.sh && install_pinned_toolchain
 
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
