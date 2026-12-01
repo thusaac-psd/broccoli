@@ -371,11 +371,11 @@ mod tests {
             languages: vec![
                 ClosedLanguage {
                     language: "c".into(),
-                    closed_by: closed_by("standard-languages", ClosedReason::Disabled),
+                    closed_by: closed_by("language-kit", ClosedReason::Disabled),
                 },
                 ClosedLanguage {
                     language: "cpp".into(),
-                    closed_by: closed_by("standard-languages", ClosedReason::Disabled),
+                    closed_by: closed_by("language-kit", ClosedReason::Disabled),
                 },
                 ClosedLanguage {
                     language: "java".into(),
@@ -394,7 +394,7 @@ mod tests {
         .to_string();
         assert!(
             err.contains(
-                "c, cpp: closed by its language plugin standard-languages \
+                "c, cpp: closed by its language plugin language-kit \
                  (disabled until an administrator enables it)"
             ),
             "{err}"
@@ -419,7 +419,7 @@ mod tests {
             ClosedBy, ClosedLanguage, ClosedReason, Provided,
         };
         let evaluator = ClosedBy {
-            plugin_id: "batch-evaluator".into(),
+            plugin_id: "evaluator-a".into(),
             provides: Provided::ProblemType,
             reason: ClosedReason::Disabled,
         };
@@ -442,7 +442,7 @@ mod tests {
         assert!(!err.contains("--language"), "{err}");
         assert!(
             err.contains(
-                "closed by its evaluator plugin batch-evaluator \
+                "closed by its evaluator plugin evaluator-a \
                  (disabled until an administrator enables it)"
             ),
             "{err}"
@@ -451,7 +451,7 @@ mod tests {
         // Every language closed by its plugin: the problem's own closure is
         // that plugin, named once.
         let languages = ClosedBy {
-            plugin_id: "standard-languages".into(),
+            plugin_id: "language-kit".into(),
             provides: Provided::Language,
             reason: ClosedReason::Disabled,
         };
@@ -475,6 +475,6 @@ mod tests {
             "{err}"
         );
         assert!(!err.contains("--language"), "{err}");
-        assert_eq!(err.matches("standard-languages").count(), 1, "{err}");
+        assert_eq!(err.matches("language-kit").count(), 1, "{err}");
     }
 }

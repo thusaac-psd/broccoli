@@ -1760,13 +1760,13 @@ mod tests {
     fn a_refusal_keeps_only_a_key_of_the_plugins_own_pack() {
         let violations = vec![
             ConfigViolation::new("subtasks[0].name", "taken")
-                .key("ioi.config.task.nameTaken")
+                .key("beta.config.task.nameTaken")
                 .param("name", "a"),
             ConfigViolation::new("", "spoofed").key("apiError.NOT_FOUND"),
             ConfigViolation::new("", "other plugin").key("ioix.config.x"),
             ConfigViolation::new("", "no key"),
         ];
-        let kinds: Vec<_> = plugin_field_errors("ioi", violations)
+        let kinds: Vec<_> = plugin_field_errors("beta", violations)
             .into_iter()
             .map(|e| (e.message, e.kind))
             .collect();
@@ -1782,7 +1782,7 @@ mod tests {
             vec![
                 (
                     "taken".into(),
-                    plugin(Some("ioi.config.task.nameTaken"), &[("name", "a")])
+                    plugin(Some("beta.config.task.nameTaken"), &[("name", "a")])
                 ),
                 ("spoofed".into(), plugin(None, &[])),
                 ("other plugin".into(), plugin(None, &[])),

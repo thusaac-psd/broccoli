@@ -62,12 +62,20 @@ Members of the root `Cargo.toml` workspace:
 - `packages/server`: the axum API server.
 - `packages/worker`: the judge worker. It consumes judging and operation tasks
   from the MQ and runs them in the isolate sandbox (Linux only).
-- `packages/test-support`: the dev-dependency harness shared by the server's
-  `tests/integration` and `tests/e2e` trees.
+- `packages/test-support`: the test harness. `test_support::app` is the
+  integration app (one server in process, no workers) and `test_support::e2e`
+  the end-to-end app (a server and its workers in process, booted with a chosen
+  plugin set, `PluginSet`, and sandbox backend, `SandboxBackend`, and driven
+  through typed API helpers). It names no plugin: the identifiers its helpers
+  create with come from the test (`JudgingProfile`).
 - `packages/contestant-cli` (`broccoli-contestant-cli`, the `broccoli` binary)
   and `packages/dev-cli` (`broccoli-dev-cli`, the `broccoli-dev` plugin tool).
 - `packages/stress-test` and `packages/broccoli-compare`: members but not
   `default-members`, so build them with `-p <name>`.
+- `plugins/<plugin>/e2e` (`<plugin>-e2e`) and `plugins/e2e-support`
+  (`plugin-e2e-support`): each plugin's host-side tests, members of this
+  workspace (the `plugins/*/e2e` glob) but not `default-members`. See "Where
+  tests live" below.
 
 `third_party/extism` is extism 1.41.0 vendored as a `[patch.crates-io]`, with
 fixes to how a call's deadline, cancel and store reset interact;
@@ -80,8 +88,8 @@ Path dependencies outside the members list, published to crates.io:
 - `packages/server-sdk` (`broccoli-server-sdk`): the Rust SDK for backend WASM
   plugins.
 
-Plugin crates under `plugins/` are excluded from the workspace. Each has its own
-`Cargo.lock` and builds to `target/plugins`.
+Plugin crates under `plugins/` stay out of the workspace: each pins its own
+`[workspace]` root, has its own `Cargo.lock` and builds to `target/plugins`.
 
 ### JavaScript workspace
 
@@ -117,8 +125,10 @@ lockfile.
   the English pack. Packs the server serves override the embedded ones. Other
   plugins translate only their own keys.
 - The server's test fixture plugins live under `packages/server/tests/fixtures`
-  and `packages/server/tests/fixtures_timer_negative`; `just build-plugins`
-  builds them with the real plugins.
+  and `packages/server/tests/fixtures_timer_negative`, generic plugins written
+  for testing; a plugin's own fixture plugins live under
+  `plugins/<plugin>/e2e/fixtures`. `just build-plugins` builds them all with the
+  real plugins.
 
 ### Agent skills
 
@@ -164,10 +174,11 @@ pnpm --filter @broccoli/web test:e2e   # browser checks of the built app (pnpm b
 just build-plugins                # every plugin and server test fixture
 just build-plugin plugins/ioi --install
 just test-plugins                 # each plugin crate's tests
+just test-plugin-e2e ioi          # a plugin's end-to-end tests (cargo test -p ioi-e2e)
 just clippy-plugins               # plugin crates for the target each ships as, and the server SDK guest build
 just gen-api                      # regenerate web-sdk API types from OpenAPI
 just test-sandbox                 # isolate suites (needs isolate, cgroup v2)
-just e2e-local                    # server e2e in-process with the mock sandbox
+just e2e-local                    # every e2e target (server and plugins) in-process on the mock sandbox
 just check-all                    # the CI checks for Rust and JS
 cd website && pnpm build          # docs site, English and zh-CN
 ```
@@ -485,6 +496,28 @@ on host and guest and nothing notices. Rules:
   `broccoli_types::types::Verdict`.
 
 ## Testing guidance
+
+### Where tests live
+
+- The core (`packages/`) tests only contracts, with no plugin or with the
+  generic fixture plugins under `packages/server/tests/fixtures*`. It never
+  names a shipped plugin or relies on one's semantics: `core_names_no_plugin` in
+  the server's integration tree fails on any Rust source or manifest under
+  `packages/` that names one (the names come from `plugins/*/plugin.toml`), with
+  a short `ALLOWED` list of files and reasons.
+- A plugin's host-side tests (a server booted with it, through the API) live
+  beside it in `plugins/<plugin>/e2e`, a native crate in the root workspace that
+  depends on `test-support`; `plugins/e2e-support` holds the shipped judging
+  stack (`stack()`, `stack_with(..)`) those crates boot with. Its unit tests
+  stay in the plugin crate (`just test-plugins`). `cargo test --workspace` runs
+  every e2e crate; CI runs them in a few shards, dealt by
+  `scripts/plugin-e2e-crates.sh`, and the `#[ignore]`d tests that judge real
+  programs run on isolate in the sandbox job (`just test-sandbox`).
+- The stress test's workloads are data: a scenario directory
+  (`packages/stress-test/scenarios/ab` is the built-in one, embedded in the
+  binary; `--scenario <dir>` runs another). Contest and problem types come from
+  the run's flags, the scenario or the server's registries, never from a name in
+  the code.
 
 - Run the narrowest relevant command first: `cargo test -p <crate>`, or one test
   file with `cargo test -p server --test integration <name>`.

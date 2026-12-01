@@ -24,7 +24,7 @@ pub fn time_ms(ms: i64) -> String {
 
 /// Format a submission score for display: round to two decimals and strip
 /// trailing zeros, guarding non finite values. The score scale is contest type
-/// dependent (a fraction for ICPC, subtask points for IOI), so callers must NOT
+/// dependent (a fraction under one contest type, subtask points under another), so callers must NOT
 /// append a fabricated denominator such as "/100"; show this value on its own.
 pub fn score(value: f64) -> String {
     if !value.is_finite() {
