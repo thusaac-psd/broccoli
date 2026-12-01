@@ -2696,19 +2696,20 @@ async fn timed(
 
 /// The claim takes the first units it may run, so what it reads follows
 /// what it takes and what the fleet blocks, never the length of the queue.
-/// With nothing blocked, or only a language no checker compiles in (a
-/// disabled language plugin, a common standing state), it reads the same
-/// rows at 5,000 queued units as at 20,000. Only a blocked key a problem may need
-/// (its type, its checker format, a checker's language) has it read the
-/// problems of the queue, at most one probe of each unit's submission.
-/// Measured by the rows its plan reads, not its estimated cost; it runs
-/// without JIT whatever the database's setting (`providers::JitOff`),
-/// measured on a session that has it on, as a server behind a pooler or on
-/// a database it does not own has.
+/// With nothing blocked it reads the same rows at 5,000 queued units as at
+/// 20,000 (a queue of a thousand the planner reads whole, as cheaply as by
+/// its index). A blocked language no checker compiles in (a disabled
+/// language plugin, a common standing state) adds no row per unit to that.
+/// Only a blocked key a problem may need (its type, its checker format, a
+/// checker's language) has it read the problems of the queue: at most each
+/// unit's row and one probe of its submission. Measured by the rows its
+/// plan reads, not its estimated cost; it runs without JIT whatever the
+/// database's setting (`providers::JitOff`), measured on a session that has
+/// it on, as a server behind a pooler or on a database it does not own has.
 #[tokio::test]
 async fn the_claim_reads_what_it_takes_however_long_the_queue() {
-    // What the claim may read beyond its first measurement while nothing a
-    // problem may need is blocked: an index's growth, never a row per unit.
+    // What the claim may read beyond a bound that holds no row per unit:
+    // an index's growth, the rows of the plugin tables.
     const FLAT_ROWS: f64 = 100.0;
     // The queue from which the planner takes the claim's units by its index.
     const FLAT_FROM: i64 = 5_000;
@@ -2719,13 +2720,14 @@ async fn the_claim_reads_what_it_takes_however_long_the_queue() {
     let claim: FleetStatement =
         |jit, loaded| super::unit::claim_statement(Unit::Judgement, "srv", TEN, loaded, jit);
     let mut queued = 1;
-    let mut first = std::collections::HashMap::new();
+    let mut flat = None;
     let mut over = Vec::new();
     for n in [1, 1_000, 5_000, 20_000] {
         queue_copies(&bench.db, bench.seed, bench.seed_judgement, n - queued).await;
         queued = n;
         exec(&bench.db, "VACUUM ANALYZE submission").await;
         exec(&bench.db, "VACUUM ANALYZE submission_judgement").await;
+        let mut unblocked = 0.0;
         for blocked in [
             Blocked::Nothing,
             Blocked::Language,
@@ -2741,16 +2743,15 @@ async fn the_claim_reads_what_it_takes_however_long_the_queue() {
                  most in {heaviest:?}"
             );
             let allowed = match blocked {
-                // A queue of a thousand rows the planner reads whole, as
-                // cheaply as by its index; from a few thousand on, it reads
-                // the units the claim takes.
-                Blocked::Nothing | Blocked::Language if n < FLAT_FROM => continue,
-                Blocked::Nothing | Blocked::Language => {
-                    *first.entry(format!("{blocked:?}")).or_insert(rows) + FLAT_ROWS
+                Blocked::Nothing => {
+                    unblocked = rows;
+                    if n < FLAT_FROM {
+                        continue;
+                    }
+                    *flat.get_or_insert(rows) + FLAT_ROWS
                 }
-                Blocked::CheckerLanguage => {
-                    *first.entry(format!("{blocked:?}")).or_insert(rows) + n as f64 * ROWS_PER_UNIT
-                }
+                Blocked::Language => unblocked + FLAT_ROWS,
+                Blocked::CheckerLanguage => unblocked + n as f64 * ROWS_PER_UNIT,
             };
             if rows > allowed {
                 over.push(format!(
