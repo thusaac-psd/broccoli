@@ -112,8 +112,9 @@ impl HeartbeatPayload {
     }
 }
 
-/// Why an operation failed when the failure is the platform's, not the job's.
-/// The server's system-error retry decides the judgement it ends by it.
+/// Why an operation failed when its programs did not decide it: the platform
+/// lost it, or an input it names does not exist. The server's system-error
+/// retry decides the judgement it ends by it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum OperationFault {
@@ -127,15 +128,19 @@ pub enum OperationFault {
     /// run the operation; the server fails it instead of leaving it at a
     /// queue no worker reads.
     NoCapableWorker,
+    /// A blob the operation names is not in the store, so no attempt can
+    /// run it.
+    InputMissing,
 }
 
 impl OperationFault {
     /// Every fault, beside the definition so a new one is listed with it.
-    pub const ALL: [OperationFault; 4] = [
+    pub const ALL: [OperationFault; 5] = [
         Self::QueueUnreachable,
         Self::OperationLost,
         Self::PlatformToolMissing,
         Self::NoCapableWorker,
+        Self::InputMissing,
     ];
 
     /// The error code a judgement this fault ends carries.
@@ -145,6 +150,7 @@ impl OperationFault {
             Self::OperationLost => HostCode::OperationLost,
             Self::PlatformToolMissing => HostCode::PlatformToolMissing,
             Self::NoCapableWorker => HostCode::NoCapableWorker,
+            Self::InputMissing => HostCode::InputMissing,
         }
     }
 }

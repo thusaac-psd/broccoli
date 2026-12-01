@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use common::metrics::Metrics;
 use common::retry::{RetryCleanupGuard, RetryDecision, RetryTracker, calculate_backoff};
-use common::worker::{Task, TaskResult};
+use common::worker::{OperationFault, Task, TaskResult};
 use common::{DlqConfig, DlqEnvelope, DlqErrorCode, DlqMessageType};
 use mq::{Delivery, Mq, StreamRole};
 use opentelemetry::KeyValue;
@@ -26,6 +26,13 @@ pub enum Settlement {
     /// Leave it pending and stop refreshing it, so it is redelivered once it
     /// has been idle for `mq::CLAIM_IDLE`.
     Abandon,
+}
+
+/// What the waiting server is told of a task that failed: why, and the fault
+/// that decides it, if one does.
+struct FailedReply {
+    error: String,
+    fault: Option<OperationFault>,
 }
 
 #[derive(Clone)]
@@ -325,6 +332,10 @@ impl WorkerConsumer {
                 }
                 Err(e) => {
                     let error_str = format!("{e:#}");
+                    let fault = match &e {
+                        crate::error::WorkerError::Fault { fault, .. } => Some(*fault),
+                        _ => None,
+                    };
                     let decision = self.retry_tracker.lock().await.record_failure(
                         &task_id,
                         &error_str,
@@ -381,7 +392,10 @@ impl WorkerConsumer {
                                 .dead_letter_with_reply(
                                     &task,
                                     &task_attrs,
-                                    message,
+                                    FailedReply {
+                                        error: message,
+                                        fault,
+                                    },
                                     DlqErrorCode::MaxRetriesExceeded,
                                     error_str,
                                     history,
@@ -425,7 +439,10 @@ impl WorkerConsumer {
         self.dead_letter_with_reply(
             task,
             task_attrs,
-            reason.clone(),
+            FailedReply {
+                error: reason.clone(),
+                fault: None,
+            },
             DlqErrorCode::RedeliveryExhausted,
             reason,
             vec![],
@@ -433,13 +450,13 @@ impl WorkerConsumer {
         .await
     }
 
-    /// Tell the waiting server the task failed with `reply_error`, then hand
+    /// Tell the waiting server the task failed as `reply` says, then hand
     /// the task to the dead-letter stream.
     async fn dead_letter_with_reply(
         &self,
         task: &Task,
         task_attrs: &[KeyValue],
-        reply_error: String,
+        reply: FailedReply,
         error_code: DlqErrorCode,
         error_message: String,
         retry_history: Vec<common::retry::RetryAttempt>,
@@ -452,11 +469,11 @@ impl WorkerConsumer {
             task_id: task.id.clone(),
             success: false,
             output: serde_json::json!({}),
-            error: Some(reply_error),
+            error: Some(reply.error),
             task_type: None,
             operation: None,
             worker_id: None,
-            fault: None,
+            fault: reply.fault,
         };
         error_result.attach_worker_metadata(task, &self.worker_id);
         if publish_result(
@@ -640,6 +657,85 @@ mod tests {
                 .await
                 .unwrap()
         }
+    }
+
+    /// Fails every run as an input missing from storage would.
+    struct MissingInput {
+        calls: Arc<AtomicUsize>,
+    }
+
+    #[async_trait]
+    impl Executor for MissingInput {
+        fn if_accept(&self, _task_type: &str) -> bool {
+            true
+        }
+
+        async fn execute(&self, _task: Task) -> anyhow::Result<TaskResult> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Err(anyhow::Error::new(
+                crate::models::operation::file_cacher::InputMissing {
+                    hash: "ab".repeat(32),
+                    path: "tests/1.in".into(),
+                },
+            ))
+        }
+    }
+
+    /// An input a store says it lacks may be one a lagging replica is still
+    /// receiving: the worker runs the task again within its retries, and only
+    /// once they are spent tells the server it failed as `InputMissing`, the
+    /// fault that makes the failure stand.
+    #[tokio::test]
+    async fn a_missing_input_is_retried_then_reported_with_its_fault() {
+        let h = harness().await;
+        let calls = Arc::new(AtomicUsize::new(0));
+        let mut consumer = h.consumer.clone();
+        consumer.cancel_checker = None;
+        consumer.worker = Arc::new(Worker::new([(
+            "operation".to_string(),
+            Arc::new(MissingInput {
+                calls: calls.clone(),
+            }) as Arc<dyn Executor>,
+        )]));
+        consumer.dlq_config = DlqConfig {
+            max_retries: 2,
+            base_delay_ms: 1,
+            max_delay_ms: 1,
+            ..DlqConfig::default()
+        };
+        consumer.retry_tracker = Arc::new(Mutex::new(RetryTracker::new(2)));
+
+        let d = h.deliver(&task("missing-input", None)).await;
+        assert!(matches!(
+            consumer.process_delivery(d, Slot::standalone()).await,
+            Settlement::DeadLetter(_)
+        ));
+
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            3,
+            "the first run and two retries"
+        );
+        let mut inbox = h.mq.reply_inbox(SERVER);
+        let replies = inbox.next_batch().await.unwrap();
+        let completed: Vec<&TaskResult> = replies
+            .iter()
+            .filter_map(|reply| match reply {
+                Ok(common::worker::TaskReply::Completed { result }) => Some(result),
+                _ => None,
+            })
+            .collect();
+        let [result] = completed[..] else {
+            panic!("one completed reply: {replies:?}");
+        };
+        assert_eq!(result.fault, Some(OperationFault::InputMissing));
+        assert!(
+            result
+                .error
+                .as_deref()
+                .unwrap_or_default()
+                .contains("tests/1.in")
+        );
     }
 
     #[tokio::test]

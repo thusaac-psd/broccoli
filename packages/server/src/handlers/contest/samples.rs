@@ -14,7 +14,7 @@ use crate::extractors::auth::AuthUser;
 use crate::extractors::path::AppPath;
 use crate::handlers::problem::require_problem_part_reachable;
 use crate::state::AppState;
-use crate::utils::test_case_body::read_test_case_body_preview;
+use crate::utils::test_case_body::{BodyRead, read_stored_body};
 use crate::visibility::{Action, ProblemScope, Resource, Subject, VisibilityKernel};
 pub use broccoli_api_types::problem::{ProblemSamplesResponse, SampleCase};
 
@@ -102,16 +102,18 @@ pub async fn get_contest_problem_samples(
     // request concurrency.
     let mut samples = Vec::with_capacity(sample_test_cases.len());
     for tc in sample_test_cases {
-        let input = read_test_case_body_preview(
+        let input = read_stored_body(
             &tc.input,
             tc.input_blob_hash.as_deref(),
             &*state.blob_store,
+            BodyRead::PREVIEW,
         )
         .await?;
-        let output = read_test_case_body_preview(
+        let output = read_stored_body(
             &tc.expected_output,
             tc.expected_output_blob_hash.as_deref(),
             &*state.blob_store,
+            BodyRead::PREVIEW,
         )
         .await?;
         samples.push(SampleCase {

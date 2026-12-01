@@ -567,17 +567,22 @@ async fn spawn_worker(
         .await
         .expect("create the worker groups");
     // The production consumer: cancel checks, execution retries and the
-    // result's publish, as a worker runs them.
+    // result's publish, as a worker runs them. A short backoff keeps a
+    // failing operation's retries quick.
     let consumer = worker::consumer::WorkerConsumer::new(worker::consumer::WorkerConsumerDeps {
         worker: Arc::new(worker::models::worker::Worker::new([(
             "operation".to_string(),
             executor as Arc<dyn Executor>,
         )])),
         mq: mq.clone(),
-        dlq_config: common::config::DlqConfig::default(),
-        retry_tracker: Arc::new(tokio::sync::Mutex::new(common::retry::RetryTracker::new(
-            common::config::DlqConfig::default().max_retries,
-        ))),
+        dlq_config: common::DlqConfig {
+            base_delay_ms: 10,
+            max_delay_ms: 50,
+            ..common::DlqConfig::default()
+        },
+        retry_tracker: Arc::new(tokio::sync::Mutex::new(
+            common::retry::RetryTracker::default(),
+        )),
         cancel_checker: Some(Arc::new(common::cancel::RedisCancelChecker::new(
             redis.clone(),
         ))),

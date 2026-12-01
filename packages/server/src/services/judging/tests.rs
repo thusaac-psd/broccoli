@@ -921,8 +921,8 @@ async fn a_system_error_its_submission_already_shows_is_never_reopened() {
 }
 
 /// A contestant's verdict is never retried, and neither is a failure every
-/// attempt repeats: a plugin's refusal or the problem's checker failing
-/// shows at once.
+/// attempt repeats: a plugin's refusal, the problem's checker failing or an
+/// input missing from storage shows at once.
 #[tokio::test]
 async fn a_contestant_verdict_or_a_failure_that_stands_is_never_retried() {
     let (_pg, db) = crate::test_support::postgres().await;
@@ -935,6 +935,10 @@ async fn a_contestant_verdict_or_a_failure_that_stands_is_never_retried() {
         DispatchFailure::from(super::fault::Recorded {
             fault: DispatchFault::CheckerFailed,
             message: "no".into(),
+        }),
+        DispatchFailure::from(super::fault::Recorded {
+            fault: OperationFault::InputMissing.into(),
+            message: "blob is not in storage".into(),
         }),
     ] {
         let code = failure.code;
@@ -1649,6 +1653,7 @@ async fn a_judgement_the_platform_lost_is_handed_back_without_a_verdict_or_a_ret
     let (s, _) = new_submission(&db).await;
     for fault in OperationFault::ALL
         .into_iter()
+        .filter(|&fault| SystemErrorClass::of_fault(fault.into()).hands_back())
         .chain([OperationFault::QueueUnreachable])
     {
         let claimed = claim_one(&db, "srv").await;
