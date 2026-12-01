@@ -650,10 +650,13 @@ read, its heartbeat, the clock, the step cache, cancel checks, cache warming and
 cache election), so 300 lab workers hold about 3 000; check the instance's
 connection limit against that plus the servers'. Lab workers hold no Postgres
 connection and their heartbeats say so, so servers keep their full pools (see
-Database connections above). Each test case costs about one round trip to the
-cloud once its compile is cached, so at 80 ms a 50-case submission takes about 4
-seconds longer than next to the cloud; add `2 × RTT` to `avg_op_time_seconds` in
-the drain formula above. Warm each lab's caches before the contest opens
+Database connections above). A worker reads its next task, that task's test data
+and its cancel check while the current one runs, so under a contest's backlog
+the WAN costs a submission a few round trips, not a few per test case (about 6
+at 80 ms for 10 cases of 100 ms runs, measured by the e2e
+`measure_the_wan_cost_of_a_submission`). A lone submission on an idle worker
+whose runs are shorter than a round trip still waits about one round trip per
+case. Warm each lab's caches before the contest opens
 (`POST /api/v1/contests/{id}/prewarm`), so the opening burst reads test data
 from the lab's own disks instead of the object store.
 
