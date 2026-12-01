@@ -1,7 +1,7 @@
 //! Transitions that create judgements or move "current" between them.
 
-use common::SubmissionStatus;
 use common::db::{DatabaseConnection, DatabaseTransaction};
+use common::{DlqErrorCode, SubmissionStatus};
 use sea_orm::sea_query::Expr;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, ExprTrait,
@@ -298,8 +298,7 @@ pub(crate) enum ApplyJudgement {
 /// nothing to apply; a superseded judgement never had a result and is
 /// refused, and so, unless `force`, is one judged against inputs the problem
 /// has changed since (`judging::inputs`); a forced one is marked
-/// `judged_on_earlier_inputs`. A system error judged nothing and is never
-/// judged against other inputs. The applied judgement is the submission's
+/// `judged_on_earlier_inputs`. The applied judgement is the submission's
 /// result from then on: a replacement still waiting to replace it is
 /// withdrawn, and the applied one no longer waits.
 ///
@@ -355,30 +354,22 @@ pub(crate) async fn apply_judgement(
         .one(txn)
         .await?;
     // The plugins it is judged by as they are now: a plugin-scope
-    // judging-input config changed since moves its plugin's epoch. A
-    // judgement that ended in a system error judged nothing, so no inputs are
-    // its: one that failed before its dispatch read them carries none.
-    let Some(now) = txn
+    // judging-input config changed since moves its plugin's epoch.
+    let epochs_now: Option<serde_json::Value> = txn
         .query_one_raw(sea_orm::Statement::from_sql_and_values(
             sea_orm::DbBackend::Postgres,
             format!(
-                "SELECT {epochs} AS epochs, {system_error} AS judged_nothing \
-                 FROM {from} WHERE u.id = $1",
+                "SELECT {epochs} AS epochs FROM {from} WHERE u.id = $1",
                 epochs = super::Unit::plugin_epochs(),
-                system_error = super::unit::system_error("u"),
                 from = super::Unit::Judgement.scan_from(),
             ),
             [judgement.id.into()],
         ))
         .await?
-    else {
-        return Ok(ApplyJudgement::JudgementNotFound);
-    };
-    let epochs_now: Option<serde_json::Value> = now.try_get("", "epochs")?;
-    let judged_nothing: bool = now.try_get("", "judged_nothing")?;
-    let earlier_inputs = !judged_nothing
-        && (inputs_version != Some(judgement.inputs_version)
-            || epochs_moved(&judgement.plugin_epochs, epochs_now.as_ref()));
+        .map(|row| row.try_get("", "epochs"))
+        .transpose()?;
+    let earlier_inputs = inputs_version != Some(judgement.inputs_version)
+        || epochs_moved(&judgement.plugin_epochs, epochs_now.as_ref());
     if earlier_inputs && !force {
         return Ok(ApplyJudgement::OtherInputs);
     }
@@ -417,8 +408,9 @@ pub(crate) async fn apply_judgement(
 ///
 /// A replacement judged against inputs the problem has changed since is
 /// judged again on the current ones, still replacing the result once it is
-/// final. One that ended in a system error judged nothing and is applied as
-/// it is: its retries are spent, so it is never queued again here. A superseded one no longer waits: the result it would replace
+/// final. One whose system error stands is no result: it is withdrawn, the
+/// result it would have replaced stays current, and it is dead-lettered so an
+/// admin sees that the rejudge failed for the submission. A superseded one no longer waits: the result it would replace
 /// stays.
 pub(crate) async fn apply_when_final(
     db: &DatabaseConnection,
@@ -450,8 +442,10 @@ pub(crate) async fn apply_when_final(
                  WHERE j.id = $1 AND s.id = j.submission_id \
                    AND j.apply_when_final AND j.is_finalized AND NOT j.is_current \
                    AND NOT {undecided} \
-                 RETURNING j.submission_id",
+                 RETURNING j.submission_id, {system_error} AS failed, \
+                           j.error_code, j.error_message",
                 undecided = super::unit::awaits_retry_decision("j", "s"),
+                system_error = super::unit::system_error("j"),
             ),
             [judgement_id.into()],
         ))
@@ -460,6 +454,27 @@ pub(crate) async fn apply_when_final(
         return Ok(None);
     };
     let submission_id: i32 = row.try_get("", "submission_id")?;
+    if row.try_get::<bool>("", "failed")? {
+        let error_code: Option<String> = row.try_get("", "error_code")?;
+        let error_message: Option<String> = row.try_get("", "error_message")?;
+        DlqService::new(&txn)
+            .dead_letter(
+                DlqSubject::Judgement(judgement_id),
+                Some(submission_id),
+                serde_json::json!({
+                    "unit": "submission_judgement",
+                    "id": judgement_id,
+                    "submission_id": submission_id,
+                    "error_code": error_code,
+                    "error_message": error_message,
+                }),
+                DlqErrorCode::RejudgeFailed,
+                "The rejudge ended in a system error; the submission keeps its result",
+            )
+            .await?;
+        txn.commit().await?;
+        return Ok(None);
+    }
     let applied = match apply_judgement(&txn, submission_id, judgement_id, false).await? {
         ApplyJudgement::Applied { generation, .. } => Some((submission_id, generation)),
         ApplyJudgement::OtherInputs => {

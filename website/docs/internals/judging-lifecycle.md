@@ -263,9 +263,12 @@ A later rejudge supersedes a replacement still waiting, and so does an
 admin's apply of another judgement; a replacement an admin applies no longer
 waits. A replacement judged on inputs the problem has changed since is queued
 again at a fresh epoch, to be judged on the current inputs, and still replaces
-the result once it is final. A system error judged nothing, so it is never
-judged on other inputs: a replacement whose system error stands, even one that
-failed before its dispatch read the inputs, is applied as it is. Applying a replacement resolves its own dead
+the result once it is final. A system error is no verdict: a replacement whose
+system error stands (once the system-error retry has spent its budget, or at
+once for an error that always stands) is withdrawn instead of applied. The
+result it would have replaced stays current, the replacement stays in the
+version history, and it is dead-lettered as `REJUDGE_FAILED` under its
+judgement, so an admin sees that the rejudge failed for the submission. Applying a replacement resolves its own dead
 letter, filed if it spent its retries before it was judged. A rejudge of a
 submission still being judged has no result to keep: it becomes current at
 once and supersedes the attempt in flight.

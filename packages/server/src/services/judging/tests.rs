@@ -807,48 +807,79 @@ async fn a_replacement_judged_on_changed_inputs_is_judged_again() {
     );
 }
 
-/// A replacement whose system error stands judged nothing, whatever inputs
-/// version it carries (one that failed before its dispatch read the inputs
-/// carries none): it is applied as that error once final, never queued
-/// again outside the retry budget it spent.
+/// A replacement whose system error stands is no result: it is withdrawn,
+/// the result it would have replaced stays current, and a dead letter tells
+/// an admin the rejudge failed for the submission. This holds whether its
+/// dispatch failed before it read the inputs (it carries no inputs version)
+/// or after, and it is never queued again outside the retry budget it spent.
 #[tokio::test]
-async fn a_replacement_whose_system_error_stands_is_applied_not_judged_again() {
-    let (_pg, db) = crate::test_support::postgres().await;
-    let (s, j1) = new_submission(&db).await;
-    claim_one(&db, "srv-a").await;
-    finish(&db, &j1, Verdict::Accepted).await;
-    mirror_status(&db, s.id).await;
-    let replacement = rejudge(&db, s.id, true).await;
-    claim_one(&db, "srv-a").await;
-    exec(
-        &db,
-        &format!(
-            "UPDATE problem SET time_limit = time_limit + 1 WHERE id = {}",
-            s.problem_id
-        ),
-    )
-    .await;
-    exec(
-        &db,
-        &format!(
-            "UPDATE submission_judgement SET status = 'SystemError', error_stands = TRUE, \
-             is_finalized = TRUE, finalized_at = NOW(), inputs_version = 0 WHERE id = {}",
-            replacement.id
-        ),
-    )
-    .await;
+async fn a_replacement_whose_system_error_stands_is_withdrawn_and_reported() {
+    for stamped in [false, true] {
+        let (_pg, db) = crate::test_support::postgres().await;
+        let (s, j1) = new_submission(&db).await;
+        claim_one(&db, "srv-a").await;
+        finish(&db, &j1, Verdict::Accepted).await;
+        mirror_status(&db, s.id).await;
+        let replacement = rejudge(&db, s.id, true).await;
+        claim_one(&db, "srv-a").await;
+        exec(
+            &db,
+            &format!(
+                "UPDATE problem SET time_limit = time_limit + 1 WHERE id = {}",
+                s.problem_id
+            ),
+        )
+        .await;
+        let inputs = if stamped {
+            format!(
+                "(SELECT inputs_version FROM problem WHERE id = {})",
+                s.problem_id
+            )
+        } else {
+            "0".to_string()
+        };
+        exec(
+            &db,
+            &format!(
+                "UPDATE submission_judgement SET status = 'SystemError', error_stands = TRUE, \
+                 error_code = 'CHECKER_FAILED', is_finalized = TRUE, finalized_at = NOW(), \
+                 inputs_version = {inputs} WHERE id = {}",
+                replacement.id
+            ),
+        )
+        .await;
 
-    assert_eq!(
-        apply_when_final(&db, replacement.id)
+        assert_eq!(apply_when_final(&db, replacement.id).await.unwrap(), None);
+        assert_eq!(
+            standing(&db, s.id).await,
+            (Some(Verdict::Accepted.to_string()), j1.id),
+            "the accepted result stays (stamped: {stamped})"
+        );
+        let withdrawn = judgement(&db, replacement.id).await;
+        assert!(!withdrawn.apply_when_final && !withdrawn.is_current);
+        assert_eq!(
+            withdrawn.status,
+            SubmissionStatus::SystemError,
+            "kept as history"
+        );
+        let letter = dead_letter_message::Entity::find()
+            .filter(
+                dead_letter_message::Column::MessageId
+                    .eq(crate::dlq::DlqSubject::Judgement(replacement.id).message_id()),
+            )
+            .one(&db)
             .await
             .unwrap()
-            .map(|(sid, _)| sid),
-        Some(s.id)
-    );
-    let applied = judgement(&db, replacement.id).await;
-    assert!(applied.is_current && applied.is_finalized);
-    assert_eq!(applied.status, SubmissionStatus::SystemError);
-    assert!(!applied.apply_when_final);
+            .expect("the failed rejudge is dead-lettered");
+        assert!(!letter.resolved);
+        assert_eq!(letter.submission_id, Some(s.id));
+        assert_eq!(letter.error_code, "REJUDGE_FAILED");
+        assert!(apply_final_replacements(&db, 10).await.unwrap().is_empty());
+        assert_eq!(
+            judgement(&db, replacement.id).await.status,
+            SubmissionStatus::SystemError
+        );
+    }
 }
 
 /// A submission's result may still change while a replacement of it

@@ -288,6 +288,9 @@ host_codes! {
     RedeliveryExhausted = "REDELIVERY_EXHAUSTED";
     /// A queued message could not be read.
     DeserializationError = "DESERIALIZATION_ERROR";
+    /// A rejudge ended in a system error that stands, so it replaced nothing:
+    /// the submission keeps the result it had.
+    RejudgeFailed = "REJUDGE_FAILED";
 }
 
 impl std::fmt::Display for HostCode {
