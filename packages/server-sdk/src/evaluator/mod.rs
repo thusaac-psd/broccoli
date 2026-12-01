@@ -11,6 +11,6 @@ pub use detached::{
     ScoringCase, build_eval_batch_input, without_bodies,
 };
 pub use interpret::{DEFAULT_CHECK_STEP_ID, interpret_fused_result};
-pub use outcome::{CompileOutcome, RunOutcome};
+pub use outcome::{CompileOutcome, RunOutcome, unparsed_start_failure_signs};
 pub use run::{evaluate_run, handle_code_run};
 pub use sandbox::{COMPILE_STDERR_FILE, SandboxConfig};

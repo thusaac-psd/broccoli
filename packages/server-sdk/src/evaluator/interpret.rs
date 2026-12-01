@@ -570,8 +570,11 @@ mod tests {
         );
         let jvm = || {
             Ok(StartFailureSigns {
-                preamble: vec!["[".into()],
-                signs: vec![vec!["Error occurred during initialization of VM".into()]],
+                preamble: vec!["[{name}][warning][os,thread] Failed to start thread {text}".into()],
+                signs: vec!["Error occurred during initialization of VM".into()],
+                trailers: vec![
+                    "java.lang.OutOfMemoryError: unable to create native thread: {text}".into(),
+                ],
             })
         };
         let v = precheck_verdict(1, &op(vec![("compile", compile)]), &jvm).unwrap();
@@ -597,7 +600,10 @@ mod tests {
         let gcc = || {
             Ok(StartFailureSigns {
                 preamble: vec![],
-                signs: vec![vec!["gcc: fatal error: cannot execute".into()]],
+                signs: vec![
+                    "gcc: fatal error: cannot execute '{name}': posix_spawn: Resource temporarily unavailable".into(),
+                ],
+                trailers: vec!["compilation terminated.".into()],
             })
         };
         let v = precheck_verdict(1, &op(vec![("compile", compile)]), &gcc).unwrap();

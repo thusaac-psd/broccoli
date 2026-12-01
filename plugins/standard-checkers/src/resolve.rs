@@ -859,8 +859,10 @@ mod tests {
         ] {
             let gcc = || {
                 Ok(StartFailureSigns {
-                    preamble: vec![],
-                    signs: vec![vec!["g++: fatal error: cannot execute".into()]],
+                    signs: vec![
+                        "g++: fatal error: cannot execute '{name}': Resource temporarily unavailable".into(),
+                    ],
+                    ..StartFailureSigns::default()
                 })
             };
             let v = interpret_checker("testlib", &outcome, &gcc);

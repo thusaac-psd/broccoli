@@ -782,6 +782,43 @@ fn a_source_that_prints_a_toolchain_failure_is_a_compile_error() {
             "main.cpp",
             "main.cpp:1:2: error: #error g++: fatal error: cannot execute cc1",
         ),
+        // #line 1 "g++: fatal error: cannot execute 'cc1plus': execvp: Resource temporarily unavailable"
+        (
+            "cpp",
+            "main.cpp",
+            "g++: fatal error: cannot execute 'cc1plus': execvp: Resource temporarily unavailable: In function 'int main()':\ng++: fatal error: cannot execute 'cc1plus': execvp: Resource temporarily unavailable:1:9: error: 'x' was not declared in this scope",
+        ),
+        // #line 1 "g++: fatal error: cannot execute cc1plus"
+        (
+            "cpp",
+            "main.cpp",
+            "g++: fatal error: cannot execute cc1plus:1:9: error: expected ';' before '}' token",
+        ),
+        // #line 1 "g++: fatal error: cannot execute 'cc1plus': execvp"
+        // #error : Resource temporarily unavailable
+        (
+            "cpp",
+            "main.cpp",
+            "g++: fatal error: cannot execute 'cc1plus': execvp:1:2: error: #error : Resource temporarily unavailable",
+        ),
+        // #line 1 "g++: fatal error: cannot fork: Resource temporarily unavailable\ncompilation terminated."
+        (
+            "cpp",
+            "main.cpp",
+            "g++: fatal error: cannot fork: Resource temporarily unavailable\ncompilation terminated.:1:2: error: #error x",
+        ),
+        // //line runtime: failed to create new OS thread (have 2 already; errno=11):1
+        (
+            "go",
+            "solution.go",
+            "# command-line-arguments\nruntime: failed to create new OS thread (have 2 already; errno=11):1:9: undefined: x",
+        ),
+        // //line runtime: failed to create new OS thread:1
+        (
+            "go",
+            "solution.go",
+            "# command-line-arguments\nruntime: failed to create new OS thread:1:9: undefined: x",
+        ),
         // #[link(name = "x\ng++: fatal error: cannot execute cc1")]
         (
             "rust",
@@ -865,7 +902,40 @@ fn a_driver_sign_follows_the_configured_compiler() {
         signs
             .signs
             .iter()
-            .any(|sign| sign == &vec!["g++-13: fatal error: cannot fork".to_string()]),
+            .any(|sign| sign.starts_with("g++-13: fatal error: ")),
         "{signs:?}"
     );
+    assert!(judged_with(
+        signs,
+        "g++-13: fatal error: cannot fork: Resource temporarily unavailable"
+    ));
+}
+
+/// Every pattern each language declares parses.
+#[test]
+fn every_language_declares_signs_that_parse() {
+    for language in resolve::LANGUAGES {
+        let file = language.default_filename;
+        let resolved = resolve_default(language.id, vec![file]);
+        if let Some(compile) = resolved.compile {
+            let unparsed = broccoli_server_sdk::evaluator::unparsed_start_failure_signs(
+                &compile.start_failure,
+            );
+            assert!(unparsed.is_empty(), "{}: {unparsed:?}", language.id);
+        }
+    }
+}
+
+fn judged_with(signs: broccoli_server_sdk::types::StartFailureSigns, output: &str) -> bool {
+    let sandbox = broccoli_server_sdk::types::ExecutionResult {
+        exit_code: Some(1),
+        stderr: output.to_string(),
+        status: "RE".into(),
+        sandbox_status: broccoli_server_sdk::types::SandboxStatus::NonZeroExit,
+        ..Default::default()
+    };
+    matches!(
+        broccoli_server_sdk::evaluator::CompileOutcome::classify(false, &sandbox, || Ok(signs)),
+        broccoli_server_sdk::evaluator::CompileOutcome::Fault { .. }
+    )
 }

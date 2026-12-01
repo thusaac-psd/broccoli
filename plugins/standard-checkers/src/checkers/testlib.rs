@@ -226,6 +226,7 @@ pub(crate) fn checker_start_failure_signs(host: &Host) -> Result<StartFailureSig
         if let Some(compile) = resolved.compile {
             signs.preamble.extend(compile.start_failure.preamble);
             signs.signs.extend(compile.start_failure.signs);
+            signs.trailers.extend(compile.start_failure.trailers);
         }
     }
     Ok(signs)

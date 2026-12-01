@@ -646,8 +646,10 @@ mod tests {
             ),
         ] {
             let gcc = StartFailureSigns {
-                preamble: vec![],
-                signs: vec![vec!["g++: fatal error: cannot fork".into()]],
+                signs: vec![
+                    "g++: fatal error: cannot fork: Resource temporarily unavailable".into(),
+                ],
+                ..StartFailureSigns::default()
             };
             let verdict = interpret_result(
                 42,
@@ -1360,8 +1362,9 @@ mod tests {
         };
 
         let jvm = StartFailureSigns {
-            preamble: vec!["[".into()],
-            signs: vec![vec!["Error occurred during initialization of VM".into()]],
+            preamble: vec!["[{name}][warning][os,thread] Failed to start thread {text}".into()],
+            signs: vec!["Error occurred during initialization of VM".into()],
+            trailers: vec!["java.lang.OutOfMemoryError: unable to create native thread".into()],
         };
         let verdict = interpret_result(
             42,

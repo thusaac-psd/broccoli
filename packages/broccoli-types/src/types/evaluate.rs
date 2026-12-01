@@ -650,25 +650,37 @@ pub struct CompileSpec {
 /// process before it got to judge the source: a failure the platform judges
 /// again, where a compiler that rejected the source is a compile error.
 ///
-/// A sign counts only on the first non-empty line of the output, after any
-/// lines of the [`preamble`](Self::preamble), and only when no line of the
-/// output names a place in a source file: a toolchain that fails to start
-/// prints its failure first, where a compiler starts with a diagnostic.
+/// Each entry is a pattern a whole line must match: literal text, with
+/// `{digits}` (one or more ASCII digits), `{name}` (one or more ASCII
+/// letters, digits or `._+-/`, as a program's name or path is), `{word}`
+/// (one or more characters other than whitespace), `{text}` (any
+/// characters, none included) and
+/// `{a|b|c}` (one of the literal alternatives) for the parts that vary, and
+/// `{{` and `}}` for literal braces.
+///
+/// The output reads as a failure to start only when its first non-empty
+/// line that is not [`preamble`](Self::preamble) is a [`sign`](Self::signs),
+/// every other non-empty line is preamble, a sign or a
+/// [`trailer`](Self::trailers), and no line names a place in a source file.
+/// A compiler that rejects a source prints a diagnostic of its own on each
+/// line it writes, so it never reads as one.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StartFailureSigns {
-    /// Prefixes of the lines the toolchain may print before a sign: its
-    /// runtime's warnings and banners.
+    /// Lines the toolchain may print before a sign: its runtime's warnings
+    /// and banners.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub preamble: Vec<String>,
-    /// Each sign: fragments that appear on one line in this order, the first
-    /// at its start.
+    /// Lines that say the toolchain could not start.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub signs: Vec<Vec<String>>,
+    pub signs: Vec<String>,
+    /// Lines the toolchain prints after a sign: the rest of its report.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub trailers: Vec<String>,
 }
 
 impl StartFailureSigns {
     pub fn is_empty(&self) -> bool {
-        self.preamble.is_empty() && self.signs.is_empty()
+        self.preamble.is_empty() && self.signs.is_empty() && self.trailers.is_empty()
     }
 }
 

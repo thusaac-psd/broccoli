@@ -48,71 +48,100 @@ pub enum Kind {
 }
 
 impl Kind {
-    /// What the toolchain prints first when the host refused it a thread or
-    /// a process before it judged the source, `tool` being the configured
-    /// compiler, whose name a driver prints its own failures under.
+    /// The whole lines the toolchain prints when the host refused it a
+    /// thread or a process before it judged the source (see
+    /// [`StartFailureSigns`]), `tool` being the configured compiler, whose
+    /// name a driver prints its own failures under.
     fn start_failure(&self, tool: &str) -> StartFailureSigns {
         let name = Path::new(tool)
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_else(|| tool.to_string());
-        let sign = |fragments: &[&str]| fragments.iter().map(|f| f.to_string()).collect();
-        const EAGAIN: &str = ": resource temporarily unavailable";
+            .unwrap_or_else(|| tool.to_string())
+            .replace('{', "{{")
+            .replace('}', "}}");
+        let lines = |patterns: &[&str]| patterns.iter().map(|p| p.to_string()).collect();
+        const OUT_OF: &str = "{Resource temporarily unavailable|Cannot allocate memory}";
         match self {
             // The driver could not start the compiler proper, the assembler
             // or the linker; collect2 is the linker's wrapper.
             Kind::Gcc { .. } => StartFailureSigns {
                 preamble: vec![],
-                signs: ["cannot execute", "cannot fork", "vfork:", "fork:"]
-                    .iter()
-                    .map(|failure| vec![format!("{name}: fatal error: {failure}")])
-                    .chain([sign(&["collect2: fatal error: vfork:"])])
-                    .collect(),
+                signs: vec![
+                    format!(
+                        "{name}: fatal error: cannot execute '{{name}}': \
+                         {{execvp|posix_spawn|posix_spawnp|vfork|fork}}: \
+                         {{Resource temporarily unavailable|Cannot allocate memory|No such file or directory}}"
+                    ),
+                    format!("{name}: fatal error: {{vfork|fork|cannot fork}}: {OUT_OF}"),
+                    format!("collect2: fatal error: {{vfork|fork|cannot fork}}: {OUT_OF}"),
+                ],
+                trailers: lines(&["compilation terminated."]),
             },
             // rustc could not start the linker, or a thread of its own: a
-            // panic names the thread on its first line and may give the
-            // reason on the next.
+            // panic names the thread on its first line and gives the reason
+            // on the next, or, in older releases, on the same line.
             Kind::Rustc => StartFailureSigns {
-                preamble: vec!["thread '".to_string()],
-                signs: vec![
-                    sign(&["error: could not exec the linker `"]),
-                    sign(&["failed to spawn thread", "Resource temporarily unavailable"]),
-                    sign(&[
-                        "thread '",
-                        "failed to spawn thread",
-                        "Resource temporarily unavailable",
-                    ]),
-                ],
+                preamble: lines(&["thread '{name}' panicked at {word}:"]),
+                signs: lines(&[
+                    "error: could not exec the linker `{name}`",
+                    "failed to spawn thread: Os {{ code: {digits}, kind: WouldBlock, message: \"Resource temporarily unavailable\" }}",
+                    "thread '{name}' panicked at 'failed to spawn thread: Os {{ code: {digits}, kind: WouldBlock, message: \"Resource temporarily unavailable\" }}', {word}",
+                ]),
+                trailers: lines(&[
+                    "  |",
+                    "  = note: {Resource temporarily unavailable|Cannot allocate memory|No such file or directory} (os error {digits})",
+                    "  = note: \"{text}",
+                    "error: aborting due to {digits} previous error{|s}",
+                    "note: {text}",
+                    "error: the compiler unexpectedly panicked. this is a bug.",
+                    "query stack during panic:",
+                    "end of query stack",
+                ]),
             },
             // The `go` command, or the compiler or linker it starts under a
-            // `# <package>` heading, was refused a thread or a process.
+            // `# <package>` heading, was refused a thread or a process; a
+            // refused thread aborts with the runtime's goroutine dump.
             Kind::Go => StartFailureSigns {
-                preamble: vec!["# ".to_string()],
+                preamble: lines(&["# {name}"]),
                 signs: vec![
-                    sign(&["runtime: failed to create new OS thread"]),
-                    sign(&["fatal error: newosproc"]),
-                    vec![format!("{name} build: fork/exec "), EAGAIN.to_string()],
-                    vec![
-                        format!("{name}: "),
-                        "fork/exec ".to_string(),
-                        EAGAIN.to_string(),
-                    ],
-                    sign(&["fork/exec ", EAGAIN]),
+                    "runtime: failed to create new OS thread (have {digits} already; errno={digits})"
+                        .to_string(),
+                    format!("{name} build: fork/exec {{name}}: resource temporarily unavailable"),
+                    "fork/exec {name}: resource temporarily unavailable".to_string(),
                 ],
+                trailers: lines(&[
+                    "runtime: may need to increase max user processes (ulimit -u)",
+                    "fatal error: newosproc",
+                    "runtime stack:",
+                    "goroutine {digits} [{text}]:",
+                    "{word}({text})",
+                    "\t{name}:{digits}",
+                    "\t{name}:{digits} +0x{name}",
+                    "created by {word}",
+                    "...additional frames elided...",
+                    "go tool {name}: exit status {digits}",
+                ]),
             },
             // javac and kotlinc are JVMs: the VM could not create its threads
             // or reserve its memory, after its own warnings and banner.
             Kind::Javac | Kind::Kotlinc => StartFailureSigns {
-                preamble: vec!["[".to_string(), "#".to_string()],
-                signs: vec![
-                    sign(&["Error occurred during initialization of VM"]),
-                    sign(&["java.lang.OutOfMemoryError: unable to create native thread"]),
-                    sign(&[
-                        "Exception in thread \"",
-                        " java.lang.OutOfMemoryError: unable to create native thread",
-                    ]),
-                    sign(&["# There is insufficient memory for the Java Runtime Environment"]),
-                ],
+                preamble: lines(&[
+                    "[{name}][warning][os,thread] Failed to start thread \"{text}\" - pthread_create failed (EAGAIN) for attributes: {text}",
+                    "#",
+                ]),
+                signs: lines(&[
+                    "Error occurred during initialization of VM",
+                    "# There is insufficient memory for the Java Runtime Environment to continue.",
+                    "Exception in thread \"{text}\" java.lang.OutOfMemoryError: unable to create native thread: possibly out of memory or process/resource limits reached",
+                    "java.lang.OutOfMemoryError: unable to create native thread: possibly out of memory or process/resource limits reached",
+                ]),
+                trailers: lines(&[
+                    "# {text}",
+                    "\tat {text}",
+                    "java.lang.OutOfMemoryError: unable to create native thread: {text}",
+                    "Error: Could not create the Java Virtual Machine.",
+                    "Error: A fatal exception has occurred. Program will exit.",
+                ]),
             },
             Kind::Fpc | Kind::Interpreter { .. } => StartFailureSigns::default(),
         }
