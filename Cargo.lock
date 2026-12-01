@@ -6242,10 +6242,12 @@ version = "0.1.0"
 dependencies = [
  "common",
  "libc",
+ "plugin-core",
  "reqwest",
  "sea-orm",
  "serde_json",
  "server",
+ "tempfile",
  "testcontainers",
  "testcontainers-modules",
  "tokio",
