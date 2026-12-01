@@ -434,6 +434,157 @@ async fn mirror_status(db: &DatabaseConnection, sid: i32) {
     super::unit::mirror_current(db, sid).await.unwrap();
 }
 
+/// The submission's result as a contest plugin's board reads it: the
+/// submission row, when it holds its standing result
+/// (`broccoli_server_sdk::contest::standing_result`), and the judgement the
+/// plugins join their own results on (the current one).
+async fn standing(db: &DatabaseConnection, sid: i32) -> (Option<String>, i32) {
+    let verdict: Option<String> = db
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            format!(
+                "SELECT s.verdict::text AS verdict FROM submission s WHERE s.id = $1 AND {}",
+                broccoli_server_sdk::contest::standing_result("s")
+            ),
+            [sid.into()],
+        ))
+        .await
+        .unwrap()
+        .map(|row| row.try_get("", "verdict").unwrap());
+    let current = submission_judgement::Entity::find()
+        .filter(submission_judgement::Column::SubmissionId.eq(sid))
+        .filter(submission_judgement::Column::IsCurrent.eq(true))
+        .one(db)
+        .await
+        .unwrap()
+        .unwrap()
+        .id;
+    (verdict, current)
+}
+
+#[tokio::test]
+async fn a_rejudge_keeps_the_standing_result_until_its_new_judgement_is_final() {
+    let (_pg, db) = crate::test_support::postgres().await;
+    let (s, j1) = new_submission(&db).await;
+    claim_one(&db, "srv-a").await;
+    finish(&db, &j1, Verdict::Accepted).await;
+    mirror_status(&db, s.id).await;
+
+    let j2 = rejudge(&db, s.id, true).await;
+    assert_eq!(
+        standing(&db, s.id).await,
+        (Some(Verdict::Accepted.to_string()), j1.id),
+        "while the rejudge is queued the board reads the accepted result"
+    );
+    let claimed = claim_one(&db, "srv-a").await;
+    assert_eq!(claimed.judgement.id, j2.id);
+    assert_eq!(
+        standing(&db, s.id).await,
+        (Some(Verdict::Accepted.to_string()), j1.id),
+        "while the rejudge is judged the board reads the accepted result"
+    );
+
+    finish(&db, &j2, Verdict::WrongAnswer).await;
+    assert_eq!(
+        apply_when_final(&db, j2.id)
+            .await
+            .unwrap()
+            .map(|(sid, _)| sid),
+        Some(s.id)
+    );
+    assert_eq!(
+        standing(&db, s.id).await,
+        (Some(Verdict::WrongAnswer.to_string()), j2.id),
+        "once the rejudge is final its verdict replaces the accepted one"
+    );
+    let old = judgement(&db, j1.id).await;
+    assert!(!old.is_current);
+    assert_eq!(old.verdict, Some(Verdict::Accepted), "kept as history");
+    assert!(!judgement(&db, j2.id).await.apply_when_final);
+    assert_eq!(apply_when_final(&db, j2.id).await.unwrap(), None);
+}
+
+/// A replacement finalized by any path is applied by the scan; one a later
+/// rejudge took over never is, and that rejudge replaces the result instead.
+#[tokio::test]
+async fn a_later_rejudge_takes_over_and_the_scan_applies_whichever_is_final() {
+    let (_pg, db) = crate::test_support::postgres().await;
+    let (s, j1) = new_submission(&db).await;
+    claim_one(&db, "srv-a").await;
+    finish(&db, &j1, Verdict::Accepted).await;
+    mirror_status(&db, s.id).await;
+
+    let first = rejudge(&db, s.id, true).await;
+    let second = rejudge(&db, s.id, true).await;
+    let first = judgement(&db, first.id).await;
+    assert_eq!(first.status, SubmissionStatus::Superseded);
+    assert!(!first.apply_when_final);
+    assert_eq!(standing(&db, s.id).await.1, j1.id);
+
+    finish(&db, &second, Verdict::WrongAnswer).await;
+    assert_eq!(apply_final_replacements(&db, 10).await.unwrap().len(), 1);
+    assert_eq!(
+        standing(&db, s.id).await,
+        (Some(Verdict::WrongAnswer.to_string()), second.id)
+    );
+    assert!(apply_final_replacements(&db, 10).await.unwrap().is_empty());
+}
+
+/// A replacement that ends in a system error the retry may take back is not
+/// final: the result it would replace stays while the retry judges it again.
+#[tokio::test]
+async fn a_replacement_ending_in_a_retryable_system_error_is_retried_before_it_applies() {
+    let (_pg, db) = crate::test_support::postgres().await;
+    let (s, j1) = new_submission(&db).await;
+    claim_one(&db, "srv-a").await;
+    finish(&db, &j1, Verdict::Accepted).await;
+    mirror_status(&db, s.id).await;
+
+    let j2 = rejudge(&db, s.id, true).await;
+    claim_one(&db, "srv-a").await;
+    exec(
+        &db,
+        &format!(
+            "UPDATE submission_judgement SET status = 'SystemError', \
+             is_finalized = TRUE, finalized_at = NOW() WHERE id = {}",
+            j2.id
+        ),
+    )
+    .await;
+    assert!(apply_final_replacements(&db, 10).await.unwrap().is_empty());
+    assert_eq!(standing(&db, s.id).await.1, j1.id);
+
+    let pass = retry_system_errors(&db, RetryBudget::new(3), 10, NO_TYPES)
+        .await
+        .unwrap();
+    assert_eq!(pass.requeued, 1);
+    assert!(pass.confirmed.is_empty());
+    let retried = judgement(&db, j2.id).await;
+    assert_eq!(retried.status, SubmissionStatus::Queued);
+    assert!(retried.apply_when_final);
+    assert_eq!(
+        standing(&db, s.id).await,
+        (Some(Verdict::Accepted.to_string()), j1.id)
+    );
+}
+
+/// A rejudge of a submission still being judged has no result to keep: it
+/// becomes current at once and supersedes the attempt in flight.
+#[tokio::test]
+async fn a_rejudge_of_a_submission_without_a_result_becomes_current_at_once() {
+    let (_pg, db) = crate::test_support::postgres().await;
+    let (s, j1) = new_submission(&db).await;
+    claim_one(&db, "srv-a").await;
+
+    let j2 = rejudge(&db, s.id, true).await;
+    assert!(j2.is_current);
+    assert!(!j2.apply_when_final);
+    assert_eq!(
+        judgement(&db, j1.id).await.status,
+        SubmissionStatus::Superseded
+    );
+}
+
 #[tokio::test]
 async fn an_immediate_rejudge_queues_both_rows_with_no_owner() {
     let (_pg, db) = crate::test_support::postgres().await;

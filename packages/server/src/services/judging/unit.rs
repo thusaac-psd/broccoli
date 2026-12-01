@@ -303,7 +303,7 @@ pub(crate) fn system_error(alias: &str) -> String {
 /// in flight instead of a terminal status that the retry would take back:
 /// [`retry_system_errors`], which owns the retry budget, either requeues the
 /// judgement or confirms the error.
-fn awaits_retry_decision(j: &str, s: &str) -> String {
+pub(super) fn awaits_retry_decision(j: &str, s: &str) -> String {
     format!(
         "({j}.is_finalized AND {system_error} AND NOT {j}.error_stands \
           AND NOT ({s}.status IN {terminal} AND {s}.judge_epoch = {j}.judge_epoch))",
@@ -1287,7 +1287,8 @@ impl RetryDecision {
     }
 }
 
-/// Decides up to `limit` current judgements that finalized as a system error
+/// Decides up to `limit` current judgements, and replacements of a
+/// submission's result (`apply_when_final`), that finalized as a system error
 /// in any shape (a plugin's `SystemError` verdict, or a `SystemError` status
 /// from a dispatch failure or exhaustion) that does not stand yet, which the
 /// submission row has not shown (see [`awaits_retry_decision`]), each by
@@ -1305,7 +1306,12 @@ pub(crate) async fn retry_system_errors(
     let mut b = Binds::default();
     let max = b.bind(budget.max());
     let local = b.bind(serde_json::to_value(local).expect("loaded keys serialize"));
-    let undecided = format!("u.is_current AND {}", awaits_retry_decision("u", "s"));
+    // A replacement of the submission's result waits for this decision as
+    // the current judgement does: it is applied once its result is final.
+    let undecided = format!(
+        "(u.is_current OR u.apply_when_final) AND {}",
+        awaits_retry_decision("u", "s")
+    );
     let decidable = format!(
         "({handled} OR ({open} AND s.system_error_retries >= {max}))",
         handled = Unit::Judgement.runs_here(&undecided, &local, &jit),
@@ -1351,8 +1357,9 @@ pub(crate) async fn retry_system_errors(
     })
 }
 
-/// Marks the locked current judgements `ids` as standing and shows each on
-/// its submission.
+/// Marks the locked judgements `ids` as standing and shows each current one
+/// on its submission; a replacement of a submission's result is applied by
+/// `apply_when_final`, which fires its hooks.
 async fn confirm_system_errors(
     txn: &DatabaseTransaction,
     ids: &[i32],
@@ -1367,7 +1374,8 @@ async fn confirm_system_errors(
                 "WITH moved AS (UPDATE submission_judgement t SET error_stands = TRUE \
                                 WHERE t.id = ANY($1) RETURNING t.*){mirror} \
                  SELECT s.id, s.user_id, s.problem_id, s.contest_id \
-                 FROM submission s JOIN moved ON moved.submission_id = s.id",
+                 FROM submission s JOIN moved ON moved.submission_id = s.id \
+                 WHERE moved.is_current",
                 mirror = Unit::Judgement.cascade(),
             ),
             [ids.to_vec().into()],

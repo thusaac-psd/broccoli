@@ -241,11 +241,11 @@ pub async fn rejudge_submission(
         }
     };
 
-    // `open_judgement` allocates the new judgement's epoch, resets the
-    // submission (apply-immediately) and inserts the judgement, all in this
-    // transaction. Both branches are durable: the claim fiber picks up a
-    // `Queued` submission (apply-immediately) or a `Queued` judgement
-    // (deferred, dispatched with `fire_after_judging=false`), so no
+    // `open_judgement` allocates the new judgement's epoch and inserts the
+    // judgement, all in this transaction: current at once when the
+    // submission shows no result, otherwise beside the current one until it
+    // is final (apply-immediately) or applied (deferred). Both branches are
+    // durable: the claim fiber picks up the `Queued` judgement, so no
     // handler-side spawn is needed and a crash after commit cannot lose the
     // rejudge. The prior verdict and its test_case_result rows stay attached
     // to the old judgement as version history.
@@ -376,8 +376,8 @@ pub async fn bulk_rejudge_submissions(
     }
 
     const BATCH_SIZE: usize = 500;
-    // Rows the caller re-queued: a `Queued` submission (apply-immediately)
-    // or a `Queued` deferred judgement, both picked up by the claim fiber,
+    // Rows the caller re-queued: a `Queued` judgement, current or beside the
+    // current one (see `OpenJudgement::Rejudge`), picked up by the claim fiber,
     // so the handler never spawns. Ids are visited in ascending order, so
     // two concurrent bulk rejudges take the submission row locks in the same
     // order. A row deleted since the existence scan above is skipped.

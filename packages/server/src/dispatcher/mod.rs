@@ -1,3 +1,4 @@
+pub mod apply_when_final;
 pub mod claim;
 pub mod fanout;
 pub mod lease;
@@ -118,6 +119,11 @@ impl Dispatcher {
             deps.state.clone(),
             deps.server_id.clone(),
             deps.config.max_system_error_retries,
+            cancel_rx.clone(),
+        )));
+        handles.push(tokio::spawn(apply_when_final::run(
+            deps.state.clone(),
+            deps.server_id.clone(),
             cancel_rx.clone(),
         )));
 

@@ -1546,6 +1546,55 @@ mod judgement_history {
         assert_eq!(pending.judge_epoch, 12);
     }
 
+    /// A rejudge applied immediately (the default) of a submission that shows
+    /// a result keeps that result current, so every board and plugin reads it,
+    /// until the new judgement is final and replaces it.
+    #[tokio::test]
+    async fn an_immediate_rejudge_keeps_the_shown_result_until_its_judgement_is_final() {
+        let app = TestApp::spawn().await;
+        let admin_token = app
+            .create_user_with_role("admin_keeps", "pass1234", "admin")
+            .await;
+        let problem_id = app.create_problem(&admin_token, "Keeps Problem").await;
+        let (submission_id, _old_judgement_id, current_judgement_id) =
+            seed_history(&app, "admin_keeps", problem_id).await;
+
+        let res = app
+            .post_with_token(
+                &routes::submission_rejudge(submission_id),
+                &json!({}),
+                &admin_token,
+            )
+            .await;
+        assert_eq!(res.status, 200, "unexpected body: {}", res.body);
+        assert_eq!(res.body["status"], "Judged");
+        assert_eq!(res.body["result"]["verdict"], "Accepted");
+
+        let res = app
+            .get_with_token(&routes::submission(submission_id), &admin_token)
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        assert_eq!(res.body["status"], "Judged");
+        assert_eq!(res.body["result"]["verdict"], "Accepted");
+
+        let current = submission_judgement::Entity::find_by_id(current_judgement_id)
+            .one(&app.db)
+            .await
+            .expect("load current judgement")
+            .expect("current judgement exists");
+        assert!(current.is_current);
+        let replacement = submission_judgement::Entity::find()
+            .filter(submission_judgement::Column::SubmissionId.eq(submission_id))
+            .filter(submission_judgement::Column::Version.eq(12))
+            .one(&app.db)
+            .await
+            .expect("load the rejudge")
+            .expect("the rejudge exists");
+        assert!(!replacement.is_current);
+        assert!(replacement.apply_when_final);
+        assert_eq!(replacement.status, SubmissionStatus::Queued);
+    }
+
     #[tokio::test]
     async fn apply_finalized_judgement_makes_it_current_and_updates_submission_cache() {
         let app = TestApp::spawn().await;
