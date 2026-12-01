@@ -10,6 +10,10 @@ pub const CANCEL_KEY_TTL_SECS: usize = 21_600;
 const CANCELLED_BATCH_MEMORY: Duration = Duration::from_secs(60);
 /// How long an answer taken ahead is kept for its task's run.
 const AHEAD_MEMORY: Duration = Duration::from_secs(600);
+/// How old an answer taken ahead may be and still answer its task's run: a
+/// task that waited longer for its slot (behind a long run) asks afresh, so
+/// a cancel that landed meanwhile is seen.
+const AHEAD_FRESH: Duration = Duration::from_secs(10);
 
 const BULK_SET_CANCEL_KEYS_LUA: &str = r#"
 for i = 1, #KEYS do
@@ -69,12 +73,15 @@ pub async fn set_cancel_op_keys(
 /// cancelled batch stays cancelled, so once seen it is answered from memory.
 /// A task read ahead is asked when it is read ([`Self::check_ahead`]), so its
 /// run waits on no round trip: a cancel that lands while it waits runs the
-/// task once more than needed, whose result nobody waits for.
+/// task once more than needed, whose result nobody waits for. An answer
+/// older than [`AHEAD_FRESH`] is asked again.
 pub struct RedisCancelChecker {
     conn: crate::redis_conn::Conn,
     cancelled_batches: Mutex<HashMap<String, Instant>>,
     /// Answers taken ahead, by task id.
     ahead: Mutex<HashMap<String, Ahead>>,
+    /// How old an answer taken ahead may be ([`AHEAD_FRESH`]).
+    fresh_for: Duration,
 }
 
 /// A task's cancel answer taken ahead of its run.
@@ -99,7 +106,15 @@ impl RedisCancelChecker {
             conn: crate::redis_conn::Conn::new(client, crate::redis_conn::COMMAND_TIMEOUT),
             cancelled_batches: Mutex::new(HashMap::new()),
             ahead: Mutex::new(HashMap::new()),
+            fresh_for: AHEAD_FRESH,
         }
+    }
+
+    /// A checker whose answers taken ahead go stale after `fresh_for`.
+    #[cfg(test)]
+    fn with_fresh_for(mut self, fresh_for: Duration) -> Self {
+        self.fresh_for = fresh_for;
+        self
     }
 
     /// Ask now for a task that runs later; its [`Self::is_cancelled`] then
@@ -146,7 +161,9 @@ impl RedisCancelChecker {
         batch_id: Option<&str>,
         task_id: &str,
     ) -> Result<bool, redis::RedisError> {
-        if let Some(Ahead::Answered(cancelled, _)) = self.ahead.lock().await.remove(task_id) {
+        if let Some(Ahead::Answered(cancelled, at)) = self.ahead.lock().await.remove(task_id)
+            && at.elapsed() < self.fresh_for
+        {
             return Ok(cancelled);
         }
         self.ask(batch_id, task_id).await
@@ -241,6 +258,21 @@ mod tests {
         // An answer serves one run; a later ask goes to Redis.
         assert!(checker.is_cancelled(Some("b"), "gone").await.unwrap());
         assert_eq!(link.round_trips() - before, 1);
+    }
+
+    /// A task that waited for its slot longer than an answer stays fresh asks
+    /// again, and sees a cancel that landed while it waited.
+    #[cfg(feature = "test-util")]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_stale_answer_ahead_is_asked_again() {
+        let (_redis, url) = crate::test_util::redis().await;
+        let client = redis::Client::open(url.as_str()).unwrap();
+        let checker = RedisCancelChecker::new(client.clone()).with_fresh_for(Duration::ZERO);
+        checker.check_ahead(Some("b"), "waited").await;
+        set_cancel_op_keys(&client, &["waited".into()])
+            .await
+            .unwrap();
+        assert!(checker.is_cancelled(Some("b"), "waited").await.unwrap());
     }
 
     /// A run that asked for itself while its answer ahead was in flight is
