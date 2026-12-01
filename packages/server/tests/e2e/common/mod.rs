@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 
-use common::worker::{Executor, TaskResult};
+use common::worker::Executor;
 use plugin_core::config::PluginConfig;
 use reqwest::Client;
 use sea_orm::{
@@ -267,7 +267,7 @@ async fn spawn_worker(
         fairness_mode: "unknown".into(),
         system_info: worker::system_info::SystemInfo::detect(),
         tools: tools.clone(),
-        clock,
+        clock: clock.clone(),
         // Its blobs are the server's store, on the server's pool.
         database_connections: 0,
     };
@@ -287,7 +287,25 @@ async fn spawn_worker(
         .ensure_groups()
         .await
         .expect("create the worker groups");
-    let reply_mq = mq.clone();
+    // The production consumer: cancel checks, execution retries and the
+    // result's publish, as a worker runs them.
+    let consumer = worker::consumer::WorkerConsumer::new(worker::consumer::WorkerConsumerDeps {
+        worker: Arc::new(worker::models::worker::Worker::new([(
+            "operation".to_string(),
+            executor as Arc<dyn Executor>,
+        )])),
+        mq: mq.clone(),
+        dlq_config: common::config::DlqConfig::default(),
+        retry_tracker: Arc::new(tokio::sync::Mutex::new(common::retry::RetryTracker::new(
+            common::config::DlqConfig::default().max_retries,
+        ))),
+        cancel_checker: Some(Arc::new(common::cancel::RedisCancelChecker::new(
+            redis.clone(),
+        ))),
+        metrics: metrics.clone(),
+        worker_id: worker_id.to_string(),
+        clock: clock.clone(),
+    });
     let handle = tokio::spawn(worker::runtime::run_consume_loop(
         mq.clone(),
         tasks,
@@ -297,50 +315,12 @@ async fn spawn_worker(
         shutdown,
         Duration::from_secs(1),
         move |delivery: mq::Delivery<common::worker::Task>, slot: worker::runtime::Slot| {
-            let (executor, reply_mq, mut paused, metrics) = (
-                executor.clone(),
-                reply_mq.clone(),
-                paused.clone(),
-                metrics.clone(),
-            );
+            let (consumer, mut paused) = (consumer.clone(), paused.clone());
             async move {
                 if paused.wait_for(|paused| !*paused).await.is_err() {
                     return Settlement::Abandon;
                 }
-                let Ok(task) = delivery.payload else {
-                    return Settlement::Ack;
-                };
-                let executed = executor.execute(task.clone()).await;
-                // As the production consumer does: the next task runs while
-                // this result is published.
-                slot.release();
-                let result = match executed {
-                    Ok(r) => r,
-                    Err(e) => TaskResult {
-                        task_id: task.id.clone(),
-                        success: false,
-                        output: serde_json::Value::String(e.to_string()),
-                        error: Some(e.to_string()),
-                        task_type: Some(task.task_type.clone()),
-                        operation: Some(task.executor_name.clone()),
-                        worker_id: None,
-                        fault: None,
-                    },
-                };
-                // Published as production publishes it: retried across an
-                // outage, and left to be redelivered if it never lands.
-                match worker::task_runner::publish_result(
-                    &task,
-                    &result,
-                    &reply_mq,
-                    &metrics,
-                    worker::task_runner::PublishRetry::default(),
-                )
-                .await
-                {
-                    Ok(()) => Settlement::Ack,
-                    Err(_) => Settlement::Abandon,
-                }
+                consumer.run_task(delivery, slot).await
             }
         },
     ));
