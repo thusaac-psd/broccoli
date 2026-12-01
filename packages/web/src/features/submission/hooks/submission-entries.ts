@@ -169,6 +169,15 @@ function lastResult(entry: SubmissionEntry): Submission | CodeRun | null {
  * (`submissionPhase`). One its contest's plugin parks is polled but not in
  * progress.
  */
+/**
+ * Whether a submission (not a code run) is on its way to the server and not
+ * yet answered: Submit waits for it, so one click sends one submission.
+ * Judging does not hold Submit back.
+ */
+export function submitInFlight(entries: readonly SubmissionEntry[]): boolean {
+  return entries.some((entry) => !entry.isRun && entry.status === 'submitting');
+}
+
 export function entryInProgress(entry: SubmissionEntry): boolean {
   if (entry.status === 'submitting') return true;
   if (entry.status !== 'polling') return false;

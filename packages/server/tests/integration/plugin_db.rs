@@ -394,6 +394,98 @@ async fn the_plugin_pools_keep_to_one_budget() {
     drop((third, b_txn, b));
 }
 
+/// Calls that keep the budget busy reuse the pools' connections: a
+/// connection released while calls hold permits goes back to its pool,
+/// where the caller already waiting runs on it, instead of being closed for
+/// the connection that caller opened while it was on its way back. Opening a
+/// connection costs the database a process and an authentication, so a busy
+/// pool that opened one per statement would spend the database on logins.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_busy_budget_reuses_its_connections() {
+    const BUDGET: u32 = 2;
+    const CALLERS: usize = 8;
+    const STATEMENTS: usize = 50;
+    let f = Fixture::new().await;
+    let pools = f.pools(BUDGET);
+    let mut callers = Vec::new();
+    for _ in 0..CALLERS {
+        let pools = pools.clone();
+        callers.push(tokio::spawn(async move {
+            let mut pids = Vec::new();
+            for _ in 0..STATEMENTS {
+                pids.push(text(&pools, "alpha", "SELECT pg_backend_pid()::text").await);
+            }
+            pids
+        }));
+    }
+    let mut backends = std::collections::HashSet::new();
+    for caller in callers {
+        backends.extend(caller.await.expect("join"));
+    }
+    // A pool holds at most its budget plus a call's open transactions; twice
+    // that leaves room for connections closed once the callers thin out.
+    let most = 2 * (BUDGET as usize + 8);
+    assert!(
+        backends.len() <= most,
+        "{} statements ran on {} connections, more than {most}",
+        CALLERS * STATEMENTS,
+        backends.len()
+    );
+}
+
+/// Wait until `pools` hold at most `most` connections, or fail after a few
+/// seconds: a returning connection is closed from a task of sqlx's own.
+async fn settles_at(pools: &PluginSqlPools, most: u32, why: &str) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while pools.open_connections() > most {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "{why}: the pools hold {} connections, more than {most}",
+            pools.open_connections()
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// Connections released past the budget while calls hold permits are
+/// kept only up to the slack; once the permits are free, the idle ones past
+/// the budget are closed, so the pools return to it after a burst.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_pools_return_to_their_budget_after_a_burst() {
+    use server::plugin_db::KEEP_SLACK;
+    const BUDGET: u32 = 2;
+    let f = Fixture::new().await;
+    let pools = f.pools(BUDGET);
+    // Both permits taken, by a call of each plugin.
+    let alpha = pools
+        .lease("alpha", &[], &SqlCall::default())
+        .await
+        .expect("lease");
+    let beta = pools
+        .lease("beta", &[], &SqlCall::default())
+        .await
+        .expect("lease");
+    // Each call holds connections past its statement, as open transactions
+    // do: together more than the budget plus the slack.
+    let per_plugin = (BUDGET + KEEP_SLACK) / 2 + 2;
+    let mut held = Vec::new();
+    for lease in [&alpha, &beta] {
+        for _ in 0..per_plugin {
+            held.push(lease.connection().await.expect("connection").0);
+        }
+    }
+    assert_eq!(pools.open_connections(), 2 * per_plugin);
+    drop(held);
+    settles_at(
+        &pools,
+        BUDGET + KEEP_SLACK,
+        "released while calls hold permits",
+    )
+    .await;
+    drop((alpha, beta));
+    settles_at(&pools, BUDGET, "once the permits are free").await;
+}
+
 /// What plugins may do with host relations: read the classified contest data,
 /// nothing else. Driven over every relation in schema `public`, so a host
 /// table added later is covered without a test change.

@@ -179,6 +179,7 @@ pub(crate) fn handle_use_token(
         body: Some(serde_json::json!({
             "remaining_tokens": remaining,
         })),
+        per_viewer: false,
     })
 }
 
@@ -199,6 +200,7 @@ pub(crate) fn handle_contest_info(
             "scoreboard_tiebreaker": contest_config.scoreboard_tiebreaker,
             "token_mode": contest_config.tokens.mode,
         })),
+        per_viewer: false,
     })
 }
 
@@ -277,6 +279,7 @@ pub(crate) fn handle_task_config(
     Ok(PluginHttpResponse {
         status: 200,
         body: Some(body),
+        per_viewer: false,
     })
 }
 
@@ -343,6 +346,7 @@ pub(crate) fn handle_submission_status(
             "last_submission_verdict": visible_verdict,
             "last_submission_score": visible_score,
         })),
+        per_viewer: false,
     })
 }
 
@@ -413,6 +417,7 @@ pub(crate) fn handle_token_status(
             "tokened_submission_ids": token_state.tokened_submission_ids,
             "usable_submissions": usable_submissions,
         })),
+        per_viewer: false,
     })
 }
 
@@ -532,6 +537,12 @@ pub(crate) fn handle_scoreboard(
     let staff = req.is_staff();
     let full_scoreboard_visible =
         full_scoreboard_visible_for_phase(phase, staff, contest_config.scoreboard_visibility);
+    // A board restricted to the viewer's own row names its viewer, which a
+    // shared read does not: a signed-in viewer is asked again with their own
+    // request.
+    if !full_scoreboard_visible && req.is_shared() && req.is_signed_in() {
+        return Ok(PluginHttpResponse::per_viewer());
+    }
     let mut visible_participants: Vec<&UserIdentity> = participants
         .iter()
         .filter(|p| full_scoreboard_visible || req.user_id() == Some(p.user_id))
@@ -663,6 +674,7 @@ pub(crate) fn handle_scoreboard(
             "full_board": full_scoreboard_visible,
             "rankings": entries,
         })),
+        per_viewer: false,
     })
 }
 
@@ -822,6 +834,7 @@ pub(crate) fn handle_submission_subtask_scores(
             "subtasks": subtasks,
             "max_score": max_score,
         })),
+        per_viewer: false,
     })
 }
 

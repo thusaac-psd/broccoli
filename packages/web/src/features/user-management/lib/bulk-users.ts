@@ -13,7 +13,10 @@ export type BulkUsersProblem =
   | 'admin.bulkParticipantsInvalidDisplayName'
   | 'admin.bulkParticipantsDuplicate'
   | 'admin.bulkParticipantsEmpty'
-  | 'users.create.tooMany';
+  | 'users.create.tooMany'
+  | 'users.create.csvUnknownColumn'
+  | 'users.create.csvTooManyFields'
+  | 'users.create.csvUnclosedQuote';
 
 /** A bulk user list that cannot be imported. */
 export class BulkUsersError extends Error {
@@ -104,4 +107,106 @@ export function normalizeBulkUsers(input: unknown): ParsedBulkUser[] {
   }
 
   return users;
+}
+
+/** The most users one import reads, CSV or JSON. */
+export const IMPORT_MAX_USERS = 10_000;
+
+/**
+ * The most users one request of an import sends. The server takes at most
+ * `BULK_CREATE_USERS_MAX` (1,000) per request, so a batch stays under it.
+ */
+export const IMPORT_BATCH_SIZE = 500;
+
+/** The columns a CSV roster may name in its header. */
+const CSV_COLUMNS = ['username', 'display_name', 'password'] as const;
+
+/**
+ * The records of RFC 4180 CSV `text`: fields split on commas, a quoted field
+ * may hold commas, newlines and doubled quotes, lines end in LF or CRLF, a
+ * leading byte-order mark is dropped, and blank lines are skipped.
+ */
+function csvRecords(text: string): string[][] {
+  const records: string[][] = [];
+  let record: string[] = [];
+  let field = '';
+  let quoted = false;
+  let i = text.startsWith('\uFEFF') ? 1 : 0;
+  const endRecord = () => {
+    record.push(field);
+    if (record.length > 1 || record[0] !== '') records.push(record);
+    record = [];
+    field = '';
+  };
+  for (; i < text.length; i += 1) {
+    const c = text[i];
+    if (quoted) {
+      if (c !== '"') field += c;
+      else if (text[i + 1] === '"') {
+        field += '"';
+        i += 1;
+      } else quoted = false;
+    } else if (c === '"') quoted = true;
+    else if (c === ',') {
+      record.push(field);
+      field = '';
+    } else if (c === '\n') endRecord();
+    else if (c !== '\r') field += c;
+  }
+  if (quoted) throw new BulkUsersError('users.create.csvUnclosedQuote');
+  endRecord();
+  return records;
+}
+
+/**
+ * A CSV roster as the records `normalizeBulkUsers` reads. A first row whose
+ * first field is `username` is a header naming the columns, in any order
+ * and case, from `username`, `display_name` and `password`; without one the
+ * columns are those three in that order. An empty field is left out.
+ */
+function csvUsers(text: string): unknown[] {
+  const records = csvRecords(text);
+  let columns: readonly string[] = CSV_COLUMNS;
+  if (records[0]?.[0]?.trim().toLowerCase() === 'username') {
+    columns = records.shift()!.map((name) => name.trim().toLowerCase());
+    if (
+      columns.some((name) => !(CSV_COLUMNS as readonly string[]).includes(name))
+    ) {
+      throw new BulkUsersError('users.create.csvUnknownColumn');
+    }
+  }
+  return records.map((fields) => {
+    if (fields.length > columns.length) {
+      throw new BulkUsersError('users.create.csvTooManyFields');
+    }
+    const user: Record<string, string> = {};
+    fields.forEach((value, index) => {
+      if (value !== '') user[columns[index]] = value;
+    });
+    return user;
+  });
+}
+
+/**
+ * A roster as typed or read from a file: JSON when it starts with `[`,
+ * otherwise CSV. At most `IMPORT_MAX_USERS` users.
+ */
+export function parseUserList(text: string): ParsedBulkUser[] {
+  const trimmed = text.replace(/^\uFEFF/, '').trimStart();
+  const input: unknown = trimmed.startsWith('[')
+    ? JSON.parse(trimmed)
+    : csvUsers(text);
+  if (Array.isArray(input) && input.length > IMPORT_MAX_USERS) {
+    throw new BulkUsersError('users.create.tooMany');
+  }
+  return normalizeBulkUsers(input);
+}
+
+/** `users` in the batches an import sends, one request each, in order. */
+export function importBatches<T>(users: readonly T[]): T[][] {
+  const batches: T[][] = [];
+  for (let start = 0; start < users.length; start += IMPORT_BATCH_SIZE) {
+    batches.push(users.slice(start, start + IMPORT_BATCH_SIZE));
+  }
+  return batches;
 }

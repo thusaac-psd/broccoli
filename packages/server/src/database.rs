@@ -101,7 +101,9 @@ pub struct PoolSizes {
     /// Handlers, the dispatcher and background loops.
     pub main: u32,
     /// Raw plugin SQL: the permits all plugin pools share (see
-    /// [`crate::plugin_db`]).
+    /// [`crate::plugin_db`]). One per plugin CPU token: a call that waits in
+    /// a host function gives its token back but keeps its connection, so as
+    /// many calls can hold one as run guest code at once.
     pub plugin: u32,
     /// The host functions' own SQL (the host function pool).
     pub host_fn: u32,
@@ -147,14 +149,24 @@ impl PoolSizes {
         let clamp = |n: usize, lo: u32, hi: u32| u32::try_from(n).unwrap_or(hi).clamp(lo, hi);
         Self {
             main: clamp(cpus.saturating_mul(4), 16, 40),
-            plugin: clamp(plugin_tokens / 2, 2, 8),
+            plugin: clamp(plugin_tokens, 2, 12),
             host_fn: clamp(plugin_tokens, 4, 16),
         }
     }
 
-    /// Every connection a server with these pools holds at most.
+    /// The connections a server with these pools wants: the plugin pools
+    /// keep up to [`crate::plugin_db::KEEP_SLACK`] past their permits while
+    /// the budget is busy, room for one plugin's open transactions. Each
+    /// further plugin holding transactions at the same moment can open up to
+    /// `MAX_OPEN_TXNS_PER_PLUGIN` (8) more beside its statements; a server
+    /// fits that peak only by its share's reserve, so the operator runbook
+    /// states it.
     pub fn connections(&self) -> u32 {
-        self.main + self.plugin + self.host_fn + SERVER_UNPOOLED_CONNECTIONS
+        self.main
+            + self.plugin
+            + crate::plugin_db::KEEP_SLACK
+            + self.host_fn
+            + SERVER_UNPOOLED_CONNECTIONS
     }
 
     /// These pools, shrunk in proportion where they hold more than `share`
@@ -432,8 +444,8 @@ mod pool_size_tests {
         let small = PoolSizes::derive(2, 2);
         assert_eq!((small.main, small.plugin, small.host_fn), (16, 2, 4));
         let large = PoolSizes::derive(128, 256);
-        assert_eq!((large.main, large.plugin, large.host_fn), (40, 8, 16));
-        assert_eq!(large.connections(), 66);
+        assert_eq!((large.main, large.plugin, large.host_fn), (40, 12, 16));
+        assert_eq!(large.connections(), 78);
     }
 
     /// A lab worker with its blobs in object storage holds no database
@@ -485,12 +497,12 @@ mod pool_size_tests {
 
     #[test]
     fn the_shipped_max_connections_fits_the_documented_fleet() {
-        // 500 less the 3 superuser slots; five servers, thirty workers.
+        // 550 less the 3 superuser slots; five servers, thirty workers.
         let fleet = Fleet {
             other_servers: 4,
             worker_connections: 30 * common::worker::database_connections(1),
         };
-        let share = server_share(497, fleet);
+        let share = server_share(547, fleet);
         let large = PoolSizes::derive(128, 256);
         assert_eq!(large.fit(share), Some(large), "share {share}");
     }
@@ -498,7 +510,7 @@ mod pool_size_tests {
     #[test]
     fn pools_shrink_to_the_share_and_keep_the_floor() {
         let wanted = PoolSizes::derive(4, 64);
-        assert_eq!(wanted.connections(), 16 + 16 + 8 + 2);
+        assert_eq!(wanted.connections(), 16 + 16 + 8 + 12 + 2);
         let fitted = wanted.fit(30).expect("above the floor");
         assert!(fitted.connections() <= 30, "{fitted:?}");
         assert!(
