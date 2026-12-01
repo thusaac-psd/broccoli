@@ -41,8 +41,7 @@ ARG MUSL_TARGET=x86_64-unknown-linux-musl
 COPY release/image/cn-mirrors.sh /usr/local/lib/broccoli/cn-mirrors.sh
 # hadolint ignore=DL3008
 RUN . /usr/local/lib/broccoli/cn-mirrors.sh && cn_apt && \
-    retry 3 apt-get update && \
-    apt-get install -y --no-install-recommends musl-tools cmake clang libclang-dev && \
+    apt_install musl-tools cmake clang libclang-dev && \
     rm -rf /var/lib/apt/lists/*
 
 RUN . /usr/local/lib/broccoli/cn-mirrors.sh && cn_cargo
@@ -102,10 +101,7 @@ COPY release/image/cn-mirrors.sh /usr/local/lib/broccoli/cn-mirrors.sh
 
 # hadolint ignore=DL3008
 RUN . /usr/local/lib/broccoli/cn-mirrors.sh && cn_apt && \
-    ( apt-get update || ( \
-      sed -i 's|archive.ubuntu.com|old-releases.ubuntu.com|g; s|security.ubuntu.com|old-releases.ubuntu.com|g' /etc/apt/sources.list && \
-      apt-get update ) ) && \
-    apt-get install -y --no-install-recommends \
+    apt_install \
       ca-certificates \
       git \
       gcc \
@@ -174,10 +170,7 @@ LABEL org.opencontainers.image.title="Broccoli Worker" \
 COPY release/image/cn-mirrors.sh /usr/local/lib/broccoli/cn-mirrors.sh
 # hadolint ignore=DL3008
 RUN . /usr/local/lib/broccoli/cn-mirrors.sh && cn_apt && \
-    ( apt-get update || ( \
-      sed -i 's|archive.ubuntu.com|old-releases.ubuntu.com|g; s|security.ubuntu.com|old-releases.ubuntu.com|g' /etc/apt/sources.list && \
-      apt-get update ) ) && \
-    apt-get install -y --no-install-recommends \
+    apt_install \
       ca-certificates \
       debianutils \
       gosu \
@@ -242,10 +235,7 @@ ARG GCC_APT_VERSION=9.3.0-10ubuntu2
 # (libstdc++6, libgcc-s1) is gcc-10-sourced (10.5.0) on focal for EVERY compiler,
 # so it is intentionally left unpinned — that is focal's one system C++ runtime.
 # hadolint ignore=DL3008
-RUN ( apt-get update || ( \
-      sed -i 's|archive.ubuntu.com|old-releases.ubuntu.com|g; s|security.ubuntu.com|old-releases.ubuntu.com|g' /etc/apt/sources.list && \
-      apt-get update ) ) && \
-    apt-get install -y --no-install-recommends \
+RUN . /usr/local/lib/broccoli/cn-mirrors.sh && apt_install \
       default-jdk-headless \
       gcc-9-base=${GCC_APT_VERSION} \
       cpp-9=${GCC_APT_VERSION} \
@@ -268,10 +258,7 @@ FROM runtime-icpc AS runtime-full
 ARG KOTLIN_VERSION=1.9.24
 
 # hadolint ignore=DL3008
-RUN ( apt-get update || ( \
-      sed -i 's|archive.ubuntu.com|old-releases.ubuntu.com|g; s|security.ubuntu.com|old-releases.ubuntu.com|g' /etc/apt/sources.list && \
-      apt-get update ) ) && \
-    apt-get install -y --no-install-recommends \
+RUN . /usr/local/lib/broccoli/cn-mirrors.sh && apt_install \
       curl \
       fpc \
       golang-go \
