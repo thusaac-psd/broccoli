@@ -1,3 +1,7 @@
+# A communication problem of the evaluator's own corpus, by path: its manager
+# is uploaded as a config blob and the config names it by its upload
+# (`{{upload.manager}}`).
+
 id = "ping"
 title = "Ping"
 problem_type = "communication"
