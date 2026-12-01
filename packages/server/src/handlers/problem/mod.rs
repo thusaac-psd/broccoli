@@ -345,14 +345,14 @@ async fn get_problem_in(
     let checker_language = crate::providers::checker_language_of(&state.db, model.id).await?;
     // Under a contest, its work runs in the contest's type; a contest with
     // none takes no work, which its submit refuses on its own terms.
-    let closure = contest.map(|contest| {
-        contest
-            .contest_type
-            .map(|contest_type| {
+    let closure = contest
+        .map(|contest| match contest.contest_type {
+            Some(contest_type) => {
                 submit_closure(state, &contest_type, &model, checker_language.as_deref())
-            })
-            .unwrap_or_default()
-    });
+            }
+            None => Ok(Default::default()),
+        })
+        .transpose()?;
     let mut response = problem_response(state, model).await?;
     if let Some(closure) = closure {
         response.closed_by = closure.closed_by;

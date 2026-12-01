@@ -9,7 +9,8 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 release="$(cd "$here/../.." && pwd)"
 
-# Staging-side: run on a networked box to build or stage the bundle.
+# Staging-side: run on a networked box to build or stage the bundle, or
+# inside an image build (image/).
 staging=(
   airgap/build-bundle.sh
   airgap/ca/mint-ca.sh
@@ -19,6 +20,7 @@ staging=(
   native/stage-redis.sh
   native/stage-toolchain.sh
   examples/testlib-checker/fetch-testlib.sh
+  image/cn-mirrors.sh
 )
 
 is_staging() {

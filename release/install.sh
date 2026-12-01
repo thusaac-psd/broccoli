@@ -1150,8 +1150,9 @@ if should_run_stress_smoke; then
       # A small judged run on bootstrapped A+B fixtures: every submission
       # must come back with its expected verdict. The latency budget is loose
       # because a fresh single-host install judges one case at a time; this
-      # checks correctness, not speed. Kept in sync with the
-      # stress-test CLI by packages/stress-test/tests/install_smoke_args.rs.
+      # checks correctness, not speed. These flags are pinned by
+      # packages/stress-test/tests/install_smoke_args.rs against the
+      # stress-test CLI.
       ./stress-test/broccoli-stress-test \
         --url "${base_url%/healthz}" \
         --admin-username "${BROCCOLI_BOOTSTRAP_ADMIN_USERNAME:-admin}" \

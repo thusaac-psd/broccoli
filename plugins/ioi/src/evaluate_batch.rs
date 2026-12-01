@@ -304,18 +304,15 @@ impl SubtaskShortCircuit {
     }
 
     fn result_fails_method(&self, subtask_idx: usize, raw_score: f64) -> bool {
-        match self.methods.get(subtask_idx) {
-            Some(SubtaskScoringMethod::GroupMin) => raw_score < 1.0,
-            Some(SubtaskScoringMethod::GroupMul) => raw_score <= 0.0,
-            Some(SubtaskScoringMethod::Sum) | None => false,
-        }
+        self.methods
+            .get(subtask_idx)
+            .is_some_and(|method| method.settled_by(raw_score))
     }
 
     fn method_can_short_circuit(&self, subtask_idx: usize) -> bool {
-        matches!(
-            self.methods.get(subtask_idx),
-            Some(SubtaskScoringMethod::GroupMin | SubtaskScoringMethod::GroupMul)
-        )
+        self.methods
+            .get(subtask_idx)
+            .is_some_and(|method| method.can_settle_early())
     }
 }
 
@@ -466,25 +463,49 @@ mod tests {
         assert_eq!(skipped_rows(&host), (2..=10).collect::<Vec<_>>());
     }
 
+    /// A subtask stops judging only at a case that settles its score: for
+    /// `group_min` and `group_mul` a zero (a partial score can still be
+    /// lowered by a later case, a zero cannot be undone), for
+    /// `all_or_nothing` anything below full, for `sum` never.
     #[test]
-    fn group_min_short_circuits_remaining_exclusive_cases() {
-        let host = Host::mock();
-        let tcs = (1..=10).map(test_case).collect::<Vec<_>>();
-        let subtasks = [subtask(
-            "All",
-            crate::config::SubtaskScoringMethod::GroupMin,
-            ids(1..=10),
-        )];
-        let results = vec![
-            TestCaseVerdict::accepted(1),
-            TestCaseVerdict::accepted(2),
-            scored(3, 0.5),
+    fn each_method_stops_judging_only_at_a_case_that_settles_its_subtask() {
+        use crate::config::SubtaskScoringMethod::*;
+        let all: Vec<i32> = (4..=10).collect();
+        let none: Vec<i32> = Vec::new();
+        let cases = [
+            (GroupMin, 0.5, &none),
+            (GroupMin, 0.0, &all),
+            (AllOrNothing, 0.5, &all),
+            (AllOrNothing, 0.0, &all),
+            (Sum, 0.5, &none),
+            (Sum, 0.0, &none),
+            (GroupMul, 0.5, &none),
+            (GroupMul, 0.0, &all),
         ];
-        let outs = run(&host, &tcs, &subtasks, results);
-        assert!(outs[..2].iter().all(|o| o.cancel_test_case_ids.is_empty()));
-        // Skipping 4..=10 leaves nothing unjudged, so the session finishes.
-        assert_eq!(outs[2].action, DetachedEvaluateCallbackAction::Finish);
-        assert_eq!(skipped_rows(&host), (4..=10).collect::<Vec<_>>());
+        for (method, third, skipped) in cases {
+            let host = Host::mock();
+            let tcs = (1..=10).map(test_case).collect::<Vec<_>>();
+            let subtasks = [subtask("All", method, ids(1..=10))];
+            let mut results = vec![
+                TestCaseVerdict::accepted(1),
+                TestCaseVerdict::accepted(2),
+                scored(3, third),
+            ];
+            if skipped.is_empty() {
+                results.extend((4..=10).map(TestCaseVerdict::accepted));
+            }
+            let outs = run(&host, &tcs, &subtasks, results);
+            assert!(
+                outs[..2].iter().all(|o| o.cancel_test_case_ids.is_empty()),
+                "{method:?} at {third}"
+            );
+            assert_eq!(
+                outs.last().unwrap().action,
+                DetachedEvaluateCallbackAction::Finish,
+                "{method:?} at {third}"
+            );
+            assert_eq!(&skipped_rows(&host), skipped, "{method:?} at {third}");
+        }
     }
 
     #[test]

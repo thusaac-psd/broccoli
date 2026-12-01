@@ -6,11 +6,16 @@ repo disagree, trust the repo (`Cargo.toml`, the package manifests, the
 
 ## Non-negotiables
 
-- Never run `git stash`, `git reset --hard`, or other destructive commands
-  unless the user explicitly asks for them.
+- Never run `git stash`, `git reset --hard`, a force-push, or other destructive
+  commands unless the user explicitly asks for them.
 - Preserve unrelated local changes.
 - Prefer small, targeted edits over broad refactors.
 - Validate with the smallest relevant command before finishing.
+- Commits: one per logical change, a single-line Conventional Commits subject,
+  no body or trailers, no em dashes, authored with the maintainer's git identity
+  configured in the repository.
+- Pull requests: one per area, opened as a draft so CI runs on every push, and
+  squash-merged in a stated order.
 
 ## Platform rules
 
@@ -19,7 +24,14 @@ repo disagree, trust the repo (`Cargo.toml`, the package manifests, the
   reaches the platform only through the generic hooks, host functions, slots and
   permissions every plugin gets.
 - Fix the class of problem, not the symptom. When a bug has a cause that other
-  code can hit too, fix the cause and pin it with a test or invariant check.
+  code can hit too, fix the cause and pin it with a test or invariant check,
+  written first and seen failing. Prefer making the mistake impossible (a type,
+  one shared rule), then a guard (see Guards), then a written rule here. Two
+  copies kept equal by a test are a last resort for a boundary that forbids
+  sharing; otherwise extract.
+- Throughput matters: a contest is thousands of contestants submitting at once.
+  A request or judging path keeps its database round trips and locks bounded per
+  call, and a change to one is load-tested (`broccoli-load-test`).
 - No compatibility shims while there are no deployments. Change the schema, the
   wire format or a config key outright; do not keep the old shape alongside.
 - Deterministic tests only. No sleeps to wait for state, no dependence on
@@ -72,6 +84,8 @@ Members of the root `Cargo.toml` workspace:
   and `packages/dev-cli` (`broccoli-dev-cli`, the `broccoli-dev` plugin tool).
 - `packages/stress-test` and `packages/broccoli-compare`: members but not
   `default-members`, so build them with `-p <name>`.
+- `packages/repo-guards`: repository-wide guards run by `cargo test` (source
+  scans and the crate graph; see Guards).
 - `plugins/<plugin>/e2e` (`<plugin>-e2e`) and `plugins/e2e-support`
   (`plugin-e2e-support`): each plugin's host-side tests, members of this
   workspace (the `plugins/*/e2e` glob) but not `default-members`. See "Where
@@ -132,8 +146,50 @@ lockfile.
 
 ### Agent skills
 
-The docs skills live in `.agents/skills/`. `.claude/skills` is a symlink to that
-directory, so edit `.agents/skills/` only.
+Skills live in `.agents/skills/`, plain Markdown any agent can read.
+`.claude/skills` is a symlink to that directory, so edit `.agents/skills/` only.
+
+- Verification: `broccoli-run-stack` (the whole stack locally),
+  `broccoli-isolate-suites` (the real-sandbox suites, in a privileged
+  container), `broccoli-load-test`, `broccoli-web-screenshots` (Playwright),
+  `broccoli-ci-failures` (read a failing job with `gh api`).
+- Process: `broccoli-multi-agent` (parallel streams, review, merge order, the
+  release bar).
+- Docs: `broccoli-docs` and its audience skills, `broccoli-diagrams`.
+
+## Picking up work
+
+- Open work is GitHub issues; designs in progress are `docs/plans/`. Nothing
+  else tracks state: write no status files.
+- Read the issue, then the code it names, then the guards below that will hold
+  the change to the rules.
+- Verify in the running app with a skill, not only in tests, and run what CI
+  runs before you push (Testing guidance).
+- Work you find but do not do becomes an issue, never a comment in the code.
+
+## Guards
+
+Each guard fails the build with every finding and its fix. When one fires, fix
+the code; never widen an allowlist or add a marker to get past it unless the fix
+line says that is the fix.
+
+| Guard                                           | Enforces                                                                                                                                                                                                                                          | When it fires                                                                                                                                          |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `repo-guards` `silent_fallbacks`                | Stored or configured data that does not deserialize is an error                                                                                                                                                                                   | Propagate with `?` (in a plugin, `ConfigResult::parse`, `host.storage.get_json`), or an `Err` arm that logs or names the failure, never a bare default |
+| `repo-guards` `excuse_comments`                 | No TODO, FIXME, XXX or HACK markers, and no "workaround", "for now" or "keep ... in sync" comments                                                                                                                                                | Fix the code or open an issue and delete the comment; a copy a boundary forces says `pinned by <test>` and goes in `docs/plans/dedup-backlog.md`       |
+| `repo-guards` `crate_graph`                     | Host crates depend only on their row of `ALLOWED`; nothing depends on a plugin crate; plugins depend only on the SDK                                                                                                                              | Depend on what the row allows; a new crate or host edge is a table change made on purpose                                                              |
+| `repo-guards` `build_scripts`                   | A build script reads `CARGO_MANIFEST_DIR` at run time: an `env!` one is baked in and reused across checkouts sharing a target dir                                                                                                                 | Use `std::env::var("CARGO_MANIFEST_DIR")`                                                                                                              |
+| `repo-guards` `core_names_no_plugin`            | No Rust source or manifest under `packages/` names a shipped plugin (names read from `plugins/*/plugin.toml`)                                                                                                                                     | Use a fixture plugin or a neutral name, or move the test to `plugins/<plugin>/e2e`                                                                     |
+| ESLint `boundaries/import-boundary`             | The web app never imports a plugin, the SDK neither, and a plugin imports only `@broccoli/web-sdk/<subpath>`                                                                                                                                      | Import through the SDK's published subpath; move shared code into the SDK                                                                              |
+| `server` `source_invariants`                    | Host functions keep the errors they meet as sources, no `block_in_place` in host functions, a plugin's text reaches the log only through `guest_log`, audited entity access from handlers, configs written only through `services::plugin_config` | Follow the message: keep the source error, use the service, or add the `visibility-bypass-audited:` reason the check asks for                          |
+| `migration::tests`                              | The migrations create the schema the code expects and upgrade a released database                                                                                                                                                                 | Add a new `mNNNN_` migration; never edit a shipped one                                                                                                 |
+| `api-types` `host_code_text`, `host_code_level` | Every host code has `apiError.<CODE>` text in every pack and a declared log level                                                                                                                                                                 | Add the pack text and the level                                                                                                                        |
+| Clippy `disallowed-methods`, `disallowed-types` | No host wall clock; handlers use `AppQuery` and `AppPath`                                                                                                                                                                                         | Use `PlatformClock` or SQL `now()`; use the app extractors                                                                                             |
+| ESLint `no-restricted-properties` `Date.now`    | The web reads the server clock                                                                                                                                                                                                                    | `serverNow()`, `useServerNow()`, `performance.now()` for elapsed time                                                                                  |
+| ESLint heavy imports                            | Monaco and KaTeX load only from `*.impl` modules                                                                                                                                                                                                  | Import them from an `*.impl` module reached through `lazyImpl`                                                                                         |
+| ESLint `query/*`, `no-restricted-syntax`        | A query's failure is shown, never read as empty data; polls back off                                                                                                                                                                              | Render through `QueryView` or `useQueryState()`                                                                                                        |
+| ESLint `i18next/no-literal-string`, `a11y/*`    | User-facing text comes from packs; controls are labelled                                                                                                                                                                                          | Use a translation key; label the control                                                                                                               |
+| ESLint `switch-exhaustiveness-check`            | A switch over a union names every member                                                                                                                                                                                                          | Add the case, or `satisfies never` in the default                                                                                                      |
 
 ## Commands
 
@@ -501,10 +557,10 @@ on host and guest and nothing notices. Rules:
 
 - The core (`packages/`) tests only contracts, with no plugin or with the
   generic fixture plugins under `packages/server/tests/fixtures*`. It never
-  names a shipped plugin or relies on one's semantics: `core_names_no_plugin` in
-  the server's integration tree fails on any Rust source or manifest under
-  `packages/` that names one (the names come from `plugins/*/plugin.toml`), with
-  a short `ALLOWED` list of files and reasons.
+  names a shipped plugin or relies on one's semantics: the `repo-guards` guard
+  `core_names_no_plugin` fails on any Rust source or manifest under `packages/`
+  that names one (the names come from `plugins/*/plugin.toml`), with a short
+  `ALLOWED` list of files and reasons.
 - A plugin's host-side tests (a server booted with it, through the API) live
   beside it in `plugins/<plugin>/e2e`, a native crate in the root workspace that
   depends on `test-support`; `plugins/e2e-support` holds the shipped judging
@@ -541,5 +597,6 @@ on host and guest and nothing notices. Rules:
   `just test-plugin plugins/<name>`) and `just clippy-plugins`.
 - For docs changes, run `cd website && pnpm build`; it fails on broken links in
   either locale.
+- Guards: `cargo test -p repo-guards` (seconds), `pnpm lint`.
 - Before pushing, run what CI runs: `just check-all`, plus `cargo fmt` and
   `cargo doc` as above.

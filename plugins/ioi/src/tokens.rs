@@ -15,6 +15,38 @@ impl TokenState {
     }
 }
 
+/// The token records stored under `keys`, decoded one by one, and the keys
+/// whose record does not decode. A broken record is named in the plugin log
+/// and left out, so it withholds only its own owner's token unlocks and
+/// scores, never a whole board's.
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn load_token_states(
+    host: &broccoli_server_sdk::Host,
+    keys: &[String],
+) -> Result<
+    (std::collections::HashMap<String, TokenState>, Vec<String>),
+    broccoli_server_sdk::error::SdkError,
+> {
+    let refs: Vec<&str> = keys.iter().map(String::as_str).collect();
+    let mut states = std::collections::HashMap::new();
+    let mut broken = Vec::new();
+    for (key, raw) in host.storage.get(&refs)? {
+        match serde_json::from_str::<TokenState>(&raw) {
+            Ok(state) => {
+                states.insert(key, state);
+            }
+            Err(e) => {
+                host.log.info(&format!(
+                    "ioi: token record {key} does not decode ({e}); its owner's tokened results are withheld"
+                ))?;
+                broken.push(key);
+            }
+        }
+    }
+    broken.sort();
+    Ok((states, broken))
+}
+
 /// Compute the number of tokens currently available.
 ///
 /// - `TokenMode::None` -> `u32::MAX` (tokens disabled, unlimited)
@@ -53,6 +85,31 @@ pub fn next_regen_elapsed_min(config: &TokenConfig, elapsed_minutes: u64) -> Opt
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_broken_token_record_withholds_only_its_owner() {
+        let host = broccoli_server_sdk::Host::mock();
+        host.storage
+            .set(&[
+                ("tokens:1:10", r#"{"tokened_submission_ids":[5]}"#),
+                ("tokens:1:11", "not json"),
+            ])
+            .unwrap();
+        let keys: Vec<String> = ["tokens:1:10", "tokens:1:11", "tokens:1:12"]
+            .map(String::from)
+            .to_vec();
+        let (states, broken) = load_token_states(&host, &keys).unwrap();
+        assert_eq!(states["tokens:1:10"].tokened_submission_ids, vec![5]);
+        assert_eq!(states.len(), 1, "a missing record is no record");
+        assert_eq!(broken, vec!["tokens:1:11".to_string()]);
+        assert!(
+            host.log
+                .messages()
+                .iter()
+                .any(|m| m.contains("tokens:1:11")),
+            "the plugin log names the broken record"
+        );
+    }
 
     fn fixed_config(initial: u32) -> TokenConfig {
         TokenConfig {
