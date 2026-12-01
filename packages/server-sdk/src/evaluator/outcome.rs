@@ -118,9 +118,8 @@ pub enum RunOutcome {
     /// (`OperationTask::arbiter`): the arbiter's outcome decides, whatever
     /// the program would have done next.
     Stopped,
-    /// SIGPIPE terminated it after a channel it wrote lost its reader (a
-    /// checker or manager with its verdict,
-    /// [`ExecutionResult::reader_finished`]). What decides is that reader,
+    /// SIGPIPE terminated it after a channel it wrote lost its reader, which
+    /// had read what it needed ([`ExecutionResult::reader_finished`]). What decides is that reader,
     /// not the incidental signal. A SIGPIPE of a step that writes no channel
     /// is its own failure, [`RunOutcome::Signaled`].
     ReaderGone,

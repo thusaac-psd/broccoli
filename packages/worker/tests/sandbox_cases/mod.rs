@@ -1053,7 +1053,7 @@ pub async fn a_step_ending_before_the_arbiter_keeps_its_ending<B: Backend>() {
 }
 
 // A step stopped because its arbiter ended is charged the CPU time it used up
-// to then, so a contestant that had already overrun its limit is judged on it.
+// to then, so a step that had already overrun its limit is judged on it.
 pub async fn a_stopped_step_reports_the_cpu_time_it_used<B: Backend>() {
     let guard = |mut step: Step| {
         step.conf.resource_limits.wall_time_limit = Some(60.0);
