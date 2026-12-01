@@ -108,6 +108,11 @@ Some downloads come only from GitHub and have no mirror setting:
 - the isolate source, unless `ISOLATE_REPO_CN_MIRROR` names a mirror;
 - the Kotlin compiler in the `runtime-full` worker target.
 
+A build host with no route to GitHub must set `ISOLATE_REPO_CN_MIRROR`, and
+build `runtime-icpc` or `runtime-base` instead of `runtime-full`, or pre-seed
+those downloads. Every build host also needs a Docker registry mirror for the
+base images, as below.
+
 The base images come from Docker Hub and, for the server's runtime,
 `gcr.io/distroless`; point the Docker daemon at a registry mirror, or pass
 `RUNTIME_IMAGE` for the server. Worker builds can point the isolate source
