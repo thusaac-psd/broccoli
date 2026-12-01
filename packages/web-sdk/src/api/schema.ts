@@ -4416,6 +4416,12 @@ export interface components {
       updated_at: string;
     };
     ProblemSamplesResponse: {
+      /**
+       * @description How the problem's samples are checked, as its problem type's
+       *     evaluator declared: a client checks them locally only for
+       *     `stdio_diff`.
+       */
+      sample_check: components['schemas']['SampleCheck'];
       samples: components['schemas']['SampleCase'][];
     };
     /**
@@ -4639,6 +4645,12 @@ export interface components {
       input: string;
       output: string;
     };
+    /**
+     * @description How an evaluator checks a problem's samples. A client checks samples
+     *     locally only for a problem type whose evaluator declares `StdioDiff`.
+     * @enum {string}
+     */
+    SampleCheck: 'stdio_diff' | 'server_only';
     SampleTestCaseMeta: {
       /** @example The sample demonstrates the smallest non-empty input. */
       description?: string | null;
