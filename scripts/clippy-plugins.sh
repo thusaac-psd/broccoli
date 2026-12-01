@@ -2,12 +2,12 @@
 # Runs Clippy (`-D warnings`) for every plugin crate, for the target it ships
 # as.
 #
-# See scripts/test-plugins.sh for the rationale: the root Cargo.toml excludes
-# `plugins` from the main workspace, so `cargo clippy --workspace` at the repo
-# root never looks at plugin crates. Crates are discovered by searching for
-# manifests (depth-agnostic, `target/` pruned) rather than listed, so a newly
-# added plugin -- including a nested one like plugins/print/client -- is
-# picked up automatically.
+# See scripts/test-plugins.sh for the rationale: each plugin crate pins its own
+# `[workspace]` root, so the root workspace never takes it in and `cargo clippy
+# --workspace` at the repo root never looks at plugin crates. Crates are
+# discovered by searching for manifests (depth-agnostic, `target/` pruned)
+# rather than listed, so a newly added plugin -- including a nested one like
+# plugins/print/client -- is picked up automatically.
 #
 # Two passes per crate under `plugins/`:
 #
@@ -19,8 +19,8 @@
 #   for that target): code under `#[cfg(target_arch = "wasm32")]` compiles only
 #   there, and a host pass never sees it.
 #
-# The server's test fixture plugins (packages/server/tests/fixtures*) ship
-# only as WASM, which `scripts/build-plugins.sh` builds, so they get the WASM
+# The test fixture plugins (packages/server/tests/fixtures* and
+# plugins/<plugin>/e2e/fixtures) ship only as WASM, which `scripts/build-plugins.sh` builds, so they get the WASM
 # pass alone.
 #
 # Deliberately invoked from the repo root and never `cd`s into a plugin
@@ -30,6 +30,11 @@
 # working directory*, not from `--manifest-path`, so running from the repo
 # root (which carries no such override) keeps the host pass on the host, and
 # the WASM pass names its target explicitly.
+#
+# Each plugin's host-side test crate (`plugins/<plugin>/e2e`, with the
+# fixture plugins it builds) and `plugins/e2e-support` are members of the root
+# workspace, which `cargo test --workspace` and `just clippy` cover, so the
+# search prunes them.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
@@ -67,13 +72,13 @@ while IFS= read -r -d '' manifest; do
     lint_wasm "${manifest}"
   fi
   linted_any=1
-done < <(find "${PLUGINS_DIR}" -name target -prune -o -name Cargo.toml -print0 | sort -z)
+done < <(find "${PLUGINS_DIR}" \( -name target -o -name e2e -o -name e2e-support \) -prune -o -name Cargo.toml -print0 | sort -z)
 
 while IFS= read -r -d '' manifest; do
   if ships_as_wasm "${manifest}"; then
     lint_wasm "${manifest}"
   fi
-done < <(find "${FIXTURES_DIR}"/fixtures* -name target -prune -o -name Cargo.toml -print0 | sort -z)
+done < <(find "${FIXTURES_DIR}"/fixtures* "${PLUGINS_DIR}"/*/e2e/fixtures -name target -prune -o -name Cargo.toml -print0 | sort -z)
 
 if [[ ${linted_any} -eq 0 ]]; then
   echo "error: no plugin crates were found to lint" >&2

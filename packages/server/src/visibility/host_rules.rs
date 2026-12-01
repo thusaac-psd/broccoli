@@ -673,7 +673,7 @@ impl BatchFacts<'_> {
 /// `Action::Submit`. `create_submission` and `run_code` store their rows with
 /// `contest_id = NULL`, so a standalone submit to a contest's hidden problem
 /// skips everything that is keyed on the contest:
-///   - contest-scoped plugin config such as submission-limit and cooldown,
+///   - contest-scoped plugin config such as a submission limit or cooldown,
 ///     because `resource_enablements(problem_id, None)` ignores it;
 ///   - a contest type plugin's feedback masking, which only runs when
 ///     `contest_id` is set;
@@ -773,7 +773,7 @@ mod tests {
             user_id,
             problem_id: 1,
             contest_id,
-            contest_type: "ioi".into(),
+            contest_type: "beta".into(),
             attempt_id: None,
             status: SubmissionStatus::Pending,
             verdict: None,
@@ -1328,7 +1328,7 @@ mod tests {
             memory_limit: 262_144,
             problem_type: "batch".into(),
             checker_format: "exact".into(),
-            default_contest_type: "ioi".into(),
+            default_contest_type: "beta".into(),
             show_test_details: false,
             is_public,
             submission_format: None,

@@ -49,11 +49,10 @@ pub fn resolve_standard_language(input: String) -> FnResult<String> {
     let lang_config = load_lang_config(&host, &req.language_id, req.problem_id, req.contest_id)?;
 
     // Explicit overrides from the caller (e.g. standard-checkers) take highest priority.
-    let overrides: CompilerOverrides = req
-        .overrides
-        .as_ref()
-        .and_then(|v| serde_json::from_value(v.clone()).ok())
-        .unwrap_or_default();
+    let overrides: CompilerOverrides = match &req.overrides {
+        Some(v) => serde_json::from_value(v.clone())?,
+        None => CompilerOverrides::default(),
+    };
 
     let entry_point_config = load_entry_point_config(&host, req.problem_id, &req.language_id)?;
     let extra_flags = entry_point_config

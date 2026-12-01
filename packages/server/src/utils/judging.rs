@@ -109,20 +109,23 @@ pub fn files_to_json(files: &[SubmissionFileDto]) -> serde_json::Value {
 /// otherwise carry a submission or code-run model, whose `files` hold the
 /// contestant's full source.
 pub fn files_log_summary(value: &serde_json::Value) -> String {
-    serde_json::from_value::<Vec<SubmissionFile>>(value.clone())
-        .unwrap_or_default()
-        .iter()
-        .map(|f| format!("{} ({} B)", f.filename, f.content.len()))
-        .collect::<Vec<_>>()
-        .join(", ")
+    match serde_json::from_value::<Vec<SubmissionFile>>(value.clone()) {
+        Ok(files) => files
+            .iter()
+            .map(|f| format!("{} ({} B)", f.filename, f.content.len()))
+            .collect::<Vec<_>>()
+            .join(", "),
+        Err(e) => format!("<files do not parse: {e}>"),
+    }
 }
 
-pub fn files_from_json(value: &serde_json::Value) -> Vec<SubmissionFileDto> {
-    serde_json::from_value::<Vec<SubmissionFile>>(value.clone())
-        .unwrap_or_default()
-        .into_iter()
-        .map(SubmissionFileDto::from)
-        .collect()
+/// Stored submission or code-run files as the API shows them. The host
+/// writes the column, so a value that does not parse is a broken row: an
+/// error, never an empty list shown as the contestant's source.
+pub fn files_from_json(value: &serde_json::Value) -> Result<Vec<SubmissionFileDto>, AppError> {
+    let files = serde_json::from_value::<Vec<SubmissionFile>>(value.clone())
+        .map_err(|e| AppError::Internal(format!("Stored files do not parse: {e}")))?;
+    Ok(files.into_iter().map(SubmissionFileDto::from).collect())
 }
 
 pub fn validate_run_language(
@@ -291,7 +294,7 @@ mod tests {
             },
         ];
         let json = files_to_json(&files);
-        let parsed_files = files_from_json(&json);
+        let parsed_files = files_from_json(&json).unwrap();
         assert_eq!(files, parsed_files);
     }
 

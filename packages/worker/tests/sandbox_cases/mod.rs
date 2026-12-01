@@ -991,7 +991,7 @@ pub async fn step_output_mount_without_declared_dependency_fails_the_step<B: Bac
 // streaming the solution output -> comparator (Stream mode), broccoli-compare
 // provided via a PlatformTool mount, and the answer living ONLY in the checker
 // env. The exit-code -> Verdict mapping is unit-tested separately (SDK
-// interpret_fused_result + standard-checkers interpret_builtin); here we prove
+// interpret_fused_result + the checker plugin's interpret_builtin); here we prove
 // the comparator receives the streamed output and emits the right exit code,
 // and that the display preview is captured inline.
 // ---------------------------------------------------------------------------

@@ -235,9 +235,9 @@ mod permissions {
                     "content": "desc",
                     "time_limit": 1000,
                     "memory_limit": 262144,
-                    "problem_type": "batch",
-                    "default_contest_type": app.contest_type,
-                    "checker_format": "exact",
+                    "problem_type": app.profile.problem_type,
+                    "default_contest_type": app.profile.contest_type,
+                    "checker_format": app.profile.checker_format,
                 }),
                 &token,
             )
@@ -276,7 +276,7 @@ mod permissions {
                     "start_time": "2099-01-01T00:00:00Z",
                     "end_time": "2099-01-02T00:00:00Z",
                     "is_public": false,
-                    "contest_type": app.contest_type,
+                    "contest_type": app.profile.contest_type,
                 }),
                 &token,
             )

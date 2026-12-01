@@ -131,7 +131,7 @@ pub async fn create_submission(
     // oracle than viewing, because a submission runs the secret tests. A
     // denied decision fails closed and silent (404). This is reachability,
     // not a business rule, so it must never grow a reason string. The
-    // cooldown/submission-limit plugins' own loud, reasoned rejections are a
+    // submission cooldown and limit plugins' own loud, reasoned rejections are a
     // separate, later check that this gate does not touch.
     //
     // `Action::Submit` is stricter than viewing. Only a public problem or a
@@ -159,7 +159,7 @@ pub async fn create_submission(
     validate_submission_contract(
         &payload.files,
         &payload.language,
-        problem.get_submission_format(),
+        problem.get_submission_format()?,
         &known_languages,
     )?;
 
@@ -745,7 +745,7 @@ pub async fn create_contest_submission(
     // (404); it must never grow a reason string. `require_contest_running`'s
     // "not started yet" / "already ended" and `require_contest_participant`'s
     // "forbidden" rejections are separate, later, loud business-rule checks -
-    // this gate does not merge into them, and the cooldown/submission-limit
+    // this gate does not merge into them, and the submission cooldown and limit
     // plugins' own rejections are untouched by it either.
     let kernel = VisibilityKernel::new(&state, Subject::from_auth_user(&auth_user));
     let decision = kernel
@@ -780,7 +780,7 @@ pub async fn create_contest_submission(
     validate_submission_contract(
         &payload.files,
         &payload.language,
-        problem.get_submission_format(),
+        problem.get_submission_format()?,
         &known_languages,
     )?;
 

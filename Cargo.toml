@@ -12,10 +12,16 @@ members = [
   "packages/stress-test",
   "packages/broccoli-compare",
   "packages/contestant-cli",
+  "packages/repo-guards",
+  # Each plugin's host-side tests: a native crate beside the plugin, which
+  # itself builds to WASM as its own workspace root (its `[workspace]`).
+  "plugins/e2e-support",
+  "plugins/*/e2e",
 ]
-# All members EXCEPT packages/stress-test (test harness) and
-# packages/broccoli-compare (comparator binary), both opt-in via
-# `cargo build -p <name>` so day-to-day builds stay fast.
+# All members EXCEPT packages/stress-test (test harness),
+# packages/broccoli-compare (comparator binary) and the plugins' test crates,
+# all opt-in via `cargo build -p <name>` (or `--workspace`) so day-to-day
+# builds stay fast.
 default-members = [
   "packages/api-types",
   "packages/cli-core",
@@ -26,10 +32,10 @@ default-members = [
   "packages/worker",
   "packages/dev-cli",
   "packages/contestant-cli",
+  "packages/repo-guards",
 ]
 exclude = [
   "examples",
-  "plugins",
 ]
 resolver = "3"
 
