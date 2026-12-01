@@ -33,26 +33,34 @@ async fn one_i64(app: &E2eTestApp, sql: String) -> i64 {
 }
 
 /// Submission `id` judged once, accepted, with one result per case and no
-/// system error on its judgement.
-async fn assert_judged_once(app: &E2eTestApp, admin: &str, id: i32) {
-    let res = app.wait_for_submission_terminal(id, admin, 600).await;
-    assert_eq!(res.body["status"], "Judged", "{}", res.text);
-    assert_eq!(res.body["result"]["verdict"], "Accepted", "{}", res.text);
-    let judgements = one_i64(
+/// system error on its judgement. Read from the database, so no token
+/// outlives an outage it waits through.
+async fn assert_judged_once(app: &E2eTestApp, id: i32) {
+    let deadline = Instant::now() + Duration::from_secs(600);
+    while one_i64(
         app,
-        format!("SELECT COUNT(*) FROM submission_judgement WHERE submission_id = {id}"),
+        format!("SELECT COUNT(*) FROM submission WHERE id = {id} AND status = 'Judged'"),
     )
-    .await;
-    assert_eq!(judgements, 1, "judged once");
-    let errors = one_i64(
-        app,
-        format!(
-            "SELECT COUNT(*) FROM submission_judgement \
-             WHERE submission_id = {id} AND error_code IS NOT NULL"
-        ),
-    )
-    .await;
-    assert_eq!(errors, 0, "no system error stands or shows");
+    .await
+        == 0
+    {
+        assert!(Instant::now() < deadline, "submission {id} never judged");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let counts = |condition: &str| {
+        format!("SELECT COUNT(*) FROM submission_judgement WHERE submission_id = {id}{condition}")
+    };
+    assert_eq!(one_i64(app, counts("")).await, 1, "judged once");
+    assert_eq!(
+        one_i64(app, counts(" AND verdict::text = 'Accepted'")).await,
+        1,
+        "accepted"
+    );
+    assert_eq!(
+        one_i64(app, counts(" AND error_code IS NOT NULL")).await,
+        0,
+        "no system error stands or shows"
+    );
     let (results, distinct) = (
         one_i64(
             app,
@@ -111,7 +119,7 @@ async fn a_slow_lossy_link_with_resets_judges_each_submission_once() {
     for _ in 0..3 {
         let id = submit_and_start(&app, &admin, problem_id).await;
         links.reset();
-        assert_judged_once(&app, &admin, id).await;
+        assert_judged_once(&app, id).await;
     }
 }
 
@@ -143,21 +151,22 @@ async fn a_partition_mid_submission_ends_in_one_judgement() {
     let id = submit_and_start(&app, &admin, problem_id).await;
     links.partition();
     tokio::time::sleep(partition_for()).await;
-    let status = app
-        .get_with_token(&format!("/api/v1/submissions/{id}"), &admin)
-        .await;
-    assert_ne!(
-        status.body["status"], "SystemError",
-        "an outage shows as judging in flight, not a system error: {}",
-        status.text
+    assert_eq!(
+        one_i64(
+            &app,
+            format!("SELECT COUNT(*) FROM submission WHERE id = {id} AND status = 'SystemError'"),
+        )
+        .await,
+        0,
+        "an outage shows as judging in flight, not a system error"
     );
     links.heal();
-    assert_judged_once(&app, &admin, id).await;
+    assert_judged_once(&app, id).await;
     // The worker took work again: a submission after the outage is judged.
     let after = app
         .create_submission(problem_id, &admin, "cpp", super::CPP_SUM)
         .await;
-    assert_judged_once(&app, &admin, after).await;
+    assert_judged_once(&app, after).await;
 }
 
 /// Submit and wait for the verdict, reading the status straight from the
