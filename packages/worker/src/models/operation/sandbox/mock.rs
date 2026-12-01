@@ -227,6 +227,29 @@ impl MockSandboxManager {
         Ok(resolved)
     }
 
+    /// Refuse a program named by a host path the box does not see, as isolate
+    /// would: an absolute program path lies under `/box`, a directory rule's
+    /// inside path or one of [`super::BOX_SYSTEM_DIRS`].
+    fn check_program_in_box(program: &str, rules: &[DirectoryRule]) -> Result<(), SandboxError> {
+        let program = Path::new(program);
+        let in_box = !program.is_absolute()
+            || program.starts_with("/box")
+            || super::BOX_SYSTEM_DIRS
+                .iter()
+                .any(|dir| program.starts_with(dir))
+            || rules
+                .iter()
+                .any(|rule| program.starts_with(&rule.inside_path));
+        if in_box {
+            Ok(())
+        } else {
+            Err(SandboxError::Execution(format!(
+                "program {} is outside the box: a step runs a program the box sees",
+                program.display()
+            )))
+        }
+    }
+
     /// Where a redirect path lands, read the way isolate reads it: inside the
     /// box, where `/box` is the working directory and `/channels` the shared
     /// channels. A path naming the host's own filesystem is refused, since
@@ -428,6 +451,7 @@ impl SandboxManager for MockSandboxManager {
             ));
         }
 
+        Self::check_program_in_box(&argv[0], &run_options.directory_rules)?;
         let sandbox_path = self.get_sandbox_path(box_id).await?;
         debug!(box_id = %box_id, argv = ?argv, cwd = %sandbox_path.display(), "Executing command in mock sandbox");
 
@@ -656,5 +680,40 @@ mod tests {
         manager.remove_sandbox("nul-test").await.unwrap();
 
         assert_eq!(result.stdout, "a\0b");
+    }
+
+    /// A host path isolate never sees fails the step under the mock too,
+    /// whether it names the program or a redirect.
+    #[tokio::test]
+    async fn a_host_path_outside_the_box_is_refused() {
+        let manager = MockSandboxManager::new(std::env::temp_dir().join(format!(
+            "broccoli-mock-sandbox-host-path-test-{}",
+            std::process::id()
+        )));
+        manager.create_sandbox(Some("host-path")).await.unwrap();
+        // A host directory isolate binds into no box.
+        let host_dir = Path::new("/srv/broccoli-host");
+        let program = host_dir.join("program").to_string_lossy().into_owned();
+
+        let ran_host_program = manager
+            .execute("host-path", vec![program], &RunOptions::default())
+            .await;
+        let redirect = RunOptions {
+            stdout: Some(host_dir.join("out.txt")),
+            ..RunOptions::default()
+        };
+        let redirected_to_host = manager
+            .execute("host-path", vec!["/bin/true".to_string()], &redirect)
+            .await;
+        manager.remove_sandbox("host-path").await.unwrap();
+
+        assert!(
+            matches!(ran_host_program, Err(SandboxError::Execution(ref m)) if m.contains("outside the box")),
+            "{ran_host_program:?}"
+        );
+        assert!(
+            matches!(redirected_to_host, Err(SandboxError::Execution(ref m)) if m.contains("outside the box")),
+            "{redirected_to_host:?}"
+        );
     }
 }
