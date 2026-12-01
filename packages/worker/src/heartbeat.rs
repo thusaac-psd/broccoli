@@ -53,6 +53,8 @@ pub struct HeartbeatConfig {
     /// Stamps `last_seen`, which the server and admin UI compare with their
     /// own platform time.
     pub clock: common::clock::PlatformClock,
+    /// Postgres connections this worker's pool may hold.
+    pub database_connections: u32,
 }
 
 pub struct HeartbeatHandle(NodeHeartbeat);
@@ -87,6 +89,7 @@ impl HeartbeatConfig {
             cpu_count: Some(self.system_info.cpu_count),
             pid: Some(self.system_info.pid),
             intake: common::worker::Intake::from_missing(self.tools.missing()),
+            database_connections: self.database_connections,
         };
         serde_json::to_value(payload).unwrap_or_default()
     }
@@ -160,6 +163,7 @@ mod tests {
             cpu_count: Some(8),
             pid: Some(4242),
             intake: common::worker::Intake::Accepting,
+            database_connections: 0,
         };
         let json = serde_json::to_string(&payload).unwrap();
         assert!(json.contains("\"id\":\"worker-test\""));
