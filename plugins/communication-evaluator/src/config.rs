@@ -155,6 +155,43 @@ pub(crate) mod tests {
         assert!(result_timeout_ms(&config, 300_000, 3, 120.0) > without_manager);
     }
 
+    /// A manager waits on its contestants, so it must never run out of wall
+    /// time before they do: a contestant that idles until its own wall limit
+    /// would otherwise make the manager time out, a failure of the problem's
+    /// that a submission caused.
+    #[test]
+    fn the_manager_outlives_every_contestant_however_long_their_time_limit() {
+        let sandbox = default_sandbox();
+        let manager = RunSpec {
+            command: vec!["./manager".into()],
+            extra_files: vec![],
+            min_process_limit: None,
+        };
+        let comm = default_comm();
+        for time_limit_s in [0.5, 2.0, 60.0] {
+            let contestant = sandbox.run_limits(&manager, time_limit_s, 262144);
+            let limits = manager_limits(&sandbox, &manager, &comm, time_limit_s);
+            let contestant_wall =
+                contestant.wall_time_limit.unwrap() + contestant.extra_time.unwrap_or(0.0);
+            assert!(
+                limits.wall_time_limit.unwrap() > contestant_wall,
+                "{time_limit_s}s: {limits:?} against {contestant:?}"
+            );
+            // The host waits for the case at least that long.
+            let waits_s = result_timeout_ms(
+                &sandbox,
+                (time_limit_s * 1000.0) as i32,
+                0,
+                comm.manager_time_limit_s,
+            ) as f64
+                / 1000.0;
+            assert!(
+                waits_s >= limits.wall_time_limit.unwrap(),
+                "{time_limit_s}s"
+            );
+        }
+    }
+
     #[test]
     fn the_manager_gets_two_fifos_per_contestant_and_its_languages_floor() {
         let comm = CommConfig {
@@ -166,7 +203,7 @@ pub(crate) mod tests {
             extra_files: vec![],
             min_process_limit: Some(64),
         };
-        let limits = manager_limits(&default_sandbox(), &manager, &comm);
+        let limits = manager_limits(&default_sandbox(), &manager, &comm, 1.0);
         assert_eq!(limits.open_files_limit, Some(88));
         assert_eq!(limits.process_limit, Some(64));
         assert_eq!(limits.time_limit, Some(comm.manager_time_limit_s));
@@ -181,6 +218,10 @@ pub enum CommunicationMode {
     FifoArgs,
 }
 
+/// How much longer than its longest-running contestant the manager may run,
+/// to read what a contestant that ran out of time left and give its verdict.
+const MANAGER_WALL_MARGIN_S: f64 = 5.0;
+
 /// The limits the manager runs under: a run of the manager's language with
 /// the manager's own time and memory, and file descriptors for its 2 FIFOs
 /// per contestant beside its standard and input files, however low the
@@ -189,12 +230,24 @@ pub fn manager_limits(
     sandbox: &SandboxConfig,
     manager: &RunSpec,
     comm: &CommConfig,
+    contestant_time_limit_s: f64,
 ) -> ResourceLimits {
     let fds = 2 * comm.num_processes + 8;
     let mut limits = sandbox.run_limits(
         manager,
         comm.manager_time_limit_s,
         comm.manager_memory_limit_kb,
+    );
+    // The manager waits on its contestants, so it outlives the longest any of
+    // them may run: an idle contestant runs out of time before its manager.
+    let contestant = sandbox.run_limits(manager, contestant_time_limit_s, 0);
+    let contestant_wall =
+        contestant.wall_time_limit.unwrap_or(0.0) + contestant.extra_time.unwrap_or(0.0);
+    limits.wall_time_limit = Some(
+        limits
+            .wall_time_limit
+            .unwrap_or(0.0)
+            .max(contestant_wall + MANAGER_WALL_MARGIN_S),
     );
     limits.open_files_limit = Some(sandbox.exec_open_files_limit.max(fds).max(64));
     limits
@@ -211,7 +264,7 @@ pub fn result_timeout_ms(
     EvaluationTimeoutBudget {
         manager_time_limit_s,
         manager_wall_time_multiplier: sandbox.exec_wall_time_multiplier,
-        manager_extra_time_s: sandbox.exec_extra_time_s,
+        manager_extra_time_s: sandbox.exec_extra_time_s + MANAGER_WALL_MARGIN_S,
         ..sandbox.timeout_budget(time_limit_ms, compile_units)
     }
     .timeout_ms()

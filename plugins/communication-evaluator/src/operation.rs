@@ -182,7 +182,12 @@ pub fn build_operation(
         env_ref: "manager_env".to_string(),
         argv: manager_argv,
         conf: RunOptions {
-            resource_limits: manager_limits(sandbox_config, &manager_lang.run, comm_config),
+            resource_limits: manager_limits(
+                sandbox_config,
+                &manager_lang.run,
+                comm_config,
+                time_limit_s,
+            ),
             wait: true,
             env_rules: vec![],
             ..Default::default()
