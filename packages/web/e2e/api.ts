@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import type { Page, Route } from '@playwright/test';
+import { expect, type Page, type Request, type Route } from '@playwright/test';
 import { parse } from 'smol-toml';
 
 import plugin from './fixture-plugin.json' with { type: 'json' };
@@ -731,6 +731,36 @@ export async function mockApi(
     return route.fulfill({ headers, json: body });
   });
   return unanswered;
+}
+
+/**
+ * Moves the page's clock forward `totalMs`, `stepMs` at a time, letting every
+ * request the page sends answer before the next step. A poll whose answer is
+ * still on its way when its next turn comes skips that turn, so a single jump
+ * would count fewer asks the busier the machine is; stepping like this counts
+ * the same asks on every run.
+ */
+export async function runClockSettled(
+  page: Page,
+  totalMs: number,
+  stepMs = 5_000,
+): Promise<void> {
+  const inFlight = new Set<Request>();
+  const start = (request: Request) => inFlight.add(request);
+  const end = (request: Request) => inFlight.delete(request);
+  page.on('request', start);
+  page.on('requestfinished', end);
+  page.on('requestfailed', end);
+  try {
+    for (let ran = 0; ran < totalMs; ran += stepMs) {
+      await page.clock.runFor(Math.min(stepMs, totalMs - ran));
+      await expect.poll(() => inFlight.size).toBe(0);
+    }
+  } finally {
+    page.off('request', start);
+    page.off('requestfinished', end);
+    page.off('requestfailed', end);
+  }
 }
 
 /**
