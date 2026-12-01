@@ -179,6 +179,7 @@ line says that is the fix.
 | `repo-guards` `excuse_comments`                 | No TODO, FIXME, XXX or HACK markers, and no "workaround", "for now" or "keep ... in sync" comments                                                                                                                                                | Fix the code or open an issue and delete the comment; a copy a boundary forces says `pinned by <test>` and goes in `docs/plans/dedup-backlog.md`       |
 | `repo-guards` `crate_graph`                     | Host crates depend only on their row of `ALLOWED`; nothing depends on a plugin crate; plugins depend only on the SDK                                                                                                                              | Depend on what the row allows; a new crate or host edge is a table change made on purpose                                                              |
 | `repo-guards` `build_scripts`                   | A build script reads `CARGO_MANIFEST_DIR` at run time: an `env!` one is baked in and reused across checkouts sharing a target dir                                                                                                                 | Use `std::env::var("CARGO_MANIFEST_DIR")`                                                                                                              |
+| `repo-guards` `core_names_no_plugin`            | No Rust source or manifest under `packages/` names a shipped plugin (names read from `plugins/*/plugin.toml`)                                                                                                                                     | Use a fixture plugin or a neutral name, or move the test to `plugins/<plugin>/e2e`                                                                     |
 | ESLint `boundaries/import-boundary`             | The web app never imports a plugin, the SDK neither, and a plugin imports only `@broccoli/web-sdk/<subpath>`                                                                                                                                      | Import through the SDK's published subpath; move shared code into the SDK                                                                              |
 | `server` `source_invariants`                    | Host functions keep the errors they meet as sources, no `block_in_place` in host functions, a plugin's text reaches the log only through `guest_log`, audited entity access from handlers, configs written only through `services::plugin_config` | Follow the message: keep the source error, use the service, or add the `visibility-bypass-audited:` reason the check asks for                          |
 | `migration::tests`                              | The migrations create the schema the code expects and upgrade a released database                                                                                                                                                                 | Add a new `mNNNN_` migration; never edit a shipped one                                                                                                 |
@@ -556,10 +557,10 @@ on host and guest and nothing notices. Rules:
 
 - The core (`packages/`) tests only contracts, with no plugin or with the
   generic fixture plugins under `packages/server/tests/fixtures*`. It never
-  names a shipped plugin or relies on one's semantics: `core_names_no_plugin` in
-  the server's integration tree fails on any Rust source or manifest under
-  `packages/` that names one (the names come from `plugins/*/plugin.toml`), with
-  a short `ALLOWED` list of files and reasons.
+  names a shipped plugin or relies on one's semantics: the `repo-guards` guard
+  `core_names_no_plugin` fails on any Rust source or manifest under `packages/`
+  that names one (the names come from `plugins/*/plugin.toml`), with a short
+  `ALLOWED` list of files and reasons.
 - A plugin's host-side tests (a server booted with it, through the API) live
   beside it in `plugins/<plugin>/e2e`, a native crate in the root workspace that
   depends on `test-support`; `plugins/e2e-support` holds the shipped judging

@@ -195,8 +195,8 @@ fn the_guard_fires_on_each_excuse() {
         "// Workaround for the plugin returning null.",
         "/*\n * Temporary fix: skip the second pass.\n */",
         "// Use the default for now.",
-        "// Keep this in sync with plugins/ioi/src/score.rs.",
-        "// Keep this table\n// in sync with plugins/ioi/src/score.rs.",
+        "// Keep this in sync with plugins/alpha/src/score.rs.",
+        "// Keep this table\n// in sync with plugins/alpha/src/score.rs.",
         "/* A workaround\n   until the host batches. */",
     ];
     for code in planted {

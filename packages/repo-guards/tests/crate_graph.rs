@@ -295,7 +295,7 @@ fn the_guard_fires_on_a_plugin_edge_and_an_unlisted_edge() {
         (
             "server".to_string(),
             "packages/server".to_string(),
-            vec![dep("ioi-plugin", "plugins/ioi")],
+            vec![dep("alpha-plugin", "plugins/alpha")],
         ),
         (
             "common".to_string(),
@@ -314,17 +314,17 @@ fn the_guard_fires_on_a_plugin_edge_and_an_unlisted_edge() {
     // A plugin's test crate takes the harness, never a plugin crate.
     let tests = vec![
         (
-            "ioi-e2e".to_string(),
-            "plugins/ioi/e2e".to_string(),
+            "alpha-e2e".to_string(),
+            "plugins/alpha/e2e".to_string(),
             vec![
                 dep("server", "packages/server"),
                 dep("plugin-e2e-support", "plugins/e2e-support"),
             ],
         ),
         (
-            "icpc-e2e".to_string(),
-            "plugins/icpc/e2e".to_string(),
-            vec![dep("ioi-plugin", "plugins/ioi")],
+            "beta-e2e".to_string(),
+            "plugins/beta/e2e".to_string(),
+            vec![dep("alpha-plugin", "plugins/alpha")],
         ),
         (
             "server".to_string(),
@@ -336,18 +336,18 @@ fn the_guard_fires_on_a_plugin_edge_and_an_unlisted_edge() {
     assert_eq!(findings.len(), 2, "{findings:#?}");
 
     let plugin = vec![(
-        "ioi-plugin".to_string(),
-        "plugins/ioi".to_string(),
+        "alpha-plugin".to_string(),
+        "plugins/alpha".to_string(),
         vec![
             dep("broccoli-server-sdk", "packages/server-sdk"),
             dep("common", "packages/common"),
         ],
     )];
-    assert_eq!(plugin_findings("plugins/ioi", &plugin).len(), 1);
+    assert_eq!(plugin_findings("plugins/alpha", &plugin).len(), 1);
     let client = vec![(
-        "broccoli-print-client".to_string(),
-        "plugins/print/client".to_string(),
-        vec![dep("print-plugin", "plugins/print")],
+        "gamma-client".to_string(),
+        "plugins/gamma/client".to_string(),
+        vec![dep("gamma-plugin", "plugins/gamma")],
     )];
-    assert!(plugin_findings("plugins/print", &client).is_empty());
+    assert!(plugin_findings("plugins/gamma", &client).is_empty());
 }

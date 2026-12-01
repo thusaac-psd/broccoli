@@ -7,3 +7,6 @@ description = "Repository-wide guards: source scans and the crate graph, run by 
 
 [dependencies]
 serde_json.workspace = true
+
+[dev-dependencies]
+toml.workspace = true
