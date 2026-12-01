@@ -31,14 +31,14 @@ services:
         INIT
         exec docker-entrypoint.sh "$$@"
       - sh
-    # Sized for contest-scale fleets. A server holds at most 66 connections, a
-    # worker 3, and each server fits its pools to its share at boot. 500 fits
+    # Sized for contest-scale fleets. A server sizes for 78 connections, a
+    # worker 3, and each server fits its pools to its share at boot. 550 fits
     # 5 servers and 30 workers at their peak with a tenth kept for operators;
     # raise POSTGRES_MAX_CONNECTIONS for a larger fleet.
     command:
       - "postgres"
       - "-c"
-      - "max_connections=${POSTGRES_MAX_CONNECTIONS:-500}"
+      - "max_connections=${POSTGRES_MAX_CONNECTIONS:-550}"
       - "-c"
       - "shared_buffers=${POSTGRES_SHARED_BUFFERS:-512MB}"
       - "-c"
