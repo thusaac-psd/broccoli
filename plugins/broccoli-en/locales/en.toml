@@ -423,6 +423,7 @@
 'auth.haveAccount' = "Already have an account?"
 'auth.logout' = "Log out"
 'auth.invalidCredentials' = "Invalid username or password."
+'auth.signInRetrying' = "Many people are signing in right now. Trying again…"
 'auth.passwordMismatch' = "Passwords do not match."
 'auth.validationError' = "Please check your input and try again."
 'auth.registrationClosedTitle' = "Registration closed"
