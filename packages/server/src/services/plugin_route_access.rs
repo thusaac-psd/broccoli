@@ -142,3 +142,105 @@ fn path_id(params: &HashMap<String, String>, name: &str) -> Result<i32, AppError
         .and_then(|value| value.parse().ok())
         .ok_or_else(|| AppError::Validation(format!("Invalid path parameter: {name}")))
 }
+
+/// Write the ids `resolved` names back into the path parameters that named
+/// them, and into `path`, so `/contests/007/x` and `/contests/7/x` reach the
+/// plugin, and a shared read's key, as the same request.
+pub fn canonical_ids(
+    access: &RouteAccess,
+    resolved: &Resolved,
+    params: &mut HashMap<String, String>,
+    path: &mut String,
+) {
+    let RouteAccess::SignedIn { target, .. } = access else {
+        return;
+    };
+    let named: Vec<(&str, Option<i32>)> = match target {
+        RouteTarget::Nothing => Vec::new(),
+        RouteTarget::Problem { problem } => vec![(problem.as_str(), resolved.problem_id)],
+        RouteTarget::Contest(target) => {
+            let mut named = vec![(
+                target.contest.as_str(),
+                resolved.contest.as_ref().map(|c| c.id),
+            )];
+            named.extend(target.problem.as_deref().map(|p| (p, resolved.problem_id)));
+            named
+        }
+    };
+    for (name, id) in named {
+        let (Some(id), Some(raw)) = (id, params.get(name).cloned()) else {
+            continue;
+        };
+        let canonical = id.to_string();
+        if raw == canonical {
+            continue;
+        }
+        *path = path
+            .split('/')
+            .map(|segment| {
+                if segment == raw {
+                    canonical.as_str()
+                } else {
+                    segment
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("/");
+        params.insert(name.to_string(), canonical);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use broccoli_server_sdk::types::ContestPhase;
+
+    fn contest_access() -> RouteAccess {
+        RouteAccess::SignedIn {
+            permission: None,
+            target: RouteTarget::Contest(ContestTarget {
+                contest: "contest_id".into(),
+                problem: Some("problem_id".into()),
+                contest_type: None,
+                participant: false,
+            }),
+        }
+    }
+
+    fn resolved(contest: i32, problem: i32) -> Resolved {
+        Resolved {
+            contest: Some(RouteContest {
+                id: contest,
+                contest_type: None,
+                is_public: true,
+                phase: ContestPhase::Running,
+                participant: false,
+            }),
+            problem_id: Some(problem),
+        }
+    }
+
+    #[test]
+    fn padded_ids_become_the_ids_they_name() {
+        let mut params = HashMap::from([
+            ("contest_id".to_string(), "007".to_string()),
+            ("problem_id".to_string(), "+12".to_string()),
+        ]);
+        let mut path = "/contests/007/problems/+12/board".to_string();
+        canonical_ids(&contest_access(), &resolved(7, 12), &mut params, &mut path);
+        assert_eq!(path, "/contests/7/problems/12/board");
+        assert_eq!(params["contest_id"], "7");
+        assert_eq!(params["problem_id"], "12");
+    }
+
+    #[test]
+    fn canonical_ids_are_left_as_they_are() {
+        let mut params = HashMap::from([
+            ("contest_id".to_string(), "7".to_string()),
+            ("problem_id".to_string(), "12".to_string()),
+        ]);
+        let mut path = "/contests/7/problems/12/board".to_string();
+        canonical_ids(&contest_access(), &resolved(7, 12), &mut params, &mut path);
+        assert_eq!(path, "/contests/7/problems/12/board");
+    }
+}

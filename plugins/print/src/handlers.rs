@@ -18,6 +18,7 @@ fn ok(body: serde_json::Value) -> Result<PluginHttpResponse, ApiError> {
     Ok(PluginHttpResponse {
         status: 200,
         body: Some(body),
+        per_viewer: false,
     })
 }
 
@@ -25,6 +26,7 @@ fn created(body: serde_json::Value) -> Result<PluginHttpResponse, ApiError> {
     Ok(PluginHttpResponse {
         status: 201,
         body: Some(body),
+        per_viewer: false,
     })
 }
 
@@ -551,6 +553,7 @@ mod tests {
             auth: None,
             contest: None,
             problem_id: None,
+            viewer: None,
         }
     }
 

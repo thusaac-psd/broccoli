@@ -93,6 +93,12 @@ impl CallOptions {
         Self::new(CallKind::Request, deadline)
     }
 
+    /// Any interactive call made for a request that changes something (see
+    /// [`CallKind::Write`]).
+    pub fn write(deadline: Instant) -> Self {
+        Self::new(CallKind::Write { route: false }, deadline)
+    }
+
     /// A plugin HTTP route.
     pub fn route(deadline: Instant) -> Self {
         Self::new(CallKind::Route, deadline)
@@ -118,6 +124,15 @@ impl CallOptions {
     /// load.
     pub fn lifecycle(deadline: Instant) -> Self {
         Self::new(CallKind::Lifecycle, deadline)
+    }
+
+    /// The kind a top-level call is admitted as; `None` for a nested call,
+    /// which inherits its parent's.
+    pub fn kind(&self) -> Option<CallKind> {
+        match self.admit {
+            Admit::Kind(kind, _) => Some(kind),
+            Admit::Nested => None,
+        }
     }
 
     /// A call from inside a host function of a running call: inherits that
@@ -400,7 +415,7 @@ pub fn parked<R>(wait: impl FnOnce() -> R) -> R {
 /// unwinding, when the call is ending anyway.
 #[must_use = "the call resumes when this is dropped"]
 pub struct Parked {
-    resume: Option<(Admission, CallClass, Instant)>,
+    resume: Option<(Admission, crate::admission::ParkedToken, Instant)>,
 }
 
 impl Parked {
@@ -411,18 +426,15 @@ impl Parked {
             let token = scope.token.take()?;
             Some((token, scope.admission.clone()?, scope.deadline))
         });
-        let resume = released.map(|(token, admission, deadline)| {
-            let class = token.class();
-            drop(token);
-            (admission, class, deadline)
-        });
+        let resume =
+            released.map(|(token, admission, deadline)| (admission, token.park(), deadline));
         Self { resume }
     }
 }
 
 impl Drop for Parked {
     fn drop(&mut self) {
-        let Some((admission, class, deadline)) = self.resume.take() else {
+        let Some((admission, parked, deadline)) = self.resume.take() else {
             return;
         };
         if std::thread::panicking() {
@@ -430,7 +442,7 @@ impl Drop for Parked {
         }
         // At the deadline the token is not worth waiting for: the guest is
         // cancelled as soon as it runs.
-        let token = admission.resume(class, deadline);
+        let token = admission.resume(parked, deadline);
         SCOPE.with(|scope| {
             if let Some(scope) = scope.borrow_mut().as_mut() {
                 scope.token = token;

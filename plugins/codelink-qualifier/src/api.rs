@@ -29,6 +29,7 @@ pub fn handle_contest_info(
     Ok(PluginHttpResponse {
         status: 200,
         body: Some(body),
+        per_viewer: false,
     })
 }
 
@@ -121,5 +122,6 @@ pub fn handle_standings(
     Ok(PluginHttpResponse {
         status: 200,
         body: Some(body),
+        per_viewer: false,
     })
 }

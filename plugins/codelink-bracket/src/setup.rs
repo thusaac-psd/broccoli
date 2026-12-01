@@ -323,6 +323,7 @@ pub fn handle_setup(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
     Ok(PluginHttpResponse {
         status: 200,
         body: Some(serde_json::json!({ "ok": true })),
+        per_viewer: false,
     })
 }
 
@@ -367,6 +368,7 @@ pub fn handle_get_setup(
             serde_json::json!({"setup": storage::load_setup(host, contest_id)?, "started": info.phase.stage() != "before",
                 "contest_start_ms": times.as_ref().map(|t| t.start_ms), "contest_end_ms": times.and_then(|t| t.end_ms)}),
         ),
+        per_viewer: false,
     })
 }
 
@@ -758,6 +760,7 @@ mod tests {
             }),
             contest: Some(bracket_contest(contest_id, ContestPhase::Running)),
             problem_id: None,
+            viewer: None,
         }
     }
 

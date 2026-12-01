@@ -35,6 +35,7 @@ pub fn hello(input: String) -> FnResult<String> {
         Ok(PluginHttpResponse {
             status: 200,
             body: Some(serde_json::json!({ "message": "Hello from {{plugin_name_pascal}}!" })),
+            per_viewer: false,
         })
     })
 }
