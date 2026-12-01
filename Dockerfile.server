@@ -124,8 +124,7 @@ ARG USE_CN_MIRRORS=false
 
 COPY release/image/cn-mirrors.sh /usr/local/lib/broccoli/cn-mirrors.sh
 RUN . /usr/local/lib/broccoli/cn-mirrors.sh && cn_apt && \
-    retry 3 apt-get update && \
-    apt-get install -y --no-install-recommends tini=0.19.0-1+b3 && \
+    apt_install tini=0.19.0-1+b3 && \
     rm -rf /var/lib/apt/lists/*
 
 # Provision a writable, nonroot-owned HOME to bake into the distroless runtime.
