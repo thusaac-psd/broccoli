@@ -161,8 +161,13 @@ async fn run_inner(
         .get_test_case(chosen.problem_id, sample_summary.id)
         .await?;
 
-    let request =
-        build_sample_echo_request(echo, &full_sample.expected_output, contest.contest_type);
+    let Some(expected_output) = full_sample.expected_output.text() else {
+        return Ok(skip(format!(
+            "problem {}'s first sample has no expected output text ({:?})",
+            chosen.problem_id, full_sample.expected_output,
+        )));
+    };
+    let request = build_sample_echo_request(echo, expected_output, contest.contest_type);
 
     info!(
         contest_id = config.contest_id,

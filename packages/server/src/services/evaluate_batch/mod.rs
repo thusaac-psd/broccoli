@@ -226,23 +226,10 @@ fn tag_operation_tasks_for_evaluate_batch(
 
 fn operation_results_from_task_results(
     task_results: Vec<common::worker::TaskResult>,
-) -> anyhow::Result<Vec<OperationResult>> {
+) -> Vec<OperationResult> {
     task_results
         .into_iter()
-        .map(|task_result| {
-            serde_json::from_value::<OperationResult>(task_result.output.clone()).map_err(|_| {
-                let error_msg = task_result
-                    .error
-                    .as_deref()
-                    .or_else(|| task_result.output.get("error").and_then(|e| e.as_str()))
-                    .unwrap_or("Unknown operation error");
-                anyhow!(
-                    "Operation task {} did not contain a valid operation output: {}",
-                    task_result.task_id,
-                    error_msg
-                )
-            })
-        })
+        .map(crate::services::operation_batch::operation_result_of)
         .collect()
 }
 

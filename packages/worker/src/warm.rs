@@ -165,7 +165,7 @@ async fn handle_job(
                 // Continue warming the rest - a single bad blob shouldn't abort
                 // the whole contest's warm. Surface the last error + Error state.
                 error!(worker_id = %worker_id, job_id = %job_id, hash = %hash, error = %e, "Warm blob failed");
-                last_error = Some(e);
+                last_error = Some(e.to_string());
             }
         }
         processed += 1;
