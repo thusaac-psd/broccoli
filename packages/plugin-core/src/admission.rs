@@ -44,6 +44,11 @@
 //! - The host's own request path calls ([`CallKind::Request`]: visibility
 //!   queries, request hooks), which the core API depends on, take a freed
 //!   token ahead of plugin routes ([`CallKind::Route`]).
+//! - Calls made for a request that changes something ([`CallKind::Write`]: a
+//!   submission's hooks and visibility queries, a plugin route that accepts
+//!   an action) take a freed token ahead of every read, in lanes of their
+//!   own, and wait out their deadline instead of being shed: however many
+//!   people poll a page, a person's action runs as soon as a guest finishes.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::Arc;
@@ -86,6 +91,11 @@ impl CallClass {
 /// token class. Every top-level call site names one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CallKind {
+    /// Any interactive call made for a request that changes something (a
+    /// submission, a plugin route answering a write method): what a person
+    /// did, which a retry may lose. Takes a freed token ahead of every read
+    /// and is never shed before its deadline.
+    Write,
     /// A call the host makes on the request path: visibility queries and
     /// request hooks. The core API waits on these, so they take a freed
     /// token ahead of [`Route`] calls.
@@ -110,11 +120,12 @@ pub enum CallKind {
 }
 
 /// How many [`CallKind`]s there are.
-const KINDS: usize = 6;
+const KINDS: usize = 7;
 
 impl CallKind {
     #[cfg(test)]
     const ALL: [CallKind; KINDS] = [
+        CallKind::Write,
         CallKind::Request,
         CallKind::Route,
         CallKind::Judging,
@@ -131,31 +142,40 @@ impl CallKind {
             CallKind::Work => 3,
             CallKind::Hook => 4,
             CallKind::Lifecycle => 5,
+            CallKind::Write => 6,
         }
     }
 
     /// The token class, or `None` for a call that runs without a token.
     pub fn class(self) -> Option<CallClass> {
         match self {
-            CallKind::Request | CallKind::Route => Some(CallClass::Interactive),
+            CallKind::Write | CallKind::Request | CallKind::Route => Some(CallClass::Interactive),
             CallKind::Judging | CallKind::Work | CallKind::Hook => Some(CallClass::Background),
             CallKind::Lifecycle => None,
         }
     }
 
     /// Whether a person waits on calls of this kind: they are admitted per
-    /// plugin function, queue at most [`SHED_WAIT`] and are shed when their
-    /// function's queue would outlast it.
+    /// plugin function.
     fn is_request_path(self) -> bool {
         self.class() == Some(CallClass::Interactive)
+    }
+
+    /// Whether a call of this kind is refused once it has queued for
+    /// [`SHED_WAIT`], or at once when its function's queue would outlast
+    /// that: a read, which a retry repeats at no loss. A write waits out its
+    /// deadline.
+    fn is_shed(self) -> bool {
+        self.is_request_path() && self != CallKind::Write
     }
 
     /// Order within the class: a freed token goes to the waiting kind of the
     /// lowest rank, and within a rank to the oldest waiter.
     fn rank(self) -> u8 {
         match self {
-            CallKind::Route => 1,
-            CallKind::Request
+            CallKind::Request => 1,
+            CallKind::Route => 2,
+            CallKind::Write
             | CallKind::Judging
             | CallKind::Work
             | CallKind::Hook
@@ -165,6 +185,7 @@ impl CallKind {
 
     pub fn as_str(self) -> &'static str {
         match self {
+            CallKind::Write => "write",
             CallKind::Request => "request",
             CallKind::Route => "route",
             CallKind::Judging => "judging",
@@ -249,6 +270,7 @@ impl Capacity {
         let tokens = tokens.max(MIN_TOKENS);
         let interactive = tokens.div_ceil(2);
         let mut caps = [0; KINDS];
+        caps[CallKind::Write.index()] = tokens * REQUESTS_PER_TOKEN;
         caps[CallKind::Request.index()] = tokens * REQUESTS_PER_TOKEN;
         caps[CallKind::Route.index()] = tokens * REQUESTS_PER_TOKEN;
         caps[CallKind::Judging.index()] = DEFAULT_JUDGING_CAP;
@@ -579,7 +601,8 @@ impl Admission {
             let lane = state.lanes.entry(key.clone()).or_default();
             // A call that waits on its own lane's calls, and would wait too
             // long for them, is refused unqueued.
-            let shed = lane.admitted >= cap
+            let shed = kind.is_shed()
+                && lane.admitted >= cap
                 && lane
                     .expected_wait()
                     .is_some_and(|wait| wait > SHED_WAIT.as_secs_f64());
@@ -605,7 +628,7 @@ impl Admission {
             (id, rx)
         };
         let mut give_up = tokio::time::Instant::from_std(deadline);
-        if kind.is_request_path() {
+        if kind.is_shed() {
             give_up = give_up.min(tokio::time::Instant::now() + SHED_WAIT);
         }
         let mut waiting = Waiting {
@@ -1001,6 +1024,66 @@ mod tests {
         let _granted = route.await.unwrap().unwrap();
     }
 
+    /// A person's action (a submission's hook, its visibility query) takes
+    /// the next freed token ahead of every queued read, host or route, so a
+    /// flood of board polls never holds it back past one guest finishing.
+    #[tokio::test(start_paused = true)]
+    async fn a_write_takes_a_freed_token_ahead_of_every_read() {
+        let a = Admission::new(roomy(2));
+        let mut held = vec![admit(&a, BACKGROUND).await, admit(&a, BACKGROUND).await];
+        let route = queue_to(&a, CallKind::Route, "board").await;
+        let request = queue_to(&a, CallKind::Request, "query").await;
+        let write = queue_to(&a, CallKind::Write, "before_submission").await;
+        held.pop();
+        let _granted = write.await.unwrap().unwrap();
+        assert!(!request.is_finished() && !route.is_finished());
+        held.pop();
+        let _granted = request.await.unwrap().unwrap();
+        assert!(!route.is_finished());
+    }
+
+    /// A write is never shed: not unqueued for a slow lane, not after the
+    /// shed wait. It waits for a token until its deadline, while reads queued
+    /// beside it are refused at the shed wait.
+    #[tokio::test(start_paused = true)]
+    async fn a_write_waits_out_its_deadline_where_a_read_is_shed() {
+        let a = Admission::new(roomy(4));
+        // The write lane's calls have been slow and the lane is full: a read
+        // lane like it would refuse the next call unqueued.
+        served(&a, CallKind::Write, "f", 10.0, 1).await;
+        let _writes = [
+            admit_to(&a, CallKind::Write, "f").await,
+            admit_to(&a, CallKind::Write, "f").await,
+        ];
+        let _reads = [admit(&a, INTERACTIVE).await, admit(&a, INTERACTIVE).await];
+        let write = queue_to(&a, CallKind::Write, "f").await;
+        let read = queue_to(&a, INTERACTIVE, "g").await;
+        tokio::time::advance(SHED_WAIT * 10).await;
+        assert_eq!(read.await.unwrap().err(), Some(Expired));
+        assert!(!write.is_finished(), "a write waits past the shed wait");
+        assert_eq!(a.queued_kind(CallKind::Write), 1);
+    }
+
+    /// A write to a plugin function and a read of the same function are
+    /// separate lanes: reads filling the function's lane never make a write
+    /// wait on them.
+    #[tokio::test(start_paused = true)]
+    async fn a_write_and_a_read_of_one_function_are_separate_lanes() {
+        let a = Admission::new(roomy(8));
+        let _reads: Vec<_> = futures::future::join_all(
+            (0..a.capacity().lane_cap()).map(|_| admit_to(&a, CallKind::Request, "query")),
+        )
+        .await;
+        assert!(
+            try_admit(&a, CallKind::Request, "query").is_none(),
+            "the read lane is full"
+        );
+        assert!(matches!(
+            try_admit(&a, CallKind::Write, "query"),
+            Some(Ok((_, Some(_))))
+        ));
+    }
+
     #[tokio::test(start_paused = true)]
     async fn a_call_to_a_full_lane_is_refused_at_once_when_its_queue_would_outlast_the_shed_wait() {
         let a = Admission::new(roomy(4));
@@ -1219,7 +1302,7 @@ mod tests {
         let caps = Capacity::new(8).caps;
         assert_eq!(
             caps.total(),
-            2 * 32 + DEFAULT_JUDGING_CAP + 16 + 8 + LIFECYCLE_CAP
+            3 * 32 + DEFAULT_JUDGING_CAP + 16 + 8 + LIFECYCLE_CAP
         );
         assert_eq!(caps.threads(), 3 * caps.total());
     }

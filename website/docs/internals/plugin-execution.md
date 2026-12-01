@@ -46,8 +46,8 @@ it with a warning. A token means "running guest code", not "call in progress".
 - A queued waiter is an async future holding no thread. Dropping it, as a
   client that went away does, leaves the queue.
 
-Request path calls (`Request` and `Route`, the interactive kinds) are admitted
-per plugin function, its lane: the calls of one function cost alike, while two
+Request path calls (`Write`, `Request` and `Route`, the interactive kinds) are
+admitted per plugin function and kind, its lane: the calls of one function cost alike, while two
 functions of one plugin can cost a thousand times apart. A slow route therefore
 never decides what happens to a cheap visibility query.
 
@@ -74,6 +74,17 @@ never decides what happens to a cheap visibility query.
 - `Request` calls, the host's own visibility queries and request hooks that the
   core API depends on, take a freed interactive token ahead of `Route` calls
   (plugin HTTP routes).
+- Every interactive call made for a request that changes something (any
+  method but `GET`, `HEAD` and `OPTIONS`) is a `Write` call, whatever plugin
+  or function it reaches: a submission's `before_submission` hooks and
+  visibility queries, a plugin route answering a `POST`. The request scope
+  decides it (`server::request_call`), so no call site names a plugin. A
+  `Write` call takes a freed interactive token ahead of every `Request` and
+  `Route` call, queues in lanes of its own, so reads of the same function never
+  fill its lane, and is never shed: it waits for a token until its deadline.
+  However many people poll a scoreboard, a person's action runs as soon as one
+  guest finishes, and a submission at the contest's last second is not
+  refused while the server has CPU for it.
 - Background calls are never shed and queue until their deadline.
 
 Every admitted call holds one guest thread until it returns, parked or not,

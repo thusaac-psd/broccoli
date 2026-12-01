@@ -93,6 +93,12 @@ impl CallOptions {
         Self::new(CallKind::Request, deadline)
     }
 
+    /// Any interactive call made for a request that changes something (see
+    /// [`CallKind::Write`]).
+    pub fn write(deadline: Instant) -> Self {
+        Self::new(CallKind::Write, deadline)
+    }
+
     /// A plugin HTTP route.
     pub fn route(deadline: Instant) -> Self {
         Self::new(CallKind::Route, deadline)
@@ -118,6 +124,15 @@ impl CallOptions {
     /// load.
     pub fn lifecycle(deadline: Instant) -> Self {
         Self::new(CallKind::Lifecycle, deadline)
+    }
+
+    /// The kind a top-level call is admitted as; `None` for a nested call,
+    /// which inherits its parent's.
+    pub fn kind(&self) -> Option<CallKind> {
+        match self.admit {
+            Admit::Kind(kind, _) => Some(kind),
+            Admit::Nested => None,
+        }
     }
 
     /// A call from inside a host function of a running call: inherits that
