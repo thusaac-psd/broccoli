@@ -1104,8 +1104,7 @@ mod tests {
             "#,
             &shared,
         )
-        .err()
-        .expect("a `from` problem that sets more is refused")
+        .expect_err("a `from` problem that sets more is refused")
         .to_string();
         assert!(err.contains("sets nothing else"), "got: {err}");
     }
@@ -1154,8 +1153,7 @@ mod tests {
             "#,
             &bare,
         )
-        .err()
-        .expect("an echo that prints no answer is refused")
+        .expect_err("an echo that prints no answer is refused")
         .to_string();
         assert!(err.contains("{{output_hex}}"), "got: {err}");
     }
