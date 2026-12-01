@@ -101,7 +101,9 @@ pub struct PoolSizes {
     /// Handlers, the dispatcher and background loops.
     pub main: u32,
     /// Raw plugin SQL: the permits all plugin pools share (see
-    /// [`crate::plugin_db`]).
+    /// [`crate::plugin_db`]). One per plugin CPU token: a call that waits in
+    /// a host function gives its token back but keeps its connection, so as
+    /// many calls can hold one as run guest code at once.
     pub plugin: u32,
     /// The host functions' own SQL (the host function pool).
     pub host_fn: u32,
@@ -147,7 +149,7 @@ impl PoolSizes {
         let clamp = |n: usize, lo: u32, hi: u32| u32::try_from(n).unwrap_or(hi).clamp(lo, hi);
         Self {
             main: clamp(cpus.saturating_mul(4), 16, 40),
-            plugin: clamp(plugin_tokens / 2, 2, 8),
+            plugin: clamp(plugin_tokens, 2, 12),
             host_fn: clamp(plugin_tokens, 4, 16),
         }
     }
@@ -415,8 +417,8 @@ mod pool_size_tests {
         let small = PoolSizes::derive(2, 2);
         assert_eq!((small.main, small.plugin, small.host_fn), (16, 2, 4));
         let large = PoolSizes::derive(128, 256);
-        assert_eq!((large.main, large.plugin, large.host_fn), (40, 8, 16));
-        assert_eq!(large.connections(), 66);
+        assert_eq!((large.main, large.plugin, large.host_fn), (40, 12, 16));
+        assert_eq!(large.connections(), 70);
     }
 
     #[test]
@@ -434,7 +436,7 @@ mod pool_size_tests {
     #[test]
     fn pools_shrink_to_the_share_and_keep_the_floor() {
         let wanted = PoolSizes::derive(4, 64);
-        assert_eq!(wanted.connections(), 16 + 16 + 8 + 2);
+        assert_eq!(wanted.connections(), 16 + 16 + 12 + 2);
         let fitted = wanted.fit(30).expect("above the floor");
         assert!(fitted.connections() <= 30, "{fitted:?}");
         assert!(

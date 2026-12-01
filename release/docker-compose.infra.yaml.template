@@ -31,7 +31,7 @@ services:
         INIT
         exec docker-entrypoint.sh "$$@"
       - sh
-    # Sized for contest-scale fleets. A server holds at most 66 connections, a
+    # Sized for contest-scale fleets. A server holds at most 70 connections, a
     # worker 3, and each server fits its pools to its share at boot. 500 fits
     # 5 servers and 30 workers at their peak with a tenth kept for operators;
     # raise POSTGRES_MAX_CONNECTIONS for a larger fleet.
