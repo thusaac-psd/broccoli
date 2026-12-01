@@ -1,7 +1,7 @@
 // Only used by the wasm32-gated cell loaders below; this file has no
 // #[cfg(test)] use of HashMap, the SDK prelude, or serde's Deserialize.
 #[cfg(target_arch = "wasm32")]
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 #[cfg(target_arch = "wasm32")]
 use broccoli_server_sdk::prelude::*;
@@ -22,8 +22,6 @@ use crate::config::{ScoreboardTiebreaker, ScoreboardVisibility};
 use crate::scoring::score_best_tokened_or_last;
 #[cfg(target_arch = "wasm32")]
 use crate::subtasks::score_all_subtasks;
-#[cfg(target_arch = "wasm32")]
-use crate::tokens::TokenState;
 #[cfg(target_arch = "wasm32")]
 use crate::{load_effective_subtasks, load_task_config};
 #[cfg(target_arch = "wasm32")]
@@ -228,17 +226,22 @@ fn load_best_tokened_or_last_scoreboard_cells(
     contest_id: i32,
     user_ids: &[i32],
     problem_ids: &[i32],
-) -> Result<HashMap<(i32, i32), ScoreboardCell>, SdkError> {
+) -> Result<ScoreboardCells, SdkError> {
     if user_ids.is_empty() || problem_ids.is_empty() {
-        return Ok(HashMap::new());
+        return Ok(ScoreboardCells::default());
     }
 
     let token_keys: Vec<String> = user_ids
         .iter()
         .map(|user_id| format!("tokens:{contest_id}:{user_id}"))
         .collect();
-    let token_key_refs: Vec<&str> = token_keys.iter().map(|key| key.as_str()).collect();
-    let token_states = host.storage.get_json::<TokenState>(&token_key_refs)?;
+    let (token_states, broken) = crate::tokens::load_token_states(host, &token_keys)?;
+    let undecided: BTreeSet<i32> = user_ids
+        .iter()
+        .zip(&token_keys)
+        .filter(|(_, key)| broken.contains(key))
+        .map(|(user_id, _)| *user_id)
+        .collect();
     let mut tokened_submission_ids = Vec::new();
     for state in token_states.into_values() {
         tokened_submission_ids.extend(state.tokened_submission_ids);
@@ -337,7 +340,7 @@ fn load_best_tokened_or_last_scoreboard_cells(
     }
 
     let mut cells = HashMap::new();
-    for &user_id in user_ids {
+    for &user_id in user_ids.iter().filter(|id| !undecided.contains(id)) {
         for &problem_id in problem_ids {
             let key = (user_id, problem_id);
             let tokened_best = tokened_by_cell
@@ -368,7 +371,7 @@ fn load_best_tokened_or_last_scoreboard_cells(
         }
     }
 
-    Ok(cells)
+    Ok(ScoreboardCells { cells, undecided })
 }
 
 /// One submission's earliest elapsed seconds and its raw score per test case
@@ -494,6 +497,26 @@ fn load_sum_best_subtask_scoreboard_cells(
     Ok(cells)
 }
 
+/// A board's cells, and the contestants whose cells cannot be decided (their
+/// token record does not decode, which the plugin log names): their rows show
+/// no score rather than a wrong one.
+#[cfg(target_arch = "wasm32")]
+#[derive(Default)]
+pub(crate) struct ScoreboardCells {
+    pub(crate) cells: HashMap<(i32, i32), ScoreboardCell>,
+    pub(crate) undecided: BTreeSet<i32>,
+}
+
+#[cfg(target_arch = "wasm32")]
+impl From<HashMap<(i32, i32), ScoreboardCell>> for ScoreboardCells {
+    fn from(cells: HashMap<(i32, i32), ScoreboardCell>) -> Self {
+        Self {
+            cells,
+            undecided: BTreeSet::new(),
+        }
+    }
+}
+
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn load_scoreboard_cells(
     host: &Host,
@@ -501,13 +524,15 @@ pub(crate) fn load_scoreboard_cells(
     contest_id: i32,
     user_ids: &[i32],
     problem_ids: &[i32],
-) -> Result<HashMap<(i32, i32), ScoreboardCell>, SdkError> {
+) -> Result<ScoreboardCells, SdkError> {
     match config.scoring_mode {
         ScoringMode::MaxSubmission => {
             load_max_submission_scoreboard_cells(host, contest_id, user_ids, problem_ids)
+                .map(Into::into)
         }
         ScoringMode::SumBestSubtask => {
             load_sum_best_subtask_scoreboard_cells(host, contest_id, user_ids, problem_ids)
+                .map(Into::into)
         }
         ScoringMode::BestTokenedOrLast => {
             load_best_tokened_or_last_scoreboard_cells(host, contest_id, user_ids, problem_ids)

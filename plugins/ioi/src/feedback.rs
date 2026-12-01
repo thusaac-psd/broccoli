@@ -138,8 +138,9 @@ pub(crate) fn decide_visibility_decisions(
                     .iter()
                     .map(|cid| format!("tokens:{cid}:{viewer}"))
                     .collect();
-                let key_refs: Vec<&str> = keys.iter().map(String::as_str).collect();
-                let mut stored = host.storage.get_json::<TokenState>(&key_refs)?;
+                // A record that does not decode unlocks nothing: the viewer's
+                // feedback in that contest follows its feedback level.
+                let (mut stored, _broken) = crate::tokens::load_token_states(host, &keys)?;
                 for (contest_id, key) in contest_ids.iter().zip(keys.iter()) {
                     if let Some(state) = stored.remove(key) {
                         token_states.insert(*contest_id, state);
