@@ -75,7 +75,7 @@ macro_rules! sandbox_suite {
             a_many_process_operation_gets_a_box_for_every_environment,
             shared_channel_fifo_between_two_environments,
             channel_pipe_io_redirect_between_environments,
-            non_channel_pipe_still_works_with_channels_present,
+            a_pipe_naming_no_channel_fails_the_step,
             step_output_mount_exposes_only_that_file_to_dependent_step,
             step_output_mount_without_declared_dependency_fails_the_step,
             stdin_fifo_consumer_observes_eof_when_writer_closes,
@@ -834,7 +834,10 @@ pub async fn channel_pipe_io_redirect_between_environments<B: Backend>() {
     );
 }
 
-pub async fn non_channel_pipe_still_works_with_channels_present<B: Backend>() {
+/// A pipe is a declared channel. A pipe naming none fails its step before
+/// anything runs: a FIFO inside a box cannot join two steps, since isolate runs
+/// one step per box at a time and unlinks the box's special files before each.
+pub async fn a_pipe_naming_no_channel_fails_the_step<B: Backend>() {
     let mut writer = sh("writer", "env-1", "echo local-pipe-data");
     writer.io.stdout = pipe("local_pipe");
     let mut reader = sh("reader", "env-1", "head -n1");
@@ -846,19 +849,14 @@ pub async fn non_channel_pipe_still_works_with_channels_present<B: Backend>() {
         vec![channel("some_other_channel")],
     );
 
-    let (result, operation_result) =
-        run_task::<B>("task-local-pipe-with-channels", operation).await;
+    let (result, operation_result) = run_task::<B>("task-pipe-no-channel", operation).await;
 
-    assert!(result.success, "task failed: {:?}", operation_result);
-    assert!(operation_result.success);
-
-    let reader = operation_result.task_results.get("reader").unwrap();
-    assert!(reader.success, "reader should succeed");
-    assert!(
-        reader.sandbox_result.stdout.contains("local-pipe-data"),
-        "non-channel pipe should still work, got: '{}'",
-        reader.sandbox_result.stdout
-    );
+    assert!(!result.success);
+    for id in ["writer", "reader"] {
+        let step = &operation_result.task_results[id];
+        assert!(!step.success, "{id}: {step:?}");
+        assert_eq!(step.sandbox_result.exit_code, None, "{id} ran: {step:?}");
+    }
 }
 
 // A streamed checker (broccoli-compare, testlib) reads the solution output on

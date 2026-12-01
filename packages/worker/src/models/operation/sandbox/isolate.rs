@@ -120,9 +120,8 @@ fn is_fifo(path: &Path) -> bool {
 /// The `starts_with` predicate is component-wise, not canonicalizing, so it would
 /// misjudge a `..`-escaping box-relative path. That input is unreachable here:
 /// `prepare_io_target` runs `safe_join` on every `File` redirect target and
-/// rejects any absolute or `..` component before it becomes a redirect path, a
-/// box-local pipe is `pipes/<name>` (a FIFO, streamed), and a channel target is
-/// absolute. Were such a path to slip through it still
+/// rejects any absolute or `..` component before it becomes a redirect path, and
+/// a pipe target is a channel, at its absolute in-box path. Were such a path to slip through it still
 /// fails safe - it resolves off-box, the read-back finds nothing, and the step
 /// retries as a SystemError rather than silently scoring empty output.
 fn is_box_local_redirect(box_dir: &Path, declared: &Path) -> bool {

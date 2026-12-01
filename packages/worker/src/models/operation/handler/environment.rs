@@ -2,11 +2,9 @@ use super::super::models::{IOConfig, IOTarget, SessionFile, Step};
 use super::super::sandbox::ExecutionResult;
 use super::OperationHandler;
 use super::metrics::{materialization_path_kind, session_file_kind};
-use super::paths::{create_fifo, safe_join, validate_pipe_name};
+use super::paths::{safe_join, validate_pipe_name};
 use anyhow::{Context, Result, anyhow};
 use std::collections::{HashMap, HashSet};
-#[cfg(unix)]
-use std::os::unix::fs::FileTypeExt;
 use std::path::{Path, PathBuf};
 use tracing::{debug, info, instrument, warn};
 
@@ -159,49 +157,23 @@ impl OperationHandler {
             }
             IOTarget::Pipe { name } => {
                 validate_pipe_name(name)?;
-
-                if channel_names.contains(name) {
-                    shared_channels_dir.ok_or_else(|| {
-                        anyhow!(
-                            "Pipe '{}' references a channel but no channels directory exists",
-                            name
-                        )
-                    })?;
-                    let fifo_path = PathBuf::from("/channels").join(name);
-                    return Ok(Some(fifo_path));
+                // A pipe is a declared channel: its FIFO lives in the shared
+                // channels directory, outside every box. A FIFO inside a box
+                // cannot join two steps: isolate runs one step per box at a
+                // time and unlinks special files in the box before each run.
+                if !channel_names.contains(name) {
+                    return Err(anyhow!(
+                        "Pipe '{}' names no declared channel; a pipe between steps is a channel",
+                        name
+                    ));
                 }
-
-                let pipes_dir = working_dir.join("pipes");
-                tokio::fs::create_dir_all(&pipes_dir)
-                    .await
-                    .context("Failed to create pipes directory")?;
-
-                let pipe_path = pipes_dir.join(name);
-                // The sandbox opens a redirect inside the box, so the step
-                // names the FIFO by its box-relative path, as it names a file.
-                let in_box = Path::new("pipes").join(name);
-
-                if let Ok(_meta) = tokio::fs::metadata(&pipe_path).await {
-                    #[cfg(unix)]
-                    if !_meta.file_type().is_fifo() {
-                        return Err(anyhow!(
-                            "Pipe target exists but is not a FIFO: {}",
-                            pipe_path.display()
-                        ));
-                    }
-                    return Ok(Some(in_box));
-                }
-
-                if let Err(e) = create_fifo(&pipe_path) {
-                    if let Ok(meta) = tokio::fs::metadata(&pipe_path).await
-                        && meta.file_type().is_fifo()
-                    {
-                        return Ok(Some(in_box));
-                    }
-                    return Err(anyhow!("mkfifo failed for {}: {e}", pipe_path.display()));
-                }
-
-                Ok(Some(in_box))
+                shared_channels_dir.ok_or_else(|| {
+                    anyhow!(
+                        "Pipe '{}' references a channel but no channels directory exists",
+                        name
+                    )
+                })?;
+                Ok(Some(PathBuf::from("/channels").join(name)))
             }
         }
     }
