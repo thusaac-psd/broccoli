@@ -440,10 +440,12 @@ pub(crate) struct NeedsOf<'a> {
     pub contest_type: &'a str,
     pub language: &'a str,
     pub problem_id: &'a str,
-    /// SQL: a query of the ids of every problem a row the statement may read
-    /// names, so the problems read per statement are those its work names,
-    /// never the whole archive.
-    pub waiting_problems: &'a str,
+    /// SQL: a query of the problem ids of every row the statement asks the
+    /// predicate of, built by the statement from its own filter. The
+    /// problems read per statement are those its rows name, never the whole
+    /// archive; a row whose problem is not among them reads as no problem
+    /// key blocked, so the query names every row the predicate is asked of.
+    pub problems: &'a str,
 }
 
 /// Which rule a unit's needs are read by.
@@ -469,7 +471,7 @@ enum Reading<'a> {
 /// `PluginLifecycle::closed_by`, over the rows it reads (`plugin.is_enabled`,
 /// `plugin.governs`, `plugin_replica.provides`).
 pub(crate) fn runnable(row: &NeedsOf, _: &JitOff) -> String {
-    needs_pass(row, Reading::Runnable)
+    needs_pass(row, &[Reading::Runnable])
 }
 
 /// [`runnable`] read by a replica that knows what it has loaded itself
@@ -478,7 +480,7 @@ pub(crate) fn runnable(row: &NeedsOf, _: &JitOff) -> String {
 /// heartbeat waited on a saturated pool never parks the work it runs. Every
 /// other replica counts only by its heartbeat.
 pub(crate) fn runnable_here(row: &NeedsOf, local: &str, _: &JitOff) -> String {
-    needs_pass(row, Reading::RunnableHere(local))
+    needs_pass(row, &[Reading::RunnableHere(local)])
 }
 
 /// SQL: this replica may take the unit: for every key it needs (a NULL key
@@ -489,24 +491,32 @@ pub(crate) fn runnable_here(row: &NeedsOf, local: &str, _: &JitOff) -> String {
 /// ([`runnable`]) has every provider loaded on some live replica, so it
 /// waits for one of them.
 pub(crate) fn runs_here(row: &NeedsOf, local: &str, _: &JitOff) -> String {
-    needs_pass(row, Reading::RunsHere(local))
+    needs_pass(row, &[Reading::RunsHere(local)])
 }
 
-/// SQL over a unit's row: no key it needs is blocked by `reading`. Whether a
-/// key passes depends on the key and the fleet alone, never on the row, so
-/// the keys that fail are listed once per statement ([`blocked_keys`]), as
-/// are the problems one of whose keys fails ([`blocked_problems`]); a row
-/// then costs two array lookups, however many rows a scan reads, and the
-/// statement's plan does not grow with the queue.
-fn needs_pass(row: &NeedsOf, reading: Reading) -> String {
-    let blocked = blocked_keys(reading);
+/// SQL: [`runs_here`] and [`runnable_here`] together, what a scan that takes
+/// work to run here asks, read as one predicate: the keys either blocks are
+/// listed once, and the problems they block are read once.
+pub(crate) fn takes_here(row: &NeedsOf, local: &str, _: &JitOff) -> String {
+    needs_pass(
+        row,
+        &[Reading::RunsHere(local), Reading::RunnableHere(local)],
+    )
+}
+
+/// SQL over a unit's row: no key it needs is blocked by any of `readings`.
+/// Whether a key passes depends on the key and the fleet alone, never on the
+/// row, so the keys that fail are listed once per statement, with the
+/// problems one of whose keys fails ([`blocked`]); a row then costs one
+/// array lookup, however many rows a scan reads, and the statement's plan
+/// does not grow with the queue.
+fn needs_pass(row: &NeedsOf, readings: &[Reading]) -> String {
     format!(
-        "(NOT (ARRAY[{contest}, {language}] && ({blocked})::text[]) \
-          AND NOT (({problem}) = ANY(({problems})::int[])))",
+        "(NOT (ARRAY[{contest}, {language}, {problem}] && ({blocked})::text[]))",
         contest = key_text(Provided::ContestType, row.contest_type),
         language = key_text(Provided::Language, row.language),
-        problem = row.problem_id,
-        problems = blocked_problems(&blocked, row.waiting_problems),
+        problem = problem_text(row.problem_id),
+        blocked = blocked(readings, row.problems),
     )
 }
 
@@ -516,14 +526,23 @@ fn key_text(kind: Provided, key: &str) -> String {
     format!("('{field}' || chr(31) || ({key}))", field = field(kind))
 }
 
-/// SQL: the ids of the problems among `waiting` (a query of problem ids)
-/// one of whose keys (its type, its checker format when its evaluator uses a
-/// checker, its checker language; [`sql_needs`]) is in `blocked` (the SQL of
-/// [`blocked_keys`]), as an array computed once per statement. It reads only
-/// the problems waiting work names, and a problem's checker language, the
-/// costly key, only when its type and format pass and some language is
-/// blocked, so its cost follows the work, never the size of the archive.
-fn blocked_problems(blocked: &str, waiting: &str) -> String {
+/// SQL: the text the problem `problem_id` (an SQL expression) is listed by
+/// in [`blocked`], apart from every key's ([`FIELDS`] has no `problem`).
+fn problem_text(problem_id: &str) -> String {
+    format!("('problem' || chr(31) || ({problem_id})::text)")
+}
+
+/// SQL: what `readings` block, as one array computed once per statement:
+/// each key one of them blocks ([`blocked_keys`], by [`key_text`]) and,
+/// among `problems` (a query of problem ids), each problem one of whose
+/// keys (its type, its checker format when its evaluator uses a checker,
+/// its checker language; [`sql_needs`]) is blocked (by [`problem_text`]).
+/// The problems are read only when a key of a problem's kind is blocked,
+/// and a problem's checker language, the costly key, only when its type
+/// and format pass and some language is blocked, so with nothing out the
+/// statement reads no problem, and its cost follows the work, never the
+/// size of the archive.
+fn blocked(readings: &[Reading], problems: &str) -> String {
     let needs = sql_needs(
         "NULL",
         "bp.problem_type",
@@ -538,23 +557,36 @@ fn blocked_problems(blocked: &str, waiting: &str) -> String {
             .map(|(kind, key)| key_text(*kind, key))
             .expect("sql_needs lists every kind")
     };
+    let keys = readings
+        .iter()
+        .map(|reading| format!("({})::text[]", blocked_keys(*reading)))
+        .collect::<Vec<_>>()
+        .join(" || ");
+    let problem_kind = |kind: Provided| format!("starts_with(k, '{}' || chr(31))", field(kind));
     format!(
-        "(SELECT COALESCE(array_agg(bp.id), '{{}}') \
-            FROM (SELECT DISTINCT waiting.id FROM ({waiting}) waiting(id)) w \
-            CROSS JOIN (SELECT ({blocked})::text[] AS keys OFFSET 0) b \
-            CROSS JOIN LATERAL (SELECT * FROM problem p WHERE p.id = w.id) bp \
-           WHERE CASE WHEN cardinality(b.keys) = 0 THEN FALSE \
-                      WHEN {problem_type} = ANY(b.keys) THEN TRUE \
-                      WHEN {checker_format} = ANY(b.keys) THEN TRUE \
-                      WHEN NOT EXISTS (SELECT 1 FROM unnest(b.keys) k \
-                                        WHERE starts_with(k, '{languages}' || chr(31))) \
-                           THEN FALSE \
-                      ELSE {checker_language} = ANY(b.keys) \
-                 END)",
+        "(SELECT b.keys || CASE \
+             WHEN NOT EXISTS (SELECT 1 FROM unnest(b.keys) k \
+                               WHERE {problem_type_kind} OR {checker_format_kind} \
+                                  OR {language_kind}) \
+                  THEN '{{}}'::text[] \
+             ELSE (SELECT COALESCE(array_agg({listed}), '{{}}') \
+                     FROM (SELECT DISTINCT waiting.id FROM ({problems}) waiting(id)) w \
+                     CROSS JOIN LATERAL (SELECT * FROM problem p WHERE p.id = w.id) bp \
+                    WHERE CASE WHEN {problem_type} = ANY(b.keys) THEN TRUE \
+                               WHEN {checker_format} = ANY(b.keys) THEN TRUE \
+                               WHEN NOT EXISTS (SELECT 1 FROM unnest(b.keys) k \
+                                                 WHERE {language_kind}) THEN FALSE \
+                               ELSE {checker_language} = ANY(b.keys) \
+                          END) \
+           END \
+           FROM (SELECT {keys} AS keys OFFSET 0) b)",
+        listed = problem_text("bp.id"),
         problem_type = key(Provided::ProblemType),
         checker_format = key(Provided::CheckerFormat),
         checker_language = key(Provided::CheckerLanguage),
-        languages = field(Provided::CheckerLanguage),
+        problem_type_kind = problem_kind(Provided::ProblemType),
+        checker_format_kind = problem_kind(Provided::CheckerFormat),
+        language_kind = problem_kind(Provided::CheckerLanguage),
     )
 }
 

@@ -86,15 +86,17 @@ async fn observe_old_queued_backlog(db: &DatabaseConnection) -> anyhow::Result<(
         let row = txn
             .query_one_raw(Statement::from_sql_and_values(
                 DbBackend::Postgres,
-                format!(
-                    "SELECT COUNT(*)::bigint AS n FROM {from} \
-                     WHERE u.{queued} \
-                       AND u.queued_at < NOW() - make_interval(secs => $1) \
-                       AND {open}",
-                    from = unit.scan_from(),
-                    queued = crate::dispatcher::QUEUED_PREDICATE,
-                    open = unit.runnable(&jit),
-                ),
+                {
+                    let old = format!(
+                        "u.{queued} AND u.queued_at < NOW() - make_interval(secs => $1)",
+                        queued = crate::dispatcher::QUEUED_PREDICATE,
+                    );
+                    format!(
+                        "SELECT COUNT(*)::bigint AS n FROM {from} WHERE {old} AND {open}",
+                        from = unit.scan_from(),
+                        open = unit.runnable(&old, &jit),
+                    )
+                },
                 [(QUEUED_OBSERVABILITY_THRESHOLD_SECS as f64).into()],
             ))
             .await?;

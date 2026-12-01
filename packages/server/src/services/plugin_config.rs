@@ -1439,9 +1439,12 @@ fn read_validate_answer(
     })
 }
 
-/// Stores `config` as `stored_namespace` for every problem that has no
-/// config there, unchecked: a bench's archive of many problems, whose
-/// plugins are rows the claim reads rather than loaded plugins a check asks.
+/// Test seeding only, the one write here that [`write_config`] does not
+/// check: stores `config` as `stored_namespace` for every problem that has
+/// no config there, in one statement, for a bench's archive of thousands of
+/// problems whose plugins are rows the claim reads, not loaded plugins a
+/// check could ask. The change counter advances by its row trigger, as for
+/// every write.
 #[cfg(test)]
 pub(crate) async fn store_for_every_problem_unchecked<C: ConnectionTrait>(
     db: &C,

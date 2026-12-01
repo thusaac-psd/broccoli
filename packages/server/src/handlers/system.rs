@@ -228,7 +228,7 @@ async fn read_backlog(db: &common::db::DatabaseConnection) -> Result<Backlog, se
                         contest_type: "waiting.contest_type",
                         language: "waiting.language",
                         problem_id: "waiting.problem_id",
-                        waiting_problems: "SELECT problem_id FROM waiting",
+                        problems: "SELECT problem_id FROM waiting",
                     },
                     &jit
                 ),

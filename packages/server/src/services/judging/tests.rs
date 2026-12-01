@@ -2612,21 +2612,36 @@ async fn plan_cost(
 }
 
 /// The rows `statement` reads run once in such a transaction, rolled back:
-/// every row each node of its plan returned or removed by a filter, over
-/// all its loops; with how long it took, in ms.
+/// every row each scan of a table in its plan returned or removed by a
+/// filter, over all its loops; with how long it took, in ms, and the nodes
+/// that read the most, to name what grew.
 async fn rows_read(
     db: &DatabaseConnection,
     statement: FleetStatement,
     loaded: &crate::providers::Loaded,
-) -> (f64, f64) {
-    fn read(node: &serde_json::Value) -> f64 {
+) -> (f64, f64, Vec<(f64, String)>) {
+    fn read(node: &serde_json::Value, nodes: &mut Vec<(f64, String)>) -> f64 {
         let n = |key: &str| node[key].as_f64().unwrap_or(0.0);
-        let own =
-            (n("Actual Rows") + n("Rows Removed by Filter") + n("Rows Removed by Join Filter"))
-                * n("Actual Loops").max(1.0);
+        // A table's rows are read by the scans that name it; an index scan
+        // feeding a heap scan, a join or a sort reads no row of its own.
+        let own = if node["Relation Name"].is_string() {
+            (n("Actual Rows") + n("Rows Removed by Filter") + n("Rows Removed by Index Recheck"))
+                * n("Actual Loops").max(1.0)
+        } else {
+            0.0
+        };
+        nodes.push((
+            own,
+            format!(
+                "{} {} {}",
+                node["Node Type"].as_str().unwrap_or("?"),
+                node["Relation Name"].as_str().unwrap_or(""),
+                node["Index Name"].as_str().unwrap_or("")
+            ),
+        ));
         own + node["Plans"]
             .as_array()
-            .map_or(0.0, |plans| plans.iter().map(read).sum())
+            .map_or(0.0, |plans| plans.iter().map(|p| read(p, nodes)).sum())
     }
     let txn = db.begin().await.unwrap();
     let jit = crate::providers::jit_off(&txn).await.unwrap();
@@ -2639,9 +2654,14 @@ async fn rows_read(
     txn.rollback().await.unwrap();
     let plan: serde_json::Value = row.try_get_by_index(0).unwrap();
     let ms = |v: &serde_json::Value| v.as_f64().unwrap_or(0.0);
+    let mut nodes = Vec::new();
+    let rows = read(&plan[0]["Plan"], &mut nodes);
+    nodes.sort_by(|a, b| b.0.total_cmp(&a.0));
+    nodes.truncate(5);
     (
-        read(&plan[0]["Plan"]),
+        rows,
         ms(&plan[0]["Planning Time"]) + ms(&plan[0]["Execution Time"]),
+        nodes,
     )
 }
 
@@ -2678,8 +2698,10 @@ async fn timed(
 /// server behind a pooler or on a database it does not own has.
 #[tokio::test]
 async fn the_claims_plan_stays_cheap_however_long_the_queue() {
-    // What a queued unit may add to a plan: its scan, not a subplan.
-    const COST_PER_UNIT: f64 = 1.0;
+    // What a queued unit may add to a plan: its scan and one index probe of
+    // its submission (the problems a statement's work names), not a
+    // subplan.
+    const COST_PER_UNIT: f64 = 10.0;
     let bench = Bench::new().await;
     let mut queued = 1;
     let mut empty = None;
@@ -2740,12 +2762,15 @@ async fn the_claim_reads_the_same_rows_however_long_the_history() {
     for n in [0, 100_000, 200_000] {
         judged_copies(&bench.db, bench.seed, bench.seed_judgement, n - judged).await;
         judged = n;
-        let (rows, ms) = rows_read(&bench.jit_on, claim, &bench.loaded).await;
-        eprintln!("judged {n} beside 5000 queued: claim reads {rows:.0} rows, {ms:.1} ms");
+        let (rows, ms, heaviest) = rows_read(&bench.jit_on, claim, &bench.loaded).await;
+        eprintln!(
+            "judged {n} beside 5000 queued: claim reads {rows:.0} rows, {ms:.1} ms, \
+             most in {heaviest:?}"
+        );
         let base = *first.get_or_insert(rows);
         assert!(
             rows <= base + n as f64 * ROWS_PER_JUDGED,
-            "the claim at {n} judged reads {rows} rows, from {base}"
+            "the claim at {n} judged reads {rows} rows, from {base}, most in {heaviest:?}"
         );
     }
 }
@@ -2839,9 +2864,9 @@ impl Bench {
             Statement::from_string(
                 DbBackend::Postgres,
                 format!(
-                    "SELECT count(*) FROM {} WHERE NOT {}",
+                    "SELECT count(*) FROM {} WHERE u.status = 'Queued' AND NOT {}",
                     Unit::Judgement.scan_from(),
-                    Unit::Judgement.runnable(jit)
+                    Unit::Judgement.runnable("u.status = 'Queued'", jit)
                 ),
             )
         };
