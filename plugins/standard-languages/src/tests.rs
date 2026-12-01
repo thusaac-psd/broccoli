@@ -367,6 +367,7 @@ fn java_uses_glob_output() {
         result.run.command,
         vec!["java", "-XX:ActiveProcessorCount=1", "-cp", ".", "Solver"]
     );
+    assert_eq!(compile.min_process_limit, Some(64));
 }
 
 #[test]
@@ -472,6 +473,7 @@ fn kotlin_builds_a_self_contained_jar_and_runs_it_on_the_jvm() {
         ]
     );
     assert_eq!(result.run.min_process_limit, Some(64));
+    assert_eq!(compile.min_process_limit, Some(64));
 }
 
 // Rust
@@ -511,6 +513,7 @@ fn go_builds_with_a_sandbox_cache_and_one_scheduler_thread() {
         vec!["/usr/bin/env", "GOMAXPROCS=1", "./solution"]
     );
     assert_eq!(result.run.min_process_limit, Some(16));
+    assert_eq!(compile.min_process_limit, Some(128));
 }
 
 // Pascal

@@ -976,6 +976,7 @@ mod tests {
                 cache_inputs: vec!["checker.cpp".to_string()],
                 outputs: vec![OutputSpec::File("checker".to_string())],
                 resource_limits: None,
+                min_process_limit: None,
             }),
             run: RunSpec {
                 command: vec!["./checker".to_string()],

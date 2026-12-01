@@ -302,6 +302,7 @@ mod tests {
                 cache_inputs: vec!["main.cpp".to_string()],
                 outputs: vec![OutputSpec::File("solution".to_string())],
                 resource_limits: None,
+                min_process_limit: None,
             }),
             run: RunSpec {
                 command: vec!["./solution".to_string()],
@@ -324,6 +325,7 @@ mod tests {
                 cache_inputs: vec!["manager.cpp".to_string()],
                 outputs: vec![OutputSpec::File("manager".to_string())],
                 resource_limits: None,
+                min_process_limit: None,
             }),
             run: RunSpec {
                 command: vec!["./manager".to_string()],

@@ -252,12 +252,19 @@ impl LanguageMeta {
             }
         };
 
+        let compile_floor = match &self.kind {
+            Kind::Go => Some(GO_COMPILE_MIN_PROCESS_LIMIT),
+            Kind::Javac | Kind::Kotlinc => Some(JAVA_MIN_PROCESS_LIMIT),
+            Kind::Gcc { .. } | Kind::Rustc | Kind::Fpc | Kind::Interpreter { .. } => None,
+        };
+
         ResolveLanguageOutput {
             compile: Some(CompileSpec {
                 command,
                 cache_inputs: all_files.iter().map(|s| s.to_string()).collect(),
                 outputs,
                 resource_limits: None,
+                min_process_limit: compile_floor,
             }),
             run,
         }
@@ -310,6 +317,13 @@ const GO_MAXPROCS: &str = "GOMAXPROCS=1";
 /// system monitor and a few for blocking syscalls and the garbage collector.
 const GO_MIN_PROCESS_LIMIT: u32 = 16;
 
+/// Threads `go build` needs: the `go` command and the `compile`, `asm` and
+/// `link` processes it starts are each a Go program with its own runtime
+/// threads, all counted against one box. Under load at a cap of 32 the
+/// runtime is refused a thread (`newosproc`, errno 11); 128 leaves headroom
+/// above the 64 that already compiles every build cleanly.
+const GO_COMPILE_MIN_PROCESS_LIMIT: u32 = 128;
+
 /// Threads Node.js starts before running a script: the V8 platform workers and
 /// the libuv thread pool (four each), the main thread and a signal watcher.
 const NODE_MIN_PROCESS_LIMIT: u32 = 16;
@@ -318,7 +332,8 @@ const NODE_MIN_PROCESS_LIMIT: u32 = 16;
 /// VM, so they size their thread pools the way the run step does.
 const JAVAC_PROCESSORS: &str = "-J-XX:ActiveProcessorCount=1";
 
-/// Minimum process/thread count the JVM needs to start. openjdk spawns a fixed
+/// Minimum process/thread count the JVM needs to start, for a run and for
+/// `javac` and `kotlinc`, which are JVMs too. openjdk spawns a fixed
 /// set of helper threads at boot (VM thread, reference handler, finalizer,
 /// signal dispatcher) plus GC/JIT worker pools. 64 clears the fixed threads with
 /// headroom while staying bounded (memory and time remain capped by the problem's

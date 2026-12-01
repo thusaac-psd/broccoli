@@ -53,9 +53,11 @@ impl SandboxConfig {
     }
 
     /// The limits a compile of `compile` runs under: the language's own when
-    /// it sets them, else the namespace's.
+    /// it sets them, else the namespace's, with the process cap raised to the
+    /// floor the toolchain needs to run (the `go` command and its compiler,
+    /// a JVM-based compiler).
     pub fn compile_limits(&self, compile: &CompileSpec) -> ResourceLimits {
-        compile
+        let limits = compile
             .resource_limits
             .clone()
             .unwrap_or_else(|| ResourceLimits {
@@ -69,7 +71,14 @@ impl SandboxConfig {
                 process_limit: Some(self.compile_process_limit),
                 open_files_limit: Some(self.compile_open_files_limit),
                 file_size_limit: Some(self.compile_file_size_limit_kb),
-            })
+            });
+        match (limits.process_limit, compile.min_process_limit) {
+            (Some(cap), Some(floor)) => ResourceLimits {
+                process_limit: Some(cap.max(floor)),
+                ..limits
+            },
+            _ => limits,
+        }
     }
 
     /// The limits a run of `run` gets for a test with these time and memory
@@ -215,6 +224,14 @@ mod tests {
             cache_inputs: vec!["main.cpp".into()],
             outputs: vec![OutputSpec::File("solution".into())],
             resource_limits,
+            min_process_limit: None,
+        }
+    }
+
+    fn compile_needing(min_process_limit: u32) -> CompileSpec {
+        CompileSpec {
+            min_process_limit: Some(min_process_limit),
+            ..compile(None)
         }
     }
 
@@ -272,6 +289,27 @@ mod tests {
         assert_eq!(limits.time_limit, Some(30.0));
         assert_eq!(limits.wall_time_limit, Some(60.0));
         assert_eq!(limits.process_limit, Some(64));
+    }
+
+    #[test]
+    fn a_compile_gets_the_process_floor_its_toolchain_needs() {
+        assert_eq!(
+            config().compile_limits(&compile_needing(128)).process_limit,
+            Some(128)
+        );
+        assert_eq!(
+            config().compile_limits(&compile_needing(16)).process_limit,
+            Some(64)
+        );
+        let own = ResourceLimits {
+            process_limit: Some(8),
+            ..Default::default()
+        };
+        let compile = CompileSpec {
+            resource_limits: Some(own),
+            ..compile_needing(128)
+        };
+        assert_eq!(config().compile_limits(&compile).process_limit, Some(128));
     }
 
     #[test]

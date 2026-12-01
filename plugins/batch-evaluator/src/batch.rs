@@ -250,6 +250,7 @@ mod tests {
                 cache_inputs: vec!["main.cpp".to_string(), "solution.cpp".to_string()],
                 outputs: vec![OutputSpec::File("solution".to_string())],
                 resource_limits: None,
+                min_process_limit: None,
             }),
             run: RunSpec {
                 command: vec!["./solution".to_string()],

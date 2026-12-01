@@ -633,6 +633,13 @@ pub struct CompileSpec {
     pub outputs: Vec<OutputSpec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resource_limits: Option<ResourceLimits>,
+    /// Minimum process/thread count the toolchain needs to compile at all, when
+    /// larger than the evaluator's compile process limit. A toolchain that runs
+    /// as several threaded processes (the `go` command and the compiler it
+    /// starts, a JVM-based compiler) raises it to its floor; evaluators take
+    /// `max(configured_limit, min_process_limit)` the way [`RunSpec`] does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_process_limit: Option<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
