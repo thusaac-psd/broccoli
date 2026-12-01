@@ -171,3 +171,23 @@ test('an already-done post settles; an unknown outcome does not', async () => {
     outcome: 'outcome-unknown',
   });
 });
+
+test('a tagged reply is asked for with If-None-Match and reused when unchanged', async () => {
+  const { api, sent } = client([
+    new Response('{"rows":[1]}', { status: 200, headers: { ETag: '"a"' } }),
+    new Response(null, { status: 304, headers: { ETag: '"a"' } }),
+    new Response('{"rows":[2]}', { status: 200, headers: { ETag: '"b"' } }),
+    new Response('{"rows":[3]}', { status: 200 }),
+    new Response('{"rows":[4]}', { status: 200 }),
+  ]);
+  assert.deepEqual(await api.get('/board'), { rows: [1] });
+  assert.deepEqual(await api.get('/board'), { rows: [1] });
+  assert.deepEqual(await api.get('/board'), { rows: [2] });
+  // An untagged reply is not held, so the next request asks afresh.
+  assert.deepEqual(await api.get('/board'), { rows: [3] });
+  assert.deepEqual(await api.get('/board'), { rows: [4] });
+  const asked = sent.map((s) =>
+    new Headers(s.init?.headers).get('If-None-Match'),
+  );
+  assert.deepEqual(asked, [null, '"a"', '"a"', '"b"', null]);
+});

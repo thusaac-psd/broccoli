@@ -693,6 +693,17 @@ impl E2eTestApp {
             .expect("import the bundle");
     }
 
+    /// Forgets every shared read answer this server holds, as their
+    /// `max_age_ms` passing does: what a test that changed their data with
+    /// its own statements reads next is computed from that data.
+    pub fn forget_shared_reads(&self) {
+        self.state
+            .as_ref()
+            .expect("forgetting shared reads needs the in-process server")
+            .shared_reads
+            .clear();
+    }
+
     /// Converges this server onto the fleet's plugin table now, as its
     /// periodic reconcile does: what a change another replica published does
     /// here.
@@ -1065,6 +1076,7 @@ impl E2eTestApp {
             plugin_lifecycle,
             plugin_sql,
             last_workers: Default::default(),
+            shared_reads: Default::default(),
         };
 
         let mut result_consumer_handle_opt = None;
