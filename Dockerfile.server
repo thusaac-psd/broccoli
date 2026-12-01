@@ -11,7 +11,7 @@ ARG USE_CN_MIRRORS=false
 ENV CARGO_NET_GIT_FETCH_WITH_CLI=true
 WORKDIR /app
 
-COPY release/lib/cn-mirrors.sh /usr/local/lib/broccoli/cn-mirrors.sh
+COPY release/image/cn-mirrors.sh /usr/local/lib/broccoli/cn-mirrors.sh
 RUN . /usr/local/lib/broccoli/cn-mirrors.sh && cn_cargo
 
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
@@ -40,7 +40,7 @@ ENV CARGO_NET_GIT_FETCH_WITH_CLI=true
 ENV CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS}
 WORKDIR /app
 
-COPY release/lib/cn-mirrors.sh /usr/local/lib/broccoli/cn-mirrors.sh
+COPY release/image/cn-mirrors.sh /usr/local/lib/broccoli/cn-mirrors.sh
 RUN . /usr/local/lib/broccoli/cn-mirrors.sh && cn_cargo
 
 COPY --from=chef /usr/local/cargo/bin/cargo-chef /usr/local/cargo/bin/cargo-chef
@@ -86,7 +86,7 @@ ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \
     HUSKY=0
 WORKDIR /app
 
-COPY release/lib/cn-mirrors.sh /usr/local/lib/broccoli/cn-mirrors.sh
+COPY release/image/cn-mirrors.sh /usr/local/lib/broccoli/cn-mirrors.sh
 RUN corepack enable
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
@@ -119,7 +119,7 @@ FROM ${DEBIAN_IMAGE} AS tini-stage
 
 ARG USE_CN_MIRRORS=false
 
-COPY release/lib/cn-mirrors.sh /usr/local/lib/broccoli/cn-mirrors.sh
+COPY release/image/cn-mirrors.sh /usr/local/lib/broccoli/cn-mirrors.sh
 RUN . /usr/local/lib/broccoli/cn-mirrors.sh && cn_apt && \
     retry 3 apt-get update && \
     apt-get install -y --no-install-recommends tini=0.19.0-1+b3 && \

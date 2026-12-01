@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The images take every mainland-China mirror setting from one owner,
-# release/lib/cn-mirrors.sh, so the Dockerfiles cannot point two steps at two
+# release/image/cn-mirrors.sh, so the Dockerfiles cannot point two steps at two
 # mirrors. With USE_CN_MIRRORS=true it rewrites apt, cargo and npm and installs
 # the pinned toolchain through the rustup mirror; otherwise it changes nothing.
 # Online, the rustup mirror it names must carry the exact toolchain
@@ -9,12 +9,12 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
-lib="$root/release/lib/cn-mirrors.sh"
+lib="$root/release/image/cn-mirrors.sh"
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
 fail() { echo "FAIL: $*"; exit 1; }
 
-[ -f "$lib" ] || fail "release/lib/cn-mirrors.sh is missing"
+[ -f "$lib" ] || fail "release/image/cn-mirrors.sh is missing"
 sh -n "$lib" || fail "cn-mirrors.sh does not parse under sh"
 
 # --- one owner: no Dockerfile names a mirror or decides CN on its own, and
@@ -22,7 +22,7 @@ sh -n "$lib" || fail "cn-mirrors.sh does not parse under sh"
 for df in "$root"/Dockerfile.server "$root"/Dockerfile.worker; do
   name="$(basename "$df")"
   if grep -nE 'tuna|rsproxy|npmmirror|RUSTUP_DIST_SERVER|RUSTUP_UPDATE_ROOT|replace-with|registry\.npm|config set registry|"\$USE_CN_MIRRORS"' "$df"; then
-    fail "$name sets a CN mirror itself; set it in release/lib/cn-mirrors.sh"
+    fail "$name sets a CN mirror itself; set it in release/image/cn-mirrors.sh"
   fi
   awk -v f="$name" '
     /^FROM /             { if (arg && !copied) { print f ": stage " stage " declares USE_CN_MIRRORS without copying cn-mirrors.sh"; bad = 1 }
@@ -33,7 +33,7 @@ for df in "$root"/Dockerfile.server "$root"/Dockerfile.worker; do
                             exit bad }
   ' "$df" || fail "a $name stage cannot reach the mirror settings"
 done
-grep -qx '!release/lib/cn-mirrors.sh' "$root/.dockerignore" \
+grep -qx '!release/image/cn-mirrors.sh' "$root/.dockerignore" \
   || fail ".dockerignore keeps cn-mirrors.sh out of the build context"
 
 # --- behaviour, in a scratch root: CN rewrites, upstream leaves alone. ---

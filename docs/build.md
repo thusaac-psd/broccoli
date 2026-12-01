@@ -88,7 +88,7 @@ DOCKER_BUILDKIT=1 docker build -f Dockerfile.server -t broccoli-server:cn \
   .
 ```
 
-`release/lib/cn-mirrors.sh` holds every mirror setting, and both Dockerfiles
+`release/image/cn-mirrors.sh` holds every mirror setting, and both Dockerfiles
 source it in each step that fetches. When `USE_CN_MIRRORS=true`:
 
 - Cargo and Rustup use rsproxy. Rustup installs the toolchain

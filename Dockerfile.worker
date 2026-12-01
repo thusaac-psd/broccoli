@@ -10,7 +10,7 @@ ARG USE_CN_MIRRORS=false
 ENV CARGO_NET_GIT_FETCH_WITH_CLI=true
 WORKDIR /app
 
-COPY release/lib/cn-mirrors.sh /usr/local/lib/broccoli/cn-mirrors.sh
+COPY release/image/cn-mirrors.sh /usr/local/lib/broccoli/cn-mirrors.sh
 RUN . /usr/local/lib/broccoli/cn-mirrors.sh && cn_cargo
 
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
@@ -38,7 +38,7 @@ ARG MUSL_TARGET=x86_64-unknown-linux-musl
 # (bookworm base here uses deb822 sources; runtime stages below are focal.)
 # cmake + clang/libclang are for aws-lc-sys (worker's rustls/aws-lc-rs TLS
 # provider) which compiles C/asm crypto under the musl target.
-COPY release/lib/cn-mirrors.sh /usr/local/lib/broccoli/cn-mirrors.sh
+COPY release/image/cn-mirrors.sh /usr/local/lib/broccoli/cn-mirrors.sh
 # hadolint ignore=DL3008
 RUN . /usr/local/lib/broccoli/cn-mirrors.sh && cn_apt && \
     retry 3 apt-get update && \
@@ -98,7 +98,7 @@ ARG ISOLATE_REPO=https://github.com/ioi/isolate.git
 ARG ISOLATE_REPO_CN_MIRROR=
 ARG USE_CN_MIRRORS=false
 WORKDIR /tmp/isolate
-COPY release/lib/cn-mirrors.sh /usr/local/lib/broccoli/cn-mirrors.sh
+COPY release/image/cn-mirrors.sh /usr/local/lib/broccoli/cn-mirrors.sh
 
 # hadolint ignore=DL3008
 RUN . /usr/local/lib/broccoli/cn-mirrors.sh && cn_apt && \
@@ -171,7 +171,7 @@ LABEL org.opencontainers.image.title="Broccoli Worker" \
       org.opencontainers.image.documentation="https://github.com/THUSAAC-PSD/broccoli/blob/main/docs/build.md" \
       org.opencontainers.image.created="${CREATED}"
 
-COPY release/lib/cn-mirrors.sh /usr/local/lib/broccoli/cn-mirrors.sh
+COPY release/image/cn-mirrors.sh /usr/local/lib/broccoli/cn-mirrors.sh
 # hadolint ignore=DL3008
 RUN . /usr/local/lib/broccoli/cn-mirrors.sh && cn_apt && \
     ( apt-get update || ( \
