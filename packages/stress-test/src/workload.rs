@@ -32,7 +32,7 @@ use crate::bootstrap::{
 };
 use crate::cli::AdminCreds;
 use crate::client::{AuthCreds, Client};
-use crate::dto::{AddContestProblemRequest, BulkAddParticipantsRequest, CreateUserEntry};
+use crate::dto::{AddContestProblemRequest, BulkAddParticipantsRequest, CreateUserEntry, Verdict};
 use crate::scenarios::{Arrivals, ContestSpec, Scenario, ScenarioSet};
 
 #[derive(Args, Debug, Clone)]
@@ -207,16 +207,39 @@ pub struct Summary {
     pub submitted: u64,
     pub passed: u64,
     pub mismatched: u64,
+    /// The mismatches whose verdict is `SystemError`.
+    pub system_errors: u64,
     pub errors: u64,
     /// Submit to verdict, in milliseconds.
     pub latency_ms_p50: u64,
     pub latency_ms_p95: u64,
     pub latency_ms_max: u64,
+    /// How late the latest submission went out after its scaled arrival
+    /// time, waiting for `--concurrency` to free a slot, in milliseconds.
+    pub submit_lag_ms_max: u64,
     pub wall_s: f64,
+    /// Verdicts reached per real second over the run.
+    pub verdicts_per_s: f64,
+    /// The same, per phase of `[arrivals]`.
+    pub phases: Vec<PhaseSummary>,
     /// Per solution id: submitted, passed.
     pub by_solution: BTreeMap<String, (u64, u64)>,
     /// The first mismatches and errors, each a line.
     pub failures: Vec<String>,
+}
+
+/// What one phase of `[arrivals]` found.
+#[derive(Debug, Default, Serialize)]
+pub struct PhaseSummary {
+    /// The phase's end, in modeled seconds.
+    pub until_s: f64,
+    /// Its modeled arrival rate, per second.
+    pub rate: f64,
+    pub submitted: u64,
+    pub latency_ms_p50: u64,
+    pub latency_ms_p95: u64,
+    pub latency_ms_max: u64,
+    pub submit_lag_ms_max: u64,
 }
 
 const FAILURES_KEPT: usize = 50;
@@ -238,17 +261,34 @@ pub async fn run(args: WorkloadArgs) -> u8 {
 
 fn print_summary(summary: &Summary) {
     println!(
-        "workload: {} submitted, {} passed, {} mismatched, {} errors in {:.1}s; \
-         verdict latency p50 {} ms, p95 {} ms, max {} ms",
+        "workload: {} submitted, {} passed, {} mismatched ({} SystemError), {} errors \
+         in {:.1}s ({:.2} verdicts/s); verdict latency p50 {} ms, p95 {} ms, max {} ms; \
+         submit lag max {} ms",
         summary.submitted,
         summary.passed,
         summary.mismatched,
+        summary.system_errors,
         summary.errors,
         summary.wall_s,
+        summary.verdicts_per_s,
         summary.latency_ms_p50,
         summary.latency_ms_p95,
         summary.latency_ms_max,
+        summary.submit_lag_ms_max,
     );
+    for phase in &summary.phases {
+        println!(
+            "  phase until {}s at {}/s: {} submitted; latency p50 {} ms, p95 {} ms, max {} ms; \
+             submit lag max {} ms",
+            phase.until_s,
+            phase.rate,
+            phase.submitted,
+            phase.latency_ms_p50,
+            phase.latency_ms_p95,
+            phase.latency_ms_max,
+            phase.submit_lag_ms_max,
+        );
+    }
     for (solution, (submitted, passed)) in &summary.by_solution {
         println!("  {solution}: {passed}/{submitted}");
     }
@@ -493,7 +533,7 @@ impl Contestants {
 /// the verdict it reaches.
 pub async fn replay(
     admin: &Client,
-    _set: &ScenarioSet,
+    set: &ScenarioSet,
     fixtures: &Fixtures,
     arrivals: &[Arrival],
     time_scale: f64,
@@ -512,6 +552,7 @@ pub async fn replay(
         let due = started + Duration::from_secs_f64(arrival.at_s * time_scale);
         tokio::time::sleep_until(due.into()).await;
         let permit = permits.clone().acquire_owned().await?;
+        let lag = due.elapsed();
         let contestants = contestants.clone();
         let contest_id = fixtures.contest_ids[arrival.contest];
         let contest_type = fixtures.contest_types[arrival.contest].clone();
@@ -532,15 +573,40 @@ pub async fn replay(
                 anyhow::Ok((submission.id, status, response, submitted_at.elapsed()))
             }
             .await;
-            (arrival, outcome)
+            (arrival, lag, outcome)
         });
     }
 
+    let phases: &[crate::scenarios::Phase] = set.arrivals.map_or(&[], |a| a.phases);
+    let histogram = || Histogram::<u64>::new_with_bounds(1, 3_600_000, 3);
     let mut summary = Summary::default();
-    let mut latencies = Histogram::<u64>::new_with_bounds(1, 3_600_000, 3)?;
+    let mut latencies = histogram()?;
+    let mut by_phase = Vec::with_capacity(phases.len());
+    for phase in phases {
+        by_phase.push((
+            PhaseSummary {
+                until_s: phase.until_s,
+                rate: phase.rate,
+                ..PhaseSummary::default()
+            },
+            histogram()?,
+        ));
+    }
     while let Some(joined) = tasks.join_next().await {
-        let (arrival, outcome) = joined?;
+        let (arrival, lag, outcome) = joined?;
+        let lag_ms = lag.as_millis() as u64;
         summary.submitted += 1;
+        summary.submit_lag_ms_max = summary.submit_lag_ms_max.max(lag_ms);
+        let phase = phases
+            .iter()
+            .position(|phase| arrival.at_s < phase.until_s)
+            .and_then(|index| by_phase.get_mut(index));
+        let mut phase_latencies = None;
+        if let Some((phase, latencies)) = phase {
+            phase.submitted += 1;
+            phase.submit_lag_ms_max = phase.submit_lag_ms_max.max(lag_ms);
+            phase_latencies = Some(latencies);
+        }
         let entry = summary
             .by_solution
             .entry(arrival.case.id.to_string())
@@ -548,13 +614,20 @@ pub async fn replay(
         entry.0 += 1;
         match outcome {
             Ok((id, status, response, latency)) => {
-                latencies.saturating_record(latency.as_millis().max(1) as u64);
+                let latency_ms = latency.as_millis().max(1) as u64;
+                latencies.saturating_record(latency_ms);
+                if let Some(phase_latencies) = phase_latencies {
+                    phase_latencies.saturating_record(latency_ms);
+                }
                 let verdict = response.result.as_ref().and_then(|r| r.verdict.as_ref());
                 if arrival.case.passes(status, verdict) {
                     summary.passed += 1;
                     entry.1 += 1;
                 } else {
                     summary.mismatched += 1;
+                    if verdict == Some(&Verdict::SystemError) {
+                        summary.system_errors += 1;
+                    }
                     if summary.failures.len() < FAILURES_KEPT {
                         summary.failures.push(format!(
                             "submission {id} of `{}`: expected ({:?}, {:?}), got ({status:?}, {verdict:?})",
@@ -579,6 +652,16 @@ pub async fn replay(
     summary.latency_ms_p50 = latencies.value_at_quantile(0.5);
     summary.latency_ms_p95 = latencies.value_at_quantile(0.95);
     summary.latency_ms_max = latencies.max();
+    summary.verdicts_per_s = summary.submitted as f64 / summary.wall_s.max(f64::EPSILON);
+    summary.phases = by_phase
+        .into_iter()
+        .map(|(mut phase, latencies)| {
+            phase.latency_ms_p50 = latencies.value_at_quantile(0.5);
+            phase.latency_ms_p95 = latencies.value_at_quantile(0.95);
+            phase.latency_ms_max = latencies.max();
+            phase
+        })
+        .collect();
     Ok(summary)
 }
 
