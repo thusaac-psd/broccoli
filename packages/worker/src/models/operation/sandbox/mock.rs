@@ -74,6 +74,52 @@ fn apply_env_rules(command: &mut Command, rules: &[EnvRule]) {
 }
 
 /// Kills every process left in the process group a step's main process led.
+/// Waits for `child` to exit and returns its status with the CPU time it
+/// was charged, as isolate charges a step: its own user and system time and
+/// that of the children it waited for, read from its process entry after it
+/// exits and before it is reaped. `None` where the host keeps no such entry.
+async fn wait_charging_cpu(
+    child: &mut tokio::process::Child,
+) -> std::io::Result<(std::process::ExitStatus, Option<f64>)> {
+    #[cfg(target_os = "linux")]
+    if let Some(pid) = child.id() {
+        let exited = tokio::task::spawn_blocking(move || {
+            loop {
+                let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+                // WNOWAIT leaves the exited child to `child.wait()` below.
+                let rc = unsafe {
+                    libc::waitid(libc::P_PID, pid, &mut info, libc::WEXITED | libc::WNOWAIT)
+                };
+                if rc == 0
+                    || std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted
+                {
+                    return rc == 0;
+                }
+            }
+        })
+        .await
+        .unwrap_or(false);
+        let cpu = if exited { cpu_seconds(pid) } else { None };
+        return Ok((child.wait().await?, cpu));
+    }
+    Ok((child.wait().await?, None))
+}
+
+/// The CPU time `/proc/<pid>/stat` charges an exited process: its user and
+/// system time and its waited-for children's.
+#[cfg(target_os = "linux")]
+fn cpu_seconds(pid: u32) -> Option<f64> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    // The fields after the parenthesised command name, from `state` on.
+    let fields: Vec<&str> = stat.get(stat.rfind(')')? + 2..)?.split(' ').collect();
+    let ticks: u64 = [11, 12, 13, 14]
+        .iter()
+        .map(|&i| fields.get(i)?.parse::<u64>().ok())
+        .sum::<Option<u64>>()?;
+    let per_second = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
+    (per_second > 0).then(|| ticks as f64 / per_second as f64)
+}
+
 fn end_process_group(group: Option<u32>) {
     #[cfg(unix)]
     if let Some(group) = group.and_then(|g| i32::try_from(g).ok()) {
@@ -590,11 +636,13 @@ impl SandboxManager for MockSandboxManager {
 
         let timeout_dur = time_limit_secs.map(Duration::from_secs_f64);
         let mut stopped = false;
+        let mut cpu_time = None;
         let (timed_out, exit_status) = tokio::select! {
-            result = child.wait() => {
-                let status = result.map_err(|err| {
+            result = wait_charging_cpu(&mut child) => {
+                let (status, cpu) = result.map_err(|err| {
                     SandboxError::Execution(format!("failed to wait mock sandbox process: {err}"))
                 })?;
+                cpu_time = cpu;
                 (false, status)
             }
             _ = async {
@@ -611,7 +659,8 @@ impl SandboxManager for MockSandboxManager {
             _ = stop.requested() => {
                 end_process_group(group);
                 let _ = child.kill().await;
-                let status = child.wait().await.unwrap_or_default();
+                let (status, cpu) = wait_charging_cpu(&mut child).await.unwrap_or_default();
+                cpu_time = cpu;
                 stopped = true;
                 (false, status)
             }
@@ -691,7 +740,7 @@ impl SandboxManager for MockSandboxManager {
         Ok(ExecutionResult {
             exit_code,
             signal,
-            time_used: elapsed,
+            time_used: cpu_time.unwrap_or(elapsed),
             wall_time_used: elapsed,
             memory_used: None,
             killed: timed_out || signal.is_some(),
@@ -786,6 +835,46 @@ mod tests {
 
         assert_eq!(bare.stdout, "/usr/local/bin:/usr/bin:/bin|unset|unset");
         assert_eq!(set.stdout, "/bin|unset|yes");
+    }
+
+    /// Like isolate, the mock charges a step its own CPU time, never the
+    /// time it spent waiting: an interactive program blocked on its peer is
+    /// charged only what it computed, so a time limit judges the program,
+    /// not the load on the host.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_step_is_charged_its_own_cpu_time_not_its_wall_time() {
+        let manager = MockSandboxManager::new(std::env::temp_dir().join(format!(
+            "broccoli-mock-sandbox-cpu-test-{}",
+            std::process::id()
+        )));
+        manager.create_sandbox(Some("cpu-test")).await.unwrap();
+        let options = RunOptions::default();
+        let run = |script: &str| {
+            manager.execute(
+                "cpu-test",
+                vec!["/bin/sh".to_string(), "-c".to_string(), script.to_string()],
+                &options,
+            )
+        };
+
+        let waits = run("sleep 1").await.unwrap();
+        let computes = run("i=0; while [ $i -lt 300000 ]; do i=$((i+1)); done")
+            .await
+            .unwrap();
+        manager.remove_sandbox("cpu-test").await.unwrap();
+
+        assert!(waits.wall_time_used >= 1.0, "{waits:?}");
+        assert!(
+            waits.time_used < 0.5,
+            "a sleeping step is charged {}",
+            waits.time_used
+        );
+        assert!(computes.time_used > 0.0, "{computes:?}");
+        assert!(
+            computes.time_used <= computes.wall_time_used + 0.05,
+            "{computes:?}"
+        );
     }
 
     /// Like isolate, which kills every process of a box once its main
