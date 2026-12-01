@@ -95,20 +95,9 @@ async fn submission_status_transitions_observed() {
         .get_with_token(&format!("/api/v1/submissions/{sub_id}"), &admin)
         .await;
     assert_eq!(immediate.status, 200);
-    let initial_status = immediate.body["status"].as_str().unwrap();
-    assert!(
-        [
-            "Pending",
-            "Compiling",
-            "Running",
-            "Judging",
-            "Judged",
-            "CompilationError",
-            "SystemError"
-        ]
-        .contains(&initial_status),
-        "Unexpected status: {initial_status}"
-    );
+    // Whatever status it shows at once is one a submission has.
+    serde_json::from_value::<common::SubmissionStatus>(immediate.body["status"].clone())
+        .unwrap_or_else(|e| panic!("not a submission status: {e}: {}", immediate.text));
 
     app.wait_for_submission_terminal(sub_id, &admin, 60).await;
 }
@@ -339,7 +328,12 @@ int main() {
         "blob-backed testcase submission should judge successfully: {}",
         res.text
     );
-    assert_eq!(res.body["verdict"].as_str(), Some("Accepted"));
+    assert_eq!(
+        res.body["result"]["verdict"].as_str(),
+        Some("Accepted"),
+        "{}",
+        res.text
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -267,7 +267,7 @@ impl WorkerConsumer {
                     };
                 }
                 Err(e) => {
-                    let error_str = e.to_string();
+                    let error_str = format!("{e:#}");
                     let decision = self.retry_tracker.lock().await.record_failure(
                         &task_id,
                         &error_str,

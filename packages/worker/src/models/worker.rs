@@ -39,7 +39,7 @@ impl Worker {
             match executor.execute(task.clone()).await {
                 Ok(result) => result,
                 Err(e) => {
-                    let error_msg = e.to_string();
+                    let error_msg = format!("{e:#}");
                     if !is_permanent_execution_failure(&error_msg) {
                         // Transient infra/IO failure (cold blob fetch under load,
                         // interrupted stream, sandbox hiccup). Return an error so the
