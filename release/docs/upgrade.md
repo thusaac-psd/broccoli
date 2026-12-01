@@ -64,8 +64,11 @@ This release is one of them. Its migrations that are not additive:
 - `m0017_plugin_governs_shape`: adds a check on what a plugin governs, which
   rows the previous release writes do not meet.
 - `m0019_replica_provides`: renames a column of the server replica table.
-- `m0025_plugin_governs_declarations`: adds three keys to what a plugin
-  governs, which rows the previous release writes lack.
+- `m0025_plugin_governs_declarations`: adds three keys to what a plugin governs,
+  which rows the previous release writes lack.
+- `m0026_task_cache_removed`: drops the workers' step cache table; workers keep
+  it in Redis. A worker of the previous release reads every step as a miss and
+  compiles it again until it is upgraded.
 
 Stop every server before the first one of this release starts.
 

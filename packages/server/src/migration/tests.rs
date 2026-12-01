@@ -117,10 +117,9 @@ async fn create_from_entities(db: &DatabaseConnection) {
         .await
         .expect("schema sync");
     let builder = Schema::new(DbBackend::Postgres);
-    for mut table in [
-        builder.create_table_from_entity(common::storage::database::blob_data::Entity),
-        builder.create_table_from_entity(worker::models::operation::task_cache::task_cache::Entity),
-    ] {
+    for mut table in
+        [builder.create_table_from_entity(common::storage::database::blob_data::Entity)]
+    {
         table.if_not_exists();
         db.execute(&table).await.expect("create an entity table");
     }

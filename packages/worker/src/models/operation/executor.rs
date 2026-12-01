@@ -14,13 +14,13 @@ use super::sandbox::isolate::IsolateSandboxManager;
 use super::sandbox::mock::MockSandboxManager;
 #[cfg(any(test, feature = "test-support"))]
 use super::task_cache::NoopTaskCacheStore;
-use super::task_cache::{DatabaseTaskCacheStore, MemoizedTaskCacheStore, TaskCacheStore};
+use super::task_cache::{MemoizedTaskCacheStore, RedisTaskCacheStore, TaskCacheStore};
 use crate::config::WorkerAppConfig;
 use crate::models::operation::handler::{
     BoxIds, CompileCache, OperationHandler, isolate_num_boxes,
 };
 use crate::toolchain_fingerprint;
-use anyhow::Result;
+use anyhow::{Context, Result};
 use async_trait::async_trait;
 use common::storage::config::create_blob_store;
 use common::worker::*;
@@ -317,7 +317,8 @@ impl OperationTaskExecutor {
     pub async fn new_with_sandbox_manager_and_blob_store(
         sandbox_manager: Box<dyn SandboxManager + Send + Sync>,
         blob_store: Arc<dyn common::storage::BlobStore>,
-        db: common::db::DatabaseConnection,
+        redis: redis::Client,
+        namespace: &str,
         cache_dir: PathBuf,
         metrics: common::metrics::Metrics,
         tools_dir: Option<PathBuf>,
@@ -329,7 +330,7 @@ impl OperationTaskExecutor {
             operation_executor: OperationHandler::new(
                 sandbox_manager,
                 Box::new(file_cacher),
-                task_cache_store(db),
+                redis_task_cache(redis, namespace),
                 toolchain_fingerprint::ToolchainFingerprint::Known(String::new()),
                 metrics,
             )
@@ -398,8 +399,6 @@ impl OperationTaskExecutor {
             }
         };
 
-        let db_for_cache = db.clone();
-
         let blob_store =
             match create_blob_store(&blob_store_config, db, Some(metrics.clone())).await {
                 Ok(store) => {
@@ -435,16 +434,23 @@ impl OperationTaskExecutor {
             }
         };
 
-        Ok((file_cacher, task_cache_store(db_for_cache)))
+        Ok((file_cacher, task_cache_store(config)?))
     }
 }
 
-/// The step cache a worker keeps compiled outputs in: the database's
-/// `task_cache`, memoized in process. The server's migrations create
-/// `task_cache`; until a server has migrated a fresh database, a lookup fails
-/// and the step simply runs.
-fn task_cache_store(db: common::db::DatabaseConnection) -> Box<dyn TaskCacheStore> {
-    Box::new(MemoizedTaskCacheStore::new(DatabaseTaskCacheStore::new(db)))
+/// The step cache a worker keeps compiled outputs in: Redis, which every
+/// worker reaches already, memoized in process.
+fn task_cache_store(config: &WorkerAppConfig) -> Result<Box<dyn TaskCacheStore>> {
+    let client = redis::Client::open(config.mq.url.as_str()).context("Invalid MQ URL")?;
+    Ok(redis_task_cache(client, &config.mq.operation_queue_name))
+}
+
+/// [`task_cache_store`] over `client`, in `namespace`.
+fn redis_task_cache(client: redis::Client, namespace: &str) -> Box<dyn TaskCacheStore> {
+    let conn = common::redis_conn::Conn::new(client, common::redis_conn::COMMAND_TIMEOUT);
+    Box::new(MemoizedTaskCacheStore::new(RedisTaskCacheStore::new(
+        conn, namespace,
+    )))
 }
 
 #[async_trait]

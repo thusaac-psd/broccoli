@@ -37,7 +37,7 @@ impl OperationHandler {
         }
     }
 
-    /// Restore cached outputs from `task_cache` outputs map into the env's
+    /// Restore cached outputs from the task cache outputs map into the env's
     /// working directory. Returns `Some(TaskExecutionResult)` on success, or
     /// `None` if any file restore failed (in which case the caller should
     /// fall through to normal execution).
