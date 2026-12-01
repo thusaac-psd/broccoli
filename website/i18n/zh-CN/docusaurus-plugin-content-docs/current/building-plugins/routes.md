@@ -68,7 +68,7 @@ outside_contest = ["problem", "sample", "attachment"]
 
 种类为 `problem`、`sample`、`attachment` 和 `submission`。未声明的种类在那里遵循宿主的规则。可见性查询从不会被问到管理人员（`contest:manage` 或 `submission:view_all`），他们看到的是主机规则所显示的内容。向管理人员展示比参赛者更多内容的路由也以同样的方式判断管理人员：后端用 `req.is_staff()`，插件前端用 `@broccoli/web-sdk/permissions` 中的 `isStaff`。
 
-在宿主能看到的内容都没有变化时，宿主会在最多 3 秒内复用你的可见性查询对同一查询的答复。宿主能看到的内容包括：提交的行、其比赛、查看者的报名、你的插件配置，以及通过你的某个路由（`GET` 以外的任何方法）进行的写入。取决于插件内部时钟的决策（例如在某个阶段中途开始的封榜）最多可能晚 3 秒体现。你的查询未能及时答复时，宿主以它过去一分钟内对同一查询的上一次答复作答。
+在宿主能看到的内容都没有变化时，宿主会在最多 3 秒内复用你的可见性查询对同一查询的答复。宿主能看到的内容包括：提交的行、其比赛和阶段、查看者的报名、你的插件配置、你的某个路由接受的写入（`GET` 以外的任何方法，且答复成功），以及你的插件运行过的定时器。对于已经答复过的资源，若插件内部的时钟把决策从显示变为隐藏，最多可能晚 3 秒体现；把这种变化作为定时器运行，它就会立即体现。你的查询未能及时答复时，它管辖的内容被暂扣；它过去一分钟内对同一查询的上一次答复只会隐藏更多，绝不会显示更多。
 
 未激活或已停用的比赛仅对 `contest:manage` 可见。私有比赛对其参赛者和 `contest:manage` 可见。
 
@@ -101,6 +101,37 @@ fn handle_submission_status(
 在未声明 `contest` 的路由上调用 `req.contest()` 属于插件缺陷，请求会以内部错误失败。
 
 其他路径参数（例如对局 ID 或提交 ID）由插件自行通过 `req.param::<T>("name")` 读取。缺失或无法解析的值返回 `400 INVALID_PATH_PARAMETER`。
+
+## 共享开销大的读取
+
+对于同一类观看者答案都相同的 `GET` 路由（例如记分板），可以声明 `shared`。服务器会为每一类观看者只计算一次答案，并带 `ETag` 把它提供给这一类的所有人，直到答案超过 `max_age_ms`（至多 60 000）或任意插件配置发生变化。已持有该答案的客户端会收到不带响应体的 `304`；Web SDK 的 `api.get` 会替你发送 `If-None-Match`。
+
+```toml
+[[server.routes]]
+method = "GET"
+path = "/api/plugins/icpc/contests/{contest_id}/standings"
+contest = "{contest_id}"
+handler = "api_standings"
+shared = { max_age_ms = 2000 }
+```
+
+共享读取的处理函数永远不知道是谁在请求：它收到的请求没有 `auth`、没有请求头、也没有请求体，而是由 `req.viewer` 说明这一类观看者：是否已登录，以及持有哪些权限。`req.contest()` 仍然说明他们是否已报名（`participant`）。此时 `req.is_shared()` 为真，`req.user_id()` 为 `None`，`req.is_signed_in()`、`req.is_staff()` 和 `req.has_permission()` 按这一类回答。服务器以这个请求作为答案的键，因此只有当处理函数无法区分两位观看者时，他们才会共享同一个答案，一位观看者的视图永远不会提供给另一位。
+
+共享读取只能看到它声明的查询参数，至多 8 个；客户端附加的其他参数永远不会到达处理函数，因此 `?_=1`、`?_=2` 等共享同一个答案。路径中的比赛和题目 ID 以服务器解析出的 ID 到达处理函数，因此 `/contests/007/...` 和 `/contests/7/...` 也是同一个请求。
+
+```toml
+shared = { max_age_ms = 2000, query = ["page"] }
+```
+
+当答案确实取决于请求者时（例如私有记分板上参赛者自己的那一行），返回 `PluginHttpResponse::per_viewer()`，服务器会用该请求者的完整请求再调用一次处理函数，不共享：
+
+```rust
+if req.is_shared() && board_is_private && req.is_signed_in() && !req.is_staff() {
+    return Ok(PluginHttpResponse::per_viewer());
+}
+```
+
+共享答案反映的是计算时插件数据的状态，因此观看者看到的内容至多晚 `max_age_ms`。请选择页面能接受的最长延迟。你的路由接受的一次写入（例如组织者公布冻结的记分板）会让接收它的服务器立即重新计算你的共享答案；其他服务器在 `max_age_ms` 内跟上。
 
 ## 错误
 

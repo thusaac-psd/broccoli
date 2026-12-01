@@ -430,7 +430,7 @@ pub async fn revoke_role(
 #[utoipa::path(
     post, path = "/", tag = "Users", operation_id = "createUser",
     summary = "Create a user",
-    description = "Requires user:manage. Creates accounts with default roles and supplied or generated passwords. Bulk imports accept 1-100 entries and are atomic: a conflict or invalid entry creates no accounts. Existing accounts are never modified.",
+    description = "Requires user:manage. Creates accounts with default roles and supplied or generated passwords. Bulk imports accept 1-1000 entries and are atomic: a conflict or invalid entry creates no accounts. Existing accounts are never modified.",
     request_body = CreateUserRequest,
     responses(
         (status = 201, description = "Users created with credentials", body = CreatedUserResponse),
@@ -459,7 +459,7 @@ pub async fn create_user(
 #[utoipa::path(
     post, path = "/bulk", tag = "Users", operation_id = "bulkCreateUsers",
     summary = "Create users in bulk",
-    description = "Requires user:manage. Creates accounts with default roles and supplied or generated passwords. Bulk imports accept 1-100 entries and are atomic: a conflict or invalid entry creates no accounts. Existing accounts are never modified.",
+    description = "Requires user:manage. Creates accounts with default roles and supplied or generated passwords. Bulk imports accept 1-1000 entries and are atomic: a conflict or invalid entry creates no accounts. Existing accounts are never modified.",
     request_body = BulkCreateUsersRequest,
     responses(
         (status = 201, description = "Users created with credentials", body = Vec<CreatedUserResponse>),
@@ -505,10 +505,12 @@ async fn create_accounts(
     }
     let prepared = crate::services::user_accounts::prepare_accounts(users).await?;
     let txn = state.db.begin().await?;
-    let mut created = Vec::with_capacity(prepared.len());
-    for entry in prepared {
-        let user = crate::services::user_accounts::insert_account(&txn, &entry).await?;
-        created.push(CreatedUserResponse {
+    let users = crate::services::user_accounts::insert_accounts(&txn, &prepared).await?;
+    txn.commit().await?;
+    let created = users
+        .into_iter()
+        .zip(prepared)
+        .map(|(user, entry)| CreatedUserResponse {
             id: user.id,
             username: user.username,
             display_name: user.display_name,
@@ -518,8 +520,7 @@ async fn create_accounts(
                 .map(|r| (*r).to_owned())
                 .collect(),
             password: entry.password,
-        });
-    }
-    txn.commit().await?;
+        })
+        .collect();
     Ok(created)
 }

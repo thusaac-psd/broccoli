@@ -3,7 +3,11 @@ use std::collections::HashMap;
 use std::convert::Infallible;
 use std::time::Duration;
 
-use axum::http::header::{AUTHORIZATION, CONTENT_TYPE};
+use axum::http::HeaderValue;
+use axum::http::header::{
+    ACCEPT_ENCODING, AUTHORIZATION, CACHE_CONTROL, CONTENT_ENCODING, CONTENT_TYPE, ETAG,
+    IF_NONE_MATCH, VARY,
+};
 use axum::{
     body::{Body, to_bytes},
     extract::State,
@@ -14,13 +18,15 @@ use axum::{
     },
 };
 use plugin_core::http::{PluginHttpAuth, PluginHttpRequest, PluginHttpResponse};
+
+use crate::services::shared_reads::{self, Answer, Unserved};
 use tracing::{info, instrument, warn};
 
 use crate::error::{AppError, ErrorBody, PluginFailure};
 use crate::extractors::auth::{AuthUser, fresh_user};
 use crate::extractors::path::AppPath;
 use crate::services::plugin_output::PluginRefusal;
-use crate::services::plugin_route_access::authorize;
+use crate::services::plugin_route_access::{authorize, canonical_ids};
 use crate::state::AppState;
 use crate::utils::jwt;
 
@@ -98,7 +104,7 @@ async fn handle_plugin_request_impl(
     // forwarded `auth.permissions`.
     let auth_user = authenticate(&state, &headers).await?;
 
-    let (handler_name, access, params) = {
+    let (handler_name, access, shared, params) = {
         let registry = state
             .plugins
             .get_registry()
@@ -140,6 +146,7 @@ async fn handle_plugin_request_impl(
         (
             route_info.handler.clone(),
             route_info.access.clone(),
+            route_info.shared.clone(),
             matched_route
                 .params
                 .iter()
@@ -149,6 +156,9 @@ async fn handle_plugin_request_impl(
     };
 
     let resolved = authorize(&state, auth_user.as_ref(), &access, &params).await?;
+    let mut params = params;
+    let mut normalized_path = normalized_path;
+    canonical_ids(&access, &resolved, &mut params, &mut normalized_path);
 
     let request = PluginHttpRequest {
         method: method.to_string(),
@@ -169,44 +179,140 @@ async fn handle_plugin_request_impl(
         }),
         contest: resolved.contest,
         problem_id: resolved.problem_id,
+        viewer: None,
     };
 
     info!("Forwarding request to plugin handler: {}", handler_name);
 
-    let request = serde_json::to_vec(&request)
-        .map_err(|e| AppError::Internal(format!("Failed to serialize plugin request: {e}")))?;
-    let response = state
-        .plugins
-        .call_raw(&plugin_id, &handler_name, request, crate::route_call())
-        .await;
-    if method != Method::GET {
-        announce_write(&state, &plugin_id).await;
+    let call = |request: PluginHttpRequest| {
+        let (state, plugin_id, handler_name) = (&state, &plugin_id, &handler_name);
+        async move {
+            let request = serde_json::to_vec(&request).map_err(|e| {
+                AppError::Internal(format!("Failed to serialize plugin request: {e}"))
+            })?;
+            let response = state
+                .plugins
+                .call_raw(plugin_id, handler_name, request, crate::route_call())
+                .await?;
+            serde_json::from_slice::<PluginHttpResponse>(&response).map_err(|e| {
+                AppError::Internal(format!(
+                    "plugin '{plugin_id}' handler '{handler_name}' answered a malformed response: {e}"
+                ))
+            })
+        }
+    };
+
+    if let Some(shared) = shared {
+        let shared_request = shared_reads::shared_request(&request, &shared.query);
+        let answer = state
+            .shared_reads
+            .get_or_compute(
+                &plugin_id,
+                &handler_name,
+                &shared_request,
+                Duration::from_millis(shared.max_age_ms),
+                state.plugin_config_cache.generation(),
+                async || {
+                    let response = call(shared_request.clone()).await?;
+                    if response.per_viewer {
+                        return Ok(Answer::PerViewer);
+                    }
+                    // A refusal is the class's answer too: shared with the
+                    // requests waiting for it and kept like any answer.
+                    if StatusCode::from_u16(response.status).is_ok_and(|s| s.is_client_error()) {
+                        return Ok(Answer::Refused {
+                            status: response.status,
+                            body: response.body.map(std::sync::Arc::new),
+                        });
+                    }
+                    let (status, body) = plugin_body(&plugin_id, &handler_name, response)?;
+                    // Compressing and hashing a large board is CPU work.
+                    tokio::task::spawn_blocking(move || Answer::shared(status.as_u16(), body))
+                        .await
+                        .map_err(|e| {
+                            AppError::Internal(format!("Failed to encode a shared answer: {e}"))
+                        })
+                },
+            )
+            .await
+            .map_err(|unserved| match unserved {
+                Unserved::Failed(e) => e,
+                Unserved::LeaderFailed | Unserved::Waited => AppError::PluginUnavailable,
+            })?;
+        if let Answer::Refused { status, body } = answer {
+            let body = body.map(|body| (*body).clone());
+            return Err(PluginRefusal::from_route_body(&plugin_id, status, body).into());
+        }
+        if let Answer::Shared {
+            status,
+            body,
+            gzip,
+            etag,
+        } = answer
+        {
+            let header = |name| {
+                headers
+                    .get(name)
+                    .and_then(|value: &HeaderValue| value.to_str().ok())
+            };
+            let (bytes, etag, encoded) = if shared_reads::accepts_gzip(header(ACCEPT_ENCODING)) {
+                (gzip, shared_reads::gzip_etag(&etag), true)
+            } else {
+                (body, etag.to_string(), false)
+            };
+            return shared_response(status, bytes, encoded, &etag, header(IF_NONE_MATCH));
+        }
     }
-    let response: PluginHttpResponse = serde_json::from_slice(&response?).map_err(|e| {
-        AppError::Internal(format!(
-            "plugin '{plugin_id}' handler '{handler_name}' answered a malformed response: {e}"
-        ))
-    })?;
+
+    let response = call(request).await?;
+    if crate::writes(&method) && StatusCode::from_u16(response.status).is_ok_and(|s| s.is_success())
+    {
+        // What the plugin's shared reads show may have changed.
+        state.shared_reads.forget_plugin(&plugin_id);
+    }
+    if response.per_viewer {
+        return Err(AppError::PluginFailed(PluginFailure::new(
+            &plugin_id,
+            "A plugin route answered per_viewer outside a shared read",
+            &format!("{handler_name} answered per_viewer to a request that names its caller"),
+        )));
+    }
     plugin_answer(&plugin_id, &handler_name, response)
 }
 
-/// A route of `plugin_id` that may write ran (whether or not it answered):
-/// what its visibility query answered before is no longer served, here at
-/// once and on every other server once the claim channel tells it.
-async fn announce_write(state: &AppState, plugin_id: &str) {
-    use sea_orm::ConnectionTrait;
-    state.visibility_answers.plugin_wrote(plugin_id);
-    let notify = sea_orm::Statement::from_sql_and_values(
-        sea_orm::DbBackend::Postgres,
-        "SELECT pg_notify($1, $2)",
-        [
-            crate::services::judging::CLAIM_CHANNEL.into(),
-            crate::visibility::wrote_payload(plugin_id).into(),
-        ],
-    );
-    if let Err(e) = state.db.execute_raw(notify).await {
-        warn!(plugin_id, error = %e, "could not announce a plugin route's write to other servers; they serve its earlier visibility answers for up to their reuse window");
-    }
+/// A shared read's answer: `bytes` (the body, or its gzip encoding when
+/// `gzipped`) with the entity tag of that encoding, or a bodiless 304 when
+/// the client already holds it (`if_none_match` names the tag). Every client
+/// revalidates before it reuses the answer (`no-cache`), and no cache
+/// between the server and the client keeps it (`private`): it was computed
+/// for the caller's class of viewers. An encoded answer carries its
+/// `Content-Encoding`, so the compression layer sends it as it is.
+fn shared_response(
+    status: u16,
+    bytes: std::sync::Arc<[u8]>,
+    gzipped: bool,
+    etag: &str,
+    if_none_match: Option<&str>,
+) -> Result<Response<Body>, AppError> {
+    let fresh = shared_reads::matches(if_none_match, etag);
+    let builder = Response::builder()
+        .header(ETAG, etag)
+        .header(CACHE_CONTROL, "private, no-cache")
+        .header(VARY, "Accept-Encoding");
+    let built = if fresh {
+        builder.status(StatusCode::NOT_MODIFIED).body(Body::empty())
+    } else {
+        let builder = builder
+            .status(status)
+            .header(CONTENT_TYPE, "application/json");
+        let builder = if gzipped {
+            builder.header(CONTENT_ENCODING, "gzip")
+        } else {
+            builder
+        };
+        builder.body(Body::from(axum::body::Bytes::from_owner(bytes)))
+    };
+    built.map_err(|e| AppError::Internal(format!("Failed to build plugin response: {e}")))
 }
 
 /// The host's response for what a plugin route handler answered. A plugin
@@ -222,6 +328,21 @@ fn plugin_answer(
     handler_name: &str,
     response: PluginHttpResponse,
 ) -> Result<Response<Body>, AppError> {
+    let (status, body) = plugin_body(plugin_id, handler_name, response)?;
+    Response::builder()
+        .status(status)
+        .header(CONTENT_TYPE, "application/json")
+        .body(Body::from(body))
+        .map_err(|e| AppError::Internal(format!("Failed to build plugin response: {e}")))
+}
+
+/// The status and JSON body the host sends for a plugin route's successful
+/// answer, or the error it answers instead; see [`plugin_answer`].
+fn plugin_body(
+    plugin_id: &str,
+    handler_name: &str,
+    response: PluginHttpResponse,
+) -> Result<(StatusCode, Vec<u8>), AppError> {
     let status = StatusCode::from_u16(response.status).ok();
     if status.is_some_and(|status| status.is_client_error()) {
         return Err(
@@ -243,11 +364,7 @@ fn plugin_answer(
         serde_json::to_vec(&response.body.unwrap_or(serde_json::Value::Null)).map_err(|e| {
             AppError::Internal(format!("Failed to serialize plugin response body: {e}"))
         })?;
-    Response::builder()
-        .status(status)
-        .header(CONTENT_TYPE, "application/json")
-        .body(Body::from(body))
-        .map_err(|e| AppError::Internal(format!("Failed to build plugin response: {e}")))
+    Ok((status, body))
 }
 
 /// Stream changed snapshots of an existing GET route. Every read goes through
@@ -260,6 +377,11 @@ async fn stream_plugin_request(
     query: HashMap<String, String>,
     body: String,
 ) -> Result<Response<Body>, AppError> {
+    // The stream compares and sends the reads' bodies as JSON text: a read
+    // never answers it gzipped or "not modified".
+    let mut headers = headers;
+    headers.remove(ACCEPT_ENCODING);
+    headers.remove(IF_NONE_MATCH);
     let read = move || {
         handle_plugin_request_impl(
             state.clone(),
@@ -475,6 +597,7 @@ mod tests {
             plugin_core::http::PluginHttpResponse {
                 status: 500,
                 body: Some(serde_json::json!("x".repeat(100_000))),
+                per_viewer: false,
             },
         );
         match answer {

@@ -7,9 +7,9 @@
 //! visibility plugin that is not loaded here at all (see
 //! [`visibility_queriers`]) - withholds exactly the resources it governs:
 //! each becomes [`Decision::Withheld`] with the [`PluginOutage`] saying why,
-//! and is shown with only what the host decides, unless a loaded querier
-//! answered the same question recently (see [`super::PluginAnswers`]), whose
-//! answer then stands. That is the plugin missing,
+//! and is shown with only what the host decides, narrowed further by the
+//! querier's last answer to the same question when it has a recent one (see
+//! [`super::PluginAnswers`]). That is the plugin missing,
 //! never a decision, so it never turns into `Deny` (which would read as "not
 //! found") nor into the unmasked data. Every other failure mode - a poisoned
 //! plugin-registry lock, a plugin trap, non-JSON or unparseable output, a
@@ -51,7 +51,7 @@ use plugin_core::registry::PluginStatus;
 use crate::error::AppError;
 use crate::state::AppState;
 
-use super::memo::Recall;
+use super::memo::{PluginAnswers, Recall};
 use super::{Action, Decision, FieldMask, Resource, ResourceState, Subject};
 
 /// One plugin that declared a `[[server.queries]]` entry with
@@ -727,9 +727,10 @@ pub(crate) async fn query_plugins(
         };
         let now = std::time::Instant::now();
         let key = generation.map(|generation| {
-            state.visibility_answers.key(
+            PluginAnswers::key(
                 [&querier.plugin_id, &querier.function, &querier.code],
                 generation,
+                state.shared_reads.write_epoch(&querier.plugin_id),
                 &query,
                 governed.iter().map(|&i| resource_contests[i].state),
             )
@@ -761,30 +762,31 @@ pub(crate) async fn query_plugins(
                         }
                         decisions
                     }
-                    Err(e) if e.is_unavailable() => match recalled {
-                        Recall::Stale(decisions, age) => {
-                            // It cannot answer in time: its last answer to
-                            // the same question stands.
-                            tracing::warn!(plugin_id = %querier.plugin_id, host_error = %e, age_ms = age.as_millis() as u64, "visibility querier unavailable; answered by its last answer");
-                            decisions
-                        }
-                        _ => {
-                            // It cannot answer in time and never answered
-                            // this question: what it governs is withheld, as
-                            // for a plugin that is not loaded at all.
-                            tracing::warn!(plugin_id = %querier.plugin_id, host_error = %e, "visibility querier unavailable");
-                            for &i in &governed {
-                                if resources[i].degrades_in_outage() {
-                                    let outage =
-                                        outages[i].take().map_or(PluginOutage::Unavailable, |o| {
-                                            o.worst(PluginOutage::Unavailable)
-                                        });
-                                    outages[i] = Some(outage);
-                                }
+                    Err(e) if e.is_unavailable() => {
+                        // It cannot answer in time: what it governs is
+                        // withheld, as for a plugin that is not loaded at all.
+                        tracing::warn!(plugin_id = %querier.plugin_id, host_error = %e, "visibility querier unavailable");
+                        for &i in &governed {
+                            if resources[i].degrades_in_outage() {
+                                let outage =
+                                    outages[i].take().map_or(PluginOutage::Unavailable, |o| {
+                                        o.worst(PluginOutage::Unavailable)
+                                    });
+                                outages[i] = Some(outage);
                             }
-                            continue;
                         }
-                    },
+                        match recalled {
+                            // Its last answer to the same question still
+                            // narrows that, never widens it: met with the
+                            // outage, a stale `Allow` or `Redact` shows no
+                            // more than the outage does, and a stale `Deny`
+                            // stays denied. A freeze the plugin starts from
+                            // its own clock may have turned an `Allow` into
+                            // a `Redact` since.
+                            Recall::Stale(decisions, _) => decisions,
+                            _ => continue,
+                        }
+                    }
                     Err(e) => {
                         plugin_core::guest_log::about(
                             &querier.plugin_id,
@@ -1376,6 +1378,7 @@ mod tests {
             dispatcher_permits: DispatcherSemaphore::new(true, 1, 0),
             worker_slots: Default::default(),
             last_workers: Default::default(),
+            shared_reads: Default::default(),
             plugin_lifecycle: Default::default(),
             plugin_sql: crate::plugin_db::PluginSqlPools::new(
                 db.clone(),
@@ -1979,10 +1982,11 @@ mod tests {
         );
     }
 
-    /// A plugin that redacts `score` on every resource while `up`, and cannot
-    /// answer otherwise, counting the calls it gets.
+    /// A plugin that answers `answer` on every resource while `up`, and
+    /// cannot answer otherwise, counting the calls it gets.
     fn counting(
         registry: PluginRegistry,
+        answer: Arc<std::sync::Mutex<WireDecision>>,
         up: Arc<std::sync::atomic::AtomicBool>,
         calls: Arc<std::sync::atomic::AtomicUsize>,
     ) -> MockPlugins {
@@ -2000,9 +2004,7 @@ mod tests {
                 input
                     .resources
                     .iter()
-                    .map(|_| WireDecision::Redact {
-                        fields: vec!["score".to_string()],
-                    })
+                    .map(|_| answer.lock().expect("answer lock").clone())
                     .collect(),
             ))
         })
@@ -2044,6 +2046,9 @@ mod tests {
         let calls = Arc::new(AtomicUsize::new(0));
         let plugins: Arc<dyn PluginManager> = Arc::new(counting(
             registry_with_order(&["plugin-redact"]),
+            Arc::new(std::sync::Mutex::new(WireDecision::Redact {
+                fields: vec!["score".to_string()],
+            })),
             up,
             calls.clone(),
         ));
@@ -2067,7 +2072,7 @@ mod tests {
         state.plugin_config_cache.clear();
         ask(&state, &viewer, ResourceState(2)).await;
         assert_eq!(calls.load(Ordering::SeqCst), 4, "the configuration changed");
-        state.visibility_answers.plugin_wrote("plugin-redact");
+        state.shared_reads.forget_plugin("plugin-redact");
         ask(&state, &viewer, ResourceState(2)).await;
         assert_eq!(
             calls.load(Ordering::SeqCst),
@@ -2080,16 +2085,17 @@ mod tests {
 
     #[allow(clippy::await_holding_lock)]
     #[tokio::test]
-    async fn a_querier_that_cannot_answer_is_answered_for_by_its_last_answer() {
+    async fn a_querier_that_cannot_answer_never_shows_more_than_the_outage() {
         use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
         let _guard = crate::metrics_test_lock();
 
+        let answer = Arc::new(std::sync::Mutex::new(WireDecision::Allow {}));
         let up = Arc::new(AtomicBool::new(true));
-        let calls = Arc::new(AtomicUsize::new(0));
         let plugins: Arc<dyn PluginManager> = Arc::new(counting(
-            registry_with_order(&["plugin-redact"]),
+            registry_with_order(&["plugin-busy"]),
+            answer.clone(),
             up.clone(),
-            calls.clone(),
+            Arc::new(AtomicUsize::new(0)),
         ));
         let mut inner = (*test_app_state(plugins).await).clone();
         // Never reused while the plugin answers, so every read calls it.
@@ -2099,23 +2105,47 @@ mod tests {
         );
         let state = AppState::from(inner);
         let viewer = signed_in(5);
-        let redacted = vec![Decision::Redact(mask(&["score"]))];
+        let withheld = |fields: &[&str]| Decision::Withheld {
+            outage: PluginOutage::Unavailable,
+            mask: mask(fields),
+        };
 
-        assert_eq!(ask(&state, &viewer, ResourceState(1)).await, redacted);
+        // What it answered while it could, for three states of the
+        // submission.
+        let answers = [
+            (ResourceState(1), WireDecision::Allow {}),
+            (
+                ResourceState(2),
+                WireDecision::Redact {
+                    fields: vec!["score".to_string()],
+                },
+            ),
+            (ResourceState(3), WireDecision::Deny {}),
+        ];
+        for (rows, wire) in &answers {
+            *answer.lock().expect("answer lock") = wire.clone();
+            ask(&state, &viewer, *rows).await;
+        }
+
         up.store(false, Ordering::SeqCst);
         assert_eq!(
             ask(&state, &viewer, ResourceState(1)).await,
-            redacted,
-            "the plugin cannot answer: its last answer to the same question stands"
+            vec![withheld(&[])],
+            "an earlier Allow may predate a freeze: the outage stands"
         );
-        assert_eq!(calls.load(Ordering::SeqCst), 2);
-
         assert_eq!(
             ask(&state, &viewer, ResourceState(2)).await,
-            vec![Decision::Withheld {
-                outage: PluginOutage::Unavailable,
-                mask: FieldMask::default(),
-            }],
+            vec![withheld(&["score"])],
+            "an earlier Redact keeps its mask on top of the outage"
+        );
+        assert_eq!(
+            ask(&state, &viewer, ResourceState(3)).await,
+            vec![Decision::Deny],
+            "an earlier Deny stays denied"
+        );
+        assert_eq!(
+            ask(&state, &viewer, ResourceState(4)).await,
+            vec![withheld(&[])],
             "it never answered for this state of the submission"
         );
     }

@@ -25,13 +25,17 @@ import { toast } from 'sonner';
 
 import { DisplayNameField } from '@/components/DisplayNameField';
 import {
-  BulkUsersError,
   bulkUsersProblem,
+  importBatches,
   normalizeBulkUsers,
   type ParsedBulkUser,
+  parseUserList,
 } from '@/features/user-management/lib/bulk-users';
 import { downloadUserCredentials } from '@/features/user-management/lib/user-credentials';
 import { unsettledMessage } from '@/lib/idempotency-feedback';
+
+/** The largest roster file or text the bulk import reads: 10,000 rows. */
+const MAX_ROSTER_BYTES = 2_000_000;
 
 export function CreateUsersDialog({
   onOpenChange,
@@ -55,17 +59,16 @@ export function CreateUsersDialog({
   // passwords) was lost and the server does not keep passwords to replay.
   const [alreadyCreated, setAlreadyCreated] = useState(false);
   const [busy, setBusy] = useState(false);
+  // How many users of a bulk import the server has created so far.
+  const [progress, setProgress] = useState<{
+    done: number;
+    total: number;
+  } | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
 
   function clearRequest() {
     setErrorMsg('');
     setPreview(null);
-  }
-
-  function parseUsers(input: unknown) {
-    if (Array.isArray(input) && input.length > 100)
-      throw new BulkUsersError('users.create.tooMany');
-    return normalizeBulkUsers(input);
   }
 
   function showValidation(error: unknown) {
@@ -77,6 +80,52 @@ export function CreateUsersDialog({
     queryClient.invalidateQueries({
       queryKey: ['all-users-for-participants'],
     });
+  }
+
+  /**
+   * Sends a bulk import one batch per request, in order, each its own
+   * idempotent operation. Null when every batch was created by an earlier
+   * attempt whose answer was lost. A batch that fails stops the import: the
+   * users created before it are shown with their credentials, and the
+   * failure says how many of the import those are.
+   */
+  async function submitBatches(
+    users: ParsedBulkUser[],
+  ): Promise<CreatedUser[] | null> {
+    const created: CreatedUser[] = [];
+    let answered = false;
+    setProgress({ done: 0, total: users.length });
+    for (const batch of importBatches(users)) {
+      const body = { users: batch };
+      try {
+        const { data, error } = await sendIdempotent(
+          { path: '/users/bulk', body },
+          (key) =>
+            apiClient.POST('/users/bulk', {
+              headers: { 'Idempotency-Key': key },
+              body,
+            }),
+        );
+        if (error && !isAlreadyDone(error)) throw error;
+        if (data) {
+          answered = true;
+          created.push(...data);
+        }
+      } catch (error) {
+        if (created.length === 0) throw error;
+        refreshUserLists();
+        setCreated(created);
+        setErrorMsg(
+          `${t('users.create.partial', {
+            created: String(created.length),
+            total: String(users.length),
+          })} ${errorMessage(error, t('users.create.error'))}`,
+        );
+        return created;
+      }
+      setProgress({ done: created.length, total: users.length });
+    }
+    return answered ? created : null;
   }
 
   async function submit(users: ParsedBulkUser[]) {
@@ -98,17 +147,7 @@ export function CreateUsersDialog({
         if (error && !isAlreadyDone(error)) throw error;
         result = data ? [data] : null;
       } else {
-        const body = { users };
-        const { data, error } = await sendIdempotent(
-          { path: '/users/bulk', body },
-          (key) =>
-            apiClient.POST('/users/bulk', {
-              headers: { 'Idempotency-Key': key },
-              body,
-            }),
-        );
-        if (error && !isAlreadyDone(error)) throw error;
-        result = data ?? null;
+        result = await submitBatches(users);
       }
       refreshUserLists();
       if (!result) {
@@ -131,6 +170,7 @@ export function CreateUsersDialog({
       );
     } finally {
       setBusy(false);
+      setProgress(null);
     }
   }
 
@@ -139,7 +179,7 @@ export function CreateUsersDialog({
     event.target.value = '';
     if (!file) return;
     clearRequest();
-    if (file.size > 100_000) {
+    if (file.size > MAX_ROSTER_BYTES) {
       setErrorMsg(t('users.create.fileTooLarge'));
       return;
     }
@@ -251,7 +291,7 @@ export function CreateUsersDialog({
                   event.preventDefault();
                   try {
                     void submit(
-                      parseUsers([
+                      normalizeBulkUsers([
                         {
                           username,
                           display_name: displayName,
@@ -329,12 +369,12 @@ export function CreateUsersDialog({
             </TabsContent>
             <TabsContent value="bulk" className="space-y-3">
               <Label htmlFor={`${formId}-file`}>
-                {t('admin.bulkParticipantsJsonLabel')}
+                {t('users.create.fileLabel')}
               </Label>
               <Input
                 id={`${formId}-file`}
                 type="file"
-                accept=".json,application/json"
+                accept=".csv,.json,text/csv,application/json"
                 disabled={busy}
                 onChange={readFile}
               />
@@ -345,9 +385,9 @@ export function CreateUsersDialog({
                 id={`${formId}-json`}
                 value={jsonText}
                 rows={6}
-                maxLength={100_000}
+                maxLength={MAX_ROSTER_BYTES}
                 disabled={busy}
-                placeholder={t('admin.bulkParticipantsJsonPlaceholder')}
+                placeholder={t('users.create.bulkPlaceholder')}
                 onChange={(e) => {
                   setJsonText(e.target.value);
                   clearRequest();
@@ -359,7 +399,7 @@ export function CreateUsersDialog({
                 onClick={() => {
                   clearRequest();
                   try {
-                    setPreview(parseUsers(JSON.parse(jsonText)));
+                    setPreview(parseUserList(jsonText));
                   } catch (error) {
                     showValidation(error);
                   }
@@ -398,7 +438,12 @@ export function CreateUsersDialog({
                   </div>
                   <Button disabled={busy} onClick={() => void submit(preview)}>
                     {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                    {t('users.create.confirm')}
+                    {progress
+                      ? t('users.create.progress', {
+                          done: String(progress.done),
+                          total: String(progress.total),
+                        })
+                      : t('users.create.confirm')}
                   </Button>
                 </div>
               )}

@@ -78,6 +78,9 @@ pub struct AppStateInner {
     pub plugin_sql: crate::plugin_db::PluginSqlPools,
     /// The worker list the system overview last read.
     pub last_workers: crate::handlers::system::LastWorkers,
+    /// The answers of shared plugin reads; see
+    /// [`crate::services::shared_reads`].
+    pub shared_reads: crate::services::shared_reads::SharedReads,
 }
 
 impl AppState {

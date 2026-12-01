@@ -2212,7 +2212,7 @@ export interface paths {
     put?: never;
     /**
      * Create a user
-     * @description Requires user:manage. Creates accounts with default roles and supplied or generated passwords. Bulk imports accept 1-100 entries and are atomic: a conflict or invalid entry creates no accounts. Existing accounts are never modified.
+     * @description Requires user:manage. Creates accounts with default roles and supplied or generated passwords. Bulk imports accept 1-1000 entries and are atomic: a conflict or invalid entry creates no accounts. Existing accounts are never modified.
      */
     post: operations['createUser'];
     delete?: never;
@@ -2232,7 +2232,7 @@ export interface paths {
     put?: never;
     /**
      * Create users in bulk
-     * @description Requires user:manage. Creates accounts with default roles and supplied or generated passwords. Bulk imports accept 1-100 entries and are atomic: a conflict or invalid entry creates no accounts. Existing accounts are never modified.
+     * @description Requires user:manage. Creates accounts with default roles and supplied or generated passwords. Bulk imports accept 1-1000 entries and are atomic: a conflict or invalid entry creates no accounts. Existing accounts are never modified.
      */
     post: operations['bulkCreateUsers'];
     delete?: never;
@@ -4745,6 +4745,41 @@ export interface components {
        *     problem there.
        */
       problem?: string | null;
+      shared?: components['schemas']['SharedRead'] | null;
+    };
+    /**
+     * @description A `[server.routes.shared]` table: the host computes the route's answer
+     *     once for every viewer of one class and serves that answer, with an
+     *     `ETag`, to each of them until it is `max_age_ms` old or the plugin's
+     *     state changes.
+     *
+     *     The handler of a shared read never learns who is asking: the request it
+     *     gets carries no `auth`, no headers and no body, only the viewer's class
+     *     ([`crate::types::SharedViewer`]: signed in or not, and the
+     *     permissions held) and whether the viewer is registered in the route's
+     *     contest. Its path parameters name the contest and problem by the ids the
+     *     host resolved, and its query holds only the parameters the route
+     *     declares in `query`. The host keys the answer by exactly that request, so an answer
+     *     can never depend on anything the key leaves out and no viewer is ever
+     *     served another's view. A handler that needs to know the viewer for some
+     *     request answers [`crate::types::PluginHttpResponse::per_viewer`],
+     *     and the host then calls it with the full request, unshared.
+     */
+    SharedRead: {
+      /**
+       * Format: int64
+       * @description How long an answer is served before it is computed again, in
+       *     milliseconds: what a viewer may see late. At most
+       *     [`SharedRead::MAX_AGE_MS`].
+       */
+      max_age_ms: number;
+      /**
+       * @description The query parameters the handler reads. Every other parameter a
+       *     client sends is left out of the request the handler gets, so a client
+       *     varying the query is served the one answer and never makes the host
+       *     compute or keep another. At most [`SharedRead::MAX_QUERY`].
+       */
+      query?: string[];
     };
     /**
      * @description A body the server keeps in storage (test case input and expected output),
@@ -6964,6 +6999,15 @@ export interface operations {
       };
       /** @description Rate limited (RATE_LIMITED): too many failed sign-ins for this account from this address (`auth.login_failure_limit`, 10 a minute by default, counted across every server). Other accounts' failures never refuse a sign-in, and a successful sign-in clears the account's count. Includes Retry-After. */
       429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description This server's password checks are too far behind to check this one within half the request timeout (SIGN_IN_BUSY), as in a sign-in rush: nothing was checked or counted, and the same request succeeds after its Retry-After. */
+      503: {
         headers: {
           [name: string]: unknown;
         };

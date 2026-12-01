@@ -53,14 +53,14 @@ costs one plugin call every few seconds, not one per read. An answer is filed
 under everything the host knows it can depend on: the plugin, its function and
 loaded code, the exact query it was sent (viewer, permissions, action, each
 resource with its contest and phase), the plugin configuration generation, the
-writes of the plugin's routes, and a digest of the rows the kernel read for
-each resource (the submission, its contest, the viewer's registration). A
-change to any of them asks the plugin again. A route of the plugin other than
-`GET` counts as a write: the server it ran on stops serving the plugin's
-earlier answers at once, and every other server when the claim channel tells
-it. What the host cannot see, such as a clock inside the plugin, shows within
-`REUSE_FOR` (3 s). A server that hears of no configuration changes (its claim
-fiber is off) keeps no answers.
+plugin's write epoch, and a digest of the rows the kernel read for each
+resource (the submission, its contest, the viewer's registration). A change to
+any of them asks the plugin again. The write epoch is the one shared reads use
+(`SharedReads::write_epoch`): a write a route of the plugin accepted here, or
+a timer of it that ran here, retires its shared reads and its visibility
+answers at once. What the host cannot see, such as a clock inside the plugin
+or a write on another server, shows within `REUSE_FOR` (3 s). A server that
+hears of no configuration changes (its claim fiber is off) keeps no answers.
 
 ## Contest phase
 
@@ -126,9 +126,10 @@ with the `PluginOutage` that says why
   (`PluginLifecycle::disabled_provider`), so the disabled plugin withholds
   nothing there.
 
-A querier that is loaded but cannot answer in time answers with its last
-answer to the same question, while it is younger than `STALE_FOR` (60 s). When
-it has none, it is `unavailable` for what it governs in that request.
+A querier that is loaded but cannot answer in time is `unavailable` for what it
+governs in that request. Its last answer to the same question, while younger
+than `STALE_FOR` (60 s), is met with the outage: it can only hide more (a mask,
+a denial), never show more, since the plugin may have hidden more since.
 
 Degrading is per resource and per field, never per batch:
 

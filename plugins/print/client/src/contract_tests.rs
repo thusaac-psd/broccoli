@@ -160,6 +160,7 @@ fn read_request(routes: &[Route], stream: &TcpStream) -> (Handler, PluginHttpReq
         auth: None,
         contest: None,
         problem_id: None,
+        viewer: None,
     };
     (handler(&route.handler), request)
 }

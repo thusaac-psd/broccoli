@@ -148,6 +148,7 @@ fn handle_status(
             "enabled": eff.is_enabled,
             "user_id": user_id,
         })),
+        per_viewer: false,
     })
 }
 ```
