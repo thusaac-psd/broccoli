@@ -72,3 +72,29 @@ async fn boot_probe_reports_oom_when_cgroups_enabled() {
 async fn the_default_limit_holds_a_step_to_one_process() {
     sandbox_cases::the_default_limit_holds_a_step_to_one_process::<Isolate>().await;
 }
+
+/// A box a previous process left initialised in the other control group mode
+/// (it stopped before its removals finished, or ran with the other `--cg`
+/// setting) is taken over: isolate refuses `--init` on it until it is cleaned
+/// up in its own mode, and the manager does that instead of failing every
+/// operation that reserves the box id.
+#[tokio::test]
+#[ignore = "needs isolate with cgroup v2 delegation; the sandbox CI job runs it"]
+#[serial]
+async fn a_box_left_in_the_other_cgroup_mode_is_taken_over() {
+    assert!(isolate_available(), "isolate is not available");
+    const BOX: &str = "9999";
+    for left_with_cgroups in [false, true] {
+        let left = IsolateSandboxManager::new(isolate_bin(), left_with_cgroups);
+        left.create_sandbox(Some(BOX)).await.unwrap();
+
+        let taking_over = IsolateSandboxManager::new(isolate_bin(), !left_with_cgroups);
+        let created = taking_over.create_sandbox(Some(BOX)).await;
+        let _ = taking_over.remove_sandbox(BOX).await;
+
+        assert!(
+            created.is_ok(),
+            "a box left with cgroups={left_with_cgroups}: {created:?}"
+        );
+    }
+}

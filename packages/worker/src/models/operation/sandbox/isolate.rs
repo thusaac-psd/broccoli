@@ -363,16 +363,22 @@ impl SandboxManager for IsolateSandboxManager {
     )]
     async fn create_sandbox(&self, id: Option<&str>) -> Result<PathBuf, SandboxError> {
         let start = std::time::Instant::now();
-        let mut command = Command::new(&self.isolate_bin);
-        if let Some(box_id) = id {
-            command.arg(format!("--box-id={box_id}"));
+        let mut output = self.isolate_box(id, self.enable_cgroups, "--init").await;
+        // A box id this worker reserved may hold a box a previous process left
+        // initialised in the other control group mode (it stopped before its
+        // removals finished, or ran with the other `--cg` setting). isolate
+        // refuses `--init` on such a box until it is cleaned up in its own
+        // mode, so clean it up that way and initialise once more.
+        if matches!(&output, Ok(o) if !o.status.success())
+            && matches!(
+                self.isolate_box(id, !self.enable_cgroups, "--cleanup").await,
+                Ok(o) if o.status.success()
+            )
+        {
+            output = self.isolate_box(id, self.enable_cgroups, "--init").await;
         }
-        if self.enable_cgroups {
-            command.arg("--cg");
-        }
-        command.arg("--init");
 
-        let output = match command.output().await {
+        let output = match output {
             Ok(output) => output,
             Err(err) => {
                 if let Some(metrics) = &self.metrics {
@@ -677,6 +683,24 @@ fn cpu_time_offset(enable_cgroups: bool, prior_cpu: f64) -> f64 {
 }
 
 impl IsolateSandboxManager {
+    /// Run `isolate --box-id=<id> [--cg] <action>` (`--init` or `--cleanup`).
+    async fn isolate_box(
+        &self,
+        id: Option<&str>,
+        cgroups: bool,
+        action: &str,
+    ) -> std::io::Result<std::process::Output> {
+        let mut command = Command::new(&self.isolate_bin);
+        if let Some(box_id) = id {
+            command.arg(format!("--box-id={box_id}"));
+        }
+        if cgroups {
+            command.arg("--cg");
+        }
+        command.arg(action);
+        command.output().await
+    }
+
     #[tracing::instrument(
         name = "isolate_execute_once",
         skip(self, argv, run_options),
