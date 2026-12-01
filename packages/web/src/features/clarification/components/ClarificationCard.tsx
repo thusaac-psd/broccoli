@@ -3,7 +3,7 @@ import type {
   ClarificationReply,
 } from '@broccoli/web-sdk/clarification';
 import { useAsyncSubmit } from '@broccoli/web-sdk/hooks';
-import { useFormat, useTranslation } from '@broccoli/web-sdk/i18n';
+import { useTranslation } from '@broccoli/web-sdk/i18n';
 import {
   Badge,
   Button,
@@ -11,6 +11,7 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
+  Timestamp,
 } from '@broccoli/web-sdk/ui';
 import {
   Check,
@@ -50,7 +51,6 @@ export function ClarificationCard({
   const [replyContent, setReplyContent] = useState('');
   const reply = useAsyncSubmit();
   const { t } = useTranslation();
-  const format = useFormat();
 
   const isAnnouncement = clarification.clarification_type === 'announcement';
   const isDirectMessage = clarification.clarification_type === 'direct_message';
@@ -94,7 +94,7 @@ export function ClarificationCard({
           )}
           <span className="text-muted-foreground text-xs flex items-center gap-1">
             <Clock className="h-3 w-3" />
-            {format.time(clarification.created_at)}
+            <Timestamp value={clarification.created_at} format="time" />
           </span>
         </div>
         <StatusBadge
@@ -269,7 +269,6 @@ function ReplyMessage({
   onTogglePublic: () => void;
 }) {
   const { t } = useTranslation();
-  const format = useFormat();
 
   return (
     <div
@@ -284,7 +283,7 @@ function ReplyMessage({
         <div className="flex items-center gap-2 mb-1">
           <span className="text-sm font-medium">{reply.author_name}</span>
           <span className="text-xs text-muted-foreground">
-            {format.time(reply.created_at)}
+            <Timestamp value={reply.created_at} format="time" />
           </span>
           {reply.is_public ? (
             <Badge

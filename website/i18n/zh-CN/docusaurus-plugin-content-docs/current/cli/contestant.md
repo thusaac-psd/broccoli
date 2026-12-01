@@ -123,7 +123,7 @@ broccoli contest problems "Spring Round" -p A
 broccoli test sol.cpp -c "Spring Round" -p A
 ```
 
-Broccoli 会根据文件扩展名识别语言，获取样例，逐个运行，并告诉你哪些通过了，对未通过的给出差异对比。有样例未通过时，命令以状态码 3 退出，脚本可以据此区分答案错误与其他错误。加上 `--local` 可以在你自己的机器上运行而不是服务器上，这样更快，并且在你下载题目之后可以离线进行。
+Broccoli 会根据文件扩展名识别语言，获取样例，逐个运行，并告诉你哪些通过了，对未通过的给出差异对比。有样例未通过时，命令以状态码 3 退出，脚本可以据此区分答案错误与其他错误。加上 `--local` 可以在你自己的机器上运行而不是服务器上，这样更快，并且在你下载题目之后可以离线进行。`--local` 通过比较你的程序输出与期望输出来检查样例，因此对只能由服务器评测的题目（例如你的程序要与管理器或交互器通信的题目）会被拒绝：这类题目请不带 `--local` 测试。`broccoli contest problems` 只对它能检查的题目建议 `--local`。
 
 ```bash
 broccoli test sol.cpp -c "Spring Round" -p A --local

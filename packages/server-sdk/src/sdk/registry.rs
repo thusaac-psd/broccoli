@@ -7,6 +7,8 @@ use crate::error::SdkError;
 // was a zero-sized, never-read placeholder that warned on host builds.
 pub struct Registry {}
 
+use crate::types::SampleCheck;
+
 #[cfg(target_arch = "wasm32")]
 use crate::types::host_io::{
     EvaluatorHandlers, RegisterCheckerResolverInput, RegisterContestTypeInput,
@@ -51,12 +53,15 @@ impl Registry {
     /// call per case. The handler starts and awaits its own operations.
     /// `uses_checker` says whether it checks output with the problem's
     /// checker (`resolve_checker`): work on its problems needs a checker
-    /// plugin only when it does.
+    /// plugin only when it does. `samples` says how its problems' samples
+    /// are checked; a client checks them locally only for
+    /// [`SampleCheck::StdioDiff`].
     pub fn register_evaluator(
         &self,
         evaluator_type: &str,
         handler: &str,
         uses_checker: bool,
+        samples: SampleCheck,
     ) -> Result<(), SdkError> {
         let input = RegisterEvaluatorInput {
             problem_type: evaluator_type.to_string(),
@@ -64,6 +69,7 @@ impl Registry {
                 handler: handler.to_string(),
             },
             uses_checker,
+            samples,
         };
         unsafe { crate::host::raw::register_evaluator(serde_json::to_string(&input)?)? };
         Ok(())
@@ -74,14 +80,15 @@ impl Registry {
     /// `PreparedEvaluateCase`, runs its operations itself (holding no plugin
     /// instance while they run), then calls `interpret_handler` with an
     /// `EvaluateOperationResultsInput` covering several finished cases and
-    /// expects one `TestCaseVerdict` per case. `uses_checker` is as for
-    /// [`Self::register_evaluator`].
+    /// expects one `TestCaseVerdict` per case. `uses_checker` and `samples`
+    /// are as for [`Self::register_evaluator`].
     pub fn register_staged_evaluator(
         &self,
         evaluator_type: &str,
         prepare_handler: &str,
         interpret_handler: &str,
         uses_checker: bool,
+        samples: SampleCheck,
     ) -> Result<(), SdkError> {
         let input = RegisterEvaluatorInput {
             problem_type: evaluator_type.to_string(),
@@ -90,6 +97,7 @@ impl Registry {
                 interpret_handler: interpret_handler.to_string(),
             },
             uses_checker,
+            samples,
         };
         unsafe { crate::host::raw::register_evaluator(serde_json::to_string(&input)?)? };
         Ok(())
@@ -160,6 +168,7 @@ impl Registry {
         _evaluator_type: &str,
         _handler: &str,
         _uses_checker: bool,
+        _samples: SampleCheck,
     ) -> Result<(), SdkError> {
         Ok(())
     }
@@ -170,6 +179,7 @@ impl Registry {
         _prepare_handler: &str,
         _interpret_handler: &str,
         _uses_checker: bool,
+        _samples: SampleCheck,
     ) -> Result<(), SdkError> {
         Ok(())
     }
