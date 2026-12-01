@@ -213,6 +213,9 @@ fn compile_output_is_infra_fault(output: &str) -> bool {
         "error occurred during initialization of vm",
         "cannot create gc thread",
         "insufficient memory for the java runtime environment",
+        // The Go runtime (the `go` command or the compiler it starts) refused
+        // a thread: `go build` reports it as the compiler's exit status.
+        "failed to create new os thread",
         // Native allocation / fork-exec failures shared by the C/C++ drivers and
         // the interpreters (strerror(ENOMEM)/strerror(EAGAIN) text, driver fork).
         "cannot allocate memory",
@@ -340,6 +343,21 @@ mod tests {
                 "exit {code}"
             );
         }
+    }
+
+    /// The Go runtime aborts with `newosproc` when the box refuses it a
+    /// thread; `go build` then reports only the compiler's exit status.
+    #[test]
+    fn a_toolchain_refused_a_thread_is_the_platforms_fault() {
+        let stderr = "# command-line-arguments\n\
+            go tool compile: exit status 2\n\
+            runtime: failed to create new OS thread (have 2 already; errno=11)\n\
+            runtime: may need to increase max user processes (ulimit -u)\n\
+            fatal error: newosproc";
+        assert!(matches!(
+            CompileOutcome::of(&step(false, exited(2, stderr))),
+            CompileOutcome::Fault { .. }
+        ));
     }
 
     #[test]
