@@ -71,14 +71,11 @@ pub struct RedisCancelChecker {
 }
 
 impl RedisCancelChecker {
-    pub fn new(redis_url: &str) -> Result<Self, redis::RedisError> {
-        Ok(Self {
-            conn: crate::redis_conn::Conn::new(
-                redis::Client::open(redis_url)?,
-                crate::redis_conn::COMMAND_TIMEOUT,
-            ),
+    pub fn new(client: redis::Client) -> Self {
+        Self {
+            conn: crate::redis_conn::Conn::new(client, crate::redis_conn::COMMAND_TIMEOUT),
             cancelled_batches: Mutex::new(HashMap::new()),
-        })
+        }
     }
 
     async fn known_cancelled(&self, batch_id: &str) -> bool {
@@ -142,7 +139,8 @@ mod tests {
         let (_redis, url) = crate::test_util::redis().await;
         let port: u16 = url.rsplit(':').next().unwrap().parse().unwrap();
         let link = crate::test_util::link::Link::start(([127, 0, 0, 1], port).into()).await;
-        let checker = RedisCancelChecker::new(&link.url_for(&url, port)).unwrap();
+        let checker =
+            RedisCancelChecker::new(redis::Client::open(link.url_for(&url, port)).unwrap());
         // Connected, and the batch's state cached as far as it ever is.
         assert!(!checker.is_cancelled(Some("b"), "t0").await.unwrap());
         for (batch, task) in [(Some("b"), "t1"), (None, "t2"), (Some("other"), "t3")] {

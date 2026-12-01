@@ -509,9 +509,9 @@ mod tests {
             mq: mq.clone(),
             dlq_config: DlqConfig::default(),
             retry_tracker: Arc::new(Mutex::new(RetryTracker::default())),
-            cancel_checker: Some(Arc::new(
-                RedisCancelChecker::new(&url).expect("cancel checker should connect"),
-            )),
+            cancel_checker: Some(Arc::new(RedisCancelChecker::new(
+                redis::Client::open(url.as_str()).unwrap(),
+            ))),
             metrics,
             worker_id: "worker-test".into(),
             clock: common::clock::PlatformClock::local_for_tests(),

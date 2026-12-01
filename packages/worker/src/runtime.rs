@@ -191,13 +191,9 @@ impl WorkerRuntime {
         let heartbeat =
             crate::heartbeat::spawn(claim, heartbeat_config, started_at, in_flight.clone());
 
-        let cancel_checker = match RedisCancelChecker::new(&config.mq.url) {
-            Ok(c) => Some(Arc::new(c)),
-            Err(e) => {
-                warn!(error = %e, "Failed to initialize Redis cancel checker; tasks will not honor host-side cancel keys");
-                None
-            }
-        };
+        let cancel_checker = Some(Arc::new(RedisCancelChecker::new(
+            redis::Client::open(config.mq.url.as_str()).context("Invalid MQ URL")?,
+        )));
 
         let operation = OperationTaskExecutor::from_app_config(&config, metrics.clone())
             .await
