@@ -12,6 +12,27 @@ use crate::common::{E2eTestApp, WorkerLinks};
 
 const CASES: usize = 10;
 
+/// [`super::CPP_SUM`] that first spins for 100 ms, about what a sandboxed run
+/// costs a judge however fast the program: a mock run is far shorter.
+const CPP_SUM_100MS: &str = r#"
+#include <chrono>
+#include <iostream>
+int main() {
+    auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(100);
+    while (std::chrono::steady_clock::now() < until) {}
+    int n;
+    std::cin >> n;
+    long long sum = 0;
+    for (int i = 0; i < n; i++) {
+        int x;
+        std::cin >> x;
+        sum += x;
+    }
+    std::cout << sum << std::endl;
+    return 0;
+}
+"#;
+
 /// An admin and a problem of [`CASES`] cases [`super::CPP_SUM`] passes.
 async fn problem(app: &E2eTestApp) -> (String, i32) {
     let admin = app.create_user_with_role("lab", "pass1234", "admin").await;
@@ -183,39 +204,103 @@ async fn time_to_judged(app: &E2eTestApp, admin: &str, problem_id: i32) -> Durat
         )
         .await;
         if judged == 1 {
-            return start.elapsed();
+            let took = start.elapsed();
+            assert_judged_once(app, id).await;
+            return took;
         }
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
 }
 
-/// What a WAN round trip costs a submission: the time to judge one of
-/// [`CASES`] cases, its compile cached, next to the cloud and at an 80 ms
-/// round trip. Prints the numbers; asserts nothing about time.
+/// A problem of [`CASES`] cases whose data no worker has fetched: each case's
+/// input and answer carry `salt`.
+async fn fresh_problem(app: &E2eTestApp, admin: &str, salt: &str) -> i32 {
+    let problem_id = app.create_problem(admin, &format!("Fresh {salt}")).await;
+    for case in 0..CASES {
+        let value = format!("{salt}{case:03}")
+            .bytes()
+            .map(u64::from)
+            .sum::<u64>()
+            + case as u64;
+        app.create_test_case_with(
+            problem_id,
+            &format!("1\n{value}\n"),
+            &format!("{value}\n"),
+            10,
+            false,
+            admin,
+        )
+        .await;
+    }
+    problem_id
+}
+
+/// What a WAN round trip costs a submission of [`CASES`] cases, its compile
+/// cached: with the cases' data in the worker's cache (warm) and not (cold),
+/// next to the cloud and at an 80 ms round trip. Prints the numbers; asserts
+/// nothing about time.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "a measurement; run with --ignored --nocapture"]
 async fn measure_the_wan_cost_of_a_submission() {
     let app = E2eTestApp::spawn_with_remote_worker().await;
-    let (admin, problem_id) = problem(&app).await;
+    let (admin, warm_problem) = problem(&app).await;
     let links = app.worker_links();
-    // Warm: the compile is cached and every test case's data fetched.
-    time_to_judged(&app, &admin, problem_id).await;
-    let mut report = Vec::new();
+    // The compile is cached and the warm problem's data fetched.
+    time_to_judged(&app, &admin, warm_problem).await;
+    let mut rows = Vec::new();
     for one_way_ms in [0u64, 40] {
         links.set_one_way_delay(Duration::from_millis(one_way_ms));
-        let mut runs = Vec::new();
-        for _ in 0..3 {
-            runs.push(time_to_judged(&app, &admin, problem_id).await);
+        let (mut warm, mut cold) = (Vec::new(), Vec::new());
+        for run in 0..3 {
+            warm.push(time_to_judged(&app, &admin, warm_problem).await);
+            let fresh = fresh_problem(&app, &admin, &format!("{one_way_ms}-{run}-")).await;
+            cold.push(time_to_judged(&app, &admin, fresh).await);
         }
-        runs.sort();
-        report.push((one_way_ms * 2, runs[1]));
+        warm.sort();
+        cold.sort();
+        rows.push((one_way_ms * 2, warm[1], cold[1]));
     }
-    let (_, near) = report[0];
-    let (rtt, far) = report[1];
-    let per_case = (far.saturating_sub(near)) / CASES as u32;
+    // A backlog, as in a contest: six submissions at once, of a program whose
+    // runs take what a sandboxed run takes.
+    let mut backlog = Vec::new();
+    for one_way_ms in [0u64, 40] {
+        links.set_one_way_delay(Duration::from_millis(one_way_ms));
+        let trips = (links.redis.round_trips(), links.database.round_trips());
+        let start = Instant::now();
+        let mut ids = Vec::new();
+        for _ in 0..6 {
+            ids.push(
+                app.create_submission(warm_problem, &admin, "cpp", CPP_SUM_100MS)
+                    .await,
+            );
+        }
+        for id in ids {
+            assert_judged_once(&app, id).await;
+        }
+        backlog.push(start.elapsed());
+        println!(
+            "backlog at {} ms RTT: {:.1} Redis and {:.1} database round trips per case",
+            one_way_ms * 2,
+            (links.redis.round_trips() - trips.0) as f64 / (6 * CASES) as f64,
+            (links.database.round_trips() - trips.1) as f64 / (6 * CASES) as f64,
+        );
+    }
+    let per_case = backlog[1].saturating_sub(backlog[0]) / (6 * CASES as u32);
     println!(
-        "{CASES} cases: {near:?} next to the cloud, {far:?} at {rtt} ms RTT; \
+        "backlog of 100 ms runs: 6 x {CASES} cases {:?} next to the cloud, {:?} at 80 ms RTT; \
          {per_case:?} per case, {:.1} round trips per case",
-        per_case.as_secs_f64() * 1000.0 / rtt as f64
+        backlog[0],
+        backlog[1],
+        per_case.as_secs_f64() * 1000.0 / 80.0
     );
+    let (_, near_warm, near_cold) = rows[0];
+    let (rtt, far_warm, far_cold) = rows[1];
+    for (label, near, far) in [("warm", near_warm, far_warm), ("cold", near_cold, far_cold)] {
+        let per_case = far.saturating_sub(near) / CASES as u32;
+        println!(
+            "{label}: {CASES} cases {near:?} next to the cloud, {far:?} at {rtt} ms RTT; \
+             {per_case:?} per case, {:.1} round trips per case",
+            per_case.as_secs_f64() * 1000.0 / rtt as f64
+        );
+    }
 }
