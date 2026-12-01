@@ -43,7 +43,7 @@ async fn seed_recent_submission(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn cooldown_rejects_rapid_contest_submissions() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
 
     let admin = app
         .create_user_with_role("cd_admin1", "password", "admin")
@@ -102,7 +102,7 @@ async fn cooldown_rejects_rapid_contest_submissions() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn cooldown_allows_submission_when_disabled() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
 
     let admin = app
         .create_user_with_role("cd_admin2", "password", "admin")
@@ -144,7 +144,7 @@ async fn cooldown_allows_submission_when_disabled() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn cooldown_status_endpoint_returns_data() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
 
     let admin = app
         .create_user_with_role("cd_admin3", "password", "admin")
@@ -188,7 +188,7 @@ async fn cooldown_status_endpoint_returns_data() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn cooldown_config_at_problem_scope() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
 
     let admin = app
         .create_user_with_role("cd_admin4", "password", "admin")
@@ -237,7 +237,7 @@ async fn cooldown_config_at_problem_scope() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn different_users_have_independent_cooldowns() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
 
     let admin = app
         .create_user_with_role("cd_admin5", "password", "admin")
@@ -280,7 +280,7 @@ async fn different_users_have_independent_cooldowns() {
 async fn cooldown_status_reports_the_wait_of_an_in_flight_claim() {
     use sea_orm::{ConnectionTrait, DbBackend, Statement};
 
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app
         .create_user_with_role("cd_admin6", "password", "admin")
         .await;

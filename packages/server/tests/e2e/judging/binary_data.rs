@@ -77,7 +77,7 @@ async fn verdict_of(app: &E2eTestApp, admin: &str, format: &str, program: &str) 
 
 #[tokio::test(flavor = "multi_thread")]
 async fn binary_test_data_is_judged_byte_for_byte() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app
         .create_user_with_role("binary_data_admin", "pass1234", "admin")
         .await;

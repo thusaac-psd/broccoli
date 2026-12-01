@@ -18,7 +18,7 @@ async fn exec(app: &E2eTestApp, sql: String) {
 /// every plugin route as on `GET /contests/{id}`.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_draft_contest_is_hidden_on_every_plugin_route() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app
         .create_user_with_role("draft_admin", "password", "admin")
         .await;
@@ -55,7 +55,7 @@ async fn a_draft_contest_is_hidden_on_every_plugin_route() {
 /// signed-in user, never an anonymous one.
 #[tokio::test(flavor = "multi_thread")]
 async fn plugin_standings_need_a_signed_in_caller_like_the_contest() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app
         .create_user_with_role("anon_admin", "password", "admin")
         .await;
@@ -78,7 +78,7 @@ async fn plugin_standings_need_a_signed_in_caller_like_the_contest() {
 /// scoreboard of an ICPC contest does not exist.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_contest_type_route_does_not_serve_other_contest_types() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app
         .create_user_with_role("type_admin", "password", "admin")
         .await;
@@ -100,7 +100,7 @@ async fn a_contest_type_route_does_not_serve_other_contest_types() {
 /// problem that does not exist is not found on the standalone route too.
 #[tokio::test(flavor = "multi_thread")]
 async fn status_routes_answer_like_the_resources_they_address() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app
         .create_user_with_role("status_admin", "password", "admin")
         .await;
@@ -150,7 +150,7 @@ async fn status_routes_answer_like_the_resources_they_address() {
 /// not a number is a 400 `VALIDATION_ERROR`, not a 500.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_malformed_path_id_is_a_validation_error() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let user = app
         .create_authenticated_user("bad_id_user", "password")
         .await;

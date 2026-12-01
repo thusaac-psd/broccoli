@@ -7,7 +7,7 @@ use crate::common::{E2eTestApp, require_real_sandbox};
 async fn code_run_reaches_terminal_state() {
     require_real_sandbox();
 
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app
         .create_user_with_role("cr_admin1", "pass1234", "admin")
         .await;
@@ -44,7 +44,7 @@ async fn code_run_reaches_terminal_state() {
 async fn code_run_with_multiple_custom_test_cases() {
     require_real_sandbox();
 
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app
         .create_user_with_role("cr_admin2", "pass1234", "admin")
         .await;
@@ -94,7 +94,7 @@ async fn code_run_with_multiple_custom_test_cases() {
 async fn contest_code_run_reaches_terminal_state() {
     require_real_sandbox();
 
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app
         .create_user_with_role("cr_admin3", "pass1234", "admin")
         .await;
@@ -147,7 +147,7 @@ async fn contest_code_run_reaches_terminal_state() {
 async fn code_run_does_not_appear_in_submissions() {
     require_real_sandbox();
 
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app
         .create_user_with_role("cr_admin4", "pass1234", "admin")
         .await;
@@ -196,7 +196,7 @@ async fn code_run_does_not_appear_in_submissions() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn code_run_max_test_cases_validation() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app
         .create_user_with_role("cr_admin5", "pass1234", "admin")
         .await;

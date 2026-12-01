@@ -289,7 +289,7 @@ async fn a_clock_resample_costs_no_measured_work() {
     if std::env::var("E2E_SERVER_URL").is_ok() {
         return;
     }
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let before = snapshot(&app).await;
     app.resample_clock().await;
     app.resample_clock().await;
@@ -309,7 +309,7 @@ async fn a_test_case_and_a_poll_cost_exactly_their_work() {
         // A remote stack's database is shared with whatever else runs on it.
         return;
     }
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app
         .create_user_with_role("counter", "pass1234", "admin")
         .await;

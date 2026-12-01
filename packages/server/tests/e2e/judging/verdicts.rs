@@ -90,7 +90,7 @@ mod cpp_verdicts {
     async fn correct_cpp_gets_accepted() {
         require_real_sandbox();
 
-        let app = E2eTestApp::spawn().await;
+        let app = E2eTestApp::start(crate::common::stack()).await;
         let admin = app
             .create_user_with_role("v_cpp_ac", "pass1234", "admin")
             .await;
@@ -119,7 +119,7 @@ mod cpp_verdicts {
     async fn wrong_output_gets_wrong_answer() {
         require_real_sandbox();
 
-        let app = E2eTestApp::spawn().await;
+        let app = E2eTestApp::start(crate::common::stack()).await;
         let admin = app
             .create_user_with_role("v_cpp_wa", "pass1234", "admin")
             .await;
@@ -144,7 +144,7 @@ mod cpp_verdicts {
     async fn infinite_loop_gets_time_limit_exceeded() {
         require_real_sandbox();
 
-        let app = E2eTestApp::spawn().await;
+        let app = E2eTestApp::start(crate::common::stack()).await;
         let admin = app
             .create_user_with_role("v_cpp_tle", "pass1234", "admin")
             .await;
@@ -169,7 +169,7 @@ mod cpp_verdicts {
     async fn memory_hog_gets_memory_limit_exceeded() {
         require_real_sandbox();
 
-        let app = E2eTestApp::spawn().await;
+        let app = E2eTestApp::start(crate::common::stack()).await;
         let admin = app
             .create_user_with_role("v_cpp_mle", "pass1234", "admin")
             .await;
@@ -195,7 +195,7 @@ mod cpp_verdicts {
     async fn segfault_gets_runtime_error() {
         require_real_sandbox();
 
-        let app = E2eTestApp::spawn().await;
+        let app = E2eTestApp::start(crate::common::stack()).await;
         let admin = app
             .create_user_with_role("v_cpp_re", "pass1234", "admin")
             .await;
@@ -220,7 +220,7 @@ mod cpp_verdicts {
     async fn invalid_syntax_gets_compilation_error() {
         require_real_sandbox();
 
-        let app = E2eTestApp::spawn().await;
+        let app = E2eTestApp::start(crate::common::stack()).await;
         let admin = app
             .create_user_with_role("v_cpp_ce", "pass1234", "admin")
             .await;
@@ -248,7 +248,7 @@ mod multi_language {
     async fn python_correct_gets_accepted() {
         require_real_sandbox();
 
-        let app = E2eTestApp::spawn().await;
+        let app = E2eTestApp::start(crate::common::stack()).await;
         let admin = app
             .create_user_with_role("v_py_ac", "pass1234", "admin")
             .await;
@@ -273,7 +273,7 @@ mod multi_language {
     async fn python_wrong_gets_wrong_answer() {
         require_real_sandbox();
 
-        let app = E2eTestApp::spawn().await;
+        let app = E2eTestApp::start(crate::common::stack()).await;
         let admin = app
             .create_user_with_role("v_py_wa", "pass1234", "admin")
             .await;
@@ -294,7 +294,7 @@ mod multi_language {
     async fn python_tle_gets_time_limit_exceeded() {
         require_real_sandbox();
 
-        let app = E2eTestApp::spawn().await;
+        let app = E2eTestApp::start(crate::common::stack()).await;
         let admin = app
             .create_user_with_role("v_py_tle", "pass1234", "admin")
             .await;
@@ -315,7 +315,7 @@ mod multi_language {
     async fn java_correct_gets_accepted() {
         require_real_sandbox();
 
-        let app = E2eTestApp::spawn().await;
+        let app = E2eTestApp::start(crate::common::stack()).await;
         let admin = app
             .create_user_with_role("v_java_ac", "pass1234", "admin")
             .await;
@@ -344,7 +344,7 @@ mod stress {
     async fn twenty_parallel_submissions_all_complete() {
         require_real_sandbox();
 
-        let app = E2eTestApp::spawn().await;
+        let app = E2eTestApp::start(crate::common::stack()).await;
         let admin = app
             .create_user_with_role("v_stress_admin", "pass1234", "admin")
             .await;
@@ -429,7 +429,7 @@ mod stress {
     async fn mixed_languages_parallel() {
         require_real_sandbox();
 
-        let app = E2eTestApp::spawn().await;
+        let app = E2eTestApp::start(crate::common::stack()).await;
         let admin = app
             .create_user_with_role("v_mixed_admin", "pass1234", "admin")
             .await;

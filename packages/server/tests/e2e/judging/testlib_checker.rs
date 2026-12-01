@@ -126,7 +126,7 @@ async fn upload_checker(app: &E2eTestApp, problem_id: i32, token: &str, checker:
 async fn a_checker_source_lives_in_the_namespace_its_checker_plugin_declares() {
     use sea_orm::{ConnectionTrait, DbBackend, Statement};
 
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app
         .create_user_with_role("v_checker_source_admin", "pass1234", "admin")
         .await;
@@ -192,7 +192,7 @@ async fn a_checker_source_lives_in_the_namespace_its_checker_plugin_declares() {
 /// holds clears.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_checker_source_write_rechecks_the_config_issues_flag() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app
         .create_user_with_role("v_checker_issues_admin", "pass1234", "admin")
         .await;
@@ -220,7 +220,7 @@ async fn a_checker_source_write_rechecks_the_config_issues_flag() {
 /// plugin's problem-scoped config.
 #[tokio::test(flavor = "multi_thread")]
 async fn testlib_checker_judges_via_problem_config() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app
         .create_user_with_role("v_testlib_admin", "pass1234", "admin")
         .await;
@@ -320,7 +320,7 @@ int main(int argc, char* argv[]) {
 /// judgement id to quote.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_crashing_checker_stands_as_checker_failed_once_with_its_signal_for_staff_only() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app
         .create_user_with_role("crash_checker_admin", "pass1234", "admin")
         .await;

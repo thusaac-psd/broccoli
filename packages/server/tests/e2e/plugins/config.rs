@@ -4,7 +4,7 @@ use crate::common::E2eTestApp;
 
 #[tokio::test(flavor = "multi_thread")]
 async fn set_and_get_problem_scope_config() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
 
     let admin = app
         .create_user_with_role("cfg_admin1", "password", "admin")
@@ -39,7 +39,7 @@ async fn set_and_get_problem_scope_config() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn set_and_get_contest_scope_config() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
 
     let admin = app
         .create_user_with_role("cfg_admin2", "password", "admin")
@@ -69,7 +69,7 @@ async fn set_and_get_contest_scope_config() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn set_and_get_contest_problem_scope_config() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
 
     let admin = app
         .create_user_with_role("cfg_admin3", "password", "admin")
@@ -106,7 +106,7 @@ async fn set_and_get_contest_problem_scope_config() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn delete_config_removes_it() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
 
     let admin = app
         .create_user_with_role("cfg_admin4", "password", "admin")
@@ -141,7 +141,7 @@ async fn delete_config_removes_it() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn list_config_shows_all_namespaces() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
 
     let admin = app
         .create_user_with_role("cfg_admin5", "password", "admin")
@@ -194,7 +194,7 @@ async fn list_config_shows_all_namespaces() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn config_for_nonexistent_problem_returns_404() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
 
     let admin = app
         .create_user_with_role("cfg_admin6", "password", "admin")
@@ -216,7 +216,7 @@ async fn config_for_nonexistent_problem_returns_404() {
 /// it an issue there, and saving the config again is not refused for it.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_problem_added_to_a_contest_shows_the_contest_config_it_outgrows() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app
         .create_user_with_role("cfg_contest_issues_admin", "password", "admin")
         .await;
@@ -275,7 +275,7 @@ async fn a_problem_added_to_a_contest_shows_the_contest_config_it_outgrows() {
 /// Only staff who manage contests read a contest's config issues.
 #[tokio::test(flavor = "multi_thread")]
 async fn contest_config_issues_need_contest_manage() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app
         .create_user_with_role("cfg_contest_issues_owner", "password", "admin")
         .await;
@@ -300,7 +300,7 @@ async fn contest_config_issues_need_contest_manage() {
 /// and a narrower scope switched off leaves the plugin-wide config in place.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_contest_problem_form_inherits_what_the_plugin_reads() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app
         .create_user_with_role("cfg_cascade_admin", "password", "admin")
         .await;
@@ -408,7 +408,7 @@ fn cascade_of<'a>(
 /// out.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_cascade_shows_only_the_scopes_its_caller_may_read() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let (admin, problem_id, contest_id) = configured_everywhere(&app, "cascade_access_admin").await;
     let organizer = app
         .create_user_with_permissions("cascade_organizer", "password", &["contest:manage"])
@@ -484,7 +484,7 @@ async fn a_cascade_shows_only_the_scopes_its_caller_may_read() {
 /// form unchanged leaves a print station able to sign in.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_secret_config_field_is_never_read_back_and_survives_an_unchanged_save() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let (admin, problem_id, contest_id) = configured_everywhere(&app, "secret_admin").await;
     let station_works = || async {
         app.client
@@ -542,7 +542,7 @@ async fn a_secret_config_field_is_never_read_back_and_survives_an_unchanged_save
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_config_write_that_leaves_the_toggle_out_keeps_it() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app
         .create_user_with_role("cfg_toggle_admin", "password", "admin")
         .await;
@@ -593,7 +593,7 @@ async fn a_bundle_withholds_a_secret_config_field() {
     }
     let stations = json!({ "config": { "stations": [{ "name": "desk", "token": TOKEN }] } });
 
-    let source = E2eTestApp::spawn().await;
+    let source = E2eTestApp::start(crate::common::stack()).await;
     let admin = source
         .create_user_with_role("bundle_secret_admin", "password", "admin")
         .await;
@@ -630,7 +630,7 @@ async fn a_bundle_withholds_a_secret_config_field() {
         "restored over its source, the stored token stays"
     );
 
-    let target = E2eTestApp::spawn().await;
+    let target = E2eTestApp::start(crate::common::stack()).await;
     target
         .import_bundle(&archive, ImportOptions::default())
         .await;
@@ -659,7 +659,7 @@ async fn a_bundle_withholds_a_secret_config_field() {
 /// stored token its ref keeps.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_secret_stays_with_its_item_through_delete_insert_and_reorder() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app
         .create_user_with_role("secret_items_admin", "password", "admin")
         .await;

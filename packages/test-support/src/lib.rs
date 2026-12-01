@@ -1,12 +1,27 @@
-//! Shared harness for the server's `tests/integration` and `tests/e2e` trees.
+//! The shared test harness: the server's `tests/integration` and `tests/e2e`
+//! trees and every plugin's own end-to-end tests (`plugins/<plugin>/e2e`)
+//! build on it.
 //!
-//! Cargo builds each test tree as its own binary, which is why the two
-//! harnesses were forked; this dev-dependency is the one place their shared
-//! infrastructure lives: the per-process Postgres and Redis containers, the
-//! migrated and seeded `template_test` database every test database is cloned
-//! from, the admin connection that clones it, the database clock tests
-//! advance ([`DbClock`]), pool teardown, and the HTTP response wrapper. Each tree keeps its own app fixture (`TestApp`,
-//! `E2eTestApp`) and re-exports what it needs from here.
+//! It holds the per-process Postgres and Redis containers, the migrated and
+//! seeded `template_test` database every test database is cloned from, the
+//! admin connection that clones it, the database clock tests advance
+//! ([`DbClock`]), pool teardown, the HTTP response wrapper, and the
+//! end-to-end app ([`e2e::E2eTestApp`]): a server and its workers booted in
+//! process with a chosen plugin set and sandbox backend. The integration tree
+//! keeps its own app fixture (`TestApp`) and re-exports what it needs.
+
+pub mod app;
+pub mod e2e;
+
+/// What a plugin-less test server registers in place of plugins, under the
+/// stand-in plugin id, so problems and contests can be created. Nothing they
+/// name judges: the stand-in's functions answer without running anything.
+pub mod stand_in {
+    pub const PLUGIN: &str = "stand-in";
+    pub const CONTEST_TYPE: &str = "standard";
+    pub const PROBLEM_TYPE: &str = "standard";
+    pub const CHECKER_FORMATS: [&str; 3] = ["exact", "lines", "none"];
+}
 
 use common::db::DatabaseConnection;
 use std::sync::{Arc, Mutex as StdMutex, OnceLock};

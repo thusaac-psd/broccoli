@@ -94,7 +94,7 @@ async fn seed_ioi_submission(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn ioi_contest_type_registered() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
 
     let admin = app
         .create_user_with_role("ioi_admin1", "password", "admin")
@@ -107,7 +107,7 @@ async fn ioi_contest_type_registered() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn ioi_scoreboard_reflects_judged_submission() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
 
     let admin = app
         .create_user_with_role("ioi_admin3", "password", "admin")
@@ -147,7 +147,7 @@ async fn ioi_scoreboard_reflects_judged_submission() {
 /// submission shows it in flight) leaves the cell at the last standing score.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_retryable_system_error_leaves_the_last_standing_score_on_the_board() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app
         .create_user_with_role("ioi_standing_admin", "password", "admin")
         .await;
@@ -201,7 +201,7 @@ async fn a_retryable_system_error_leaves_the_last_standing_score_on_the_board() 
 /// every submission stands.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_board_stays_live_after_the_end_until_every_submission_stands() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app
         .create_user_with_role("ioi_live_admin", "password", "admin")
         .await;
@@ -270,7 +270,7 @@ async fn a_board_stays_live_after_the_end_until_every_submission_stands() {
 /// ranks or score order to read them from. Staff still see every score.
 #[tokio::test(flavor = "multi_thread")]
 async fn ioi_feedback_none_withholds_every_score_on_the_scoreboard() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app
         .create_user_with_role("ioi_none_board_admin", "password", "admin")
         .await;
@@ -349,7 +349,7 @@ async fn ioi_feedback_none_withholds_every_score_on_the_scoreboard() {
 /// same rule.
 #[tokio::test(flavor = "multi_thread")]
 async fn ioi_feedback_none_shows_a_submissions_scores_only_by_token_or_after_the_contest() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app
         .create_user_with_role("ioi_none_scores_admin", "password", "admin")
         .await;
@@ -535,7 +535,7 @@ async fn judged_sum_best_subtask_submission(
 /// route and by the sum-best-subtask scoreboard, are the ones judging gave it.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_judged_ioi_submission_reads_back_the_subtask_scores_it_was_judged_with() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let (admin, contest_id, _, sub_id) =
         judged_sum_best_subtask_submission(&app, "ioi_readback").await;
 
@@ -576,7 +576,7 @@ async fn a_judged_ioi_submission_reads_back_the_subtask_scores_it_was_judged_wit
 /// the applied judgement's 100 points, not nothing.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_applied_earlier_judgement_scores_what_it_was_judged_with() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let (admin, contest_id, _, sub_id) =
         judged_sum_best_subtask_submission(&app, "ioi_applied").await;
     let first = current_judgement(&app, sub_id).await;
@@ -640,7 +640,7 @@ async fn an_applied_earlier_judgement_scores_what_it_was_judged_with() {
 /// total was made of, never the stored total beside a rescoring.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_judgements_subtask_scores_are_the_ones_it_was_scored_with_after_the_config_changes() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let (admin, contest_id, problem_id, sub_id) =
         judged_sum_best_subtask_submission(&app, "ioi_config_changed").await;
 
@@ -732,7 +732,7 @@ async fn a_judgements_subtask_scores_are_the_ones_it_was_scored_with_after_the_c
 /// never credited to it.
 #[tokio::test(flavor = "multi_thread")]
 async fn ratios_a_lost_attempt_stored_are_not_credited_to_the_judgement_that_stands() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let (admin, contest_id, _, sub_id) =
         judged_sum_best_subtask_submission(&app, "ioi_lost_attempt").await;
 
@@ -790,7 +790,7 @@ async fn ratios_a_lost_attempt_stored_are_not_credited_to_the_judgement_that_sta
 /// of the non-sample test points and a perfect solution reads as full marks.
 #[tokio::test(flavor = "multi_thread")]
 async fn ioi_scoreboard_max_score_leaves_out_samples_like_scoring_does() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app
         .create_user_with_role("ioi_max_admin", "password", "admin")
         .await;
@@ -822,7 +822,7 @@ async fn ioi_scoreboard_max_score_leaves_out_samples_like_scoring_does() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn ioi_feedback_filter_redacts_judgement_history() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
 
     let admin = app
         .create_user_with_role("ioi_admin_history", "password", "admin")
@@ -972,7 +972,7 @@ async fn ioi_feedback_filter_redacts_judgement_history() {
 // plausible problem-setter or judge role -- sees the judgement unredacted.
 #[tokio::test(flavor = "multi_thread")]
 async fn ioi_feedback_organiser_without_submission_view_all_sees_unredacted_judgement() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
 
     let admin = app
         .create_user_with_role("ioi_manage_admin", "password", "admin")
@@ -1115,7 +1115,7 @@ async fn ioi_feedback_organiser_without_submission_view_all_sees_unredacted_judg
 // the judgement's terminal `status`.
 #[tokio::test(flavor = "multi_thread")]
 async fn ioi_feedback_filter_subtask_scores_redacts_per_test_case_verdict() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
 
     let admin = app
         .create_user_with_role("ioi_admin_history2", "password", "admin")
@@ -1260,7 +1260,7 @@ async fn ioi_feedback_filter_subtask_scores_redacts_per_test_case_verdict() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn ioi_contest_config_scoring_mode() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
 
     let admin = app
         .create_user_with_role("ioi_admin5", "password", "admin")
@@ -1308,7 +1308,7 @@ async fn ioi_contest_config_scoring_mode() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn ioi_scoreboard_visibility_config_can_show_all_viewers_during_contest() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
 
     let admin = app
         .create_user_with_role("ioi_admin6", "password", "admin")
@@ -1513,7 +1513,7 @@ async fn ioi_scoreboard_visibility_config_can_show_all_viewers_during_contest() 
 
 #[tokio::test(flavor = "multi_thread")]
 async fn ioi_scoreboard_uses_time_taken_as_score_tiebreaker() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
 
     let admin = app
         .create_user_with_role("ioi_time_admin", "password", "admin")
@@ -1757,7 +1757,7 @@ struct HeldJudging {
 }
 
 async fn held_judging() -> HeldJudging {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app
         .create_user_with_role("ioi_disable_admin", "password", "admin")
         .await;
@@ -2051,7 +2051,7 @@ async fn post_test_case(
 /// field and nothing is stored.
 #[tokio::test(flavor = "multi_thread")]
 async fn ioi_task_config_naming_a_missing_test_case_is_stored_with_its_issue() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app
         .create_user_with_role("ioi_validate_admin", "password", "admin")
         .await;
@@ -2164,7 +2164,7 @@ fn assert_s2_issue(issues: &serde_json::Value, contest_id: i32, problem_id: i32)
 /// config issues then list the config.
 #[tokio::test(flavor = "multi_thread")]
 async fn renaming_a_test_case_a_config_names_is_refused_until_confirmed() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app
         .create_user_with_role("ioi_rename_admin", "password", "admin")
         .await;
@@ -2203,7 +2203,7 @@ async fn renaming_a_test_case_a_config_names_is_refused_until_confirmed() {
 /// commits once confirmed.
 #[tokio::test(flavor = "multi_thread")]
 async fn deleting_a_test_case_a_config_names_is_refused_until_confirmed() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app
         .create_user_with_role("ioi_delete_admin", "password", "admin")
         .await;
@@ -2235,7 +2235,7 @@ async fn deleting_a_test_case_a_config_names_is_refused_until_confirmed() {
 /// for it.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_test_data_edit_that_breaks_no_config_needs_no_confirmation() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app
         .create_user_with_role("ioi_harmless_admin", "password", "admin")
         .await;
@@ -2271,7 +2271,7 @@ async fn a_test_data_edit_that_breaks_no_config_needs_no_confirmation() {
 /// `force` adds it with the issue listed.
 #[tokio::test(flavor = "multi_thread")]
 async fn adding_a_case_worth_points_no_subtask_names_asks_for_confirmation() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app
         .create_user_with_role("ioi_uncounted_admin", "password", "admin")
         .await;
@@ -2307,7 +2307,7 @@ async fn adding_a_case_worth_points_no_subtask_names_asks_for_confirmation() {
 /// judging.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_judgement_made_while_a_config_has_issues_is_marked() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app
         .create_user_with_role("ioi_honest_admin", "password", "admin")
         .await;
@@ -2377,7 +2377,7 @@ async fn a_judgement_made_while_a_config_has_issues_is_marked() {
 /// again, and a reload corrects a flag that went stale.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_plugin_change_rechecks_the_config_issues_of_the_problems_it_configures() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app
         .create_user_with_role("ioi_lifecycle_issues_admin", "password", "admin")
         .await;
@@ -2420,7 +2420,7 @@ async fn a_plugin_change_rechecks_the_config_issues_of_the_problems_it_configure
 /// contest, both ways.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_contest_config_write_rechecks_the_config_issues_of_its_problems() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app
         .create_user_with_role("ioi_contest_issues_admin", "password", "admin")
         .await;
@@ -2484,7 +2484,7 @@ async fn ioi_problem_with_a_config_issue(app: &E2eTestApp, admin: &str) -> (i32,
 /// an issue only they had goes with them, and so does the flag.
 #[tokio::test(flavor = "multi_thread")]
 async fn removing_a_contest_problem_clears_the_config_issues_its_configs_had() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app
         .create_user_with_role("ioi_remove_issues_admin", "password", "admin")
         .await;
@@ -2511,7 +2511,7 @@ async fn removing_a_contest_problem_clears_the_config_issues_its_configs_had() {
 /// way.
 #[tokio::test(flavor = "multi_thread")]
 async fn bulk_removing_contest_problems_clears_the_config_issues_their_configs_had() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app
         .create_user_with_role("ioi_bulk_issues_admin", "password", "admin")
         .await;
@@ -2532,7 +2532,7 @@ async fn bulk_removing_contest_problems_clears_the_config_issues_their_configs_h
 /// so the flag those configs set clears.
 #[tokio::test(flavor = "multi_thread")]
 async fn deleting_a_contest_clears_the_config_issues_its_configs_had() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app
         .create_user_with_role("ioi_contest_delete_issues_admin", "password", "admin")
         .await;
@@ -2551,7 +2551,7 @@ async fn deleting_a_contest_clears_the_config_issues_its_configs_had() {
 /// stored config, both ways.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_server_start_rechecks_the_config_issues_of_every_configured_problem() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app
         .create_user_with_role("ioi_start_issues_admin", "password", "admin")
         .await;
@@ -2589,7 +2589,7 @@ fn task_issue_keys(issues: &serde_json::Value, contest_id: i32, problem_id: i32)
 /// the issue clears once the data is ready.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_ioi_problem_with_nothing_to_judge_is_a_config_issue_with_no_config_stored() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app
         .create_user_with_role("ioi_unready_admin", "password", "admin")
         .await;
@@ -2693,7 +2693,7 @@ async fn an_ioi_problem_with_nothing_to_judge_is_a_config_issue_with_no_config_s
 async fn a_config_write_is_checked_against_test_data_a_concurrent_change_commits() {
     use sea_orm::{ConnectionTrait, DbBackend, Statement, TransactionTrait};
 
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app
         .create_user_with_role("ioi_locked_write_admin", "password", "admin")
         .await;

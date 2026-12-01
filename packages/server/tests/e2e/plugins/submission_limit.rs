@@ -49,7 +49,7 @@ async fn seed_counted_submission(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn limit_rejects_after_max_submissions() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
 
     let admin = app
         .create_user_with_role("sl_admin1", "password", "admin")
@@ -119,7 +119,7 @@ async fn limit_rejects_after_max_submissions() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn limit_zero_means_unlimited() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
 
     let admin = app
         .create_user_with_role("sl_admin2", "password", "admin")
@@ -183,7 +183,7 @@ async fn limit_zero_means_unlimited() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn limit_status_endpoint_shows_remaining() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
 
     let admin = app
         .create_user_with_role("sl_admin3", "password", "admin")
@@ -246,7 +246,7 @@ async fn limit_status_endpoint_shows_remaining() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn different_problems_have_independent_limits() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
 
     let admin = app
         .create_user_with_role("sl_admin4", "password", "admin")
@@ -321,7 +321,7 @@ async fn different_problems_have_independent_limits() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn different_users_have_independent_limits() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
 
     let admin = app
         .create_user_with_role("sl_admin5", "password", "admin")
@@ -380,7 +380,7 @@ async fn limit_rejects_concurrent_submissions_race() {
     // connections at once. Size the pool for 2 x N (plus slack) so the pool
     // itself never becomes the bottleneck - otherwise concurrent requests fail
     // with a "connection pool timed out" 500 unrelated to the gate.
-    let app = E2eTestApp::spawn_with_db_pool(2 * N as u32 + 8).await;
+    let app = E2eTestApp::start(crate::common::stack().db_pool(2 * N as u32 + 8)).await;
 
     let admin = app
         .create_user_with_role("sl_admin_race", "password", "admin")
@@ -584,7 +584,7 @@ async fn submit(app: &E2eTestApp, token: &str, problem_id: i32, contest_id: i32)
 /// attempt timeout has passed it frees its slot.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_reservation_without_a_submission_frees_its_slot_once_it_expires() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let (token, uid, problem_id, contest_id) = limited_problem(&app, "expired", 1).await;
     let attempt = "00000000-0000-4000-8000-000000000001";
     seed_reservation(&app, (uid, problem_id, contest_id), attempt, -1).await;
@@ -595,7 +595,7 @@ async fn a_reservation_without_a_submission_frees_its_slot_once_it_expires() {
 /// committed, however long the create takes.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_live_reservation_holds_its_slot() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let (token, uid, problem_id, contest_id) = limited_problem(&app, "live", 1).await;
     let attempt = "00000000-0000-4000-8000-000000000002";
     seed_reservation(&app, (uid, problem_id, contest_id), attempt, 60).await;
@@ -606,7 +606,7 @@ async fn a_live_reservation_holds_its_slot() {
 /// counted even when no reservation of it survives.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_committed_submission_consumes_a_slot() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let (token, _uid, problem_id, contest_id) = limited_problem(&app, "committed", 1).await;
     seed_counted_submission(&app, "sl_user_committed", problem_id, contest_id).await;
     assert_eq!(submit(&app, &token, problem_id, contest_id).await, 429);
@@ -618,7 +618,7 @@ async fn a_committed_submission_consumes_a_slot() {
 /// one slot, and the next attempt the cooldown passes takes it.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_attempt_a_later_hook_rejects_releases_its_slot() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app
         .create_user_with_role("sl_release_admin", "password", "admin")
         .await;

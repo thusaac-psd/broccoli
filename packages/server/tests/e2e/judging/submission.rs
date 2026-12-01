@@ -7,7 +7,7 @@ use crate::common::{E2eTestApp, require_real_sandbox};
 async fn submission_reaches_terminal_state() {
     require_real_sandbox();
 
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app
         .create_user_with_role("sub_admin1", "pass1234", "admin")
         .await;
@@ -33,7 +33,7 @@ async fn submission_reaches_terminal_state() {
 async fn submission_has_test_case_results_when_judged() {
     require_real_sandbox();
 
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app
         .create_user_with_role("sub_admin2", "pass1234", "admin")
         .await;
@@ -70,7 +70,7 @@ async fn submission_has_test_case_results_when_judged() {
 async fn submission_status_transitions_observed() {
     require_real_sandbox();
 
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app
         .create_user_with_role("sub_admin3", "pass1234", "admin")
         .await;
@@ -118,7 +118,7 @@ async fn submission_status_transitions_observed() {
 async fn contest_submission_reaches_terminal_state() {
     require_real_sandbox();
 
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app
         .create_user_with_role("csub_admin1", "pass1234", "admin")
         .await;
@@ -151,7 +151,7 @@ async fn contest_submission_reaches_terminal_state() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn rejudge_resets_to_pending_then_reaches_terminal() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app
         .create_user_with_role("rejudge_admin1", "pass1234", "admin")
         .await;
@@ -192,7 +192,7 @@ async fn rejudge_resets_to_pending_then_reaches_terminal() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn bulk_rejudge_resets_multiple_submissions() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app
         .create_user_with_role("bulk_admin1", "pass1234", "admin")
         .await;
@@ -259,7 +259,7 @@ async fn bulk_rejudge_resets_multiple_submissions() {
 async fn multiple_test_cases_all_get_results() {
     require_real_sandbox();
 
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app
         .create_user_with_role("multi_tc_admin1", "pass1234", "admin")
         .await;
@@ -311,7 +311,7 @@ async fn multiple_test_cases_all_get_results() {
 async fn submission_judges_blob_backed_testcase_input_and_expected_output() {
     require_real_sandbox();
 
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app
         .create_user_with_role("blob_tc_admin1", "pass1234", "admin")
         .await;
@@ -344,7 +344,7 @@ int main() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn concurrent_submissions_all_complete() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app
         .create_user_with_role("conc_admin1", "pass1234", "admin")
         .await;
@@ -391,10 +391,10 @@ fn assert_accepted(res: &test_support::TestResponse) {
 /// healthy worker every submission is judged there on its first attempt.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_worker_without_platform_tools_leaves_every_submission_to_one_that_has_them() {
-    let app = E2eTestApp::spawn_with_workers(vec![
+    let app = E2eTestApp::start(crate::common::stack().workers(vec![
         E2eTestApp::platform_tools_dir(),
         Some(E2eTestApp::empty_tools_dir()),
-    ])
+    ]))
     .await;
     let admin = app
         .create_user_with_role("no_tools_admin", "pass1234", "admin")
@@ -427,7 +427,7 @@ async fn a_worker_without_platform_tools_leaves_every_submission_to_one_that_has
 #[tokio::test(flavor = "multi_thread")]
 async fn a_lone_worker_without_platform_tools_leaves_submissions_queued_until_it_has_them() {
     let tools = E2eTestApp::empty_tools_dir();
-    let app = E2eTestApp::spawn_with_workers(vec![Some(tools.clone())]).await;
+    let app = E2eTestApp::start(crate::common::stack().workers(vec![Some(tools.clone())])).await;
     let admin = app
         .create_user_with_role("lone_no_tools_admin", "pass1234", "admin")
         .await;
@@ -485,7 +485,7 @@ async fn a_judgement_whose_last_capable_worker_loses_a_tool_mid_run_shows_only_i
         }
     };
     restore();
-    let app = E2eTestApp::spawn_with_workers(vec![Some(tools.clone())]).await;
+    let app = E2eTestApp::start(crate::common::stack().workers(vec![Some(tools.clone())])).await;
     let admin = app
         .create_user_with_role("lost_tool_admin", "pass1234", "admin")
         .await;
@@ -574,7 +574,7 @@ async fn a_judgement_whose_last_capable_worker_loses_a_tool_mid_run_shows_only_i
 /// as Accepted, whatever the source.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_problem_without_test_cases_refuses_its_submissions_at_once() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app
         .create_user_with_role("no_tests_admin", "pass1234", "admin")
         .await;

@@ -2,7 +2,7 @@ use crate::common::E2eTestApp;
 
 #[tokio::test(flavor = "multi_thread")]
 async fn admin_can_list_loaded_plugins() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
 
     let admin = app
         .create_user_with_role("pa_admin1", "password", "admin")
@@ -38,7 +38,7 @@ async fn admin_can_list_loaded_plugins() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn admin_can_get_plugin_details() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
 
     let admin = app
         .create_user_with_role("pa_admin2", "password", "admin")
@@ -57,7 +57,7 @@ async fn admin_can_get_plugin_details() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn non_admin_cannot_access_plugin_admin() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
 
     let user = app.create_authenticated_user("pa_user3", "password").await;
 
@@ -68,7 +68,7 @@ async fn non_admin_cannot_access_plugin_admin() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn plugin_proxy_routes_to_plugin() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
 
     let admin = app
         .create_user_with_role("pa_admin4", "password", "admin")
@@ -96,7 +96,7 @@ async fn plugin_proxy_routes_to_plugin() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn nonexistent_plugin_proxy_returns_404() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
 
     let user = app.create_authenticated_user("pa_user5", "password").await;
 
@@ -115,7 +115,7 @@ async fn nonexistent_plugin_proxy_returns_404() {
 /// of its pack goes until it is enabled again.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_disabled_plugin_keeps_its_name_and_description_in_every_language() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app
         .create_user_with_role("i18n_disable_admin", "password", "admin")
         .await;

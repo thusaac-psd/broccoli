@@ -20,7 +20,7 @@ const NAMED_BY_PACKS: [(Provided, &str); 3] = [
 /// ships, so no picker or page shows a raw key in any language.
 #[tokio::test(flavor = "multi_thread")]
 async fn every_key_a_shipped_plugin_provides_is_named_in_every_pack_it_ships() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let state = app.state();
     let loaded = Loaded::here(&state.registries).await;
     let registry = state.plugins.get_registry().read().unwrap();

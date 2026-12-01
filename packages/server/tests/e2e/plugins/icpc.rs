@@ -177,7 +177,7 @@ async fn seed_icpc_standings_state(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn icpc_contest_type_registered() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
 
     let admin = app
         .create_user_with_role("icpc_admin1", "password", "admin")
@@ -190,7 +190,7 @@ async fn icpc_contest_type_registered() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn icpc_standings_reflects_judged_submission() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
 
     let admin = app
         .create_user_with_role("icpc_admin3", "password", "admin")
@@ -238,7 +238,7 @@ async fn icpc_standings_reflects_judged_submission() {
 // an organizer (`contest:manage`) must see everyone's.
 #[tokio::test(flavor = "multi_thread")]
 async fn icpc_standings_private_by_default_restricts_each_contestant_to_their_own_row() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
 
     let admin = app
         .create_user_with_role("icpc_priv_admin", "password", "admin")
@@ -333,7 +333,7 @@ async fn icpc_standings_private_by_default_restricts_each_contestant_to_their_ow
 // the flag (not some other factor) is what differentiates the two outcomes.
 #[tokio::test(flavor = "multi_thread")]
 async fn icpc_standings_public_standings_true_shows_every_contestant_their_row() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
 
     let admin = app
         .create_user_with_role("icpc_pub_admin", "password", "admin")
@@ -405,7 +405,7 @@ async fn icpc_standings_public_standings_true_shows_every_contestant_their_row()
 
 #[tokio::test(flavor = "multi_thread")]
 async fn icpc_standings_uses_current_judgements_instead_of_stale_storage() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
 
     let admin = app
         .create_user_with_role("icpc_admin_rejudge1", "password", "admin")
@@ -464,7 +464,7 @@ async fn icpc_standings_uses_current_judgements_instead_of_stale_storage() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn icpc_standings_uses_submission_time_for_accept_penalty() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
 
     let admin = app
         .create_user_with_role("icpc_admin_rejudge2", "password", "admin")
@@ -534,7 +534,7 @@ async fn icpc_standings_uses_submission_time_for_accept_penalty() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn icpc_contest_info_returns_metadata() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
 
     let admin = app
         .create_user_with_role("icpc_admin4", "password", "admin")
@@ -560,7 +560,7 @@ async fn icpc_contest_info_returns_metadata() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn icpc_config_penalty_minutes() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
 
     let admin = app
         .create_user_with_role("icpc_admin5", "password", "admin")
@@ -665,7 +665,7 @@ async fn open_icpc_freeze_window(
 // the shape of `ioi_feedback_filter_redacts_judgement_history`.
 #[tokio::test(flavor = "multi_thread")]
 async fn icpc_scoreboard_freeze_redacts_peer_submission_but_not_owner_or_organizer() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
 
     let admin = app
         .create_user_with_role("icpc_freeze_admin", "password", "admin")
@@ -909,7 +909,7 @@ async fn icpc_scoreboard_freeze_redacts_peer_submission_but_not_owner_or_organiz
 /// off the status column, a `?status=` filter or the sort order.
 #[tokio::test(flavor = "multi_thread")]
 async fn icpc_freeze_hides_a_peer_submission_status_from_lists_filters_and_sorts() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app
         .create_user_with_role("icpc_status_admin", "password", "admin")
         .await;
@@ -1029,7 +1029,7 @@ async fn icpc_freeze_hides_a_peer_submission_status_from_lists_filters_and_sorts
 #[ignore = "judges real programs in isolate; the sandbox CI job runs it (see common::require_real_sandbox)"]
 async fn icpc_short_circuits_after_first_wrong_answer() {
     require_real_sandbox();
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
 
     let admin = app
         .create_user_with_role("icpc_short_admin1", "password", "admin")
@@ -1122,7 +1122,7 @@ async fn judge_icpc_contest_solution(
     contest_name: &str,
     code: &str,
 ) -> (E2eTestApp, i32) {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app
         .create_user_with_role(&format!("{prefix}_admin"), "pass1234", "admin")
         .await;
@@ -1203,7 +1203,7 @@ async fn icpc_contest_wrong_answer_through_detached_driver() {
 /// stops once the reveal shows the final results.
 #[tokio::test(flavor = "multi_thread")]
 async fn icpc_a_frozen_board_stays_live_after_the_end_until_it_is_revealed() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app
         .create_user_with_role("icpc_live_admin", "password", "admin")
         .await;

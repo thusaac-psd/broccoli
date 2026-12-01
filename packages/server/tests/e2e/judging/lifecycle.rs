@@ -44,7 +44,7 @@ async fn seed_contest_submission(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn icpc_contest_full_lifecycle() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app
         .create_user_with_role("icpc_lc_admin", "pass1234", "admin")
         .await;
@@ -125,7 +125,7 @@ async fn icpc_contest_full_lifecycle() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn ioi_contest_full_lifecycle() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app
         .create_user_with_role("ioi_lc_admin", "pass1234", "admin")
         .await;
@@ -205,7 +205,7 @@ async fn ioi_contest_full_lifecycle() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn mixed_contest_with_multiple_problems_and_contestants() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app
         .create_user_with_role("mixed_lc_admin", "pass1234", "admin")
         .await;
@@ -361,7 +361,7 @@ async fn problem_with_checker_format(
 #[tokio::test(flavor = "multi_thread")]
 async fn a_submission_whose_plugin_is_loaded_nowhere_is_refused_until_one_loads_it() {
     use sea_orm::{ConnectionTrait, DbBackend, Statement};
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app
         .create_user_with_role("nowhere_admin", "pass1234", "admin")
         .await;
@@ -409,7 +409,7 @@ async fn a_submission_whose_plugin_is_loaded_nowhere_is_refused_until_one_loads_
 #[tokio::test(flavor = "multi_thread")]
 async fn a_contest_whose_plugin_is_loaded_nowhere_names_it_wherever_it_is_out() {
     use sea_orm::{ConnectionTrait, DbBackend, Statement};
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app
         .create_user_with_role("nowhere_ct_admin", "pass1234", "admin")
         .await;
@@ -483,7 +483,7 @@ async fn a_contest_whose_plugin_is_loaded_nowhere_names_it_wherever_it_is_out() 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_practice_type_whose_only_plugin_is_loaded_nowhere_names_it() {
     use sea_orm::{ConnectionTrait, DbBackend, Statement};
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app
         .create_user_with_role("nowhere_pt_admin", "pass1234", "admin")
         .await;
@@ -597,7 +597,7 @@ async fn peer_serving(app: &E2eTestApp, plugin_id: &str, contest_type: &str, lan
 #[tokio::test(flavor = "multi_thread")]
 async fn a_public_problem_reads_outside_its_contest_while_an_undeclaring_plugin_is_out() {
     use sea_orm::{ConnectionTrait, DbBackend, Statement};
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app
         .create_user_with_role("blind_practice_admin", "pass1234", "admin")
         .await;
@@ -655,7 +655,7 @@ async fn a_public_problem_reads_outside_its_contest_while_an_undeclaring_plugin_
 #[tokio::test(flavor = "multi_thread")]
 async fn a_hidden_problem_stays_blind_outside_its_contest_while_its_plugin_is_loaded_nowhere() {
     use sea_orm::{ConnectionTrait, DbBackend, Statement};
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app
         .create_user_with_role("blind_hidden_admin", "pass1234", "admin")
         .await;
@@ -716,7 +716,7 @@ async fn a_hidden_problem_stays_blind_outside_its_contest_while_its_plugin_is_lo
 #[tokio::test(flavor = "multi_thread")]
 async fn a_plugin_a_peer_serves_and_this_server_lacks_is_refused_by_name() {
     use sea_orm::{ConnectionTrait, DbBackend, Statement};
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app
         .create_user_with_role("peer_only_admin", "pass1234", "admin")
         .await;
@@ -808,7 +808,7 @@ async fn a_plugin_a_peer_serves_and_this_server_lacks_is_refused_by_name() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_practice_problem_reads_while_its_contest_plugin_is_loaded_nowhere() {
     use sea_orm::{ConnectionTrait, DbBackend, Statement};
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app
         .create_user_with_role("nowhere_read_admin", "pass1234", "admin")
         .await;
@@ -872,7 +872,7 @@ async fn a_practice_problem_reads_while_its_contest_plugin_is_loaded_nowhere() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_plugin_loaded_nowhere_is_named_by_its_recorded_name() {
     use sea_orm::{ConnectionTrait, DbBackend, Statement};
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     record_plugin_elsewhere(&app, "far-judge", false, "far-type", "far-lang").await;
     app.db
         .execute_raw(Statement::from_string(
@@ -897,7 +897,7 @@ async fn a_plugin_loaded_nowhere_is_named_by_its_recorded_name() {
 /// is judged once, never retried.
 #[tokio::test(flavor = "multi_thread")]
 async fn work_whose_key_no_plugin_provides_stands_at_once_naming_it() {
-    let app = E2eTestApp::spawn().await;
+    let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app
         .create_user_with_role("unprovided_admin", "pass1234", "admin")
         .await;
