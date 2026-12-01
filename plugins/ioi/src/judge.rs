@@ -775,7 +775,7 @@ mod tests {
     }
 
     #[test]
-    fn group_min_subtask_one_fail() {
+    fn all_or_nothing_subtask_one_partial() {
         let host = Host::mock();
         host.submission.add_test_case(1, 50.0);
         host.submission.add_test_case(2, 50.0);
@@ -808,7 +808,7 @@ mod tests {
             tcs,
             vec![SubtaskDef {
                 name: "All".into(),
-                scoring_method: SubtaskScoringMethod::GroupMin,
+                scoring_method: SubtaskScoringMethod::AllOrNothing,
                 max_score: 100.0,
                 test_cases: vec!["1".into(), "2".into()],
             }],
@@ -832,7 +832,7 @@ mod tests {
                 },
             ],
         );
-        // GroupMin: TC 2 has score 0.8, not 1.0 -> subtask = 0
+        // All or nothing: TC 2 scores 0.8, not 1.0, so the subtask scores 0.
         assert_eq!(host.submission.last_update().score, Some(0.0));
     }
 
