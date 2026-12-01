@@ -93,9 +93,10 @@ verdict itself.
 
 The contestant's own failure decides first, whenever it happens, even after
 the manager has its verdict and even when the manager fails after it. A copy
-that crashes or exits with a nonzero code gets Runtime Error, one that runs past
-its time limit gets Time Limit Exceeded, and one that runs past its memory limit
-gets Memory Limit Exceeded. Otherwise the manager's verdict stands.
+that crashes, kills itself with a signal (`SIGKILL` included) or exits with a
+nonzero code gets Runtime Error, one that runs past its time limit gets Time
+Limit Exceeded, and one that runs past its memory limit gets Memory Limit
+Exceeded. Otherwise the manager's verdict stands.
 
 * A contestant that forgets to flush its output waits for a reply that never
   comes and gets Time Limit Exceeded.
@@ -103,6 +104,9 @@ gets Memory Limit Exceeded. Otherwise the manager's verdict stands.
   ignores `-1` after too many queries and keeps writing, is stopped, and the
   manager's verdict stands. The manager ending never shows the contestant an
   end of input or a broken pipe first.
+* A contestant that writes faster than the manager reads waits for the
+  manager, in every language. In JavaScript this holds for
+  `fs.writeSync(1, ...)` and `process.stdout.write` alike.
 * A contestant that leaves before the interaction is over gets the verdict the
   manager gives, Wrong Answer when it scores nothing.
 
