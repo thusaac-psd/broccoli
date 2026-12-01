@@ -17,8 +17,11 @@
 //!
 //! A test case is outstanding from the moment its evaluate task starts until
 //! its verdict is delivered. [`TEST_CASES_PER_WORKER_SLOT`] of them per live
-//! slot, across the fleet, keeps every slot fed (one running, one queued
-//! behind it) without spawning a task per test case of a whole burst at once.
+//! slot, across the fleet, keeps every slot fed without spawning a task per
+//! test case of a whole burst at once: one running, the worker's read-ahead
+//! ([`common::worker::READ_AHEAD`]) waiting beside it, and one on its way, so
+//! the round trip between a result and the next dispatch, a WAN's to a remote
+//! lab, overlaps a run instead of following it.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -41,7 +44,7 @@ pub const SLOTS_REFRESH: Duration = Duration::from_secs(15);
 const EXPIRY_MARGIN: Duration = Duration::from_millis(100);
 
 /// Test cases outstanding at workers per live worker slot.
-pub const TEST_CASES_PER_WORKER_SLOT: u64 = 2;
+pub const TEST_CASES_PER_WORKER_SLOT: u64 = 1 + common::worker::READ_AHEAD as u64 + 1;
 
 #[derive(Default)]
 struct SlotsInner {
@@ -386,6 +389,7 @@ mod tests {
                     .map(|t| t.to_string())
                     .collect(),
             ),
+            database_connections: 0,
         }
     }
 
@@ -423,15 +427,18 @@ mod tests {
         let slots = WorkerSlots::default();
         let fanout = Fanout::with_floor(slots.clone(), 4, None);
         slots.observe(&[heartbeat(10, &[])], 3);
-        // 20 outstanding across the fleet, 7 per server rounded up.
-        assert_eq!(fanout.limit(), 7);
-        assert_eq!(slots.share(20), 7);
+        // Split three ways, each server's share rounded up.
+        let fleet = 10 * TEST_CASES_PER_WORKER_SLOT;
+        assert_eq!(fanout.limit(), fleet.div_ceil(3));
+        assert_eq!(slots.share(fleet), fleet.div_ceil(3));
     }
 
     #[tokio::test]
     async fn an_acquire_waits_for_a_release_at_the_limit() {
         let fanout = Fanout::with_floor(WorkerSlots::default(), 1, None);
-        let held: Vec<_> = futures::future::join_all((0..2).map(|_| fanout.acquire())).await;
+        let held: Vec<_> =
+            futures::future::join_all((0..TEST_CASES_PER_WORKER_SLOT).map(|_| fanout.acquire()))
+                .await;
         let waiter = parked(&fanout).await;
         assert!(!waiter.is_finished());
         drop(held);
@@ -443,12 +450,14 @@ mod tests {
     async fn more_live_slots_let_waiters_through() {
         let slots = WorkerSlots::default();
         let fanout = Fanout::with_floor(slots.clone(), 1, None);
-        let _held: Vec<_> = futures::future::join_all((0..2).map(|_| fanout.acquire())).await;
+        let _held: Vec<_> =
+            futures::future::join_all((0..TEST_CASES_PER_WORKER_SLOT).map(|_| fanout.acquire()))
+                .await;
         let waiter = parked(&fanout).await;
         assert!(!waiter.is_finished());
         slots.observe(&[heartbeat(4, &[])], 1);
         let _permit = waiter.await.unwrap();
-        assert_eq!(fanout.outstanding(), 3);
+        assert_eq!(fanout.outstanding(), TEST_CASES_PER_WORKER_SLOT + 1);
     }
 
     #[test]

@@ -344,6 +344,7 @@ const PRINT_JOB = {
 export const SYSTEM_OVERVIEW = {
   queue_state: 'reachable',
   workers_stale: false,
+  incompatible_workers: [],
   // A live worker that lacks a platform tool: the fleet takes no work.
   workers: [
     {
