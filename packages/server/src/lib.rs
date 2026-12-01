@@ -419,17 +419,20 @@ pub(crate) fn route_call() -> plugin_core::executor::CallOptions {
     request_call(plugin_core::admission::CallKind::Route, request_deadline())
 }
 
+/// Whether a request of `method` changes something: any method but `GET`,
+/// `HEAD` and `OPTIONS`.
+pub(crate) fn writes(method: &axum::http::Method) -> bool {
+    use axum::http::Method;
+    !matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS)
+}
+
 /// Records the request's deadline and whether it writes, for
 /// [`request_deadline`] and [`request_call`].
 async fn with_request_scope(
     request: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> axum::response::Response {
-    use axum::http::Method;
-    let writes = !matches!(
-        *request.method(),
-        Method::GET | Method::HEAD | Method::OPTIONS
-    );
+    let writes = writes(request.method());
     REQUEST_SCOPE
         .scope(
             RequestScope {

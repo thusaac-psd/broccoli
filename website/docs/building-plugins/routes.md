@@ -177,7 +177,9 @@ if req.is_shared() && board_is_private && req.is_signed_in() && !req.is_staff() 
 
 A shared answer shows the plugin's data as it was when it was computed, so a
 viewer sees it up to `max_age_ms` late. Pick the longest delay your page can
-show.
+show. A write one of your routes accepts, such as an organizer revealing a
+frozen board, makes the server that took it compute your shared answers again
+at once; other servers catch up within `max_age_ms`.
 
 ## Errors
 

@@ -224,6 +224,11 @@ async fn handle_plugin_request_impl(
     }
 
     let response = call(request).await?;
+    if crate::writes(&method) && StatusCode::from_u16(response.status).is_ok_and(|s| s.is_success())
+    {
+        // What the plugin's shared reads show may have changed.
+        state.shared_reads.forget_plugin(&plugin_id);
+    }
     if response.per_viewer {
         return Err(AppError::PluginFailed(PluginFailure::new(
             &plugin_id,

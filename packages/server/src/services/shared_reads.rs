@@ -18,7 +18,10 @@
 //! up to `max_age_ms` late. A config write anywhere clears every replica's
 //! plugin config cache ([`PluginConfigCache`]), and a shared answer is valid
 //! only in the config cache generation it was computed in, so a board made
-//! private stops being served at once.
+//! private stops being served at once. A write a plugin's own route accepts
+//! here (an organizer revealing a frozen board) forgets that plugin's
+//! answers on this replica ([`SharedReads::forget_plugin`]); other replicas
+//! serve theirs until they are `max_age_ms` old.
 //!
 //! Concurrent requests for one key wait for one computation instead of each
 //! running the handler: a poll burst at an expiry costs one call.
@@ -70,6 +73,8 @@ struct Cached {
     until: Instant,
     /// The plugin config cache generation it was computed in.
     generation: u64,
+    /// Its plugin's write epoch when the computation began.
+    epoch: u64,
 }
 
 type Slot = Arc<tokio::sync::Mutex<Option<Cached>>>;
@@ -78,6 +83,8 @@ type Slot = Arc<tokio::sync::Mutex<Option<Cached>>>;
 #[derive(Clone, Default)]
 pub struct SharedReads {
     slots: Arc<std::sync::Mutex<HashMap<[u8; 32], Slot>>>,
+    /// Per plugin, how many writes its routes accepted here.
+    epochs: Arc<std::sync::Mutex<HashMap<String, u64>>>,
 }
 
 impl SharedReads {
@@ -104,8 +111,10 @@ impl SharedReads {
         };
         let slot = self.slot(key(plugin, handler, request));
         let mut cached = slot.lock().await;
+        let epoch = self.epoch(plugin);
         if let Some(entry) = cached.as_ref()
             && entry.generation == generation
+            && entry.epoch == epoch
             && Instant::now() < entry.until
         {
             return Ok(entry.answer.clone());
@@ -115,8 +124,30 @@ impl SharedReads {
             answer: answer.clone(),
             until: Instant::now() + max_age,
             generation,
+            epoch,
         });
         Ok(answer)
+    }
+
+    /// Forget `plugin`'s answers: a route of it accepted a write, which may
+    /// change what they show. A computation already running when it is
+    /// forgotten is not served afterwards either.
+    pub fn forget_plugin(&self, plugin: &str) {
+        *self
+            .epochs
+            .lock()
+            .expect("shared read epochs are never poisoned")
+            .entry(plugin.to_owned())
+            .or_default() += 1;
+    }
+
+    fn epoch(&self, plugin: &str) -> u64 {
+        self.epochs
+            .lock()
+            .expect("shared read epochs are never poisoned")
+            .get(plugin)
+            .copied()
+            .unwrap_or(0)
     }
 
     /// Forget every answer: each key is computed again on its next request.
@@ -315,6 +346,40 @@ mod tests {
         assert_ne!(second, first);
         assert_ne!(read(Some(1)).await, second, "a config change clears it");
         assert_eq!(calls.load(Ordering::SeqCst), 3);
+    }
+
+    /// A write a plugin's route accepted forgets that plugin's answers and
+    /// no other's.
+    #[tokio::test(start_paused = true)]
+    async fn a_plugins_write_forgets_its_answers_alone() {
+        let reads = SharedReads::default();
+        let request = shared_request(&full_request(None));
+        let calls = AtomicUsize::new(0);
+        let read = |plugin: &'static str| {
+            let (reads, request, calls) = (&reads, &request, &calls);
+            async move {
+                reads
+                    .get_or_compute::<(), _>(
+                        plugin,
+                        "h",
+                        request,
+                        Duration::from_secs(60),
+                        Some(0),
+                        async || {
+                            Ok(Answer::shared(
+                                200,
+                                format!("{}", calls.fetch_add(1, Ordering::SeqCst)).into_bytes(),
+                            ))
+                        },
+                    )
+                    .await
+                    .unwrap()
+            }
+        };
+        let (icpc, ioi) = (read("icpc").await, read("ioi").await);
+        reads.forget_plugin("icpc");
+        assert_ne!(read("icpc").await, icpc);
+        assert_eq!(read("ioi").await, ioi);
     }
 
     /// Requests that arrive while an answer is computed wait for it.
