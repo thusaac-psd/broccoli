@@ -35,6 +35,10 @@ pub struct MixedConfig {
     pub contestants: u32,
     pub final_burst_duration: Duration,
     pub final_burst_multiplier: u32,
+    /// The scoreboard route of the run's contest type, from the scenario
+    /// (`{contest_id}` marks the contest); `None` reads the contest's problem
+    /// list in its place.
+    pub scoreboard: Option<&'static str>,
 }
 
 #[derive(Debug)]
@@ -119,16 +123,9 @@ pub fn build_action_mix(include_login: bool) -> Vec<MixedAction> {
     actions
 }
 
-pub fn scoreboard_path(contest_type: &str, contest_id: i32) -> Option<String> {
-    match contest_type {
-        "icpc" => Some(format!(
-            "/api/v1/p/icpc/api/plugins/icpc/contests/{contest_id}/standings"
-        )),
-        "ioi" => Some(format!(
-            "/api/v1/p/ioi/api/plugins/ioi/contests/{contest_id}/scoreboard"
-        )),
-        _ => None,
-    }
+/// The scoreboard route `template` names for `contest_id`.
+pub fn scoreboard_path(template: &str, contest_id: i32) -> String {
+    template.replace("{contest_id}", &contest_id.to_string())
 }
 
 pub fn effective_rate(config: &MixedConfig, next_sequence: u64) -> u32 {
@@ -272,12 +269,15 @@ pub async fn run(
         let stats = stats.clone();
         let completed = completed.clone();
         let timeout = config.per_job_timeout;
+        let scoreboard = config.scoreboard;
 
         join_set.spawn(async move {
             let _permit = permit;
             let started = Instant::now();
-            let result =
-                execute_action(&client, &state, action, problem_id, scenario, timeout).await;
+            let result = execute_action(
+                &client, &state, action, problem_id, scenario, scoreboard, timeout,
+            )
+            .await;
             let latency_ms = started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
 
             {
@@ -335,6 +335,7 @@ async fn execute_action(
     action: MixedAction,
     problem_id: i32,
     scenario: &'static Scenario,
+    scoreboard: Option<&'static str>,
     timeout: Duration,
 ) -> StressResult<()> {
     match action {
@@ -395,7 +396,8 @@ async fn execute_action(
             Ok(())
         }
         MixedAction::ScoreboardRead => {
-            if let Some(path) = scoreboard_path(&state.contest_type, state.contest_id) {
+            if let Some(template) = scoreboard {
+                let path = scoreboard_path(template, state.contest_id);
                 let _: serde_json::Value = client.get_json_path(&path).await?;
             } else {
                 client.list_contest_problems(state.contest_id).await?;
@@ -572,16 +574,11 @@ mod tests {
     }
 
     #[test]
-    fn scoreboard_path_tracks_known_contest_plugins() {
+    fn a_scoreboard_template_names_the_contest() {
         assert_eq!(
-            scoreboard_path("ioi", 7),
-            Some("/api/v1/p/ioi/api/plugins/ioi/contests/7/scoreboard".to_string())
+            scoreboard_path("/api/v1/p/x/contests/{contest_id}/board", 7),
+            "/api/v1/p/x/contests/7/board"
         );
-        assert_eq!(
-            scoreboard_path("icpc", 7),
-            Some("/api/v1/p/icpc/api/plugins/icpc/contests/7/standings".to_string())
-        );
-        assert_eq!(scoreboard_path("unknown", 7), None);
     }
 
     #[test]
@@ -596,6 +593,7 @@ mod tests {
             contestants: 0,
             final_burst_duration: Duration::from_secs(2),
             final_burst_multiplier: 3,
+            scoreboard: None,
         };
 
         assert_eq!(effective_rate(&config, 79), 10);
@@ -617,6 +615,7 @@ mod tests {
             contestants: 0,
             final_burst_duration: Duration::from_secs(2),
             final_burst_multiplier: 3,
+            scoreboard: None,
         };
 
         assert_eq!(planned_operations(&config), 240);
@@ -639,6 +638,7 @@ mod tests {
             contestants: 0,
             final_burst_duration: Duration::ZERO,
             final_burst_multiplier: 3,
+            scoreboard: None,
         };
 
         assert_eq!(planned_operations(&config), 60);

@@ -77,8 +77,8 @@ mod tests {
             map.insert(*k, *v);
         }
         BootstrapState {
-            contest_type: "icpc".into(),
-            problem_type: "batch".into(),
+            contest_type: "alpha".into(),
+            problem_type: "problem-a".into(),
             contest_id: TEST_CONTEST_ID,
             problem_ids_by_scenario: map,
             owns_fixtures: true,

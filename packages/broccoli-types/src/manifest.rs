@@ -981,7 +981,60 @@ pub fn checker_language<'a>(
     })
 }
 
+/// The fields of a checker source the host stores and reads (the problem's
+/// checker source routes, `providers::checker_language_sql`): a `files`
+/// array of objects, each with a string `filename` and a string `content`,
+/// both required.
+pub const CHECKER_SOURCE_FIELDS: (&str, &str, &str) = ("files", "filename", "content");
+
 impl ConfigNamespace {
+    /// Why this `checker_source` namespace's schema does not declare the
+    /// shape the host reads ([`CHECKER_SOURCE_FIELDS`]); `None` when it does,
+    /// or when the namespace is not a checker source. A plugin is refused at
+    /// load on a mismatch, so a read never meets a stored source it cannot
+    /// parse.
+    pub fn checker_source_mismatch(&self) -> Option<String> {
+        if !self.checker_source {
+            return None;
+        }
+        let (files, filename, content) = CHECKER_SOURCE_FIELDS;
+        let Some(list) = self.properties.get(files) else {
+            return Some(format!("it declares no `{files}` property"));
+        };
+        if list.schema_type != "array" {
+            return Some(format!("`{files}` is a {}, not an array", list.schema_type));
+        }
+        let Some(item) = list.items.as_deref() else {
+            return Some(format!("`{files}` declares no items"));
+        };
+        if item.schema_type != "object" {
+            return Some(format!(
+                "`{files}` items are {}, not objects",
+                item.schema_type
+            ));
+        }
+        for field in [filename, content] {
+            match item.properties.get(field) {
+                Some(p) if p.schema_type == "string" => {}
+                Some(p) => {
+                    return Some(format!(
+                        "`{files}` items' `{field}` is a {}, not a string",
+                        p.schema_type
+                    ));
+                }
+                None => return Some(format!("`{files}` items declare no `{field}`")),
+            }
+            if !item
+                .required
+                .as_ref()
+                .is_some_and(|r| r.iter().any(|f| f == field))
+            {
+                return Some(format!("`{files}` items do not require `{field}`"));
+            }
+        }
+        None
+    }
+
     /// Whether judging reads this namespace (see [`Self::judging_input`]).
     pub fn is_judging_input(&self) -> bool {
         self.judging_input || self.checker_source
@@ -1706,14 +1759,14 @@ mod tests {
     fn route_names_its_contest_and_problem_by_path_parameter() {
         assert_eq!(
             route(
-                "access = \"participant\"\ncontest = \"{contest_id}\"\nproblem = \"{problem_id}\"\ncontest_type = \"ioi\""
+                "access = \"participant\"\ncontest = \"{contest_id}\"\nproblem = \"{problem_id}\"\ncontest_type = \"beta\""
             ),
             Ok(RouteAccess::SignedIn {
                 permission: None,
                 target: RouteTarget::Contest(ContestTarget {
                     contest: "contest_id".into(),
                     problem: Some("problem_id".into()),
-                    contest_type: Some("ioi".into()),
+                    contest_type: Some("beta".into()),
                     participant: true,
                 }),
             })
@@ -1734,7 +1787,7 @@ mod tests {
         for extra in [
             "contest = \"contest_id\"",
             "contest = \"{cid}\"",
-            "contest_type = \"ioi\"",
+            "contest_type = \"beta\"",
             "access = \"participant\"",
             "access = \"public\"\ncontest = \"{contest_id}\"",
             "access = \"public\"\nproblem = \"{problem_id}\"",
@@ -1941,23 +1994,23 @@ mod tests {
             name = "test"
             version = "1.0.0"
 
-            [config.cooldown]
+            [config.gamma]
             scopes = ["problem"]
 
-            [config.cooldown.properties.cooldown_seconds]
+            [config.gamma.properties.cooldown_seconds]
             type = "integer"
             default = 60
 
-            [config.cooldown.properties.enabled]
+            [config.gamma.properties.enabled]
             type = "boolean"
             default = true
 
-            [config.cooldown.properties.label]
+            [config.gamma.properties.label]
             type = "string"
         "#;
 
         let manifest: PluginManifest = toml::from_str(toml_str).unwrap();
-        let defaults = manifest.config["cooldown"].defaults();
+        let defaults = manifest.config["gamma"].defaults();
 
         assert_eq!(defaults["cooldown_seconds"], 60);
         assert_eq!(defaults["enabled"], true);
@@ -2034,7 +2087,7 @@ mod tests {
     fn declared_permissions_are_the_permissions_routes_require() {
         let manifest: PluginManifest = toml::from_str(
             r#"
-            name = "print"
+            name = "epsilon"
             version = "0.1.0"
 
             [server]
@@ -2062,11 +2115,11 @@ mod tests {
     #[test]
     fn server_hooks_section_parses_topic_function_and_scope() {
         let toml_str = r#"
-            name = "cooldown"
+            name = "gamma"
             version = "0.1.0"
 
             [server]
-            entry = "cooldown.wasm"
+            entry = "gamma.wasm"
             permissions = ["sql", "logger"]
 
             [[server.hooks]]

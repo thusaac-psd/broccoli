@@ -11,6 +11,14 @@ pub use broccoli_types::types::{
 use error::SandboxError;
 use std::path::PathBuf;
 
+/// The host directories a box sees besides `/box` and its directory rules:
+/// isolate's built-in rules (`bin`, `dev`, `lib`, `lib64`, `proc`, `tmp`,
+/// `usr`) and the `/etc` the isolate backend mounts for every step. A program
+/// the sandbox runs lives under one of these, `/box` or a directory rule.
+pub const BOX_SYSTEM_DIRS: &[&str] = &[
+    "/bin", "/dev", "/etc", "/lib", "/lib64", "/proc", "/tmp", "/usr",
+];
+
 // `async_trait` marks each method `#[must_use]` on top of its boxed future.
 #[allow(clippy::double_must_use)]
 #[async_trait]

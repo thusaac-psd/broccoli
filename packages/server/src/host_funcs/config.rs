@@ -248,25 +248,25 @@ mod tests {
     #[test]
     fn resolve_namespace_non_plugin_scope_prefixes() {
         assert_eq!(
-            resolve_namespace("contest", "cooldown", "cooldown"),
-            "cooldown:cooldown"
+            resolve_namespace("contest", "gamma", "gamma"),
+            "gamma:gamma"
         );
-        assert_eq!(resolve_namespace("problem", "ioi", "task"), "ioi:task");
+        assert_eq!(resolve_namespace("problem", "beta", "task"), "beta:task");
         assert_eq!(
-            resolve_namespace("contest_problem", "submission-limit", "limits"),
-            "submission-limit:limits"
+            resolve_namespace("contest_problem", "delta", "limits"),
+            "delta:limits"
         );
     }
 
     #[test]
     fn strip_namespace_prefix_with_colon() {
-        assert_eq!(strip_namespace_prefix("cooldown:cooldown"), "cooldown");
-        assert_eq!(strip_namespace_prefix("ioi:task"), "task");
+        assert_eq!(strip_namespace_prefix("gamma:gamma"), "gamma");
+        assert_eq!(strip_namespace_prefix("beta:task"), "task");
     }
 
     #[test]
     fn extract_plugin_id_with_colon() {
-        assert_eq!(extract_plugin_id("cooldown:cooldown"), "cooldown");
-        assert_eq!(extract_plugin_id("ioi:task"), "ioi");
+        assert_eq!(extract_plugin_id("gamma:gamma"), "gamma");
+        assert_eq!(extract_plugin_id("beta:task"), "beta");
     }
 }

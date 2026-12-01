@@ -96,6 +96,7 @@ worker = { path = "../worker", features = ["test-support"] }
 testcontainers.workspace = true
 testcontainers-modules = { workspace = true, features = ["postgres", "redis"] }
 test-support = { path = "../test-support" }
+toml.workspace = true
 
 [target.'cfg(unix)'.dev-dependencies]
 testcontainers = { workspace = true, features = ["watchdog"] }

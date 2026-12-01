@@ -1001,7 +1001,7 @@ export function SubtaskEditor({
   const [subtaskKeys, setSubtaskKeys] = useState<number[]>(() =>
     subtasks.map((_, i) => i),
   );
-  // Keep keys in sync when subtasks grow or shrink externally
+  // One key per subtask, when subtasks grow or shrink from outside
   useEffect(() => {
     setSubtaskKeys((prev) => {
       if (prev.length === subtasks.length) return prev;

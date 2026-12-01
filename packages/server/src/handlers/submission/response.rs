@@ -563,7 +563,7 @@ pub(super) async fn build_submission_response_with_cases(
     };
 
     let files = if show_source_code {
-        files_from_json(&sub.files)
+        files_from_json(&sub.files)?
     } else {
         vec![]
     };
@@ -783,7 +783,7 @@ mod judgement_history_tests {
             user_id: 1,
             problem_id: 1,
             contest_id: None,
-            contest_type: "ioi".into(),
+            contest_type: "beta".into(),
             attempt_id: None,
             status,
             verdict: None,

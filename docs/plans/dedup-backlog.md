@@ -46,3 +46,16 @@ declared twice: in `plugins/batch-evaluator/plugin.toml` and in
 its own plugin's namespaces. The two differ on purpose only in their defaults
 (the interactive evaluator's wall-time multiplier is larger). Extract it if
 manifests gain a way to declare a namespace from a shared schema.
+
+## Codelink bracket rules in the staff frontend
+
+`plugins/codelink-bracket/frontend/src/lib/setup.ts` repeats the server's
+`validate_setup` (`plugins/codelink-bracket/src/setup.rs`) so the setup form can
+say what is wrong before it submits, and
+`plugins/codelink-bracket/frontend/src/lib/presentation.ts` repeats the server's
+current-game visibility so the view changes the moment a game starts. The server
+stays the authority for both; a drift shows a wrong hint or a late transition,
+never a wrong result. They stay apart because the rules are Rust in the WASM
+backend and TypeScript in the frontend. Extract when the plugin's route can
+answer a dry-run validation (`?dry_run=true`) the form calls instead, or pin
+each copy with a shared fixture table both test suites read.

@@ -39,11 +39,15 @@ test-plugin path:
 test-plugins:
     ./scripts/test-plugins.sh
 
+# Run a plugin's end-to-end tests, which boot a server with it (e.g. just test-plugin-e2e ioi)
+test-plugin-e2e plugin: build-plugins
+    cargo test -p {{plugin}}-e2e
+
 # Run the isolate suites as the sandbox CI job does (needs isolate and cgroup v2)
 test-sandbox: build-plugins
     cargo build -p broccoli-compare
     cargo test -p worker --test worker_isolate_sandbox -- --ignored --test-threads=1
-    E2E_SANDBOX_BACKEND=isolate cargo test -p server --test e2e -- --ignored --test-threads=1
+    E2E_SANDBOX_BACKEND=isolate cargo test --workspace --exclude stress-test --test e2e -- --ignored --test-threads=1
 
 # Run server tests that require opt-in bundled-stress-test feature
 test-server-bundled-downloads:
@@ -184,11 +188,11 @@ e2e-docker-down:
 
 # Run E2E tests against a running Docker stack
 e2e-docker-test *args:
-    E2E_SERVER_URL=http://127.0.0.1:3000 E2E_DATABASE_URL=postgres://postgres:password@127.0.0.1:5433/broccoli cargo test -p server --test e2e -- --test-threads=8 {{args}}
+    E2E_SERVER_URL=http://127.0.0.1:3000 E2E_DATABASE_URL=postgres://postgres:password@127.0.0.1:5433/broccoli cargo test --workspace --exclude stress-test --test e2e -- --test-threads=8 {{args}}
 
 # Run E2E tests in-process (testcontainers mode, no Docker stack needed)
 e2e-local *args: build-plugins
-    E2E_SANDBOX_BACKEND=mock cargo test -p server --test e2e -- --test-threads=4 {{args}}
+    E2E_SANDBOX_BACKEND=mock cargo test --workspace --exclude stress-test --test e2e -- --test-threads=4 {{args}}
 
 # Full E2E cycle: build images, start stack, run tests, tear down
 e2e-docker *args:
