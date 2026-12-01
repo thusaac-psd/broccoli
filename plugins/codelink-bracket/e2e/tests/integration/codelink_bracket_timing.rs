@@ -16,10 +16,10 @@
 //!
 //! Tests never sleep through a deadline: they move the test database's clock
 //! past it (`TestApp::clock`), which the plugin's time queries and the timer
-//! dispatcher both read, then force timer delivery with `tick_once`. The
-//! fixture's app delivers no timer on its own (`Timers::Manual`), so the
-//! test's delivery is the only one and has finished when it reads the
-//! effects.
+//! dispatcher both read, then force timer delivery with `tick_once`. A test
+//! that reads what one delivery left before the next (a failure and its
+//! retry) spawns its app with `Timers::Manual`, so its own delivery is the
+//! only one and has finished when it reads the effects.
 
 use crate::codelink_bracket::{
     Player, RoundProblems, Timers, XIAOJU_SECONDS, bracket_route, create_all_round_problems,
@@ -108,7 +108,32 @@ async fn setup_fixture_with_stage_timing(
     escalation_grace_seconds: i64,
     penalty_seconds: i64,
 ) -> Fixture {
-    let (app, plugins_tmp) = spawn_bracket_app_with(Timers::Manual).await;
+    setup_fixture_delivering(
+        Timers::Background,
+        [
+            xiaoju_seconds,
+            tiebreak_seconds,
+            match_extra_time_seconds,
+            break_before_seconds,
+            escalation_grace_seconds,
+            penalty_seconds,
+        ],
+    )
+    .await
+}
+
+/// The fixture of [`setup_fixture_with_stage_timing`] (its arguments in
+/// order), with `timers` delivering the plugin's timers.
+async fn setup_fixture_delivering(timers: Timers, timing: [i64; 6]) -> Fixture {
+    let [
+        xiaoju_seconds,
+        tiebreak_seconds,
+        match_extra_time_seconds,
+        break_before_seconds,
+        escalation_grace_seconds,
+        penalty_seconds,
+    ] = timing;
+    let (app, plugins_tmp) = spawn_bracket_app_with(timers).await;
 
     let staff_token = app
         .create_user_with_permissions(
@@ -2185,9 +2210,6 @@ async fn penalty_ac_releases_at_effective_time_without_another_submission() {
     let raw = wait_raw_judgement(&fx, accepted.id()).await;
     assert_feedback_withheld(&fx, accepted.id(), &a.token).await;
     advance_clock_to_ms(&fx.app, raw.created_at.timestamp_millis() + 20_250).await;
-    tick_once(&fx.app.state, &TimerConfig::default())
-        .await
-        .expect("tick_once (effective time) failed");
     assert_eq!(
         wait_published(&fx, accepted.id(), &a.token).await["result"]["verdict"],
         "Accepted"
@@ -2351,7 +2373,10 @@ async fn staff_force_decision_retires_stuck_admissions_and_unblocks_the_next_sta
 
 #[tokio::test]
 async fn feedback_publication_failure_retries_after_committing_the_match() {
-    let fx = setup_fixture_with_stage_timing(120, 120, 0, 0, 120, 3).await;
+    // Each failed delivery is inspected before the next, and the last one's
+    // effects (the next match) are read as soon as its feedback publishes:
+    // no background delivery may run beside the test's own.
+    let fx = setup_fixture_delivering(Timers::Manual, [120, 120, 0, 0, 120, 3]).await;
     let a = &fx.players[0];
     order_match_0(&fx).await;
     for index in 0..1 {
