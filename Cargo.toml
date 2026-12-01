@@ -12,6 +12,7 @@ members = [
   "packages/stress-test",
   "packages/broccoli-compare",
   "packages/contestant-cli",
+  "packages/repo-guards",
 ]
 # All members EXCEPT packages/stress-test (test harness) and
 # packages/broccoli-compare (comparator binary), both opt-in via
@@ -26,6 +27,7 @@ default-members = [
   "packages/worker",
   "packages/dev-cli",
   "packages/contestant-cli",
+  "packages/repo-guards",
 ]
 exclude = [
   "examples",
