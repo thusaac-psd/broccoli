@@ -36,13 +36,33 @@ function reportedUnsettled(error: unknown, t: I18nContextValue['t']): boolean {
   });
 }
 
-export function useClarifications(contestId: number, enabled: boolean) {
+/** How often the open Q&A page asks for the clarifications. */
+export const QA_PAGE_POLL_MS = 5_000;
+
+/**
+ * How often the rest of a contest's pages ask, to raise the Q&A badge and
+ * toast what is new: slower than the Q&A page, since every contestant on
+ * every page asks.
+ */
+export const CONTEST_PAGE_POLL_MS = 30_000;
+
+/**
+ * A contest's clarifications. One observer polls them, at `pace`: the
+ * contest layout's (`ClarificationNotices`), on every page of the contest.
+ * Every other reader passes `false`, so it shares that poll instead of
+ * starting one of its own.
+ */
+export function useClarifications(
+  contestId: number,
+  enabled: boolean,
+  pace: number | false,
+) {
   const apiClient = useApiClient();
   return useQuery({
     queryKey: ['contest-clarifications', contestId],
     queryFn: () => fetchClarifications(apiClient, contestId),
     enabled,
-    refetchInterval: pollInterval(5000),
+    ...(pace === false ? {} : { refetchInterval: pollInterval(pace) }),
   });
 }
 

@@ -145,6 +145,7 @@
 'sidebar.submissions' = "提交记录"
 'sidebar.rankings' = "排行榜"
 'sidebar.qa' = "问答"
+'sidebar.newCount' = "{count} 条新消息"
 
 # Problem description
 'problem.title' = "题目"
@@ -424,6 +425,7 @@
 'auth.haveAccount' = "已有账户？"
 'auth.logout' = "退出登录"
 'auth.invalidCredentials' = "用户名或密码错误。"
+'auth.signInRetrying' = "当前登录人数较多，正在自动重试…"
 'auth.passwordMismatch' = "两次输入的密码不一致。"
 'auth.validationError' = "请检查输入后重试。"
 'auth.registrationClosedTitle' = "注册已关闭"
@@ -1049,6 +1051,10 @@
 'clarification.outcomeUnknown' = "之前的一次发送尝试被中断，这条消息可能已发送成功。请先查看列表，再决定是否重新发送。"
 'clarification.resolved' = "问题已解决。"
 'clarification.reopened' = "问题已重新打开。"
+'clarification.notice.announcement' = "新公告"
+'clarification.notice.directMessage' = "主办方发来新消息"
+'clarification.notice.reply' = "你的提问已有回复"
+'clarification.notice.open' = "打开问答"
 'clarification.resolveError' = "更新问题状态失败。"
 'clarification.you' = "你"
 'clarification.announcement' = "公告"
