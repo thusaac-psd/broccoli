@@ -853,11 +853,11 @@ fn step_consumed_channels(step: &Step, channel_names: &HashSet<String>) -> Vec<S
 ///     where present (the `redirect`-mode contestant is detected this way).
 ///  2. **explicit `Channel.producer_step`/`consumer_step`** -- fills only the
 ///     gaps the scan left. A step that opens a FIFO via a *raw argv path* (the
-///     communication-evaluator manager on every channel, and the contestant in
+///     arbiter step on every channel, and a contestant step in
 ///     `fifo_args` mode) is not a `Pipe` on any stdio slot, so the scan cannot
 ///     see it. Without this, such argv-opened endpoints get no keep-alive and a
 ///     non-participating peer wedges until its isolate wall-time (up to the
-///     manager's 150s wall -> a slot-exhaustion vector).
+///     arbiter's 150s wall -> a slot-exhaustion vector).
 ///
 /// `or_insert` keeps the scan authoritative where both agree; the explicit
 /// declaration only supplies what the scan could not observe.
@@ -895,9 +895,8 @@ fn resolve_channel_roles(
 
 /// Release all of a producer step's channel keep-alives CONCURRENTLY.
 ///
-/// A single producer may own several channels -- the communication-evaluator
-/// manager (`num_processes >= 2`) writes `m_to_c0..m_to_c{n-1}`, one per
-/// contestant process. Each `release_channel_keepalive` legitimately waits for
+/// A single producer may own several channels -- an arbiter step talking to
+/// several contestant processes writes one channel to each. Each `release_channel_keepalive` legitimately waits for
 /// ITS channel's consumer to finish (see that fn), so releasing them one-by-one
 /// would head-of-line block: a slow consumer on the first channel would delay EOF
 /// delivery to every later channel's consumer, and a correct-but-EOF-dependent
@@ -1542,7 +1541,7 @@ mod channel_keepalive_tests {
     }
 
     // Regression guard: a channel with no IOConfig-identifiable consumer
-    // (`consumer_done: None`, e.g. the communication-evaluator manager that opens
+    // (`consumer_done: None`, e.g. an arbiter step that opens
     // the FIFO via a raw argv path) and no reader currently present must release
     // PROMPTLY -- it must NOT run the restore-writer retry loop and stall the whole
     // layer up to CHANNEL_RELEASE_MAX_WAIT. Bounding the await at 2s proves no spin.
@@ -1609,9 +1608,9 @@ mod channel_keepalive_tests {
     }
 
     // Head-of-line-blocking regression: a producer step that owns MULTIPLE
-    // channels must release them concurrently, not one-after-another. This is the
-    // communication-evaluator `num_processes >= 2` topology -- `run_manager`
-    // produces `m_to_c0..m_to_c{n-1}`, each read by a DIFFERENT contestant. Each
+    // channels must release them concurrently, not one-after-another. This is an
+    // arbiter step that produces one channel per contestant process, each read
+    // by a DIFFERENT consumer step. Each
     // per-channel release legitimately waits for its own consumer's done-flag, so
     // a sequential release lets a slow consumer on the first channel delay EOF
     // delivery to every later channel's consumer. A correct-but-EOF-dependent peer

@@ -3429,7 +3429,7 @@ mod rejudge_lifecycle {
     }
 
     /// Applying a deferred judgement keeps its epoch, so its `test_case_result` rows
-    /// still match it. Plugins such as IOI join results to their judgement on the
+    /// still match it. A contest-type plugin may join results to their judgement on the
     /// epoch, so results under another epoch would score the applied judgement as 0.
     #[tokio::test]
     async fn applied_judgement_results_keep_matching_its_epoch() {
@@ -3497,7 +3497,7 @@ mod rejudge_lifecycle {
             "apply keeps the judgement's epoch"
         );
 
-        // IOI's join (`plugins/ioi/src/score.rs`), minus its contest filter.
+        // A contest-type plugin's join, minus its contest filter.
         let row = app
             .db
             .query_one_raw(Statement::from_sql_and_values(
@@ -3664,7 +3664,7 @@ mod bulk_rejudge_limits {
 
 mod standalone_submit_to_hidden_contest_problem {
     use super::*;
-    use crate::codelink_bracket::visible_problem_ids;
+    use crate::common::visible_problem_ids;
     use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter};
     use serde_json::Value;
 

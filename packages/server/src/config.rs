@@ -411,8 +411,8 @@ fn default_submission_max_size() -> usize {
 
 /// Ten submissions or code runs a second per user, sustained for a minute: an
 /// abuse guard that a person re-submitting as fast as they can type never
-/// reaches. Per-contest attempt policy belongs to plugins (`submission-limit`,
-/// `cooldown`), not here.
+/// reaches. Per-contest attempt policy belongs to plugins (a
+/// submission limit or cooldown), not here.
 fn default_submission_rate_limit_per_minute() -> u32 {
     600
 }

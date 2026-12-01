@@ -173,7 +173,7 @@ fn contest_plugin(plugin_id: &str, why: &str, names: &PluginNames<'_>) -> String
 
 /// What keeps work from running (`closed`), as a phrase: the plugin by its
 /// role and its name (`names`), and why, such as "its language plugin
-/// standard-languages (disabled until an administrator enables it)". Every
+/// language-kit (disabled until an administrator enables it)". Every
 /// line that names a plugin closing work says it this way, and the phrase
 /// holds no colon, so a line can lead with its own.
 pub fn closed_by_text(closed: &ClosedBy, names: &PluginNames<'_>) -> String {
@@ -383,7 +383,7 @@ mod tests {
     #[test]
     fn a_parked_submission_names_its_plugin_by_the_catalog_and_its_role() {
         let names = PluginNames::new(|| {
-            [("plugin.ioi.name".to_string(), "IOI".to_string())]
+            [("plugin.beta.name".to_string(), "Beta".to_string())]
                 .into_iter()
                 .collect()
         });
@@ -399,10 +399,12 @@ mod tests {
             )
         };
         assert_eq!(
-            parked("ioi", Provided::ContestType)
+            parked("beta", Provided::ContestType)
                 .waiting_for(&names)
                 .as_deref(),
-            Some("Waiting for its contest plugin IOI (disabled until an administrator enables it)")
+            Some(
+                "Waiting for its contest plugin Beta (disabled until an administrator enables it)"
+            )
         );
         // A plugin the catalog does not name is named by its id.
         assert_eq!(
@@ -415,22 +417,22 @@ mod tests {
             )
         );
         assert!(
-            parked("standard-checkers", Provided::CheckerFormat)
+            parked("checker-kit", Provided::CheckerFormat)
                 .waiting_for(&names)
                 .unwrap()
-                .starts_with("Waiting for its checker plugin standard-checkers (")
+                .starts_with("Waiting for its checker plugin checker-kit (")
         );
         assert!(
-            parked("standard-languages", Provided::Language)
+            parked("language-kit", Provided::Language)
                 .waiting_for(&names)
                 .unwrap()
-                .starts_with("Waiting for its language plugin standard-languages (")
+                .starts_with("Waiting for its language plugin language-kit (")
         );
         assert!(
-            parked("standard-languages", Provided::CheckerLanguage)
+            parked("language-kit", Provided::CheckerLanguage)
                 .waiting_for(&names)
                 .unwrap()
-                .starts_with("Waiting for its checker's language plugin standard-languages")
+                .starts_with("Waiting for its checker's language plugin language-kit")
         );
         // A provider loaded on no server says so, not that it is disabled.
         // A contest plugin loaded nowhere also withholds the outcome, as the
@@ -439,18 +441,18 @@ mod tests {
             Some(SubmissionStatus::Queued),
             Some(&Withheld::PluginOutage {
                 outage: PluginOutage::NotLoaded {
-                    plugin_id: "ioi".into(),
+                    plugin_id: "beta".into(),
                 },
             }),
             Some(&ClosedBy {
-                plugin_id: "ioi".into(),
+                plugin_id: "beta".into(),
                 provides: Provided::ContestType,
                 reason: ClosedReason::NotLoaded,
             }),
         );
         assert_eq!(
             not_loaded.waiting_for(&names).as_deref(),
-            Some("Waiting for its contest plugin IOI (loaded on no server until one loads it)")
+            Some("Waiting for its contest plugin Beta (loaded on no server until one loads it)")
         );
         assert!(not_loaded.is_in_progress());
         // A contest plugin a peer serves and this server lacks names it too.
@@ -458,14 +460,14 @@ mod tests {
             None,
             Some(&Withheld::PluginOutage {
                 outage: PluginOutage::NotLoadedHere {
-                    plugin_id: "ioi".into(),
+                    plugin_id: "beta".into(),
                 },
             }),
             None,
         );
         assert_eq!(
             not_here.waiting_for(&names).as_deref(),
-            Some("Waiting for its contest plugin IOI (loaded on another server, not this one)")
+            Some("Waiting for its contest plugin Beta (loaded on another server, not this one)")
         );
         // An evaluator loaded nowhere withholds nothing: only parked says it.
         let evaluator = Standing::new(
@@ -486,7 +488,7 @@ mod tests {
             Some(SubmissionStatus::Judged),
             None,
             Some(&ClosedBy {
-                plugin_id: "ioi".into(),
+                plugin_id: "beta".into(),
                 provides: Provided::ContestType,
                 reason: ClosedReason::Disabled,
             }),

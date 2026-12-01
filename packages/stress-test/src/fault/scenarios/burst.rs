@@ -1,7 +1,7 @@
 //! Burst submission scenario with a configurable contest-type mix.
 //!
 //! Posts N submissions in parallel (default 1000) across a user-defined mix of
-//! contest types (e.g. `icpc:70,ioi:30`), one contest + problem per type, then
+//! contest types (e.g. `alpha:70,beta:30`), one contest + problem per type, then
 //! waits for terminal verdicts and reports per-type stats.
 //!
 //! Plugin discovery is dynamic: requested types that aren't in
@@ -30,7 +30,7 @@ use crate::dto::{
     SubmissionFileDto,
 };
 use crate::fault::transcript::{EventKind, Severity, Transcript};
-use crate::scenarios::SCENARIOS;
+use crate::scenarios::builtin_scenarios;
 
 use super::ScenarioOutcome;
 
@@ -41,7 +41,7 @@ const PASS_TERMINAL_RATE: f64 = 0.95;
 pub struct Burst {
     pub submission_count: usize,
     pub concurrency: usize,
-    /// Contest-type weights (e.g. `[("icpc", 70), ("ioi", 30)]`). Empty = auto.
+    /// Contest-type weights (e.g. `[("alpha", 70), ("beta", 30)]`). Empty = auto.
     pub type_weights: Vec<(String, u32)>,
     pub strict: bool,
     pub terminal_deadline_secs: u64,
@@ -85,7 +85,7 @@ impl Default for Burst {
     }
 }
 
-/// Parse a `--type-weights` CLI string like `"icpc:70, ioi:30"` into the
+/// Parse a `--type-weights` CLI string like `"alpha:70, beta:30"` into the
 /// `(name, weight)` pairs the scenario expects. Empty input returns an empty
 /// vec (meaning "auto-pick"). Malformed input is a hard error.
 pub fn parse_type_weights(input: &str) -> anyhow::Result<Vec<(String, u32)>> {
@@ -421,7 +421,7 @@ impl Burst {
             };
 
         // ---- Bootstrap: one contest + one problem per type. ----------------
-        let scenario = &SCENARIOS[0]; // ab-cpp-ac
+        let scenario = &builtin_scenarios()[0]; // ab-cpp-ac
         let mut contest_ids: HashMap<String, i32> = HashMap::new();
         let mut problem_ids: HashMap<String, i32> = HashMap::new();
 
@@ -981,14 +981,14 @@ mod tests {
 
     #[test]
     fn parse_type_weights_happy_path() {
-        let r = parse_type_weights("icpc:70,ioi:30").unwrap();
-        assert_eq!(r, vec![("icpc".to_string(), 70), ("ioi".to_string(), 30)]);
+        let r = parse_type_weights("alpha:70,beta:30").unwrap();
+        assert_eq!(r, vec![("alpha".to_string(), 70), ("beta".to_string(), 30)]);
     }
 
     #[test]
     fn parse_type_weights_trims_whitespace() {
-        let r = parse_type_weights("  icpc : 70 ,  ioi:30  ").unwrap();
-        assert_eq!(r, vec![("icpc".to_string(), 70), ("ioi".to_string(), 30)]);
+        let r = parse_type_weights("  alpha : 70 ,  beta:30  ").unwrap();
+        assert_eq!(r, vec![("alpha".to_string(), 70), ("beta".to_string(), 30)]);
     }
 
     #[test]
@@ -1008,14 +1008,14 @@ mod tests {
 
     #[test]
     fn parse_type_weights_non_numeric_weight_errors() {
-        let err = parse_type_weights("icpc:lots").unwrap_err();
+        let err = parse_type_weights("alpha:lots").unwrap_err();
         let msg = format!("{err}");
         assert!(msg.contains("invalid weight"), "got: {msg}");
     }
 
     #[test]
     fn parse_type_weights_zero_weight_errors() {
-        let err = parse_type_weights("icpc:0").unwrap_err();
+        let err = parse_type_weights("alpha:0").unwrap_err();
         let msg = format!("{err}");
         assert!(msg.contains("weight must be > 0"), "got: {msg}");
     }
@@ -1029,18 +1029,18 @@ mod tests {
 
     #[test]
     fn parse_type_weights_skips_trailing_comma() {
-        let r = parse_type_weights("icpc:70,").unwrap();
-        assert_eq!(r, vec![("icpc".to_string(), 70)]);
+        let r = parse_type_weights("alpha:70,").unwrap();
+        assert_eq!(r, vec![("alpha".to_string(), 70)]);
     }
 
     #[test]
     fn filter_empty_requested_uses_available_equal_weight() {
         let req: Vec<(String, u32)> = Vec::new();
-        let avail = vec!["icpc".to_string(), "ioi".to_string()];
+        let avail = vec!["alpha".to_string(), "beta".to_string()];
         let f = filter_and_renormalize_weights(&req, &avail, false).unwrap();
         assert_eq!(
             f.kept,
-            vec![("icpc".to_string(), 1), ("ioi".to_string(), 1)]
+            vec![("alpha".to_string(), 1), ("beta".to_string(), 1)]
         );
         assert!(f.dropped.is_empty());
     }
@@ -1056,23 +1056,23 @@ mod tests {
     #[test]
     fn filter_drops_missing_types_when_not_strict() {
         let req = vec![
-            ("icpc".to_string(), 70),
+            ("alpha".to_string(), 70),
             ("nonsense".to_string(), 30),
-            ("ioi".to_string(), 10),
+            ("beta".to_string(), 10),
         ];
-        let avail = vec!["icpc".to_string(), "ioi".to_string()];
+        let avail = vec!["alpha".to_string(), "beta".to_string()];
         let f = filter_and_renormalize_weights(&req, &avail, false).unwrap();
         assert_eq!(
             f.kept,
-            vec![("icpc".to_string(), 70), ("ioi".to_string(), 10)]
+            vec![("alpha".to_string(), 70), ("beta".to_string(), 10)]
         );
         assert_eq!(f.dropped, vec!["nonsense".to_string()]);
     }
 
     #[test]
     fn filter_errors_in_strict_mode_when_type_missing() {
-        let req = vec![("icpc".to_string(), 70), ("nonsense".to_string(), 30)];
-        let avail = vec!["icpc".to_string()];
+        let req = vec![("alpha".to_string(), 70), ("nonsense".to_string(), 30)];
+        let avail = vec!["alpha".to_string()];
         let err = filter_and_renormalize_weights(&req, &avail, true).unwrap_err();
         let msg = format!("{err}");
         assert!(msg.contains("nonsense"), "got: {msg}");
@@ -1084,10 +1084,10 @@ mod tests {
         // The d711c3a9 fix path: --contest-type X with no --type-weights should
         // be equivalent to --type-weights X:1. Verify by feeding it through
         // filter_and_renormalize_weights the same way run() does.
-        let effective_requested = vec![("ioi".to_string(), 1)];
-        let avail = vec!["icpc".to_string(), "ioi".to_string()];
+        let effective_requested = vec![("beta".to_string(), 1)];
+        let avail = vec!["alpha".to_string(), "beta".to_string()];
         let f = filter_and_renormalize_weights(&effective_requested, &avail, false).unwrap();
-        assert_eq!(f.kept, vec![("ioi".to_string(), 1)]);
+        assert_eq!(f.kept, vec![("beta".to_string(), 1)]);
         assert!(f.dropped.is_empty());
     }
 
@@ -1096,7 +1096,7 @@ mod tests {
         // Same path as above but for an unregistered override under --strict;
         // ensures the override participates in the strict policy.
         let effective_requested = vec![("nonsense".to_string(), 1)];
-        let avail = vec!["icpc".to_string(), "ioi".to_string()];
+        let avail = vec!["alpha".to_string(), "beta".to_string()];
         let err = filter_and_renormalize_weights(&effective_requested, &avail, true).unwrap_err();
         let msg = format!("{err}");
         assert!(msg.contains("nonsense"), "got: {msg}");
@@ -1105,7 +1105,7 @@ mod tests {
     #[test]
     fn filter_all_missing_non_strict_errors() {
         let req = vec![("foo".to_string(), 70), ("bar".to_string(), 30)];
-        let avail = vec!["icpc".to_string()];
+        let avail = vec!["alpha".to_string()];
         let err = filter_and_renormalize_weights(&req, &avail, false).unwrap_err();
         let msg = format!("{err}");
         assert!(msg.contains("no requested types matched"), "got: {msg}");
@@ -1113,7 +1113,7 @@ mod tests {
 
     #[test]
     fn weighted_pick_respects_distribution_with_seeded_rng() {
-        let mix = vec![("icpc".to_string(), 70), ("ioi".to_string(), 30)];
+        let mix = vec![("alpha".to_string(), 70), ("beta".to_string(), 30)];
         let total: u64 = mix.iter().map(|(_, w)| *w as u64).sum();
         let mut rng = StdRng::seed_from_u64(0xDEAD_BEEF);
         let n = 10_000;
@@ -1121,16 +1121,16 @@ mod tests {
         for _ in 0..n {
             counts[weighted_pick(&mut rng, &mix, total)] += 1;
         }
-        let icpc_frac = counts[0] as f64 / n as f64;
-        let ioi_frac = counts[1] as f64 / n as f64;
+        let alpha_frac = counts[0] as f64 / n as f64;
+        let beta_frac = counts[1] as f64 / n as f64;
         // 5% tolerance: 10k draws keep the sampling error well inside it.
         assert!(
-            (icpc_frac - 0.70).abs() < 0.05,
-            "icpc fraction {icpc_frac} not within 5% of 0.70"
+            (alpha_frac - 0.70).abs() < 0.05,
+            "alpha fraction {alpha_frac} not within 5% of 0.70"
         );
         assert!(
-            (ioi_frac - 0.30).abs() < 0.05,
-            "ioi fraction {ioi_frac} not within 5% of 0.30"
+            (beta_frac - 0.30).abs() < 0.05,
+            "beta fraction {beta_frac} not within 5% of 0.30"
         );
     }
 
@@ -1149,8 +1149,8 @@ mod tests {
         let metrics = r#"
 # HELP broccoli_plugin_admission_queued_total total contention events
 # TYPE broccoli_plugin_admission_queued_total counter
-broccoli_plugin_admission_queued_total{plugin="ioi"} 2
-broccoli_plugin_admission_queued_total{plugin="icpc"} 3
+broccoli_plugin_admission_queued_total{plugin="beta"} 2
+broccoli_plugin_admission_queued_total{plugin="alpha"} 3
 broccoli_plugin_admission_queued_total_created 123
 "#;
 
@@ -1176,11 +1176,11 @@ broccoli_plugin_admission_queued_total_created 123
         Mock::given(method("GET"))
             .and(path("/api/v1/plugins/registries"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "problem_types": ["batch"],
+                "problem_types": ["problem-a"],
                 "checker_formats": ["exact"],
                 "default_checker_format": "lines",
-                "contest_types": ["icpc"],
-                "practice_contest_types": ["icpc"],
+                "contest_types": ["alpha"],
+                "practice_contest_types": ["alpha"],
                 "languages": [],
                 "evaluators": [],
                 "contest_type_handlers": [],
@@ -1200,9 +1200,9 @@ broccoli_plugin_admission_queued_total_created 123
                     ResponseTemplate::new(200).set_body_string(format!(
                         "\
 # TYPE broccoli_plugin_admission_queued_total counter
-broccoli_plugin_admission_queued_total{{plugin_id=\"ioi\"}} {contention}
+broccoli_plugin_admission_queued_total{{plugin_id=\"beta\"}} {contention}
 # TYPE broccoli_evaluate_batch_fanout_saturated_total counter
-broccoli_evaluate_batch_fanout_saturated_total{{problem_type=\"batch\"}} {fanout}
+broccoli_evaluate_batch_fanout_saturated_total{{problem_type=\"problem-a\"}} {fanout}
 "
                     ))
                 }
@@ -1213,17 +1213,19 @@ broccoli_evaluate_batch_fanout_saturated_total{{problem_type=\"batch\"}} {fanout
 
         Mock::given(method("POST"))
             .and(path("/api/v1/contests"))
-            .respond_with(ResponseTemplate::new(201).set_body_json(contest_json(7, Some("icpc"))))
+            .respond_with(ResponseTemplate::new(201).set_body_json(contest_json(7, Some("alpha"))))
             .expect(1)
             .mount(&server)
             .await;
 
         Mock::given(method("POST"))
             .and(path("/api/v1/problems"))
-            .respond_with(
-                ResponseTemplate::new(201)
-                    .set_body_json(problem_json(11, "batch", "exact", "icpc")),
-            )
+            .respond_with(ResponseTemplate::new(201).set_body_json(problem_json(
+                11,
+                "problem-a",
+                "exact",
+                "alpha",
+            )))
             .expect(1)
             .mount(&server)
             .await;
@@ -1298,8 +1300,8 @@ broccoli_evaluate_batch_fanout_saturated_total{{problem_type=\"batch\"}} {fanout
             creds: AuthCreds::Token("test-token".into()),
             submission_count: 1000,
             concurrency: 128,
-            contest_type: Some("icpc".into()),
-            problem_type: Some("batch".into()),
+            contest_type: Some("alpha".into()),
+            problem_type: Some("problem-a".into()),
             fanout_test_cases_per_problem: 20,
             baseline_plugin_admission_queued_delta: Some(100),
             require_fanout_saturation: true,

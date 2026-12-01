@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Builds rustdoc for every plugin crate under `plugins/`, with warnings denied.
 #
-# See scripts/test-plugins.sh for the rationale: the root Cargo.toml excludes
-# `plugins` from the main workspace, so `cargo doc --workspace` at the repo
-# root never documents a plugin crate. Crates are discovered by searching for
-# manifests (depth-agnostic, `target/` pruned) rather than listed, so a newly
-# added plugin -- including a nested one like plugins/print/client -- is
-# picked up automatically.
+# See scripts/test-plugins.sh for the rationale: each plugin crate pins its own
+# `[workspace]` root, so the root workspace never takes it in and `cargo doc
+# --workspace` at the repo root never documents a plugin crate. Crates are
+# discovered by searching for manifests (depth-agnostic, `target/` pruned)
+# rather than listed, so a newly added plugin -- including a nested one like
+# plugins/print/client -- is picked up automatically.
 #
 # `RUSTDOCFLAGS="-D warnings"` matches what ci.yml's "Documentation" step sets
 # for the workspace: without it, rustdoc only warns about a broken intra-doc
@@ -19,6 +19,11 @@
 # wasm32-wasip1). Cargo's config-file discovery walks up from the *current
 # working directory*, not from `--manifest-path`, so running from the repo
 # root (which carries no such override) keeps rustdoc on the host target.
+#
+# Each plugin's host-side test crate (`plugins/<plugin>/e2e`, with the
+# fixture plugins it builds) and `plugins/e2e-support` are members of the root
+# workspace, which `cargo test --workspace` and `just clippy` cover, so the
+# search prunes them.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
@@ -43,7 +48,7 @@ while IFS= read -r -d '' manifest; do
   echo "==> Documenting plugin: ${plugin_name}"
   cargo doc --manifest-path "${manifest}" --no-deps --locked
   documented_any=1
-done < <(find "${PLUGINS_DIR}" -name target -prune -o -name Cargo.toml -print0 | sort -z)
+done < <(find "${PLUGINS_DIR}" \( -name target -o -name e2e -o -name e2e-support \) -prune -o -name Cargo.toml -print0 | sort -z)
 
 if [[ ${documented_any} -eq 0 ]]; then
   echo "error: no plugin crates were found to document" >&2

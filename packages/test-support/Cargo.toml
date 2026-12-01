@@ -3,16 +3,25 @@ name = "test-support"
 version = "0.1.0"
 edition = "2024"
 publish = false
-description = "Shared harness for the server's integration and e2e test trees"
+description = "Shared harness for the server's test trees and every plugin's end-to-end tests"
 
 [dependencies]
 common = { workspace = true, features = ["test-util"] }
+async-trait.workspace = true
+broccoli-api-types.workspace = true
+broccoli-server-sdk.workspace = true
+chrono.workspace = true
+dashmap.workspace = true
 libc = "0.2"
+mq.workspace = true
 plugin-core.workspace = true
+redis.workspace = true
+tempfile = "3"
+tracing.workspace = true
+worker = { path = "../worker", features = ["test-support"] }
 reqwest = { version = "0.12", features = ["cookies", "json", "multipart"] }
 sea-orm = { workspace = true }
 serde_json.workspace = true
-tempfile = "3"
 server = { path = "../server", features = ["test-hooks"] }
 testcontainers.workspace = true
 testcontainers-modules = { workspace = true, features = ["postgres", "redis"] }
