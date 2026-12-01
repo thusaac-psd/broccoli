@@ -1,0 +1,276 @@
+//! The crate graph is a rule, read from `cargo metadata`, not a habit.
+//!
+//! - Every workspace crate depends only on the local crates its row below
+//!   allows. A new crate, or a new edge between local crates, is a change
+//!   to this table, made on purpose.
+//! - No workspace crate depends on a plugin crate (anything under
+//!   `plugins/`): the host knows nothing about individual plugins.
+//! - A plugin crate, and a server test fixture plugin, depends only on the
+//!   plugin-facing crates (`broccoli-server-sdk`, `broccoli-types`) and on
+//!   crates of its own plugin directory; never on a host crate.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::process::Command;
+
+use repo_guards::{Finding, assert_no_findings, relative, repo_root, source_files};
+use serde_json::Value;
+
+const FIX: &str = "depend on what the row of `ALLOWED` in \
+    packages/repo-guards/tests/crate_graph.rs allows; a new crate or edge \
+    between host crates is added to the table on purpose; a plugin reaches \
+    the host only through broccoli-server-sdk";
+
+/// Each workspace crate and the local crates it may depend on, by package
+/// name, normal, dev and build dependencies alike.
+const ALLOWED: &[(&str, &[&str])] = &[
+    // The plugin-facing crates: published, and free of every host crate.
+    ("broccoli-types", &[]),
+    ("broccoli-server-sdk", &["broccoli-types"]),
+    ("broccoli-api-types", &["broccoli-types"]),
+    // The host.
+    ("common", &["broccoli-api-types", "broccoli-types"]),
+    ("mq", &["common"]),
+    (
+        "plugin-core",
+        &["broccoli-api-types", "broccoli-types", "common"],
+    ),
+    ("worker", &["broccoli-types", "common", "mq", "worker"]),
+    (
+        "server",
+        &[
+            "broccoli-api-types",
+            "broccoli-server-sdk",
+            "common",
+            "mq",
+            "plugin-core",
+            // Dev-dependencies: the e2e harness runs a worker and the CLI
+            // client in-process.
+            "broccoli-cli-core",
+            "test-support",
+            "worker",
+        ],
+    ),
+    ("test-support", &["common", "server"]),
+    ("broccoli-compare", &[]),
+    // Clients of the server's API.
+    ("broccoli-cli-core", &["broccoli-api-types"]),
+    ("broccoli-contestant-cli", &["broccoli-cli-core"]),
+    (
+        "broccoli-dev-cli",
+        &["broccoli-api-types", "broccoli-cli-core", "broccoli-types"],
+    ),
+    ("stress-test", &["broccoli-api-types", "common"]),
+    ("repo-guards", &[]),
+];
+
+/// What a plugin crate may depend on outside its own plugin directory.
+const PLUGIN_FACING: &[&str] = &["packages/server-sdk", "packages/broccoli-types"];
+
+/// One local (path) dependency of a package.
+struct LocalDep {
+    name: String,
+    /// The dependency's directory, relative to the repository root.
+    dir: String,
+}
+
+/// The packages `cargo metadata` reads from `manifest`, each with its local
+/// dependencies. `--no-deps` resolves nothing, so it runs offline.
+fn local_graph(manifest: &Path) -> Vec<(String, String, Vec<LocalDep>)> {
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+    let out = Command::new(cargo)
+        .args([
+            "metadata",
+            "--format-version",
+            "1",
+            "--no-deps",
+            "--offline",
+        ])
+        .arg("--manifest-path")
+        .arg(manifest)
+        .output()
+        .expect("cargo metadata runs");
+    assert!(
+        out.status.success(),
+        "cargo metadata --manifest-path {}: {}",
+        manifest.display(),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let meta: Value = serde_json::from_slice(&out.stdout).expect("cargo metadata prints JSON");
+    meta["packages"]
+        .as_array()
+        .expect("packages")
+        .iter()
+        .map(|p| {
+            let name = p["name"].as_str().unwrap().to_string();
+            let dir = relative(
+                Path::new(p["manifest_path"].as_str().unwrap())
+                    .parent()
+                    .unwrap(),
+            );
+            let deps = p["dependencies"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|d| {
+                    let path = d["path"].as_str()?;
+                    Some(LocalDep {
+                        name: d["name"].as_str().unwrap().to_string(),
+                        dir: relative(Path::new(path)),
+                    })
+                })
+                .collect();
+            (name, dir, deps)
+        })
+        .collect()
+}
+
+/// Where the workspace graph breaks a rule.
+fn workspace_findings(
+    graph: &[(String, String, Vec<LocalDep>)],
+    allowed: &BTreeMap<&str, &[&str]>,
+) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    for (name, dir, deps) in graph {
+        let manifest = format!("{dir}/Cargo.toml");
+        let Some(allowed_deps) = allowed.get(name.as_str()) else {
+            findings.push(Finding {
+                path: manifest,
+                line: 1,
+                what: format!("crate `{name}` has no row in the allowed crate graph"),
+            });
+            continue;
+        };
+        for dep in deps {
+            if dep.dir.starts_with("plugins/") {
+                findings.push(Finding {
+                    path: manifest.clone(),
+                    line: 1,
+                    what: format!("`{name}` depends on plugin crate `{}`", dep.name),
+                });
+            } else if !allowed_deps.contains(&dep.name.as_str()) {
+                findings.push(Finding {
+                    path: manifest.clone(),
+                    line: 1,
+                    what: format!(
+                        "`{name}` depends on `{}`, which its row does not allow",
+                        dep.name
+                    ),
+                });
+            }
+        }
+    }
+    findings
+}
+
+/// Where a plugin crate reaches past the plugin-facing crates. `home` is
+/// the plugin's own directory.
+fn plugin_findings(home: &str, graph: &[(String, String, Vec<LocalDep>)]) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    for (name, dir, deps) in graph {
+        for dep in deps {
+            let own = dep.dir == home || dep.dir.starts_with(&format!("{home}/"));
+            if !own && !PLUGIN_FACING.contains(&dep.dir.as_str()) {
+                findings.push(Finding {
+                    path: format!("{dir}/Cargo.toml"),
+                    line: 1,
+                    what: format!(
+                        "plugin crate `{name}` depends on `{}` ({}), not a plugin-facing crate",
+                        dep.name, dep.dir
+                    ),
+                });
+            }
+        }
+    }
+    findings
+}
+
+#[test]
+fn workspace_crates_depend_only_on_what_the_graph_allows() {
+    let graph = local_graph(&repo_root().join("Cargo.toml"));
+    let allowed: BTreeMap<_, _> = ALLOWED.iter().copied().collect();
+    let mut findings = workspace_findings(&graph, &allowed);
+    for (name, _) in ALLOWED {
+        if !graph.iter().any(|(n, _, _)| n == name) {
+            findings.push(Finding {
+                path: "packages/repo-guards/tests/crate_graph.rs".into(),
+                line: 1,
+                what: format!("`{name}` has a row but is not a workspace crate"),
+            });
+        }
+    }
+    assert_no_findings(&findings, FIX);
+}
+
+#[test]
+fn plugin_crates_reach_the_host_only_through_the_sdk() {
+    let manifests: Vec<_> = source_files(
+        &[
+            "plugins",
+            "packages/server/tests/fixtures",
+            "packages/server/tests/fixtures_timer_negative",
+        ],
+        &["Cargo.toml"],
+    );
+    assert!(!manifests.is_empty(), "no plugin crates found");
+    let mut findings = Vec::new();
+    for manifest in manifests {
+        let rel = relative(manifest.parent().unwrap());
+        // The plugin's own directory: `plugins/<name>`, or the fixture's.
+        let parts: Vec<&str> = rel.split('/').collect();
+        let home = if parts[0] == "plugins" {
+            parts[..2].join("/")
+        } else {
+            rel.clone()
+        };
+        findings.extend(plugin_findings(&home, &local_graph(&manifest)));
+    }
+    assert_no_findings(&findings, FIX);
+}
+
+fn dep(name: &str, dir: &str) -> LocalDep {
+    LocalDep {
+        name: name.into(),
+        dir: dir.into(),
+    }
+}
+
+#[test]
+fn the_guard_fires_on_a_plugin_edge_and_an_unlisted_edge() {
+    let allowed: BTreeMap<_, _> = ALLOWED.iter().copied().collect();
+    let graph = vec![
+        (
+            "server".to_string(),
+            "packages/server".to_string(),
+            vec![dep("ioi-plugin", "plugins/ioi")],
+        ),
+        (
+            "common".to_string(),
+            "packages/common".to_string(),
+            vec![dep("server", "packages/server")],
+        ),
+        (
+            "new-crate".to_string(),
+            "packages/new-crate".to_string(),
+            vec![],
+        ),
+    ];
+    let findings = workspace_findings(&graph, &allowed);
+    assert_eq!(findings.len(), 3, "{findings:#?}");
+
+    let plugin = vec![(
+        "ioi-plugin".to_string(),
+        "plugins/ioi".to_string(),
+        vec![
+            dep("broccoli-server-sdk", "packages/server-sdk"),
+            dep("common", "packages/common"),
+        ],
+    )];
+    assert_eq!(plugin_findings("plugins/ioi", &plugin).len(), 1);
+    let client = vec![(
+        "broccoli-print-client".to_string(),
+        "plugins/print/client".to_string(),
+        vec![dep("print-plugin", "plugins/print")],
+    )];
+    assert!(plugin_findings("plugins/print", &client).is_empty());
+}
