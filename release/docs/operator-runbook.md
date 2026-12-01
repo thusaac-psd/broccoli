@@ -599,6 +599,82 @@ redis-cli -a "$REDIS_PASSWORD" XPENDING operation_tasks workers  # in flight, pe
 redis-cli -a "$REDIS_PASSWORD" XLEN operation_tasks:dlq          # dead letters not yet recorded
 ```
 
+## Workers in a Remote Lab
+
+A contest can judge on machines in school labs while the servers, Postgres,
+Redis and the object store run in a cloud region (for example Tencent Cloud:
+TencentDB for PostgreSQL, TencentDB for Redis and COS, or the same services
+self-hosted on CVM). The labs reach the cloud over the internet: tens of
+milliseconds each way, behind NAT, with lost packets, resets and outages, and
+with no NTP.
+
+**What a worker reaches.** Redis (`mq.url`) and the object store, and nothing
+else. With its blobs in object storage (`storage.backend = "object_storage"`) a
+worker never connects to Postgres: it keeps its step cache in Redis, reads the
+platform clock the servers relay through Redis, and leaves `database.url` empty.
+Nothing connects to a worker. Run a lab only with object storage; a worker with
+database blobs needs Postgres across the WAN too.
+
+**Network.** Put the lab on a WireGuard tunnel (or the cloud's VPN gateway) into
+the cloud VPC rather than giving Redis a public address: Redis carries every
+task and result, and a managed instance usually has only a private VPC address
+anyway. From the lab, allow outbound to the Redis port and to the object store
+on 443; allow nothing inbound. On the cloud side, admit the tunnel's subnet (or
+the lab's NAT egress addresses) in the Redis instance's security group. Run
+Redis 7 or newer in a standard (primary and replica) layout, not cluster mode:
+the queue's scripts touch several keys that cluster mode would place on
+different shards.
+
+**TLS.** Every transport takes TLS from its URL: `rediss://` for Redis,
+`https://` for the object store, and, for servers,
+`?sslmode=verify-full&sslrootcert=/path/ca.pem` on `database.url`. A private CA
+(a self-hosted Redis or object store) is trusted through the system store or
+`SSL_CERT_FILE=/path/ca.pem` in the node's environment. Inside a WireGuard
+tunnel TLS is optional; across the open internet it is not.
+
+**COS.** Set the endpoint to the region's, the region, and hosted-style
+addressing (the default):
+
+```bash
+BROCCOLI__STORAGE__OBJECT_STORAGE__ENDPOINT=https://cos.ap-guangzhou.myqcloud.com
+BROCCOLI__STORAGE__OBJECT_STORAGE__REGION=ap-guangzhou
+BROCCOLI__STORAGE__OBJECT_STORAGE__PATH_STYLE=false
+BROCCOLI__STORAGE__OBJECT_STORAGE__BUCKET=broccoli-1250000000
+```
+
+The bucket name carries its APPID suffix. Give workers the keys of a CAM
+sub-user limited to that bucket.
+
+**Sizing.** A worker holds about ten Redis connections (the queue, its blocking
+read, its heartbeat, the clock, the step cache, cancel checks, cache warming and
+cache election), so 300 lab workers hold about 3 000; check the instance's
+connection limit against that plus the servers'. Lab workers hold no Postgres
+connection and their heartbeats say so, so servers keep their full pools (see
+Database connections above). Each test case costs about one round trip to the
+cloud once its compile is cached, so at 80 ms a 50-case submission takes about 4
+seconds longer than next to the cloud; add `2 × RTT` to `avg_op_time_seconds` in
+the drain formula above. Warm each lab's caches before the contest opens
+(`POST /api/v1/contests/{id}/prewarm`), so the opening burst reads test data
+from the lab's own disks instead of the object store.
+
+**When the link fails.**
+
+- Latency and loss need no setting. The queue's leases run on the Redis clock: a
+  worker refreshes the tasks it holds every 5 seconds, and another worker takes
+  a task only once it has gone 30 seconds without one.
+- A worker that loses the cloud keeps the result it computed and retries its
+  publish for up to 10 minutes, reconnecting by itself. A task it held through
+  an outage longer than 30 seconds may also run on another worker; the server
+  records the first result for each test case and drops the other.
+- A submission caught by an outage shows as judging, not as a system error, and
+  is judged once when the link returns, with one result per test case. The e2e
+  suite pins this (`judging::remote_lab`; a three-minute outage runs with
+  `E2E_PARTITION_SECS=180`).
+- Lab clocks may be minutes off. A worker compares no wall clocks, and stamps
+  its heartbeat with the platform time relayed through Redis.
+- A lab that loses power loses nothing: its tasks go to another worker 30 to 35
+  seconds later.
+
 ## Plugin Execution
 
 Every plugin call is admitted before it runs. A server holds two CPU tokens per
