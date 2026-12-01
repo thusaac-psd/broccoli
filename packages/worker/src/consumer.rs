@@ -53,6 +53,30 @@ pub struct WorkerConsumerDeps {
     pub clock: common::clock::PlatformClock,
 }
 
+impl crate::runtime::TaskHandler for WorkerConsumer {
+    /// Ask whether the task is cancelled and fetch the blobs it reads while it
+    /// waits for the slot, so its run waits on neither.
+    fn prepare(&self, delivery: &Delivery<Task>) {
+        let Ok(task) = &delivery.payload else {
+            return;
+        };
+        self.worker.prefetch(task);
+        if let Some(checker) = self.cancel_checker.clone() {
+            let (batch, task_id) = (task.operation_batch_id.clone(), task.id.clone());
+            tokio::spawn(async move { checker.check_ahead(batch.as_deref(), &task_id).await });
+        }
+    }
+
+    fn run(
+        &self,
+        delivery: Delivery<Task>,
+        slot: Slot,
+    ) -> impl std::future::Future<Output = Settlement> + Send + 'static {
+        let this = self.clone();
+        async move { this.run_task(delivery, slot).await }
+    }
+}
+
 impl WorkerConsumer {
     pub fn new(deps: WorkerConsumerDeps) -> Self {
         Self {

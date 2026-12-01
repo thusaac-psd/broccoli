@@ -8,6 +8,8 @@ pub const CANCEL_KEY_TTL_SECS: usize = 21_600;
 /// tasks without asking Redis. Expired entries leave at the next check, so the
 /// map holds only the batches cancelled this long.
 const CANCELLED_BATCH_MEMORY: Duration = Duration::from_secs(60);
+/// How long an answer taken ahead is kept for its task's run.
+const AHEAD_MEMORY: Duration = Duration::from_secs(600);
 
 const BULK_SET_CANCEL_KEYS_LUA: &str = r#"
 for i = 1, #KEYS do
@@ -65,9 +67,14 @@ pub async fn set_cancel_op_keys(
 /// Answers whether the host cancelled a task before a worker runs it, in one
 /// round trip to Redis: the task's own key and its batch's, read together. A
 /// cancelled batch stays cancelled, so once seen it is answered from memory.
+/// A task read ahead is asked when it is read ([`Self::check_ahead`]), so its
+/// run waits on no round trip: a cancel that lands while it waits runs the
+/// task once more than needed, whose result nobody waits for.
 pub struct RedisCancelChecker {
     conn: crate::redis_conn::Conn,
     cancelled_batches: Mutex<HashMap<String, Instant>>,
+    /// Answers taken ahead, by task id, with when each was taken.
+    ahead: Mutex<HashMap<String, (bool, Instant)>>,
 }
 
 impl RedisCancelChecker {
@@ -75,7 +82,22 @@ impl RedisCancelChecker {
         Self {
             conn: crate::redis_conn::Conn::new(client, crate::redis_conn::COMMAND_TIMEOUT),
             cancelled_batches: Mutex::new(HashMap::new()),
+            ahead: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// Ask now for a task that runs later; its [`Self::is_cancelled`] then
+    /// answers from this. An answer that fails is not kept: the run asks.
+    pub async fn check_ahead(&self, batch_id: Option<&str>, task_id: &str) {
+        let Ok(cancelled) = self.ask(batch_id, task_id).await else {
+            return;
+        };
+        let now = Instant::now();
+        let mut ahead = self.ahead.lock().await;
+        // A task read ahead and never run (given back, taken over) leaves
+        // its answer behind; one older than any wait for a slot is dropped.
+        ahead.retain(|_, (_, at)| now.duration_since(*at) < AHEAD_MEMORY);
+        ahead.insert(task_id.to_string(), (cancelled, now));
     }
 
     async fn known_cancelled(&self, batch_id: &str) -> bool {
@@ -90,6 +112,13 @@ impl RedisCancelChecker {
         batch_id: Option<&str>,
         task_id: &str,
     ) -> Result<bool, redis::RedisError> {
+        if let Some((cancelled, _)) = self.ahead.lock().await.remove(task_id) {
+            return Ok(cancelled);
+        }
+        self.ask(batch_id, task_id).await
+    }
+
+    async fn ask(&self, batch_id: Option<&str>, task_id: &str) -> Result<bool, redis::RedisError> {
         let Some(batch_id) = batch_id else {
             let op: i64 = self
                 .conn
@@ -156,6 +185,28 @@ mod tests {
         let before = link.round_trips();
         assert!(checker.is_cancelled(Some("b"), "t5").await.unwrap());
         assert!(link.round_trips() - before <= 1);
+    }
+
+    /// A task read ahead is asked once, when read; its run waits on nothing.
+    #[cfg(feature = "test-util")]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_task_checked_ahead_runs_without_a_round_trip() {
+        let (_redis, url) = crate::test_util::redis().await;
+        let port: u16 = url.rsplit(':').next().unwrap().parse().unwrap();
+        let link = crate::test_util::link::Link::start(([127, 0, 0, 1], port).into()).await;
+        let checker =
+            RedisCancelChecker::new(redis::Client::open(link.url_for(&url, port)).unwrap());
+        let client = redis::Client::open(url.as_str()).unwrap();
+        set_cancel_op_keys(&client, &["gone".into()]).await.unwrap();
+        checker.check_ahead(Some("b"), "kept").await;
+        checker.check_ahead(Some("b"), "gone").await;
+        let before = link.round_trips();
+        assert!(!checker.is_cancelled(Some("b"), "kept").await.unwrap());
+        assert!(checker.is_cancelled(Some("b"), "gone").await.unwrap());
+        assert_eq!(link.round_trips(), before, "answered from the reads ahead");
+        // An answer serves one run; a later ask goes to Redis.
+        assert!(checker.is_cancelled(Some("b"), "gone").await.unwrap());
+        assert_eq!(link.round_trips() - before, 1);
     }
 
     #[test]

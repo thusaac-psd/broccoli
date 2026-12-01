@@ -200,8 +200,17 @@ pub enum TaskReply {
 #[async_trait]
 pub trait Executor: Send + Sync {
     fn if_accept(&self, _task_type: &str) -> bool;
+    /// A task waits to run: start, without waiting for it, fetching what it
+    /// will read, so its run finds it local.
+    fn prefetch(&self, _task: &Task) {}
     async fn execute(&self, task: Task) -> Result<TaskResult>;
 }
+
+/// Tasks a worker reads beyond its free slots. One is enough to have the
+/// next task in hand when a slot frees; more would hold work another idle
+/// worker could start. Servers keep enough test cases outstanding to fill it
+/// (`TEST_CASES_PER_WORKER_SLOT` in the server's fan-out).
+pub const READ_AHEAD: usize = 1;
 
 /// Database connections a worker with `max_concurrency` sandbox slots and its
 /// blobs in the database holds: one per slot plus two for the contest cache

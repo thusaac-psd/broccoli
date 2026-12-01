@@ -8,7 +8,7 @@ use super::cache_leader::{
 #[cfg(any(test, feature = "test-support"))]
 use super::file_cacher::NoopFileCacher;
 use super::file_cacher::{BlobStoreFileCacher, FileCacher};
-use super::models::{MountSource, OperationTask};
+use super::models::{MountSource, OperationTask, SessionFile};
 use super::sandbox::SandboxManager;
 use super::sandbox::isolate::IsolateSandboxManager;
 use super::sandbox::mock::MockSandboxManager;
@@ -456,10 +456,42 @@ fn redis_task_cache(client: redis::Client, namespace: &str) -> Box<dyn TaskCache
     )))
 }
 
+/// The distinct blobs an operation's environments read.
+fn operation_blobs(operation: &OperationTask) -> Vec<String> {
+    let mut hashes: Vec<String> = operation
+        .environments
+        .iter()
+        .flat_map(|env| &env.files_in)
+        .filter_map(|(_, file)| match file {
+            SessionFile::Blob { hash } => Some(hash.clone()),
+            SessionFile::Path { .. } | SessionFile::Content { .. } => None,
+        })
+        .collect();
+    hashes.sort();
+    hashes.dedup();
+    hashes
+}
+
 #[async_trait]
 impl Executor for OperationTaskExecutor {
     fn if_accept(&self, task_type: &str) -> bool {
         task_type == "operation"
+    }
+    /// Warm the local cache with every blob the operation's environments read,
+    /// through the cacher its run fetches them by, so the run finds them local.
+    fn prefetch(&self, task: &Task) {
+        let Ok(operation) = serde_json::from_value::<OperationTask>(task.payload.clone()) else {
+            return;
+        };
+        let cacher = self.file_cacher();
+        for hash in operation_blobs(&operation) {
+            let cacher = cacher.clone();
+            tokio::spawn(async move {
+                if let Err(e) = cacher.warm(&hash).await {
+                    tracing::debug!(%hash, error = %e, "Prefetching a blob failed; its run fetches it");
+                }
+            });
+        }
     }
     async fn execute(&self, task: Task) -> Result<TaskResult> {
         let operation: OperationTask = serde_json::from_value(task.payload.clone())

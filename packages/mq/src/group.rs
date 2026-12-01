@@ -382,21 +382,37 @@ impl<T: DeserializeOwned> GroupReader<T> {
     /// Wait up to [`BLOCK`] for new entries and return them, at most `max` per
     /// stream. Empty on timeout, and after recreating a missing group.
     pub async fn read(&mut self, max: usize) -> Result<Vec<Delivery<T>>, MqError> {
+        self.read_within(max, Some(BLOCK)).await
+    }
+
+    /// The entries waiting now, at most `max` per stream, without waiting for
+    /// more: a consumer that has work in hand reads ahead this way.
+    pub async fn read_now(&mut self, max: usize) -> Result<Vec<Delivery<T>>, MqError> {
+        self.read_within(max, None).await
+    }
+
+    async fn read_within(
+        &mut self,
+        max: usize,
+        block: Option<Duration>,
+    ) -> Result<Vec<Delivery<T>>, MqError> {
         let inner = &self.consumer.inner;
         let streams: Vec<&str> = inner.streams.iter().map(|s| &**s).collect();
         let result: Result<(Option<StreamReadReply>, (String, String)), _> = self
             .conn
             .run(|mut c| async move {
-                redis::pipe()
+                let mut pipe = redis::pipe();
+                let read = pipe
                     .cmd("XREADGROUP")
                     .arg("GROUP")
                     .arg(inner.group)
                     .arg(&inner.consumer)
                     .arg("COUNT")
-                    .arg(max.max(1))
-                    .arg("BLOCK")
-                    .arg(BLOCK.as_millis() as u64)
-                    .arg("STREAMS")
+                    .arg(max.max(1));
+                if let Some(block) = block {
+                    read.arg("BLOCK").arg(block.as_millis() as u64);
+                }
+                read.arg("STREAMS")
                     .arg(&streams)
                     .arg(vec![">"; streams.len()])
                     // Redis time right after the read returned, for queue age.

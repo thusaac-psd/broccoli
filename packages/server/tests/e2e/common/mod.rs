@@ -224,6 +224,34 @@ impl Drop for E2eTestApp {
     }
 }
 
+/// The production consumer, holding each task unrun while the test pauses
+/// the worker (see [`E2eTestApp::pause_worker`]).
+#[derive(Clone)]
+struct Pausable {
+    consumer: worker::consumer::WorkerConsumer,
+    paused: watch::Receiver<bool>,
+}
+
+impl worker::runtime::TaskHandler for Pausable {
+    fn prepare(&self, delivery: &mq::Delivery<common::worker::Task>) {
+        self.consumer.prepare(delivery);
+    }
+
+    fn run(
+        &self,
+        delivery: mq::Delivery<common::worker::Task>,
+        slot: worker::runtime::Slot,
+    ) -> impl std::future::Future<Output = Settlement> + Send + 'static {
+        let (consumer, mut paused) = (self.consumer.clone(), self.paused.clone());
+        async move {
+            if paused.wait_for(|paused| !*paused).await.is_err() {
+                return Settlement::Abandon;
+            }
+            consumer.run(delivery, slot).await
+        }
+    }
+}
+
 /// One in-process worker as production runs it, but without a sandbox
 /// preflight or metrics: the worker's own consume loop and heartbeat around
 /// an executor that runs each task and replies. While `paused` is `true` a
@@ -314,15 +342,7 @@ async fn spawn_worker(
         in_flight,
         shutdown,
         Duration::from_secs(1),
-        move |delivery: mq::Delivery<common::worker::Task>, slot: worker::runtime::Slot| {
-            let (consumer, mut paused) = (consumer.clone(), paused.clone());
-            async move {
-                if paused.wait_for(|paused| !*paused).await.is_err() {
-                    return Settlement::Abandon;
-                }
-                consumer.run_task(delivery, slot).await
-            }
-        },
+        Pausable { consumer, paused },
     ));
     (handle, heartbeat)
 }

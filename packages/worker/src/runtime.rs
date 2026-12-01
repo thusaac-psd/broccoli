@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use common::retry::{RetryTracker, spawn_cleanup_task};
-use common::worker::{Executor, Task};
+use common::worker::{Executor, READ_AHEAD, Task};
 use futures::FutureExt;
 use mq::{Delivery, EntryRef, GroupConsumer, Mq, Settled};
 use tokio::sync::Mutex;
@@ -264,10 +264,7 @@ impl WorkerRuntime {
             self.in_flight.clone(),
             shutdown.clone(),
             drain_timeout,
-            move |delivery, slot| {
-                let consumer = consumer.clone();
-                async move { consumer.run_task(delivery, slot).await }
-            },
+            consumer,
         )
         .await;
 
@@ -350,6 +347,35 @@ impl Drop for HeldGuard {
     }
 }
 
+/// What the consume loop does with the tasks it reads.
+pub trait TaskHandler: Clone + Send + Sync + 'static {
+    /// A task was read and waits for a slot: start, without waiting for it,
+    /// whatever it will need, so none of it is fetched once it runs.
+    fn prepare(&self, _delivery: &Delivery<Task>) {}
+
+    /// Run a task in `slot` and say how to settle it.
+    fn run(
+        &self,
+        delivery: Delivery<Task>,
+        slot: Slot,
+    ) -> impl std::future::Future<Output = Settlement> + Send + 'static;
+}
+
+/// A closure runs each task and prepares nothing.
+impl<F, Fut> TaskHandler for F
+where
+    F: Fn(Delivery<Task>, Slot) -> Fut + Clone + Send + Sync + 'static,
+    Fut: std::future::Future<Output = Settlement> + Send + 'static,
+{
+    fn run(
+        &self,
+        delivery: Delivery<Task>,
+        slot: Slot,
+    ) -> impl std::future::Future<Output = Settlement> + Send + 'static {
+        self(delivery, slot)
+    }
+}
+
 /// One of the worker's `max_concurrency` places for a task's exclusive work,
 /// its sandbox run. A handler releases it once that work ends, so the worker
 /// reads its next task while this one's result is published and settled:
@@ -390,7 +416,7 @@ impl Slot {
 /// Once `shutdown` is set it reads nothing more, gives buffered tasks back to
 /// their stream, and waits up to `drain_timeout` for running ones.
 #[allow(clippy::too_many_arguments)]
-pub async fn run_consume_loop<F, Fut>(
+pub async fn run_consume_loop(
     mq: Mq,
     tasks: GroupConsumer<Task>,
     max_concurrency: usize,
@@ -398,11 +424,8 @@ pub async fn run_consume_loop<F, Fut>(
     in_flight: InFlightCounter,
     shutdown: Arc<AtomicBool>,
     drain_timeout: Duration,
-    handle: F,
-) where
-    F: Fn(Delivery<Task>, Slot) -> Fut + Clone + Send + 'static,
-    Fut: std::future::Future<Output = Settlement> + Send + 'static,
-{
+    handler: impl TaskHandler,
+) {
     if let Err(e) = tasks.ensure_groups().await {
         warn!(error = %e, "Creating the consumer groups failed; the first read retries it");
     }
@@ -416,16 +439,11 @@ pub async fn run_consume_loop<F, Fut>(
     let mut refusing = false;
 
     while !shutdown.load(Ordering::Relaxed) {
-        let permit = tokio::select! {
-            biased;
-            _ = wait_for_shutdown(&shutdown) => break,
-            permit = Arc::clone(&permits).acquire_owned() => match permit {
-                Ok(p) => p,
-                Err(_) => break,
-            }
-        };
-
-        if buffer.is_empty() {
+        // Keep READ_AHEAD tasks waiting beyond the free slots, so a slot that
+        // frees finds its next task here: the read, and what `prepare`
+        // starts, overlap the task running now instead of preceding the next.
+        let want = permits.available_permits() + READ_AHEAD;
+        if buffer.len() < want {
             let missing = tools.missing();
             if !missing.is_empty() {
                 if !refusing {
@@ -436,58 +454,76 @@ pub async fn run_consume_loop<F, Fut>(
                     );
                     refusing = true;
                 }
-                drop(permit);
-                tokio::select! {
-                    _ = tokio::time::sleep(mq::REFRESH_INTERVAL) => {}
-                    _ = wait_for_shutdown(&shutdown) => break,
-                }
-                continue;
-            }
-            if std::mem::take(&mut refusing) {
-                info!("The platform tools are in place; taking judging work");
-            }
-            // Room for the permit just taken plus every other free one.
-            let room = permits.available_permits() + 1;
-            let fetched = if adopt {
-                // Entries this worker owns but does not track: held before
-                // a restart, or read by a request whose reply was lost.
-                adopt = false;
-                tasks.adopt_own(room, &held.snapshot()).await
-            } else if Instant::now() >= next_reclaim {
-                next_reclaim = Instant::now() + mq::REFRESH_INTERVAL;
-                if let Err(e) = mq.drain_unread_private_streams().await {
-                    warn!(error = %e, "Draining the private streams nobody reads failed");
-                }
-                tasks.reclaim(room).await
-            } else {
-                reader.read(room).await
-            };
-            match fetched {
-                Ok(batch) => {
-                    for delivery in batch {
-                        held.insert(&delivery.entry);
-                        buffer.push_back(delivery);
-                    }
-                }
-                Err(e) => {
-                    warn!(error = %e, "Operation consume error; backing off");
-                    adopt = true;
-                    drop(permit);
+                if buffer.is_empty() {
                     tokio::select! {
-                        _ = tokio::time::sleep(Duration::from_secs(1)) => {}
+                        _ = tokio::time::sleep(mq::REFRESH_INTERVAL) => {}
                         _ = wait_for_shutdown(&shutdown) => break,
                     }
                     continue;
                 }
+            } else {
+                if std::mem::take(&mut refusing) {
+                    info!("The platform tools are in place; taking judging work");
+                }
+                let room = want - buffer.len();
+                let fetched = if adopt {
+                    // Entries this worker owns but does not track: held before
+                    // a restart, or read by a request whose reply was lost.
+                    adopt = false;
+                    tasks.adopt_own(room, &held.snapshot()).await
+                } else if Instant::now() >= next_reclaim {
+                    next_reclaim = Instant::now() + mq::REFRESH_INTERVAL;
+                    if let Err(e) = mq.drain_unread_private_streams().await {
+                        warn!(error = %e, "Draining the private streams nobody reads failed");
+                    }
+                    tasks.reclaim(room).await
+                } else if buffer.is_empty() {
+                    reader.read(room).await
+                } else {
+                    // A task is in hand: take what waits, but never wait, so
+                    // a slot that frees meanwhile runs it at once.
+                    reader.read_now(room).await
+                };
+                match fetched {
+                    Ok(batch) => {
+                        for delivery in batch {
+                            held.insert(&delivery.entry);
+                            handler.prepare(&delivery);
+                            buffer.push_back(delivery);
+                        }
+                    }
+                    Err(e) => {
+                        warn!(error = %e, "Operation consume error; backing off");
+                        adopt = true;
+                        if buffer.is_empty() {
+                            tokio::select! {
+                                _ = tokio::time::sleep(Duration::from_secs(1)) => {}
+                                _ = wait_for_shutdown(&shutdown) => break,
+                            }
+                            continue;
+                        }
+                    }
+                }
             }
         }
+        if buffer.is_empty() {
+            continue;
+        }
+        let permit = tokio::select! {
+            biased;
+            _ = wait_for_shutdown(&shutdown) => break,
+            permit = Arc::clone(&permits).acquire_owned() => match permit {
+                Ok(p) => p,
+                Err(_) => break,
+            }
+        };
         let Some(delivery) = buffer.pop_front() else {
             continue;
         };
 
         let tasks = tasks.clone();
         let held = held.clone();
-        let handle = handle.clone();
+        let handler = handler.clone();
         // Taken synchronously, before the spawn, so a shutdown right after
         // this never sees the counter at 0 with this task about to start.
         let in_flight_guard = in_flight.guard();
@@ -497,7 +533,7 @@ pub async fn run_consume_loop<F, Fut>(
             let _held = held.release_on_drop(entry.clone());
             // A panicking handler abandons the task: it is redelivered once
             // idle, and dead-lettered once it has failed MAX_DELIVERIES times.
-            let settlement = std::panic::AssertUnwindSafe(handle(
+            let settlement = std::panic::AssertUnwindSafe(handler.run(
                 delivery,
                 Slot {
                     _permit: Some(permit),
@@ -824,6 +860,87 @@ mod tests {
         );
     }
 
+    /// A handler that records what it prepares and runs each task only once
+    /// the test opens its gate.
+    #[derive(Clone)]
+    struct Gated {
+        prepared: Arc<StdMutex<Vec<String>>>,
+        changed: Arc<tokio::sync::Notify>,
+        gate: tokio::sync::watch::Receiver<bool>,
+    }
+
+    impl TaskHandler for Gated {
+        fn prepare(&self, delivery: &Delivery<Task>) {
+            let id = delivery.payload.as_ref().unwrap().id.clone();
+            self.prepared.lock().unwrap().push(id);
+            self.changed.notify_one();
+        }
+
+        fn run(
+            &self,
+            _delivery: Delivery<Task>,
+            slot: Slot,
+        ) -> impl std::future::Future<Output = Settlement> + Send + 'static {
+            let mut gate = self.gate.clone();
+            async move {
+                let _ = gate.wait_for(|open| *open).await;
+                slot.release();
+                Settlement::Ack
+            }
+        }
+    }
+
+    /// While its one slot runs a task, a worker reads exactly one more and
+    /// prepares it, so the next task is in hand when the slot frees; the
+    /// rest stay unread for other workers.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_busy_worker_reads_and_prepares_one_task_ahead() {
+        let (mq, _container) = redis_mq().await;
+        for id in ["first", "second", "third"] {
+            mq.publish_task(&task(id), None).await.unwrap();
+        }
+        let (gate_tx, gate) = tokio::sync::watch::channel(false);
+        let handler = Gated {
+            prepared: Arc::default(),
+            changed: Arc::default(),
+            gate,
+        };
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let join = tokio::spawn({
+            let (shutdown, mq, handler) = (shutdown.clone(), mq.clone(), handler.clone());
+            async move {
+                run_consume_loop(
+                    mq.clone(),
+                    mq.task_consumer("w"),
+                    1,
+                    equipped(),
+                    InFlightCounter::new(),
+                    shutdown,
+                    Duration::from_secs(5),
+                    handler,
+                )
+                .await;
+            }
+        });
+        while handler.prepared.lock().unwrap().len() < 2 {
+            handler.changed.notified().await;
+        }
+        assert_eq!(*handler.prepared.lock().unwrap(), ["first", "second"]);
+        let depths = mq.depths(&[mq.topology().shared()]).await.unwrap();
+        assert_eq!(
+            (depths[0].unread, depths[0].pending),
+            (1, 2),
+            "one running, one read ahead, one left for other workers"
+        );
+
+        gate_tx.send_replace(true);
+        while handler.prepared.lock().unwrap().len() < 3 {
+            handler.changed.notified().await;
+        }
+        shutdown.store(true, Ordering::Relaxed);
+        join.await.unwrap();
+    }
+
     /// With one slot, a handler that releases it once its exclusive work ends
     /// has the worker run the next task while the first still settles: its
     /// result's publish never delays the next task.
@@ -847,7 +964,7 @@ mod tests {
                     InFlightCounter::new(),
                     shutdown,
                     Duration::from_secs(5),
-                    move |d, slot| {
+                    move |d: Delivery<Task>, slot: Slot| {
                         let (mut gate, second_ran) = (gate_rx.clone(), second_ran.clone());
                         async move {
                             if d.payload.unwrap().id == "first" {
@@ -900,7 +1017,7 @@ mod tests {
                     InFlightCounter::new(),
                     shutdown,
                     Duration::from_secs(5),
-                    move |d, _slot| {
+                    move |d: Delivery<Task>, _slot: Slot| {
                         let seen_tx = Arc::clone(&seen_tx);
                         async move {
                             if let Some(tx) = seen_tx.lock().unwrap().take() {
