@@ -83,6 +83,16 @@ pub fn default_probes() -> &'static [Probe] {
             command: "pypy3",
             args: &["--version"],
         },
+        Probe {
+            name: "fpc",
+            command: "fpc",
+            args: &["-iV"],
+        },
+        Probe {
+            name: "node",
+            command: "node",
+            args: &["--version"],
+        },
     ]
 }
 
@@ -110,6 +120,21 @@ const PROGRAM_PATH: &[&str] = &[
 ];
 
 impl ProgramHashes {
+    /// The content hashes of the programs a step's command runs: `argv[0]`,
+    /// and every later argument that is an absolute path to an executable
+    /// file, which a launcher (`env`, a wrapper script) runs in turn. Go
+    /// compiles as `/usr/bin/env ... /usr/bin/go build`, and the cache key
+    /// names the `go` it ran, not only `env`.
+    pub async fn of_command(&self, argv: &[String]) -> String {
+        let mut programs = Vec::new();
+        for (i, arg) in argv.iter().enumerate() {
+            if i == 0 || is_executable_path(arg) {
+                programs.push(self.of(arg).await);
+            }
+        }
+        programs.join("\0")
+    }
+
     /// The content hash of the program `argv0` names, following symlinks;
     /// `argv0` itself when no such file exists here.
     pub async fn of(&self, argv0: &str) -> String {
@@ -162,6 +187,13 @@ impl ProgramHashes {
             _ => format!("unreadable:{}", path.display()),
         }
     }
+}
+
+/// Whether `arg` is an absolute path to an executable regular file.
+fn is_executable_path(arg: &str) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    arg.starts_with('/')
+        && std::fs::metadata(arg).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
 }
 
 /// The file `argv0` runs: itself when it names a path, else the first match
@@ -378,6 +410,38 @@ mod tests {
             !hashes.of("sh").await.starts_with("unresolved"),
             "found on the path"
         );
+    }
+
+    /// A launcher's command names the program it launches: replacing that
+    /// program changes the command's hash, while plain arguments (flags,
+    /// source files, data that is not executable) do not count as programs.
+    #[tokio::test]
+    async fn a_command_hash_covers_the_programs_a_launcher_runs() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let go = dir.path().join("go");
+        let write_go = |body: &str| {
+            let _ = std::fs::remove_file(&go);
+            std::fs::write(&go, body).unwrap();
+            std::fs::set_permissions(&go, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        write_go("go1.22");
+        let data = dir.path().join("input.txt");
+        std::fs::write(&data, "1 2").unwrap();
+        let argv = |program: &std::path::Path| -> Vec<String> {
+            vec![
+                "/usr/bin/env".into(),
+                "GOCACHE=/tmp/go".into(),
+                program.to_str().unwrap().into(),
+                "build".into(),
+                data.to_str().unwrap().into(),
+            ]
+        };
+        let hashes = ProgramHashes::default();
+        let first = hashes.of_command(&argv(&go)).await;
+        assert_eq!(first.split('\0').count(), 2, "env and go: {first}");
+        write_go("go1.23");
+        assert_ne!(hashes.of_command(&argv(&go)).await, first);
     }
 
     #[tokio::test]

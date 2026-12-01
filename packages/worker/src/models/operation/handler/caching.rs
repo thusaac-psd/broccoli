@@ -266,10 +266,7 @@ impl OperationHandler {
         let fingerprint = fingerprint
             .cache_key_part()
             .context("Toolchain fingerprint is unreliable; compile cache disabled")?;
-        let program = match argv.first() {
-            Some(argv0) => self.cache.program_hashes.of(argv0).await,
-            None => String::new(),
-        };
+        let program = self.cache.program_hashes.of_command(argv).await;
         let fingerprint = format!("{fingerprint}\0{program}");
         let mut input_files = Vec::new();
         for filename in key_inputs {
