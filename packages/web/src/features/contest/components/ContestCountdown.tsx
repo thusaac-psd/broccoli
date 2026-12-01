@@ -1,6 +1,7 @@
 import { useServerNow } from '@broccoli/web-sdk/api';
 import type { I18nContextValue } from '@broccoli/web-sdk/i18n';
-import { useFormat, useTranslation } from '@broccoli/web-sdk/i18n';
+import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { Timestamp } from '@broccoli/web-sdk/ui';
 import { Fragment } from 'react';
 import { useParams } from 'react-router';
 
@@ -69,7 +70,6 @@ function useCountdownData(contestId: number) {
 export function ContestCountdown() {
   const { contestId } = useParams();
   const { t } = useTranslation();
-  const format = useFormat();
   const d = useCountdownData(Number(contestId));
 
   if (!d) return null;
@@ -164,13 +164,13 @@ export function ContestCountdown() {
           <span className="text-muted-foreground mr-1.5">
             {t('contest.countdown.start')}
           </span>
-          {format.dateTime(contest.start_time)}
+          <Timestamp value={contest.start_time} />
         </div>
         <div>
           <span className="text-muted-foreground mr-1.5">
             {t('contest.countdown.end')}
           </span>
-          {format.dateTime(contest.end_time)}
+          <Timestamp value={contest.end_time} />
         </div>
       </div>
     </div>

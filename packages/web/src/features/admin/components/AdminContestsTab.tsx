@@ -16,11 +16,7 @@ import {
   useQueryState,
   useRegistries,
 } from '@broccoli/web-sdk/hooks';
-import {
-  useFormat,
-  useIdentifierLabel,
-  useTranslation,
-} from '@broccoli/web-sdk/i18n';
+import { useIdentifierLabel, useTranslation } from '@broccoli/web-sdk/i18n';
 import type { ProblemSummary } from '@broccoli/web-sdk/problem';
 import { Slot } from '@broccoli/web-sdk/slot';
 import {
@@ -44,6 +40,7 @@ import {
   Label,
   QueryErrorState,
   Separator,
+  Timestamp,
   useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
 import { formatKibibytes } from '@broccoli/web-sdk/utils';
@@ -925,7 +922,6 @@ function useContestColumns({
 }): DataTableColumn<ContestSummary>[] {
   const { t } = useTranslation();
   const label = useIdentifierLabel();
-  const format = useFormat();
   return [
     { accessorKey: 'id', header: '#', size: 60 },
     {
@@ -983,7 +979,7 @@ function useContestColumns({
       sortKey: 'start_time',
       cell: ({ row }) => (
         <span className="text-muted-foreground">
-          {format.dateTime(row.original.start_time)}
+          <Timestamp value={row.original.start_time} />
         </span>
       ),
     },
@@ -993,7 +989,7 @@ function useContestColumns({
       size: 180,
       cell: ({ row }) => (
         <span className="text-muted-foreground">
-          {format.dateTime(row.original.end_time)}
+          <Timestamp value={row.original.end_time} />
         </span>
       ),
     },

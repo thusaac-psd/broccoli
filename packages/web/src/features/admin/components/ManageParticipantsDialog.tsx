@@ -11,7 +11,6 @@ import {
 } from '@broccoli/web-sdk/hooks';
 import {
   formatList,
-  useFormat,
   useIdentifierLabel,
   useTranslation,
 } from '@broccoli/web-sdk/i18n';
@@ -33,6 +32,7 @@ import {
   TabsList,
   TabsTrigger,
   Textarea,
+  Timestamp,
   useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -102,7 +102,6 @@ function EnrolledTab({
   participants: ParticipantItem[];
 }) {
   const { t } = useTranslation();
-  const format = useFormat();
   const apiClient = useApiClient();
   const queryClient = useQueryClient();
   const [search, setSearch] = useState('');
@@ -211,7 +210,7 @@ function EnrolledTab({
                     {p.is_deleted ? '—' : p.display_name}
                   </td>
                   <td className="px-3 py-2 text-muted-foreground">
-                    {format.dateTime(p.registered_at)}
+                    <Timestamp value={p.registered_at} />
                   </td>
                   <td className="px-3 py-2 text-right">
                     <Button
