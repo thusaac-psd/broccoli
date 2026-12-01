@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { normalizeBulkUsers } from './bulk-users.ts';
+import {
+  bulkUsersProblem,
+  IMPORT_BATCH_SIZE,
+  importBatches,
+  normalizeBulkUsers,
+  parseUserList,
+} from './bulk-users.ts';
 
 test('normalizes usernames while preserving supplied passwords exactly', () => {
   assert.deepEqual(
@@ -72,5 +78,80 @@ test('explicit invalid passwords never become generated passwords', () => {
     normalizeBulkUsers([{ username: 'alice', password: 'é'.repeat(64) }])[0]
       .password,
     'é'.repeat(64),
+  );
+});
+
+test('a CSV roster with a header reads its columns by name, quoted fields included', () => {
+  const csv =
+    '﻿Username,Password,Display_Name\r\n' +
+    'alice,secret_pass1,"Smith, Alice"\r\n' +
+    '\r\n' +
+    'bob,,"Team ""B"""\r\n' +
+    'carol,,\r\n';
+  assert.deepEqual(parseUserList(csv), [
+    {
+      username: 'alice',
+      display_name: 'Smith, Alice',
+      password: 'secret_pass1',
+    },
+    { username: 'bob', display_name: 'Team "B"', password: undefined },
+    { username: 'carol', display_name: 'carol', password: undefined },
+  ]);
+});
+
+test('a CSV roster without a header is username, display name, password', () => {
+  assert.deepEqual(
+    parseUserList('team001,Team One,custom_pass123\nteam002\n'),
+    [
+      {
+        username: 'team001',
+        display_name: 'Team One',
+        password: 'custom_pass123',
+      },
+      { username: 'team002', display_name: 'team002', password: undefined },
+    ],
+  );
+});
+
+test('a JSON roster is read as before', () => {
+  assert.deepEqual(parseUserList(' ["alice", {"username": "bob"}]'), [
+    { username: 'alice', display_name: 'alice', password: undefined },
+    { username: 'bob', display_name: 'bob', password: undefined },
+  ]);
+});
+
+test('a CSV roster that cannot be read says why', () => {
+  for (const [csv, key] of [
+    ['username,email\nalice,a@example.com\n', 'users.create.csvUnknownColumn'],
+    ['alice,Alice,secret_pass1,extra\n', 'users.create.csvTooManyFields'],
+    ['alice,"Alice\n', 'users.create.csvUnclosedQuote'],
+    ['username\n', 'admin.bulkParticipantsEmpty'],
+  ] as const) {
+    assert.throws(
+      () => parseUserList(csv),
+      (error) => bulkUsersProblem(error) === key,
+      csv,
+    );
+  }
+});
+
+test('a roster of a 5,000-seat round is one import, sent in batches the server takes', () => {
+  const csv = Array.from({ length: 5000 }, (_, i) => `seat_${i}`).join('\n');
+  const users = parseUserList(csv);
+  assert.equal(users.length, 5000);
+  const batches = importBatches(users);
+  assert.ok(batches.length > 1);
+  assert.ok(batches.every((batch) => batch.length <= IMPORT_BATCH_SIZE));
+  assert.deepEqual(batches.flat(), users);
+  assert.throws(
+    () =>
+      parseUserList(
+        csv +
+          '\n' +
+          csv.replaceAll('seat_', 'more_') +
+          '\n' +
+          csv.replaceAll('seat_', 'extra_'),
+      ),
+    (error) => bulkUsersProblem(error) === 'users.create.tooMany',
   );
 });

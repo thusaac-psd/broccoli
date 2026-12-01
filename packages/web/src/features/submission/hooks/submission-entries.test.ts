@@ -13,6 +13,7 @@ import {
   type PollResponse,
   pollTarget,
   type SubmissionEntry,
+  submitInFlight,
 } from './submission-entries.ts';
 
 function entry(id: number, status: SubmissionEntry['status']): SubmissionEntry {
@@ -407,4 +408,14 @@ test('a refusal for a plugin outage asks for the outage to be read again', () =>
     false,
   );
   assert.equal(isOutageRefusal(new TypeError('offline')), false);
+});
+
+test('a submission is in flight until the server answers it, and a code run or judging is not', () => {
+  assert.equal(submitInFlight([entry(1, 'submitting')]), true);
+  assert.equal(
+    submitInFlight([{ ...entry(1, 'submitting'), isRun: true }]),
+    false,
+  );
+  assert.equal(submitInFlight([entry(1, 'polling'), entry(2, 'done')]), false);
+  assert.equal(submitInFlight([]), false);
 });
