@@ -6934,6 +6934,15 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
+      /** @description This server's password checks are too far behind to check this one within half the request timeout (SIGN_IN_BUSY), as in a sign-in rush: nothing was checked or counted, and the same request succeeds after its Retry-After. */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
     };
   };
   logoutUser: {
