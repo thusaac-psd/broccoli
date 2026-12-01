@@ -1498,14 +1498,12 @@ mod channel_keepalive_tests {
             // NOT override the authoritative scan result.
             Channel {
                 name: "piped".to_string(),
-                buffer_size: Some(8192),
                 producer_step: Some("someone_else".to_string()),
                 consumer_step: Some("someone_else".to_string()),
             },
             // `argv` is resolvable ONLY through the explicit declaration.
             Channel {
                 name: "argv".to_string(),
-                buffer_size: Some(8192),
                 producer_step: Some("mgr".to_string()),
                 consumer_step: Some("cons".to_string()),
             },

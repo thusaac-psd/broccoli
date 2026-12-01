@@ -331,7 +331,6 @@ async fn fused_test_case() {
                     vec![program, checker],
                     vec![Channel {
                         name: "sol_out".into(),
-                        buffer_size: Some(8192),
                         ..Channel::default()
                     }],
                 ))

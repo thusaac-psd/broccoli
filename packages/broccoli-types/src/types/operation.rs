@@ -181,10 +181,9 @@ pub struct Step {
     pub mounts: Vec<MountSpec>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Channel {
     pub name: String,
-    pub buffer_size: Option<usize>,
     /// Step id that WRITES this channel FIFO when the writer opens it via a raw
     /// argv path instead of an `IOTarget::Pipe` on its stdio. The worker's
     /// keep-alive machinery infers a channel's producer/consumer from
@@ -203,17 +202,6 @@ pub struct Channel {
     /// though the read end is argv-opened, not an `IOTarget::Pipe` on stdin.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub consumer_step: Option<String>,
-}
-
-impl Default for Channel {
-    fn default() -> Self {
-        Self {
-            name: String::new(),
-            buffer_size: Some(8192),
-            producer_step: None,
-            consumer_step: None,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

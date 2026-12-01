@@ -6,9 +6,6 @@ use broccoli_server_sdk::types::{
 };
 use serde::Deserialize;
 
-/// Kernel pipe buffer size requested for each contestant FIFO, in bytes.
-pub const FIFO_BUFFER_SIZE: usize = 8192;
-
 /// A single manager source file entry (filename + content hash).
 #[derive(Debug, Clone, Deserialize)]
 pub struct ManagerSourceEntry {

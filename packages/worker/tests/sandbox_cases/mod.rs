@@ -216,7 +216,6 @@ fn single_step(command: &str) -> OperationTask {
 fn channel(name: &str) -> Channel {
     Channel {
         name: name.to_string(),
-        buffer_size: Some(8192),
         ..Channel::default()
     }
 }

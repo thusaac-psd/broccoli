@@ -28,7 +28,6 @@ pub fn build_operation(
     let memory_limit_kb = u32::try_from(req.memory_limit_kb)
         .map_err(|_| format!("Invalid memory_limit_kb: {}", req.memory_limit_kb))?;
 
-    let buffer_size = crate::config::FIFO_BUFFER_SIZE;
     let mut channels = Vec::new();
     for i in 0..n {
         // Declare each channel's producer/consumer STEP ids. The manager opens
@@ -43,13 +42,11 @@ pub fn build_operation(
         // in `redirect` they simply agree with the stdio-pipe detection.
         channels.push(Channel {
             name: format!("c{i}_to_m"),
-            buffer_size: Some(buffer_size),
             producer_step: Some(format!("run_contestant_{i}")),
             consumer_step: Some("run_manager".to_string()),
         });
         channels.push(Channel {
             name: format!("m_to_c{i}"),
-            buffer_size: Some(buffer_size),
             producer_step: Some("run_manager".to_string()),
             consumer_step: Some(format!("run_contestant_{i}")),
         });
