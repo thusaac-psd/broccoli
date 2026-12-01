@@ -576,6 +576,7 @@ mod tests {
                     follower_poll_interval: std::time::Duration::from_millis(250),
                     follower_max_wait: FOLLOWER_MAX_WAIT,
                     toolchain_fingerprint: ToolchainFingerprint::Known("fp".into()).into(),
+                    program_hashes: Default::default(),
                 },
                 metrics,
             ));
