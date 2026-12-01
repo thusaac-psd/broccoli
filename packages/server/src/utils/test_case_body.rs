@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
-use common::storage::{BlobStore, ContentHash};
+use broccoli_api_types::problem::StoredText;
+use common::storage::{BlobStore, ContentHash, StorageError};
 
 use crate::error::AppError;
 
@@ -201,29 +202,6 @@ fn preview_of(bytes: &[u8]) -> String {
         .collect()
 }
 
-/// The whole body as text, or `None` for binary test data (bytes that are
-/// not UTF-8, or a NUL): it has no text form an editor could show and save
-/// back without changing it.
-pub async fn read_test_case_body(
-    inline_text: &str,
-    blob_hash: Option<&str>,
-    blob_store: &dyn BlobStore,
-) -> Result<Option<String>, AppError> {
-    let Some(hash) = blob_hash else {
-        return Ok(Some(inline_text.to_string()));
-    };
-
-    let hash = ContentHash::from_hex(hash)
-        .map_err(|e| AppError::Internal(format!("Invalid test case body blob hash: {e}")))?;
-    let bytes = blob_store
-        .get(&hash)
-        .await
-        .map_err(|e| AppError::Internal(format!("Failed to read test case body blob: {e}")))?;
-    Ok(String::from_utf8(bytes)
-        .ok()
-        .filter(|text| !text.contains('\0')))
-}
-
 /// Maximum bytes of a test-case `input`/`expected_output` body to inline into an
 /// API *response*. Test data can be tens of megabytes; inlining it whole turns a
 /// submission-status poll into a multi-gigabyte JSON serialization. A
@@ -234,50 +212,75 @@ pub async fn read_test_case_body(
 /// the dedicated blob/attachment download endpoints, which stream.
 pub const RESPONSE_BODY_PREVIEW_BYTES: usize = 64 * 1024;
 
-/// Read a bounded preview of a test-case body for inclusion in a response.
-///
-/// Unlike [`read_test_case_body`], this **never reads the whole blob**: for
-/// blob-backed bodies it issues a single bounded range read of at most
-/// `RESPONSE_BODY_PREVIEW_BYTES` (+1 byte to detect truncation), so peak memory
-/// is bounded regardless of test-case size or request concurrency. A
-/// `"\n... (truncated)"` marker is appended when the body exceeds the cap. UTF-8
-/// boundaries are handled via lossy decoding, so a multi-byte character split at
-/// the cap never produces an error.
-pub async fn read_test_case_body_preview(
-    inline_text: &str,
-    blob_hash: Option<&str>,
-    blob_store: &dyn BlobStore,
-) -> Result<String, AppError> {
-    read_test_case_body_preview_with_limit(
-        inline_text,
-        blob_hash,
-        blob_store,
-        RESPONSE_BODY_PREVIEW_BYTES,
-    )
-    .await
+/// How much of a stored body a response carries.
+#[derive(Debug, Clone, Copy)]
+pub enum BodyRead {
+    /// All of it, as text, or [`StoredText::Binary`] when it has none (bytes
+    /// that are not UTF-8, or a NUL): no text an editor could show and save
+    /// back without changing it.
+    Whole,
+    /// At most `cap` bytes (never more than [`RESPONSE_BODY_PREVIEW_BYTES`]),
+    /// decoded lossily, with "… (truncated)" when the body is longer. A
+    /// blob-backed body is read by one bounded range read, so peak memory
+    /// stays bounded whatever the test data's size or the request
+    /// concurrency.
+    Preview { cap: usize },
 }
 
-pub async fn read_test_case_body_preview_with_limit(
+impl BodyRead {
+    /// A preview of the largest size a response carries.
+    pub const PREVIEW: Self = Self::Preview {
+        cap: RESPONSE_BODY_PREVIEW_BYTES,
+    };
+}
+
+/// A stored body as a response carries it: the one reader of test case
+/// bodies for responses. Content the store no longer holds is
+/// [`StoredText::MissingFromStorage`], so the response answers with the
+/// rest of its resource instead of failing; a store that cannot answer is
+/// the store's outage (`STORAGE_UNAVAILABLE`).
+pub async fn read_stored_body(
     inline_text: &str,
     blob_hash: Option<&str>,
     blob_store: &dyn BlobStore,
-    cap: usize,
-) -> Result<String, AppError> {
-    let cap = cap.min(RESPONSE_BODY_PREVIEW_BYTES);
-
+    read: BodyRead,
+) -> Result<StoredText, AppError> {
     let Some(hash) = blob_hash else {
-        return Ok(preview_from_bytes(inline_text.as_bytes(), cap));
+        let text = match read {
+            BodyRead::Whole => inline_text.to_string(),
+            BodyRead::Preview { cap } => {
+                preview_from_bytes(inline_text.as_bytes(), cap.min(RESPONSE_BODY_PREVIEW_BYTES))
+            }
+        };
+        return Ok(StoredText::Text { text });
     };
-
     let hash = ContentHash::from_hex(hash)
         .map_err(|e| AppError::Internal(format!("Invalid test case body blob hash: {e}")))?;
-    // Read one extra byte so we can tell whether the body was longer than the
-    // cap without ever pulling the whole (potentially 30 MB) blob into memory.
-    let (bytes, _eof) = blob_store
-        .get_range(&hash, 0, cap + 1)
-        .await
-        .map_err(|e| AppError::Internal(format!("Failed to read test case body blob: {e}")))?;
-    Ok(preview_from_bytes(&bytes, cap))
+    let bytes = match read {
+        BodyRead::Whole => blob_store.get(&hash).await,
+        // One extra byte tells whether the body is longer than the cap.
+        BodyRead::Preview { cap } => blob_store
+            .get_range(&hash, 0, cap.min(RESPONSE_BODY_PREVIEW_BYTES) + 1)
+            .await
+            .map(|(bytes, _eof)| bytes),
+    };
+    let bytes = match bytes {
+        Ok(bytes) => bytes,
+        Err(StorageError::NotFound(_)) => {
+            tracing::warn!(hash = %hash, "A test case body is missing from storage");
+            return Ok(StoredText::MissingFromStorage);
+        }
+        Err(e) => return Err(e.into()),
+    };
+    Ok(match read {
+        BodyRead::Whole => match String::from_utf8(bytes) {
+            Ok(text) if !text.contains('\0') => StoredText::Text { text },
+            _ => StoredText::Binary,
+        },
+        BodyRead::Preview { cap } => StoredText::Text {
+            text: preview_from_bytes(&bytes, cap.min(RESPONSE_BODY_PREVIEW_BYTES)),
+        },
+    })
 }
 
 fn preview_from_bytes(bytes: &[u8], cap: usize) -> String {
@@ -343,8 +346,10 @@ mod tests {
         assert!(prepared.inline_text.is_empty());
         let hash = prepared.blob_hash.expect("blob hash");
         assert_eq!(
-            read_test_case_body("", Some(&hash), &*store).await.unwrap(),
-            Some(body)
+            read_stored_body("", Some(&hash), &*store, BodyRead::Whole)
+                .await
+                .unwrap(),
+            StoredText::Text { text: body }
         );
     }
 
@@ -360,9 +365,38 @@ mod tests {
         let hex = ContentHash::from_hex(&hash).unwrap();
         assert_eq!(store.get(&hex).await.unwrap(), body.as_bytes());
         assert_eq!(
-            read_test_case_body("", Some(&hash), &*store).await.unwrap(),
-            None
+            read_stored_body("", Some(&hash), &*store, BodyRead::Whole)
+                .await
+                .unwrap(),
+            StoredText::Binary
         );
+    }
+
+    /// A body whose blob the store no longer holds reads as missing, whole
+    /// or as a preview, so the response that carries it still answers.
+    #[tokio::test]
+    async fn a_body_missing_from_storage_reads_as_missing_not_as_an_error() {
+        let store = blob_store().await;
+        let prepared = prepare_test_case_body(
+            "x".repeat(INLINE_TEST_CASE_BODY_THRESHOLD_BYTES),
+            store.clone(),
+        )
+        .await
+        .unwrap();
+        let hash = prepared.blob_hash.expect("blob hash");
+        store
+            .delete(&ContentHash::from_hex(&hash).unwrap())
+            .await
+            .unwrap();
+        for read in [BodyRead::Whole, BodyRead::PREVIEW] {
+            assert_eq!(
+                read_stored_body("", Some(&hash), &*store, read)
+                    .await
+                    .unwrap(),
+                StoredText::MissingFromStorage,
+                "{read:?}"
+            );
+        }
     }
 
     // -- aggregate inline budget (`select_inline_within_budget`) --
