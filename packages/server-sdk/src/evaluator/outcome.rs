@@ -61,6 +61,15 @@ impl CompileOutcome {
         }
         match sandbox.exit_code {
             Some(0) => Self::Compiled,
+            // The shell's "not found" and "cannot execute": the compile
+            // command never reached a compiler, so the host lacks its
+            // toolchain.
+            Some(code @ (126 | 127)) => Self::Fault {
+                reason: format!(
+                    "the compiler could not be run (exit status {code}): {}",
+                    nonempty(&sandbox.stderr).unwrap_or("no output")
+                ),
+            },
             Some(code) => {
                 // A compiler that rejects source always says why; one that
                 // ran into the machine says so in words only a failure to
@@ -312,6 +321,25 @@ mod tests {
             ),
             "a compile out of CPU time is rejected"
         );
+    }
+
+    /// A compile command the box cannot find or run (the shell's 127 and
+    /// 126) never reached a compiler: the toolchain is missing on the host,
+    /// whatever the source.
+    #[test]
+    fn a_compiler_the_box_cannot_run_is_the_platforms_fault() {
+        for (code, stderr) in [
+            (127, "env: '/usr/bin/go': No such file or directory"),
+            (126, "env: '/usr/bin/go': Permission denied"),
+        ] {
+            assert!(
+                matches!(
+                    CompileOutcome::of(&step(false, exited(code, stderr))),
+                    CompileOutcome::Fault { .. }
+                ),
+                "exit {code}"
+            );
+        }
     }
 
     #[test]
