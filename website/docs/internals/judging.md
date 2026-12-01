@@ -57,7 +57,7 @@ identically.
 | Area | ICPC | IOI |
 | --- | --- | --- |
 | Partial credit | none, all or nothing per test | yes, via subtasks and fractional checker scores |
-| Subtasks | none | `group_min` (= CMS GroupMin for binary outcomes), `sum` (= CMS Sum), `group_mul` (= CMS GroupMul) |
+| Subtasks | none | `group_min` (= CMS GroupMin), `all_or_nothing` (full score only when every test scores in full), `sum` (= CMS Sum), `group_mul` (= CMS GroupMul) |
 | Missing CMS feature | not applicable | no GroupThreshold |
 | Cross submission scoring | earliest accepted submission wins, not the last | `max_submission`, `sum_best_subtask` (CMS IOI 2017 plus), `best_tokened_or_last` |
 | Tiebreak | team name order, not last accepted time | default `max_score_time`, time based, not classic equal rank |

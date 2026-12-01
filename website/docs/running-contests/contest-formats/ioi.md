@@ -22,7 +22,7 @@ name, a scoring method, a max score, and the test labels it covers.
 | Key              | Default | Meaning                                    |
 | ----------------- | ------- | ------------------------------------------- |
 | `name`            | Subtask | label shown to contestants                  |
-| `scoring_method`  | group_min | group_min, sum, or group_mul               |
+| `scoring_method`  | group_min | group_min, all_or_nothing, sum, or group_mul |
 | `max_score`       | 100     | points the subtask is worth in full          |
 | `test_cases`      | empty   | labels of the test cases the subtask covers  |
 
@@ -32,18 +32,26 @@ labels the same way, so they always agree on which test cases it covers. Saving
 the config fails when a label names no test case, or names more than one (one
 test case's label is another's ID). When a test data change forced through
 (`force=true`) leaves such a label behind, that entry counts as a failed test
-worth 0 points: it fails a `group_min` or `group_mul` subtask, and adds nothing
+worth 0 points: it fails a `group_min`, `all_or_nothing` or `group_mul` subtask, and adds nothing
 to a `sum` subtask, which the subtask's other tests score as if it were not
 there. The problem's config issues list the entry until the config is fixed.
 
-- `group_min`, the subtask scores its full max score only when every test in
-  it passes, otherwise it scores zero. This is stricter than CMS GroupMin,
-  which scales the subtask by its lowest test outcome, so a subtask with a
-  half scoring test lands on zero here and on half under CMS.
+- `group_min` (shown in the subtask editor as "Lowest share"), the subtask
+  scores its max score times its lowest test's share, as CMS GroupMin does: a
+  subtask whose tests all pass scores in full, one whose weakest test scores
+  half scores half. A task ported from CMS with partial-score tests scores as
+  it did there. Once one of its tests scores zero, the subtask's remaining
+  tests are not judged; a partial score does not stop it, since a later test
+  can still score lower.
+- `all_or_nothing` (shown in the subtask editor as "All or nothing"), the
+  subtask scores its full max score only when every test in it scores in
+  full, otherwise zero. Once one of its tests scores less than full, the
+  subtask's remaining tests are not judged.
 - `sum`, the subtask gives partial credit in proportion to the tests that
   pass, weighted by each test's own point value.
 - `group_mul`, the subtask multiplies the per test fractions together, so one
-  weak test drags the whole subtask down.
+  weak test drags the whole subtask down. Once one of its tests scores zero, the
+  subtask's remaining tests are not judged.
 
 A problem's total is the sum of its subtask scores. A problem with no
 subtask config gets one `sum` subtask, shown as All Tests in each viewer's
@@ -151,13 +159,14 @@ wherever the app shows the submission, in every open tab, with no reload.
 - `none`, tokens are off, feedback always follows `feedback_level`.
 - `fixed_budget`, a contestant starts with a fixed number of tokens that
   never grows.
-- `regenerating`, a contestant starts with a token budget that grows over
-  time, up to a cap.
+- `regenerating`, a contestant starts with a token budget that grows by one
+  every interval, until `tokens.max` tokens have been given in all; tokens
+  already used count toward that total.
 
 | Key                          | Default | Meaning                                 |
 | ------------------------------ | ------- | ------------------------------------------ |
 | `tokens.initial`               | 2       | tokens a contestant starts the contest with |
-| `tokens.max`                   | 5       | cap for regenerating mode                   |
+| `tokens.max`                   | 5       | most tokens a contestant is given over the contest, the initial ones included, in regenerating mode |
 | `tokens.regen_interval_min`    | 30      | minutes between each regenerated token      |
 
 `tokens.max` plays no part in `fixed_budget` mode, the budget stays at

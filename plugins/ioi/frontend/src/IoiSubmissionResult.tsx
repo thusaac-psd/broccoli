@@ -27,6 +27,7 @@ import type {
   SubtaskInfo,
   SubtaskScoreEntry,
   SubtaskScoresResponse,
+  SubtaskScoringMethod,
   TaskConfigResponse,
 } from './types';
 
@@ -55,13 +56,18 @@ const TEST_CASE_OUTPUT_FIELDS = [
  * themes, and the fill behind it.
  */
 const METHOD_META: Record<
-  string,
+  SubtaskScoringMethod,
   { abbrKey: string; text: string; fill: string }
 > = {
   group_min: {
     abbrKey: 'ioi.submission.method.groupMin',
     text: 'text-red-700 dark:text-red-300',
     fill: '#ef4444',
+  },
+  all_or_nothing: {
+    abbrKey: 'ioi.submission.method.allOrNothing',
+    text: 'text-violet-700 dark:text-violet-300',
+    fill: '#8b5cf6',
   },
   sum: {
     abbrKey: 'ioi.submission.method.sum',
