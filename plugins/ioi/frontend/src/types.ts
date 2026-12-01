@@ -110,4 +110,8 @@ export type ScoreboardTiebreaker =
   | 'sum_score_time'
   | 'max_score_time';
 export type TokenMode = 'none' | 'fixed_budget' | 'regenerating';
-export type SubtaskScoringMethod = 'group_min' | 'sum' | 'group_mul';
+export type SubtaskScoringMethod =
+  | 'group_min'
+  | 'all_or_nothing'
+  | 'sum'
+  | 'group_mul';
