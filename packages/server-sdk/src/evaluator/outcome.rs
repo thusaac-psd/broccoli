@@ -92,6 +92,10 @@ pub enum RunOutcome {
     MemoryLimitExceeded,
     /// It exceeded its CPU or wall-time limit.
     TimedOut,
+    /// The worker stopped it because its operation's arbiter had ended
+    /// (`OperationTask::arbiter`): the arbiter's outcome decides, whatever
+    /// the program would have done next.
+    Stopped,
     /// SIGPIPE terminated it: it wrote to a pipe whose reader had finished
     /// (a checker or manager with its verdict). What decides is that reader,
     /// not the incidental signal.
@@ -107,6 +111,7 @@ impl RunOutcome {
     pub fn of(step: &TaskExecutionResult) -> Self {
         let sandbox = &step.sandbox_result;
         match sandbox.sandbox_status {
+            _ if sandbox.stopped => Self::Stopped,
             SandboxStatus::InternalError => Self::SandboxFault,
             _ if sandbox.cg_oom_killed => Self::MemoryLimitExceeded,
             SandboxStatus::TimedOut => Self::TimedOut,
@@ -330,5 +335,29 @@ mod tests {
             RunOutcome::of(&step(false, ExecutionResult::default())),
             RunOutcome::NotRun
         );
+        // Stopped by the worker, a run is neither its signal nor a failure.
+        let stopped = ExecutionResult {
+            stopped: true,
+            signal: Some(9),
+            ..signaled_like_sigkill()
+        };
+        assert_eq!(RunOutcome::of(&step(false, stopped)), RunOutcome::Stopped);
+        let sigpipe = ExecutionResult {
+            signal: Some(13),
+            ..signaled_like_sigkill()
+        };
+        assert_eq!(
+            RunOutcome::of(&step(false, sigpipe)),
+            RunOutcome::ReaderGone
+        );
+    }
+
+    fn signaled_like_sigkill() -> ExecutionResult {
+        ExecutionResult {
+            signal: Some(9),
+            status: "SG".into(),
+            sandbox_status: SandboxStatus::Signaled,
+            ..Default::default()
+        }
     }
 }

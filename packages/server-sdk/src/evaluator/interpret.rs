@@ -248,8 +248,9 @@ pub(crate) fn precheck_verdict(
     };
     let sandbox = &exec.sandbox_result;
     let (verdict, message) = match RunOutcome::of(exec) {
-        // The checker stopped reading and has its verdict.
-        RunOutcome::Exited | RunOutcome::ReaderGone => return None,
+        // The checker stopped reading and has its verdict. A batch operation
+        // names no arbiter, so nothing stops its solution.
+        RunOutcome::Exited | RunOutcome::ReaderGone | RunOutcome::Stopped => return None,
         RunOutcome::NotRun => {
             return Some(TestCaseVerdict {
                 message: Some("Execution step was skipped".into()),

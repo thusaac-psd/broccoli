@@ -263,7 +263,9 @@ pub fn build_operation(
         // resolve_inputs; `test_case_id` comes from the per-case request.
         evaluate_batch_id: req.evaluate_batch_id.clone(),
         test_case_id: Some(req.test_case_id),
-        arbiter: None,
+        // The manager decides the case: once it ends, the contestants still
+        // running are stopped rather than left to their wall time.
+        arbiter: Some("run_manager".to_string()),
     }])
 }
 
@@ -430,6 +432,13 @@ mod tests {
             .unwrap();
         assert!(matches!(&contestant.io.stdin, IOTarget::Pipe { name } if name == "m_to_c0"));
         assert!(matches!(&contestant.io.stdout, IOTarget::Pipe { name } if name == "c0_to_m"));
+    }
+
+    #[test]
+    fn the_manager_is_the_operations_arbiter() {
+        let ops = build(&make_req(), &default_comm());
+        assert_eq!(ops[0].arbiter.as_deref(), Some("run_manager"));
+        assert!(ops[0].tasks.iter().any(|s| s.id == "run_manager"));
     }
 
     #[test]
