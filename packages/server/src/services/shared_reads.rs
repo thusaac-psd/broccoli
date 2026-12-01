@@ -359,12 +359,12 @@ mod tests {
         assert!(for_alice.is_signed_in() && !for_alice.is_staff());
         assert!(of(Some(&staff)).is_staff());
 
-        let k = |r: &PluginHttpRequest| key("icpc", "board", r);
+        let k = |r: &PluginHttpRequest| key("plugin-a", "board", r);
         assert_eq!(k(&for_alice), k(&of(Some(&bob))));
         assert_ne!(k(&for_alice), k(&of(Some(&staff))));
         assert_ne!(k(&for_alice), k(&of(None)));
-        assert_ne!(k(&for_alice), key("icpc", "other", &for_alice));
-        assert_ne!(k(&for_alice), key("ioi", "board", &for_alice));
+        assert_ne!(k(&for_alice), key("plugin-a", "other", &for_alice));
+        assert_ne!(k(&for_alice), key("plugin-b", "board", &for_alice));
         // A permission list's order is not a class of its own.
         let reordered = user(4, &["submission:submit", "contest:manage"]);
         assert_eq!(k(&of(Some(&staff))), k(&of(Some(&reordered))));
@@ -450,10 +450,10 @@ mod tests {
                     .unwrap()
             }
         };
-        let (icpc, ioi) = (read("icpc").await, read("ioi").await);
-        reads.forget_plugin("icpc");
-        assert_ne!(read("icpc").await, icpc);
-        assert_eq!(read("ioi").await, ioi);
+        let (a, b) = (read("plugin-a").await, read("plugin-b").await);
+        reads.forget_plugin("plugin-a");
+        assert_ne!(read("plugin-a").await, a);
+        assert_eq!(read("plugin-b").await, b);
     }
 
     /// While an answer that has only aged out is recomputed, every other
