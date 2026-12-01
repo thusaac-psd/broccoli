@@ -1603,6 +1603,80 @@ mod tests {
         assert_eq!((depths[0].unread, depths[0].pending), (0, 0));
     }
 
+    /// A read across the private and shared streams counts per stream, so it
+    /// can bring twice what the worker has room for: the worker keeps what it
+    /// has room for and gives the rest back for other workers.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_read_across_both_streams_keeps_only_what_there_is_room_for() {
+        let (mq, container) = redis_mq().await;
+        let url = mq_url(&container).await;
+        let mut conn = redis::Client::open(url.as_str())
+            .unwrap()
+            .get_multiplexed_async_connection()
+            .await
+            .unwrap();
+        let _: () = redis::cmd("SET")
+            .arg(NodeRole::Worker.key("ops", "w"))
+            .arg(r#"{"intake":{"state":"accepting"}}"#)
+            .query_async(&mut conn)
+            .await
+            .unwrap();
+        let tasks = mq.task_consumer("w");
+        tasks.ensure_groups().await.unwrap();
+        for id in ["p0", "p1"] {
+            assert_eq!(
+                mq.publish_task(&task(id), Some("w")).await.unwrap(),
+                mq::Route::Pinned
+            );
+        }
+        for id in ["s0", "s1"] {
+            mq.publish_task(&task(id), None).await.unwrap();
+        }
+        let (gate_tx, gate) = tokio::sync::watch::channel(false);
+        let handler = Gated {
+            prepared: Arc::default(),
+            ran: Arc::default(),
+            changed: Arc::default(),
+            gate,
+        };
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let join = tokio::spawn({
+            let (shutdown, mq, handler) = (shutdown.clone(), mq.clone(), handler.clone());
+            async move {
+                run_consume_loop(
+                    mq.clone(),
+                    tasks,
+                    1,
+                    equipped(),
+                    InFlightCounter::new(),
+                    shutdown,
+                    Duration::from_secs(5),
+                    handler,
+                )
+                .await;
+            }
+        });
+        while handler.ran.lock().unwrap().is_empty() {
+            handler.changed.notified().await;
+        }
+        // The loop has handed out its first read; let it read ahead too.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let prepared = handler.prepared.lock().unwrap().clone();
+        assert_eq!(prepared, ["p0", "p1"], "one running, one ahead");
+        let depths = mq.depths(&[mq.topology().shared()]).await.unwrap();
+        assert_eq!(
+            (depths[0].unread, depths[0].pending),
+            (2, 0),
+            "both shared tasks wait for any worker"
+        );
+        gate_tx.send_replace(true);
+        while handler.ran.lock().unwrap().len() < 4 {
+            handler.changed.notified().await;
+        }
+        shutdown.store(true, Ordering::Relaxed);
+        join.await.unwrap();
+    }
+
     async fn mq_url(container: &testcontainers::ContainerAsync<Redis>) -> String {
         let port = container.get_host_port_ipv4(6379).await.unwrap();
         format!("redis://127.0.0.1:{port}")

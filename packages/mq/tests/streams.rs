@@ -942,6 +942,7 @@ async fn a_refusing_workers_entries_idle_past_the_claim_threshold_move_to_the_sh
         .iter()
         .find(|d| d.payload.as_ref().is_ok_and(|t| t.id == "stale"))
         .unwrap();
+    w1.mark_started(&stale.entry).await.unwrap();
     age(&mut conn, "w1", &stale.entry, mq::CLAIM_IDLE * 2).await;
     let refusing = Intake::from_missing(vec!["broccoli-compare".into()]);
     set_liveness(&mut conn, NodeRole::Worker, "w1", &refusing).await;
@@ -955,7 +956,7 @@ async fn a_refusing_workers_entries_idle_past_the_claim_threshold_move_to_the_sh
     w2.ensure_groups().await.unwrap();
     let got = w2.reader().read(10).await.unwrap();
     assert_eq!(ids(&got), BTreeSet::from(["stale".into()]));
-    assert_eq!(got[0].deliveries, 2, "the delivery count moves with it");
+    assert_eq!(got[0].deliveries, 2, "the started delivery moves with it");
 }
 
 #[tokio::test]
