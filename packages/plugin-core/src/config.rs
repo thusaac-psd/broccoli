@@ -125,7 +125,16 @@ pub fn compile_cache_config(cache_dir: &std::path::Path) -> Option<PathBuf> {
         let config = entry.join("wasmtime-cache.toml");
         let toml = format!("[cache]\ndirectory = {:?}\n", modules.display().to_string());
         if std::fs::read_to_string(&config).ok().as_deref() != Some(toml.as_str()) {
-            std::fs::write(&config, toml)?;
+            // Written aside and renamed into place, so a server sharing the
+            // entry never reads it half written.
+            static WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let write = WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let partial = entry.join(format!(
+                ".wasmtime-cache.toml.{}.{write}",
+                std::process::id()
+            ));
+            std::fs::write(&partial, toml)?;
+            std::fs::rename(&partial, &config)?;
         }
         config.canonicalize()
     };
