@@ -300,7 +300,8 @@ async fn claiming_puts_the_judgement_in_flight_and_the_submission_follows() {
     assert_eq!(in_flight(&db, "srv-a").await, 1);
 }
 
-/// A claim is one statement: it returns each judgement with what its
+/// A claim is one statement (after the `SET LOCAL` that turns JIT off in its
+/// transaction, `providers::JitOff`): it returns each judgement with what its
 /// dispatch reads of the submission and what the claim's metrics record, so
 /// no second statement can fail between the claim committing and the
 /// dispatch starting.
@@ -313,7 +314,7 @@ async fn a_claim_is_one_statement_that_returns_what_dispatch_needs() {
     let claimed = claim_judgements(&counted, "srv", TEN, NO_TYPES)
         .await
         .unwrap();
-    assert_eq!(statements.load(Ordering::Relaxed), 1);
+    assert_eq!(statements.load(Ordering::Relaxed), 2);
     let [claim] = &claimed.units[..] else {
         panic!("one judgement claimed: {claimed:?}");
     };
@@ -331,7 +332,7 @@ async fn a_claim_is_one_statement_that_returns_what_dispatch_needs() {
         .await
         .unwrap();
     assert!(none.units.is_empty() && none.plugin_config_epoch.is_none());
-    assert_eq!(statements.load(Ordering::Relaxed), 1);
+    assert_eq!(statements.load(Ordering::Relaxed), 2);
 }
 
 /// Under an in-flight cap the claim counts what the server has in flight in
@@ -921,8 +922,8 @@ async fn a_system_error_its_submission_already_shows_is_never_reopened() {
 }
 
 /// A contestant's verdict is never retried, and neither is a failure every
-/// attempt repeats: a plugin's refusal or the problem's checker failing
-/// shows at once.
+/// attempt repeats: a plugin's refusal, the problem's checker failing or an
+/// input missing from storage shows at once.
 #[tokio::test]
 async fn a_contestant_verdict_or_a_failure_that_stands_is_never_retried() {
     let (_pg, db) = crate::test_support::postgres().await;
@@ -935,6 +936,10 @@ async fn a_contestant_verdict_or_a_failure_that_stands_is_never_retried() {
         DispatchFailure::from(super::fault::Recorded {
             fault: DispatchFault::CheckerFailed,
             message: "no".into(),
+        }),
+        DispatchFailure::from(super::fault::Recorded {
+            fault: OperationFault::InputMissing.into(),
+            message: "blob is not in storage".into(),
         }),
     ] {
         let code = failure.code;
@@ -1649,6 +1654,7 @@ async fn a_judgement_the_platform_lost_is_handed_back_without_a_verdict_or_a_ret
     let (s, _) = new_submission(&db).await;
     for fault in OperationFault::ALL
         .into_iter()
+        .filter(|&fault| SystemErrorClass::of_fault(fault.into()).hands_back())
         .chain([OperationFault::QueueUnreachable])
     {
         let claimed = claim_one(&db, "srv").await;
@@ -2050,6 +2056,67 @@ async fn work_whose_evaluator_plugin_is_disabled_is_parked_until_it_is_enabled()
     assert_eq!(claimable(&db).await, 2, "both resume");
 }
 
+/// A system error awaiting its retry whose problem no other work names is
+/// handed back while its evaluator is disabled, as one beside queued work
+/// of its problem is: the retry reads the problems of the judgements it
+/// decides, never only those of queued or in-flight work.
+#[tokio::test]
+async fn a_lone_system_error_of_a_parked_evaluator_is_handed_back() {
+    let (_pg, db) = crate::test_support::postgres().await;
+    evaluator(&db, true).await;
+    let (erred, _) = new_submission(&db).await;
+    let failed = claim_one(&db, "srv").await;
+    finish(&db, &failed.judgement, Verdict::SystemError).await;
+
+    evaluator(&db, false).await;
+    let pass = retry_system_errors(
+        &db,
+        RetryBudget::new(1),
+        10,
+        &running_everything(&db, "srv").await,
+    )
+    .await
+    .unwrap();
+    assert_eq!((pass.handed_back, pass.requeued), (1, 0), "{pass:?}");
+    assert_eq!(
+        sub(&db, erred.id).await.system_error_retries,
+        0,
+        "no budget is spent"
+    );
+}
+
+/// A system error whose budget is spent and whose problem no other work
+/// names is not confirmed while its evaluator is disabled: the disable is
+/// never the verdict.
+#[tokio::test]
+async fn a_lone_spent_system_error_of_a_parked_evaluator_is_not_confirmed() {
+    let (_pg, db) = crate::test_support::postgres().await;
+    evaluator(&db, true).await;
+    let (erred, _) = new_submission(&db).await;
+    exec(
+        &db,
+        &format!(
+            "UPDATE submission SET system_error_retries = 1 WHERE id = {}",
+            erred.id
+        ),
+    )
+    .await;
+    let failed = claim_one(&db, "srv").await;
+    finish(&db, &failed.judgement, Verdict::SystemError).await;
+
+    evaluator(&db, false).await;
+    let pass = retry_system_errors(
+        &db,
+        RetryBudget::new(1),
+        10,
+        &running_everything(&db, "srv").await,
+    )
+    .await
+    .unwrap();
+    assert!(pass.confirmed.is_empty(), "{pass:?}");
+    assert_eq!(pass.handed_back, 1, "{pass:?}");
+}
+
 /// A failure judging the submission that is still awaiting its retry when
 /// the provider is disabled goes back to the queue with its budget kept, so
 /// its history shows no finalized attempt the submission does not: both wait
@@ -2415,4 +2482,424 @@ async fn a_server_whose_own_heartbeat_is_stale_still_claims_what_it_runs() {
     live(&db, "other", NO_TYPES).await;
     let nothing = claim_judgements(&db, "other", TEN, NO_TYPES).await.unwrap();
     assert_eq!(nothing.units.len(), 0);
+}
+
+/// Queues `n` copies of submission `seed`, each with a copy of its
+/// judgement `seed_judgement`, as a burst of submits leaves them.
+async fn queue_copies(db: &DatabaseConnection, seed: i32, seed_judgement: i32, n: i64) {
+    let columns = |table: &str, skip: &str| {
+        format!(
+            "(SELECT string_agg(quote_ident(column_name), ', ') FROM information_schema.columns \
+              WHERE table_name = '{table}' AND column_name NOT IN ({skip}))"
+        )
+    };
+    let row = db
+        .query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            format!(
+                "SELECT {} AS s, {} AS j",
+                columns("submission", "'id', 'attempt_id'"),
+                columns("submission_judgement", "'id', 'submission_id'"),
+            ),
+        ))
+        .await
+        .unwrap()
+        .unwrap();
+    let (s, j): (String, String) = (row.try_get("", "s").unwrap(), row.try_get("", "j").unwrap());
+    exec(
+        db,
+        &format!(
+            "WITH copies AS (INSERT INTO submission ({s}) \
+                             SELECT {s} FROM submission, generate_series(1, {n}) \
+                             WHERE id = {seed} RETURNING id) \
+             INSERT INTO submission_judgement (submission_id, {j}) \
+             SELECT copies.id, {j} FROM copies, \
+                    (SELECT * FROM submission_judgement WHERE id = {seed_judgement}) seed"
+        ),
+    )
+    .await;
+    exec(db, "ANALYZE submission").await;
+    exec(db, "ANALYZE submission_judgement").await;
+}
+
+/// Adds `n` copies of submission `seed`, each judged and finalized as
+/// accepted with its judgement: a contest's judged history, beside the
+/// queue.
+async fn judged_copies(db: &DatabaseConnection, seed: i32, seed_judgement: i32, n: i64) {
+    let before: i32 = db
+        .query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT COALESCE(max(id), 0) AS id FROM submission".to_string(),
+        ))
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get("", "id")
+        .unwrap();
+    queue_copies(db, seed, seed_judgement, n).await;
+    exec(
+        db,
+        &format!(
+            "UPDATE submission_judgement SET status = 'Judged', verdict = 'Accepted', \
+                    is_finalized = TRUE \
+              WHERE submission_id > {before}"
+        ),
+    )
+    .await;
+    exec(
+        db,
+        &format!(
+            "UPDATE submission SET status = 'Judged', verdict = 'Accepted' WHERE id > {before}"
+        ),
+    )
+    .await;
+    exec(db, "VACUUM ANALYZE submission").await;
+    exec(db, "VACUUM ANALYZE submission_judgement").await;
+}
+
+/// Adds `n` copies of problem `seed` and gives every problem without one a
+/// stored checker source whose file the checker compiles
+/// (`all:checker_source`): an archive no queued unit names.
+async fn archive_copies(db: &DatabaseConnection, seed: i32, n: i64) {
+    let row = db
+        .query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT string_agg(quote_ident(column_name), ', ') AS c \
+               FROM information_schema.columns \
+              WHERE table_name = 'problem' AND column_name <> 'id'"
+                .to_string(),
+        ))
+        .await
+        .unwrap()
+        .unwrap();
+    let columns: String = row.try_get("", "c").unwrap();
+    exec(
+        db,
+        &format!(
+            "INSERT INTO problem ({columns}) \
+             SELECT {columns} FROM problem, generate_series(1, {n}) WHERE id = {seed}"
+        ),
+    )
+    .await;
+    crate::services::plugin_config::store_for_every_problem_unchecked(
+        db,
+        "all:checker_source",
+        &serde_json::json!({ "files": [{ "filename": "checker.cpp" }] }),
+    )
+    .await
+    .unwrap();
+    exec(db, "ANALYZE problem").await;
+    exec(db, "ANALYZE plugin_config").await;
+}
+
+/// A statement that reads the fleet predicates, built for the transaction
+/// that turned JIT off for it.
+type FleetStatement = fn(&crate::providers::JitOff, &crate::providers::Loaded) -> Statement;
+
+/// The plan of `statement`, unexecuted, in a transaction of `db` that
+/// turned JIT off as every reader of the predicates does: its total cost.
+async fn plan_cost(
+    db: &DatabaseConnection,
+    statement: FleetStatement,
+    loaded: &crate::providers::Loaded,
+) -> f64 {
+    let txn = db.begin().await.unwrap();
+    let jit = crate::providers::jit_off(&txn).await.unwrap();
+    let statement = statement(&jit, loaded);
+    let explained = Statement {
+        sql: format!("EXPLAIN (FORMAT JSON) {}", statement.sql),
+        ..statement
+    };
+    let row = txn.query_one_raw(explained).await.unwrap().unwrap();
+    txn.rollback().await.unwrap();
+    let plan: serde_json::Value = row.try_get_by_index(0).unwrap();
+    plan[0]["Plan"]["Total Cost"].as_f64().unwrap()
+}
+
+/// The rows `statement` reads run once in such a transaction, rolled back:
+/// every row each scan of a table in its plan returned or removed by a
+/// filter, over all its loops; with how long it took, in ms, and the nodes
+/// that read the most, to name what grew.
+async fn rows_read(
+    db: &DatabaseConnection,
+    statement: FleetStatement,
+    loaded: &crate::providers::Loaded,
+) -> (f64, f64, Vec<(f64, String)>) {
+    fn read(node: &serde_json::Value, nodes: &mut Vec<(f64, String)>) -> f64 {
+        let n = |key: &str| node[key].as_f64().unwrap_or(0.0);
+        // A table's rows are read by the scans that name it; an index scan
+        // feeding a heap scan, a join or a sort reads no row of its own.
+        let own = if node["Relation Name"].is_string() {
+            (n("Actual Rows") + n("Rows Removed by Filter") + n("Rows Removed by Index Recheck"))
+                * n("Actual Loops").max(1.0)
+        } else {
+            0.0
+        };
+        nodes.push((
+            own,
+            format!(
+                "{} {} {}",
+                node["Node Type"].as_str().unwrap_or("?"),
+                node["Relation Name"].as_str().unwrap_or(""),
+                node["Index Name"].as_str().unwrap_or("")
+            ),
+        ));
+        own + node["Plans"]
+            .as_array()
+            .map_or(0.0, |plans| plans.iter().map(|p| read(p, nodes)).sum())
+    }
+    let txn = db.begin().await.unwrap();
+    let jit = crate::providers::jit_off(&txn).await.unwrap();
+    let statement = statement(&jit, loaded);
+    let explained = Statement {
+        sql: format!("EXPLAIN (ANALYZE, FORMAT JSON) {}", statement.sql),
+        ..statement
+    };
+    let row = txn.query_one_raw(explained).await.unwrap().unwrap();
+    txn.rollback().await.unwrap();
+    let plan: serde_json::Value = row.try_get_by_index(0).unwrap();
+    let ms = |v: &serde_json::Value| v.as_f64().unwrap_or(0.0);
+    let mut nodes = Vec::new();
+    let rows = read(&plan[0]["Plan"], &mut nodes);
+    nodes.sort_by(|a, b| b.0.total_cmp(&a.0));
+    nodes.truncate(5);
+    (
+        rows,
+        ms(&plan[0]["Planning Time"]) + ms(&plan[0]["Execution Time"]),
+        nodes,
+    )
+}
+
+/// How long `statement` takes run once in such a transaction, rolled back:
+/// (total ms, of which JIT ms).
+async fn timed(
+    db: &DatabaseConnection,
+    statement: FleetStatement,
+    loaded: &crate::providers::Loaded,
+) -> (f64, f64) {
+    let txn = db.begin().await.unwrap();
+    let jit = crate::providers::jit_off(&txn).await.unwrap();
+    let statement = statement(&jit, loaded);
+    let explained = Statement {
+        sql: format!("EXPLAIN (ANALYZE, FORMAT JSON) {}", statement.sql),
+        ..statement
+    };
+    let row = txn.query_one_raw(explained).await.unwrap().unwrap();
+    txn.rollback().await.unwrap();
+    let plan: serde_json::Value = row.try_get_by_index(0).unwrap();
+    let ms = |v: &serde_json::Value| v.as_f64().unwrap_or(0.0);
+    (
+        ms(&plan[0]["Planning Time"]) + ms(&plan[0]["Execution Time"]),
+        ms(&plan[0]["JIT"]["Timing"]["Total"]),
+    )
+}
+
+/// The claim and the runnable scans read every queued unit, so what they
+/// cost per unit decides how judging keeps up with a burst. Their fleet
+/// predicates are read once per statement, never once per unit: a unit adds
+/// only the scan's own cost to their plans, never a subplan, so a long queue
+/// does not slow them. And they run without JIT whatever the database's
+/// setting (`providers::JitOff`): measured on a session that has it on, as a
+/// server behind a pooler or on a database it does not own has.
+#[tokio::test]
+async fn the_claims_plan_stays_cheap_however_long_the_queue() {
+    // What a queued unit may add to a plan: its scan and one index probe of
+    // its submission (the problems a statement's work names), not a
+    // subplan.
+    const COST_PER_UNIT: f64 = 10.0;
+    let bench = Bench::new().await;
+    let mut queued = 1;
+    let mut empty = None;
+    for n in [1, 1_000, 5_000, 20_000] {
+        queue_copies(&bench.db, bench.seed, bench.seed_judgement, n - queued).await;
+        queued = n;
+        bench
+            .assert_flat(&format!("queued {n}"), &mut empty, n as f64 * COST_PER_UNIT)
+            .await;
+    }
+}
+
+/// The same statements read the problems their work names, never the whole
+/// archive: a problem no waiting unit names adds nothing to their plans, nor
+/// does its stored checker source, even while a language is blocked, the
+/// case that derives a problem's checker language.
+#[tokio::test]
+async fn the_claims_plan_stays_cheap_however_large_the_archive() {
+    // What a problem outside the work may add to a plan: nothing per row a
+    // statement reads, at most an index's growth. The plans are measured
+    // from an archive large enough that the planner looks problems up by
+    // index rather than scanning a table of a few rows.
+    const COST_PER_PROBLEM: f64 = 0.01;
+    let bench = Bench::new().await;
+    let mut problems = 1;
+    let mut first = None;
+    for n in [1_000, 5_000, 20_000] {
+        archive_copies(&bench.db, bench.problem, n - problems).await;
+        problems = n;
+        bench
+            .assert_flat(
+                &format!("problems {n}"),
+                &mut first,
+                (n - 1_000) as f64 * COST_PER_PROBLEM,
+            )
+            .await;
+    }
+}
+
+/// A contest's judged history is not work: beside a fixed queue, the
+/// claim reads the same rows however many submissions were judged before,
+/// so a long contest's claim costs what its first hour's did. Measured by
+/// the rows its plan reads, not its estimated cost, which a scan the
+/// planner misjudges keeps flat while it reads the whole history.
+#[tokio::test]
+async fn the_claim_reads_the_same_rows_however_long_the_history() {
+    // What a judged submission may add to the rows a claim reads: nothing
+    // per row, at most an index's growth.
+    const ROWS_PER_JUDGED: f64 = 0.01;
+    let bench = Bench::new().await;
+    queue_copies(&bench.db, bench.seed, bench.seed_judgement, 4_999).await;
+    exec(&bench.db, "VACUUM ANALYZE submission").await;
+    exec(&bench.db, "VACUUM ANALYZE submission_judgement").await;
+    let claim: FleetStatement =
+        |jit, loaded| super::unit::claim_statement(Unit::Judgement, "srv", TEN, loaded, jit);
+    let mut judged = 0;
+    let mut first = None;
+    for n in [0, 100_000, 200_000] {
+        judged_copies(&bench.db, bench.seed, bench.seed_judgement, n - judged).await;
+        judged = n;
+        let (rows, ms, heaviest) = rows_read(&bench.jit_on, claim, &bench.loaded).await;
+        eprintln!(
+            "judged {n} beside 5000 queued: claim reads {rows:.0} rows, {ms:.1} ms, \
+             most in {heaviest:?}"
+        );
+        let base = *first.get_or_insert(rows);
+        assert!(
+            rows <= base + n as f64 * ROWS_PER_JUDGED,
+            "the claim at {n} judged reads {rows} rows, from {base}, most in {heaviest:?}"
+        );
+    }
+}
+
+/// One queued judgement, judged by a fleet plugin whose checker compiles a
+/// stored checker source, with a language recorded by a disabled plugin
+/// only (so blocked), measured on a session that has JIT on, as a server
+/// behind a pooler or on a database it does not own has.
+struct Bench {
+    _pg: testcontainers::ContainerAsync<testcontainers_modules::postgres::Postgres>,
+    db: DatabaseConnection,
+    jit_on: DatabaseConnection,
+    loaded: crate::providers::Loaded,
+    seed: i32,
+    seed_judgement: i32,
+    problem: i32,
+}
+
+impl Bench {
+    async fn new() -> Self {
+        let (pg, db, url) = crate::test_support::postgres_with_url().await;
+        let jit_on = common::db::connect(
+            &url,
+            &common::db::PgPoolSpec::single_session(),
+            &common::db::PgSession::new(crate::database::APP_NAME, 0, false),
+        )
+        .await
+        .unwrap();
+        let shown: String = jit_on
+            .query_one_raw(Statement::from_string(DbBackend::Postgres, "SHOW jit"))
+            .await
+            .unwrap()
+            .unwrap()
+            .try_get_by_index(0)
+            .unwrap();
+        assert_eq!(shown, "on", "the session measured has JIT on");
+        let (seed, seed_judgement) = new_submission(&db).await;
+        let problem = crate::entity::problem::Entity::find()
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        let governs = |languages: &str, checker_languages: &str| {
+            format!(
+                "{{\"visibility\": false, \"contest_types\": [\"standard\"], \
+                  \"problem_types\": [\"{}\"], \"checker_formats\": [\"{}\"], \
+                  \"languages\": {languages}, \"unchecked_problem_types\": [], \"hooks\": [], \
+                  \"judging_inputs\": [], \"checker_languages\": {checker_languages}, \
+                  \"practice_contest_types\": [], \"config_namespaces\": [], \
+                  \"outside_contest\": []}}",
+                problem.problem_type, problem.checker_format
+            )
+        };
+        exec(
+            &db,
+            &format!(
+                "INSERT INTO plugin (id, is_enabled, governs) VALUES \
+                 ('all', TRUE, '{}'), ('off', FALSE, '{}')",
+                governs(
+                    "[\"cpp\"]",
+                    &format!(
+                        "[{{\"namespace\": \"checker_source\", \"format\": \"{}\", \
+                           \"extension\": \"cpp\", \"language\": \"cpp\"}}]",
+                        problem.checker_format
+                    )
+                ),
+                governs("[\"py\"]", "[]"),
+            ),
+        )
+        .await;
+        let loaded = running_everything(&db, "srv").await;
+        let bench = Self {
+            _pg: pg,
+            db,
+            jit_on,
+            loaded,
+            seed: seed.id,
+            seed_judgement: seed_judgement.id,
+            problem: problem.id,
+        };
+        archive_copies(&bench.db, bench.problem, 0).await;
+        bench
+    }
+
+    /// Measures the claim and the parked count, and asserts neither is JIT
+    /// compiled and that each costs at most what it cost first plus `growth`.
+    async fn assert_flat(&self, step: &str, first: &mut Option<(f64, f64)>, growth: f64) {
+        let claim: FleetStatement =
+            |jit, loaded| super::unit::claim_statement(Unit::Judgement, "srv", TEN, loaded, jit);
+        let parked: FleetStatement = |jit, _| {
+            Statement::from_string(
+                DbBackend::Postgres,
+                format!(
+                    "SELECT count(*) FROM {} WHERE u.status = 'Queued' AND NOT {}",
+                    Unit::Judgement.scan_from(),
+                    Unit::Judgement.runnable("u.status = 'Queued'", jit)
+                ),
+            )
+        };
+        let (claim_cost, parked_cost) = (
+            plan_cost(&self.jit_on, claim, &self.loaded).await,
+            plan_cost(&self.jit_on, parked, &self.loaded).await,
+        );
+        let ((claim_ms, claim_jit), (parked_ms, parked_jit)) = (
+            timed(&self.jit_on, claim, &self.loaded).await,
+            timed(&self.jit_on, parked, &self.loaded).await,
+        );
+        eprintln!(
+            "{step}: claim cost {claim_cost:.0}, {claim_ms:.1} ms (JIT {claim_jit:.1} ms); \
+             parked scan cost {parked_cost:.0}, {parked_ms:.1} ms (JIT {parked_jit:.1} ms)"
+        );
+        assert_eq!(
+            (claim_jit, parked_jit),
+            (0.0, 0.0),
+            "no statement is JIT compiled"
+        );
+        let (claim_base, parked_base) = *first.get_or_insert((claim_cost, parked_cost));
+        assert!(
+            claim_cost <= claim_base + growth,
+            "claim at {step} costs {claim_cost}, from {claim_base}"
+        );
+        assert!(
+            parked_cost <= parked_base + growth,
+            "parked scan at {step} costs {parked_cost}, from {parked_base}"
+        );
+    }
 }

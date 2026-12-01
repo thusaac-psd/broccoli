@@ -1,3 +1,4 @@
+use super::super::file_cacher::{BlobError, Deterministic, InputMissing};
 use super::super::models::{IOConfig, IOTarget, SessionFile, Step};
 use super::super::sandbox::ExecutionResult;
 use super::OperationHandler;
@@ -63,7 +64,18 @@ impl OperationHandler {
                     self.file_cacher
                         .fetch_to_path(content_hash, &dest)
                         .await
-                        .map_err(|e| anyhow!("Failed to fetch blob {}: {}", content_hash, e))?;
+                        .map_err(|e| match e {
+                            BlobError::Missing(hash) => anyhow::Error::new(InputMissing {
+                                hash,
+                                path: target_path.clone(),
+                            }),
+                            BlobError::Refused(why) => anyhow::Error::new(Deterministic(format!(
+                                "blob {content_hash} for {target_path} is refused: {why}"
+                            ))),
+                            BlobError::Failed(why) => {
+                                anyhow!("Failed to fetch blob {}: {}", content_hash, why)
+                            }
+                        })?;
                     let bytes = tokio::fs::metadata(&dest)
                         .await
                         .map(|m| m.len())
@@ -229,8 +241,13 @@ impl OperationHandler {
                     .file_cacher
                     .upload_from_path(&real)
                     .await
-                    .map_err(|e| {
-                        anyhow!("Failed to upload output file {}: {}", real.display(), e)
+                    .map_err(|e| match e {
+                        BlobError::Refused(why) => anyhow::Error::new(Deterministic(format!(
+                            "output file {file_path} is refused by storage: {why}"
+                        ))),
+                        other => {
+                            anyhow!("Failed to upload output file {}: {}", real.display(), other)
+                        }
                     })?;
                 info!(
                     file = %file_path,
