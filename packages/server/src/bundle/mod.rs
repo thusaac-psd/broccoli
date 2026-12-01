@@ -876,7 +876,7 @@ async fn stored_configs(
         if let Some((config, refs)) = config {
             stored.insert(
                 (row.scope.clone(), row.ref_id.clone(), row.namespace.clone()),
-                (config, secret_refs(&refs)),
+                (config, secret_refs(&refs)?),
             );
         }
     }
@@ -909,7 +909,7 @@ async fn keep_withheld_secrets(
         let Some((mut config, refs)) = found else {
             continue;
         };
-        let mut refs = secret_refs(&refs);
+        let mut refs = secret_refs(&refs)?;
         let key = (row.scope.clone(), row.ref_id.clone(), row.namespace.clone());
         let target = stored.get(&key);
         unset += keep_withheld(
@@ -1046,6 +1046,9 @@ pub async fn import(
     if loaded.iter().any(|(table, _)| table.name == "contest") {
         prepare_contest(&mut tx, options).await?;
     }
+    if loaded.iter().any(|(table, _)| table.name == "problem") {
+        check_submission_formats(&mut tx).await?;
+    }
     let carried: Vec<i32> = if loaded.iter().any(|(table, _)| table.name == "problem") {
         sqlx::query_scalar(AssertSqlSafe(format!(
             "SELECT id FROM {}",
@@ -1097,6 +1100,41 @@ pub async fn import(
     mark_for_recheck(&mut tx, &restored).await?;
     tx.commit().await?;
     Ok(summary)
+}
+
+/// Refuses a restored problem whose `submission_format` breaks the rule every
+/// write path applies (`models::problem::parse_submission_format`), or is not
+/// in the normalised form that rule stores. The archive's rows are copied,
+/// never written through a handler, so a hand-edited or broken row is refused
+/// here, naming its problem, rather than at its next submit.
+async fn check_submission_formats(tx: &mut Transaction<'_, Postgres>) -> anyhow::Result<()> {
+    let rows: Vec<(i32, serde_json::Value)> = sqlx::query_as(AssertSqlSafe(format!(
+        "SELECT id, submission_format FROM {} WHERE submission_format IS NOT NULL",
+        staging("problem")
+    )))
+    .fetch_all(&mut **tx)
+    .await?;
+    for (id, value) in rows {
+        let format: std::collections::HashMap<String, Vec<String>> = serde_json::from_value(value)
+            .with_context(|| {
+                format!(
+                    "problem {id}: its submission_format is not a map of language ids to file names"
+                )
+            })?;
+        let parsed = crate::models::problem::parse_submission_format(
+            &format,
+            &crate::providers::KnownKeys::default(),
+        )
+        .map_err(|e| match e {
+            crate::error::AppError::Validation(why) => anyhow::anyhow!("problem {id}: {why}"),
+            other => anyhow::anyhow!("problem {id}: {other:?}"),
+        })?;
+        ensure!(
+            parsed == format,
+            "problem {id}: its submission_format is not in normalised form (padded language ids or file names)"
+        );
+    }
+    Ok(())
 }
 
 /// Marks every problem the import restored, or restored a contest's use of,

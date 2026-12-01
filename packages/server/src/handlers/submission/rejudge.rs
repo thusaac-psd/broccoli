@@ -472,7 +472,7 @@ pub async fn admin_fan_out_submission(
     validate_submission_contract(
         &payload.files,
         &payload.language,
-        problem.get_submission_format(),
+        problem.get_submission_format()?,
         &known_languages,
     )?;
 

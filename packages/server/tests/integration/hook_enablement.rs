@@ -122,14 +122,14 @@ async fn opt_in_plugins_still_need_config_and_the_owner_cannot_be_switched_off()
     let types = registry_owning("fmt-a", "format-a");
     let configured = contest_of_type(&app, Some("fmt-a")).await;
     let unconfigured = contest_of_type(&app, Some("fmt-a")).await;
-    config_row(&app, configured, "cooldown", true).await;
+    config_row(&app, configured, "gamma", true).await;
     config_row(&app, configured, "format-a", false).await;
 
     let enabled = resource_enablements(&app.db, &types, PROBLEM, Some(configured))
         .await
         .unwrap();
     assert_eq!(
-        enabled.get("cooldown"),
+        enabled.get("gamma"),
         Some(&3),
         "opt-in plugin keeps its config"
     );
@@ -141,5 +141,5 @@ async fn opt_in_plugins_still_need_config_and_the_owner_cannot_be_switched_off()
     let enabled = resource_enablements(&app.db, &types, PROBLEM, Some(unconfigured))
         .await
         .unwrap();
-    assert!(!enabled.contains_key("cooldown"), "{enabled:?}");
+    assert!(!enabled.contains_key("gamma"), "{enabled:?}");
 }

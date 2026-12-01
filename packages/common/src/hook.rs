@@ -240,7 +240,7 @@ mod tests {
         let hook = FixedActionHook {
             id: "rejector".into(),
             topics: vec!["test".into()],
-            action: HookAction::Reject("cooldown active".into()),
+            action: HookAction::Reject("gamma active".into()),
         };
         registry.add_generic_hook(Arc::new(hook)).unwrap();
 
@@ -249,7 +249,7 @@ mod tests {
 
         assert!(result.is_ok(), "Reject should be Ok, not Err");
         match result.unwrap() {
-            HookAction::Reject(reason) => assert_eq!(reason, "cooldown active"),
+            HookAction::Reject(reason) => assert_eq!(reason, "gamma active"),
             other => panic!("Expected Reject, got {:?}", std::mem::discriminant(&other)),
         }
     }

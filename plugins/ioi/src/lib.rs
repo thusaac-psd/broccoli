@@ -61,10 +61,7 @@ pub(crate) fn load_token_state(
     user_id: i32,
 ) -> Result<TokenState, SdkError> {
     let key = format!("tokens:{contest_id}:{user_id}");
-    match host.storage.get_one(&key)? {
-        Some(json) => Ok(serde_json::from_str(&json).unwrap_or_default()),
-        None => Ok(TokenState::default()),
-    }
+    Ok(host.storage.get_one_json(&key)?.unwrap_or_default())
 }
 
 #[cfg(target_arch = "wasm32")]

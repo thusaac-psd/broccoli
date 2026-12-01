@@ -330,7 +330,7 @@ pub struct BuildEvalOpsInput {
     /// `test_case_id` - onto each `OperationTask` they build so the host's
     /// `record_ops` registers the op->batch mapping; without it the result wait
     /// can't extend past the decoupled outer timeout and judging reports
-    /// EVALUATION_TIMEOUT. Absent for the batch-evaluator callback path (the host
+    /// EVALUATION_TIMEOUT. Absent for a staged evaluator's callback path (the host
     /// tags those ops itself), so it stays optional.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub evaluate_batch_id: Option<String>,

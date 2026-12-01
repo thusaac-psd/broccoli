@@ -40,7 +40,7 @@ pub struct RegistriesResponse {
     /// The contest types that judge practice, a submission outside any
     /// contest: what a problem may default to (its provider's manifest
     /// declares it in `practice_contest_types`).
-    #[schema(example = json!(["icpc"]))]
+    #[schema(example = json!(["contest-rules"]))]
     pub practice_contest_types: Vec<String>,
 
     pub languages: Vec<LanguageRegistryItem>,
@@ -59,7 +59,7 @@ pub struct EvaluatorEntry {
     #[schema(example = "communication")]
     pub problem_type: String,
     /// Plugin that registered this evaluator.
-    #[schema(example = "communication-evaluator")]
+    #[schema(example = "my-evaluator")]
     pub plugin_id: String,
     /// Plugin function invoked to evaluate a test case, or, for a staged
     /// evaluator, to prepare its operations.
@@ -96,7 +96,7 @@ pub struct HookEntryInfo {
     #[schema(example = "submission.created")]
     pub topic: String,
     /// Plugin that registered the hook.
-    #[schema(example = "submission-limit")]
+    #[schema(example = "my-hook-plugin")]
     pub plugin_id: String,
     /// Hook scope ("global", "contest", "problem", "user", ...).
     #[schema(example = "global")]
@@ -170,7 +170,7 @@ pub struct PluginArchiveSummary {
 pub struct LanguagePackHolder {
     #[schema(example = "en")]
     pub locale: String,
-    #[schema(example = "broccoli-en")]
+    #[schema(example = "english-pack")]
     pub plugin_id: String,
 }
 

@@ -279,9 +279,12 @@ impl<'a> SchemaSource<'a> {
     }
 }
 
-/// The refs a stored row's `secret_refs` holds.
-pub(crate) fn secret_refs(stored: &serde_json::Value) -> Vec<SecretRef> {
-    serde_json::from_value(stored.clone()).unwrap_or_default()
+/// The refs a stored row's `secret_refs` holds. The host writes the column,
+/// so a value that does not parse is a broken row, an error: read as no refs,
+/// it would show the row's secrets as unset and let a write drop them.
+pub(crate) fn secret_refs(stored: &serde_json::Value) -> Result<Vec<SecretRef>, sea_orm::DbErr> {
+    serde_json::from_value(stored.clone())
+        .map_err(|e| sea_orm::DbErr::Json(format!("stored secret_refs do not parse: {e}")))
 }
 
 /// Gives every secret the stored configs of the plugins this replica has
@@ -371,7 +374,7 @@ async fn ref_secrets_of(
         };
         if let Some(refs) = ns.ref_every_secret(
             &row.config,
-            &secret_refs(&row.secret_refs),
+            &secret_refs(&row.secret_refs)?,
             &mut mint_secret_ref,
         ) {
             plugin_config::Entity::update_many()
@@ -456,7 +459,7 @@ pub(crate) async fn get_config<C: ConnectionTrait>(
     match row {
         Some(r) => {
             let namespace = strip_namespace_prefix(&r.namespace).to_string();
-            let refs = secret_refs(&r.secret_refs);
+            let refs = secret_refs(&r.secret_refs)?;
             let shown = shown(schemas, plugin_id, &namespace, r.config, &refs);
             Ok(Json(PluginConfigResponse {
                 plugin_id: plugin_id.to_string(),
@@ -831,6 +834,7 @@ pub(crate) async fn write_config<C: ConnectionTrait + TransactionTrait>(
         let stored_refs = stored
             .as_ref()
             .map(|row| secret_refs(&row.secret_refs))
+            .transpose()?
             .unwrap_or_default();
         let stored = StoredSecrets {
             config: stored.as_ref().map(|row| &row.config),
@@ -1782,13 +1786,13 @@ mod tests {
     fn a_refusal_keeps_only_a_key_of_the_plugins_own_pack() {
         let violations = vec![
             ConfigViolation::new("subtasks[0].name", "taken")
-                .key("ioi.config.task.nameTaken")
+                .key("beta.config.task.nameTaken")
                 .param("name", "a"),
             ConfigViolation::new("", "spoofed").key("apiError.NOT_FOUND"),
             ConfigViolation::new("", "other plugin").key("ioix.config.x"),
             ConfigViolation::new("", "no key"),
         ];
-        let kinds: Vec<_> = plugin_field_errors("ioi", violations)
+        let kinds: Vec<_> = plugin_field_errors("beta", violations)
             .into_iter()
             .map(|e| (e.message, e.kind))
             .collect();
@@ -1804,7 +1808,7 @@ mod tests {
             vec![
                 (
                     "taken".into(),
-                    plugin(Some("ioi.config.task.nameTaken"), &[("name", "a")])
+                    plugin(Some("beta.config.task.nameTaken"), &[("name", "a")])
                 ),
                 ("spoofed".into(), plugin(None, &[])),
                 ("other plugin".into(), plugin(None, &[])),

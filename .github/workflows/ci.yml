@@ -50,9 +50,9 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all --check
 
-      # `plugins` is excluded from the root workspace (wasm32 targets, own
-      # `[workspace]` pins), so `cargo fmt --all --check` above never looks at
-      # plugin crates. The script discovers and checks them.
+      # Plugin crates pin their own `[workspace]` root (wasm32 targets), so
+      # `cargo fmt --all --check` above never looks at them. The script
+      # discovers and checks them.
       - name: Check plugin formatting
         run: ./scripts/fmt-plugins.sh
 
@@ -102,11 +102,15 @@ jobs:
       - name: Fetch crates
         run: cargo fetch --locked
 
+      # The core's tests. The plugins' end-to-end crates (`plugins/*/e2e`)
+      # run in the `plugin-e2e` jobs, one crate each, from the same list.
       - name: Test
         timeout-minutes: 45
         env:
           E2E_SANDBOX_BACKEND: mock
-        run: cargo test --workspace --locked -- --test-threads=4
+        run:
+          cargo test --workspace --locked $(./scripts/plugin-e2e-crates.sh
+          --exclude) -- --test-threads=4
 
       # `cargo test --workspace` does not reach plugin crates either.
       - name: Test plugins
@@ -121,8 +125,65 @@ jobs:
       - name: Documentation (plugins)
         run: ./scripts/doc-plugins.sh
 
+  # The plugins' end-to-end crates (`plugins/<plugin>/e2e`), listed from the
+  # workspace by scripts/plugin-e2e-crates.sh and dealt into a few shards: a
+  # job's fixed cost (building the plugins and the test binaries) outweighs
+  # most crates' tests, and a new plugin's crate joins a shard without a
+  # workflow edit.
+  plugin-e2e-crates:
+    name: Plugin e2e crates
+    runs-on: ubuntu-latest
+    outputs:
+      shards: ${{ steps.list.outputs.shards }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+
+      - id: list
+        name: Shard the crates
+        run: echo "shards=$(./scripts/plugin-e2e-crates.sh --shards 3)" >> "$GITHUB_OUTPUT"
+
+  # One job per shard, each with its own Postgres and Redis containers, on the
+  # mock sandbox; the sandbox job runs their isolate tests.
+  plugin-e2e:
+    name: Plugin e2e (shard ${{ matrix.shard.shard }})
+    needs: plugin-e2e-crates
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.plugin-e2e-crates.outputs.shards) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: plugin-e2e
+
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: package.json
+          cache: pnpm
+
+      - name: Build plugin WASM artefacts
+        run: ./scripts/build-plugins.sh
+
+      - name: Test
+        timeout-minutes: 45
+        env:
+          E2E_SANDBOX_BACKEND: mock
+        run: cargo test ${{ matrix.shard.packages }} --locked -- --test-threads=4
+
   # The suites that judge real programs: the worker's isolate suite and the
-  # server e2e tests marked `#[ignore]` for needing isolate. isolate is built
+  # e2e tests, the server's and every plugin's, marked `#[ignore]` for needing
+  # isolate. isolate is built
   # and installed the way the worker image builds it, and its own systemd unit
   # (isolate-cg-keeper) delegates the cgroup v2 subtree it sandboxes in. The
   # runner image ships the C++, Python and Java toolchains the tests compile
@@ -163,12 +224,15 @@ jobs:
           cargo test -p worker --locked --test worker_isolate_sandbox --
           --ignored --test-threads=1
 
-      - name: Server e2e on isolate
+      # Every crate's `e2e` target: the server's and each plugin's
+      # (`plugins/<plugin>/e2e`).
+      - name: E2e suites on isolate
         timeout-minutes: 40
         env:
           E2E_SANDBOX_BACKEND: isolate
         run:
-          cargo test -p server --locked --test e2e -- --ignored --test-threads=1
+          cargo test --workspace --exclude stress-test --locked --test e2e --
+          --ignored --test-threads=1
 
   frontend:
     name: Frontend

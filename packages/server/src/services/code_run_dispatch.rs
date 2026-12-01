@@ -143,7 +143,24 @@ pub(crate) async fn dispatch_code_run_to_plugin(
     };
 
     let custom_tcs: Vec<CustomTestCaseInput> =
-        serde_json::from_value(code_run.custom_test_cases.clone()).unwrap_or_default();
+        match serde_json::from_value(code_run.custom_test_cases.clone()) {
+            Ok(cases) => cases,
+            Err(e) => {
+                error!(error = %e, "Failed to parse code run custom test cases");
+                record_dispatch_failure(
+                    &state.db,
+                    code_run.id,
+                    code_run.judge_epoch,
+                    &faults,
+                    DispatchFailure::judging(
+                        HostCode::InvalidFiles,
+                        format!("Failed to parse code run custom test cases: {e}"),
+                    ),
+                )
+                .await;
+                return;
+            }
+        };
     let resolved_test_cases: Vec<TestCaseRow> = custom_tcs
         .iter()
         .enumerate()

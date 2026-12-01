@@ -476,7 +476,7 @@ mod tests {
 
     #[test]
     fn handle_order_rejects_a_resubmission_after_the_match_has_started() {
-        // Plugin-level mirror of the integration test
+        // The plugin-level half of the integration test
         // `a_ranking_cannot_be_resubmitted_after_the_match_has_started`.
         let host = Host::mock();
         let mut m = match_in_ordering(10, 20, group_a(), group_b());

@@ -1,7 +1,9 @@
-# This plugin is built standalone (the root workspace lists `plugins` under
-# Cargo.toml `exclude`). An explicit empty `[workspace]` pins this crate as its
-# own workspace root so cargo resolves it standalone even when the checkout is
-# nested inside another workspace (e.g. a git worktree under `.claude/worktrees`).
+# Root plugin crate: outside the main Cargo workspace. An explicit empty
+# `[workspace]` pins this crate as its own workspace root, so cargo resolves it
+# standalone (for wasm32) and the root workspace never takes it in, even when
+# the checkout is nested inside another workspace (e.g. a git worktree under
+# `.claude/worktrees`). Its host-side tests are the root workspace member
+# `e2e/` beside it.
 [workspace]
 
 [package]
