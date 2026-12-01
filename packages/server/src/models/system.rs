@@ -52,6 +52,23 @@ pub struct WorkerInfo {
     pub accepting_work: bool,
 }
 
+/// A live worker whose heartbeat this server cannot read: a worker of another
+/// version. It takes no work from this server's fleet decisions; servers and
+/// workers upgrade together.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct IncompatibleWorker {
+    #[schema(example = "worker-1")]
+    pub id: String,
+    /// The version the heartbeat names, when it names one.
+    #[schema(example = "0.1.0")]
+    pub version: Option<String>,
+    /// Seconds since the worker last renewed its liveness key.
+    #[schema(example = 3)]
+    pub seconds_since_last_seen: u64,
+    /// Why the heartbeat could not be read.
+    pub reason: String,
+}
+
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct WorkersResponse {
     /// Whether the worker list below was read just now.
@@ -61,6 +78,9 @@ pub struct WorkersResponse {
     pub workers: Vec<WorkerInfo>,
     /// `workers` is the last list read before the queue became unreachable.
     pub workers_stale: bool,
+    /// Live workers of another version, whose heartbeats this server cannot
+    /// read; empty while the queue is unreachable.
+    pub incompatible_workers: Vec<IncompatibleWorker>,
 }
 
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
@@ -97,6 +117,9 @@ pub struct SystemOverviewResponse {
     pub workers: Vec<WorkerInfo>,
     /// `workers` is the last list read before the queue became unreachable.
     pub workers_stale: bool,
+    /// Live workers of another version, whose heartbeats this server cannot
+    /// read; empty while the queue is unreachable.
+    pub incompatible_workers: Vec<IncompatibleWorker>,
     /// Queue depths; empty while the queue is unreachable.
     pub queues: Vec<QueueInfo>,
     /// Whether the fleet takes work, as this server's claim gate sees it.

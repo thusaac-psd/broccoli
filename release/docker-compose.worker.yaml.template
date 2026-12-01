@@ -2,6 +2,11 @@ services:
   worker:
     image: ${BROCCOLI_WORKER_IMAGE}
     restart: unless-stopped
+    # Room for the worker's shutdown: running tasks drain, the last sandboxes
+    # are removed and the heartbeat stops before Docker kills the process.
+    # A test in packages/worker/src/runtime.rs holds this to the worker's
+    # own bounds.
+    stop_grace_period: 60s
     privileged: true
     # Every setting in the role's env file reaches the binary, so an advanced
     # override (docs/configuration-reference.md) needs no template change. The

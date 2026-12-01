@@ -8,7 +8,7 @@ pub mod models;
 pub mod runtime;
 pub mod sandbox_preflight;
 pub mod system_info;
-mod task_runner;
+pub mod task_runner;
 pub mod toolchain_fingerprint;
 pub mod warm;
 
