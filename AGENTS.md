@@ -64,10 +64,10 @@ Members of the root `Cargo.toml` workspace:
   from the MQ and runs them in the isolate sandbox (Linux only).
 - `packages/test-support`: the test harness. `test_support::app` is the
   integration app (one server in process, no workers) and `test_support::e2e`
-  the end-to-end app (a server and its workers in process, booted with a
-  chosen plugin set, `PluginSet`, and sandbox backend, `SandboxBackend`, and
-  driven through typed API helpers). It names no plugin: the identifiers its
-  helpers create with come from the test (`JudgingProfile`).
+  the end-to-end app (a server and its workers in process, booted with a chosen
+  plugin set, `PluginSet`, and sandbox backend, `SandboxBackend`, and driven
+  through typed API helpers). It names no plugin: the identifiers its helpers
+  create with come from the test (`JudgingProfile`).
 - `packages/contestant-cli` (`broccoli-contestant-cli`, the `broccoli` binary)
   and `packages/dev-cli` (`broccoli-dev-cli`, the `broccoli-dev` plugin tool).
 - `packages/stress-test` and `packages/broccoli-compare`: members but not
@@ -127,8 +127,8 @@ lockfile.
 - The server's test fixture plugins live under `packages/server/tests/fixtures`
   and `packages/server/tests/fixtures_timer_negative`, generic plugins written
   for testing; a plugin's own fixture plugins live under
-  `plugins/<plugin>/e2e/fixtures`. `just build-plugins` builds them all with
-  the real plugins.
+  `plugins/<plugin>/e2e/fixtures`. `just build-plugins` builds them all with the
+  real plugins.
 
 ### Agent skills
 
@@ -501,35 +501,36 @@ on host and guest and nothing notices. Rules:
 
 - The core (`packages/`) tests only contracts, with no plugin or with the
   generic fixture plugins under `packages/server/tests/fixtures*`. It never
-  names a shipped plugin or relies on one's semantics:
-  `core_names_no_plugin` in the server's integration tree fails on any Rust
-  source or manifest under `packages/` that names one (the names come from
-  `plugins/*/plugin.toml`), with a short `ALLOWED` list of files and reasons.
+  names a shipped plugin or relies on one's semantics: `core_names_no_plugin` in
+  the server's integration tree fails on any Rust source or manifest under
+  `packages/` that names one (the names come from `plugins/*/plugin.toml`), with
+  a short `ALLOWED` list of files and reasons.
 - A plugin's host-side tests (a server booted with it, through the API) live
-  beside it in `plugins/<plugin>/e2e`, a native crate in the root workspace
-  that depends on `test-support`; `plugins/e2e-support` holds the shipped
-  judging stack (`stack()`, `stack_with(..)`) those crates boot with. Its unit
-  tests stay in the plugin crate (`just test-plugins`). `cargo test
-  --workspace` runs every e2e crate; the `#[ignore]`d tests that judge real
-  programs run on isolate in the sandbox job (`just test-sandbox`).
+  beside it in `plugins/<plugin>/e2e`, a native crate in the root workspace that
+  depends on `test-support`; `plugins/e2e-support` holds the shipped judging
+  stack (`stack()`, `stack_with(..)`) those crates boot with. Its unit tests
+  stay in the plugin crate (`just test-plugins`). `cargo test --workspace` runs
+  every e2e crate; the `#[ignore]`d tests that judge real programs run on
+  isolate in the sandbox job (`just test-sandbox`).
 - The stress test's workloads are data: a scenario directory
   (`packages/stress-test/scenarios/ab` is the built-in one, embedded in the
-  binary; `--scenario <dir>` runs another). Contest and problem types come
-  from the run's flags, the scenario or the server's registries, never from a
-  name in the code.
+  binary; `--scenario <dir>` runs another). Contest and problem types come from
+  the run's flags, the scenario or the server's registries, never from a name in
+  the code.
 
 - Run the narrowest relevant command first: `cargo test -p <crate>`, or one test
   file with `cargo test -p server --test integration <name>`.
 - Server tests start Postgres and Redis through testcontainers, so they need
   Docker; plugin-loading tests need `just build-plugins` first. The e2e harness
-  builds the worker's platform tools (`broccoli-compare`) into
-  `target/e2e-tools` itself, so `E2E_SANDBOX_BACKEND=mock` is all a mock run
-  needs. A submission reads `Judged` before its after-judging hooks run, so an
-  e2e test that counts or inspects what judging did, its hooks' effects
-  included, waits for `E2eTestApp::judging_idle`, which completes once every
-  judging session and contest submission call on the server has finalized and
-  run its hooks; `pause_worker` holds operations queued, and `reconcile_plugins`
-  applies a change another replica published.
+  and the worker's sandbox suites build the worker's platform tools
+  (`broccoli-compare`) into `target/test-tools` themselves
+  (`common::test_util::platform_tools_build_dir`), so `E2E_SANDBOX_BACKEND=mock`
+  is all a mock run needs. A submission reads `Judged` before its after-judging
+  hooks run, so an e2e test that counts or inspects what judging did, its hooks'
+  effects included, waits for `E2eTestApp::judging_idle`, which completes once
+  every judging session and contest submission call on the server has finalized
+  and run its hooks; `pause_worker` holds operations queued, and
+  `reconcile_plugins` applies a change another replica published.
 - Release shell tests (`release/test`, `release/*/test`) put `release/test/bin`
   first on `PATH`: its `docker` answers an image's `--node-id` question and
   passes everything else to the real engine.
