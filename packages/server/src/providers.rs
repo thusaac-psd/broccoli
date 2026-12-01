@@ -414,6 +414,24 @@ pub(crate) async fn checker_languages_of<C: sea_orm::ConnectionTrait>(
         .collect()
 }
 
+/// A transaction whose statements run without Postgres's JIT, the proof
+/// every fleet predicate ([`runnable`], [`runnable_here`], [`runs_here`])
+/// asks for. The planner prices those predicates over small, rarely
+/// analyzed tables (`plugin`, `plugin_replica`) far above what they cost to
+/// run, so with JIT a statement that reads them compiles for hundreds of
+/// milliseconds before it runs in a few. `SET LOCAL` holds for any role and
+/// behind a pooler in transaction mode, so no deployment setting decides it.
+pub(crate) struct JitOff<'t>(std::marker::PhantomData<&'t common::db::DatabaseTransaction>);
+
+/// Turn JIT off for the rest of `txn` ([`JitOff`]).
+pub(crate) async fn jit_off(
+    txn: &common::db::DatabaseTransaction,
+) -> Result<JitOff<'_>, sea_orm::DbErr> {
+    use sea_orm::ConnectionTrait;
+    txn.execute_unprepared("SET LOCAL jit = off").await?;
+    Ok(JitOff(std::marker::PhantomData))
+}
+
 /// The columns of a unit's row its needs derive from, each an SQL
 /// expression over the row: the keys the row names itself (its contest type
 /// and language) and the problem the rest come from (its problem's type,
@@ -446,7 +464,7 @@ enum Reading<'a> {
 /// live replica, parks the work. The SQL form of
 /// `PluginLifecycle::closed_by`, over the rows it reads (`plugin.is_enabled`,
 /// `plugin.governs`, `plugin_replica.provides`).
-pub(crate) fn runnable(row: &NeedsOf) -> String {
+pub(crate) fn runnable(row: &NeedsOf, _: &JitOff) -> String {
     needs_pass(row, Reading::Runnable)
 }
 
@@ -455,7 +473,7 @@ pub(crate) fn runnable(row: &NeedsOf) -> String {
 /// count as live whatever its heartbeat row says, so a server whose
 /// heartbeat waited on a saturated pool never parks the work it runs. Every
 /// other replica counts only by its heartbeat.
-pub(crate) fn runnable_here(row: &NeedsOf, local: &str) -> String {
+pub(crate) fn runnable_here(row: &NeedsOf, local: &str, _: &JitOff) -> String {
     needs_pass(row, Reading::RunnableHere(local))
 }
 
@@ -466,7 +484,7 @@ pub(crate) fn runnable_here(row: &NeedsOf, local: &str) -> String {
 /// replica has: whoever takes it fails it visibly. A runnable unit
 /// ([`runnable`]) has every provider loaded on some live replica, so it
 /// waits for one of them.
-pub(crate) fn runs_here(row: &NeedsOf, local: &str) -> String {
+pub(crate) fn runs_here(row: &NeedsOf, local: &str, _: &JitOff) -> String {
     needs_pass(row, Reading::RunsHere(local))
 }
 

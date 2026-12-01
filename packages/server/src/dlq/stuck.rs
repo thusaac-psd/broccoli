@@ -10,7 +10,7 @@ use common::db::DatabaseConnection;
 use std::time::Duration;
 
 use common::DlqConfig;
-use sea_orm::{ConnectionTrait, DbBackend, Statement};
+use sea_orm::{ConnectionTrait, DbBackend, Statement, TransactionTrait};
 use tracing::{error, info, warn};
 
 use crate::services::judging::{self, Abandoned, RetryBudget, Unit};
@@ -81,7 +81,9 @@ pub async fn detect_once(state: &AppState, config: &DlqConfig) -> anyhow::Result
 /// provider on purpose and is not counted.
 async fn observe_old_queued_backlog(db: &DatabaseConnection) -> anyhow::Result<()> {
     for unit in [Unit::Judgement, Unit::CodeRun] {
-        let row = db
+        let txn = db.begin().await?;
+        let jit = crate::providers::jit_off(&txn).await?;
+        let row = txn
             .query_one_raw(Statement::from_sql_and_values(
                 DbBackend::Postgres,
                 format!(
@@ -91,11 +93,12 @@ async fn observe_old_queued_backlog(db: &DatabaseConnection) -> anyhow::Result<(
                        AND {open}",
                     from = unit.scan_from(),
                     queued = crate::dispatcher::QUEUED_PREDICATE,
-                    open = unit.runnable(),
+                    open = unit.runnable(&jit),
                 ),
                 [(QUEUED_OBSERVABILITY_THRESHOLD_SECS as f64).into()],
             ))
             .await?;
+        txn.commit().await?;
         let count: i64 = row.map(|r| r.try_get("", "n")).transpose()?.unwrap_or(0);
         if count > 0 {
             warn!(

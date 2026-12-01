@@ -11,7 +11,7 @@ use super::dispatch::DispatchedUnit;
 use super::fault::{DispatchFailure, SystemErrorClass};
 use crate::dlq::{DlqService, DlqSubject};
 use crate::entity::{code_run, submission, submission_judgement};
-use crate::providers::{Loaded, Provided};
+use crate::providers::{JitOff, Loaded, Provided, jit_off};
 
 /// The kind of row the dispatcher judges.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -107,8 +107,8 @@ impl Unit {
     /// SQL over a [`Unit::scan_from`] scan: the unit may run now, every
     /// key it needs having a provider enabled fleet-wide
     /// ([`crate::providers::runnable`]). A unit that may not is parked.
-    pub(crate) fn runnable(self) -> String {
-        crate::providers::runnable(&self.needs_of())
+    pub(crate) fn runnable(self, jit_off: &JitOff) -> String {
+        crate::providers::runnable(&self.needs_of(), jit_off)
     }
 
     /// SQL over a [`Unit::scan_from`] scan: this replica may take the unit,
@@ -116,15 +116,15 @@ impl Unit {
     /// live replica having one
     /// ([`crate::providers::runs_here`]); `local` is the placeholder of
     /// what this replica has loaded.
-    fn runs_here(self, local: &str) -> String {
-        crate::providers::runs_here(&self.needs_of(), local)
+    fn runs_here(self, local: &str, jit_off: &JitOff) -> String {
+        crate::providers::runs_here(&self.needs_of(), local, jit_off)
     }
 
     /// [`Unit::runnable`] as this replica reads it, its own loads (`local`)
     /// counting as live ([`crate::providers::runnable_here`]): what a scan
     /// that takes work to run here reads.
-    fn runnable_here(self, local: &str) -> String {
-        crate::providers::runnable_here(&self.needs_of(), local)
+    fn runnable_here(self, local: &str, jit_off: &JitOff) -> String {
+        crate::providers::runnable_here(&self.needs_of(), local, jit_off)
     }
 
     /// `SET` items, each led by `, `, that claiming a row of this unit adds to
@@ -535,6 +535,7 @@ pub(crate) fn claim_statement(
     server_id: &str,
     limit: ClaimLimit,
     local: &Loaded,
+    jit_off: &JitOff,
 ) -> Statement {
     let mut b = Binds::default();
     let rows = b.bind(i64::from(limit.rows));
@@ -585,8 +586,8 @@ pub(crate) fn claim_statement(
         from = unit.scan_from(),
         checker_language = crate::providers::checker_language_sql("p.id", "p.checker_format"),
         queued = crate::dispatcher::QUEUED_PREDICATE,
-        handled = unit.runs_here(&local),
-        open = unit.runnable_here(&local),
+        handled = unit.runs_here(&local, jit_off),
+        open = unit.runnable_here(&local, jit_off),
         lock = unit.scan_lock(),
         table = unit.table(),
         pending = SubmissionStatus::Pending,
@@ -616,9 +617,12 @@ async fn run_claim<T>(
     if limit.rows == 0 {
         return Ok(none);
     }
-    let rows = db
-        .query_all_raw(claim_statement(unit, server_id, limit, local))
+    let txn = db.begin().await?;
+    let jit = jit_off(&txn).await?;
+    let rows = txn
+        .query_all_raw(claim_statement(unit, server_id, limit, local, &jit))
         .await?;
+    txn.commit().await?;
     let ids: Vec<i32> = rows
         .iter()
         .filter_map(|row| row.try_get::<Option<i32>>("", "id").ok().flatten())
@@ -760,6 +764,7 @@ struct Picked {
 /// `s` for a judgement) and returns them.
 async fn pick(
     txn: &DatabaseTransaction,
+    jit: &JitOff<'_>,
     unit: Unit,
     mut b: Binds,
     filter: String,
@@ -781,7 +786,7 @@ async fn pick(
     let rows = txn
         .query_all_raw(b.statement(format!(
             "SELECT {columns}, {open} AS open FROM {from} WHERE {filter} ORDER BY u.id {limit} {lock}",
-            open = unit.runnable(),
+            open = unit.runnable(jit),
             from = unit.scan_from(),
             lock = unit.scan_lock(),
         )))
@@ -978,7 +983,8 @@ async fn release(
     if let Some(ids) = ids {
         filter.push_str(&format!(" AND u.id = ANY({})", b.bind(ids.to_vec())));
     }
-    let ids: Vec<i32> = pick(txn, unit, b, filter, None)
+    let jit = jit_off(txn).await?;
+    let ids: Vec<i32> = pick(txn, &jit, unit, b, filter, None)
         .await?
         .into_iter()
         .map(|p| p.id)
@@ -1105,13 +1111,14 @@ async fn reclaim_batch(
     limit: u32,
 ) -> Result<(usize, Reclaimed), DbErr> {
     let txn = db.begin().await?;
+    let jit = jit_off(&txn).await?;
     let mut b = Binds::default();
     let predicate = abandoned.predicate(&mut b);
     let filter = format!(
         "u.status IN {in_flight} AND {predicate}",
         in_flight = StatusPhase::InFlight.sql_list(),
     );
-    let picked = pick(&txn, unit, b, filter, Some(limit)).await?;
+    let picked = pick(&txn, &jit, unit, b, filter, Some(limit)).await?;
     let taken = picked.len();
     // Work of a parked contest type lost its attempt to the disable: it goes
     // back to wait for its provider without spending a retry.
@@ -1258,6 +1265,7 @@ pub(crate) async fn retry_system_errors(
     local: &Loaded,
 ) -> Result<SystemErrorPass, DbErr> {
     let txn = db.begin().await?;
+    let jit = jit_off(&txn).await?;
     let mut b = Binds::default();
     let max = b.bind(budget.max());
     let local = b.bind(serde_json::to_value(local).expect("loaded keys serialize"));
@@ -1265,10 +1273,10 @@ pub(crate) async fn retry_system_errors(
         "u.is_current AND {undecided} \
          AND ({handled} OR ({open} AND s.system_error_retries >= {max}))",
         undecided = awaits_retry_decision("u", "s"),
-        handled = Unit::Judgement.runs_here(&local),
-        open = Unit::Judgement.runnable_here(&local),
+        handled = Unit::Judgement.runs_here(&local, &jit),
+        open = Unit::Judgement.runnable_here(&local, &jit),
     );
-    let picked = pick(&txn, Unit::Judgement, b, filter, Some(limit)).await?;
+    let picked = pick(&txn, &jit, Unit::Judgement, b, filter, Some(limit)).await?;
     let decided = |decision: RetryDecision| -> Vec<i32> {
         picked
             .iter()
@@ -1399,6 +1407,8 @@ pub(crate) async fn fail_dispatch(
         failure
     };
     let open_now = unit.open_dispatch("t", "$1", "$2");
+    let txn = db.begin().await?;
+    let jit = jit_off(&txn).await?;
     let sql = match unit {
         // A judgement locks its submission first, as every judgement
         // transition does; the UPDATE joins the lock so it is taken before
@@ -1413,7 +1423,7 @@ pub(crate) async fn fail_dispatch(
                   parked AS (SELECT t.id FROM submission_judgement t, locked \
                              WHERE {open_now} AND NOT locked.open) \
              SELECT (SELECT COUNT(*) FROM moved) AS moved, (SELECT COUNT(*) FROM parked) AS parked",
-            open = unit.runnable(),
+            open = unit.runnable(&jit),
             finalize = unit.finalize_system_error("$3", "$4", failure.class),
             mirror = unit.cascade(),
         ),
@@ -1424,11 +1434,11 @@ pub(crate) async fn fail_dispatch(
                   parked AS (SELECT t.id FROM code_run t, locked \
                              WHERE {open_now} AND NOT locked.open) \
              SELECT (SELECT COUNT(*) FROM moved) AS moved, (SELECT COUNT(*) FROM parked) AS parked",
-            open = unit.runnable(),
+            open = unit.runnable(&jit),
             finalize = unit.finalize_system_error("$3", "$4", failure.class),
         ),
     };
-    let row = db
+    let row = txn
         .query_one_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
             sql,
@@ -1441,6 +1451,7 @@ pub(crate) async fn fail_dispatch(
         ))
         .await?
         .ok_or_else(|| DbErr::Custom("fail_dispatch returned no row".into()))?;
+    txn.commit().await?;
     if row.try_get::<i64>("", "moved")? > 0 {
         return Ok(DispatchFailed::SystemError);
     }
@@ -1489,12 +1500,13 @@ async fn hand_back(
     outage: bool,
 ) -> Result<DispatchFailed, DbErr> {
     let txn = db.begin().await?;
+    let jit = jit_off(&txn).await?;
     let row = txn
         .query_one_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
             format!(
                 "SELECT {open} AS open FROM {from} WHERE {open_now} {lock}",
-                open = unit.runnable(),
+                open = unit.runnable(&jit),
                 from = unit.scan_from(),
                 open_now = unit.open_dispatch("u", "$1", "$2"),
                 lock = match unit {

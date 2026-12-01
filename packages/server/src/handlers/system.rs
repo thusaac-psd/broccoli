@@ -5,7 +5,7 @@ use axum::{Json, extract::State};
 use broccoli_server_sdk::permissions as perm;
 use common::{StatusPhase, SubmissionStatus};
 use opentelemetry::KeyValue;
-use sea_orm::{ConnectionTrait, DbBackend, Statement};
+use sea_orm::{ConnectionTrait, DbBackend, Statement, TransactionTrait};
 use tracing::{instrument, warn};
 
 use common::liveness::{self, NodeRole};
@@ -203,7 +203,9 @@ struct Backlog {
 /// visibility kernel governs.
 async fn read_backlog(db: &common::db::DatabaseConnection) -> Result<Backlog, sea_orm::DbErr> {
     use sea_orm::FromQueryResult;
-    let row = db
+    let txn = db.begin().await?;
+    let jit = crate::providers::jit_off(&txn).await?;
+    let row = txn
         .query_one_raw(Statement::from_string(
             DbBackend::Postgres,
             format!(
@@ -221,15 +223,19 @@ async fn read_backlog(db: &common::db::DatabaseConnection) -> Result<Backlog, se
                  FROM typed",
                 queued = StatusPhase::Queued.sql_list(),
                 in_flight = StatusPhase::InFlight.sql_list(),
-                open = crate::providers::runnable(&crate::providers::NeedsOf {
-                    contest_type: "waiting.contest_type",
-                    language: "waiting.language",
-                    problem_id: "waiting.problem_id",
-                }),
+                open = crate::providers::runnable(
+                    &crate::providers::NeedsOf {
+                        contest_type: "waiting.contest_type",
+                        language: "waiting.language",
+                        problem_id: "waiting.problem_id",
+                    },
+                    &jit
+                ),
             ),
         ))
         .await?
         .ok_or_else(|| sea_orm::DbErr::RecordNotFound("the overview counts".into()))?;
+    txn.commit().await?;
     Backlog::from_query_result(&row, "")
 }
 

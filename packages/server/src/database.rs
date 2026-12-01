@@ -468,41 +468,6 @@ mod tests {
         app_session(&crate::config::DatabaseConfig::default())
     }
 
-    async fn jit(db: &DatabaseConnection) -> String {
-        db.query_one_raw(sea_orm::Statement::from_string(
-            sea_orm::DbBackend::Postgres,
-            "SHOW jit",
-        ))
-        .await
-        .unwrap()
-        .unwrap()
-        .try_get_by_index(0)
-        .unwrap()
-    }
-
-    /// No session of the database runs with JIT, whatever role it logs in as
-    /// and whether or not it sends startup options: the server's pools, a
-    /// plugin's role, a server behind a pooler that sends none.
-    #[tokio::test]
-    async fn no_session_runs_with_jit() {
-        let (_pg, db, url) = crate::test_support::postgres_with_url().await;
-        assert_eq!(jit(&db).await, "off", "the server's pool");
-
-        db.execute_unprepared("CREATE ROLE plain_role LOGIN PASSWORD 'plain'")
-            .await
-            .unwrap();
-        let bare = PgSession::new(APP_NAME, 0, false);
-        assert!(!bare.sends_startup_options());
-        let plain = common::db::connect(
-            &url.replacen("postgres:postgres@", "plain_role:plain@", 1),
-            &PgPoolSpec::single_session(),
-            &bare,
-        )
-        .await
-        .unwrap();
-        assert_eq!(jit(&plain).await, "off", "a role that sends no options");
-    }
-
     /// A server configured for a pooler that refuses startup options
     /// (`statement_timeout_secs = 0`, `tcp_keepalives = false`) sends none on
     /// any session it opens: its pools, the plugin pools, the boot lock's

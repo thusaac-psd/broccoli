@@ -300,7 +300,8 @@ async fn claiming_puts_the_judgement_in_flight_and_the_submission_follows() {
     assert_eq!(in_flight(&db, "srv-a").await, 1);
 }
 
-/// A claim is one statement: it returns each judgement with what its
+/// A claim is one statement (after the `SET LOCAL` that turns JIT off in its
+/// transaction, `providers::JitOff`): it returns each judgement with what its
 /// dispatch reads of the submission and what the claim's metrics record, so
 /// no second statement can fail between the claim committing and the
 /// dispatch starting.
@@ -313,7 +314,7 @@ async fn a_claim_is_one_statement_that_returns_what_dispatch_needs() {
     let claimed = claim_judgements(&counted, "srv", TEN, NO_TYPES)
         .await
         .unwrap();
-    assert_eq!(statements.load(Ordering::Relaxed), 1);
+    assert_eq!(statements.load(Ordering::Relaxed), 2);
     let [claim] = &claimed.units[..] else {
         panic!("one judgement claimed: {claimed:?}");
     };
@@ -331,7 +332,7 @@ async fn a_claim_is_one_statement_that_returns_what_dispatch_needs() {
         .await
         .unwrap();
     assert!(none.units.is_empty() && none.plugin_config_epoch.is_none());
-    assert_eq!(statements.load(Ordering::Relaxed), 1);
+    assert_eq!(statements.load(Ordering::Relaxed), 2);
 }
 
 /// Under an in-flight cap the claim counts what the server has in flight in
@@ -2455,24 +2456,43 @@ async fn queue_copies(db: &DatabaseConnection, seed: i32, seed_judgement: i32, n
     exec(db, "ANALYZE submission_judgement").await;
 }
 
-/// The plan of `statement`, unexecuted: its total cost.
-async fn plan_cost(db: &DatabaseConnection, statement: &Statement) -> f64 {
+/// A statement that reads the fleet predicates, built for the transaction
+/// that turned JIT off for it.
+type FleetStatement = fn(&crate::providers::JitOff, &crate::providers::Loaded) -> Statement;
+
+/// The plan of `statement`, unexecuted, in a transaction of `db` that
+/// turned JIT off as every reader of the predicates does: its total cost.
+async fn plan_cost(
+    db: &DatabaseConnection,
+    statement: FleetStatement,
+    loaded: &crate::providers::Loaded,
+) -> f64 {
+    let txn = db.begin().await.unwrap();
+    let jit = crate::providers::jit_off(&txn).await.unwrap();
+    let statement = statement(&jit, loaded);
     let explained = Statement {
         sql: format!("EXPLAIN (FORMAT JSON) {}", statement.sql),
-        ..statement.clone()
+        ..statement
     };
-    let row = db.query_one_raw(explained).await.unwrap().unwrap();
+    let row = txn.query_one_raw(explained).await.unwrap().unwrap();
+    txn.rollback().await.unwrap();
     let plan: serde_json::Value = row.try_get_by_index(0).unwrap();
     plan[0]["Plan"]["Total Cost"].as_f64().unwrap()
 }
 
-/// How long `statement` takes run once, with the server's own settings
-/// (JIT as configured), rolled back: (total ms, of which JIT ms).
-async fn timed(db: &DatabaseConnection, statement: &Statement) -> (f64, f64) {
+/// How long `statement` takes run once in such a transaction, rolled back:
+/// (total ms, of which JIT ms).
+async fn timed(
+    db: &DatabaseConnection,
+    statement: FleetStatement,
+    loaded: &crate::providers::Loaded,
+) -> (f64, f64) {
     let txn = db.begin().await.unwrap();
+    let jit = crate::providers::jit_off(&txn).await.unwrap();
+    let statement = statement(&jit, loaded);
     let explained = Statement {
         sql: format!("EXPLAIN (ANALYZE, FORMAT JSON) {}", statement.sql),
-        ..statement.clone()
+        ..statement
     };
     let row = txn.query_one_raw(explained).await.unwrap().unwrap();
     txn.rollback().await.unwrap();
@@ -2488,13 +2508,30 @@ async fn timed(db: &DatabaseConnection, statement: &Statement) -> (f64, f64) {
 /// cost per unit decides how judging keeps up with a burst. Their fleet
 /// predicates are read once per statement, never once per unit: a unit adds
 /// only the scan's own cost to their plans, never a subplan, so a long queue
-/// neither slows them nor prices them into JIT compilation (which the
-/// database keeps off besides, `m0026_jit_off`).
+/// does not slow them. And they run without JIT whatever the database's
+/// setting (`providers::JitOff`): measured on a session that has it on, as a
+/// server behind a pooler or on a database it does not own has.
 #[tokio::test]
 async fn the_claims_plan_stays_cheap_however_long_the_queue() {
     // What a queued unit may add to a plan: its scan, not a subplan.
     const COST_PER_UNIT: f64 = 1.0;
-    let (_pg, db) = crate::test_support::postgres().await;
+    let (_pg, db, url) = crate::test_support::postgres_with_url().await;
+    // A session that sends no startup options: JIT is on, as the database has it.
+    let jit_on = common::db::connect(
+        &url,
+        &common::db::PgPoolSpec::single_session(),
+        &common::db::PgSession::new(crate::database::APP_NAME, 0, false),
+    )
+    .await
+    .unwrap();
+    let shown: String = jit_on
+        .query_one_raw(Statement::from_string(DbBackend::Postgres, "SHOW jit"))
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get_by_index(0)
+        .unwrap();
+    assert_eq!(shown, "on", "the session measured has JIT on");
     let (seed, seed_judgement) = new_submission(&db).await;
     let problem = crate::entity::problem::Entity::find()
         .one(&db)
@@ -2516,25 +2553,32 @@ async fn the_claims_plan_stays_cheap_however_long_the_queue() {
     )
     .await;
     let loaded = running_everything(&db, "srv").await;
-    let claim = super::unit::claim_statement(Unit::Judgement, "srv", TEN, &loaded);
-    let parked = Statement::from_string(
-        DbBackend::Postgres,
-        format!(
-            "SELECT count(*) FROM {} WHERE NOT {}",
-            Unit::Judgement.scan_from(),
-            Unit::Judgement.runnable()
-        ),
-    );
+    let claim: FleetStatement =
+        |jit, loaded| super::unit::claim_statement(Unit::Judgement, "srv", TEN, loaded, jit);
+    let parked: FleetStatement = |jit, _| {
+        Statement::from_string(
+            DbBackend::Postgres,
+            format!(
+                "SELECT count(*) FROM {} WHERE NOT {}",
+                Unit::Judgement.scan_from(),
+                Unit::Judgement.runnable(jit)
+            ),
+        )
+    };
 
     let mut queued = 1;
     let mut empty = None;
     for n in [1, 1_000, 5_000, 20_000] {
         queue_copies(&db, seed.id, seed_judgement.id, n - queued).await;
         queued = n;
-        let (claim_cost, parked_cost) =
-            (plan_cost(&db, &claim).await, plan_cost(&db, &parked).await);
-        let ((claim_ms, claim_jit), (parked_ms, parked_jit)) =
-            (timed(&db, &claim).await, timed(&db, &parked).await);
+        let (claim_cost, parked_cost) = (
+            plan_cost(&jit_on, claim, &loaded).await,
+            plan_cost(&jit_on, parked, &loaded).await,
+        );
+        let ((claim_ms, claim_jit), (parked_ms, parked_jit)) = (
+            timed(&jit_on, claim, &loaded).await,
+            timed(&jit_on, parked, &loaded).await,
+        );
         eprintln!(
             "queued {n}: claim cost {claim_cost:.0}, {claim_ms:.1} ms (JIT {claim_jit:.1} ms); \
              parked scan cost {parked_cost:.0}, {parked_ms:.1} ms (JIT {parked_jit:.1} ms)"
