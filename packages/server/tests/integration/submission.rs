@@ -1854,6 +1854,83 @@ mod contest_submissions {
         assert_eq!(res.body["contest_id"], contest_id);
     }
 
+    /// A submission's time is the instant its contest window was checked,
+    /// not when its row was written: the hooks and the database pool can
+    /// hold an accepted submission past the end under a last-minute rush,
+    /// and a time past the end would count it as late (outside the contest
+    /// for a format that filters by the window, an extra penalty minute for
+    /// another). Here the database clock runs ahead of the server's, so the
+    /// row is written past the end of a window the server checked as open.
+    #[tokio::test]
+    async fn an_accepted_submission_is_timed_when_its_window_was_checked() {
+        use sea_orm::EntityTrait;
+        use server::entity::{contest, submission};
+
+        let app = TestApp::spawn().await;
+        let admin_token = app
+            .create_user_with_role("admin1", "pass1234", "admin")
+            .await;
+        let problem_id = app.create_problem(&admin_token, "Contest Problem").await;
+        let now_ms = app.clock().now_ms().await;
+        let at = |ms: i64| {
+            chrono::DateTime::from_timestamp_millis(ms)
+                .expect("valid instant")
+                .to_rfc3339()
+        };
+        let created = app
+            .post_with_token(
+                routes::CONTESTS,
+                &json!({
+                    "title": "Ending",
+                    "description": "Ends in a minute.",
+                    "activate_time": "2020-01-01T00:00:00Z",
+                    "start_time": at(now_ms - 3_600_000),
+                    "end_time": at(now_ms + 60_000),
+                    "is_public": true,
+                    "contest_type": "standard",
+                }),
+                &admin_token,
+            )
+            .await;
+        assert_eq!(created.status, 201, "{}", created.text);
+        let contest_id = created.id();
+        app.add_problem_to_contest(contest_id, problem_id, &admin_token)
+            .await;
+        let user_token = app.create_authenticated_user("user1", "pass1234").await;
+        app.register_for_contest(contest_id, &user_token).await;
+
+        // The database alone moves past the end; the server still reads the
+        // window as open.
+        test_support::DbClock::new(&app.db)
+            .advance(std::time::Duration::from_secs(120))
+            .await;
+        let res = app
+            .post_with_token(
+                &routes::contest_problem_submissions(contest_id, problem_id),
+                &valid_submission_body("cpp"),
+                &user_token,
+            )
+            .await;
+        assert_eq!(res.status, 201, "{}", res.text);
+
+        let row = submission::Entity::find_by_id(res.id())
+            .one(&app.db)
+            .await
+            .unwrap()
+            .expect("the submission row");
+        let contest = contest::Entity::find_by_id(contest_id)
+            .one(&app.db)
+            .await
+            .unwrap()
+            .expect("the contest row");
+        assert!(
+            row.created_at < contest.end_time,
+            "accepted inside the window but timed {} after an end of {}",
+            row.created_at,
+            contest.end_time
+        );
+    }
+
     /// The refusal names the reason, so the UI can offer to register instead.
     #[tokio::test]
     async fn non_participant_cannot_submit_to_public_contest() {
