@@ -124,7 +124,8 @@ pub fn shown_members<'d>(
 /// Score a single subtask using the configured method. `tc_scores` holds
 /// each judged test case's score ratio by its id. A member that names no
 /// single test case ([`MemberIndex`]) scores 0 at weight 0: it fails a
-/// `group_min` or `group_mul` subtask and adds nothing to a `sum` one.
+/// `group_min`, `all_or_nothing` or `group_mul` subtask and adds nothing to a
+/// `sum` one.
 pub fn score_subtask(
     def: &SubtaskDef,
     test_cases: &[TestCaseRow],
@@ -150,39 +151,7 @@ fn score_subtask_with_index(
             (ratio, members.weight(key))
         })
         .collect();
-    let score = if resolved.is_empty() {
-        0.0
-    } else {
-        match def.scoring_method {
-            SubtaskScoringMethod::GroupMin => {
-                if resolved.iter().all(|(score, _)| *score >= 1.0) {
-                    def.max_score
-                } else {
-                    0.0
-                }
-            }
-            SubtaskScoringMethod::Sum => {
-                let mut total_weight = 0.0;
-                let mut weighted_sum = 0.0;
-                for (score, weight) in &resolved {
-                    if *weight <= 0.0 {
-                        continue;
-                    }
-                    total_weight += weight;
-                    weighted_sum += score * weight;
-                }
-                if total_weight > 0.0 {
-                    def.max_score * (weighted_sum / total_weight)
-                } else {
-                    0.0
-                }
-            }
-            SubtaskScoringMethod::GroupMul => {
-                let product: f64 = resolved.iter().map(|(score, _)| score).product();
-                def.max_score * product
-            }
-        }
-    };
+    let score = def.scoring_method.score(def.max_score, &resolved);
 
     SubtaskResult {
         name: def.name.clone(),
@@ -459,12 +428,40 @@ mod tests {
         assert_eq!(result.score, 30.0);
     }
 
+    /// Every method over three equal-weight members: all pass, one scoring
+    /// half, one scoring zero. `group_min` is CMS GroupMin (the lowest
+    /// member's share), `all_or_nothing` scores only when every member
+    /// passes.
     #[test]
-    fn group_min_one_fail() {
-        let def = make_def(SubtaskScoringMethod::GroupMin, 30.0, vec!["1", "2", "3"]);
-        let (cases, s) = scored(&def, &[("1", 1.0), ("2", 0.5), ("3", 1.0)]);
-        let result = score_subtask(&def, &cases, &s);
-        assert_eq!(result.score, 0.0);
+    fn every_method_scores_all_pass_one_partial_and_one_zero() {
+        use SubtaskScoringMethod::*;
+        let cases: [(SubtaskScoringMethod, [f64; 3]); 4] = [
+            (GroupMin, [30.0, 15.0, 0.0]),
+            (AllOrNothing, [30.0, 0.0, 0.0]),
+            (Sum, [30.0, 25.0, 20.0]),
+            (GroupMul, [30.0, 15.0, 0.0]),
+        ];
+        for (method, [all_pass, one_partial, one_zero]) in cases {
+            let def = make_def(method, 30.0, vec!["1", "2", "3"]);
+            for (middle, expected) in [(1.0, all_pass), (0.5, one_partial), (0.0, one_zero)] {
+                let (tcs, s) = scored(&def, &[("1", 1.0), ("2", middle), ("3", 1.0)]);
+                assert_eq!(
+                    score_subtask(&def, &tcs, &s).score,
+                    expected,
+                    "{method:?} with a member at {middle}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn group_min_takes_the_weakest_member_where_group_mul_multiplies() {
+        let min = make_def(SubtaskScoringMethod::GroupMin, 30.0, vec!["1", "2", "3"]);
+        let (tcs, s) = scored(&min, &[("1", 0.5), ("2", 0.8), ("3", 1.0)]);
+        assert_eq!(score_subtask(&min, &tcs, &s).score, 15.0);
+        let mul = make_def(SubtaskScoringMethod::GroupMul, 30.0, vec!["1", "2", "3"]);
+        let (tcs, s) = scored(&mul, &[("1", 0.5), ("2", 0.8), ("3", 1.0)]);
+        assert!((score_subtask(&mul, &tcs, &s).score - 12.0).abs() < 1e-9);
     }
 
     #[test]

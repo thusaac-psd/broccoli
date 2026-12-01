@@ -428,3 +428,64 @@ async fn work_whose_key_no_plugin_provides_stands_at_once_naming_it() {
     assert_eq!(row.system_error_retries, 0, "never retried");
     assert_eq!(row.judge_epoch, 0, "judged once");
 }
+
+/// A test case whose data is gone from storage fails every attempt the same
+/// way: once the worker's own retries find the input still missing, it
+/// reports it as `INPUT_MISSING`, and the system error stands under that
+/// code, naming the input, on the submission's first attempt.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_test_case_missing_from_storage_stands_at_once_naming_it() {
+    use sea_orm::{ConnectionTrait, DbBackend, Statement};
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let admin = app
+        .create_user_with_role("missing_blob_admin", "pass1234", "admin")
+        .await;
+    let problem_id = app
+        .create_public_problem(&admin, "Data gone from storage")
+        .await;
+    let test_case = app.create_test_case(problem_id, &admin).await;
+    let absent = "d".repeat(64);
+    app.db
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "UPDATE test_case SET input = '', input_blob_hash = $1 WHERE id = $2",
+            [absent.clone().into(), test_case.into()],
+        ))
+        .await
+        .unwrap();
+    let contestant = app
+        .create_authenticated_user("missing_blob_user", "pass1234")
+        .await;
+
+    let id = app
+        .create_submission(problem_id, &contestant, "cpp", CPP_SUM)
+        .await;
+    // The submission is read from its row: a view of it reads the test
+    // case's data, which is what is missing.
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(120);
+    let row = loop {
+        let row = submission::Entity::find_by_id(id)
+            .one(&app.db)
+            .await
+            .unwrap()
+            .unwrap();
+        if row.status.is_terminal() {
+            break row;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "{row:?}");
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    };
+    app.judging_idle().await;
+
+    assert_eq!(row.verdict, Some(::common::Verdict::SystemError), "{row:?}");
+    assert_eq!(row.error_code.as_deref(), Some("INPUT_MISSING"), "{row:?}");
+    let message = row.error_message.as_deref().unwrap_or_default();
+    assert!(message.contains(&absent), "{row:?}");
+    let row = submission::Entity::find_by_id(id)
+        .one(&app.db)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.system_error_retries, 0, "never retried");
+    assert_eq!(row.judge_epoch, 0, "judged once");
+}

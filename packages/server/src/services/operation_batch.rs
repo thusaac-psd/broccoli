@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, anyhow};
 use async_trait::async_trait;
-use broccoli_server_sdk::types::{OperationTask, SessionFile};
+use broccoli_server_sdk::types::{OperationResult, OperationTask, SessionFile};
 use common::storage::BlobStore;
 use common::worker::{Task, TaskResult};
 use futures::stream::{self, StreamExt, TryStreamExt};
@@ -371,6 +371,26 @@ fn operation_wait<'a>(
 /// Wait for the batch's next operation result, blocking the calling thread.
 /// Kept for the Extism host-function boundary, which runs in a sync plugin
 /// context and cannot await.
+/// What a plugin reads for an operation: the [`OperationResult`] its worker
+/// reported or, when the operation ended without one (the queue lost it, the
+/// worker dead-lettered it), a failed result carrying the reason it ended. A
+/// plugin always reads an operation result, never a bare worker reply.
+pub(crate) fn operation_result_of(task: TaskResult) -> OperationResult {
+    match serde_json::from_value::<OperationResult>(task.output) {
+        Ok(result) => result,
+        Err(unread) => OperationResult {
+            success: false,
+            task_results: std::collections::HashMap::new(),
+            error: Some(task.error.unwrap_or_else(|| {
+                format!(
+                    "operation {} ended without a result: {unread}",
+                    task.task_id
+                )
+            })),
+        },
+    }
+}
+
 pub fn next_operation_result(
     plugin_id: &str,
     batches: &OperationBatches,
