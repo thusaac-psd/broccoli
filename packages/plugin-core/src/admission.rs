@@ -1355,9 +1355,9 @@ mod tests {
             press(&mut pending);
             tokio::task::yield_now().await;
             if round % 2 == 0 {
-                writes.remove(0);
+                drop(writes.remove(0));
             } else {
-                reads.remove(0);
+                drop(reads.remove(0));
             }
             for _ in 0..4 {
                 tokio::task::yield_now().await;
@@ -1381,7 +1381,7 @@ mod tests {
             submission.is_finished(),
             "the submission waits behind the plugin's routes"
         );
-        submission
+        let _admitted = submission
             .await
             .unwrap()
             .expect("the submission is admitted");
