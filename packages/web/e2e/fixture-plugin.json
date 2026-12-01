@@ -1,5 +1,5 @@
 {
-  "id": "print",
+  "id": "sample-plugin",
   "status": "Loaded",
   "enabled": true,
   "fleet": {
@@ -23,18 +23,18 @@
     "archive_hash": null,
     "bundled": true
   },
-  "name": "print",
+  "name": "sample-plugin",
   "version": "0.1.0",
-  "description": "On-demand code printing for contests (queue + station coordination)",
+  "description": "A stand-in plugin with settings",
   "has_server": true,
   "has_web": true,
   "config_schemas": [
     {
-      "namespace": "print",
-      "description": "Code printing settings",
+      "namespace": "sample-plugin",
+      "description": "Sample settings",
       "scopes": ["contest", "plugin"],
       "json_schema": {
-        "description": "Code printing settings",
+        "description": "Sample settings",
         "properties": {
           "banner": {
             "default": "",

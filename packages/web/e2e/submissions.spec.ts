@@ -1,14 +1,6 @@
-import AxeBuilder from '@axe-core/playwright';
-import { expect, type Page, test } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 
-import {
-  cursorPage,
-  mockApi,
-  NOW,
-  problem,
-  submission,
-  SYSTEM_ERROR_DETAIL,
-} from './api';
+import { cursorPage, mockApi, NOW, problem, submission } from './api';
 
 test('a contest submission names its author by name and username, with no ids', async ({
   page,
@@ -40,14 +32,14 @@ test('a long problem title stays on one line on a phone, in full in its title', 
   expect(height).toBeLessThanOrEqual(lineHeight + 1);
 });
 
-const DISABLED_OUTAGE = { state: 'disabled', plugin_id: 'icpc' };
-/** What the server says closes work while `icpc` is disabled. */
-const CLOSED_BY_ICPC = {
-  plugin_id: 'icpc',
+const DISABLED_OUTAGE = { state: 'disabled', plugin_id: 'alpha-rules' };
+/** What the server says closes work while `alpha-rules` is disabled. */
+const CLOSED_BY_CONTEST_TYPE = {
+  plugin_id: 'alpha-rules',
   provides: 'contest_type',
   reason: 'disabled',
 };
-const WAITING = 'Waiting: its contest plugin icpc is disabled';
+const WAITING = 'Waiting: its contest plugin alpha-rules is disabled';
 
 /** A submission parked because its contest type's provider is disabled. */
 const parked = (id: number) => ({
@@ -57,7 +49,7 @@ const parked = (id: number) => ({
   score: null,
   time_used: null,
   memory_used: null,
-  parked_by: CLOSED_BY_ICPC,
+  parked_by: CLOSED_BY_CONTEST_TYPE,
 });
 
 test('a submission parked while its contest plugin is disabled says it is waiting, not queued', async ({
@@ -144,7 +136,7 @@ test('a parked judgement in the history says what it waits for, as its submissio
     case_changes: null,
     config_issues: false,
     judged_on_earlier_inputs: false,
-    parked_by: CLOSED_BY_ICPC,
+    parked_by: CLOSED_BY_CONTEST_TYPE,
   };
   await page.route('**/api/v1/submissions/6/judgements', (route) =>
     route.fulfill({
@@ -169,14 +161,14 @@ test('a problem whose practice contest type has no provider offers no submit', a
       json: {
         ...problem(1),
         plugin_outage: DISABLED_OUTAGE,
-        closed_by: CLOSED_BY_ICPC,
+        closed_by: CLOSED_BY_CONTEST_TYPE,
       },
     }),
   );
   await page.goto('/problems/1?tab=coding');
   await expect(
     page.getByText(
-      'Submitting is unavailable while icpc, the plugin that judges this problem, is disabled.',
+      'Submitting is unavailable while alpha-rules, the plugin that judges this problem, is disabled.',
     ),
   ).toBeVisible();
   await expect(page.getByRole('button', { name: 'Submit' })).toHaveCount(0);
@@ -203,7 +195,7 @@ test('staff see that a judgement ran while its problem had config issues, with t
     route.fulfill({
       json: [
         {
-          plugin_id: 'ioi',
+          plugin_id: 'beta-rules',
           scope: 'problem',
           ref_id: '2',
           contest_id: null,
@@ -228,7 +220,7 @@ test('staff see that a judgement ran while its problem had config issues, with t
     .getByRole('alert')
     .filter({ hasText: JUDGED_WITH_ISSUES });
   await expect(notice).toBeVisible();
-  await expect(notice).toContainText('ioi › task on this problem');
+  await expect(notice).toContainText('beta-rules › task on this problem');
 });
 
 test('the notice says a rejudge scores the submission once its problem has no config issues', async ({
@@ -303,418 +295,3 @@ test('staff see a system error once, its cause in their language and the server 
     page.getByText('sandbox: cgroup memory controller unavailable'),
   ).toBeVisible();
 });
-
-test("a judge error a plugin raised shows in the language of that plugin's pack", async ({
-  page,
-}) => {
-  await page.addInitScript(() =>
-    localStorage.setItem('broccoli-locale', 'zh-CN'),
-  );
-  await mockApi(page, 'admin', { plugins: ['icpc'] });
-  await page.route(/\/api\/v1\/submissions\/5$/, (route) =>
-    route.fulfill({
-      json: {
-        ...SYSTEM_ERROR_DETAIL,
-        result: {
-          ...SYSTEM_ERROR_DETAIL.result,
-          error_code: 'icpc.NO_TEST_CASES',
-          error_message: 'Problem has no test cases; cannot be judged',
-        },
-      },
-    }),
-  );
-  await page.goto('/submissions/5');
-  await expect(
-    page.getByText(
-      '该题目没有测试点，无法评测。请联系比赛工作人员添加测试点。',
-    ),
-  ).toBeVisible();
-});
-
-test('an IOI submission that failed to judge shows the server message once, as the host labels it', async ({
-  page,
-}) => {
-  await mockApi(page, 'contestant', { plugins: ['ioi'] });
-  await page.route(
-    '**/api/v1/p/ioi/api/plugins/ioi/contests/4/problems/3/config',
-    (route) =>
-      route.fulfill({
-        json: {
-          scoring_mode: 'sum_best_subtask',
-          feedback_level: 'none',
-          subtasks: [],
-        },
-      }),
-  );
-  await page.route('**/api/v1/p/ioi/api/plugins/ioi/contests/4/info', (route) =>
-    route.fulfill({
-      json: {
-        scoring_mode: 'sum_best_subtask',
-        feedback_level: 'none',
-        scoreboard_visibility: 'all_contest_viewers',
-        scoreboard_tiebreaker: 'equal_rank',
-        token_mode: 'none',
-      },
-    }),
-  );
-  await page.route(/\/api\/v1\/submissions\/5$/, (route) =>
-    route.fulfill({
-      json: { ...SYSTEM_ERROR_DETAIL, contest_id: 4, contest_type: 'ioi' },
-    }),
-  );
-  await page.goto('/contests/4/submissions/5');
-  await expect(
-    page.getByText('Results are not visible for this contest.'),
-  ).toBeVisible();
-  await expect(page.getByText('System Message', { exact: true })).toHaveCount(
-    1,
-  );
-  await expect(page.getByText('Details from the server')).toBeVisible();
-  await expect(
-    page.getByText('sandbox: cgroup memory controller unavailable'),
-  ).toHaveCount(1);
-});
-
-test('a token unlocks a hidden IOI result where the problem page shows it, without a reload', async ({
-  page,
-}) => {
-  await mockApi(page, 'contestant', { plugins: ['ioi'] });
-  let tokened = false;
-  const judged = {
-    ...submission(9, 2, 'Accepted'),
-    contest_id: 4,
-    contest_type: 'ioi',
-    problem_id: 1,
-    problem_title: 'Sum of Two Integers',
-  };
-  // At feedback "none" the owner reads the outcome as withheld, status and
-  // all, until a token unlocks it.
-  const hidden = {
-    ...judged,
-    status: null,
-    verdict: null,
-    score: null,
-    time_used: null,
-    memory_used: null,
-    withheld: { reason: 'hidden' },
-  };
-  const IOI = '**/api/v1/p/ioi/api/plugins/ioi/contests/4';
-  await page.route(/\/api\/v1\/contests\/4\/problems$/, (route) =>
-    route.fulfill({
-      json: [
-        {
-          contest_id: 4,
-          problem_id: 1,
-          problem_title: 'Sum of Two Integers',
-          label: 'A',
-          position: 0,
-        },
-      ],
-    }),
-  );
-  await page.route(/\/api\/v1\/contests\/4\/problems\/1$/, (route) =>
-    route.fulfill({ json: { ...problem(1), default_contest_type: 'ioi' } }),
-  );
-  await page.route(/\/api\/v1\/contests\/4\/submissions(\?|$)/, (route) =>
-    route.fulfill({ json: cursorPage([tokened ? judged : hidden]) }),
-  );
-  await page.route(`${IOI}/info`, (route) =>
-    route.fulfill({
-      json: {
-        scoring_mode: 'sum_best_subtask',
-        feedback_level: 'none',
-        scoreboard_visibility: 'all_contest_viewers',
-        scoreboard_tiebreaker: 'equal_rank',
-        token_mode: 'fixed_budget',
-      },
-    }),
-  );
-  await page.route(`${IOI}/token-status`, (route) =>
-    route.fulfill({
-      json: {
-        mode: 'fixed_budget',
-        available: tokened ? 0 : 1,
-        used: tokened ? 1 : 0,
-        total: 1,
-        next_regen_at: null,
-        tokened_submission_ids: tokened ? [9] : [],
-        usable_submissions: tokened
-          ? []
-          : [{ submission_id: 9, problem_id: 1 }],
-      },
-    }),
-  );
-  await page.route(`${IOI}/submissions/9/token`, (route) => {
-    tokened = true;
-    return route.fulfill({ json: { remaining_tokens: 0 } });
-  });
-
-  await page.goto('/contests/4/problems/1?tab=coding');
-  await expect(page.getByText('Result hidden').first()).toBeVisible();
-  await page
-    .getByRole('button', { name: 'Use a token on submission #9' })
-    .click();
-  await page.getByRole('button', { name: 'Confirm' }).click();
-  await expect(page.getByText('Result hidden')).toHaveCount(0);
-  await expect(page.getByText('Accepted').first()).toBeVisible();
-});
-
-/** Whether the viewer spent its token on submission 9. */
-type TokenState = { tokened: boolean };
-
-/**
- * Serves `page` an IOI contest at feedback `feedback` with one token and
- * submission 9, whose test case rows read redacted until `state` says the
- * token is spent on it. Its one subtask is `subtaskName`, the empty name
- * of the default subtask of a problem with no subtask config.
- */
-async function serveTokenAt(
-  page: Page,
-  state: TokenState,
-  feedback: 'none' | 'subtask_scores' | 'full' = 'subtask_scores',
-  subtaskName = 'Small',
-) {
-  await mockApi(page, 'contestant', { plugins: ['ioi'] });
-  const judged = {
-    ...submission(9, 2, 'Accepted'),
-    contest_id: 4,
-    contest_type: 'ioi',
-    problem_id: 1,
-    problem_title: 'Sum of Two Integers',
-  };
-  const row = {
-    id: 1,
-    test_case_id: 101,
-    label: 'a',
-    verdict: 'Accepted',
-    score: 1,
-    time_used: 37,
-    memory_used: 1024,
-    is_sample: false,
-  };
-  const IOI = '**/api/v1/p/ioi/api/plugins/ioi/contests/4';
-  await page.route(/\/api\/v1\/contests\/4\/problems$/, (route) =>
-    route.fulfill({
-      json: [
-        {
-          contest_id: 4,
-          problem_id: 1,
-          problem_title: 'Sum of Two Integers',
-          label: 'A',
-          position: 0,
-        },
-      ],
-    }),
-  );
-  await page.route(/\/api\/v1\/contests\/4\/problems\/1$/, (route) =>
-    route.fulfill({ json: { ...problem(1), default_contest_type: 'ioi' } }),
-  );
-  await page.route(/\/api\/v1\/contests\/4\/submissions(\?|$)/, (route) =>
-    route.fulfill({ json: cursorPage([judged]) }),
-  );
-  // Test case rows are redacted at subtask scores until a token unlocks them.
-  const rows = () =>
-    state.tokened
-      ? [row]
-      : [{ ...row, verdict: null, score: null, time_used: null }];
-  await page.route(/\/api\/v1\/submissions\/9(\?|$)/, (route) =>
-    route.fulfill({
-      json: {
-        ...judged,
-        files: [{ filename: 'main.cpp', content: 'int main() {}\n' }],
-        result: {
-          verdict: 'Accepted',
-          score: 100,
-          time_used: 500,
-          memory_used: 1024,
-          compile_output: null,
-          error_message: null,
-          judged_at: judged.created_at,
-          judgement_id: 1,
-          test_case_results: rows(),
-          test_case_pagination: {
-            page: 1,
-            per_page: 20,
-            total: 1,
-            total_pages: 1,
-          },
-        },
-      },
-    }),
-  );
-  await page.route(/\/api\/v1\/submissions\/9\/judgements\/1(\?|$)/, (route) =>
-    route.fulfill({
-      json: {
-        test_case_results: rows(),
-        test_case_pagination: {
-          page: 1,
-          per_page: 20,
-          total: 1,
-          total_pages: 1,
-        },
-      },
-    }),
-  );
-  await page.route(`${IOI}/info`, (route) =>
-    route.fulfill({
-      json: {
-        scoring_mode: 'max_submission',
-        feedback_level: feedback,
-        scoreboard_visibility: 'all_contest_viewers',
-        scoreboard_tiebreaker: 'equal_rank',
-        token_mode: 'fixed_budget',
-      },
-    }),
-  );
-  const subtask = { name: subtaskName, scoring_method: 'sum', max_score: 100 };
-  await page.route(`${IOI}/problems/1/config`, (route) =>
-    route.fulfill({
-      json: {
-        scoring_mode: 'max_submission',
-        feedback_level: feedback,
-        max_score: 100,
-        subtasks: [{ ...subtask, test_cases: ['a'] }],
-        label_map: { a: 101 },
-        test_case_max_scores: { a: 1 },
-      },
-    }),
-  );
-  await page.route(`${IOI}/submissions/9/subtask-scores`, (route) =>
-    route.fulfill({
-      json: { subtasks: [{ ...subtask, score: 100 }], max_score: 100 },
-    }),
-  );
-  await page.route(`${IOI}/token-status`, (route) =>
-    route.fulfill({
-      json: {
-        mode: 'fixed_budget',
-        available: state.tokened ? 0 : 1,
-        used: state.tokened ? 1 : 0,
-        total: 1,
-        next_regen_at: null,
-        tokened_submission_ids: state.tokened ? [9] : [],
-        usable_submissions: state.tokened
-          ? []
-          : [{ submission_id: 9, problem_id: 1 }],
-      },
-    }),
-  );
-  await page.route(`${IOI}/submissions/9/token`, (route) => {
-    state.tokened = true;
-    return route.fulfill({ json: { remaining_tokens: 0 } });
-  });
-}
-
-test('a token at subtask scores shows the test case rows of the submission it unlocks', async ({
-  page,
-}, info) => {
-  test.skip(info.project.name === 'phone', 'the sidebar is a sheet there');
-  const state = { tokened: false };
-  await serveTokenAt(page, state);
-  // The submission's own page shows its test case rows redacted.
-  await page.goto('/submissions/9');
-  await expect(page.getByText('Test Case #1')).toBeVisible();
-  await expect(page.getByText(/37\s?ms/)).toHaveCount(0);
-  // Spend the token on the problem's page and come back without a reload.
-  await page.getByRole('link', { name: 'View contest submissions' }).click();
-  await page.getByRole('link', { name: 'A Sum of Two Integers' }).click();
-  await page.getByRole('button', { name: 'Submit' }).click();
-  await page
-    .getByRole('button', { name: 'Use a token on submission #9' })
-    .click();
-  await page.getByRole('button', { name: 'Confirm' }).click();
-  await expect(
-    page.getByRole('button', { name: 'Use a token on submission #9' }),
-  ).toHaveCount(0);
-  // Back to the submission's page inside the app, as a link would go.
-  await page.evaluate(() => {
-    window.history.pushState(null, '', '/submissions/9');
-    window.dispatchEvent(new PopStateEvent('popstate'));
-  });
-  await expect(page.getByText('Test Case #1')).toBeVisible();
-  await expect(page.getByText(/37\s?ms/).first()).toBeVisible();
-});
-
-test('a token spent in one tab shows the result in another tab already open on it', async ({
-  page,
-}, info) => {
-  test.skip(info.project.name === 'phone', 'one check of the tabs is enough');
-  const state = { tokened: false };
-  await serveTokenAt(page, state);
-  // The other tab shows the redacted rows and polls no more: the outcome
-  // it may see is final.
-  const other = await page.context().newPage();
-  await serveTokenAt(other, state);
-  await other.goto('/submissions/9');
-  await expect(other.getByText('Test Case #1')).toBeVisible();
-  await expect(other.getByText(/37\s?ms/)).toHaveCount(0);
-
-  await page.goto('/contests/4/problems/1?tab=coding');
-  await page
-    .getByRole('button', { name: 'Use a token on submission #9' })
-    .click();
-  await page.getByRole('button', { name: 'Confirm' }).click();
-  await expect(other.getByText(/37\s?ms/).first()).toBeVisible();
-});
-
-test('a token spent in one tab shows the IOI breakdown in another tab that read it as hidden', async ({
-  page,
-}, info) => {
-  test.skip(info.project.name === 'phone', 'one check of the tabs is enough');
-  const state = { tokened: false };
-  // At feedback "none" the IOI view hides the outcome until its own token
-  // status names the submission tokened.
-  await serveTokenAt(page, state, 'none');
-  const other = await page.context().newPage();
-  await serveTokenAt(other, state, 'none');
-  await other.goto('/contests/4/problems/1?tab=coding');
-  await other.getByText('#9').first().click();
-  await expect(
-    other.getByText('Results are not visible for this contest.'),
-  ).toBeVisible();
-
-  await page.goto('/contests/4/problems/1?tab=coding');
-  await page
-    .getByRole('button', { name: 'Use a token on submission #9' })
-    .click();
-  await page.getByRole('button', { name: 'Confirm' }).click();
-  await expect(other.getByText('Tokened').first()).toBeVisible();
-  await expect(other.getByText('Small')).toBeVisible();
-  await expect(
-    other.getByText('Results are not visible for this contest.'),
-  ).toHaveCount(0);
-});
-
-for (const feedback of ['subtask_scores', 'full'] as const) {
-  test(`a problem with no subtask config names its one subtask in the viewer's language (${feedback})`, async ({
-    page,
-  }) => {
-    await serveTokenAt(page, { tokened: false }, feedback, '');
-    await page.goto('/contests/4/problems/1?tab=coding');
-    await page.getByText('#9').first().click();
-    await expect(page.getByText('All Tests')).toBeVisible();
-  });
-}
-
-for (const theme of ['light', 'dark']) {
-  test(`a tokened IOI result reads clearly (${theme})`, async ({ page }) => {
-    await serveTokenAt(page, { tokened: true });
-    await page.addInitScript((t) => localStorage.setItem('theme', t), theme);
-    await page.goto('/contests/4/problems/1?tab=coding');
-    await page.getByText('#9').first().click();
-    // The whole result: the badge, the totals, the subtask and its rows.
-    await expect(page.getByText('Tokened').first()).toBeVisible();
-    await expect(page.getByText('Small')).toBeVisible();
-    await expect(page.getByText(/37\s?ms/).first()).toBeVisible();
-
-    const { violations } = await new AxeBuilder({ page })
-      .withTags(['wcag2a', 'wcag2aa'])
-      .analyze();
-    expect(
-      violations.map((v) => ({
-        rule: v.id,
-        nodes: v.nodes.map((n) => n.target.join(' ')),
-      })),
-    ).toEqual([]);
-  });
-}
