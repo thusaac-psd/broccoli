@@ -16,11 +16,15 @@
 //!
 //! Tests never sleep through a deadline: they move the test database's clock
 //! past it (`TestApp::clock`), which the plugin's time queries and the timer
-//! dispatcher both read, then force timer delivery with `tick_once`.
+//! dispatcher both read, then force timer delivery with `tick_once`. The
+//! fixture's app delivers no timer on its own (`Timers::Manual`), so the
+//! test's delivery is the only one and has finished when it reads the
+//! effects.
 
 use crate::codelink_bracket::{
     Player, RoundProblems, XIAOJU_SECONDS, bracket_route, create_all_round_problems,
-    finish_first_stage, get_match, player, spawn_bracket_app, submit,
+    Timers, finish_first_stage, get_match, player, spawn_bracket_app, spawn_bracket_app_with,
+    submit,
 };
 use crate::common::{TestApp, TestResponse, routes};
 use broccoli_server_sdk::permissions as perm;
@@ -105,7 +109,7 @@ async fn setup_fixture_with_stage_timing(
     escalation_grace_seconds: i64,
     penalty_seconds: i64,
 ) -> Fixture {
-    let (app, plugins_tmp) = spawn_bracket_app().await;
+    let (app, plugins_tmp) = spawn_bracket_app_with(Timers::Manual).await;
 
     let staff_token = app
         .create_user_with_permissions(
