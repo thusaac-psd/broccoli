@@ -2051,6 +2051,67 @@ async fn work_whose_evaluator_plugin_is_disabled_is_parked_until_it_is_enabled()
     assert_eq!(claimable(&db).await, 2, "both resume");
 }
 
+/// A system error awaiting its retry whose problem no other work names is
+/// handed back while its evaluator is disabled, as one beside queued work
+/// of its problem is: the retry reads the problems of the judgements it
+/// decides, never only those of queued or in-flight work.
+#[tokio::test]
+async fn a_lone_system_error_of_a_parked_evaluator_is_handed_back() {
+    let (_pg, db) = crate::test_support::postgres().await;
+    evaluator(&db, true).await;
+    let (erred, _) = new_submission(&db).await;
+    let failed = claim_one(&db, "srv").await;
+    finish(&db, &failed.judgement, Verdict::SystemError).await;
+
+    evaluator(&db, false).await;
+    let pass = retry_system_errors(
+        &db,
+        RetryBudget::new(1),
+        10,
+        &running_everything(&db, "srv").await,
+    )
+    .await
+    .unwrap();
+    assert_eq!((pass.handed_back, pass.requeued), (1, 0), "{pass:?}");
+    assert_eq!(
+        sub(&db, erred.id).await.system_error_retries,
+        0,
+        "no budget is spent"
+    );
+}
+
+/// A system error whose budget is spent and whose problem no other work
+/// names is not confirmed while its evaluator is disabled: the disable is
+/// never the verdict.
+#[tokio::test]
+async fn a_lone_spent_system_error_of_a_parked_evaluator_is_not_confirmed() {
+    let (_pg, db) = crate::test_support::postgres().await;
+    evaluator(&db, true).await;
+    let (erred, _) = new_submission(&db).await;
+    exec(
+        &db,
+        &format!(
+            "UPDATE submission SET system_error_retries = 1 WHERE id = {}",
+            erred.id
+        ),
+    )
+    .await;
+    let failed = claim_one(&db, "srv").await;
+    finish(&db, &failed.judgement, Verdict::SystemError).await;
+
+    evaluator(&db, false).await;
+    let pass = retry_system_errors(
+        &db,
+        RetryBudget::new(1),
+        10,
+        &running_everything(&db, "srv").await,
+    )
+    .await
+    .unwrap();
+    assert!(pass.confirmed.is_empty(), "{pass:?}");
+    assert_eq!(pass.handed_back, 1, "{pass:?}");
+}
+
 /// A failure judging the submission that is still awaiting its retry when
 /// the provider is disabled goes back to the queue with its budget kept, so
 /// its history shows no finalized attempt the submission does not: both wait
@@ -2456,6 +2517,41 @@ async fn queue_copies(db: &DatabaseConnection, seed: i32, seed_judgement: i32, n
     exec(db, "ANALYZE submission_judgement").await;
 }
 
+/// Adds `n` copies of submission `seed`, each judged and finalized as
+/// accepted with its judgement: a contest's judged history, beside the
+/// queue.
+async fn judged_copies(db: &DatabaseConnection, seed: i32, seed_judgement: i32, n: i64) {
+    let before: i32 = db
+        .query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT COALESCE(max(id), 0) AS id FROM submission".to_string(),
+        ))
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get("", "id")
+        .unwrap();
+    queue_copies(db, seed, seed_judgement, n).await;
+    exec(
+        db,
+        &format!(
+            "UPDATE submission_judgement SET status = 'Judged', verdict = 'Accepted', \
+                    is_finalized = TRUE \
+              WHERE submission_id > {before}"
+        ),
+    )
+    .await;
+    exec(
+        db,
+        &format!(
+            "UPDATE submission SET status = 'Judged', verdict = 'Accepted' WHERE id > {before}"
+        ),
+    )
+    .await;
+    exec(db, "VACUUM ANALYZE submission").await;
+    exec(db, "VACUUM ANALYZE submission_judgement").await;
+}
+
 /// Adds `n` copies of problem `seed` and gives every problem without one a
 /// stored checker source whose file the checker compiles
 /// (`all:checker_source`): an archive no queued unit names.
@@ -2513,6 +2609,40 @@ async fn plan_cost(
     txn.rollback().await.unwrap();
     let plan: serde_json::Value = row.try_get_by_index(0).unwrap();
     plan[0]["Plan"]["Total Cost"].as_f64().unwrap()
+}
+
+/// The rows `statement` reads run once in such a transaction, rolled back:
+/// every row each node of its plan returned or removed by a filter, over
+/// all its loops; with how long it took, in ms.
+async fn rows_read(
+    db: &DatabaseConnection,
+    statement: FleetStatement,
+    loaded: &crate::providers::Loaded,
+) -> (f64, f64) {
+    fn read(node: &serde_json::Value) -> f64 {
+        let n = |key: &str| node[key].as_f64().unwrap_or(0.0);
+        let own =
+            (n("Actual Rows") + n("Rows Removed by Filter") + n("Rows Removed by Join Filter"))
+                * n("Actual Loops").max(1.0);
+        own + node["Plans"]
+            .as_array()
+            .map_or(0.0, |plans| plans.iter().map(read).sum())
+    }
+    let txn = db.begin().await.unwrap();
+    let jit = crate::providers::jit_off(&txn).await.unwrap();
+    let statement = statement(&jit, loaded);
+    let explained = Statement {
+        sql: format!("EXPLAIN (ANALYZE, FORMAT JSON) {}", statement.sql),
+        ..statement
+    };
+    let row = txn.query_one_raw(explained).await.unwrap().unwrap();
+    txn.rollback().await.unwrap();
+    let plan: serde_json::Value = row.try_get_by_index(0).unwrap();
+    let ms = |v: &serde_json::Value| v.as_f64().unwrap_or(0.0);
+    (
+        read(&plan[0]["Plan"]),
+        ms(&plan[0]["Planning Time"]) + ms(&plan[0]["Execution Time"]),
+    )
 }
 
 /// How long `statement` takes run once in such a transaction, rolled back:
@@ -2586,6 +2716,37 @@ async fn the_claims_plan_stays_cheap_however_large_the_archive() {
                 (n - 1_000) as f64 * COST_PER_PROBLEM,
             )
             .await;
+    }
+}
+
+/// A contest's judged history is not work: beside a fixed queue, the
+/// claim reads the same rows however many submissions were judged before,
+/// so a long contest's claim costs what its first hour's did. Measured by
+/// the rows its plan reads, not its estimated cost, which a scan the
+/// planner misjudges keeps flat while it reads the whole history.
+#[tokio::test]
+async fn the_claim_reads_the_same_rows_however_long_the_history() {
+    // What a judged submission may add to the rows a claim reads: nothing
+    // per row, at most an index's growth.
+    const ROWS_PER_JUDGED: f64 = 0.01;
+    let bench = Bench::new().await;
+    queue_copies(&bench.db, bench.seed, bench.seed_judgement, 4_999).await;
+    exec(&bench.db, "VACUUM ANALYZE submission").await;
+    exec(&bench.db, "VACUUM ANALYZE submission_judgement").await;
+    let claim: FleetStatement =
+        |jit, loaded| super::unit::claim_statement(Unit::Judgement, "srv", TEN, loaded, jit);
+    let mut judged = 0;
+    let mut first = None;
+    for n in [0, 100_000, 200_000] {
+        judged_copies(&bench.db, bench.seed, bench.seed_judgement, n - judged).await;
+        judged = n;
+        let (rows, ms) = rows_read(&bench.jit_on, claim, &bench.loaded).await;
+        eprintln!("judged {n} beside 5000 queued: claim reads {rows:.0} rows, {ms:.1} ms");
+        let base = *first.get_or_insert(rows);
+        assert!(
+            rows <= base + n as f64 * ROWS_PER_JUDGED,
+            "the claim at {n} judged reads {rows} rows, from {base}"
+        );
     }
 }
 
