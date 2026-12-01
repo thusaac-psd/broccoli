@@ -2,11 +2,11 @@
 //!
 //! Tests 1-4 spin up a real Redis container via `testcontainers` so we can
 //! verify the SETNX/heartbeat/CAS-release dance against a live server. Test 5
-//! also spins up a Postgres container and exercises the end-to-end concurrent
-//! compile claim: when 3 OperationHandlers race on the same cache_key, exactly
-//! one runs the underlying sandbox; the other two read the cached output back
-//! via DatabaseTaskCacheStore. The cargo test runner only executes any of
-//! these when Docker is available.
+//! exercises the end-to-end concurrent compile claim: when 3
+//! OperationHandlers race on the same cache_key, exactly one runs the
+//! underlying sandbox; the other two read the cached output back via
+//! RedisTaskCacheStore. The cargo test runner only executes any of these when
+//! Docker is available.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -17,9 +17,7 @@ use async_trait::async_trait;
 use common::storage::BlobStore;
 use common::storage::filesystem::FilesystemBlobStore;
 use futures::future::join_all;
-use sea_orm::Database;
 use testcontainers::runners::AsyncRunner;
-use testcontainers_modules::postgres::Postgres;
 use testcontainers_modules::redis::Redis;
 use worker::models::operation::cache_leader::{
     CacheLeaderElector, CacheLeaderOpts, LeaderRole, RedisCacheLeaderElector,
@@ -32,7 +30,7 @@ use worker::models::operation::models::{
 use worker::models::operation::sandbox::SandboxManager;
 use worker::models::operation::sandbox::error::SandboxError;
 use worker::models::operation::sandbox::mock::MockSandboxManager;
-use worker::models::operation::task_cache::{DatabaseTaskCacheStore, TaskCacheStore};
+use worker::models::operation::task_cache::{RedisTaskCacheStore, TaskCacheStore};
 
 async fn redis_url() -> (String, testcontainers::ContainerAsync<Redis>) {
     let container = common::test_util::redis_image()
@@ -253,20 +251,6 @@ impl SandboxManager for CountingSandboxManager {
     }
 }
 
-async fn pg_url() -> (String, testcontainers::ContainerAsync<Postgres>) {
-    let container = Postgres::default()
-        .start()
-        .await
-        .expect("failed to start Postgres container");
-    let port = container
-        .get_host_port_ipv4(5432)
-        .await
-        .expect("failed to get Postgres port");
-    // testcontainers-modules Postgres defaults: db=postgres user=postgres password=postgres
-    let url = format!("postgres://postgres:postgres@127.0.0.1:{port}/postgres");
-    (url, container)
-}
-
 /// Build one `OperationHandler` for test 5 - three of these get the same
 /// `task_cache`, the same `BlobStore` Arc (shared across each handler's
 /// own `BlobStoreFileCacher`), the same shared `exec_count` (via
@@ -313,6 +297,7 @@ async fn build_test_handler(
                 "deterministic-test-fingerprint".to_string(),
             )
             .into(),
+            program_hashes: Default::default(),
         },
         metrics,
     )
@@ -320,8 +305,8 @@ async fn build_test_handler(
 
 /// Test 5: end-to-end multi-worker concurrent-compile.
 ///
-/// Three `OperationHandler`s share a real Postgres-backed `task_cache`, a
-/// real filesystem `BlobStore`, and a shared `exec_count` atomic; each has
+/// Three `OperationHandler`s share a real Redis-backed task cache, a real
+/// filesystem `BlobStore`, and a shared `exec_count` atomic; each has
 /// its own Redis-backed leader-elector pointed at the same Redis instance.
 /// They concurrently `execute()` the same one-step `OperationTask` (a cached
 /// "compile" that sleeps 500ms then writes `build.out`). At the end:
@@ -332,23 +317,14 @@ async fn build_test_handler(
 ///    blob back rather than producing their own).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn end_to_end_concurrent_compile_runs_once() {
-    // Spin up containers concurrently to halve setup latency.
-    let ((redis_url, _redis_container), (pg_url_str, _pg_container)) =
-        tokio::join!(redis_url(), pg_url());
-
-    // Shared DB. The server's migrations own `task_cache`; this test creates
-    // the table from its entity.
-    let db: common::db::DatabaseConnection = Database::connect(&pg_url_str)
-        .await
-        .expect("connect Postgres")
-        .into();
-    {
-        use sea_orm::ConnectionTrait;
-        let table = sea_orm::Schema::new(db.get_database_backend())
-            .create_table_from_entity(worker::models::operation::task_cache::task_cache::Entity);
-        db.execute(&table).await.expect("create task_cache");
-    }
-    let task_cache: Arc<dyn TaskCacheStore> = Arc::new(DatabaseTaskCacheStore::new(db.clone()));
+    let (redis_url, _redis_container) = redis_url().await;
+    let task_cache: Arc<dyn TaskCacheStore> = Arc::new(RedisTaskCacheStore::new(
+        common::redis_conn::Conn::new(
+            redis::Client::open(redis_url.as_str()).expect("redis client"),
+            common::redis_conn::COMMAND_TIMEOUT,
+        ),
+        "ops",
+    ));
 
     // Shared filesystem-backed BlobStore. Per-handler local cache_dirs sit
     // under separate tempdirs to avoid LRU eviction races between handlers.
@@ -364,7 +340,7 @@ async fn end_to_end_concurrent_compile_runs_once() {
     // Each handler gets its own sandbox base_dir and its own file_cacher
     // local cache_dir - the *shared* state is `blob_store`, `task_cache`,
     // and `exec_count`. This mirrors a real fleet: separate worker processes
-    // with separate local scratch, coordinating via Redis + the DB cache.
+    // with separate local scratch, coordinating via Redis.
     let cacher_dirs: Vec<tempfile::TempDir> = (0..3)
         .map(|_| tempfile::tempdir().expect("file_cacher tempdir"))
         .collect();
