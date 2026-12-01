@@ -13,7 +13,10 @@ const TABLE_PAGES = [
 
 // On a phone a wide table scrolls sideways inside its frame; its text never
 // breaks inside a word to fit, which in Chinese (no spaces) would stack a
-// status or a date one character per line.
+// status or a date one character per line. Each table is measured at the
+// narrowest it can lay out (`width: 0`), where only what keeps a word whole
+// holds it together, so the check does not depend on the fonts a machine
+// happens to have.
 for (const path of TABLE_PAGES) {
   test(`${path} in Chinese keeps table text whole on a phone`, async ({
     page,
@@ -26,6 +29,7 @@ for (const path of TABLE_PAGES) {
     await page.goto(path);
     await page.waitForLoadState('networkidle');
     await expect(page.locator('table').first()).toBeVisible();
+    await page.addStyleTag({ content: 'table { width: 0 !important; }' });
 
     const broken = await page.evaluate(() => {
       const found: string[] = [];

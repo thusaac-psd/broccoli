@@ -126,6 +126,15 @@
   .grid > * {
     min-width: 0;
   }
+  /* Table text breaks only between words. Chinese and Japanese have no
+     spaces, and a squeezed column would otherwise break a date or a status
+     between any two characters, where the browser allows it depending on
+     the fonts a machine has. A table too wide for its frame scrolls
+     sideways instead (`overflow-x-auto` on its container). */
+  th,
+  td {
+    word-break: keep-all;
+  }
   body {
     @apply bg-background text-foreground;
     margin: 0;
