@@ -470,10 +470,13 @@ mod tests {
     }
 
     /// Elects among the handlers of one process, so a test can run a leader
-    /// and its followers side by side.
+    /// and its followers side by side. It counts the polls of the followers,
+    /// the only callers of `is_held`.
     #[derive(Default)]
     struct OneHostElector {
         held: std::sync::Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
+        polls: std::sync::atomic::AtomicUsize,
+        polled: tokio::sync::Notify,
     }
 
     #[async_trait::async_trait]
@@ -494,6 +497,8 @@ mod tests {
         }
 
         async fn is_held(&self, cache_key: &str) -> Result<bool, String> {
+            self.polls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.polled.notify_one();
             Ok(self.held.lock().unwrap().contains(cache_key))
         }
     }
@@ -527,25 +532,100 @@ mod tests {
     /// result that never came.
     const FOLLOWER_MAX_WAIT: std::time::Duration = std::time::Duration::from_secs(24 * 3600);
 
-    /// Runs `op` on two workers that share one elector and one task cache, at
-    /// once, and returns how long the slower of them took.
+    /// The gate every run of a [`GatedSandbox`] waits at until the test opens
+    /// it.
+    struct Gate {
+        runs: std::sync::atomic::AtomicUsize,
+        entered: tokio::sync::Notify,
+        open: tokio::sync::watch::Sender<bool>,
+    }
+
+    impl Gate {
+        fn closed() -> std::sync::Arc<Self> {
+            std::sync::Arc::new(Self {
+                runs: Default::default(),
+                entered: Default::default(),
+                open: tokio::sync::watch::channel(false).0,
+            })
+        }
+    }
+
+    /// A sandbox whose runs wait at `gate`, then end with `exit_code` without
+    /// running anything.
+    struct GatedSandbox {
+        boxes: MockSandboxManager,
+        gate: std::sync::Arc<Gate>,
+        exit_code: i32,
+    }
+
+    #[async_trait::async_trait]
+    impl crate::models::operation::sandbox::SandboxManager for GatedSandbox {
+        async fn create_sandbox(
+            &self,
+            id: Option<&str>,
+        ) -> Result<std::path::PathBuf, crate::models::operation::sandbox::error::SandboxError>
+        {
+            self.boxes.create_sandbox(id).await
+        }
+
+        async fn remove_sandbox(
+            &self,
+            id: &str,
+        ) -> Result<(), crate::models::operation::sandbox::error::SandboxError> {
+            self.boxes.remove_sandbox(id).await
+        }
+
+        async fn execute(
+            &self,
+            _box_id: &str,
+            _argv: Vec<String>,
+            _run_options: &crate::models::operation::sandbox::RunOptions,
+        ) -> Result<ExecutionResult, crate::models::operation::sandbox::error::SandboxError>
+        {
+            self.gate
+                .runs
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.gate.entered.notify_one();
+            let mut open = self.gate.open.subscribe();
+            open.wait_for(|open| *open).await.unwrap();
+            Ok(ExecutionResult {
+                exit_code: Some(self.exit_code),
+                ..ExecutionResult::default()
+            })
+        }
+    }
+
+    /// What two workers that ran one step side by side did.
+    struct SideBySide {
+        succeeded: [bool; 2],
+        runs: usize,
+        follower_polls: usize,
+        slowest: std::time::Duration,
+    }
+
+    /// Runs `op` on two workers that share one elector and one task cache: the
+    /// first leads, held at its sandbox's gate, the second starts once the
+    /// first is running and follows, and the gate opens once the follower has
+    /// polled. Every run ends with `exit_code`.
     async fn run_on_two_workers(
         dir: &Path,
         op: &crate::models::operation::models::OperationTask,
-    ) -> (Vec<bool>, std::time::Duration) {
+        exit_code: i32,
+    ) -> SideBySide {
         use super::super::CompileCache;
         use crate::models::operation::file_cacher::BlobStoreFileCacher;
         use common::storage::filesystem::FilesystemBlobStore;
 
         let elector = std::sync::Arc::new(OneHostElector::default());
         let task_cache = std::sync::Arc::new(SharedTaskCache::default());
+        let gate = Gate::closed();
         let blobs = std::sync::Arc::new(
             FilesystemBlobStore::new(dir.join("blobs"), 1_000_000)
                 .await
                 .unwrap(),
         );
         let mut handlers = Vec::new();
-        for worker in ["w1", "w2"] {
+        for worker in ["leader", "follower"] {
             let file_cacher = BlobStoreFileCacher::new(
                 blobs.clone(),
                 dir.join(worker).join("cache"),
@@ -557,7 +637,11 @@ mod tests {
             let (metrics, _provider) =
                 common::observability::init_metrics_local("broccoli-worker-test");
             handlers.push(OperationHandler::with_compile_cache(
-                Box::new(MockSandboxManager::new(dir.join(worker).join("boxes"))),
+                Box::new(GatedSandbox {
+                    boxes: MockSandboxManager::new(dir.join(worker).join("boxes")),
+                    gate: gate.clone(),
+                    exit_code,
+                }),
                 std::sync::Arc::new(file_cacher),
                 CompileCache {
                     store: task_cache.clone(),
@@ -571,39 +655,45 @@ mod tests {
             ));
         }
         let started = tokio::time::Instant::now();
-        let results = futures::future::join_all(handlers.iter().map(|h| async {
-            let result = h.execute(op).await.unwrap();
+        let leader = async {
+            let result = handlers[0].execute(op).await.unwrap();
             (result.success, started.elapsed())
-        }))
-        .await;
-        let slowest = results.iter().map(|(_, took)| *took).max().unwrap();
-        (results.into_iter().map(|(ok, _)| ok).collect(), slowest)
-    }
-
-    /// The compile runs long enough that the second worker finds the first
-    /// one leading it and follows.
-    fn slow_counted_build(
-        runs: &Path,
-        then: &str,
-    ) -> crate::models::operation::models::OperationTask {
-        let mut op = counted_build(runs);
-        op.tasks[0].argv[2] = format!("echo run >> {}; sleep 0.3; {then}", runs.display());
-        op
+        };
+        let follower = async {
+            gate.entered.notified().await;
+            let result = handlers[1].execute(op).await.unwrap();
+            (result.success, started.elapsed())
+        };
+        // The paused clock reaches this bound only once every handler is
+        // idle, so a second worker that never follows fails the test instead
+        // of leaving both runs at the gate.
+        let opener = async {
+            let _ = tokio::time::timeout(FOLLOWER_MAX_WAIT, elector.polled.notified()).await;
+            gate.open.send_replace(true);
+        };
+        let (leader, follower, ()) = tokio::join!(leader, follower, opener);
+        SideBySide {
+            succeeded: [leader.0, follower.0],
+            runs: gate.runs.load(std::sync::atomic::Ordering::SeqCst),
+            follower_polls: elector.polls.load(std::sync::atomic::Ordering::SeqCst),
+            slowest: leader.1.max(follower.1),
+        }
     }
 
     #[tokio::test(start_paused = true)]
     async fn a_follower_whose_leader_fails_runs_the_step_without_waiting_out_its_wait() {
         let dir = tempfile::tempdir().unwrap();
-        let runs = dir.path().join("runs");
-        let op = slow_counted_build(&runs, "exit 1");
+        let op = counted_build(&dir.path().join("runs"));
 
-        let (succeeded, slowest) = run_on_two_workers(dir.path(), &op).await;
+        let ran = run_on_two_workers(dir.path(), &op, 1).await;
 
-        assert_eq!(succeeded, [false, false]);
-        assert_eq!(std::fs::read_to_string(&runs).unwrap().lines().count(), 2);
+        assert_eq!(ran.succeeded, [false, false]);
+        assert!(ran.follower_polls >= 1, "the second worker followed");
+        assert_eq!(ran.runs, 2, "the follower runs the step itself");
         assert!(
-            slowest < FOLLOWER_MAX_WAIT,
-            "the follower stops once the leader is gone, took {slowest:?}"
+            ran.slowest < FOLLOWER_MAX_WAIT,
+            "the follower stops once the leader is gone, took {:?}",
+            ran.slowest
         );
     }
 
@@ -611,17 +701,18 @@ mod tests {
     async fn a_follower_whose_leader_stores_nothing_runs_the_step_without_waiting_out_its_wait() {
         use crate::models::operation::models::OutputSpec;
         let dir = tempfile::tempdir().unwrap();
-        let runs = dir.path().join("runs");
-        let mut op = slow_counted_build(&runs, "echo built > out.bin");
+        let mut op = counted_build(&dir.path().join("runs"));
         op.tasks[0].cache.as_mut().unwrap().outputs = vec![OutputSpec::Glob("*.none".into())];
 
-        let (succeeded, slowest) = run_on_two_workers(dir.path(), &op).await;
+        let ran = run_on_two_workers(dir.path(), &op, 0).await;
 
-        assert_eq!(succeeded, [true, true]);
-        assert_eq!(std::fs::read_to_string(&runs).unwrap().lines().count(), 2);
+        assert_eq!(ran.succeeded, [true, true]);
+        assert!(ran.follower_polls >= 1, "the second worker followed");
+        assert_eq!(ran.runs, 2, "the follower runs the step itself");
         assert!(
-            slowest < FOLLOWER_MAX_WAIT,
-            "the follower stops once the leader is gone, took {slowest:?}"
+            ran.slowest < FOLLOWER_MAX_WAIT,
+            "the follower stops once the leader is gone, took {:?}",
+            ran.slowest
         );
     }
 
