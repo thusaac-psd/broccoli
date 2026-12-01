@@ -261,6 +261,31 @@ impl ConfigValidateInput {
     pub fn parse<T: serde::de::DeserializeOwned>(&self) -> Result<T, SdkError> {
         parse(&self.config)
     }
+
+    /// The answer of a `validate` function that checks the config as `T`
+    /// with `errors`: a config `T` cannot read is refused as a whole, with
+    /// why, so the host answers the write with a field error instead of a
+    /// failed call.
+    pub fn check<T: serde::de::DeserializeOwned>(
+        &self,
+        errors: impl FnOnce(T) -> Vec<ConfigViolation>,
+    ) -> ConfigValidateOutput {
+        match self.parse::<T>() {
+            Ok(config) => ConfigValidateOutput {
+                errors: errors(config),
+                ..Default::default()
+            },
+            Err(e) => ConfigValidateOutput {
+                errors: vec![ConfigViolation {
+                    path: String::new(),
+                    message: format!("the config cannot be read: {e}"),
+                    key: None,
+                    params: Default::default(),
+                }],
+                ..Default::default()
+            },
+        }
+    }
 }
 
 /// A `validate` function's answer. `errors` is what is wrong with the config
@@ -336,6 +361,41 @@ mod tests {
 
     fn unset() -> ConfigResult {
         row(None, json!({}), None)
+    }
+
+    /// A config the plugin's type cannot read is refused as a whole, with
+    /// why, not a failed call; one it reads is checked as the plugin says.
+    #[test]
+    fn check_refuses_a_config_its_type_cannot_read() {
+        #[derive(serde::Deserialize)]
+        struct Sources {
+            hash: String,
+        }
+        let input = |config: Value| ConfigValidateInput {
+            namespace: "n".into(),
+            scope: crate::manifest::ConfigScope::Problem,
+            contest_id: None,
+            problem_id: Some(1),
+            config,
+        };
+
+        let unreadable = input(json!({})).check(|_: Sources| Vec::new());
+        assert_eq!(unreadable.errors.len(), 1);
+        assert_eq!(unreadable.errors[0].path, "");
+        assert!(
+            unreadable.errors[0].message.contains("hash"),
+            "{unreadable:?}"
+        );
+
+        let read = input(json!({"hash": "ab"})).check(|s: Sources| {
+            vec![ConfigViolation {
+                path: "hash".into(),
+                message: s.hash,
+                key: None,
+                params: Default::default(),
+            }]
+        });
+        assert_eq!(read.errors[0].message, "ab");
     }
 
     /// The defaults the host fills into a narrower row never hide what a
