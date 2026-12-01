@@ -593,7 +593,7 @@ mod tests {
             .unwrap();
         let empty = tempfile::tempdir().unwrap();
         let status = std::process::Command::new("/bin/sh")
-            .args(&probe.args[..])
+            .args(probe.args)
             .env("PATH", empty.path())
             .status()
             .unwrap();
