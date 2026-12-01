@@ -40,24 +40,10 @@ pub fn init() -> FnResult<String> {
 pub fn validate_communication_config(input: String) -> FnResult<String> {
     let host = Host::new();
     let req: ConfigValidateInput = serde_json::from_str(&input)?;
-    let config: config::CommConfig = req.parse()?;
-    let errors = config.violations();
-    let issues = match config.unjudgeable() {
-        Some(issue) => vec![issue],
-        None => resolve_manager(&host, &config, req.problem_id, req.contest_id)
-            .err()
-            .map(|why| {
-                ConfigViolation::new("manager_language", why.clone())
-                    .key("communication-evaluator.config.managerLanguageUnresolved")
-                    .param("language", config.manager_language.as_str())
-            })
-            .into_iter()
-            .collect(),
-    };
-    Ok(serde_json::to_string(&ConfigValidateOutput {
-        errors,
-        issues,
-    })?)
+    let output = config::validate(&req, |config| {
+        resolve_manager(&host, config, req.problem_id, req.contest_id).map(|_| ())
+    });
+    Ok(serde_json::to_string(&output)?)
 }
 
 /// How the problem's manager compiles and runs, or why it cannot.

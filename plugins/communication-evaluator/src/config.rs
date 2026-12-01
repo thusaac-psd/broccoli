@@ -2,7 +2,8 @@ use std::collections::HashSet;
 
 use broccoli_server_sdk::evaluator::SandboxConfig;
 use broccoli_server_sdk::types::{
-    ConfigViolation, EvaluationTimeoutBudget, ResourceLimits, RunSpec,
+    ConfigValidateInput, ConfigValidateOutput, ConfigViolation, EvaluationTimeoutBudget,
+    ResourceLimits, RunSpec,
 };
 use serde::Deserialize;
 
@@ -93,6 +94,36 @@ impl CommConfig {
     }
 }
 
+/// The `communication` namespace's answer to a validate call: a config it
+/// cannot read is refused as a whole with why; otherwise it refuses what is
+/// wrong whatever the data ([`CommConfig::violations`]) and lists as issues
+/// what keeps the problem from being judged until its setter fixes it: no
+/// manager ([`CommConfig::unjudgeable`]), or a manager language
+/// `manager_resolves` says does not resolve.
+pub fn validate(
+    input: &ConfigValidateInput,
+    manager_resolves: impl FnOnce(&CommConfig) -> Result<(), String>,
+) -> ConfigValidateOutput {
+    let mut issues = Vec::new();
+    let mut output = input.check(|config: CommConfig| {
+        issues = match config.unjudgeable() {
+            Some(issue) => vec![issue],
+            None => manager_resolves(&config)
+                .err()
+                .map(|why| {
+                    ConfigViolation::new("manager_language", why)
+                        .key("communication-evaluator.config.managerLanguageUnresolved")
+                        .param("language", config.manager_language.as_str())
+                })
+                .into_iter()
+                .collect(),
+        };
+        config.violations()
+    });
+    output.issues = issues;
+    output
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -115,6 +146,45 @@ pub(crate) mod tests {
             filename: filename.into(),
             hash: "h".into(),
         }
+    }
+
+    fn validate_input(config: serde_json::Value) -> ConfigValidateInput {
+        serde_json::from_value(serde_json::json!({
+            "namespace": "communication",
+            "scope": "problem",
+            "contest_id": null,
+            "problem_id": 1,
+            "config": config,
+        }))
+        .unwrap()
+    }
+
+    /// A config the plugin cannot read is refused as a whole with why,
+    /// never a failed call; one it reads is checked by its rules.
+    #[test]
+    fn a_config_it_cannot_read_is_refused_with_why() {
+        let mut unreadable = broccoli_server_sdk::Host::mock()
+            .config
+            .get_problem(1, "communication")
+            .unwrap()
+            .config;
+        unreadable["num_processes"] = serde_json::json!("two");
+
+        let output = validate(&validate_input(unreadable), |_| Ok(()));
+
+        assert_eq!(output.errors.len(), 1, "{output:?}");
+        assert_eq!(output.errors[0].path, "");
+        assert!(output.issues.is_empty(), "{output:?}");
+
+        let defaults = broccoli_server_sdk::Host::mock()
+            .config
+            .get_problem(1, "communication")
+            .unwrap()
+            .config;
+        let output = validate(&validate_input(defaults), |_| Ok(()));
+        assert_eq!(output.errors, []);
+        let issues: Vec<_> = output.issues.iter().map(|i| i.path.as_str()).collect();
+        assert_eq!(issues, ["manager_sources"], "no manager is uploaded yet");
     }
 
     #[test]
