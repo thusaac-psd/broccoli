@@ -468,7 +468,10 @@ pub async fn run_consume_loop(
         // frees finds its next task here: the read, and what `prepare`
         // starts, overlap the task running now instead of preceding the next.
         let want = free + READ_AHEAD;
-        if buffer.len() < want {
+        // A free slot with a task in hand runs it first: reading now would
+        // put a round trip before it.
+        let run_first = slot.is_some() && !buffer.is_empty();
+        if buffer.len() < want && !run_first {
             let missing = tools.missing();
             if !missing.is_empty() {
                 if !refusing {
@@ -507,12 +510,8 @@ pub async fn run_consume_loop(
                     // Every slot is busy: read ahead in brief blocks, behind
                     // idle workers' longer ones.
                     reader.read_for(room, READ_AHEAD_BLOCK).await
-                } else if buffer.is_empty() {
-                    reader.read(room).await
                 } else {
-                    // A slot is free and a task in hand: take what waits,
-                    // never wait, so the task runs at once.
-                    reader.read_now(room).await
+                    reader.read(room).await
                 };
                 match fetched {
                     Ok(mut batch) => {
@@ -545,27 +544,25 @@ pub async fn run_consume_loop(
                 }
             }
         }
-        // A task another worker took over while it waited here is no longer
-        // this worker's to run.
-        buffer.retain(|delivery| held.is_running(&delivery.entry));
-        let Some(permit) = slot.take() else {
-            if buffer.len() < want {
-                // Every slot is busy and no task is read ahead yet: read
-                // again at once (each read blocks briefly).
-                continue;
-            }
-            // Every slot is busy and the next task is in hand: wait for a
-            // slot.
-            tokio::select! {
+        let permit = match slot.take() {
+            Some(permit) => permit,
+            // Every slot is busy and no task is read ahead yet: read again
+            // at once (each read blocks briefly).
+            None if buffer.is_empty() => continue,
+            // Every slot is busy and the next task is in hand: run it the
+            // moment a slot frees.
+            None => tokio::select! {
                 biased;
                 _ = wait_for_shutdown(&shutdown) => break,
                 permit = Arc::clone(&permits).acquire_owned() => match permit {
-                    Ok(p) => slot = Some(p),
+                    Ok(p) => p,
                     Err(_) => break,
                 },
-            }
-            continue;
+            },
         };
+        // A task another worker took over while it waited here is no longer
+        // this worker's to run.
+        buffer.retain(|delivery| held.is_running(&delivery.entry));
         let Some(delivery) = buffer.pop_front() else {
             slot = Some(permit);
             continue;
@@ -902,6 +899,21 @@ mod tests {
         .await;
         let reclaimed = direct.task_consumer("w2").reclaim(1).await.unwrap();
         assert_eq!(reclaimed.len(), 1);
+
+        // Both scripts loaded first, so neither call below waits on a
+        // reload that lets the other overtake it.
+        assert!(
+            tasks
+                .refresh(std::slice::from_ref(&settled))
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        let absent = EntryRef {
+            stream: settled.stream.clone(),
+            id: "0-1".into(),
+        };
+        assert_eq!(tasks.ack(&absent).await.unwrap(), Settled::HandedOver);
 
         // The worker settles "settled" and refreshes on the same connection:
         // the settle reaches Redis first.

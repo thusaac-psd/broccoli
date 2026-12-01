@@ -438,11 +438,11 @@ impl<T: DeserializeOwned> GroupReader<T> {
     /// Wait up to [`BLOCK`] for new entries and return them, at most `max` per
     /// stream. Empty on timeout, and after recreating a missing group.
     pub async fn read(&mut self, max: usize) -> Result<Vec<Delivery<T>>, MqError> {
-        self.read_within(max, Some(BLOCK)).await
+        self.read_for(max, BLOCK).await
     }
 
-    /// Wait up to `block` (at most [`BLOCK`]) for new entries and return
-    /// them, at most `max` per stream. Redis hands a new entry to the reader
+    /// Wait up to `block` (at least a millisecond, at most [`BLOCK`]) for new
+    /// entries and return them, at most `max` per stream. Redis hands a new entry to the reader
     /// that has been blocked longest, so a reader that re-blocks briefly
     /// queues behind readers that block for longer.
     pub async fn read_for(
@@ -450,20 +450,8 @@ impl<T: DeserializeOwned> GroupReader<T> {
         max: usize,
         block: Duration,
     ) -> Result<Vec<Delivery<T>>, MqError> {
-        self.read_within(max, Some(block.min(BLOCK))).await
-    }
-
-    /// The entries waiting now, at most `max` per stream, without waiting for
-    /// more: a consumer that has work in hand reads ahead this way.
-    pub async fn read_now(&mut self, max: usize) -> Result<Vec<Delivery<T>>, MqError> {
-        self.read_within(max, None).await
-    }
-
-    async fn read_within(
-        &mut self,
-        max: usize,
-        block: Option<Duration>,
-    ) -> Result<Vec<Delivery<T>>, MqError> {
+        // `BLOCK 0` would wait forever.
+        let block = block.clamp(Duration::from_millis(1), BLOCK);
         let inner = &self.consumer.inner;
         let streams: Vec<&str> = inner.streams.iter().map(|s| &**s).collect();
         let result: Result<(Option<StreamReadReply>, (String, String)), _> = self
@@ -476,10 +464,9 @@ impl<T: DeserializeOwned> GroupReader<T> {
                     .arg(inner.group)
                     .arg(&inner.consumer)
                     .arg("COUNT")
-                    .arg(max.max(1));
-                if let Some(block) = block {
-                    read.arg("BLOCK").arg(block.as_millis() as u64);
-                }
+                    .arg(max.max(1))
+                    .arg("BLOCK")
+                    .arg(block.as_millis() as u64);
                 read.arg("STREAMS")
                     .arg(&streams)
                     .arg(vec![">"; streams.len()])
