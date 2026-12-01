@@ -1,0 +1,107 @@
+import type { Clarification } from '@broccoli/web-sdk/clarification';
+
+/**
+ * Something in a contest's clarifications addressed to the viewer, which they
+ * must not miss on whatever page of the contest they are: an announcement, a
+ * message the organizers sent them, or an answer to a question they asked.
+ */
+export interface ClarificationNotice {
+  /** Stable across polls, so the viewer is told about it once. */
+  key: string;
+  kind: 'announcement' | 'directMessage' | 'reply';
+  clarificationId: number;
+  content: string;
+}
+
+/** What the viewer has been shown, per contest. */
+export interface NoticeRecord {
+  /** Keys the Q&A page has shown. */
+  seen: string[];
+  /** Keys a toast has announced. */
+  toasted: string[];
+}
+
+/**
+ * The notices in `clarifications` for the viewer `viewerId` (`null` for a
+ * guest, who is addressed only by announcements), in list order. Nothing the
+ * viewer wrote is a notice.
+ */
+export function noticesFor(
+  clarifications: readonly Clarification[],
+  viewerId: number | null,
+): ClarificationNotice[] {
+  const notices: ClarificationNotice[] = [];
+  for (const c of clarifications) {
+    const fromViewer = viewerId !== null && c.author_id === viewerId;
+    if (c.clarification_type === 'announcement' && !fromViewer) {
+      notices.push({
+        key: `announcement:${c.id}`,
+        kind: 'announcement',
+        clarificationId: c.id,
+        content: c.content,
+      });
+      continue;
+    }
+    if (viewerId === null) continue;
+    const toViewer =
+      c.clarification_type === 'direct_message' && c.recipient_id === viewerId;
+    if (toViewer && !fromViewer) {
+      notices.push({
+        key: `message:${c.id}`,
+        kind: 'directMessage',
+        clarificationId: c.id,
+        content: c.content,
+      });
+    }
+    if (!fromViewer && !toViewer) continue;
+    for (const r of c.replies) {
+      if (r.author_id === viewerId) continue;
+      notices.push({
+        key: `reply:${r.id}`,
+        kind: 'reply',
+        clarificationId: c.id,
+        content: r.content,
+      });
+    }
+  }
+  return notices;
+}
+
+/**
+ * What to show of `notices` given what `record` says was shown: the ones the
+ * Q&A page has not shown (the badge), and the ones no toast has announced
+ * yet (each is toasted once). On the Q&A page everything is shown there, so
+ * it is all seen and nothing is toasted. `record` comes back updated, and
+ * keeps only keys still in `notices`.
+ */
+export function surfaceNotices(
+  notices: readonly ClarificationNotice[],
+  record: NoticeRecord,
+  onQaPage: boolean,
+): {
+  unseen: ClarificationNotice[];
+  toast: ClarificationNotice[];
+  record: NoticeRecord;
+} {
+  const keys = notices.map((n) => n.key);
+  if (onQaPage) {
+    return {
+      unseen: [],
+      toast: [],
+      record: { seen: keys, toasted: keys },
+    };
+  }
+  const seen = new Set(record.seen);
+  const toasted = new Set(record.toasted);
+  const unseen = notices.filter((n) => !seen.has(n.key));
+  const toast = unseen.filter((n) => !toasted.has(n.key));
+  return {
+    unseen,
+    toast,
+    record: {
+      seen: keys.filter((k) => seen.has(k)),
+      // Every unseen notice has been toasted once this answer is shown.
+      toasted: keys.filter((k) => !seen.has(k)),
+    },
+  };
+}

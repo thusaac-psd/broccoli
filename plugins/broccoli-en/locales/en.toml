@@ -144,6 +144,7 @@
 'sidebar.submissions' = "Submissions"
 'sidebar.rankings' = "Rankings"
 'sidebar.qa' = "Q & A"
+'sidebar.newCount' = "{count} new"
 
 # Problem description
 'problem.title' = "Problem"
@@ -1047,6 +1048,10 @@
 'clarification.outcomeUnknown' = "An earlier attempt to send this was interrupted and may have gone through. Check the list before sending it again."
 'clarification.resolved' = "Thread resolved."
 'clarification.reopened' = "Thread reopened."
+'clarification.notice.announcement' = "New announcement"
+'clarification.notice.directMessage' = "New message from the organizers"
+'clarification.notice.reply' = "Your question was answered"
+'clarification.notice.open' = "Open Q & A"
 'clarification.resolveError' = "Failed to update thread status."
 'clarification.you' = "you"
 'clarification.announcement' = "Announcement"
