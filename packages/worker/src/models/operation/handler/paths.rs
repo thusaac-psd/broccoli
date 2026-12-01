@@ -3,6 +3,7 @@ use super::super::sandbox::{DirectoryOptions, DirectoryRule};
 use anyhow::{Context, Result, anyhow};
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
+use tracing::{debug, warn};
 
 /// Create a FIFO at `path`, readable and writable by everyone the umask allows,
 /// as `mkfifo(1)` does, without spawning it.
@@ -18,22 +19,84 @@ pub(super) fn create_fifo(path: &Path) -> std::io::Result<()> {
     }
 }
 
-/// The paths, relative to `base`, of the files `output` names: a file's own
-/// path, whether or not it exists, or every path a glob matches, sorted. A
-/// glob component matches entries of one directory level, and only a real
-/// directory (never a symlink) is descended into.
-pub(super) async fn output_paths(base: &Path, output: &OutputSpec) -> Result<Vec<String>> {
+/// A file a step left in its box: its path relative to the box, and the
+/// canonical path to read it from.
+pub(super) struct BoxFile {
+    pub relative: String,
+    pub real: PathBuf,
+}
+
+/// The files `output` names that are regular files inside the box at `base`,
+/// sorted. A path that is missing, a symlink, a directory or any other special
+/// file is left out, and so is one whose canonical path leaves the box. Every
+/// reader of a step's outputs resolves them here, so none of them follows a
+/// link the sandboxed program planted or blocks on a FIFO it made.
+pub(super) async fn box_files(base: &Path, output: &OutputSpec) -> Result<Vec<BoxFile>> {
+    let real_base = tokio::fs::canonicalize(base)
+        .await
+        .with_context(|| format!("Failed to resolve the box {}", base.display()))?;
+    let mut files = Vec::new();
+    for relative in output_paths(base, output).await? {
+        let path = safe_join(base, &relative)?;
+        match tokio::fs::symlink_metadata(&path).await {
+            Ok(meta) if meta.file_type().is_file() => {}
+            Ok(_) => {
+                warn!(path = %path.display(), "Output is not a regular file; skipping");
+                continue;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                debug!(path = %path.display(), "Output not found; skipping");
+                continue;
+            }
+            Err(e) => {
+                return Err(e).with_context(|| format!("Failed to inspect output {relative}"));
+            }
+        }
+        let real = match tokio::fs::canonicalize(&path).await {
+            Ok(real) => real,
+            Err(e) => {
+                warn!(path = %path.display(), error = %e, "Could not resolve output; skipping");
+                continue;
+            }
+        };
+        if !real.starts_with(&real_base) {
+            warn!(
+                path = %path.display(),
+                resolved = %real.display(),
+                "Output resolves outside the box; skipping"
+            );
+            continue;
+        }
+        files.push(BoxFile { relative, real });
+    }
+    Ok(files)
+}
+
+/// The pattern of each path component a glob output names, none for a
+/// single file.
+fn output_patterns(output: &OutputSpec) -> Result<Vec<glob::Pattern>> {
     output.validate().map_err(|e| anyhow!(e))?;
     let pattern = match output {
-        OutputSpec::File(path) => return Ok(vec![path.clone()]),
+        OutputSpec::File(_) => return Ok(Vec::new()),
         OutputSpec::Glob(pattern) => pattern,
     };
-    let components: Vec<glob::Pattern> = pattern
+    pattern
         .split('/')
         .filter(|c| !c.is_empty() && *c != ".")
         .map(glob::Pattern::new)
         .collect::<Result<_, _>>()
-        .with_context(|| format!("Invalid output glob '{pattern}'"))?;
+        .with_context(|| format!("Invalid output glob '{pattern}'"))
+}
+
+/// The paths, relative to `base`, that `output` names: a file's own path,
+/// whether or not it exists, or every path a glob matches, sorted. A glob
+/// component matches entries of one directory level, and only a real
+/// directory (never a symlink) is descended into.
+async fn output_paths(base: &Path, output: &OutputSpec) -> Result<Vec<String>> {
+    let components = output_patterns(output)?;
+    if let OutputSpec::File(path) = output {
+        return Ok(vec![path.clone()]);
+    }
     let mut level = vec![String::new()];
     for (depth, component) in components.iter().enumerate() {
         let last = depth + 1 == components.len();

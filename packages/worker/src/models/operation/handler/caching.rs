@@ -2,7 +2,7 @@ use super::super::models::{Step, StepCacheConfig, TaskExecutionResult};
 use super::super::sandbox::ExecutionResult;
 use super::super::task_cache::{TaskCachePutOutcome, compute_cache_key};
 use super::metrics::{cached_output_materialization_path_kind, step_kind};
-use super::paths::{output_paths, safe_join};
+use super::paths::{BoxFile, box_files, safe_join};
 use super::{EnvironmentList, OperationHandler};
 use anyhow::{Context, Result};
 use opentelemetry::KeyValue;
@@ -224,43 +224,32 @@ impl OperationHandler {
             }
         };
 
-        let mut filenames = Vec::new();
+        let mut files = Vec::new();
         for output in &cache_spec.outputs {
-            match output_paths(&env.working_dir, output).await {
-                Ok(paths) if paths.is_empty() => {
-                    debug!(step_id = %step.id, ?output, "Cache output glob matched nothing, skipping cache store");
+            match box_files(&env.working_dir, output).await {
+                Ok(found) if found.is_empty() => {
+                    debug!(step_id = %step.id, ?output, "Cache output not found, skipping cache store");
                     return;
                 }
-                Ok(paths) => filenames.extend(paths),
+                Ok(found) => files.extend(found),
                 Err(e) => {
-                    warn!(step_id = %step.id, error = %e, "Unsafe cache output");
+                    warn!(step_id = %step.id, error = %e, "Could not resolve a cache output");
                     return;
                 }
             }
         }
         let mut output_hashes = HashMap::new();
-        for filename in &filenames {
-            if let Some(hash) = existing_hashes.get(filename) {
-                output_hashes.insert(filename.clone(), hash.clone());
+        for BoxFile { relative, real } in files {
+            if let Some(hash) = existing_hashes.get(&relative) {
+                output_hashes.insert(relative, hash.clone());
                 continue;
             }
-            let src = match safe_join(&env.working_dir, filename) {
-                Ok(p) => p,
-                Err(e) => {
-                    warn!(step_id = %step.id, error = %e, "Unsafe cache output path");
-                    return;
-                }
-            };
-            if !tokio::fs::try_exists(&src).await.unwrap_or(false) {
-                debug!(step_id = %step.id, file = %filename, "Cache output file not found, skipping cache store");
-                return;
-            }
-            match self.file_cacher.upload_from_path(&src).await {
+            match self.file_cacher.upload_from_path(&real).await {
                 Ok(hash) => {
-                    output_hashes.insert(filename.clone(), hash);
+                    output_hashes.insert(relative, hash);
                 }
                 Err(e) => {
-                    warn!(step_id = %step.id, file = %filename, error = %e, "Failed to upload output for cache");
+                    warn!(step_id = %step.id, file = %relative, error = %e, "Failed to upload output for cache");
                     return;
                 }
             }
@@ -634,6 +623,152 @@ mod tests {
             slowest < FOLLOWER_MAX_WAIT,
             "the follower stops once the leader is gone, took {slowest:?}"
         );
+    }
+
+    /// A handler whose task cache the test can read back.
+    async fn inspectable_handler(
+        dir: &Path,
+    ) -> (OperationHandler, std::sync::Arc<SharedTaskCache>) {
+        use super::super::CompileCache;
+        use crate::models::operation::file_cacher::BlobStoreFileCacher;
+        use common::storage::filesystem::FilesystemBlobStore;
+
+        let store = std::sync::Arc::new(
+            FilesystemBlobStore::new(dir.join("blobs"), 1_000_000)
+                .await
+                .unwrap(),
+        );
+        let file_cacher = BlobStoreFileCacher::new(store, dir.join("cache"), 1_000_000, None)
+            .await
+            .unwrap();
+        let task_cache = std::sync::Arc::new(SharedTaskCache::default());
+        let (metrics, _provider) =
+            common::observability::init_metrics_local("broccoli-worker-test");
+        let handler = OperationHandler::with_compile_cache(
+            Box::new(MockSandboxManager::new(dir.join("boxes"))),
+            std::sync::Arc::new(file_cacher),
+            CompileCache::local(task_cache.clone(), ToolchainFingerprint::Known("fp".into())),
+            metrics,
+        );
+        (handler, task_cache)
+    }
+
+    /// The names of every file each cache entry holds, sorted.
+    fn cached_names(cache: &SharedTaskCache) -> Vec<Vec<String>> {
+        cache
+            .0
+            .lock()
+            .unwrap()
+            .values()
+            .map(|outputs| {
+                let mut names: Vec<_> = outputs.keys().cloned().collect();
+                names.sort();
+                names
+            })
+            .collect()
+    }
+
+    /// A compile whose script is `script`, collecting and caching `outputs`.
+    fn build_with(
+        runs: &Path,
+        script: &str,
+        outputs: Vec<crate::models::operation::models::OutputSpec>,
+    ) -> crate::models::operation::models::OperationTask {
+        let mut op = counted_build(runs);
+        let step = &mut op.tasks[0];
+        step.argv[2] = format!("echo run >> {}; {script}", runs.display());
+        step.collect = outputs.clone();
+        step.cache.as_mut().unwrap().outputs = outputs;
+        op
+    }
+
+    /// Runs `op` once, bounded so a step that wedges on an output fails the
+    /// test instead of hanging it.
+    async fn execute_bounded(
+        handler: &OperationHandler,
+        op: &crate::models::operation::models::OperationTask,
+    ) -> crate::models::operation::models::OperationResult {
+        tokio::time::timeout(std::time::Duration::from_secs(60), handler.execute(op))
+            .await
+            .expect("resolving the step's outputs never blocks")
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_file_output_symlinked_out_of_the_box_is_neither_collected_nor_cached() {
+        use crate::models::operation::models::OutputSpec;
+        let dir = tempfile::tempdir().unwrap();
+        let secret = dir.path().join("secret");
+        std::fs::write(&secret, "host secret").unwrap();
+        let runs = dir.path().join("runs");
+        let op = build_with(
+            &runs,
+            &format!("ln -s {} out.bin", secret.display()),
+            vec![OutputSpec::file("out.bin")],
+        );
+        let (handler, cache) = inspectable_handler(dir.path()).await;
+
+        let result = execute_bounded(&handler, &op).await;
+
+        assert!(result.success);
+        assert!(result.task_results["build"].collected_outputs.is_empty());
+        assert!(
+            cached_names(&cache).is_empty(),
+            "a cache entry missing its output is never stored"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_glob_match_symlinked_out_of_the_box_is_neither_collected_nor_cached() {
+        use crate::models::operation::models::OutputSpec;
+        let dir = tempfile::tempdir().unwrap();
+        let secret = dir.path().join("secret");
+        std::fs::write(&secret, "host secret").unwrap();
+        let runs = dir.path().join("runs");
+        let op = build_with(
+            &runs,
+            &format!(
+                "echo main > Main.class; ln -s {} Evil.class",
+                secret.display()
+            ),
+            vec![OutputSpec::Glob("*.class".into())],
+        );
+        let (handler, cache) = inspectable_handler(dir.path()).await;
+
+        let result = execute_bounded(&handler, &op).await;
+
+        assert!(result.success);
+        let collected: Vec<_> = result.task_results["build"]
+            .collected_outputs
+            .keys()
+            .cloned()
+            .collect();
+        assert_eq!(collected, ["Main.class"]);
+        assert_eq!(cached_names(&cache), [["Main.class"]]);
+    }
+
+    #[tokio::test]
+    async fn a_fifo_a_glob_matches_is_neither_collected_nor_cached() {
+        use crate::models::operation::models::OutputSpec;
+        let dir = tempfile::tempdir().unwrap();
+        let runs = dir.path().join("runs");
+        let op = build_with(
+            &runs,
+            "echo main > Main.class; mkfifo Pipe.class",
+            vec![OutputSpec::Glob("*.class".into())],
+        );
+        let (handler, cache) = inspectable_handler(dir.path()).await;
+
+        let result = execute_bounded(&handler, &op).await;
+
+        assert!(result.success);
+        let collected: Vec<_> = result.task_results["build"]
+            .collected_outputs
+            .keys()
+            .cloned()
+            .collect();
+        assert_eq!(collected, ["Main.class"]);
+        assert_eq!(cached_names(&cache), [["Main.class"]]);
     }
 
     #[tokio::test]
