@@ -878,10 +878,11 @@ mod tests {
         assert_eq!(verdict.problem_failure, None);
     }
 
-    /// When the contestant died of SIGPIPE too, each closed on the other and
-    /// nobody's fault is known: the platform judges it again.
+    /// When the contestant died of SIGPIPE too, on a channel whose reader had
+    /// finished, nothing failed on its own and the manager wrote to a
+    /// contestant that had gone: every attempt repeats it, a wrong answer.
     #[test]
-    fn a_manager_and_contestant_both_dying_of_sigpipe_is_judged_again() {
+    fn a_manager_and_contestant_both_dying_of_sigpipe_is_a_wrong_answer() {
         let verdict = interpret_result(
             42,
             &operation(vec![
@@ -893,7 +894,7 @@ mod tests {
             ManagerProtocol::Cms,
             1000,
         );
-        assert_eq!(verdict.verdict, Verdict::SystemError, "{verdict:?}");
+        assert_eq!(verdict.verdict, Verdict::WrongAnswer, "{verdict:?}");
         assert_eq!(verdict.problem_failure, None);
     }
 
@@ -1203,28 +1204,32 @@ mod tests {
 
     #[test]
     fn contestant_compile_aborted_without_exit_is_system_error() {
-        // A compile killed before it could exit (signal / wall-timeout / OOM) has
-        // exit_code == None. Even with partial output it is an infra fault, not a
-        // source error -> SystemError, matching server-sdk's exit_code None arm.
-        // This is the case the minimal `!success` gate got wrong; the faithful
-        // exit_code mirror fixes it.
-        let mut aborted = ok_sandbox(1, 1.0, 8192);
-        aborted.exit_code = None;
-        aborted.status = "TO".to_string();
-        aborted.sandbox_status = SandboxStatus::TimedOut;
-        aborted.stderr = "partial diagnostics before the kill".to_string();
-
-        let result = OperationResult {
-            success: false,
-            task_results: HashMap::from([
-                task_result("compile_manager", true, ok_sandbox(0, 1.0, 8192)),
-                task_result("compile_contestant_0", false, aborted),
-            ]),
-            error: None,
+        // A compile killed before it could exit by its wall clock, with CPU
+        // time to spare, was starved by the host: even with partial output it
+        // is an infra fault, not a source error. One that spent its whole CPU
+        // time limit is the source's.
+        let compile = |status: SandboxStatus| {
+            let mut aborted = ok_sandbox(1, 1.0, 8192);
+            aborted.exit_code = None;
+            aborted.status = "TO".to_string();
+            aborted.sandbox_status = status;
+            aborted.stderr = "partial diagnostics before the kill".to_string();
+            OperationResult {
+                success: false,
+                task_results: HashMap::from([
+                    task_result("compile_manager", true, ok_sandbox(0, 1.0, 8192)),
+                    task_result("compile_contestant_0", false, aborted),
+                ]),
+                error: None,
+            }
         };
 
-        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000);
+        let starved = compile(SandboxStatus::WallTimedOut);
+        let verdict = interpret_result(42, &starved, 1, ManagerProtocol::Cms, 1000);
         assert_eq!(verdict.verdict, Verdict::SystemError);
+        let out_of_cpu = compile(SandboxStatus::TimedOut);
+        let verdict = interpret_result(42, &out_of_cpu, 1, ManagerProtocol::Cms, 1000);
+        assert_eq!(verdict.verdict, Verdict::CompileError, "{verdict:?}");
     }
 
     #[test]
