@@ -463,13 +463,18 @@ plugin execution section below); nothing in this formula needs a server setting.
 
 **Database connections**
 
-Pools size themselves. A server wants at most 78 connections: 16 to 40 for
+Pools size themselves. A server sizes its pools for 78 connections: 16 to 40 for
 handlers (4 per CPU), up to 36 for plugins (one per plugin CPU token for the
 host functions' own SQL, 4 to 16, one per token for the plugins' own SQL, 2 to
 12, and 8 more the plugin pools keep while plugin calls use those, so a busy
 plugin budget reuses its connections instead of logging in per statement), and
 2 of its own (the claim listener and the clock). Once the plugin budget is no
-longer busy the plugin pools close what they hold past it. A plugin call that
+longer busy the plugin pools close what they hold past it. Those 8 also cover
+one plugin's open transactions; each further plugin holding transactions at
+the same moment can open up to 8 more, so with several plugins that use
+`host.db` transactions the true peak is 78 plus 8 per extra such plugin. The
+tenth of `max_connections` kept back covers a few; raise
+`POSTGRES_MAX_CONNECTIONS` for more. A plugin call that
 finds its pool busy waits for a connection without holding a CPU token, for at
 most `plugin.call_timeout_secs`. A worker holds its slots plus 2, so 3 at the
 default `max_concurrency` of 1.

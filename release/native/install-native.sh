@@ -252,7 +252,7 @@ install_infra_server(){
   pghba="$(dirname "$pgconf")/pg_hba.conf"
   subnet="${BROCCOLI_LAN_CIDR:-${host%.*}.0/24}"
   grep -q "^listen_addresses *= *'\*'" "$pgconf" || sed -i "s/^#\?listen_addresses.*/listen_addresses = '*'/" "$pgconf"
-  # The stock 100 connections fit one server and a handful of workers; 500
+  # The stock 100 connections fit one server and a handful of workers; 550
   # fits this server and a lab of workers (docs/operator-runbook.md). A
   # higher value an operator set stays.
   [ "$(sudo -u postgres psql -tAc "SHOW max_connections")" -ge 550 ] \

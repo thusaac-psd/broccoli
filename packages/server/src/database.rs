@@ -154,9 +154,13 @@ impl PoolSizes {
         }
     }
 
-    /// Every connection a server with these pools holds at most: the
-    /// plugin pools keep up to [`crate::plugin_db::KEEP_SLACK`] past their
-    /// permits while the budget is busy.
+    /// The connections a server with these pools wants: the plugin pools
+    /// keep up to [`crate::plugin_db::KEEP_SLACK`] past their permits while
+    /// the budget is busy, room for one plugin's open transactions. Each
+    /// further plugin holding transactions at the same moment can open up to
+    /// `MAX_OPEN_TXNS_PER_PLUGIN` (8) more beside its statements; a server
+    /// fits that peak only by its share's reserve, so the operator runbook
+    /// states it.
     pub fn connections(&self) -> u32 {
         self.main
             + self.plugin
