@@ -17,7 +17,6 @@ import {
   Download,
   GitCompareArrows,
   Loader2,
-  ShieldCheck,
   X,
 } from 'lucide-react';
 import { type ReactNode, useCallback, useRef, useState } from 'react';
@@ -235,7 +234,16 @@ export default function ContestantActivityPage() {
                 ? t('integrity.compare.title', { a: names[0], b: names[1] })
                 : names[0]
             }
-            icon={<ShieldCheck className="h-6 w-6 text-primary" />}
+            icon={
+              <Link
+                to={`/contests/${contestId}/integrity`}
+                aria-label={t('integrity.title')}
+                title={t('integrity.title')}
+                className="inline-flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+              >
+                <ArrowLeft className="size-5" aria-hidden />
+              </Link>
+            }
             actions={
               <div className="flex flex-wrap items-center gap-2">
                 <ScopeToggle
@@ -294,43 +302,39 @@ export default function ContestantActivityPage() {
               </div>
             }
           >
-            <div className="-mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
-              <Link
-                to={`/contests/${contestId}/integrity`}
-                className="inline-flex items-center gap-1 hover:text-foreground"
-              >
-                <ArrowLeft className="size-3.5" aria-hidden />
-                {t('integrity.title')}
-              </Link>
-              {users.map((u, i) => (
-                <span key={u.id} className="inline-flex items-center gap-1.5">
-                  <span aria-hidden>·</span>
-                  {b && (
-                    <span
-                      aria-hidden
-                      className={cn(
-                        'size-2 rounded-full',
-                        PERSON_TONES[i as Person].dot,
-                      )}
-                    />
-                  )}
-                  <span>@{u.username}</span>
-                  {!u.is_participant && (
-                    <Badge variant="outline">
-                      {t('integrity.contestant.notParticipant')}
-                    </Badge>
-                  )}
-                  {u.is_deleted && (
-                    <Badge variant="outline">
-                      {t('integrity.contestant.deleted')}
-                    </Badge>
-                  )}
-                </span>
-              ))}
-            </div>
-
             <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
               <aside className="space-y-5 lg:sticky lg:top-20 lg:col-start-2 lg:row-start-1 lg:max-h-[calc(100vh-6rem)] lg:overflow-y-auto lg:pr-1">
+                <ul className="space-y-1 text-sm">
+                  {users.map((u, i) => (
+                    <li
+                      key={u.id}
+                      className="flex flex-wrap items-center gap-2"
+                    >
+                      {b && (
+                        <span
+                          aria-hidden
+                          className={cn(
+                            'size-2 rounded-full',
+                            PERSON_TONES[i as Person].dot,
+                          )}
+                        />
+                      )}
+                      <span className="text-muted-foreground">
+                        @{u.username}
+                      </span>
+                      {!u.is_participant && (
+                        <Badge variant="outline">
+                          {t('integrity.contestant.notParticipant')}
+                        </Badge>
+                      )}
+                      {u.is_deleted && (
+                        <Badge variant="outline">
+                          {t('integrity.contestant.deleted')}
+                        </Badge>
+                      )}
+                    </li>
+                  ))}
+                </ul>
                 {comparing && (
                   <Section title={t('integrity.compare.common')}>
                     <QueryView

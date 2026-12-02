@@ -55,7 +55,7 @@ export function AddressChip({
   const chip = (
     <span
       className={cn(
-        'inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[11px] leading-none tabular-nums',
+        'inline-flex h-5 items-center gap-1 rounded border px-1.5 align-middle font-mono text-[11px] leading-5 tabular-nums',
         shared
           ? 'border-amber-500/60 bg-amber-500/15 text-amber-900 dark:text-amber-200'
           : 'bg-muted/60 text-foreground',
@@ -73,7 +73,7 @@ export function AddressChip({
       onClick={() => onSelect(address)}
       aria-pressed={active}
       aria-label={t('integrity.address.filter', { address })}
-      className="rounded focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+      className="inline-flex rounded align-middle focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
     >
       {chip}
     </button>

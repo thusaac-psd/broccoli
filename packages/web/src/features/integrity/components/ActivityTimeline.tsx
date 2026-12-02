@@ -75,7 +75,7 @@ export function ActivityTimeline({
   /** The entry a jump landed on, to scroll to and mark. */
   focusEntry: ApiEntry | null;
 }) {
-  const { t, lookup } = useTranslation();
+  const { t } = useTranslation();
   const deviceOf = useMemo(() => {
     const map = new Map<string, Device>();
     for (const d of devices)
@@ -253,7 +253,6 @@ export function ActivityTimeline({
                               entry={entry}
                               contestId={contestId}
                               t={t}
-                              lookup={lookup}
                             />
                           </div>
                           {(addr || device) && (
@@ -287,6 +286,11 @@ export function ActivityTimeline({
                             </div>
                           )}
                         </div>
+                        {entry.type === 'submission' && (
+                          <div className="shrink-0 pt-0.5">
+                            <VerdictBadge entry={entry} />
+                          </div>
+                        )}
                       </div>
                     </li>
                   );
@@ -352,24 +356,32 @@ function EntryIcon({ entry }: { entry: ApiEntry }) {
   }
 }
 
+/** A submission's verdict, in the column on the right of the timeline. */
+function VerdictBadge({
+  entry,
+}: {
+  entry: Extract<ApiEntry, { type: 'submission' }>;
+}) {
+  const { t, lookup } = useTranslation();
+  const badge = getVerdictBadge(
+    { verdict: entry.verdict, status: entry.status } as VerdictOutcome,
+    { t, lookup },
+  );
+  return <Badge variant={badge.variant}>{badge.label}</Badge>;
+}
+
 function EntryText({
   entry,
   contestId,
   t,
-  lookup,
 }: {
   entry: ApiEntry;
   contestId: number;
   t: ReturnType<typeof useTranslation>['t'];
-  lookup: ReturnType<typeof useTranslation>['lookup'];
 }): ReactNode {
   switch (entry.type) {
     case 'submission': {
       const s = entry;
-      const badge = getVerdictBadge(
-        { verdict: s.verdict, status: s.status } as VerdictOutcome,
-        { t, lookup },
-      );
       return (
         <>
           <Link
@@ -381,7 +393,6 @@ function EntryText({
           <span className="font-mono text-xs text-muted-foreground">
             {s.language}
           </span>
-          <Badge variant={badge.variant}>{badge.label}</Badge>
         </>
       );
     }
