@@ -11,15 +11,26 @@ Every test is judged all or nothing.
 
 ## Settings
 
-All five settings below are set per contest.
+All five settings below are set per contest. The defaults are the ICPC
+rules: a public live board, the last hour frozen, 20 minutes per rejected
+attempt and compile errors free.
+
+:::note[Settings a contest never saved]
+
+A setting a contest never saved reads as the current default whenever the
+board is computed, so it follows the defaults of the build that serves it. To
+pin a contest to a private board or to no freeze, save `public_standings` or
+`freeze_minutes` on it explicitly.
+
+:::
 
 | Key                   | Default | Meaning                                                              |
 | ---------------------- | ------- | --------------------------------------------------------------------- |
 | `penalty_minutes`      | 20      | minutes added per rejected attempt made before the accepted one       |
 | `count_compile_error`  | false   | whether a compile error counts as a rejected attempt                  |
 | `show_test_details`    | false   | advisory only, not enforced by the plugin                             |
-| `public_standings`     | false   | whether contestants see every team's rows during the contest, instead of only their own row until it ends |
-| `freeze_minutes`       | 0       | minutes before the end when the standings stop updating publicly     |
+| `public_standings`     | true    | whether contestants see every team's rows during the contest, instead of only their own row until it ends |
+| `freeze_minutes`       | 60      | minutes before the end when the standings stop updating publicly; 0 turns the freeze off |
 
 ## How submissions are judged
 

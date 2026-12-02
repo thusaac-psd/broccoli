@@ -227,17 +227,14 @@ async fn icpc_standings_reflects_judged_submission() {
     );
 }
 
-// Task: C2b -- `handle_standings`' `is_restricted`/`restricted_user_id` row
-// filter (now `standings_restriction`) is the ONLY enforcement point for
+// `standings_restriction` is the only enforcement point for
 // `public_standings = false`: it drives the SQL `WHERE cu.user_id = $N` that
-// removes every other team's row from the query entirely. Every prior
-// `/standings` e2e test registered exactly one contestant, so this filter
-// could be deleted with zero test failures. This test registers TWO
-// contestants and never sets `public_standings` (defaults to `false`) to make
-// the row-filter observable: a contestant must see only their own row, while
-// an organizer (`contest:manage`) must see everyone's.
+// removes every other team's row from the query entirely. This test registers
+// two contestants and sets `public_standings: false` to make the row filter
+// observable: a contestant must see only their own row, while an organizer
+// (`contest:manage`) must see everyone's.
 #[tokio::test(flavor = "multi_thread")]
-async fn icpc_standings_private_by_default_restricts_each_contestant_to_their_own_row() {
+async fn icpc_standings_private_restricts_each_contestant_to_their_own_row() {
     let app = E2eTestApp::start(crate::common::stack()).await;
 
     let admin = app
@@ -262,8 +259,14 @@ async fn icpc_standings_private_by_default_restricts_each_contestant_to_their_ow
     app.register_for_contest(contest_id, &contestant_a).await;
     app.register_for_contest(contest_id, &contestant_b).await;
 
-    // Default config: `public_standings` is never set, so it defaults to
-    // `false` (`#[serde(default)]` on `ContestConfig::public_standings`).
+    let config = app
+        .put_with_token(
+            &format!("/api/v1/contests/{contest_id}/config/icpc/contest"),
+            &json!({ "config": { "public_standings": false }, "enabled": true }),
+            &admin,
+        )
+        .await;
+    assert_eq!(config.status, 200, "{}", config.text);
     seed_accepted_icpc_submission(&app, "icpc_priv_a", problem_id, contest_id).await;
     seed_accepted_icpc_submission(&app, "icpc_priv_b", problem_id, contest_id).await;
 

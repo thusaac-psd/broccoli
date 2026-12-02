@@ -2,7 +2,7 @@ use broccoli_server_sdk::permissions as perm;
 use chrono::{Duration, TimeZone, Utc};
 use common::{SubmissionStatus, Verdict};
 use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set};
-use serde_json::json;
+use serde_json::{Value, json};
 use server::entity::{plugin_storage, submission, submission_judgement, test_case_result, user};
 
 use crate::common::{CPP_SUM, E2eTestApp, TestResponse};
@@ -89,6 +89,19 @@ async fn seed_ioi_submission(
     submission.id
 }
 
+/// Sets the contest's IOI rules to `config`, every other setting taking the
+/// schema's default.
+async fn set_ioi_contest_config(app: &E2eTestApp, contest_id: i32, admin: &str, config: Value) {
+    let res = app
+        .put_with_token(
+            &format!("/api/v1/contests/{contest_id}/config/ioi/contest"),
+            &json!({ "config": config, "enabled": true }),
+            admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "set the IOI contest config: {}", res.text);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn ioi_contest_type_registered() {
     let app = E2eTestApp::start(crate::common::stack()).await;
@@ -116,6 +129,13 @@ async fn ioi_scoreboard_reflects_judged_submission() {
     let contest_id = app
         .create_typed_contest(&admin, "IOI Contest 3", "ioi", true, true)
         .await;
+    set_ioi_contest_config(
+        &app,
+        contest_id,
+        &admin,
+        json!({ "scoring_mode": "max_submission" }),
+    )
+    .await;
     app.add_problem_to_contest(contest_id, problem_id, &admin)
         .await;
     app.register_for_contest(contest_id, &contestant).await;
@@ -209,6 +229,13 @@ async fn a_board_stays_live_after_the_end_until_every_submission_stands() {
     let contest_id = app
         .create_typed_contest(&admin, "IOI Live", "ioi", true, true)
         .await;
+    set_ioi_contest_config(
+        &app,
+        contest_id,
+        &admin,
+        json!({ "scoring_mode": "max_submission" }),
+    )
+    .await;
     app.add_problem_to_contest(contest_id, problem_id, &admin)
         .await;
     app.register_for_contest(contest_id, &contestant).await;
@@ -291,6 +318,7 @@ async fn ioi_feedback_none_withholds_every_score_on_the_scoreboard() {
             &format!("/api/v1/contests/{contest_id}/config/ioi/contest"),
             &json!({
                 "config": {
+                    "scoring_mode": "max_submission",
                     "feedback_level": "none",
                     "scoreboard_visibility": "all_contest_viewers"
                 },
@@ -372,6 +400,7 @@ async fn ioi_feedback_none_shows_a_submissions_scores_only_by_token_or_after_the
             &format!("/api/v1/contests/{contest_id}/config/ioi/contest"),
             &json!({
                 "config": {
+                    "scoring_mode": "max_submission",
                     "feedback_level": "none",
                     "tokens": { "mode": "fixed_budget", "initial": 1 }
                 },
@@ -845,6 +874,7 @@ async fn ioi_feedback_filter_redacts_judgement_history() {
             &config_path,
             &json!({
                 "config": {
+                    "scoring_mode": "max_submission",
                     "feedback_level": "none"
                 },
                 "enabled": true
@@ -1008,6 +1038,7 @@ async fn ioi_feedback_organiser_without_submission_view_all_sees_unredacted_judg
             &config_path,
             &json!({
                 "config": {
+                    "scoring_mode": "max_submission",
                     "feedback_level": "none"
                 },
                 "enabled": true
@@ -1138,6 +1169,7 @@ async fn ioi_feedback_filter_subtask_scores_redacts_per_test_case_verdict() {
             &config_path,
             &json!({
                 "config": {
+                    "scoring_mode": "max_submission",
                     "feedback_level": "subtask_scores"
                 },
                 "enabled": true
@@ -1456,6 +1488,7 @@ async fn ioi_scoreboard_visibility_config_can_show_all_viewers_during_contest() 
             &config_path,
             &json!({
                 "config": {
+                    "scoring_mode": "max_submission",
                     "scoreboard_visibility": "all_contest_viewers"
                 },
                 "enabled": true
@@ -1531,6 +1564,16 @@ async fn ioi_scoreboard_uses_time_taken_as_score_tiebreaker() {
     let contest_id = app
         .create_typed_contest(&admin, "IOI Time Tie Contest", "ioi", true, true)
         .await;
+    set_ioi_contest_config(
+        &app,
+        contest_id,
+        &admin,
+        json!({
+            "scoring_mode": "max_submission",
+            "scoreboard_tiebreaker": "max_score_time"
+        }),
+    )
+    .await;
     app.add_problem_to_contest_with_label(contest_id, problem_id, "A", &admin)
         .await;
     app.add_problem_to_contest_with_label(contest_id, problem_id_b, "B", &admin)

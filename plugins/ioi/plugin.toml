@@ -91,7 +91,7 @@ title = "Scoring Mode"
 description = "How the task score is computed across submissions"
 enum = ["max_submission", "sum_best_subtask", "best_tokened_or_last"]
 enum_titles = ["Best submission", "Best of each subtask", "Best tokened or last"]
-default = "max_submission"
+default = "sum_best_subtask"
 
 [config.contest.properties.feedback_level]
 type = "string"
@@ -115,7 +115,7 @@ title = "Scoreboard Tiebreaker"
 description = "How tied total scores are ranked on the scoreboard"
 enum = ["equal_rank", "sum_score_time", "max_score_time"]
 enum_titles = ["Equal rank", "Total time of scoring submissions", "Latest scoring submission"]
-default = "max_score_time"
+default = "equal_rank"
 
 [config.contest.properties.tokens]
 type = "object"

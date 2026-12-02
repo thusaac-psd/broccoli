@@ -180,6 +180,23 @@ mod tests {
         assert!(config.public_standings);
     }
 
+    /// A contest that stores no config runs by the ICPC rules: 20 minutes
+    /// per rejected try, compile errors free, a public live board and the
+    /// last hour frozen (World Finals rules; DOMjudge defaults).
+    #[test]
+    fn a_contest_that_stores_no_config_runs_by_the_icpc_rules() {
+        let config: ContestConfig = broccoli_server_sdk::Host::mock()
+            .config
+            .get_contest(2, "contest")
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert_eq!(config.penalty_minutes, 20);
+        assert!(!config.count_compile_error);
+        assert!(config.public_standings);
+        assert_eq!(config.freeze_minutes, 60);
+    }
+
     #[test]
     fn a_config_of_the_wrong_shape_is_an_error() {
         let host = broccoli_server_sdk::Host::mock();
