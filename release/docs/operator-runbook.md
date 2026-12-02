@@ -594,16 +594,25 @@ A server's memory has two parts. Each server's `/metrics` shows both:
 **Set `plugin.memory_budget` explicitly.** Unset, it is three quarters of the
 server container's memory limit, or a quarter of the machine's memory without
 one. With a generous container limit, the budget then never binds, and the
-instance pools keep everything they grew at the peak. Set it to what you want
-plugin instances plus the native heap to stay under, with headroom below the
+instance pools keep everything they grew at the peak. The budget is compared
+with the whole process, native heap included, so set it to the native heap at
+your peak plus what you want plugin instances to keep, with headroom below the
 container limit.
+
+Never set it below the native heap. The server is then over budget whenever an
+instance goes idle, drops every idle instance, and builds a new one for nearly
+every plugin call. In the load test below, a 4 GiB budget against a 5 GB
+native heap rebuilt about 214,000 instances (none uncapped), cut judging
+throughput by a quarter and tripled read latency at p95. When
+`broccoli_plugin_instance_evicted_total` climbs steadily during a contest,
+raise the budget.
 
 For reference, a server (12 CPUs) under a 5,000-viewer contest-day load test
 with ICPC and IOI contests and live updates off plateaued at about 10 GB
-resident: about 4 GB of plugin linear memory (about 100 live instances, most
-20 MB, the board-computing ones 100 to 300 MB) and about 5 GB of native heap.
-The same load with live updates on, 5,000 streams open, plateaued at about
-19 GB. Neither grew after its first minutes.
+resident: about 4.5 GB of plugin linear memory (about 100 live instances, most
+20 MB, the board-computing ones 100 to 300 MB) and about 5 GB of native heap
+(4 GB of it live allocations). It did not grow after its first minutes. A
+budget of 10 to 12 GiB fits that load.
 
 **Sizing Redis memory**
 
