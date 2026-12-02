@@ -10,10 +10,12 @@ import { configSourceName } from '@broccoli/web-sdk/plugin';
 import {
   Badge,
   Button,
+  Input,
   QueryErrorState,
   QueryLoading,
+  ShowMoreList,
 } from '@broccoli/web-sdk/ui';
-import { Settings } from 'lucide-react';
+import { Search, Settings } from 'lucide-react';
 import { useMemo, useState } from 'react';
 
 import {
@@ -46,6 +48,8 @@ export function EffectiveSettingsPanel({
   const { t } = useTranslation();
   const apiClient = useApiClient();
   const [editing, setEditing] = useState(false);
+  const [filter, setFilter] = useState('');
+  const titleOf = useNamespaceTitle();
   const listQuery = useConfigList(apiClient, scope);
   const cascadeQuery = useConfigCascade(apiClient, scope);
   const list = useQueryState(listQuery);
@@ -83,12 +87,12 @@ export function EffectiveSettingsPanel({
       ) : settings.length === 0 ? (
         <p className="text-sm text-muted-foreground">{t('config.noSchemas')}</p>
       ) : (
-        settings.map((namespace) => (
-          <NamespaceSettings
-            key={`${namespace.pluginId}/${namespace.namespace}`}
-            settings={namespace}
-          />
-        ))
+        <FilteredSettings
+          settings={settings}
+          filter={filter}
+          setFilter={setFilter}
+          titleOf={titleOf}
+        />
       )}
       <ResourceConfigDialog
         scope={scope}
@@ -100,13 +104,78 @@ export function EffectiveSettingsPanel({
   );
 }
 
-function NamespaceSettings({ settings }: { settings: EffectiveNamespace }) {
-  const { t, lookup } = useTranslation();
+/** Past this many configs, the panel offers a filter by name. */
+const FILTER_FROM = 6;
+
+/** A config as its settings form names it: its plugin and its tab. */
+function useNamespaceTitle() {
+  const { lookup } = useTranslation();
   const pluginText = usePluginText();
-  const title = `${pluginName(lookup, settings.pluginId)} › ${pluginText(
-    pluginKeys.configTitle(settings.pluginId, settings.namespace),
-    settings.schema?.title ?? settings.namespace,
-  )}`;
+  return (settings: EffectiveNamespace) =>
+    `${pluginName(lookup, settings.pluginId)} › ${pluginText(
+      pluginKeys.configTitle(settings.pluginId, settings.namespace),
+      settings.schema?.title ?? settings.namespace,
+    )}`;
+}
+
+function FilteredSettings({
+  settings,
+  filter,
+  setFilter,
+  titleOf,
+}: {
+  settings: readonly EffectiveNamespace[];
+  filter: string;
+  setFilter: (filter: string) => void;
+  titleOf: (settings: EffectiveNamespace) => string;
+}) {
+  const { t } = useTranslation();
+  const needle = filter.trim().toLowerCase();
+  const shown = needle
+    ? settings.filter((namespace) =>
+        titleOf(namespace).toLowerCase().includes(needle),
+      )
+    : settings;
+  return (
+    <>
+      {settings.length >= FILTER_FROM && (
+        <div className="relative max-w-xs">
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            type="search"
+            value={filter}
+            onChange={(event) => setFilter(event.target.value)}
+            placeholder={t('admin.editor.filterSettings')}
+            aria-label={t('admin.editor.filterSettings')}
+            className="h-8 pl-8 text-sm"
+          />
+        </div>
+      )}
+      {shown.length === 0 ? (
+        <p className="text-sm text-muted-foreground">
+          {t('admin.editor.noSettingsMatch', { query: filter.trim() })}
+        </p>
+      ) : (
+        shown.map((namespace) => (
+          <NamespaceSettings
+            key={`${namespace.pluginId}/${namespace.namespace}`}
+            settings={namespace}
+            title={titleOf(namespace)}
+          />
+        ))
+      )}
+    </>
+  );
+}
+
+function NamespaceSettings({
+  settings,
+  title,
+}: {
+  settings: EffectiveNamespace;
+  title: string;
+}) {
+  const { t, lookup } = useTranslation();
   return (
     <section aria-label={title} className="overflow-hidden rounded-lg border">
       <header className="flex items-center justify-between gap-2 border-b bg-muted/40 px-4 py-2">
@@ -130,20 +199,28 @@ function NamespaceSettings({ settings }: { settings: EffectiveNamespace }) {
           {t('admin.editor.noFields')}
         </p>
       ) : (
-        <table className="w-full text-sm">
-          <thead className="sr-only">
-            <tr>
-              <th>{t('admin.editor.field')}</th>
-              <th>{t('admin.editor.value')}</th>
-              <th>{t('admin.editor.source')}</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y">
-            {settings.fields.map((field) => (
-              <FieldRow key={field.key} settings={settings} field={field} />
-            ))}
-          </tbody>
-        </table>
+        <ShowMoreList
+          items={settings.fields}
+          limit={8}
+          buttonClassName="m-1 h-7 px-3 text-xs text-muted-foreground"
+        >
+          {(fields) => (
+            <table className="w-full text-sm">
+              <thead className="sr-only">
+                <tr>
+                  <th>{t('admin.editor.field')}</th>
+                  <th>{t('admin.editor.value')}</th>
+                  <th>{t('admin.editor.source')}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y">
+                {fields.map((field) => (
+                  <FieldRow key={field.key} settings={settings} field={field} />
+                ))}
+              </tbody>
+            </table>
+          )}
+        </ShowMoreList>
       )}
     </section>
   );
@@ -208,10 +285,12 @@ function FieldRow({
         {name}
       </th>
       <td className="px-4 py-2 font-mono text-xs break-all">
-        {shown}
-        {unit && typeof field.value === 'number' && !field.withheld
-          ? ` ${unit}`
-          : ''}
+        <span className="line-clamp-3" title={shown}>
+          {shown}
+          {unit && typeof field.value === 'number' && !field.withheld
+            ? ` ${unit}`
+            : ''}
+        </span>
       </td>
       <td className="w-1/4 px-4 py-2 text-right">
         <SourceBadge field={field} />

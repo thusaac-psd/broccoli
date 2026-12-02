@@ -584,6 +584,8 @@
 'admin.editor.settings' = "插件设置"
 'admin.editor.settingsDescription' = "评测此题时读取的设置，以及每个值的来源。"
 'admin.editor.editSettings' = "编辑设置"
+'admin.editor.filterSettings' = "筛选设置"
+'admin.editor.noSettingsMatch' = "没有与“{query}”匹配的设置。"
 'admin.editor.pluginOff' = "此题已关闭"
 'admin.editor.settingsUnresolved' = "服务器未返回此题在此处读取的设置。"
 'admin.editor.noFields' = "无设置。"

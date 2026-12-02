@@ -583,6 +583,8 @@
 'admin.editor.settings' = "Plugin settings"
 'admin.editor.settingsDescription' = "What judging reads for this problem, and where each value comes from."
 'admin.editor.editSettings' = "Edit settings"
+'admin.editor.filterSettings' = "Filter settings"
+'admin.editor.noSettingsMatch' = "No settings match “{query}”."
 'admin.editor.pluginOff' = "Off for this problem"
 'admin.editor.settingsUnresolved' = "The server did not say what this problem reads here."
 'admin.editor.noFields' = "No settings."
