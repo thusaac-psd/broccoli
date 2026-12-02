@@ -294,6 +294,14 @@ broccoli clarifications ask "Is the input always sorted?" -c "Spring Round"
 A question that is only the name or number of a contest you can see is not
 sent, since it most likely names the contest. Pass the contest with `-c`.
 
+Name the problem with `-p` (a label, position, title or `#ID`) so the question
+reaches the judges handling that problem. Leave it off for a question about the
+contest in general.
+
+```bash
+broccoli clarifications ask "Can n be 1?" -c "Spring Round" -p B
+```
+
 Read the answers, and any announcements, with the list.
 
 ```bash
