@@ -1,5 +1,4 @@
 use common::db::{DatabaseConnection, DatabaseTransaction};
-use tokio::sync::OwnedSemaphorePermit;
 
 use crate::plugin_db::PluginSqlPools;
 
@@ -8,13 +7,21 @@ use crate::plugin_db::PluginSqlPools;
 #[derive(Clone)]
 pub struct PluginSql {
     pub pools: PluginSqlPools,
-    pub registry: plugin_core::registry::PluginRegistry,
+    pub registry: plugin_core::registry::RegistryRef,
 }
 
 impl PluginSql {
-    /// The content columns `plugin_id`'s loaded manifest declares.
-    fn read_scopes(&self, plugin_id: &str) -> Vec<plugin_core::manifest::SqlReadScope> {
-        self.registry
+    /// The content columns `plugin_id`'s loaded manifest declares; once the
+    /// registry is gone with its manager, every plugin is unloaded.
+    fn read_scopes(
+        &self,
+        plugin_id: &str,
+    ) -> Result<Vec<plugin_core::manifest::SqlReadScope>, crate::plugin_db::Unavailable> {
+        let registry = self
+            .registry
+            .get()
+            .ok_or(crate::plugin_db::Unavailable::Unloaded)?;
+        Ok(registry
             .read()
             .ok()
             .and_then(|registry| {
@@ -23,7 +30,7 @@ impl PluginSql {
                     .and_then(|entry| entry.manifest.server.as_ref())
                     .map(|server| server.sql.read.clone())
             })
-            .unwrap_or_default()
+            .unwrap_or_default())
     }
 
     async fn lease(
@@ -31,7 +38,7 @@ impl PluginSql {
         plugin_id: &str,
         call: &crate::plugin_db::SqlCall,
     ) -> Result<crate::plugin_db::Lease, crate::plugin_db::Unavailable> {
-        let read = self.read_scopes(plugin_id);
+        let read = self.read_scopes(plugin_id)?;
         self.pools.lease(plugin_id, &read, call).await
     }
 
@@ -139,7 +146,7 @@ pub struct PluginTransaction {
     txn: StdMutex<Option<DatabaseTransaction>>,
     /// The opening call's permit from the plugin SQL budget, held until the
     /// transaction ends and this entry is dropped.
-    _permit: Arc<OwnedSemaphorePermit>,
+    _permit: Arc<crate::plugin_db::Permit>,
 }
 
 impl PluginTransaction {
@@ -147,7 +154,7 @@ impl PluginTransaction {
         txn: DatabaseTransaction,
         plugin_id: String,
         pid: i32,
-        permit: Arc<OwnedSemaphorePermit>,
+        permit: Arc<crate::plugin_db::Permit>,
     ) -> Self {
         Self {
             plugin_id,
@@ -1318,12 +1325,12 @@ mod tests {
         assert!(TxnSlot::take(&txn_map, "p").unwrap().is_ok());
     }
 
-    fn permit() -> Arc<OwnedSemaphorePermit> {
-        Arc::new(
+    fn permit() -> Arc<crate::plugin_db::Permit> {
+        Arc::new(crate::plugin_db::Permit::detached(
             Arc::new(tokio::sync::Semaphore::new(1))
                 .try_acquire_owned()
                 .expect("a free permit"),
-        )
+        ))
     }
 
     #[test]
@@ -1526,12 +1533,9 @@ mod tests {
         String,
         DatabaseConnection,
     ) {
-        use testcontainers::ImageExt;
         use testcontainers::runners::AsyncRunner;
-        use testcontainers_modules::postgres::Postgres;
 
-        let container = Postgres::default()
-            .with_tag("17-alpine")
+        let container = common::test_util::postgres_image()
             .start()
             .await
             .expect("start postgres container");
@@ -1556,6 +1560,13 @@ mod tests {
         (container, url, db)
     }
 
+    /// A registry with no plugin loaded, alive for the rest of the test run.
+    fn no_plugins() -> plugin_core::registry::RegistryRef {
+        plugin_core::registry::RegistryRef::new(Box::leak(Box::new(
+            plugin_core::registry::PluginRegistry::default(),
+        )))
+    }
+
     /// The plugin pools of the database at `url`, provisioning through a
     /// connection of their own.
     async fn plugin_sql(url: &str) -> PluginSql {
@@ -1568,7 +1579,7 @@ mod tests {
                 Duration::from_secs(20),
                 &crate::database::app_session(&crate::config::DatabaseConfig::default()),
             ),
-            registry: Default::default(),
+            registry: no_plugins(),
         }
     }
 
@@ -1582,7 +1593,7 @@ mod tests {
                 Duration::from_secs(20),
                 &crate::database::app_session(&crate::config::DatabaseConfig::default()),
             ),
-            registry: Default::default(),
+            registry: no_plugins(),
         }
     }
 
@@ -1978,7 +1989,7 @@ mod tests {
                 Duration::from_secs(20),
                 &common::db::PgSession::new("broccoli-server", 0, false),
             ),
-            registry: Default::default(),
+            registry: no_plugins(),
         };
         let lease = sql
             .lease("p", &crate::plugin_db::SqlCall::default())
@@ -2230,12 +2241,9 @@ mod tests {
     /// nonexistent one, while the owner keeps full access.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn foreign_transaction_id_is_rejected_like_missing() {
-        use testcontainers::ImageExt;
         use testcontainers::runners::AsyncRunner;
-        use testcontainers_modules::postgres::Postgres;
 
-        let container = Postgres::default()
-            .with_tag("17-alpine")
+        let container = common::test_util::postgres_image()
             .start()
             .await
             .expect("start postgres container");
@@ -2284,12 +2292,9 @@ mod tests {
     /// the lookup, never across a transaction's DB call.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn slow_statement_in_one_transaction_does_not_block_another() {
-        use testcontainers::ImageExt;
         use testcontainers::runners::AsyncRunner;
-        use testcontainers_modules::postgres::Postgres;
 
-        let container = Postgres::default()
-            .with_tag("17-alpine")
+        let container = common::test_util::postgres_image()
             .start()
             .await
             .expect("start postgres container");
@@ -2417,12 +2422,9 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn one_statement_binds_each_json_type_on_one_connection() {
-        use testcontainers::ImageExt;
         use testcontainers::runners::AsyncRunner;
-        use testcontainers_modules::postgres::Postgres;
 
-        let container = Postgres::default()
-            .with_tag("17-alpine")
+        let container = common::test_util::postgres_image()
             .start()
             .await
             .expect("start postgres container");

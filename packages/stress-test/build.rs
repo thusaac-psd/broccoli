@@ -35,11 +35,11 @@ fn main() {
     println!("cargo:rerun-if-changed={}", root.display());
     let mut files = Vec::new();
     collect(&root, &root, &mut files);
-    let mut code = String::from("pub const FILES: &[(&str, &str)] = &[\n");
+    let mut code = String::from("pub const FILES: &[(&str, &[u8])] = &[\n");
     for (relative, path) in files {
         println!("cargo:rerun-if-changed={}", path.display());
         code.push_str(&format!(
-            "    ({relative:?}, include_str!({:?})),\n",
+            "    ({relative:?}, include_bytes!({:?})),\n",
             path.display().to_string()
         ));
     }

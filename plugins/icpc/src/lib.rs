@@ -738,7 +738,7 @@ use crate::config::ContestConfig;
 #[cfg(any(target_arch = "wasm32", test))]
 use crate::config::{FreezeWindow, is_revealed, reveal_key};
 #[cfg(target_arch = "wasm32")]
-use crate::config::{ProblemState, freeze_view};
+use crate::config::{ProblemState, freeze_view, freeze_window_start_ms};
 #[cfg(target_arch = "wasm32")]
 use crate::evaluate::{
     evaluate_short_circuit_detached, handle_detached_eval_callback, recover_detached_callback_error,
@@ -1056,6 +1056,7 @@ fn handle_contest_info(
             "count_compile_error": config.count_compile_error,
             "show_test_details": config.show_test_details,
         })),
+        per_viewer: false,
     })
 }
 
@@ -1064,7 +1065,17 @@ fn handle_contest_info(
 #[cfg(target_arch = "wasm32")]
 #[plugin_fn]
 pub fn api_standings(input: String) -> FnResult<String> {
-    run_api_handler(&input, handle_standings)
+    run_api_handler(&input, |host, req| {
+        handle_standings(host, req, BoardScope::Board)
+    })
+}
+
+#[cfg(target_arch = "wasm32")]
+#[plugin_fn]
+pub fn api_standings_own(input: String) -> FnResult<String> {
+    run_api_handler(&input, |host, req| {
+        handle_standings(host, req, BoardScope::Own)
+    })
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -1146,11 +1157,31 @@ fn handle_reveal(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRespo
     Ok(PluginHttpResponse {
         status: 200,
         body: Some(serde_json::json!({ "revealed": true })),
+        per_viewer: false,
     })
 }
 
+/// What a standings request reads.
 #[cfg(target_arch = "wasm32")]
-fn handle_standings(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BoardScope {
+    /// The board the viewer may see.
+    Board,
+    /// The caller's own row alone, with their own frozen-window results:
+    /// what a frozen board every viewer shares leaves out for them. Reads
+    /// only the caller's rows, so it costs one team's submissions, not the
+    /// board's, and neither the freeze nor whether the board may still
+    /// change: a team's own results are always shown, and the board it is
+    /// laid over says the rest.
+    Own,
+}
+
+#[cfg(target_arch = "wasm32")]
+fn handle_standings(
+    host: &Host,
+    req: &PluginHttpRequest,
+    scope: BoardScope,
+) -> Result<PluginHttpResponse, ApiError> {
     let info = req.contest()?;
     let contest_id = info.id;
     let config: ContestConfig = contest::load_config(host, contest_id)?;
@@ -1163,32 +1194,45 @@ fn handle_standings(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
     // unless they have contest:manage so organizers can supervise live scoring).
     let phase = info.phase.stage();
     let can_view_all = req.is_staff();
-    let restricted_user_id =
-        match standings_restriction(phase, can_view_all, config.public_standings, req.user_id()) {
-            StandingsRestriction::Unrestricted => None,
-            StandingsRestriction::RestrictedTo(uid) => Some(uid),
-            StandingsRestriction::RestrictedAnonymous => {
-                return Ok(PluginHttpResponse {
-                    status: 200,
-                    body: Some(serde_json::json!({
-                        "phase": phase,
-                        "live": contest::results_may_change(host, contest_id, info.phase)?,
-                        "penalty_minutes": config.penalty_minutes,
-                        "problem_labels": problem_labels,
-                        "full_board": false,
-                        "rows": [],
-                    })),
-                });
-            }
-        };
+    let restriction = match scope {
+        BoardScope::Board => {
+            standings_restriction(phase, can_view_all, config.public_standings, req.user_id())
+        }
+        BoardScope::Own => StandingsRestriction::RestrictedTo(req.require_user_id()?),
+    };
+    let restricted_user_id = match restriction {
+        StandingsRestriction::Unrestricted => None,
+        StandingsRestriction::RestrictedTo(uid) => Some(uid),
+        // A shared read names no viewer: a signed-in viewer's own row
+        // needs their own request.
+        StandingsRestriction::RestrictedAnonymous if req.is_signed_in() => {
+            return Ok(PluginHttpResponse::per_viewer());
+        }
+        StandingsRestriction::RestrictedAnonymous => {
+            return Ok(PluginHttpResponse {
+                status: 200,
+                body: Some(serde_json::json!({
+                    "phase": phase,
+                    "live": contest::results_may_change(host, contest_id, info.phase)?,
+                    "penalty_minutes": config.penalty_minutes,
+                    "problem_labels": problem_labels,
+                    "full_board": false,
+                    "rows": [],
+                })),
+                per_viewer: false,
+            });
+        }
+    };
 
     // Freeze: in the final `freeze_minutes` a contestant's board stops updating and
     // submissions during the window show as pending "?". Organizers always see the
     // real board. Once an organizer reveals the current window after the contest
     // ends, the board unfreezes for everyone. A storage read error is swallowed
     // to "not revealed": fail frozen, never accidentally unfreeze.
-    let freeze_possible = config.freeze_minutes > 0 && (phase == "during" || phase == "after");
-    let (revealed, duration_ms, now_elapsed_ms) = if freeze_possible {
+    let freeze_possible = scope == BoardScope::Board
+        && config.freeze_minutes > 0
+        && (phase == "during" || phase == "after");
+    let (revealed, start_epoch_ms, duration_ms, now_elapsed_ms) = if freeze_possible {
         let times = query_contest_times(host, contest_id)?;
         let record = host.storage.get_one(&reveal_key(contest_id)).ok().flatten();
         let window = FreezeWindow::current(
@@ -1198,11 +1242,12 @@ fn handle_standings(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
         );
         (
             is_revealed(record.as_deref(), window),
+            times.start_epoch_ms,
             times.duration_ms,
             times.now_elapsed_ms,
         )
     } else {
-        (false, 0, 0)
+        (false, 0, 0, 0)
     };
     let fview = freeze_view(
         config.freeze_minutes,
@@ -1214,6 +1259,12 @@ fn handle_standings(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
     );
     let freeze_start_ms = fview.freeze_start_ms;
     let frozen = fview.frozen;
+    // A frozen board a class of viewers shares shows every team's
+    // frozen-window results as pending, the viewer's own too: no viewer is
+    // named, so none is shown more than another. A participant reads their
+    // own results from their own row (`BoardScope::Own`) and the board says
+    // so.
+    let own_row_separate = frozen && req.is_shared() && info.participant && !can_view_all;
 
     let mut p = Params::new();
     let user_filter = if let Some(uid) = restricted_user_id {
@@ -1412,19 +1463,29 @@ fn handle_standings(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
             // Whether the board may still change: the contest runs, a
             // submission is still being judged, or a frozen board awaits its
             // reveal. The board polls while it does.
-            "live": (frozen && !revealed)
-                || contest::results_may_change(host, contest_id, info.phase)?,
+            "live": scope == BoardScope::Board
+                && ((frozen && !revealed)
+                    || contest::results_may_change(host, contest_id, info.phase)?),
             "frozen": frozen,
             "revealed": revealed,
             // Organizer-only Reveal button - shown only while the board is actually
             // frozen (window open, not yet revealed), so it can't disable the freeze early.
             "can_reveal": fview.can_reveal,
+            // On an organizer's live board while contestants read a frozen
+            // one: when (epoch milliseconds) their board froze.
+            "contestants_frozen_since_ms": fview.live_over_freeze.then(|| {
+                start_epoch_ms + freeze_window_start_ms(config.freeze_minutes, duration_ms)
+            }),
             "penalty_minutes": config.penalty_minutes,
             "problem_labels": problem_labels,
             // Whether `rows` holds every team, rather than only the viewer's
             // own row (or nothing, for a viewer with none).
             "full_board": restricted_user_id.is_none(),
+            // Whether the viewer's own frozen-window results are left off
+            // this board, to be read from their own row (`standings/own`).
+            "own_row_separate": own_row_separate,
             "rows": entries,
         })),
+        per_viewer: false,
     })
 }

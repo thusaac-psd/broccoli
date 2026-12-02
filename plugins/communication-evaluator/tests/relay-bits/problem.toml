@@ -1,0 +1,52 @@
+title = "Relay"
+mode = "fifo_args"
+processes = 2
+protocol = "cms"
+time_limit_ms = 1000
+memory_limit_kb = 262144
+manager = ["manager.cpp"]
+stubs = [
+  { language = "cpp", file = "stubs/grader.cpp" },
+  { language = "python3", file = "stubs/grader.py" },
+]
+
+[entry_points]
+python3 = "grader.py"
+
+[tests]
+count = 20
+
+[[solution]]
+file = "solutions/binary60.cpp"
+language = "cpp"
+verdict = "Accepted"
+score = 100.0
+why = "60 bits a number"
+
+[[solution]]
+file = "solutions/binary60.py"
+language = "python3"
+submit_as = "solution.py"
+verdict = "Accepted"
+score = 100.0
+why = "60 bits a number"
+
+[[solution]]
+file = "solutions/binary64.cpp"
+language = "cpp"
+verdict = "WrongAnswer"
+score = 50.0
+why = "64 bits a number: half of every test"
+
+[[solution]]
+file = "solutions/digits.py"
+language = "python3"
+submit_as = "solution.py"
+verdict = "WrongAnswer"
+why = "four bits a decimal digit: too long for large numbers"
+
+[[solution]]
+file = "solutions/drops-top-bit.cpp"
+language = "cpp"
+verdict = "WrongAnswer"
+why = "loses the top bit"

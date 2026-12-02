@@ -4,6 +4,7 @@
 'icpc.scoreboard.phase.before' = 'Not started'
 'icpc.scoreboard.phase.during' = 'In progress'
 'icpc.scoreboard.phase.after' = 'Finished'
+'icpc.scoreboard.liveOverFreeze' = 'Contestants see the board frozen since {since}. This view and its CSV export show live results: do not show them to contestants.'
 'icpc.scoreboard.frozen' = 'Frozen'
 'icpc.scoreboard.reveal' = 'Reveal final board'
 'icpc.scoreboard.revealConfirm' = 'Reveal the final standings to everyone? This cannot be undone.'
@@ -18,6 +19,14 @@
 'icpc.scoreboard.header.team' = 'Team'
 'icpc.scoreboard.header.solved' = '='
 'icpc.scoreboard.header.penalty' = 'Penalty'
+'icpc.export.live' = 'Export live CSV'
+'icpc.export.rank' = 'Rank'
+'icpc.export.username' = 'Username'
+'icpc.export.displayName' = 'Display name'
+'icpc.export.solved' = 'Solved'
+'icpc.export.penalty' = 'Penalty'
+'icpc.export.attempts' = '{label} attempts'
+'icpc.export.time' = '{label} time (min)'
 
 # IcpcContestInfo
 'icpc.contestInfo.loadFailed' = 'Could not load the ICPC rules of this contest.'

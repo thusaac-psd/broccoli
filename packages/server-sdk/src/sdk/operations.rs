@@ -150,12 +150,8 @@ impl Operations {
             .result
             .ok_or_else(|| SdkError::HostCall("Operation timed out — no result received".into()))?;
 
-        serde_json::from_value::<OperationResult>(output.clone()).map_err(|_| {
-            let error_msg = output
-                .get("error")
-                .and_then(|e| e.as_str())
-                .unwrap_or("Unknown operation error");
-            SdkError::HostCall(format!("Operation failed at worker: {error_msg}"))
+        serde_json::from_value::<OperationResult>(output).map_err(|e| {
+            SdkError::HostCall(format!("The host sent a malformed operation result: {e}"))
         })
     }
 
@@ -248,11 +244,13 @@ mod tests {
                 depends_on: vec![],
                 cache: None,
                 mounts: vec![],
+                start_failure: None,
             }],
             channels: vec![],
             target_worker_id: None,
             evaluate_batch_id: None,
             test_case_id: None,
+            arbiter: None,
         }
     }
 

@@ -4,7 +4,7 @@ import { mockApi } from './api';
 import plugin from './fixture-plugin.json' with { type: 'json' };
 
 /**
- * The print plugin's stations, each token a secret named by its station:
+ * A plugin's stations, each token a secret named by its station:
  * one each station requires, unless `optional`.
  */
 function stationsSchema(optional = false) {
@@ -47,7 +47,7 @@ function storedAs(config: unknown, mint: () => string): unknown {
 }
 
 /**
- * The plugin-wide print settings form over a server that stores what each
+ * The plugin-wide settings form over a server that stores what each
  * save sends, each set token shown as its ref. Returns the bodies of the
  * saves.
  */
@@ -56,7 +56,7 @@ async function openStations(
   { optional = false, refuse }: { optional?: boolean; refuse?: unknown } = {},
 ) {
   const SCHEMA = stationsSchema(optional);
-  await mockApi(page, 'admin', { plugins: ['print'] });
+  await mockApi(page, 'admin');
   let stored: unknown = {
     stations: [
       { name: 'alpha', token: { $secret: 'ra' } },
@@ -73,7 +73,7 @@ async function openStations(
           ...plugin,
           config_schemas: [
             {
-              namespace: 'print',
+              namespace: 'sample-plugin',
               description: 'Code printing settings',
               scopes: ['plugin'],
               json_schema: SCHEMA,
@@ -83,12 +83,12 @@ async function openStations(
       ],
     }),
   );
-  await page.route('**/api/v1/admin/plugins/print/config', (route) =>
+  await page.route('**/api/v1/admin/plugins/sample-plugin/config', (route) =>
     route.fulfill({
       json: [
         {
-          plugin_id: 'print',
-          namespace: 'print',
+          plugin_id: 'sample-plugin',
+          namespace: 'sample-plugin',
           config: stored,
           enabled: null,
           position: 0,
@@ -98,22 +98,25 @@ async function openStations(
       ],
     }),
   );
-  await page.route('**/api/v1/admin/plugins/print/config/print', (route) => {
-    const body = route.request().postDataJSON() as { config: unknown };
-    saves.push(body.config);
-    if (refuse) return route.fulfill({ status: 400, json: refuse });
-    stored = storedAs(body.config, mint);
-    return route.fulfill({
-      json: {
-        plugin_id: 'print',
-        namespace: 'print',
-        config: stored,
-        enabled: null,
-        position: 0,
-        updated_at: '2026-01-01T00:00:00Z',
-      },
-    });
-  });
+  await page.route(
+    '**/api/v1/admin/plugins/sample-plugin/config/sample-plugin',
+    (route) => {
+      const body = route.request().postDataJSON() as { config: unknown };
+      saves.push(body.config);
+      if (refuse) return route.fulfill({ status: 400, json: refuse });
+      stored = storedAs(body.config, mint);
+      return route.fulfill({
+        json: {
+          plugin_id: 'sample-plugin',
+          namespace: 'sample-plugin',
+          config: stored,
+          enabled: null,
+          position: 0,
+          updated_at: '2026-01-01T00:00:00Z',
+        },
+      });
+    },
+  );
   await page.goto('/admin/plugins');
   await page.getByRole('button', { name: 'Configure' }).click();
   const dialog = page.getByRole('dialog');

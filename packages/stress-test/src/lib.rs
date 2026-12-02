@@ -21,3 +21,4 @@ pub mod scenarios;
 mod test_support;
 pub mod ui;
 pub mod version_check;
+pub mod workload;

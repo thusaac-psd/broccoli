@@ -8,11 +8,12 @@ use clap::Args;
 use console::style;
 
 use broccoli_cli_core::api::code_run::{CodeRunResponse, CustomTestCaseInput};
-use broccoli_cli_core::api::problem::{ProblemSamplesResponse, SampleCase};
+use broccoli_cli_core::api::problem::ProblemSamplesResponse;
 use broccoli_cli_core::api::submission::SubmissionFileDto;
 use broccoli_cli_core::client::Client;
 use broccoli_cli_core::config::{self, load_user_config};
 use broccoli_cli_core::model::{Standing, StatusDisplay, SubmissionStatus, VerdictDisplay};
+use broccoli_cli_core::samples::SampleTexts;
 use broccoli_cli_core::{resolve, samples};
 
 use super::wait;
@@ -162,7 +163,7 @@ pub fn run(args: TestArgs) -> anyhow::Result<()> {
         run_samples_locally(&files, &language, &samples, &user_config)?;
         return Ok(());
     }
-    let samples = answer.samples;
+    let samples = samples::texts(&answer.samples)?;
 
     // Server hard-caps custom_test_cases at 10 (code_run.rs); cap the remote path
     // to match and warn. `--local` (above) runs all samples.
@@ -205,7 +206,7 @@ pub fn run(args: TestArgs) -> anyhow::Result<()> {
 /// The samples `--local` checks, or why it cannot: the CLI checks a
 /// problem's samples only when its problem type checks them by comparing a
 /// run's stdout with the sample's output.
-fn local_samples(answer: ProblemSamplesResponse) -> anyhow::Result<Vec<SampleCase>> {
+fn local_samples(answer: ProblemSamplesResponse) -> anyhow::Result<Vec<SampleTexts>> {
     if !answer.sample_check.checks_locally() {
         bail!(
             "This problem's samples can only be checked by the server: its problem type runs \
@@ -213,7 +214,7 @@ fn local_samples(answer: ProblemSamplesResponse) -> anyhow::Result<Vec<SampleCas
              cannot compare its output. Test it without --local."
         );
     }
-    Ok(answer.samples)
+    samples::texts(&answer.samples)
 }
 
 /// How long a remote `test` waits for its code run before it gives up.
@@ -232,7 +233,7 @@ fn poll_code_run(client: &Client, run_id: i32) -> anyhow::Result<CodeRunResponse
 fn run_samples_locally(
     files: &[SubmissionFileDto],
     language: &context::Language,
-    samples: &[broccoli_cli_core::api::problem::SampleCase],
+    samples: &[SampleTexts],
     config: &broccoli_cli_core::config::UserConfig,
 ) -> anyhow::Result<()> {
     let mut passed = 0usize;
@@ -502,13 +503,15 @@ fn print_remote_result(run: &CodeRunResponse) -> anyhow::Result<()> {
 #[cfg(test)]
 mod verdict_tests {
     use super::*;
-    use broccoli_cli_core::api::problem::SampleCheck;
+    use broccoli_cli_core::api::problem::{SampleCase, SampleCheck, StoredText};
 
     fn answer(sample_check: SampleCheck) -> ProblemSamplesResponse {
         ProblemSamplesResponse {
             samples: vec![SampleCase {
-                input: "1 2\n".into(),
-                output: "3\n".into(),
+                input: StoredText::Text {
+                    text: "1 2\n".into(),
+                },
+                output: StoredText::Text { text: "3\n".into() },
                 description: None,
             }],
             sample_check,

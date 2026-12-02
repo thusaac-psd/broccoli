@@ -14,15 +14,13 @@ use common::StatusPhase;
 use common::db::{DatabaseConnection, PgPoolSpec, PgSession};
 use sea_orm::{ConnectionTrait, DbBackend, Schema, Statement, TransactionTrait};
 use testcontainers::ContainerAsync;
-use testcontainers::ImageExt;
 use testcontainers::runners::AsyncRunner;
 use testcontainers_modules::postgres::Postgres;
 
 use crate::database::BootSession;
 
 async fn postgres() -> (ContainerAsync<Postgres>, u16) {
-    let container = Postgres::default()
-        .with_tag("17-alpine")
+    let container = common::test_util::postgres_image()
         .start()
         .await
         .expect("start postgres container");
@@ -117,10 +115,9 @@ async fn create_from_entities(db: &DatabaseConnection) {
         .await
         .expect("schema sync");
     let builder = Schema::new(DbBackend::Postgres);
-    for mut table in [
-        builder.create_table_from_entity(common::storage::database::blob_data::Entity),
-        builder.create_table_from_entity(worker::models::operation::task_cache::task_cache::Entity),
-    ] {
+    for mut table in
+        [builder.create_table_from_entity(common::storage::database::blob_data::Entity)]
+    {
         table.if_not_exists();
         db.execute(&table).await.expect("create an entity table");
     }

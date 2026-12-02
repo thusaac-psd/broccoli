@@ -171,6 +171,7 @@ pub fn resolve_builtin(
                 name: COMPARE_TOOL.to_string(),
             },
         }],
+        start_failure: None,
     };
 
     let checker_env = Environment {
@@ -270,7 +271,10 @@ pub fn build_testlib_checker_stage(
                 path: "checker_err.txt".to_string(),
             },
         },
-        collect: vec!["checker_out.txt".to_string(), "checker_err.txt".to_string()],
+        collect: vec![
+            OutputSpec::file("checker_out.txt"),
+            OutputSpec::file("checker_err.txt"),
+        ],
         // Resolver-level intra-stage dep only; the evaluator adds the dep on the
         // solution's `exec` step when it splices the stage (which also satisfies
         // the StepOutput mount's from_step requirement).
@@ -287,6 +291,7 @@ pub fn build_testlib_checker_stage(
                 file: output_file.clone(),
             },
         }],
+        start_failure: None,
     });
 
     Ok(CheckerStage {
@@ -369,7 +374,7 @@ fn interpret_testlib(result: &CheckerRunOutcome) -> CheckerVerdict {
     }
     match result.sandbox.exit_code {
         Some(code) => {
-            crate::checkers::testlib::interpret_testlib_exit_code(code, &result.sandbox.stderr)
+            broccoli_server_sdk::evaluator::testlib::verdict_of_exit(code, &result.sandbox.stderr)
         }
         None => match testlib_crash(result) {
             Some(failure) => CheckerVerdict {
@@ -423,6 +428,7 @@ fn testlib_crash(result: &CheckerRunOutcome) -> Option<String> {
         SandboxStatus::NonZeroExit => "Checker failed at run time without an exit code".to_string(),
         SandboxStatus::Ok
         | SandboxStatus::TimedOut
+        | SandboxStatus::WallTimedOut
         | SandboxStatus::InternalError
         | SandboxStatus::Unknown => return None,
     };
@@ -456,7 +462,9 @@ fn sandbox_failure_verdict(label: &str, result: &CheckerRunOutcome) -> CheckerVe
     let step = &result.step_id;
     let detail = result.sandbox.stderr.trim();
     let how = match result.sandbox.sandbox_status {
-        SandboxStatus::TimedOut => format!("{label} step '{step}' timed out"),
+        SandboxStatus::TimedOut | SandboxStatus::WallTimedOut => {
+            format!("{label} step '{step}' timed out")
+        }
         SandboxStatus::Signaled => format!("{label} step '{step}' was terminated by a signal"),
         SandboxStatus::Unknown => format!("{label} step '{step}' did not run"),
         SandboxStatus::Ok | SandboxStatus::NonZeroExit | SandboxStatus::InternalError => {
@@ -784,7 +792,7 @@ mod tests {
             success: exit_code == Some(0),
             sandbox: ExecutionResult {
                 exit_code,
-                sandbox_status: SandboxStatus::from_isolate(&status),
+                sandbox_status: SandboxStatus::from_isolate(&status, ""),
                 status,
                 stderr: stderr.to_string(),
                 ..Default::default()
@@ -819,20 +827,35 @@ mod tests {
 
     #[test]
     fn a_checker_compile_the_platform_broke_is_judged_again() {
+        let mut starved = checker_compile(None, "", "TO");
+        starved.sandbox.sandbox_status = SandboxStatus::WallTimedOut;
         for outcome in [
             checker_compile(Some(1), "", "RE"),
-            checker_compile(
-                Some(1),
-                "g++: fatal error: cannot execute 'cc1': Resource temporarily unavailable",
-                "RE",
-            ),
-            checker_compile(None, "", "TO"),
+            {
+                let mut refused = checker_compile(
+                    Some(1),
+                    "g++: fatal error: cannot execute 'cc1': posix_spawn: Resource temporarily unavailable",
+                    "RE",
+                );
+                refused.sandbox.start_failure = Some(StartFailureFinding::ProbeFailed);
+                refused
+            },
+            starved,
             checker_compile(Some(1), "error: x", "XX"),
         ] {
             let v = interpret_checker("testlib", &outcome);
             assert_eq!(v.verdict, Verdict::SystemError);
             assert_eq!(v.checker_failure, None, "{outcome:?}");
         }
+    }
+
+    /// A checker whose compile spent its whole CPU time limit fails the same
+    /// way on every attempt: the checker's own failure.
+    #[test]
+    fn a_checker_compile_out_of_cpu_time_is_a_checker_failure() {
+        let v = interpret_checker("testlib", &checker_compile(None, "", "TO"));
+        assert_eq!(v.verdict, Verdict::SystemError);
+        assert!(v.checker_failure.is_some(), "{v:?}");
     }
 
     #[test]
@@ -911,7 +934,6 @@ mod tests {
             small(None, "", Some("TO")),
             small(None, "", Some("UNKNOWN")),
             small(None, "", Some("XX")),
-            small(Some(3), "FAIL jury answer is wrong", None),
             small(Some(1), "wrong answer", None),
         ] {
             let v = interpret_checker("testlib", &outcome);
@@ -920,6 +942,18 @@ mod tests {
         let mut builtin = small(None, "", Some("SG"));
         builtin.sandbox.signal = Some(11);
         assert_eq!(interpret_checker("tokens", &builtin).checker_failure, None);
+        // testlib's `_fail`: the checker declares its own failure.
+        let failed = interpret_checker(
+            "testlib",
+            &small(Some(3), "FAIL jury answer is wrong", None),
+        );
+        assert!(
+            failed
+                .checker_failure
+                .as_deref()
+                .is_some_and(|f| f.contains("jury answer is wrong")),
+            "{failed:?}"
+        );
     }
 
     #[test]
@@ -951,6 +985,8 @@ mod tests {
                 cache_inputs: vec!["checker.cpp".to_string()],
                 outputs: vec![OutputSpec::File("checker".to_string())],
                 resource_limits: None,
+                min_process_limit: None,
+                start_failure: Default::default(),
             }),
             run: RunSpec {
                 command: vec!["./checker".to_string()],

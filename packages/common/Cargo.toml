@@ -10,13 +10,16 @@ object-storage = ["dep:reqwest", "dep:bytes", "dep:hmac", "dep:httpdate", "dep:t
 # `storage::object_storage::testing`: a SeaweedFS testcontainer for other
 # crates' tests.
 testing = ["object-storage", "dep:testcontainers"]
-# A real Redis for tests (`common::test_util`).
+# A real Redis and Postgres for tests (`common::test_util`).
 test-util = ["dep:testcontainers", "dep:testcontainers-modules"]
 # Clock hooks only tests call (`PlatformClock::sync`, a clock with no
 # database). Never enabled by a release build.
 test-hooks = ["sea-orm", "sea-orm/mock"]
 
 [dependencies]
+# The process-level TLS crypto provider every rustls client here uses
+# (`tls::install_crypto_provider`).
+rustls = "0.23"
 libc = "0.2"
 anyhow.workspace = true
 broccoli-api-types.workspace = true
@@ -54,10 +57,12 @@ uuid.workspace = true
 redis.workspace = true
 hostname = "0.4"
 testcontainers = { workspace = true, optional = true }
-testcontainers-modules = { workspace = true, features = ["redis"], optional = true }
+testcontainers-modules = { workspace = true, features = ["postgres", "redis"], optional = true }
 
 [dev-dependencies]
 tempfile = "3"
 tokio = { workspace = true, features = ["test-util"] }
 testcontainers.workspace = true
 testcontainers-modules = { workspace = true, features = ["redis"] }
+rcgen = "0.14"
+tokio-rustls = "0.26"

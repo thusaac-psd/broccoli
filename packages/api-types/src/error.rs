@@ -170,6 +170,9 @@ host_codes! {
     PermissionDenied = "PERMISSION_DENIED";
     ContestNotRegistered = "CONTEST_NOT_REGISTERED";
     NotFound = "NOT_FOUND", generic;
+    /// The record exists, but the content the server keeps for it in
+    /// storage (a file's bytes, a test case body) is missing there.
+    ContentMissing = "CONTENT_MISSING";
     MethodNotAllowed = "METHOD_NOT_ALLOWED";
     Conflict = "CONFLICT", generic;
     RegistrationClosed = "REGISTRATION_CLOSED";
@@ -192,6 +195,9 @@ host_codes! {
     ContestTypeUnavailable = "CONTEST_TYPE_UNAVAILABLE", retryable;
     ContestTypeDisabled = "CONTEST_TYPE_DISABLED", names_plugin, retryable;
     QueueOverloaded = "QUEUE_OVERLOADED", retryable;
+    /// The server's password checks are too far behind to check a sign-in
+    /// in time: the sign-in was neither checked nor counted.
+    SignInBusy = "SIGN_IN_BUSY", retryable;
     PluginUnavailable = "PLUGIN_UNAVAILABLE", retryable;
     PluginDisabled = "PLUGIN_DISABLED", names_plugin, retryable;
     StorageUnavailable = "STORAGE_UNAVAILABLE", retryable, infrastructure;
@@ -237,6 +243,10 @@ host_codes! {
     PlatformToolMissing = "PLATFORM_TOOL_MISSING";
     /// No live worker takes work.
     NoCapableWorker = "NO_CAPABLE_WORKER";
+    /// An operation names a blob the store does not hold (a problem's test
+    /// data or file that is gone): every attempt fails the same way, so the
+    /// failure stands until an administrator restores the data.
+    InputMissing = "INPUT_MISSING";
     /// A plugin the request or work needs is enabled and served by another
     /// live replica, but not loaded on this one: a request is retried once
     /// the gateway moves it to a replica that serves the plugin, and work
@@ -278,6 +288,9 @@ host_codes! {
     RedeliveryExhausted = "REDELIVERY_EXHAUSTED";
     /// A queued message could not be read.
     DeserializationError = "DESERIALIZATION_ERROR";
+    /// A rejudge ended in a system error that stands, so it replaced nothing:
+    /// the submission keeps the result it had.
+    RejudgeFailed = "REJUDGE_FAILED";
 }
 
 impl std::fmt::Display for HostCode {

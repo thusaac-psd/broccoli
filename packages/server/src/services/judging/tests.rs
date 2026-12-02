@@ -300,7 +300,8 @@ async fn claiming_puts_the_judgement_in_flight_and_the_submission_follows() {
     assert_eq!(in_flight(&db, "srv-a").await, 1);
 }
 
-/// A claim is one statement: it returns each judgement with what its
+/// A claim is one statement (after the `SET LOCAL` that turns JIT off in its
+/// transaction, `providers::JitOff`): it returns each judgement with what its
 /// dispatch reads of the submission and what the claim's metrics record, so
 /// no second statement can fail between the claim committing and the
 /// dispatch starting.
@@ -313,7 +314,7 @@ async fn a_claim_is_one_statement_that_returns_what_dispatch_needs() {
     let claimed = claim_judgements(&counted, "srv", TEN, NO_TYPES)
         .await
         .unwrap();
-    assert_eq!(statements.load(Ordering::Relaxed), 1);
+    assert_eq!(statements.load(Ordering::Relaxed), 2);
     let [claim] = &claimed.units[..] else {
         panic!("one judgement claimed: {claimed:?}");
     };
@@ -331,7 +332,7 @@ async fn a_claim_is_one_statement_that_returns_what_dispatch_needs() {
         .await
         .unwrap();
     assert!(none.units.is_empty() && none.plugin_config_epoch.is_none());
-    assert_eq!(statements.load(Ordering::Relaxed), 1);
+    assert_eq!(statements.load(Ordering::Relaxed), 2);
 }
 
 /// Under an in-flight cap the claim counts what the server has in flight in
@@ -431,6 +432,548 @@ async fn a_deferred_rejudge_is_claimed_without_touching_the_submission() {
 /// transition does; for tests that move a judgement by hand.
 async fn mirror_status(db: &DatabaseConnection, sid: i32) {
     super::unit::mirror_current(db, sid).await.unwrap();
+}
+
+/// The submission's result as a contest plugin's board reads it: the
+/// submission row, when it holds its standing result
+/// (`broccoli_server_sdk::contest::standing_result`), and the judgement the
+/// plugins join their own results on (the current one).
+async fn standing(db: &DatabaseConnection, sid: i32) -> (Option<String>, i32) {
+    let verdict: Option<String> = db
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            format!(
+                "SELECT s.verdict::text AS verdict FROM submission s WHERE s.id = $1 AND {}",
+                broccoli_server_sdk::contest::standing_result("s")
+            ),
+            [sid.into()],
+        ))
+        .await
+        .unwrap()
+        .map(|row| row.try_get("", "verdict").unwrap());
+    let current = submission_judgement::Entity::find()
+        .filter(submission_judgement::Column::SubmissionId.eq(sid))
+        .filter(submission_judgement::Column::IsCurrent.eq(true))
+        .one(db)
+        .await
+        .unwrap()
+        .unwrap()
+        .id;
+    (verdict, current)
+}
+
+#[tokio::test]
+async fn a_rejudge_keeps_the_standing_result_until_its_new_judgement_is_final() {
+    let (_pg, db) = crate::test_support::postgres().await;
+    let (s, j1) = new_submission(&db).await;
+    claim_one(&db, "srv-a").await;
+    finish(&db, &j1, Verdict::Accepted).await;
+    mirror_status(&db, s.id).await;
+
+    let j2 = rejudge(&db, s.id, true).await;
+    assert_eq!(
+        standing(&db, s.id).await,
+        (Some(Verdict::Accepted.to_string()), j1.id),
+        "while the rejudge is queued the board reads the accepted result"
+    );
+    let claimed = claim_one(&db, "srv-a").await;
+    assert_eq!(claimed.judgement.id, j2.id);
+    assert_eq!(
+        standing(&db, s.id).await,
+        (Some(Verdict::Accepted.to_string()), j1.id),
+        "while the rejudge is judged the board reads the accepted result"
+    );
+
+    finish(&db, &j2, Verdict::WrongAnswer).await;
+    assert_eq!(
+        apply_when_final(&db, j2.id)
+            .await
+            .unwrap()
+            .map(|(sid, _)| sid),
+        Some(s.id)
+    );
+    assert_eq!(
+        standing(&db, s.id).await,
+        (Some(Verdict::WrongAnswer.to_string()), j2.id),
+        "once the rejudge is final its verdict replaces the accepted one"
+    );
+    let old = judgement(&db, j1.id).await;
+    assert!(!old.is_current);
+    assert_eq!(old.verdict, Some(Verdict::Accepted), "kept as history");
+    assert!(!judgement(&db, j2.id).await.apply_when_final);
+    assert_eq!(apply_when_final(&db, j2.id).await.unwrap(), None);
+}
+
+/// A replacement finalized by any path is applied by the scan; one a later
+/// rejudge took over never is, and that rejudge replaces the result instead.
+#[tokio::test]
+async fn a_later_rejudge_takes_over_and_the_scan_applies_whichever_is_final() {
+    let (_pg, db) = crate::test_support::postgres().await;
+    let (s, j1) = new_submission(&db).await;
+    claim_one(&db, "srv-a").await;
+    finish(&db, &j1, Verdict::Accepted).await;
+    mirror_status(&db, s.id).await;
+
+    let first = rejudge(&db, s.id, true).await;
+    let second = rejudge(&db, s.id, true).await;
+    let first = judgement(&db, first.id).await;
+    assert_eq!(first.status, SubmissionStatus::Superseded);
+    assert!(!first.apply_when_final);
+    assert_eq!(standing(&db, s.id).await.1, j1.id);
+
+    finish(&db, &second, Verdict::WrongAnswer).await;
+    assert_eq!(apply_final_replacements(&db, 10).await.unwrap().len(), 1);
+    assert_eq!(
+        standing(&db, s.id).await,
+        (Some(Verdict::WrongAnswer.to_string()), second.id)
+    );
+    assert!(apply_final_replacements(&db, 10).await.unwrap().is_empty());
+}
+
+/// A replacement that ends in a system error the retry may take back is not
+/// final: the result it would replace stays while the retry judges it again.
+#[tokio::test]
+async fn a_replacement_ending_in_a_retryable_system_error_is_retried_before_it_applies() {
+    let (_pg, db) = crate::test_support::postgres().await;
+    let (s, j1) = new_submission(&db).await;
+    claim_one(&db, "srv-a").await;
+    finish(&db, &j1, Verdict::Accepted).await;
+    mirror_status(&db, s.id).await;
+
+    let j2 = rejudge(&db, s.id, true).await;
+    claim_one(&db, "srv-a").await;
+    exec(
+        &db,
+        &format!(
+            "UPDATE submission_judgement SET status = 'SystemError', \
+             is_finalized = TRUE, finalized_at = NOW() WHERE id = {}",
+            j2.id
+        ),
+    )
+    .await;
+    assert!(apply_final_replacements(&db, 10).await.unwrap().is_empty());
+    assert_eq!(standing(&db, s.id).await.1, j1.id);
+
+    let pass = retry_system_errors(&db, RetryBudget::new(3), 10, NO_TYPES)
+        .await
+        .unwrap();
+    assert_eq!(pass.requeued, 1);
+    assert!(pass.confirmed.is_empty());
+    let retried = judgement(&db, j2.id).await;
+    assert_eq!(retried.status, SubmissionStatus::Queued);
+    assert!(retried.apply_when_final);
+    assert_eq!(
+        standing(&db, s.id).await,
+        (Some(Verdict::Accepted.to_string()), j1.id)
+    );
+}
+
+/// A rejudge of a submission still being judged has no result to keep: it
+/// becomes current at once and supersedes the attempt in flight.
+#[tokio::test]
+async fn a_rejudge_of_a_submission_without_a_result_becomes_current_at_once() {
+    let (_pg, db) = crate::test_support::postgres().await;
+    let (s, j1) = new_submission(&db).await;
+    claim_one(&db, "srv-a").await;
+
+    let j2 = rejudge(&db, s.id, true).await;
+    assert!(j2.is_current);
+    assert!(!j2.apply_when_final);
+    assert_eq!(
+        judgement(&db, j1.id).await.status,
+        SubmissionStatus::Superseded
+    );
+}
+
+/// Waits until a session of `db` waits on a lock, as a transition blocked
+/// on the submission row does.
+async fn until_blocked_on_a_lock(db: &DatabaseConnection) {
+    for _ in 0..200 {
+        let row = db
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT COUNT(*)::bigint AS n FROM pg_stat_activity \
+                 WHERE datname = current_database() AND wait_event_type = 'Lock'"
+                    .to_string(),
+            ))
+            .await
+            .unwrap()
+            .unwrap();
+        if row.try_get::<i64>("", "n").unwrap() > 0 {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    panic!("no session waits on a lock");
+}
+
+/// Locks submission `sid` in a transaction of its own, as every judgement
+/// transition does first.
+async fn lock_submission(db: &DatabaseConnection, sid: i32) -> common::db::DatabaseTransaction {
+    let txn = db.begin().await.unwrap();
+    txn.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "SELECT 1 FROM submission WHERE id = $1 FOR NO KEY UPDATE",
+        [sid.into()],
+    ))
+    .await
+    .unwrap();
+    txn
+}
+
+/// A judged submission whose result a rejudge is replacing, the replacement
+/// final with a wrong answer: (submission, its accepted judgement, the
+/// replacement).
+async fn final_replacement(
+    db: &DatabaseConnection,
+) -> (
+    submission::Model,
+    submission_judgement::Model,
+    submission_judgement::Model,
+) {
+    let (s, j1) = new_submission(db).await;
+    claim_one(db, "srv-a").await;
+    finish(db, &j1, Verdict::Accepted).await;
+    mirror_status(db, s.id).await;
+    let replacement = rejudge(db, s.id, true).await;
+    claim_one(db, "srv-a").await;
+    finish(db, &replacement, Verdict::WrongAnswer).await;
+    (s, j1, replacement)
+}
+
+/// Two appliers of one final replacement (each replica's scan, and the end
+/// of its dispatch) apply it once: the one that waited on the submission
+/// lock finds it applied, and fires nothing.
+#[tokio::test]
+async fn a_replacement_two_appliers_race_for_is_applied_once() {
+    let (_pg, db) = crate::test_support::postgres().await;
+    let (s, _, replacement) = final_replacement(&db).await;
+
+    let first = lock_submission(&db, s.id).await;
+    let second = tokio::spawn({
+        let db = db.clone();
+        async move { apply_when_final(&db, replacement.id).await.unwrap() }
+    });
+    until_blocked_on_a_lock(&db).await;
+    let ApplyJudgement::Applied { .. } = apply_judgement(&first, s.id, replacement.id, false)
+        .await
+        .unwrap()
+    else {
+        panic!("applied");
+    };
+    first
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "UPDATE submission_judgement SET apply_when_final = FALSE WHERE id = $1",
+            [replacement.id.into()],
+        ))
+        .await
+        .unwrap();
+    first.commit().await.unwrap();
+    let applied_epoch = sub(&db, s.id).await.max_judge_epoch;
+
+    assert_eq!(
+        second.await.unwrap(),
+        None,
+        "the second applier applies nothing"
+    );
+    assert_eq!(
+        sub(&db, s.id).await.max_judge_epoch,
+        applied_epoch,
+        "no second apply, so no second after-judging event"
+    );
+    assert_eq!(
+        standing(&db, s.id).await,
+        (Some(Verdict::WrongAnswer.to_string()), replacement.id)
+    );
+}
+
+/// A final replacement that a later rejudge withdraws while its applier
+/// waits on the submission lock is never applied: the result it would have
+/// replaced stays until the later rejudge replaces it.
+#[tokio::test]
+async fn a_replacement_withdrawn_while_its_applier_waits_is_never_applied() {
+    let (_pg, db) = crate::test_support::postgres().await;
+    let (s, j1, replacement) = final_replacement(&db).await;
+
+    let rejudging = lock_submission(&db, s.id).await;
+    let applier = tokio::spawn({
+        let db = db.clone();
+        async move { apply_when_final(&db, replacement.id).await.unwrap() }
+    });
+    until_blocked_on_a_lock(&db).await;
+    let (_, later) = open_judgement(
+        &rejudging,
+        s.id,
+        OpenJudgement::Rejudge {
+            triggered_by_user_id: 1,
+            target_worker_id: None,
+        },
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    rejudging.commit().await.unwrap();
+
+    assert_eq!(applier.await.unwrap(), None);
+    assert_eq!(
+        standing(&db, s.id).await,
+        (Some(Verdict::Accepted.to_string()), j1.id),
+        "the withdrawn replacement's result never shows"
+    );
+    assert!(judgement(&db, later.id).await.apply_when_final);
+}
+
+/// The judgement a submission already shows is not applied again, so its
+/// result gets no second after-judging event.
+#[tokio::test]
+async fn applying_the_current_judgement_is_refused() {
+    let (_pg, db) = crate::test_support::postgres().await;
+    let (s, j1) = new_submission(&db).await;
+    claim_one(&db, "srv").await;
+    finish(&db, &j1, Verdict::Accepted).await;
+    mirror_status(&db, s.id).await;
+
+    let txn = db.begin().await.unwrap();
+    assert!(matches!(
+        apply_judgement(&txn, s.id, j1.id, false).await.unwrap(),
+        ApplyJudgement::AlreadyCurrent
+    ));
+}
+
+/// A rejudge's replacement takes its place in arrival order beside live
+/// submissions: a submission made after the rejudge is judged after it.
+#[tokio::test]
+async fn a_replacement_is_claimed_beside_live_submissions_in_arrival_order() {
+    let (_pg, db) = crate::test_support::postgres().await;
+    let mut judged = Vec::new();
+    for _ in 0..2 {
+        let (s, j) = new_submission(&db).await;
+        claim_one(&db, "srv-a").await;
+        finish(&db, &j, Verdict::Accepted).await;
+        mirror_status(&db, s.id).await;
+        judged.push(s);
+    }
+    let replacement = rejudge(&db, judged[0].id, true).await;
+    let deferred = rejudge(&db, judged[1].id, false).await;
+    let (_, live) = new_submission(&db).await;
+
+    let loaded = running_everything(&db, "srv-a").await;
+    let one = ClaimLimit {
+        rows: 1,
+        in_flight_cap: None,
+    };
+    let mut order = Vec::new();
+    for _ in 0..3 {
+        let mut claimed = claim_judgements(&db, "srv-a", one, &loaded)
+            .await
+            .unwrap()
+            .units;
+        assert_eq!(claimed.len(), 1);
+        order.push(claimed.remove(0).unit.judgement.id);
+    }
+    assert_eq!(
+        order,
+        vec![replacement.id, live.id, deferred.id],
+        "the replacement arrived first; a deferred rejudge waits for live work"
+    );
+}
+
+/// A replacement judged on inputs the problem has changed since is judged
+/// again on the current ones, still replacing the result once final,
+/// instead of being dropped.
+#[tokio::test]
+async fn a_replacement_judged_on_changed_inputs_is_judged_again() {
+    let (_pg, db) = crate::test_support::postgres().await;
+    let (s, j1, replacement) = final_replacement(&db).await;
+    exec(
+        &db,
+        &format!(
+            "UPDATE problem SET time_limit = time_limit + 1 WHERE id = {}",
+            s.problem_id
+        ),
+    )
+    .await;
+
+    assert_eq!(apply_when_final(&db, replacement.id).await.unwrap(), None);
+    let again = judgement(&db, replacement.id).await;
+    assert_eq!(again.status, SubmissionStatus::Queued);
+    assert!(!again.is_finalized && !again.is_current);
+    assert!(again.apply_when_final, "it still replaces the result");
+    assert!(again.judge_epoch > replacement.judge_epoch, "a fresh epoch");
+    assert_eq!(
+        standing(&db, s.id).await,
+        (Some(Verdict::Accepted.to_string()), j1.id)
+    );
+}
+
+/// A replacement whose system error stands is no result: it is withdrawn,
+/// the result it would have replaced stays current, and a dead letter tells
+/// an admin the rejudge failed for the submission. This holds whether its
+/// dispatch failed before it read the inputs (it carries no inputs version)
+/// or after, and it is never queued again outside the retry budget it spent.
+#[tokio::test]
+async fn a_replacement_whose_system_error_stands_is_withdrawn_and_reported() {
+    for stamped in [false, true] {
+        let (_pg, db) = crate::test_support::postgres().await;
+        let (s, j1) = new_submission(&db).await;
+        claim_one(&db, "srv-a").await;
+        finish(&db, &j1, Verdict::Accepted).await;
+        mirror_status(&db, s.id).await;
+        let replacement = rejudge(&db, s.id, true).await;
+        claim_one(&db, "srv-a").await;
+        exec(
+            &db,
+            &format!(
+                "UPDATE problem SET time_limit = time_limit + 1 WHERE id = {}",
+                s.problem_id
+            ),
+        )
+        .await;
+        let inputs = if stamped {
+            format!(
+                "(SELECT inputs_version FROM problem WHERE id = {})",
+                s.problem_id
+            )
+        } else {
+            "0".to_string()
+        };
+        exec(
+            &db,
+            &format!(
+                "UPDATE submission_judgement SET status = 'SystemError', error_stands = TRUE, \
+                 error_code = 'CHECKER_FAILED', is_finalized = TRUE, finalized_at = NOW(), \
+                 inputs_version = {inputs} WHERE id = {}",
+                replacement.id
+            ),
+        )
+        .await;
+
+        assert_eq!(apply_when_final(&db, replacement.id).await.unwrap(), None);
+        assert_eq!(
+            standing(&db, s.id).await,
+            (Some(Verdict::Accepted.to_string()), j1.id),
+            "the accepted result stays (stamped: {stamped})"
+        );
+        let withdrawn = judgement(&db, replacement.id).await;
+        assert!(!withdrawn.apply_when_final && !withdrawn.is_current);
+        assert_eq!(
+            withdrawn.status,
+            SubmissionStatus::SystemError,
+            "kept as history"
+        );
+        let letter = dead_letter_message::Entity::find()
+            .filter(
+                dead_letter_message::Column::MessageId
+                    .eq(crate::dlq::DlqSubject::Judgement(replacement.id).message_id()),
+            )
+            .one(&db)
+            .await
+            .unwrap()
+            .expect("the failed rejudge is dead-lettered");
+        assert!(!letter.resolved);
+        assert_eq!(letter.submission_id, Some(s.id));
+        assert_eq!(letter.error_code, "REJUDGE_FAILED");
+        assert!(apply_final_replacements(&db, 10).await.unwrap().is_empty());
+        assert_eq!(
+            judgement(&db, replacement.id).await.status,
+            SubmissionStatus::SystemError
+        );
+    }
+}
+
+/// A submission's result may still change while a replacement of it
+/// waits, though the result it shows is terminal: a board after the contest
+/// keeps reading it as live until the replacement is applied.
+#[tokio::test]
+async fn a_result_a_replacement_waits_to_replace_may_still_change() {
+    let (_pg, db) = crate::test_support::postgres().await;
+    let (s, _, replacement) = final_replacement(&db).await;
+    let may_change = |db: DatabaseConnection| async move {
+        db.query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            format!(
+                "SELECT {} AS c",
+                broccoli_server_sdk::contest::results_may_change_in("s.id = $1")
+            ),
+            [s.id.into()],
+        ))
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get::<bool>("", "c")
+        .unwrap()
+    };
+    assert!(standing(&db, s.id).await.0.is_some(), "it shows a result");
+    assert!(may_change(db.clone()).await);
+    apply_when_final(&db, replacement.id).await.unwrap();
+    assert!(!may_change(db.clone()).await);
+}
+
+/// An admin's apply is the submission's result: it withdraws a replacement
+/// still waiting, and a replacement the admin applies no longer waits.
+#[tokio::test]
+async fn a_manual_apply_withdraws_waiting_replacements() {
+    let (_pg, db) = crate::test_support::postgres().await;
+    let (s, j1) = new_submission(&db).await;
+    claim_one(&db, "srv-a").await;
+    finish(&db, &j1, Verdict::Accepted).await;
+    mirror_status(&db, s.id).await;
+    let deferred = rejudge(&db, s.id, false).await;
+    claim_one(&db, "srv-a").await;
+    finish(&db, &deferred, Verdict::WrongAnswer).await;
+    let replacement = rejudge(&db, s.id, true).await;
+
+    let txn = db.begin().await.unwrap();
+    assert!(matches!(
+        apply_judgement(&txn, s.id, deferred.id, false)
+            .await
+            .unwrap(),
+        ApplyJudgement::Applied { .. }
+    ));
+    txn.commit().await.unwrap();
+    let withdrawn = judgement(&db, replacement.id).await;
+    assert!(!withdrawn.apply_when_final);
+    assert_eq!(withdrawn.status, SubmissionStatus::Superseded);
+
+    let replacement = rejudge(&db, s.id, true).await;
+    claim_one(&db, "srv-a").await;
+    finish(&db, &replacement, Verdict::Accepted).await;
+    let txn = db.begin().await.unwrap();
+    assert!(matches!(
+        apply_judgement(&txn, s.id, replacement.id, false)
+            .await
+            .unwrap(),
+        ApplyJudgement::Applied { .. }
+    ));
+    txn.commit().await.unwrap();
+    assert!(!judgement(&db, replacement.id).await.apply_when_final);
+}
+
+/// A replacement dead-lettered when it spent its retries, then judged after
+/// all, resolves its letter once its result is the submission's.
+#[tokio::test]
+async fn an_applied_replacement_resolves_its_dead_letter() {
+    let (_pg, db) = crate::test_support::postgres().await;
+    let (s, _, replacement) = final_replacement(&db).await;
+    crate::dlq::DlqService::new(&db)
+        .dead_letter(
+            crate::dlq::DlqSubject::Judgement(replacement.id),
+            Some(s.id),
+            serde_json::json!({}),
+            common::DlqErrorCode::MaxRetriesExceeded,
+            "spent its retries",
+        )
+        .await
+        .unwrap();
+
+    apply_when_final(&db, replacement.id).await.unwrap();
+    let letter = dead_letter_message::Entity::find()
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(letter.resolved);
 }
 
 #[tokio::test]
@@ -921,8 +1464,8 @@ async fn a_system_error_its_submission_already_shows_is_never_reopened() {
 }
 
 /// A contestant's verdict is never retried, and neither is a failure every
-/// attempt repeats: a plugin's refusal or the problem's checker failing
-/// shows at once.
+/// attempt repeats: a plugin's refusal, the problem's checker failing or an
+/// input missing from storage shows at once.
 #[tokio::test]
 async fn a_contestant_verdict_or_a_failure_that_stands_is_never_retried() {
     let (_pg, db) = crate::test_support::postgres().await;
@@ -935,6 +1478,10 @@ async fn a_contestant_verdict_or_a_failure_that_stands_is_never_retried() {
         DispatchFailure::from(super::fault::Recorded {
             fault: DispatchFault::CheckerFailed,
             message: "no".into(),
+        }),
+        DispatchFailure::from(super::fault::Recorded {
+            fault: OperationFault::InputMissing.into(),
+            message: "blob is not in storage".into(),
         }),
     ] {
         let code = failure.code;
@@ -1649,6 +2196,7 @@ async fn a_judgement_the_platform_lost_is_handed_back_without_a_verdict_or_a_ret
     let (s, _) = new_submission(&db).await;
     for fault in OperationFault::ALL
         .into_iter()
+        .filter(|&fault| SystemErrorClass::of_fault(fault.into()).hands_back())
         .chain([OperationFault::QueueUnreachable])
     {
         let claimed = claim_one(&db, "srv").await;
@@ -2050,6 +2598,67 @@ async fn work_whose_evaluator_plugin_is_disabled_is_parked_until_it_is_enabled()
     assert_eq!(claimable(&db).await, 2, "both resume");
 }
 
+/// A system error awaiting its retry whose problem no other work names is
+/// handed back while its evaluator is disabled, as one beside queued work
+/// of its problem is: the retry reads the problems of the judgements it
+/// decides, never only those of queued or in-flight work.
+#[tokio::test]
+async fn a_lone_system_error_of_a_parked_evaluator_is_handed_back() {
+    let (_pg, db) = crate::test_support::postgres().await;
+    evaluator(&db, true).await;
+    let (erred, _) = new_submission(&db).await;
+    let failed = claim_one(&db, "srv").await;
+    finish(&db, &failed.judgement, Verdict::SystemError).await;
+
+    evaluator(&db, false).await;
+    let pass = retry_system_errors(
+        &db,
+        RetryBudget::new(1),
+        10,
+        &running_everything(&db, "srv").await,
+    )
+    .await
+    .unwrap();
+    assert_eq!((pass.handed_back, pass.requeued), (1, 0), "{pass:?}");
+    assert_eq!(
+        sub(&db, erred.id).await.system_error_retries,
+        0,
+        "no budget is spent"
+    );
+}
+
+/// A system error whose budget is spent and whose problem no other work
+/// names is not confirmed while its evaluator is disabled: the disable is
+/// never the verdict.
+#[tokio::test]
+async fn a_lone_spent_system_error_of_a_parked_evaluator_is_not_confirmed() {
+    let (_pg, db) = crate::test_support::postgres().await;
+    evaluator(&db, true).await;
+    let (erred, _) = new_submission(&db).await;
+    exec(
+        &db,
+        &format!(
+            "UPDATE submission SET system_error_retries = 1 WHERE id = {}",
+            erred.id
+        ),
+    )
+    .await;
+    let failed = claim_one(&db, "srv").await;
+    finish(&db, &failed.judgement, Verdict::SystemError).await;
+
+    evaluator(&db, false).await;
+    let pass = retry_system_errors(
+        &db,
+        RetryBudget::new(1),
+        10,
+        &running_everything(&db, "srv").await,
+    )
+    .await
+    .unwrap();
+    assert!(pass.confirmed.is_empty(), "{pass:?}");
+    assert_eq!(pass.handed_back, 1, "{pass:?}");
+}
+
 /// A failure judging the submission that is still awaiting its retry when
 /// the provider is disabled goes back to the queue with its budget kept, so
 /// its history shows no finalized attempt the submission does not: both wait
@@ -2415,4 +3024,524 @@ async fn a_server_whose_own_heartbeat_is_stale_still_claims_what_it_runs() {
     live(&db, "other", NO_TYPES).await;
     let nothing = claim_judgements(&db, "other", TEN, NO_TYPES).await.unwrap();
     assert_eq!(nothing.units.len(), 0);
+}
+
+/// Queues `n` copies of submission `seed`, each with a copy of its
+/// judgement `seed_judgement`, as a burst of submits leaves them.
+async fn queue_copies(db: &DatabaseConnection, seed: i32, seed_judgement: i32, n: i64) {
+    let columns = |table: &str, skip: &str| {
+        format!(
+            "(SELECT string_agg(quote_ident(column_name), ', ') FROM information_schema.columns \
+              WHERE table_name = '{table}' AND column_name NOT IN ({skip}))"
+        )
+    };
+    let row = db
+        .query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            format!(
+                "SELECT {} AS s, {} AS j",
+                columns("submission", "'id', 'attempt_id'"),
+                columns("submission_judgement", "'id', 'submission_id'"),
+            ),
+        ))
+        .await
+        .unwrap()
+        .unwrap();
+    let (s, j): (String, String) = (row.try_get("", "s").unwrap(), row.try_get("", "j").unwrap());
+    exec(
+        db,
+        &format!(
+            "WITH copies AS (INSERT INTO submission ({s}) \
+                             SELECT {s} FROM submission, generate_series(1, {n}) \
+                             WHERE id = {seed} RETURNING id) \
+             INSERT INTO submission_judgement (submission_id, {j}) \
+             SELECT copies.id, {j} FROM copies, \
+                    (SELECT * FROM submission_judgement WHERE id = {seed_judgement}) seed"
+        ),
+    )
+    .await;
+    exec(db, "ANALYZE submission").await;
+    exec(db, "ANALYZE submission_judgement").await;
+}
+
+/// Adds `n` copies of submission `seed`, each judged and finalized as
+/// accepted with its judgement: a contest's judged history, beside the
+/// queue.
+async fn judged_copies(db: &DatabaseConnection, seed: i32, seed_judgement: i32, n: i64) {
+    let before: i32 = db
+        .query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT COALESCE(max(id), 0) AS id FROM submission".to_string(),
+        ))
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get("", "id")
+        .unwrap();
+    queue_copies(db, seed, seed_judgement, n).await;
+    exec(
+        db,
+        &format!(
+            "UPDATE submission_judgement SET status = 'Judged', verdict = 'Accepted', \
+                    is_finalized = TRUE \
+              WHERE submission_id > {before}"
+        ),
+    )
+    .await;
+    exec(
+        db,
+        &format!(
+            "UPDATE submission SET status = 'Judged', verdict = 'Accepted' WHERE id > {before}"
+        ),
+    )
+    .await;
+    exec(db, "VACUUM ANALYZE submission").await;
+    exec(db, "VACUUM ANALYZE submission_judgement").await;
+}
+
+/// Adds `n` copies of problem `seed` and gives every problem without one a
+/// stored checker source whose file the checker compiles
+/// (`all:checker_source`): an archive no queued unit names.
+async fn archive_copies(db: &DatabaseConnection, seed: i32, n: i64) {
+    let row = db
+        .query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT string_agg(quote_ident(column_name), ', ') AS c \
+               FROM information_schema.columns \
+              WHERE table_name = 'problem' AND column_name <> 'id'"
+                .to_string(),
+        ))
+        .await
+        .unwrap()
+        .unwrap();
+    let columns: String = row.try_get("", "c").unwrap();
+    exec(
+        db,
+        &format!(
+            "INSERT INTO problem ({columns}) \
+             SELECT {columns} FROM problem, generate_series(1, {n}) WHERE id = {seed}"
+        ),
+    )
+    .await;
+    crate::services::plugin_config::store_for_every_problem_unchecked(
+        db,
+        "all:checker_source",
+        &serde_json::json!({ "files": [{ "filename": "checker.cpp" }] }),
+    )
+    .await
+    .unwrap();
+    exec(db, "ANALYZE problem").await;
+    exec(db, "ANALYZE plugin_config").await;
+}
+
+/// A statement that reads the fleet predicates, built for the transaction
+/// that turned JIT off for it.
+type FleetStatement = fn(&crate::providers::JitOff, &crate::providers::Loaded) -> Statement;
+
+/// The plan of `statement`, unexecuted, in a transaction of `db` that
+/// turned JIT off as every reader of the predicates does: its total cost.
+async fn plan_cost(
+    db: &DatabaseConnection,
+    statement: FleetStatement,
+    loaded: &crate::providers::Loaded,
+) -> f64 {
+    let txn = db.begin().await.unwrap();
+    let jit = crate::providers::jit_off(&txn).await.unwrap();
+    let statement = statement(&jit, loaded);
+    let explained = Statement {
+        sql: format!("EXPLAIN (FORMAT JSON) {}", statement.sql),
+        ..statement
+    };
+    let row = txn.query_one_raw(explained).await.unwrap().unwrap();
+    txn.rollback().await.unwrap();
+    let plan: serde_json::Value = row.try_get_by_index(0).unwrap();
+    plan[0]["Plan"]["Total Cost"].as_f64().unwrap()
+}
+
+/// The rows `statement` reads run once in such a transaction, rolled back:
+/// every row each scan of a table in its plan returned or removed by a
+/// filter, over all its loops; with how long it took, in ms, and the nodes
+/// that read the most, to name what grew.
+async fn rows_read(
+    db: &DatabaseConnection,
+    statement: FleetStatement,
+    loaded: &crate::providers::Loaded,
+) -> (f64, f64, Vec<(f64, String)>) {
+    fn read(node: &serde_json::Value, nodes: &mut Vec<(f64, String)>) -> f64 {
+        let n = |key: &str| node[key].as_f64().unwrap_or(0.0);
+        // A table's rows are read by the scans that name it; an index scan
+        // feeding a heap scan, a join or a sort reads no row of its own.
+        let own = if node["Relation Name"].is_string() {
+            (n("Actual Rows") + n("Rows Removed by Filter") + n("Rows Removed by Index Recheck"))
+                * n("Actual Loops").max(1.0)
+        } else {
+            0.0
+        };
+        nodes.push((
+            own,
+            format!(
+                "{} {} {}",
+                node["Node Type"].as_str().unwrap_or("?"),
+                node["Relation Name"].as_str().unwrap_or(""),
+                node["Index Name"].as_str().unwrap_or("")
+            ),
+        ));
+        own + node["Plans"]
+            .as_array()
+            .map_or(0.0, |plans| plans.iter().map(|p| read(p, nodes)).sum())
+    }
+    let txn = db.begin().await.unwrap();
+    let jit = crate::providers::jit_off(&txn).await.unwrap();
+    let statement = statement(&jit, loaded);
+    let explained = Statement {
+        sql: format!("EXPLAIN (ANALYZE, FORMAT JSON) {}", statement.sql),
+        ..statement
+    };
+    let row = txn.query_one_raw(explained).await.unwrap().unwrap();
+    txn.rollback().await.unwrap();
+    let plan: serde_json::Value = row.try_get_by_index(0).unwrap();
+    let ms = |v: &serde_json::Value| v.as_f64().unwrap_or(0.0);
+    let mut nodes = Vec::new();
+    let rows = read(&plan[0]["Plan"], &mut nodes);
+    nodes.sort_by(|a, b| b.0.total_cmp(&a.0));
+    nodes.truncate(5);
+    (
+        rows,
+        ms(&plan[0]["Planning Time"]) + ms(&plan[0]["Execution Time"]),
+        nodes,
+    )
+}
+
+/// How long `statement` takes run once in such a transaction, rolled back:
+/// (total ms, of which JIT ms).
+async fn timed(
+    db: &DatabaseConnection,
+    statement: FleetStatement,
+    loaded: &crate::providers::Loaded,
+) -> (f64, f64) {
+    let txn = db.begin().await.unwrap();
+    let jit = crate::providers::jit_off(&txn).await.unwrap();
+    let statement = statement(&jit, loaded);
+    let explained = Statement {
+        sql: format!("EXPLAIN (ANALYZE, FORMAT JSON) {}", statement.sql),
+        ..statement
+    };
+    let row = txn.query_one_raw(explained).await.unwrap().unwrap();
+    txn.rollback().await.unwrap();
+    let plan: serde_json::Value = row.try_get_by_index(0).unwrap();
+    let ms = |v: &serde_json::Value| v.as_f64().unwrap_or(0.0);
+    (
+        ms(&plan[0]["Planning Time"]) + ms(&plan[0]["Execution Time"]),
+        ms(&plan[0]["JIT"]["Timing"]["Total"]),
+    )
+}
+
+/// The claim takes the first units it may run, so what it reads follows
+/// what it takes and what the fleet blocks, never the length of the queue.
+/// With nothing blocked it reads the same rows at 5,000 queued units as at
+/// 20,000 (a queue of a thousand the planner reads whole, as cheaply as by
+/// its index). A blocked language no checker compiles in (a disabled
+/// language plugin, a common standing state) adds no row per unit to that.
+/// Only a blocked key a problem may need (its type, its checker format, a
+/// checker's language) has it read the problems of the queue: at most each
+/// unit's row and one probe of its submission. Measured by the rows its
+/// plan reads, not its estimated cost; it runs without JIT whatever the
+/// database's setting (`providers::JitOff`), measured on a session that has
+/// it on, as a server behind a pooler or on a database it does not own has.
+#[tokio::test]
+async fn the_claim_reads_what_it_takes_however_long_the_queue() {
+    // What the claim may read beyond a bound that holds no row per unit:
+    // an index's growth, the rows of the plugin tables.
+    const FLAT_ROWS: f64 = 100.0;
+    // The queue from which the planner takes the claim's units by its index.
+    const FLAT_FROM: i64 = 5_000;
+    // What a queued unit may add while a checker's language is blocked: its
+    // row and its submission's.
+    const ROWS_PER_UNIT: f64 = 2.5;
+    let bench = Bench::new().await;
+    let claim: FleetStatement =
+        |jit, loaded| super::unit::claim_statement(Unit::Judgement, "srv", TEN, loaded, jit);
+    let mut queued = 1;
+    let mut flat = None;
+    let mut over = Vec::new();
+    for n in [1, 1_000, 5_000, 20_000] {
+        queue_copies(&bench.db, bench.seed, bench.seed_judgement, n - queued).await;
+        queued = n;
+        exec(&bench.db, "VACUUM ANALYZE submission").await;
+        exec(&bench.db, "VACUUM ANALYZE submission_judgement").await;
+        let mut unblocked = 0.0;
+        for blocked in [
+            Blocked::Nothing,
+            Blocked::Language,
+            Blocked::CheckerLanguage,
+        ] {
+            bench.block(blocked).await;
+            bench
+                .measure(&format!("queued {n}, {blocked:?} blocked"))
+                .await;
+            let (rows, ms, heaviest) = rows_read(&bench.jit_on, claim, &bench.loaded).await;
+            eprintln!(
+                "queued {n}, {blocked:?} blocked: claim reads {rows:.0} rows, {ms:.1} ms, \
+                 most in {heaviest:?}"
+            );
+            let allowed = match blocked {
+                Blocked::Nothing => {
+                    unblocked = rows;
+                    if n < FLAT_FROM {
+                        continue;
+                    }
+                    *flat.get_or_insert(rows) + FLAT_ROWS
+                }
+                Blocked::Language => unblocked + FLAT_ROWS,
+                Blocked::CheckerLanguage => unblocked + FLAT_ROWS + n as f64 * ROWS_PER_UNIT,
+            };
+            if rows > allowed {
+                over.push(format!(
+                    "at {n} queued, {blocked:?} blocked: {rows} rows, at most {allowed}, \
+                     most in {heaviest:?}"
+                ));
+            }
+        }
+    }
+    assert!(
+        over.is_empty(),
+        "the claim reads more than it takes: {over:#?}"
+    );
+}
+
+/// The same statements read the problems their work names, never the whole
+/// archive: a problem no waiting unit names adds nothing to their plans, nor
+/// does its stored checker source, even while a language is blocked, the
+/// case that derives a problem's checker language.
+#[tokio::test]
+async fn the_claims_plan_stays_cheap_however_large_the_archive() {
+    // What a problem outside the work may add to a plan: nothing per row a
+    // statement reads, at most an index's growth. The plans are measured
+    // from an archive large enough that the planner looks problems up by
+    // index rather than scanning a table of a few rows.
+    const COST_PER_PROBLEM: f64 = 0.01;
+    let bench = Bench::new().await;
+    let mut problems = 1;
+    let mut first = None;
+    for n in [1_000, 5_000, 20_000] {
+        archive_copies(&bench.db, bench.problem, n - problems).await;
+        problems = n;
+        bench
+            .assert_flat(
+                &format!("problems {n}"),
+                &mut first,
+                (n - 1_000) as f64 * COST_PER_PROBLEM,
+            )
+            .await;
+    }
+}
+
+/// A contest's judged history is not work: beside a fixed queue, the
+/// claim reads the same rows however many submissions were judged before,
+/// so a long contest's claim costs what its first hour's did. Measured by
+/// the rows its plan reads, not its estimated cost, which a scan the
+/// planner misjudges keeps flat while it reads the whole history.
+#[tokio::test]
+async fn the_claim_reads_the_same_rows_however_long_the_history() {
+    // What a judged submission may add to the rows a claim reads: nothing
+    // per row, at most an index's growth.
+    const ROWS_PER_JUDGED: f64 = 0.01;
+    let bench = Bench::new().await;
+    queue_copies(&bench.db, bench.seed, bench.seed_judgement, 4_999).await;
+    exec(&bench.db, "VACUUM ANALYZE submission").await;
+    exec(&bench.db, "VACUUM ANALYZE submission_judgement").await;
+    let claim: FleetStatement =
+        |jit, loaded| super::unit::claim_statement(Unit::Judgement, "srv", TEN, loaded, jit);
+    let mut judged = 0;
+    let mut first = None;
+    for n in [0, 100_000, 200_000] {
+        judged_copies(&bench.db, bench.seed, bench.seed_judgement, n - judged).await;
+        judged = n;
+        let (rows, ms, heaviest) = rows_read(&bench.jit_on, claim, &bench.loaded).await;
+        eprintln!(
+            "judged {n} beside 5000 queued: claim reads {rows:.0} rows, {ms:.1} ms, \
+             most in {heaviest:?}"
+        );
+        let base = *first.get_or_insert(rows);
+        assert!(
+            rows <= base + n as f64 * ROWS_PER_JUDGED,
+            "the claim at {n} judged reads {rows} rows, from {base}, most in {heaviest:?}"
+        );
+    }
+}
+
+/// One queued judgement, judged by a fleet plugin whose checker compiles a
+/// stored checker source, with a language recorded by a disabled plugin
+/// only (so blocked), measured on a session that has JIT on, as a server
+/// behind a pooler or on a database it does not own has.
+struct Bench {
+    _pg: testcontainers::ContainerAsync<testcontainers_modules::postgres::Postgres>,
+    db: DatabaseConnection,
+    jit_on: DatabaseConnection,
+    loaded: crate::providers::Loaded,
+    seed: i32,
+    seed_judgement: i32,
+    problem: i32,
+}
+
+impl Bench {
+    async fn new() -> Self {
+        let (pg, db, url) = crate::test_support::postgres_with_url().await;
+        let jit_on = common::db::connect(
+            &url,
+            &common::db::PgPoolSpec::single_session(),
+            &common::db::PgSession::new(crate::database::APP_NAME, 0, false),
+        )
+        .await
+        .unwrap();
+        let shown: String = jit_on
+            .query_one_raw(Statement::from_string(DbBackend::Postgres, "SHOW jit"))
+            .await
+            .unwrap()
+            .unwrap()
+            .try_get_by_index(0)
+            .unwrap();
+        assert_eq!(shown, "on", "the session measured has JIT on");
+        let (seed, seed_judgement) = new_submission(&db).await;
+        let problem = crate::entity::problem::Entity::find()
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        let governs = |languages: &str, checker_languages: &str| {
+            format!(
+                "{{\"visibility\": false, \"contest_types\": [\"standard\"], \
+                  \"problem_types\": [\"{}\"], \"checker_formats\": [\"{}\"], \
+                  \"languages\": {languages}, \"unchecked_problem_types\": [], \"hooks\": [], \
+                  \"judging_inputs\": [], \"checker_languages\": {checker_languages}, \
+                  \"practice_contest_types\": [], \"config_namespaces\": [], \
+                  \"outside_contest\": []}}",
+                problem.problem_type, problem.checker_format
+            )
+        };
+        exec(
+            &db,
+            &format!(
+                "INSERT INTO plugin (id, is_enabled, governs) VALUES \
+                 ('all', TRUE, '{}'), ('off', FALSE, '{}')",
+                governs(
+                    "[\"cpp\"]",
+                    &format!(
+                        "[{{\"namespace\": \"checker_source\", \"format\": \"{}\", \
+                           \"extension\": \"cpp\", \"language\": \"cpp\"}}]",
+                        problem.checker_format
+                    )
+                ),
+                governs("[\"py\"]", "[]"),
+            ),
+        )
+        .await;
+        let loaded = running_everything(&db, "srv").await;
+        let bench = Self {
+            _pg: pg,
+            db,
+            jit_on,
+            loaded,
+            seed: seed.id,
+            seed_judgement: seed_judgement.id,
+            problem: problem.id,
+        };
+        archive_copies(&bench.db, bench.problem, 0).await;
+        bench
+    }
+
+    /// Measures the claim and the parked count, and asserts neither is JIT
+    /// compiled and that each costs at most what it cost first plus `growth`.
+    async fn assert_flat(&self, step: &str, first: &mut Option<(f64, f64)>, growth: f64) {
+        let (claim_cost, parked_cost) = self.measure(step).await;
+        let (claim_base, parked_base) = *first.get_or_insert((claim_cost, parked_cost));
+        assert!(
+            claim_cost <= claim_base + growth,
+            "claim at {step} costs {claim_cost}, from {claim_base}"
+        );
+        assert!(
+            parked_cost <= parked_base + growth,
+            "parked scan at {step} costs {parked_cost}, from {parked_base}"
+        );
+    }
+
+    /// The plan costs of the claim and the parked count, logged with how
+    /// long each took, asserting neither is JIT compiled.
+    async fn measure(&self, step: &str) -> (f64, f64) {
+        let claim: FleetStatement =
+            |jit, loaded| super::unit::claim_statement(Unit::Judgement, "srv", TEN, loaded, jit);
+        let parked: FleetStatement = |jit, _| {
+            Statement::from_string(
+                DbBackend::Postgres,
+                format!(
+                    "SELECT count(*) FROM {} WHERE u.status = 'Queued' AND NOT {}",
+                    Unit::Judgement.scan_from(),
+                    Unit::Judgement.runnable("u.status = 'Queued'", jit)
+                ),
+            )
+        };
+        let (claim_cost, parked_cost) = (
+            plan_cost(&self.jit_on, claim, &self.loaded).await,
+            plan_cost(&self.jit_on, parked, &self.loaded).await,
+        );
+        let ((claim_ms, claim_jit), (parked_ms, parked_jit)) = (
+            timed(&self.jit_on, claim, &self.loaded).await,
+            timed(&self.jit_on, parked, &self.loaded).await,
+        );
+        eprintln!(
+            "{step}: claim cost {claim_cost:.0}, {claim_ms:.1} ms (JIT {claim_jit:.1} ms); \
+             parked scan cost {parked_cost:.0}, {parked_ms:.1} ms (JIT {parked_jit:.1} ms)"
+        );
+        assert_eq!(
+            (claim_jit, parked_jit),
+            (0.0, 0.0),
+            "no statement is JIT compiled"
+        );
+        (claim_cost, parked_cost)
+    }
+
+    /// Sets what the fleet blocks to `blocked`, by the plugin rows alone:
+    /// the disabled plugin `off` records the language `py` or nothing, and
+    /// the fleet plugin `all` declares its checker compiles `py` sources or
+    /// only `cpp` ones.
+    async fn block(&self, blocked: Blocked) {
+        let (languages, checker_py) = match blocked {
+            Blocked::Nothing => ("[]", false),
+            Blocked::Language => ("[\"py\"]", false),
+            Blocked::CheckerLanguage => ("[\"py\"]", true),
+        };
+        exec(
+            &self.db,
+            &format!(
+                "UPDATE plugin SET governs = jsonb_set(governs, '{{languages}}', '{languages}') \
+                  WHERE id = 'off'"
+            ),
+        )
+        .await;
+        exec(
+            &self.db,
+            &format!(
+                "UPDATE plugin SET governs = jsonb_set(governs, '{{checker_languages}}', \
+                        (SELECT COALESCE(jsonb_agg(l), '[]') FROM jsonb_array_elements(governs->'checker_languages') l \
+                          WHERE l->>'language' <> 'py') \
+                        || CASE WHEN {checker_py} \
+                                THEN jsonb_build_array(governs->'checker_languages'->0 \
+                                     || '{{\"extension\": \"py\", \"language\": \"py\"}}') \
+                                ELSE '[]'::jsonb END) \
+                  WHERE id = 'all'"
+            ),
+        )
+        .await;
+    }
+}
+
+/// What a [`Bench`]'s fleet blocks ([`Bench::block`]).
+#[derive(Debug, Clone, Copy)]
+enum Blocked {
+    Nothing,
+    /// A language no checker compiles in: no problem's checker language can
+    /// be it.
+    Language,
+    /// A language the fleet's checker compiles sources in.
+    CheckerLanguage,
 }

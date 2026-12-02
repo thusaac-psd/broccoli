@@ -253,6 +253,7 @@ async fn a_board_stays_live_after_the_end_until_every_submission_stands() {
         .into();
     judged.status = Set(SubmissionStatus::Judged);
     judged.update(&app.db).await.expect("judge the submission");
+    app.forget_shared_reads();
     let board = app.get_with_token(&path, &admin).await;
     assert_eq!(
         board.body["live"],
@@ -586,7 +587,7 @@ async fn an_applied_earlier_judgement_scores_what_it_was_judged_with() {
         )
         .await;
     assert_eq!(res.status, 200, "{}", res.text);
-    let judged = app.wait_for_submission_terminal(sub_id, &admin, 60).await;
+    let judged = app.wait_for_rejudge_applied(sub_id, &admin, 60).await;
     assert_eq!(judged.body["status"], "Judged", "{}", judged.text);
     app.judging_idle().await;
     assert_ne!(current_judgement(&app, sub_id).await.id, first.id);

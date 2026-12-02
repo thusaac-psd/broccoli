@@ -1,0 +1,112 @@
+title = "Remainders"
+mode = "redirect"
+processes = 1
+protocol = "testlib"
+time_limit_ms = 6000
+memory_limit_kb = 262144
+manager = ["interactor.cpp", "testlib.h"]
+
+[tests]
+count = 10
+
+[[solution]]
+file = "solutions/pairs.cpp"
+language = "cpp"
+verdict = "Accepted"
+score = 100.0
+why = "two questions a pair, 2(n - 1) in all"
+
+[[solution]]
+file = "solutions/pairs.py"
+language = "python3"
+verdict = "Accepted"
+score = 100.0
+isolate = true
+why = "two questions a pair: 2 * 10^5 round trips fit its CPU time, which only isolate measures"
+
+[[solution]]
+file = "solutions/Pairs.java"
+language = "java"
+verdict = "Accepted"
+score = 100.0
+why = "two questions a pair"
+
+[[solution]]
+file = "solutions/pairs.go"
+language = "go"
+verdict = "Accepted"
+score = 100.0
+why = "two questions a pair"
+
+[[solution]]
+file = "solutions/triple.cpp"
+language = "cpp"
+verdict = "WrongAnswer"
+why = "three questions a pair, over the 2n limit"
+
+[[solution]]
+file = "solutions/same-index.py"
+language = "python3"
+verdict = "WrongAnswer"
+why = "asks about i = j"
+
+[[solution]]
+file = "solutions/hoards-memory.cpp"
+language = "cpp"
+verdict = "MemoryLimitExceeded"
+isolate = true
+why = "correct, but touches 1 GiB"
+
+[[solution]]
+file = "solutions/big-wrong.c"
+language = "c"
+verdict = "WrongAnswer"
+why = "a wrong 600 KB answer in one write, which the interactor stops reading at its first value"
+
+[[solution]]
+file = "solutions/big-wrong.cpp"
+language = "cpp"
+verdict = "WrongAnswer"
+why = "a wrong 600 KB answer in one write, which the interactor stops reading at its first value"
+
+[[solution]]
+file = "solutions/big-wrong.py"
+language = "python3"
+verdict = "WrongAnswer"
+why = "a wrong 600 KB answer in one write, which the interactor stops reading at its first value"
+
+[[solution]]
+file = "solutions/BigWrong.java"
+language = "java"
+verdict = "WrongAnswer"
+why = "a wrong 600 KB answer in one write, which the interactor stops reading at its first value"
+
+[[solution]]
+file = "solutions/big-wrong.kt"
+language = "kotlin"
+verdict = "WrongAnswer"
+why = "a wrong 600 KB answer in one write, which the interactor stops reading at its first value"
+
+[[solution]]
+file = "solutions/big-wrong.rs"
+language = "rust"
+verdict = "WrongAnswer"
+why = "a wrong 600 KB answer in one write, which the interactor stops reading at its first value"
+
+[[solution]]
+file = "solutions/big-wrong.go"
+language = "go"
+verdict = "WrongAnswer"
+why = "a wrong 600 KB answer in one write, which the interactor stops reading at its first value"
+
+[[solution]]
+file = "solutions/big-wrong.js"
+language = "javascript"
+verdict = "WrongAnswer"
+why = "a wrong 600 KB answer in one write, which the interactor stops reading at its first value"
+
+[[solution]]
+file = "solutions/big-wrong.pas"
+language = "pascal"
+verdict = "WrongAnswer"
+why = "a wrong 600 KB answer in one write, which the interactor stops reading at its first value"

@@ -1,0 +1,60 @@
+title = "Range Sums"
+mode = "fifo_args"
+processes = 1
+protocol = "cms"
+time_limit_ms = 3000
+memory_limit_kb = 262144
+manager = ["manager.cpp"]
+stubs = [
+  { language = "cpp", file = "stubs/grader.cpp" },
+  { language = "python3", file = "stubs/grader.py" },
+  { language = "java", file = "stubs/Grader.java" },
+]
+
+[entry_points]
+python3 = "grader.py"
+java = "Grader.java"
+
+[tests]
+count = 30
+subtasks = [
+  { name = "n, q ≤ 1000", points = 30.0, tests = "1-10" },
+  { name = "Full", points = 70.0, tests = "11-30" },
+]
+
+[[solution]]
+file = "solutions/prefix.cpp"
+language = "cpp"
+verdict = "Accepted"
+score = 100.0
+why = "prefix sums"
+
+[[solution]]
+file = "solutions/prefix.py"
+language = "python3"
+submit_as = "solution.py"
+verdict = "Accepted"
+score = 100.0
+why = "prefix sums"
+
+[[solution]]
+file = "solutions/Prefix.java"
+language = "java"
+submit_as = "Solution.java"
+verdict = "Accepted"
+score = 100.0
+why = "prefix sums"
+
+[[solution]]
+file = "solutions/naive.cpp"
+language = "cpp"
+verdict = "TimeLimitExceeded"
+score = 30.0
+isolate = true
+why = "sums each range on the spot: subtask 1 only, and 2·10^10 additions on each of the last three tests"
+
+[[solution]]
+file = "solutions/overflow.cpp"
+language = "cpp"
+verdict = "WrongAnswer"
+why = "32-bit sums overflow"

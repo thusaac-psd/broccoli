@@ -140,6 +140,32 @@ export default function AdminSystemPage() {
                 </CardDescription>
               </CardHeader>
               <CardContent>
+                {data.incompatible_workers.length > 0 && (
+                  <div
+                    role="alert"
+                    className="mb-4 rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm"
+                  >
+                    <p className="flex items-center gap-2 font-medium text-destructive">
+                      <AlertCircle className="h-4 w-4" />
+                      {t('system.workers.incompatible.title')}
+                    </p>
+                    <p className="mt-1 text-muted-foreground">
+                      {t('system.workers.incompatible.hint')}
+                    </p>
+                    <ul className="mt-2 space-y-1">
+                      {data.incompatible_workers.map((worker) => (
+                        <li key={worker.id} className="font-mono text-xs">
+                          {worker.id}:{' '}
+                          {worker.version
+                            ? t('system.workers.incompatible.version', {
+                                version: worker.version,
+                              })
+                            : t('system.workers.incompatible.unknownVersion')}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
                 <WorkersGrid
                   workers={data.workers}
                   stale={data.workers_stale}

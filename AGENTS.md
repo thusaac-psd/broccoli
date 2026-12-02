@@ -185,7 +185,7 @@ line says that is the fix.
 | `migration::tests`                              | The migrations create the schema the code expects and upgrade a released database                                                                                                                                                                 | Add a new `mNNNN_` migration; never edit a shipped one                                                                                                 |
 | `api-types` `host_code_text`, `host_code_level` | Every host code has `apiError.<CODE>` text in every pack and a declared log level                                                                                                                                                                 | Add the pack text and the level                                                                                                                        |
 | Clippy `disallowed-methods`, `disallowed-types` | No host wall clock; handlers use `AppQuery` and `AppPath`                                                                                                                                                                                         | Use `PlatformClock` or SQL `now()`; use the app extractors                                                                                             |
-| ESLint `no-restricted-properties` `Date.now`    | The web reads the server clock                                                                                                                                                                                                                    | `serverNow()`, `useServerNow()`, `performance.now()` for elapsed time                                                                                  |
+| ESLint `Date.now`, `new Date()`                 | The web reads the server clock                                                                                                                                                                                                                    | `serverNow()`, `useServerNow()`, `performance.now()` for elapsed time                                                                                  |
 | ESLint heavy imports                            | Monaco and KaTeX load only from `*.impl` modules                                                                                                                                                                                                  | Import them from an `*.impl` module reached through `lazyImpl`                                                                                         |
 | ESLint `query/*`, `no-restricted-syntax`        | A query's failure is shown, never read as empty data; polls back off                                                                                                                                                                              | Render through `QueryView` or `useQueryState()`                                                                                                        |
 | ESLint `i18next/no-literal-string`, `a11y/*`    | User-facing text comes from packs; controls are labelled                                                                                                                                                                                          | Use a translation key; label the control                                                                                                               |
@@ -582,12 +582,16 @@ on host and guest and nothing notices. Rules:
   and the worker's sandbox suites build the worker's platform tools
   (`broccoli-compare`) into `target/test-tools` themselves
   (`common::test_util::platform_tools_build_dir`), so `E2E_SANDBOX_BACKEND=mock`
-  is all a mock run needs. A submission reads `Judged` before its after-judging
-  hooks run, so an e2e test that counts or inspects what judging did, its hooks'
-  effects included, waits for `E2eTestApp::judging_idle`, which completes once
-  every judging session and contest submission call on the server has finalized
-  and run its hooks; `pause_worker` holds operations queued, and
-  `reconcile_plugins` applies a change another replica published.
+  is all a mock run needs. Left unset, it selects isolate on Linux; on isolate
+  in a container the in-process workers refuse to start unless
+  `BROCCOLI__WORKER__BOX_ID_LOCK_DIR` names a directory mounted into every
+  container on the host that judges on isolate (`broccoli-isolate-suites`). A
+  submission reads `Judged` before its after-judging hooks run, so an e2e test
+  that counts or inspects what judging did, its hooks' effects included, waits
+  for `E2eTestApp::judging_idle`, which completes once every judging session and
+  contest submission call on the server has finalized and run its hooks;
+  `pause_worker` holds operations queued, and `reconcile_plugins` applies a
+  change another replica published.
 - Release shell tests (`release/test`, `release/*/test`) put `release/test/bin`
   first on `PATH`: its `docker` answers an image's `--node-id` question and
   passes everything else to the real engine.

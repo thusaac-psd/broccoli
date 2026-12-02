@@ -503,6 +503,41 @@ mod user_creation {
     }
 
     #[tokio::test]
+    async fn a_bulk_import_takes_a_full_batch_in_one_request() {
+        let app = TestApp::spawn().await;
+        let admin = app
+            .create_user_with_role("admin", "securepass", "admin")
+            .await;
+        let max = server::models::user::BULK_CREATE_USERS_MAX;
+        assert!(max >= 1000, "a 5,000-seat round imports in a few requests");
+        let contestants = || async {
+            server::entity::user_role::Entity::find()
+                .filter(server::entity::user_role::Column::Role.eq("contestant"))
+                .count(&app.db)
+                .await
+                .unwrap()
+        };
+        let before = contestants().await;
+        let users: Vec<_> = (0..max)
+            .map(|i| json!({"username": format!("seat_{i:05}")}))
+            .collect();
+        let response = app
+            .post_with_token("/api/v1/users/bulk", &json!({"users": users}), &admin)
+            .await;
+        assert_eq!(response.status, 201, "{}", response.text);
+        assert_eq!(response.body.as_array().unwrap().len(), max);
+        assert_eq!(contestants().await - before, max as u64);
+        let last = &response.body[max - 1];
+        let login = app
+            .post_without_token(
+                routes::LOGIN,
+                &json!({"username": last["username"], "password": last["password"]}),
+            )
+            .await;
+        assert_eq!(login.status, 200, "{}", login.text);
+    }
+
+    #[tokio::test]
     async fn creation_requires_user_manage_and_authentication() {
         let app = TestApp::spawn().await;
         let contestant = app
@@ -556,7 +591,7 @@ mod user_creation {
                 {"username": "valid"}, {"username": "other", "password": "é".repeat(65)}
             ]),
             json!(
-                (0..101)
+                (0..=server::models::user::BULK_CREATE_USERS_MAX)
                     .map(|i| json!({"username": format!("user_{i}")}))
                     .collect::<Vec<_>>()
             ),

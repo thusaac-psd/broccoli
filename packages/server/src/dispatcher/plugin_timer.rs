@@ -662,6 +662,9 @@ async fn deliver(
             CallOptions::background(lease_ends),
         )
         .await;
+    // Whatever it wrote may change what the plugin's shared reads and
+    // visibility answers show.
+    state.shared_reads.forget_plugin(&row.plugin_id);
     let delivery = Delivery::of(&called, std::time::Instant::now() >= lease_ends);
     match called {
         Ok(_) => delete_timer(&state.db, row).await,
@@ -685,7 +688,6 @@ mod tests {
     use chrono::{DateTime, Duration, Utc};
     use sea_orm::{ActiveModelTrait, Set};
     use testcontainers::ContainerAsync;
-    use testcontainers::ImageExt;
     use testcontainers::runners::AsyncRunner;
     use testcontainers_modules::postgres::Postgres;
 
@@ -704,8 +706,7 @@ mod tests {
     }
 
     async fn test_db() -> TestDb {
-        let container = Postgres::default()
-            .with_tag("17-alpine")
+        let container = common::test_util::postgres_image()
             .start()
             .await
             .expect("start postgres container");

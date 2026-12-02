@@ -6,8 +6,11 @@ use common::storage::config::DEFAULT_MAX_BLOB_SIZE_BYTES;
 
 #[derive(Debug, Deserialize, Serialize, Clone)]
 pub struct DatabaseConfig {
-    /// Required: there is no default database to connect to. Empty until
-    /// set; loading the configuration refuses it empty.
+    /// The database a worker keeps blobs in, required only with
+    /// `storage.blob_store.backend = "database"`: a worker keeps its step
+    /// cache and reads the platform clock through Redis, so with object
+    /// storage it reaches no database at all. Loading the configuration
+    /// refuses it empty with the database backend.
     #[serde(default)]
     pub url: String,
     /// Server-side `statement_timeout` for every worker connection, in seconds
@@ -102,7 +105,11 @@ pub struct WorkerConfig {
     /// a host must therefore lock its ids in the SAME directory. Native
     /// installs share the temp dir and need nothing. Separate containers each
     /// have a private `/tmp`, so every worker container on a host must point
-    /// this at one shared volume; the shipped compose templates do. Whatever
+    /// this at one shared volume; the shipped compose templates do. A worker
+    /// in a container with the isolate sandbox refuses to start when this is
+    /// unset or names a directory on the container's own filesystem (see
+    /// `handler::box_lock_dir`); it cannot tell two different volumes apart,
+    /// so mount the SAME host directory or named volume in every one. Whatever
     /// it points at must be a directory nothing unlinks under a running
     /// worker: a lock file recreated at the same path is a new inode, whose
     /// lock is free while the old one is still held.
@@ -247,9 +254,40 @@ const SERVER_SETTINGS: &[&str] = &[
 ];
 
 impl WorkerAppConfig {
-    /// Connections the worker's database pool may hold.
+    /// Connections the worker's database pool may hold: none unless its
+    /// blobs are in the database.
     pub fn database_pool_size(&self) -> u32 {
-        common::worker::database_connections(self.worker.max_concurrency)
+        if self.database_blobs() {
+            common::worker::database_connections(self.worker.max_concurrency)
+        } else {
+            0
+        }
+    }
+
+    /// Log what each URL the worker reaches leaves open on the way
+    /// ([`common::tls::check_transport`]): a lab worker crosses networks the
+    /// contest does not own.
+    pub fn check_transports(&self) {
+        common::tls::check_transport("mq.url", &self.mq.url);
+        if let Some(endpoint) = self
+            .storage
+            .blob_store
+            .object_storage
+            .as_ref()
+            .and_then(|s| s.endpoint.as_deref())
+            .filter(|_| self.storage.blob_store.backend == "object_storage")
+        {
+            common::tls::check_transport("storage.object_storage.endpoint", endpoint);
+        }
+        if self.database_blobs() {
+            common::tls::check_transport("database.url", &self.database.url);
+        }
+    }
+
+    /// Whether the worker keeps its blobs in the database, the one thing it
+    /// reaches Postgres for.
+    pub fn database_blobs(&self) -> bool {
+        self.storage.blob_store.backend == "database"
     }
 
     pub fn load() -> Result<Self, ConfigError> {
@@ -289,9 +327,17 @@ impl WorkerAppConfig {
         let (mut config, unknown_keys): (Self, _) =
             common::config::deserialize_noting_ignored(s, SERVER_SETTINGS)?;
         config.unknown_keys = unknown_keys;
-        common::config::require_nonempty("database.url", &config.database.url)?;
-        common::config::require_nonempty("mq.url", &config.mq.url)?;
+        config.require_urls()?;
         Ok(config)
+    }
+
+    /// Refuses a configuration without a URL the worker needs: Redis always,
+    /// the database only with the database blob backend.
+    fn require_urls(&self) -> Result<(), ConfigError> {
+        if self.database_blobs() {
+            common::config::require_nonempty("database.url", &self.database.url)?;
+        }
+        common::config::require_nonempty("mq.url", &self.mq.url)
     }
 
     /// Replace `worker.id` with the ID this worker runs under (see
@@ -311,6 +357,29 @@ impl WorkerAppConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A worker with object storage reaches no database, so it needs no
+    /// database URL; with the database blob backend it does.
+    #[test]
+    fn only_a_database_blob_store_needs_a_database_url() {
+        let config = |backend: &str| {
+            let built = Config::builder()
+                .set_override("mq.url", "redis://cloud:6379")
+                .unwrap()
+                .set_override("storage.backend", backend)
+                .unwrap()
+                .build()
+                .unwrap();
+            let (config, _): (WorkerAppConfig, _) =
+                common::config::deserialize_noting_ignored(built, SERVER_SETTINGS).unwrap();
+            config
+        };
+        assert!(config("object_storage").require_urls().is_ok());
+        let err = config("database")
+            .require_urls()
+            .expect_err("the database backend needs a database");
+        assert!(err.to_string().contains("database.url"), "{err}");
+    }
 
     #[test]
     fn a_setting_the_server_reads_is_not_unknown_here() {

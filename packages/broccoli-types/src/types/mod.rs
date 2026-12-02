@@ -12,6 +12,7 @@ mod operation;
 mod persistence;
 mod query;
 mod refusal;
+mod start_failure;
 mod submission;
 mod submission_admission;
 mod user;
@@ -45,14 +46,15 @@ pub use hook_events::{
 };
 pub use host_io::SampleCheck;
 pub use http::{
-    PluginHttpAuth, PluginHttpRequest, PluginHttpResponse, RefusalDetail, error_code_for_status,
+    PluginHttpAuth, PluginHttpRequest, PluginHttpResponse, RefusalDetail, SharedViewer,
+    error_code_for_status,
 };
 pub use lifecycle::{ParseStatusError, StatusPhase, SubmissionLifecycle};
 pub use operation::{
     COMPARE_TOOL, Channel, DirectoryOptions, DirectoryRule, EnvRule, Environment, ExecutionResult,
     IOConfig, IOTarget, MountSource, MountSpec, OperationResult, OperationTask, PLATFORM_TOOLS,
-    ResourceLimits, RunOptions, SandboxResult, SandboxStatus, SessionFile, Step, StepCacheConfig,
-    StepKind, TaskExecutionResult,
+    ResourceLimits, RunOptions, SandboxResult, SandboxStatus, SessionFile, StartFailureFinding,
+    Step, StepCacheConfig, StepKind, TaskExecutionResult,
 };
 pub use persistence::{
     CodeRunResultRow, CodeRunUpdate, SubmissionStatus, SubmissionUpdate, TestCaseResultRow,
@@ -60,6 +62,7 @@ pub use persistence::{
 };
 pub use query::{ProblemCheckerInfo, TestCaseData, TestCaseRow};
 pub use refusal::{RefusalCode, SdkRefusal};
+pub use start_failure::{StartFailureSigns, StartProbe};
 pub use submission::{OnSubmissionInput, OnSubmissionOutput, SourceFile};
 pub use submission_admission::*;
 pub use user::UserIdentity;

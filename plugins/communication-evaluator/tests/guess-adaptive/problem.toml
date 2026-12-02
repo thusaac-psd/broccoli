@@ -1,0 +1,112 @@
+title = "Guess the Number"
+mode = "redirect"
+processes = 1
+protocol = "testlib"
+time_limit_ms = 3000
+memory_limit_kb = 262144
+manager = ["interactor.cpp", "testlib.h"]
+
+[tests]
+count = 12
+
+[[solution]]
+file = "solutions/binary.cpp"
+language = "cpp"
+verdict = "Accepted"
+score = 100.0
+why = "binary search, ceil(log2 n) questions a game"
+
+[[solution]]
+file = "solutions/binary.c"
+language = "c"
+verdict = "Accepted"
+score = 100.0
+why = "binary search"
+
+[[solution]]
+file = "solutions/binary.py"
+language = "python3"
+verdict = "Accepted"
+score = 100.0
+why = "binary search"
+
+[[solution]]
+file = "solutions/Binary.java"
+language = "java"
+verdict = "Accepted"
+score = 100.0
+why = "binary search"
+
+[[solution]]
+file = "solutions/binary.kt"
+language = "kotlin"
+verdict = "Accepted"
+score = 100.0
+why = "binary search"
+
+[[solution]]
+file = "solutions/binary.rs"
+language = "rust"
+verdict = "Accepted"
+score = 100.0
+why = "binary search"
+
+[[solution]]
+file = "solutions/binary.go"
+language = "go"
+verdict = "Accepted"
+score = 100.0
+why = "binary search"
+
+[[solution]]
+file = "solutions/binary.js"
+language = "javascript"
+verdict = "Accepted"
+score = 100.0
+why = "binary search"
+
+[[solution]]
+file = "solutions/binary.pas"
+language = "pascal"
+verdict = "Accepted"
+score = 100.0
+why = "binary search"
+
+[[solution]]
+file = "solutions/ternary.cpp"
+language = "cpp"
+verdict = "WrongAnswer"
+why = "splits at a third: the adaptive jury makes it ask too many questions"
+
+[[solution]]
+file = "solutions/ignores-minus-one.cpp"
+language = "cpp"
+verdict = "WrongAnswer"
+why = "answers wrongly, then ignores -1 and keeps asking forever"
+
+[[solution]]
+file = "solutions/forgets-flush.cpp"
+language = "cpp"
+verdict = "TimeLimitExceeded"
+why = "never flushes, so both sides wait"
+
+[[solution]]
+file = "solutions/crash.cpp"
+language = "cpp"
+verdict = "RuntimeError"
+why = "narrows the first game down, then dereferences null"
+
+[[solution]]
+file = "solutions/slow.cpp"
+language = "cpp"
+verdict = "Accepted"
+score = 100.0
+isolate = true
+why = "correct, after half the limit of its own CPU time"
+
+[[solution]]
+file = "solutions/tle.cpp"
+language = "cpp"
+verdict = "TimeLimitExceeded"
+isolate = true
+why = "correct, after 130% of the limit of its own CPU time"

@@ -1,7 +1,11 @@
 import { serverNow } from '@broccoli/web-sdk/api';
-import { liveBoardPace } from '@broccoli/web-sdk/contest';
+import { liveBoardPace, useScoreboardExport } from '@broccoli/web-sdk/contest';
 import { pollInterval, unsettledMessageKey } from '@broccoli/web-sdk/hooks';
-import { formatRelativeSeconds, useTranslation } from '@broccoli/web-sdk/i18n';
+import {
+  formatDateTime,
+  formatRelativeSeconds,
+  useTranslation,
+} from '@broccoli/web-sdk/i18n';
 import { useContestSlotContext } from '@broccoli/web-sdk/slot';
 import {
   Button,
@@ -12,9 +16,11 @@ import {
 } from '@broccoli/web-sdk/ui';
 import { cn, getUserDisplayName } from '@broccoli/web-sdk/utils';
 import { useQuery } from '@tanstack/react-query';
-import { type ReactNode, useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useState } from 'react';
 
+import { standingsTable } from './export-table';
 import { useIcpcApi } from './hooks/useIcpcApi';
+import { withOwnRow } from './overlay';
 import type { ProblemCell, StandingsEntry, StandingsResponse } from './types';
 
 interface IcpcScoreboardProps {
@@ -197,7 +203,38 @@ export function IcpcScoreboard({ contestId }: IcpcScoreboardProps) {
       return liveBoardPace(contest, d.live, serverNow());
     }),
   });
-  const { dataUpdatedAt, refetch } = query;
+  const { data: standings, dataUpdatedAt, refetch } = query;
+  // The page exports the standings as they are, not as the cells draw them.
+  const exportTable = useMemo(
+    () =>
+      standings
+        ? standingsTable(
+            standings,
+            {
+              rank: t('icpc.export.rank'),
+              username: t('icpc.export.username'),
+              displayName: t('icpc.export.displayName'),
+              solved: t('icpc.export.solved'),
+              penalty: t('icpc.export.penalty'),
+              attempts: (label) => t('icpc.export.attempts', { label }),
+              time: (label) => t('icpc.export.time', { label }),
+            },
+            t('icpc.export.live'),
+          )
+        : null,
+    [standings, t],
+  );
+  useScoreboardExport(exportTable);
+
+  // A frozen board every viewer shares leaves the participant's own
+  // frozen-window results off; their own row, read with each board, puts
+  // them back.
+  const ownRow = useQuery<StandingsResponse>({
+    queryKey: ['icpc-standings-own', contestId, dataUpdatedAt],
+    enabled: contestId !== undefined && query.data?.own_row_separate === true,
+    queryFn: () => api.getOwnStanding(contestId!),
+    retry: 2,
+  });
 
   // Reveal is final and cannot be undone from the UI, so it is confirmed
   // first. A failure stays in the dialog: the organizer never believes it
@@ -248,7 +285,10 @@ export function IcpcScoreboard({ contestId }: IcpcScoreboardProps) {
     >
       {(standings) => (
         <Standings
-          standings={standings}
+          standings={withOwnRow(
+            standings,
+            standings.own_row_separate ? ownRow.data?.rows[0] : undefined,
+          )}
           updated={updated}
           autoRefresh={autoRefresh}
           setAutoRefresh={setAutoRefresh}
@@ -275,8 +315,15 @@ function Standings({
   onReveal: () => void;
   confirmDialog: ReactNode;
 }) {
-  const { t } = useTranslation();
-  const { phase, frozen, can_reveal, problem_labels, rows } = standings;
+  const { t, locale } = useTranslation();
+  const {
+    phase,
+    frozen,
+    can_reveal,
+    contestants_frozen_since_ms,
+    problem_labels,
+    rows,
+  } = standings;
 
   // The board never widens its container: a narrow screen scrolls the
   // table inside its border instead of clipping its last columns.
@@ -311,6 +358,20 @@ function Standings({
           )}
         </div>
       </div>
+
+      {contestants_frozen_since_ms != null && (
+        <div
+          role="status"
+          className="flex items-start gap-2 mb-3 py-2 px-4 rounded-md border border-amber-500/40 bg-amber-500/10 text-[13px] text-foreground"
+        >
+          <LockIcon className="mt-1 shrink-0" />
+          <span>
+            {t('icpc.scoreboard.liveOverFreeze', {
+              since: formatDateTime(contestants_frozen_since_ms, locale),
+            })}
+          </span>
+        </div>
+      )}
 
       {rows.length === 0 ? (
         <div className="py-12 text-center text-muted-foreground">

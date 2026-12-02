@@ -419,7 +419,7 @@ async fn wait_for_operation_results(
         task_results.push(result);
     }
 
-    operation_results_from_task_results(task_results)
+    Ok(operation_results_from_task_results(task_results))
 }
 
 async fn run_interpret_aggregator(

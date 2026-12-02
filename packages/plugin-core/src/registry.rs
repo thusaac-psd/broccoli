@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, RwLock, Weak};
 
 use matchit::Router;
 use serde::Serialize;
@@ -30,6 +30,8 @@ pub struct RouteMetaData {
     /// Who may call the route and what it addresses; the host enforces it
     /// before the handler runs.
     pub access: RouteAccess,
+    /// Whether every viewer of one class shares the route's answer.
+    pub shared: Option<crate::manifest::SharedRead>,
 }
 
 pub struct PluginEntry {
@@ -50,6 +52,25 @@ pub struct PluginEntry {
 }
 
 pub type PluginRegistry = Arc<RwLock<HashMap<String, PluginEntry>>>;
+
+/// A handle on a [`PluginRegistry`] that does not keep it alive. Host
+/// functions hold this, never the registry itself: the registry holds each
+/// plugin's instance pool, and the pool holds the host functions it builds
+/// its instances with, so a strong handle there would keep the registry, its
+/// pools and their instances alive after the manager that owns them is gone.
+#[derive(Clone)]
+pub struct RegistryRef(Weak<RwLock<HashMap<String, PluginEntry>>>);
+
+impl RegistryRef {
+    pub fn new(registry: &PluginRegistry) -> Self {
+        Self(Arc::downgrade(registry))
+    }
+
+    /// The registry, or `None` once its manager is gone.
+    pub fn get(&self) -> Option<PluginRegistry> {
+        self.0.upgrade()
+    }
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct PluginInfo {
@@ -114,12 +135,14 @@ impl PluginEntry {
                     .or_insert(RouteMatchInfo {
                         methods: HashMap::new(),
                     });
-                let access = route.access().map_err(|e| {
+                let invalid = |e: String| {
                     PluginError::LoadFailed(format!(
                         "Invalid route {} {} in plugin '{}': {}",
                         route.method, route.path, id, e
                     ))
-                })?;
+                };
+                let access = route.access().map_err(invalid)?;
+                let shared = route.shared().map_err(invalid)?;
                 // A second declaration of a route would silently replace the
                 // first one's handler and access, so it fails the load.
                 let method = route.method.to_uppercase();
@@ -134,6 +157,7 @@ impl PluginEntry {
                     RouteMetaData {
                         handler: route.handler.clone(),
                         access,
+                        shared,
                     },
                 );
             }

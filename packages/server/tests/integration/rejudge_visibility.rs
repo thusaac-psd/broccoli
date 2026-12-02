@@ -404,6 +404,7 @@ async fn seed_live_worker_heartbeat(redis_url: &str, worker_id: &str) {
         cpu_count: None,
         pid: None,
         intake: common::worker::Intake::Accepting,
+        database_connections: 0,
     };
     let key = NodeRole::Worker.key(&common::config::default_operation_queue_name(), worker_id);
     let value = serde_json::to_string(&heartbeat).expect("serialize heartbeat");

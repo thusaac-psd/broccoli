@@ -1,7 +1,7 @@
 use broccoli_server_sdk::evaluator::SandboxConfig;
 use broccoli_server_sdk::types::{
     BuildEvalOpsInput, Channel, CheckerStage, Environment, IOConfig, IOTarget, OperationTask,
-    OutputMode, ResolveLanguageOutput, RunOptions, SessionFile, Step, StepKind,
+    OutputMode, OutputSpec, ResolveLanguageOutput, RunOptions, SessionFile, Step, StepKind,
 };
 use std::collections::HashSet;
 
@@ -90,10 +90,14 @@ pub fn build_operation(
                 path: "stderr.txt".to_string(),
             },
         },
-        collect: vec!["output.txt".to_string(), "stderr.txt".to_string()],
+        collect: vec![
+            OutputSpec::file("output.txt"),
+            OutputSpec::file("stderr.txt"),
+        ],
         depends_on: exec_depends,
         cache: None,
         mounts: vec![],
+        start_failure: None,
     };
     steps.push(exec_step);
 
@@ -113,6 +117,7 @@ pub fn build_operation(
         target_worker_id: req.target_worker_id.clone(),
         evaluate_batch_id: None,
         test_case_id: None,
+        arbiter: None,
     };
 
     Ok(vec![op])
@@ -178,7 +183,7 @@ fn splice_checker_stage(
             exec.io.stdout = IOTarget::File { path: name.clone() };
         }
     }
-    exec.collect.retain(|f| f != "output.txt");
+    exec.collect.retain(|f| !f.is_file("output.txt"));
 
     environments.push(stage.checker_env.clone());
 
@@ -249,6 +254,8 @@ mod tests {
                 cache_inputs: vec!["main.cpp".to_string(), "solution.cpp".to_string()],
                 outputs: vec![OutputSpec::File("solution".to_string())],
                 resource_limits: None,
+                min_process_limit: None,
+                start_failure: Default::default(),
             }),
             run: RunSpec {
                 command: vec!["./solution".to_string()],
@@ -418,8 +425,8 @@ mod tests {
         let ops = build_operation(&make_req(), &compiled_lang(), &default_config(), None).unwrap();
 
         let exec = &ops[0].tasks[1];
-        assert!(exec.collect.contains(&"output.txt".to_string()));
-        assert!(exec.collect.contains(&"stderr.txt".to_string()));
+        assert!(exec.collect.contains(&OutputSpec::file("output.txt")));
+        assert!(exec.collect.contains(&OutputSpec::file("stderr.txt")));
     }
 
     #[test]
@@ -573,10 +580,14 @@ mod tests {
                         path: "check_err.txt".to_string(),
                     },
                 },
-                collect: vec!["check_msg.txt".to_string(), "preview.txt".to_string()],
+                collect: vec![
+                    OutputSpec::file("check_msg.txt"),
+                    OutputSpec::file("preview.txt"),
+                ],
                 depends_on: vec![],
                 cache: None,
                 mounts: vec![],
+                start_failure: None,
             }],
             output_mode: OutputMode::Stream {
                 channel: "sol_out".to_string(),
@@ -619,7 +630,7 @@ mod tests {
                         path: "checker_err.txt".to_string(),
                     },
                 },
-                collect: vec!["checker_out.txt".to_string()],
+                collect: vec![OutputSpec::file("checker_out.txt")],
                 depends_on: vec![],
                 cache: None,
                 mounts: vec![MountSpec {
@@ -629,6 +640,7 @@ mod tests {
                         file: "output.txt".to_string(),
                     },
                 }],
+                start_failure: None,
             }],
             output_mode: OutputMode::File {
                 name: "output.txt".to_string(),
@@ -662,8 +674,8 @@ mod tests {
             IOTarget::Pipe { name } => assert_eq!(name, "sol_out"),
             other => panic!("expected exec stdout Pipe, got {other:?}"),
         }
-        assert!(!exec.collect.contains(&"output.txt".to_string()));
-        assert!(exec.collect.contains(&"stderr.txt".to_string()));
+        assert!(!exec.collect.contains(&OutputSpec::file("output.txt")));
+        assert!(exec.collect.contains(&OutputSpec::file("stderr.txt")));
 
         // The channel is declared on the op.
         assert!(ops[0].channels.iter().any(|c| c.name == "sol_out"));
@@ -697,7 +709,7 @@ mod tests {
             other => panic!("expected exec stdout File, got {other:?}"),
         }
         // Output stays worker-local for the mount -> not collected.
-        assert!(!exec.collect.contains(&"output.txt".to_string()));
+        assert!(!exec.collect.contains(&OutputSpec::file("output.txt")));
         // No channels for File mode.
         assert!(ops[0].channels.is_empty());
 
@@ -726,6 +738,7 @@ mod tests {
             depends_on: vec![],
             cache: None,
             mounts: vec![],
+            start_failure: None,
         }
     }
 
@@ -796,7 +809,7 @@ mod tests {
             IOTarget::File { path } => assert_eq!(path, "output.txt"),
             other => panic!("expected exec stdout File, got {other:?}"),
         }
-        assert!(exec.collect.contains(&"output.txt".to_string()));
+        assert!(exec.collect.contains(&OutputSpec::file("output.txt")));
         assert!(ops[0].channels.is_empty());
         assert_eq!(ops[0].environments.len(), 1);
     }

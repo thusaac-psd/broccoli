@@ -191,9 +191,11 @@ pub struct SubmissionJudgementResponse {
 #[derive(Deserialize, utoipa::ToSchema)]
 pub struct BulkRejudgeRequest {
     pub submission_ids: Vec<i32>,
-    /// When true (default), the new judgement becomes current immediately
-    /// and the submission cache is reset to Pending. When false, the new
-    /// judgement runs as a non-current candidate until explicitly applied.
+    /// When true (default), the new judgement replaces the submission's
+    /// result by itself: once it is final when the submission shows a
+    /// result, which every board reads until then, or at once when the
+    /// submission is still being judged. When false, the new judgement runs
+    /// as a non-current candidate until explicitly applied.
     #[serde(default = "default_true")]
     #[schema(default = true)]
     pub apply_immediately: bool,
@@ -207,9 +209,11 @@ pub struct BulkRejudgeRequest {
 
 #[derive(Deserialize, utoipa::ToSchema)]
 pub struct RejudgeRequest {
-    /// When true (default), the new judgement becomes current immediately
-    /// and the submission cache is reset to Pending. When false, the new
-    /// judgement runs as a non-current candidate until explicitly applied.
+    /// When true (default), the new judgement replaces the submission's
+    /// result by itself: once it is final when the submission shows a
+    /// result, which every board reads until then, or at once when the
+    /// submission is still being judged. When false, the new judgement runs
+    /// as a non-current candidate until explicitly applied.
     #[serde(default = "default_true")]
     #[schema(default = true)]
     pub apply_immediately: bool,

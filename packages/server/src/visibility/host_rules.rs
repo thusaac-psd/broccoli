@@ -150,6 +150,47 @@ pub(crate) struct HostScopes {
     /// `contest_id -> whether the subject is registered in it`, for every
     /// contest in `contest_types` when the subject is signed in.
     pub participation: HashMap<i32, bool>,
+    /// `submission_id -> a digest of its row` ([`submission_state`]), for
+    /// every submission the batch resolved.
+    pub submission_states: HashMap<i32, u64>,
+    /// `contest_id -> a digest of its row` ([`contest_state`]), for every
+    /// contest in `contest_types`.
+    pub contest_states: HashMap<i32, u64>,
+}
+
+/// A digest of what a submission row says about its judging: it changes
+/// whenever the submission is queued, judged or rejudged. The source files
+/// and compiler output are left out; they do not change once submitted, or
+/// change with the status.
+pub(crate) fn submission_state(s: &submission::Model) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (s.id, s.user_id, s.problem_id, s.contest_id).hash(&mut h);
+    (&s.contest_type, s.attempt_id, &s.status, &s.verdict).hash(&mut h);
+    (&s.error_code, &s.error_message).hash(&mut h);
+    s.score.map(f64::to_bits).hash(&mut h);
+    (s.time_used, s.memory_used, s.judge_epoch, s.max_judge_epoch).hash(&mut h);
+    (s.created_at, s.judged_at).hash(&mut h);
+    h.finish()
+}
+
+/// A digest of a contest row's schedule and settings: it changes whenever
+/// the contest is edited. The title and description are left out.
+pub(crate) fn contest_state(c: &contest::Model) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (
+        c.id,
+        c.activate_time,
+        c.deactivate_time,
+        c.start_time,
+        c.end_time,
+    )
+        .hash(&mut h);
+    (c.is_public, c.submissions_visible).hash(&mut h);
+    (c.show_compile_output, c.show_participants_list).hash(&mut h);
+    (&c.contest_type, c.updated_at, c.deleted_at).hash(&mut h);
+    h.finish()
 }
 
 /// See the module docs for the rules and the batching strategy. Returns one
@@ -206,6 +247,9 @@ pub(crate) async fn host_decide<C: sea_orm::ConnectionTrait>(
     scopes
         .submission_contest_ids
         .extend(submissions.values().map(|s| (s.id, s.contest_id)));
+    scopes
+        .submission_states
+        .extend(submissions.values().map(|s| (s.id, submission_state(s))));
 
     // Query A: problems referenced by a standalone (`contest_id: None`)
     // problem part - rule 8. Samples and attachments are parts of their
@@ -352,6 +396,9 @@ pub(crate) async fn host_decide<C: sea_orm::ConnectionTrait>(
             .values()
             .map(|c| (c.id, crate::utils::contest::contest_phase(c, now))),
     );
+    scopes
+        .contest_states
+        .extend(contests.values().map(|c| (c.id, contest_state(c))));
 
     // Query 2: `contest_user` membership for this subject, across every
     // contest fetched above. Fetched unconditionally (whenever the subject
@@ -645,24 +692,44 @@ impl BatchFacts<'_> {
     /// The per-element filter over the `replies` array is not a decision
     /// here; see the module docs.
     fn decide_clarification(&self, id: i32) -> Decision {
-        let subject = self.subject;
         let Some(c) = self.clarifications.get(&id) else {
             return Decision::Deny;
         };
-
-        // `subject.user_id.is_some() &&` guards the recipient comparison so an
-        // unauthenticated `Subject` can't spuriously match `None == None` on a
-        // row with no recipient.
-        let is_participant = subject.has_permission(perm::CONTEST_MANAGE)
-            || subject.user_id == Some(c.author_id)
-            || (subject.user_id.is_some() && c.recipient_id == subject.user_id);
-
-        if is_participant || c.is_public {
+        if rule_10_shows(self.subject, c) {
             Decision::Allow
         } else {
             Decision::Deny
         }
     }
+}
+
+/// Rule 10 on one clarification row.
+fn rule_10_shows(subject: &Subject, c: &clarification::Model) -> bool {
+    // `subject.user_id.is_some() &&` guards the recipient comparison so an
+    // unauthenticated `Subject` can't spuriously match `None == None` on a
+    // row with no recipient.
+    subject.has_permission(perm::CONTEST_MANAGE)
+        || subject.user_id == Some(c.author_id)
+        || (subject.user_id.is_some() && c.recipient_id == subject.user_id)
+        || c.is_public
+}
+
+/// Rule 10 as a SQL condition on `clarification`: exactly the rows
+/// [`rule_10_shows`] allows `subject`. A list reads only these and the
+/// kernel then decides each, so a contestant's poll reads the public rows
+/// and their own, never the whole contest's channel (pinned to
+/// `rule_10_shows` by `clarification_list_scope_matches_rule_10`).
+pub(crate) fn clarifications_rule_10_shows(subject: &Subject) -> sea_orm::Condition {
+    if subject.has_permission(perm::CONTEST_MANAGE) {
+        return sea_orm::Condition::all();
+    }
+    let mut shown = sea_orm::Condition::any().add(clarification::Column::IsPublic.eq(true));
+    if let Some(user_id) = subject.user_id {
+        shown = shown
+            .add(clarification::Column::AuthorId.eq(user_id))
+            .add(clarification::Column::RecipientId.eq(user_id));
+    }
+    shown
 }
 
 /// Whether rule 9 ("hidden problem reachable via a contest") may admit a
@@ -1849,5 +1916,107 @@ mod tests {
             decide(&reversed).await,
             vec![Decision::Allow, Decision::Allow, Decision::Deny]
         );
+    }
+
+    /// The list's SQL scope reads exactly the rows rule 10 shows, for every
+    /// kind of viewer and every kind of row: a row the SQL missed would never
+    /// reach the kernel, and a row it let through would read the channel.
+    #[tokio::test]
+    async fn clarification_list_scope_matches_rule_10() {
+        use sea_orm::{ActiveModelTrait, QueryOrder, Set};
+
+        use crate::entity::user;
+
+        let (_pg, db) = crate::test_support::postgres().await;
+        let now = now();
+        let mut users = Vec::new();
+        for name in ["staff", "author", "other"] {
+            let row = user::ActiveModel {
+                username: Set(name.into()),
+                display_name: Set(name.into()),
+                password: Set(Some("x".into())),
+                created_at: Set(now),
+                ..Default::default()
+            }
+            .insert(&db)
+            .await
+            .expect("insert user");
+            users.push(row.id);
+        }
+        let [staff, author, other] = users[..] else {
+            unreachable!("three users")
+        };
+        let contest = contest::ActiveModel {
+            title: Set("Contest".into()),
+            description: Set("desc".into()),
+            start_time: Set(now - chrono::Duration::hours(1)),
+            end_time: Set(now + chrono::Duration::hours(1)),
+            is_public: Set(true),
+            submissions_visible: Set(false),
+            show_compile_output: Set(true),
+            show_participants_list: Set(true),
+            created_at: Set(now),
+            updated_at: Set(now),
+            ..Default::default()
+        }
+        .insert(&db)
+        .await
+        .expect("insert contest");
+
+        // (author, type, recipient, public): every kind of row a contest holds.
+        let rows = [
+            (author, "question", None, false),
+            (other, "question", None, false),
+            (other, "question", None, true),
+            (staff, "direct_message", Some(author), false),
+            (staff, "direct_message", Some(other), false),
+            (staff, "announcement", None, true),
+        ];
+        for (author_id, kind, recipient_id, is_public) in rows {
+            clarification::ActiveModel {
+                contest_id: Set(contest.id),
+                author_id: Set(author_id),
+                content: Set(format!("{kind} by {author_id}")),
+                clarification_type: Set(kind.into()),
+                recipient_id: Set(recipient_id),
+                is_public: Set(is_public),
+                resolved: Set(false),
+                created_at: Set(now),
+                updated_at: Set(now),
+                ..Default::default()
+            }
+            .insert(&db)
+            .await
+            .expect("insert clarification");
+        }
+        let all = clarification::Entity::find()
+            .order_by_asc(clarification::Column::Id)
+            .all(&db)
+            .await
+            .expect("read clarifications");
+
+        let viewers = [
+            ("staff", subject(staff, &[perm::CONTEST_MANAGE])),
+            ("author", subject(author, &[])),
+            ("other participant", subject(other, &[])),
+            ("anonymous", Subject::anonymous()),
+        ];
+        for (name, viewer) in viewers {
+            let scoped: Vec<i32> = clarification::Entity::find()
+                .filter(clarifications_rule_10_shows(&viewer))
+                .order_by_asc(clarification::Column::Id)
+                .all(&db)
+                .await
+                .expect("read scoped clarifications")
+                .into_iter()
+                .map(|c| c.id)
+                .collect();
+            let shown: Vec<i32> = all
+                .iter()
+                .filter(|c| rule_10_shows(&viewer, c))
+                .map(|c| c.id)
+                .collect();
+            assert_eq!(scoped, shown, "{name}");
+        }
     }
 }

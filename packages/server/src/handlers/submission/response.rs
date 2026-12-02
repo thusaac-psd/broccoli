@@ -23,9 +23,8 @@ use crate::state::AppState;
 use crate::utils::contest::compile_output_public;
 use crate::utils::diagnostics::{Diagnostics, is_system_error};
 use crate::utils::judging::files_from_json;
-use crate::utils::test_case_body::{
-    RESPONSE_BODY_PREVIEW_BYTES, read_test_case_body_preview_with_limit,
-};
+use crate::utils::test_case_body::{BodyRead, RESPONSE_BODY_PREVIEW_BYTES, read_stored_body};
+use broccoli_api_types::problem::StoredText;
 use common::Verdict;
 
 pub(super) async fn build_submission_list_items(
@@ -151,6 +150,17 @@ struct ResultRow {
     expected_output_blob_hash: Option<String>,
     /// Rows matching the filter across all pages (`COUNT(*) OVER ()`).
     total: i64,
+}
+
+/// [`output_preview`] of a stored body's text; a body without text stays
+/// as it is.
+fn stored_preview(body: StoredText, full: bool) -> StoredText {
+    match body {
+        StoredText::Text { text } => StoredText::Text {
+            text: output_preview(text, full),
+        },
+        other => other,
+    }
 }
 
 fn output_preview(text: String, full: bool) -> String {
@@ -340,23 +350,19 @@ async fn load_result_page(
         else {
             continue;
         };
-        let input = read_test_case_body_preview_with_limit(
-            input,
-            row.input_blob_hash.as_deref(),
-            blob_store,
-            cap,
-        )
-        .await?;
-        let expected = read_test_case_body_preview_with_limit(
+        let read = BodyRead::Preview { cap };
+        let input =
+            read_stored_body(input, row.input_blob_hash.as_deref(), blob_store, read).await?;
+        let expected = read_stored_body(
             expected,
             row.expected_output_blob_hash.as_deref(),
             blob_store,
-            cap,
+            read,
         )
         .await?;
         io.insert(
             id,
-            (output_preview(input, full), output_preview(expected, full)),
+            (stored_preview(input, full), stored_preview(expected, full)),
         );
     }
     let results = rows
@@ -830,6 +836,7 @@ mod judgement_history_tests {
             error_stands,
             inputs_version: 0,
             judged_on_earlier_inputs: false,
+            apply_when_final: false,
             plugin_epochs: serde_json::json!({}),
             contended_handbacks: 0,
             lost_handbacks: 0,
