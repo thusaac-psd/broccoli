@@ -1,15 +1,21 @@
 import { useApiClient } from '@broccoli/web-sdk/api';
+import { useDebouncedValue } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import {
   Badge,
   Button,
+  Input,
   PaginatedList,
   QueryView,
   useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Pencil, Plus, Trash2, Upload } from 'lucide-react';
-import { useState } from 'react';
+import {
+  keepPreviousData,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
+import { Pencil, Plus, Search, Trash2, Upload } from 'lucide-react';
+import { useCallback, useState } from 'react';
 import { toast } from 'sonner';
 
 import { TestCaseBulkUploadDialog } from '@/features/admin/components/TestCaseBulkUploadDialog';
@@ -20,9 +26,12 @@ import {
 } from '@/features/admin/hooks/test-case-queries';
 import { useTestDataWrite } from '@/features/admin/hooks/use-test-data-write';
 
+/** Test cases on a page of the list. */
+const PER_PAGE = 20;
+
 /**
- * A problem's test cases with their create, edit, bulk upload and delete
- * actions.
+ * A problem's test cases, a page at a time and searchable by label or
+ * description, with their create, edit, bulk upload and delete actions.
  */
 export function TestCaseList({ problemId }: { problemId: number }) {
   const { t } = useTranslation();
@@ -34,15 +43,30 @@ export function TestCaseList({ problemId }: { problemId: number }) {
   const [bulkUploadOpen, setBulkUploadOpen] = useState(false);
   const [editingId, setEditingId] = useState<number | undefined>();
 
+  const [search, setSearch] = useState('');
+  const query = useDebouncedValue(search.trim(), 300);
+  // The page belongs to the search it was chosen in: a new search starts on
+  // the first page.
+  const [paging, setPaging] = useState({ query, page: 1 });
+  const page = paging.query === query ? paging.page : 1;
+  const setPage = useCallback(
+    (next: number) => setPaging({ query, page: next }),
+    [query],
+  );
+
   const testCasesQuery = useQuery({
-    queryKey: testCasesQueryKey(problemId),
+    queryKey: [...testCasesQueryKey(problemId), { page, query }],
     queryFn: async () => {
       const { data, error } = await apiClient.GET('/problems/{id}/test-cases', {
-        params: { path: { id: problemId } },
+        params: {
+          path: { id: problemId },
+          query: { page, per_page: PER_PAGE, search: query || undefined },
+        },
       });
       if (error) throw error;
       return data;
     },
+    placeholderData: keepPreviousData,
   });
 
   function openForm(testCaseId?: number) {
@@ -75,7 +99,18 @@ export function TestCaseList({ problemId }: { problemId: number }) {
 
   return (
     <div className="space-y-3">
-      <div className="flex justify-end gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative mr-auto w-full max-w-xs">
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            type="search"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder={t('admin.testCases.search')}
+            aria-label={t('admin.testCases.search')}
+            className="h-8 pl-8 text-sm"
+          />
+        </div>
         <Button
           type="button"
           size="sm"
@@ -100,16 +135,23 @@ export function TestCaseList({ problemId }: { problemId: number }) {
             </div>
           }
           failure={t('admin.testCases.loadFailed')}
-          isEmpty={(testCases) => testCases.length === 0}
+          isEmpty={(result) => result.pagination.total === 0}
           empty={
             <div className="rounded-md border py-8 text-center text-sm text-muted-foreground">
-              {t('admin.testCases.empty')}
+              {query
+                ? t('admin.testCases.noMatch', { query })
+                : t('admin.testCases.empty')}
             </div>
           }
         >
-          {(testCases) => (
-            <PaginatedList items={testCases} pageSize={20}>
-              {(page) => (
+          {(result) => (
+            <PaginatedList
+              items={result.data}
+              pagination={result.pagination}
+              onPageChange={setPage}
+              loading={testCasesQuery.isPlaceholderData}
+            >
+              {(testCases) => (
                 <div className="overflow-x-auto rounded-md border">
                   <table className="w-full text-sm">
                     <thead>
@@ -136,7 +178,7 @@ export function TestCaseList({ problemId }: { problemId: number }) {
                       </tr>
                     </thead>
                     <tbody>
-                      {page.map((tc) => (
+                      {testCases.map((tc) => (
                         <tr
                           key={tc.id}
                           className="border-b last:border-0 hover:bg-muted/30"

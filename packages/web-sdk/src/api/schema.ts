@@ -2011,7 +2011,7 @@ export interface paths {
     };
     /**
      * List test cases for a problem
-     * @description Returns all test cases for a problem, ordered by position. Requires `problem:create` or `problem:edit` permission. Input and output are truncated to 100-character previews.
+     * @description Returns one page of a problem's test cases, ordered by position, optionally only those whose label or description contains `search` (case-insensitive). Requires `problem:create` or `problem:edit` permission. Input and output are truncated to 100-character previews.
      */
     get: operations['listTestCases'];
     put?: never;
@@ -5846,6 +5846,11 @@ export interface components {
        * @example 10
        */
       score: number;
+    };
+    /** @description One page of a problem's test cases, in position order. */
+    TestCaseListResponse: {
+      data: components['schemas']['TestCaseListItem'][];
+      pagination: components['schemas']['Pagination'];
     };
     TestCaseResponse: {
       /**
@@ -13961,7 +13966,14 @@ export interface operations {
   };
   listTestCases: {
     parameters: {
-      query?: never;
+      query?: {
+        /** @example 1 */
+        page?: number;
+        /** @example 20 */
+        per_page?: number;
+        /** @example large */
+        search?: string;
+      };
       header?: never;
       path: {
         /** @description Problem ID */
@@ -13971,13 +13983,13 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description List of test cases */
+      /** @description One page of test cases */
       200: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          'application/json': components['schemas']['TestCaseListItem'][];
+          'application/json': components['schemas']['TestCaseListResponse'];
         };
       };
       /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
