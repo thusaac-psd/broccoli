@@ -1462,7 +1462,8 @@ async fn icpc_standings_break_a_penalty_tie_by_the_earlier_last_solve() {
     let start = Utc.with_ymd_and_hms(2020, 1, 1, 0, 0, 0).unwrap();
     // (username, [(problem, minute, verdict)]); every team solves both
     // problems for a penalty of 60 minutes.
-    let teams: [(&str, &[(i32, i64, Verdict)]); 4] = [
+    type Team<'a> = (&'a str, &'a [(i32, i64, Verdict)]);
+    let teams: [Team; 4] = [
         // Last solve at 50, the one before at 10.
         (
             "icpc_tie_a",
