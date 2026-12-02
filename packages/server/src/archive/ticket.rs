@@ -3,7 +3,7 @@
 //! itself, streamed, instead of the page holding it in memory.
 //!
 //! A ticket is a token signed with the server's JWT secret whose audience
-//! is [`AUDIENCE`]; an access token has none, so neither passes for the
+//! is `AUDIENCE`; an access token has none, so neither passes for the
 //! other.
 
 use chrono::{DateTime, Duration, Utc};
