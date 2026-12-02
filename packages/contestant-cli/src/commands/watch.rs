@@ -170,7 +170,9 @@ struct AppData {
     contest_title: String,
     /// The contest's timeline, for the header countdown.
     start_time: DateTime<Utc>,
+    /// Its end with its finished pauses, and its pause going on.
     end_time: DateTime<Utc>,
+    paused_since: Option<DateTime<Utc>>,
     /// The server's clock the countdown runs on.
     clock: ServerClock,
     selected_tab: Tab,
@@ -400,7 +402,8 @@ pub fn run(args: WatchArgs) -> anyhow::Result<()> {
         contest_id,
         contest_title: contest.title,
         start_time: contest.start_time,
-        end_time: contest.end_time,
+        end_time: contest.timeline.ends_at,
+        paused_since: contest.timeline.paused_since,
         clock: client.clock().clone(),
         selected_tab: Tab::MySubmissions,
         my_submissions: Vec::new(),
@@ -1153,6 +1156,7 @@ fn find_executable(name: &str) -> Option<std::path::PathBuf> {
 fn header_countdown(
     start: DateTime<Utc>,
     end: DateTime<Utc>,
+    paused_since: Option<DateTime<Utc>>,
     now: Option<DateTime<Utc>>,
 ) -> (String, Color) {
     // Seconds included so the header visibly ticks.
@@ -1168,7 +1172,7 @@ fn header_countdown(
     let Some(now) = now else {
         return (format!("ends {}", local_time(&end)), THEME.muted);
     };
-    match Countdown::at(start, end, now) {
+    match Countdown::at(start, end, paused_since, now) {
         Countdown::StartsIn(span) => (format!("starts in {}", hms(span)), THEME.primary),
         Countdown::EndsIn(span) => {
             let color = match span.num_seconds() {
@@ -1178,6 +1182,7 @@ fn header_countdown(
             };
             (format!("{} remaining", hms(span)), color)
         }
+        Countdown::Paused(span) => (format!("paused, {} left", hms(span)), THEME.warning),
         Countdown::Ended => ("Finished".into(), THEME.muted),
     }
 }
@@ -1334,7 +1339,12 @@ fn render(f: &mut Frame, app: &AppData) {
         ])
         .split(size);
 
-    let (countdown, clock_color) = header_countdown(app.start_time, app.end_time, app.clock.now());
+    let (countdown, clock_color) = header_countdown(
+        app.start_time,
+        app.end_time,
+        app.paused_since,
+        app.clock.now(),
+    );
     let mut header_spans = vec![Span::styled(
         format!(" {} — {} ", app.contest_title, countdown),
         Style::default()
@@ -1795,6 +1805,7 @@ mod tests {
             contest_title: "Test Cup 2026".into(),
             start_time: ts("2026-01-01T00:00:00Z"),
             end_time: ts("2099-01-01T00:00:00Z"),
+            paused_since: None,
             clock: ServerClock::default(),
             selected_tab: Tab::MySubmissions,
             my_submissions: vec![
@@ -2176,7 +2187,7 @@ mod tests {
     #[test]
     fn the_header_counts_down_to_the_start_then_the_end_on_the_server_clock() {
         let (start, end) = (ts("2030-01-01T10:00:00Z"), ts("2030-01-01T15:00:00Z"));
-        let at = |now: &str| header_countdown(start, end, Some(ts(now)));
+        let at = |now: &str| header_countdown(start, end, None, Some(ts(now)));
         assert_eq!(
             at("2030-01-01T09:58:30Z"),
             ("starts in 0h 01m 30s".into(), THEME.primary)
@@ -2193,7 +2204,7 @@ mod tests {
     #[test]
     fn without_a_server_clock_the_header_shows_the_end_time() {
         let end = ts("2030-01-01T15:00:00Z");
-        let (text, _) = header_countdown(ts("2030-01-01T10:00:00Z"), end, None);
+        let (text, _) = header_countdown(ts("2030-01-01T10:00:00Z"), end, None, None);
         assert_eq!(text, format!("ends {}", local_time(&end)));
     }
 

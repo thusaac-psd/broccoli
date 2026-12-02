@@ -15,6 +15,7 @@ import {
   useDeleteContestConfirm,
 } from '@/features/admin/components/AdminContestsTab';
 import { ManageParticipantsDialog } from '@/features/admin/components/ManageParticipantsDialog';
+import { ContestPauseControl } from '@/features/contest/components/ContestPauseControl';
 import { PrewarmDialog } from '@/features/contest/components/PrewarmDialog';
 
 export function ContestAdminActions() {
@@ -53,6 +54,7 @@ export function ContestAdminActions() {
       <p className="text-[10px] font-semibold uppercase tracking-[0.15em] text-muted-foreground mb-2">
         {t('admin.actions')}
       </p>
+      <ContestPauseControl contest={contest} />
       <Slot name="contest.admin.actions" />
       <Button
         variant="ghost"

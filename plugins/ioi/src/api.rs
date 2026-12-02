@@ -38,12 +38,6 @@ use crate::{load_effective_subtasks, load_task_config, load_token_state};
 // doesn't see these as dead code.
 #[cfg(target_arch = "wasm32")]
 #[derive(Deserialize)]
-struct ElapsedMinutes {
-    elapsed_minutes: Option<f64>,
-}
-
-#[cfg(target_arch = "wasm32")]
-#[derive(Deserialize)]
 struct NextRegenAtRow {
     next_regen_at: Option<String>,
 }
@@ -127,18 +121,9 @@ pub(crate) fn handle_use_token(
         ));
     }
 
-    let mut p = Params::new();
-    let sql = format!(
-        "SELECT EXTRACT(EPOCH FROM (NOW() - start_time)) / 60 as elapsed_minutes \
-         FROM contest WHERE id = {}",
-        p.bind(contest_id)
-    );
-    let elapsed_min = host
-        .db
-        .query_one_with_args::<ElapsedMinutes>(&sql, &p.into_args())?
-        .and_then(|r| r.elapsed_minutes)
-        .unwrap_or(0.0)
-        .max(0.0) as u64;
+    // Tokens regenerate on the contest's clock: a pause holds them back.
+    let time = contest::clock(host, contest_id)?;
+    let elapsed_min = (time.now_elapsed_ms().max(0) / 60_000) as u64;
 
     let token_key = format!("tokens:{contest_id}:{user_id}");
     let tokens_config = contest_config.tokens.clone();
@@ -370,18 +355,9 @@ pub(crate) fn handle_token_status(
         };
 
     // Query elapsed minutes for regenerating mode
-    let mut p = Params::new();
-    let sql = format!(
-        "SELECT EXTRACT(EPOCH FROM (NOW() - start_time)) / 60 as elapsed_minutes \
-         FROM contest WHERE id = {}",
-        p.bind(contest_id)
-    );
-    let elapsed_min = host
-        .db
-        .query_one_with_args::<ElapsedMinutes>(&sql, &p.into_args())?
-        .and_then(|r| r.elapsed_minutes)
-        .unwrap_or(0.0)
-        .max(0.0) as u64;
+    // Tokens regenerate on the contest's clock: a pause holds them back.
+    let time = contest::clock(host, contest_id)?;
+    let elapsed_min = (time.now_elapsed_ms().max(0) / 60_000) as u64;
 
     let avail = available_tokens(&contest_config.tokens, &token_state, elapsed_min);
     // Derive total from avail + used to guarantee available <= total
@@ -391,13 +367,12 @@ pub(crate) fn handle_token_status(
     };
     let next_regen_at = match next_regen_elapsed_min(&contest_config.tokens, elapsed_min) {
         Some(next_elapsed_min) => {
+            let at_ms = time.wall_ms(next_elapsed_min as i64 * 60_000);
             let mut p = Params::new();
             let sql = format!(
-                "SELECT TO_CHAR((start_time + make_interval(mins => {})) AT TIME ZONE 'UTC', \
-                 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') as next_regen_at \
-                 FROM contest WHERE id = {}",
-                p.bind(next_elapsed_min),
-                p.bind(contest_id)
+                "SELECT TO_CHAR(TO_TIMESTAMP({}::float8 / 1000) AT TIME ZONE 'UTC', \
+                 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') as next_regen_at",
+                p.bind(at_ms),
             );
             host.db
                 .query_one_with_args::<NextRegenAtRow>(&sql, &p.into_args())?

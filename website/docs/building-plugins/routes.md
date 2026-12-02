@@ -313,3 +313,37 @@ helpers, so every plugin reads them by the same rules:
   host reads it again with the rest. Decide what such an action is offered
   for from what your route says, never from the submission's status: the
   viewer may be reading it withheld.
+
+## Place a submission on the contest's clock
+
+An organizer can pause a running contest. While it is paused the contest's
+clock stands still, so its end, a scoreboard freeze and every submission's
+elapsed time move later by the time it stood paused. Never subtract
+`start_time` yourself; read contest time through the SDK:
+
+- `contest::elapsed_ms_sql("c", "s.created_at")` is the SQL expression of a
+  submission's contest time in milliseconds, with the pauses before it taken
+  out. Select it with `JOIN contest c ON c.id = s.contest_id` wherever you
+  rank, break ties or split at a freeze.
+- `contest::clock(host, contest_id)` reads the contest's clock and the
+  database clock's now in one statement. Its `now_elapsed_ms()` is the
+  contest time now, `clock.duration_ms()` the contest's length, `wall_ms(t)`
+  the instant contest time reaches `t` (where a freeze starts on the wall
+  clock), and `clock.end_at_ms(now)` when the contest ends.
+
+Both follow one rule, `broccoli_server_sdk::types::ContestClock`, which the
+host uses for its own submit window, so a plugin and the host agree to the
+millisecond.
+
+```rust
+let sql = format!(
+    "SELECT s.id, {elapsed} AS elapsed_ms FROM submission s \
+     JOIN contest c ON c.id = s.contest_id WHERE s.contest_id = {id}",
+    elapsed = contest::elapsed_ms_sql("c", "s.created_at"),
+    id = p.bind(contest_id),
+);
+let time = contest::clock(host, contest_id)?;
+let frozen_from_ms = time.clock.duration_ms() - freeze_minutes * 60_000;
+let frozen = time.now_elapsed_ms() >= frozen_from_ms;
+```
+

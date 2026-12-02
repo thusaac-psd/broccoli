@@ -5,17 +5,25 @@ import type { ContestPhase } from './types.ts';
 // When to ask the server about a contest again. The server decides the
 // phase on its own clock; these only decide when to ask.
 
-/**
- * The instant the contest's phase next changes for a contestant, while it is
- * upcoming or running: when to ask the server for its phase again.
- */
-export function nextPhaseChange(contest: {
+/** What the pace of a contest's queries reads of it (`ContestResponse`). */
+export interface ContestPaceInputs {
   phase: ContestPhase;
   start_time: string;
-  end_time: string;
-}): number | null {
+  timeline: { ends_at: string; paused_since?: string | null };
+  plugin_outage?: PluginOutage | null;
+}
+
+/**
+ * The instant the contest's phase next changes for a contestant, while it is
+ * upcoming or running: when to ask the server for its phase again. A paused
+ * contest's end moves with the pause, so none is due until it resumes; the
+ * running poll notices the resume.
+ */
+export function nextPhaseChange(contest: ContestPaceInputs): number | null {
   if (contest.phase === 'upcoming') return Date.parse(contest.start_time);
-  if (contest.phase === 'running') return Date.parse(contest.end_time);
+  if (contest.phase === 'running' && !contest.timeline.paused_since) {
+    return Date.parse(contest.timeline.ends_at);
+  }
   return null;
 }
 
@@ -91,12 +99,7 @@ export const SEAT_PACE: SeatPace = seatPace(Math.random);
  * still fires.
  */
 export function contestPollPace(
-  contest: {
-    phase: ContestPhase;
-    start_time: string;
-    end_time: string;
-    plugin_outage?: PluginOutage | null;
-  },
+  contest: ContestPaceInputs,
   nowMs: number,
   seat: SeatPace = SEAT_PACE,
 ): number | false {

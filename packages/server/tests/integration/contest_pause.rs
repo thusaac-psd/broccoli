@@ -1,0 +1,372 @@
+//! Pausing a running contest: the admin API, its audit record, the submit
+//! gate and the contest's clock as the contest read reports it.
+
+use crate::common::{TestApp, routes};
+use chrono::{DateTime, Duration, Utc};
+use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set};
+use serde_json::json;
+use server::entity::{contest, contest_pause, user};
+
+fn submission_body() -> serde_json::Value {
+    json!({
+        "files": [{"filename": "main.cpp", "content": "int main() {}"}],
+        "language": "cpp",
+    })
+}
+
+fn code_run_body() -> serde_json::Value {
+    json!({
+        "files": [{"filename": "main.cpp", "content": "int main() {}"}],
+        "language": "cpp",
+        "custom_test_cases": [{"input": "1", "expected_output": "1"}],
+    })
+}
+
+fn at_ms(ms: i64) -> DateTime<Utc> {
+    DateTime::from_timestamp_millis(ms).expect("valid instant")
+}
+
+/// A public contest with one problem and one registered contestant,
+/// scheduled `[start_ms, end_ms)` on the platform clock.
+struct Setup {
+    admin: String,
+    contestant: String,
+    contest_id: i32,
+    problem_id: i32,
+}
+
+async fn setup(app: &TestApp, start_ms: i64, end_ms: i64) -> Setup {
+    let admin = app
+        .create_user_with_role("admin1", "pass1234", "admin")
+        .await;
+    let contestant = app.create_authenticated_user("team1", "pass1234").await;
+    let problem_id = app.create_problem(&admin, "Pause Problem").await;
+    let created = app
+        .post_with_token(
+            routes::CONTESTS,
+            &json!({
+                "title": "Paused",
+                "description": "A contest that pauses.",
+                "activate_time": "2020-01-01T00:00:00Z",
+                "start_time": at_ms(start_ms).to_rfc3339(),
+                "end_time": at_ms(end_ms).to_rfc3339(),
+                "is_public": true,
+                "contest_type": "standard",
+            }),
+            &admin,
+        )
+        .await;
+    assert_eq!(created.status, 201, "{}", created.text);
+    let contest_id = created.id();
+    app.add_problem_to_contest(contest_id, problem_id, &admin)
+        .await;
+    app.register_for_contest(contest_id, &contestant).await;
+    Setup {
+        admin,
+        contestant,
+        contest_id,
+        problem_id,
+    }
+}
+
+fn pause_path(contest_id: i32, action: &str) -> String {
+    format!("{}/{contest_id}/{action}", routes::CONTESTS)
+}
+
+async fn record_pause(app: &TestApp, contest_id: i32, from_ms: i64, until_ms: Option<i64>) {
+    contest_pause::ActiveModel {
+        contest_id: Set(contest_id),
+        started_at: Set(at_ms(from_ms)),
+        ended_at: Set(until_ms.map(at_ms)),
+        paused_by: Set(None),
+        resumed_by: Set(None),
+        reason: Set(String::new()),
+        ..Default::default()
+    }
+    .insert(&app.db)
+    .await
+    .expect("record a pause");
+}
+
+const MIN: i64 = 60_000;
+
+#[tokio::test]
+async fn a_contestant_cannot_pause_resume_or_read_the_pauses() {
+    let app = TestApp::spawn().await;
+    let now = app.clock().now_ms().await;
+    let s = setup(&app, now - 60 * MIN, now + 60 * MIN).await;
+    for action in ["pause", "resume"] {
+        let res = app
+            .post_with_token(&pause_path(s.contest_id, action), &json!({}), &s.contestant)
+            .await;
+        assert_eq!(res.status, 403, "{action}: {}", res.text);
+    }
+    let res = app
+        .get_with_token(&pause_path(s.contest_id, "pauses"), &s.contestant)
+        .await;
+    assert_eq!(res.status, 403, "{}", res.text);
+}
+
+#[tokio::test]
+async fn a_pause_blocks_submissions_moves_the_end_and_is_recorded() {
+    let app = TestApp::spawn().await;
+    let now = app.clock().now_ms().await;
+    let end_ms = now + 60 * MIN;
+    let s = setup(&app, now - 60 * MIN, end_ms).await;
+    let submit = routes::contest_problem_submissions(s.contest_id, s.problem_id);
+    let run = routes::contest_problem_code_runs(s.contest_id, s.problem_id);
+
+    let paused = app
+        .post_with_token(
+            &pause_path(s.contest_id, "pause"),
+            &json!({"reason": "Judging outage"}),
+            &s.admin,
+        )
+        .await;
+    assert_eq!(paused.status, 200, "{}", paused.text);
+    assert_eq!(paused.body["phase"], "running", "{}", paused.text);
+    assert!(
+        paused.body["timeline"]["paused_since"].is_string(),
+        "{}",
+        paused.text
+    );
+
+    // A second pause while paused is refused, and the first one stands.
+    let again = app
+        .post_with_token(&pause_path(s.contest_id, "pause"), &json!({}), &s.admin)
+        .await;
+    assert_eq!(again.status, 409, "{}", again.text);
+    assert_eq!(again.body["code"], "CONTEST_ALREADY_PAUSED");
+
+    // Nobody submits or runs code while paused, and the contest reads paused.
+    let res = app
+        .post_with_token(&submit, &submission_body(), &s.contestant)
+        .await;
+    assert_eq!(res.status, 409, "{}", res.text);
+    assert_eq!(res.body["code"], "CONTEST_PAUSED");
+    let res = app
+        .post_with_token(&run, &code_run_body(), &s.contestant)
+        .await;
+    assert_eq!(res.status, 409, "{}", res.text);
+    assert_eq!(res.body["code"], "CONTEST_PAUSED");
+    let read = app
+        .get_with_token(
+            &format!("{}/{}", routes::CONTESTS, s.contest_id),
+            &s.contestant,
+        )
+        .await;
+    assert_eq!(read.status, 200, "{}", read.text);
+    assert_eq!(
+        read.body["timeline"]["paused_since"],
+        paused.body["timeline"]["paused_since"]
+    );
+
+    let resumed = app
+        .post_with_token(&pause_path(s.contest_id, "resume"), &json!({}), &s.admin)
+        .await;
+    assert_eq!(resumed.status, 200, "{}", resumed.text);
+    assert!(
+        resumed.body["timeline"]["paused_since"].is_null(),
+        "{}",
+        resumed.text
+    );
+    let again = app
+        .post_with_token(&pause_path(s.contest_id, "resume"), &json!({}), &s.admin)
+        .await;
+    assert_eq!(again.status, 409, "{}", again.text);
+    assert_eq!(again.body["code"], "CONTEST_NOT_PAUSED");
+
+    // The record names who paused and resumed, and why.
+    let pauses = app
+        .get_with_token(&pause_path(s.contest_id, "pauses"), &s.admin)
+        .await;
+    assert_eq!(pauses.status, 200, "{}", pauses.text);
+    let rows = pauses.body.as_array().expect("an array");
+    assert_eq!(rows.len(), 1, "{}", pauses.text);
+    let admin_id = user::Entity::find()
+        .filter(user::Column::Username.eq("admin1"))
+        .one(&app.db)
+        .await
+        .unwrap()
+        .expect("the admin")
+        .id;
+    assert_eq!(rows[0]["paused_by"], admin_id);
+    assert_eq!(rows[0]["resumed_by"], admin_id);
+    assert_eq!(rows[0]["reason"], "Judging outage");
+
+    // The end moves by exactly the time the contest stood paused, and the
+    // contest row's copy of its pauses agrees with the record.
+    let started: DateTime<Utc> = rows[0]["started_at"].as_str().unwrap().parse().unwrap();
+    let ended: DateTime<Utc> = rows[0]["ended_at"].as_str().unwrap().parse().unwrap();
+    let ends_at: DateTime<Utc> = resumed.body["timeline"]["ends_at"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert_eq!(ends_at, at_ms(end_ms) + (ended - started));
+    let row = contest::Entity::find_by_id(s.contest_id)
+        .one(&app.db)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        serde_json::to_value(&row.pauses).unwrap(),
+        json!([{
+            "started_ms": started.timestamp_millis(),
+            "ended_ms": ended.timestamp_millis(),
+        }])
+    );
+
+    // Submissions open again.
+    let res = app
+        .post_with_token(&submit, &submission_body(), &s.contestant)
+        .await;
+    assert_eq!(res.status, 201, "{}", res.text);
+}
+
+#[tokio::test]
+async fn only_a_running_contest_pauses() {
+    let app = TestApp::spawn().await;
+    let now = app.clock().now_ms().await;
+    let upcoming = setup(&app, now + 60 * MIN, now + 120 * MIN).await;
+    let res = app
+        .post_with_token(
+            &pause_path(upcoming.contest_id, "pause"),
+            &json!({}),
+            &upcoming.admin,
+        )
+        .await;
+    assert_eq!(res.status, 409, "{}", res.text);
+    assert_eq!(res.body["code"], "CONTEST_NOT_RUNNING");
+
+    let mut ended: contest::ActiveModel = contest::Entity::find_by_id(upcoming.contest_id)
+        .one(&app.db)
+        .await
+        .unwrap()
+        .unwrap()
+        .into();
+    ended.start_time = Set(at_ms(now - 120 * MIN));
+    ended.end_time = Set(at_ms(now - 60 * MIN));
+    ended.update(&app.db).await.unwrap();
+    let res = app
+        .post_with_token(
+            &pause_path(upcoming.contest_id, "pause"),
+            &json!({}),
+            &upcoming.admin,
+        )
+        .await;
+    assert_eq!(res.status, 409, "{}", res.text);
+    assert_eq!(res.body["code"], "CONTEST_NOT_RUNNING");
+}
+
+#[tokio::test]
+async fn the_database_refuses_a_second_open_pause_and_a_pause_that_ends_before_it_starts() {
+    let app = TestApp::spawn().await;
+    let now = app.clock().now_ms().await;
+    let s = setup(&app, now - 60 * MIN, now + 60 * MIN).await;
+    record_pause(&app, s.contest_id, now - 10 * MIN, None).await;
+    let second = contest_pause::ActiveModel {
+        contest_id: Set(s.contest_id),
+        started_at: Set(at_ms(now - 5 * MIN)),
+        ended_at: Set(None),
+        reason: Set(String::new()),
+        ..Default::default()
+    }
+    .insert(&app.db)
+    .await;
+    assert!(second.is_err(), "a second open pause: {second:?}");
+    let backwards = contest_pause::ActiveModel {
+        contest_id: Set(s.contest_id),
+        started_at: Set(at_ms(now - 20 * MIN)),
+        ended_at: Set(Some(at_ms(now - 30 * MIN))),
+        reason: Set(String::new()),
+        ..Default::default()
+    }
+    .insert(&app.db)
+    .await;
+    assert!(
+        backwards.is_err(),
+        "a pause ending before it starts: {backwards:?}"
+    );
+}
+
+/// A contest paused near its scheduled end keeps running past it while
+/// paused, takes no submission then, and after the resume takes them until
+/// its moved end, and none after.
+#[tokio::test]
+async fn a_pause_across_the_scheduled_end_carries_the_window_past_it() {
+    let app = TestApp::spawn().await;
+    let now = app.clock().now_ms().await;
+    // Scheduled to end a minute ago; paused 30 minutes ago and still paused.
+    // The contestant registered before the scheduled end.
+    let end_ms = now - MIN;
+    let s = setup(&app, now - 120 * MIN, now + 60 * MIN).await;
+    record_pause(&app, s.contest_id, now - 30 * MIN, None).await;
+    let mut row: contest::ActiveModel = contest::Entity::find_by_id(s.contest_id)
+        .one(&app.db)
+        .await
+        .unwrap()
+        .unwrap()
+        .into();
+    row.end_time = Set(at_ms(end_ms));
+    row.update(&app.db).await.unwrap();
+    let submit = routes::contest_problem_submissions(s.contest_id, s.problem_id);
+    let read_path = format!("{}/{}", routes::CONTESTS, s.contest_id);
+
+    let read = app.get_with_token(&read_path, &s.contestant).await;
+    assert_eq!(read.body["phase"], "running", "{}", read.text);
+    let res = app
+        .post_with_token(&submit, &submission_body(), &s.contestant)
+        .await;
+    assert_eq!(res.status, 409, "{}", res.text);
+    assert_eq!(res.body["code"], "CONTEST_PAUSED");
+
+    // Resumed 5 minutes ago after 25 minutes: 29 minutes were left at the
+    // pause, so the contest ends 24 minutes from now.
+    let mut open: contest_pause::ActiveModel = contest_pause::Entity::find()
+        .one(&app.db)
+        .await
+        .unwrap()
+        .unwrap()
+        .into();
+    open.ended_at = Set(Some(at_ms(now - 5 * MIN)));
+    open.update(&app.db).await.unwrap();
+    let read = app.get_with_token(&read_path, &s.contestant).await;
+    assert_eq!(read.body["phase"], "running", "{}", read.text);
+    let ends_at: DateTime<Utc> = read.body["timeline"]["ends_at"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert_eq!(ends_at, at_ms(end_ms) + Duration::minutes(25));
+    let res = app
+        .post_with_token(&submit, &submission_body(), &s.contestant)
+        .await;
+    assert_eq!(res.status, 201, "{}", res.text);
+    // A resubmission inside the moved window is taken too.
+    let res = app
+        .post_with_token(&submit, &submission_body(), &s.contestant)
+        .await;
+    assert_eq!(res.status, 201, "{}", res.text);
+
+    // Had the pause been 30 seconds, the moved end would be 30 seconds ago.
+    let mut short: contest_pause::ActiveModel = contest_pause::Entity::find()
+        .one(&app.db)
+        .await
+        .unwrap()
+        .unwrap()
+        .into();
+    short.ended_at = Set(Some(at_ms(now - 30 * MIN + 30_000)));
+    short.update(&app.db).await.unwrap();
+    let read = app.get_with_token(&read_path, &s.contestant).await;
+    assert_eq!(read.body["phase"], "ended", "{}", read.text);
+    let res = app
+        .post_with_token(&submit, &submission_body(), &s.contestant)
+        .await;
+    assert_eq!(res.status, 400, "{}", res.text);
+    assert!(
+        res.body["message"].as_str().unwrap().contains("ended"),
+        "{}",
+        res.text
+    );
+}

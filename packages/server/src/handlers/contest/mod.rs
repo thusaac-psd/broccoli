@@ -61,10 +61,12 @@ use crate::utils::soft_delete::SoftDeletable;
 use crate::visibility::{Action, Resource, Subject, VisibilityKernel};
 
 mod participants;
+mod pauses;
 mod problems;
 mod samples;
 
 pub use participants::*;
+pub use pauses::*;
 pub use problems::*;
 pub use samples::*;
 

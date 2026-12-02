@@ -43,8 +43,8 @@ import { SubmitClosureNotice } from '@/features/contest/components/PluginOutageN
 import { useContestInfo } from '@/features/contest/hooks/use-contest-info';
 import { useContestProblems } from '@/features/contest/hooks/use-contest-problems';
 import { useProblemLanguages } from '@/features/problem/hooks/use-supported-languages';
-import { useRestoreSubmissionScroll } from '@/features/submission/hooks/use-submission-navigation';
 import { submitInFlight } from '@/features/submission/hooks/submission-entries';
+import { useRestoreSubmissionScroll } from '@/features/submission/hooks/use-submission-navigation';
 import { useSubmissions } from '@/features/submission/hooks/use-submissions';
 
 import { fetchProblem, fetchSampleCase } from '../api/problem-scope';
@@ -434,11 +434,15 @@ export default function ProblemView({
   const latestEntry = submissions.submissionEntries[0] ?? null;
   const latestSubmission = latestEntry?.submission ?? null;
   const isSubmitting = submissions.isAnySubmitting;
-  // The server refuses a contest submission after the contest's end unless
-  // the viewer manages the contest.
+  // The server refuses a contest submission after the contest's end, or
+  // while it is paused, unless the viewer manages the contest.
+  const gatedByContest =
+    !!contest && !user?.permissions.includes(CONTEST_MANAGE);
+  const submitPaused = gatedByContest && !!contest?.timeline.paused_since;
+  // A pause moves the end with it, so it ends only once resumed.
   const submitEndsAt =
-    contest && !user?.permissions.includes(CONTEST_MANAGE)
-      ? Date.parse(contest.end_time)
+    gatedByContest && contest && !submitPaused
+      ? Date.parse(contest.timeline.ends_at)
       : null;
   const canEdit = !!user && user.permissions.includes(PROBLEM_EDIT);
 
@@ -512,6 +516,7 @@ export default function ProblemView({
     <SubmitGatingProvider>
       <ProblemLoadedGate loaded={!!problem} />
       <ContestEndedGate endsAt={submitEndsAt} />
+      <ContestPausedGate paused={submitPaused} />
       <SubmitInFlightGate
         inFlight={submitInFlight(submissions.submissionEntries)}
       />
@@ -613,6 +618,17 @@ function ContestEndedGate({ endsAt }: { endsAt: number | null }) {
     'contest-ended',
     ended,
     ended ? t('problem.contestEnded') : undefined,
+  );
+  return null;
+}
+
+/** Closes Submit while the contest is paused, saying why. */
+function ContestPausedGate({ paused }: { paused: boolean }) {
+  const { t } = useTranslation();
+  useSubmitGate(
+    'contest-paused',
+    paused,
+    paused ? t('problem.contestPaused') : undefined,
   );
   return null;
 }

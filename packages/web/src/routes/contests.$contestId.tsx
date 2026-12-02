@@ -2,6 +2,7 @@ import { Slot } from '@broccoli/web-sdk/slot';
 import { Outlet, useParams } from 'react-router';
 
 import { ClarificationNotices } from '@/features/clarification/components/ClarificationNotices';
+import { ContestPausedBanner } from '@/features/contest/components/ContestPausedBanner';
 import { ContestSlotProvider } from '@/features/contest/components/ContestSlotProvider';
 import { contestPageTitle, type RouteHandle } from '@/lib/route-title';
 
@@ -18,6 +19,7 @@ export default function ContestLayout() {
   return (
     <ContestSlotProvider contestId={id}>
       <ClarificationNotices contestId={id} />
+      <ContestPausedBanner contestId={id} />
       <Slot name="contest.layout" className="flex min-h-0 flex-1 flex-col">
         <Outlet />
       </Slot>

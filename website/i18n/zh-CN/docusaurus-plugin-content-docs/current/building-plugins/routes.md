@@ -187,3 +187,25 @@ PluginHttpResponse::refuse(413, Refusal::TooManyPages, "too long")
 - `contest::results_may_change(host, contest_id, phase)` 说明排行榜是否仍可能改变：比赛进行中，或仍有提交在评测。请把它作为排行榜的 `live` 返回，Web SDK 的 `liveBoardPace` 会据此安排排行榜的刷新节奏。
 - `visibility::hide_outcome()` 是向查看者隐藏提交全部结果的可见性决定，与封榜或不显示任何信息的反馈级别一样。此后每个客户端都把该提交读作已隐藏，而不会读作已评测却没有结果。
 - 改变查看者能看到提交哪些内容的插件操作（例如解锁隐藏结果的令牌），在完成后调用 Web SDK 的 `announceSubmissionVisibilityChange(submissionId)`。宿主随后在应用的每个已打开标签页中重新读取该提交的每个视图，包括因结果被隐藏而停止刷新的视图。插件自己的查询若其结果取决于查看者能看到的内容（令牌数量、得分明细、按令牌提交计分的排行榜），其查询键取自 `submissionViewKeys.plugin(pluginId, ...)`，宿主会一并重新读取。请根据你的路由给出的信息决定为哪些提交提供此类操作，而不要根据提交的状态：查看者读到的可能是已隐藏的状态。
+
+## 把提交放到比赛时钟上
+
+组织者可以暂停进行中的比赛。比赛暂停期间，比赛时钟停止走动，因此比赛的结束时间、封榜以及每个提交的已用时间都会顺延暂停的时长。不要自己减去 `start_time`，请通过 SDK 读取比赛时间：
+
+- `contest::elapsed_ms_sql("c", "s.created_at")` 是提交的比赛时间（毫秒）的 SQL 表达式，已扣除此前的暂停。凡是排名、比较先后或按封榜划分提交的地方，都在 `JOIN contest c ON c.id = s.contest_id` 下选取它。
+- `contest::clock(host, contest_id)` 用一条语句读取比赛时钟和数据库时钟的当前时间。其 `now_elapsed_ms()` 是当前的比赛时间，`clock.duration_ms()` 是比赛时长，`wall_ms(t)` 是比赛时间到达 `t` 的时刻（即封榜在挂钟上的开始时刻），`clock.end_at_ms(now)` 是比赛的结束时刻。
+
+两者遵循同一条规则 `broccoli_server_sdk::types::ContestClock`，宿主自己的提交窗口也使用它，因此插件与宿主的结果精确到毫秒一致。
+
+```rust
+let sql = format!(
+    "SELECT s.id, {elapsed} AS elapsed_ms FROM submission s \
+     JOIN contest c ON c.id = s.contest_id WHERE s.contest_id = {id}",
+    elapsed = contest::elapsed_ms_sql("c", "s.created_at"),
+    id = p.bind(contest_id),
+);
+let time = contest::clock(host, contest_id)?;
+let frozen_from_ms = time.clock.duration_ms() - freeze_minutes * 60_000;
+let frozen = time.now_elapsed_ms() >= frozen_from_ms;
+```
+

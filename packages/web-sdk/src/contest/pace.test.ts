@@ -17,6 +17,7 @@ import {
 const times = {
   start_time: '2026-01-02T00:00:00Z',
   end_time: '2026-01-02T05:00:00Z',
+  timeline: { ends_at: '2026-01-02T05:00:00Z', paused_since: null },
 };
 
 test('the phase changes next at the start, then at the end', () => {
@@ -126,7 +127,7 @@ test('a live board asks at its seat pace, and stops with its contest once it is 
   const ended = {
     phase: 'ended' as const,
     start_time: new Date(0).toISOString(),
-    end_time: new Date(1_000).toISOString(),
+    timeline: { ends_at: new Date(1_000).toISOString(), paused_since: null },
   };
   const slow = { ...seatPace(() => 1), phaseOffsetMs: 0 };
   assert.equal(
@@ -138,4 +139,23 @@ test('a live board asks at its seat pace, and stops with its contest once it is 
     LIVE_BOARD_POLL_MS * 1.25,
   );
   assert.equal(liveBoardPace(ended, false, 10_000, slow), false);
+});
+
+test('a pause moves the end, and a paused contest has no end due', () => {
+  const resumed = {
+    ...times,
+    phase: 'running',
+    timeline: { ends_at: '2026-01-02T05:20:00Z', paused_since: null },
+  } as const;
+  assert.equal(nextPhaseChange(resumed), Date.parse('2026-01-02T05:20:00Z'));
+  const paused = {
+    ...resumed,
+    timeline: { ...resumed.timeline, paused_since: '2026-01-02T04:50:00Z' },
+  } as const;
+  assert.equal(nextPhaseChange(paused), null);
+  // Still asked about at the running pace, so the resume shows.
+  assert.equal(
+    contestPollPace(paused, Date.parse('2026-01-02T05:30:00Z'), seat(0)),
+    60_000,
+  );
 });

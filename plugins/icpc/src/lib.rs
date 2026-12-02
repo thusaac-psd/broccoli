@@ -81,13 +81,14 @@ fn current_submissions_sql(contest_id_placeholder: &str, user_filter: &str) -> S
     format!(
         "SELECT s.id AS submission_id, s.user_id, s.problem_id, \
                 s.status::text AS status, s.verdict::text AS verdict, \
-                EXTRACT(EPOCH FROM (s.created_at - c.start_time)) * 1000 AS elapsed_ms \
+                {elapsed} AS elapsed_ms \
          FROM submission s \
          JOIN contest c ON c.id = s.contest_id \
          JOIN contest_problem cp ON cp.contest_id = s.contest_id \
           AND cp.problem_id = s.problem_id \
          WHERE s.contest_id = {contest_id_placeholder} \
            AND {standing}{user_filter}",
+        elapsed = broccoli_server_sdk::contest::elapsed_ms_sql("c", "s.created_at"),
         standing = broccoli_server_sdk::contest::standing_result("s"),
     )
 }
@@ -790,6 +791,21 @@ struct SubmissionFreezeRow {
     submission_elapsed_ms: Option<f64>,
 }
 
+/// The columns of [`SubmissionFreezeRow`]: elapsed times on the contest's
+/// clock, so a pause moves them as it moves the board's.
+#[cfg(any(target_arch = "wasm32", test))]
+fn submission_freeze_columns() -> String {
+    use broccoli_server_sdk::contest::elapsed_ms_sql;
+    format!(
+        "EXTRACT(EPOCH FROM c.start_time) * 1000 AS start_epoch_ms, \
+         EXTRACT(EPOCH FROM (c.end_time - c.start_time)) * 1000 AS duration_ms, \
+         {} AS now_elapsed_ms, \
+         {} AS submission_elapsed_ms",
+        elapsed_ms_sql("c", "NOW()"),
+        elapsed_ms_sql("c", "s.created_at"),
+    )
+}
+
 #[cfg(target_arch = "wasm32")]
 #[plugin_fn]
 pub fn decide_visibility(input: String) -> FnResult<String> {
@@ -820,10 +836,7 @@ fn decide_visibility_decisions(
         host,
         req,
         "icpc",
-        "EXTRACT(EPOCH FROM c.start_time) * 1000 AS start_epoch_ms, \
-         EXTRACT(EPOCH FROM (c.end_time - c.start_time)) * 1000 AS duration_ms, \
-         EXTRACT(EPOCH FROM (NOW() - c.start_time)) * 1000 AS now_elapsed_ms, \
-         EXTRACT(EPOCH FROM (s.created_at - c.start_time)) * 1000 AS submission_elapsed_ms",
+        &submission_freeze_columns(),
         &hidden,
         |contest_ids| {
             let mut configs: HashMap<i32, ContestConfig> = HashMap::new();
@@ -1074,40 +1087,25 @@ pub fn api_reveal(input: String) -> FnResult<String> {
     run_api_handler(&input, handle_reveal)
 }
 
-/// A contest's clock, in ms: its start as an epoch, its length, and the time
-/// elapsed since it started. `now_elapsed_ms` is computed the same way as a
-/// submission's `elapsed_ms` (float epoch * 1000, truncated) so the freeze
-/// boundary compares like-with-like; it is non-negative in the 'during'/'after'
-/// phases.
+/// A contest's clock, in ms: its start as an epoch, its length, the contest
+/// time now (pauses taken out, as for every submission's `elapsed_ms`, so the
+/// freeze boundary compares like with like), and the clock itself.
 #[cfg(target_arch = "wasm32")]
 struct ContestTimes {
     start_epoch_ms: i64,
     duration_ms: i64,
     now_elapsed_ms: i64,
+    time: contest::ContestTime,
 }
 
 #[cfg(target_arch = "wasm32")]
 fn query_contest_times(host: &Host, contest_id: i32) -> Result<ContestTimes, ApiError> {
-    #[derive(Deserialize)]
-    struct Row {
-        start_epoch_ms: Option<f64>,
-        duration_ms: Option<f64>,
-        now_elapsed_ms: Option<f64>,
-    }
-    let mut p = Params::new();
-    let sql = format!(
-        "SELECT EXTRACT(EPOCH FROM start_time) * 1000 AS start_epoch_ms, \
-                EXTRACT(EPOCH FROM (end_time - start_time)) * 1000 AS duration_ms, \
-                EXTRACT(EPOCH FROM (NOW() - start_time)) * 1000 AS now_elapsed_ms \
-         FROM contest WHERE id = {}",
-        p.bind(contest_id)
-    );
-    let row: Option<Row> = host.db.query_one_with_args(&sql, &p.into_args())?;
-    let ms = |f: fn(&Row) -> Option<f64>| row.as_ref().and_then(f).unwrap_or(0.0) as i64;
+    let time = contest::clock(host, contest_id)?;
     Ok(ContestTimes {
-        start_epoch_ms: ms(|r| r.start_epoch_ms),
-        duration_ms: ms(|r| r.duration_ms),
-        now_elapsed_ms: ms(|r| r.now_elapsed_ms),
+        start_epoch_ms: time.clock.start_ms,
+        duration_ms: time.clock.duration_ms(),
+        now_elapsed_ms: time.now_elapsed_ms(),
+        time,
     })
 }
 
@@ -1197,7 +1195,7 @@ fn handle_standings(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
     // ends, the board unfreezes for everyone. A storage read error is swallowed
     // to "not revealed": fail frozen, never accidentally unfreeze.
     let freeze_possible = config.freeze_minutes > 0 && (phase == "during" || phase == "after");
-    let (revealed, start_epoch_ms, duration_ms, now_elapsed_ms) = if freeze_possible {
+    let (revealed, time, duration_ms, now_elapsed_ms) = if freeze_possible {
         let times = query_contest_times(host, contest_id)?;
         let record = host.storage.get_one(&reveal_key(contest_id)).ok().flatten();
         let window = FreezeWindow::current(
@@ -1207,12 +1205,12 @@ fn handle_standings(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
         );
         (
             is_revealed(record.as_deref(), window),
-            times.start_epoch_ms,
+            Some(times.time),
             times.duration_ms,
             times.now_elapsed_ms,
         )
     } else {
-        (false, 0, 0, 0)
+        (false, None, 0, 0)
     };
     let fview = freeze_view(
         config.freeze_minutes,
@@ -1428,8 +1426,9 @@ fn handle_standings(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
             "can_reveal": fview.can_reveal,
             // On an organizer's live board while contestants read a frozen
             // one: when (epoch milliseconds) their board froze.
-            "contestants_frozen_since_ms": fview.live_over_freeze.then(|| {
-                start_epoch_ms + freeze_window_start_ms(config.freeze_minutes, duration_ms)
+            // On the contest's clock: a pause before the freeze moves it.
+            "contestants_frozen_since_ms": time.filter(|_| fview.live_over_freeze).map(|time| {
+                time.wall_ms(freeze_window_start_ms(config.freeze_minutes, duration_ms))
             }),
             "penalty_minutes": config.penalty_minutes,
             "problem_labels": problem_labels,
