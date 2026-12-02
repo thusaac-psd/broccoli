@@ -16,8 +16,8 @@ use crate::extractors::auth::AuthUser;
 use crate::extractors::query::AppQuery;
 use crate::models::shared::{PageWindow, Pagination};
 use crate::models::system::{
-    IncompatibleWorker, QueueInfo, QueueState, QueuesResponse, ServerReadiness,
-    SystemListQuery, SystemOverviewResponse, WorkerInfo, WorkersResponse,
+    IncompatibleWorker, QueueInfo, QueueState, QueuesResponse, ServerReadiness, SystemListQuery,
+    SystemOverviewResponse, WorkerInfo, WorkersResponse,
 };
 use crate::state::AppState;
 

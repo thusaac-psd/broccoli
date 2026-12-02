@@ -270,7 +270,10 @@ mod worker_liveness {
         };
 
         let page = app
-            .get_with_token(&format!("{}?per_page=2&page=2", routes::SYSTEM_WORKERS), &admin)
+            .get_with_token(
+                &format!("{}?per_page=2&page=2", routes::SYSTEM_WORKERS),
+                &admin,
+            )
             .await;
         assert_eq!(page.status, 200, "{}", page.text);
         assert_eq!(ids(&page, "workers"), ["w3", "w4"]);
