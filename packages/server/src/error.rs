@@ -989,6 +989,7 @@ mod tests {
             AppError::DatabaseUnavailable,
             AppError::DatabaseBusy,
             AppError::QueueUnavailable,
+            AppError::LiveUpdatesOff,
         ];
         let mut answered = std::collections::BTreeSet::new();
         for answer in answers {
