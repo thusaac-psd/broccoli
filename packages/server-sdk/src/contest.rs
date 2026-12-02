@@ -232,16 +232,16 @@ impl ContestTime {
     /// The contest time every contestant's own clock has passed now, however
     /// late they started: the contest time now less the largest start offset.
     /// A result ranked on contest time (a first solve) that no later starter
-    /// can still beat is one at or before it. Read it from [`clock`], whose
-    /// clock is the contest's own.
+    /// can still beat is one at or before it. Read it from `clock` (a `guest`
+    /// feature function), whose clock is the contest's own.
     pub fn settled_elapsed_ms(&self) -> i64 {
         self.now_elapsed_ms() - self.latest_start_offset_ms
     }
 
     /// Whether now is inside the clock's window: from its start up to its
-    /// end as moved by the pauses so far. On a [`participant_clock`] this is
-    /// the contestant's own window, which can close while the contest's
-    /// phase still runs for a later starter.
+    /// end as moved by the pauses so far. On `participant_clock`'s answer (a
+    /// `guest` feature function) this is the contestant's own window, which
+    /// can close while the contest's phase still runs for a later starter.
     pub fn within_window(&self) -> bool {
         self.clock.start_ms <= self.now_ms && self.now_ms < self.clock.end_at_ms(self.now_ms)
     }
