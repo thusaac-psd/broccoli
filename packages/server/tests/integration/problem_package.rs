@@ -387,3 +387,121 @@ async fn only_a_problem_creator_stages_packages_and_only_zip_archives() {
         .await;
     assert_eq!(res.status, 404, "{}", res.text);
 }
+
+/// Imports `preview`'s package with no choices but the practice rules.
+async fn import(app: &TestApp, token: &str, preview: &Value) -> crate::common::TestResponse {
+    app.post_with_token(
+        &routes::problem_package_import(preview["package"].as_str().unwrap()),
+        &json!({"default_contest_type": "standard"}),
+        token,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn a_staged_package_is_only_its_stager_s() {
+    let (app, admin) = app().await;
+    let other = app
+        .create_user_with_role("pkg_admin_2", "password123", "admin")
+        .await;
+    let preview = stage(&app, &admin, package(&plan())).await;
+    let name = preview["package"].as_str().unwrap();
+
+    // Another setter cannot read or import it by its name, nor any stored
+    // archive by its bare content hash.
+    let res = app
+        .get_with_token(&routes::problem_package(name), &other)
+        .await;
+    assert_eq!(res.status, 404, "{}", res.text);
+    assert_eq!(import(&app, &other, &preview).await.status, 404);
+    let hash = name.split('.').next().unwrap();
+    let res = app
+        .get_with_token(&routes::problem_package(hash), &admin)
+        .await;
+    assert_eq!(res.status, 404, "{}", res.text);
+
+    let res = app
+        .get_with_token(&routes::problem_package(name), &admin)
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+}
+
+#[tokio::test]
+async fn a_package_without_a_statement_imports() {
+    let (app, admin) = app().await;
+    let mut plan = plan();
+    plan["statements"] = json!([]);
+    let preview = stage(&app, &admin, package(&plan)).await;
+    assert_eq!(preview["importable"], true, "{preview}");
+    let res = import(&app, &admin, &preview).await;
+    assert_eq!(res.status, 201, "{}", res.text);
+    assert_eq!(res.body["title"], "Fallback");
+    assert!(!res.body["content"].as_str().unwrap().trim().is_empty());
+}
+
+#[tokio::test]
+async fn limits_beyond_the_server_s_are_brought_within_them() {
+    let (app, admin) = app().await;
+    let mut plan = plan();
+    plan["time_limit_ms"] = json!(60_000);
+    plan["memory_limit_kb"] = json!(2_097_152);
+    let preview = stage(&app, &admin, package(&plan)).await;
+    assert_eq!(preview["importable"], true, "{preview}");
+    assert_eq!(preview["time_limit_ms"], 30_000, "{preview}");
+    assert_eq!(preview["memory_limit_kb"], 1_048_576, "{preview}");
+    let keys = note_keys(&preview);
+    assert!(
+        keys.contains(&"packageImport.note.timeLimitLowered"),
+        "{keys:?}"
+    );
+    assert!(
+        keys.contains(&"packageImport.note.memoryLimitLowered"),
+        "{keys:?}"
+    );
+    let res = import(&app, &admin, &preview).await;
+    assert_eq!(res.status, 201, "{}", res.text);
+    assert_eq!(res.body["time_limit"], 30_000);
+    assert_eq!(res.body["memory_limit"], 1_048_576);
+}
+
+#[tokio::test]
+async fn two_files_under_one_name_cannot_import() {
+    let (app, admin) = app().await;
+    let mut plan = plan();
+    plan["attachments"] = json!([
+        {"path": "img/pic.png", "filename": "pic.png"},
+        {"path": "grader.h", "filename": "pic.png"}
+    ]);
+    plan["additional_files"] = json!([
+        {"path": "grader.h", "language": "cpp", "filename": "grader.h"},
+        {"path": "texts/source.txt", "language": "cpp", "filename": "grader.h"},
+        {"path": "grader.h", "language": "no such language!", "filename": "x.h"}
+    ]);
+    let preview = stage(&app, &admin, package(&plan)).await;
+    assert_eq!(preview["importable"], false, "{preview}");
+    let keys = note_keys(&preview);
+    assert_eq!(
+        keys.iter()
+            .filter(|k| **k == "packageImport.note.duplicateFilename")
+            .count(),
+        2,
+        "{keys:?}"
+    );
+    assert!(keys.contains(&"packageImport.note.badLanguage"), "{keys:?}");
+    assert_eq!(import(&app, &admin, &preview).await.status, 400);
+}
+
+#[tokio::test]
+async fn statement_links_replace_only_the_file_they_name() {
+    let (app, admin) = app().await;
+    let mut plan = plan();
+    plan["statements"] = json!([
+        {"language": "en", "title": "Sum", "content": "![a](package:img/pic.png) ![b](package:img/pic.png.bak)"}
+    ]);
+    let preview = stage(&app, &admin, package(&plan)).await;
+    let res = import(&app, &admin, &preview).await;
+    assert_eq!(res.status, 201, "{}", res.text);
+    let content = res.body["content"].as_str().unwrap();
+    assert!(content.contains("](package:img/pic.png.bak)"), "{content}");
+    assert!(!content.contains("](package:img/pic.png)"), "{content}");
+}

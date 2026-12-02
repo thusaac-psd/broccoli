@@ -380,17 +380,24 @@ pub fn check_known_key(
     )))
 }
 
+/// The most a problem's statement may hold, in bytes.
+pub const MAX_CONTENT_BYTES: usize = 1_000_000;
+/// The time limits a problem may have, in milliseconds.
+pub const TIME_LIMIT_MS: std::ops::RangeInclusive<i32> = 1..=30_000;
+/// The memory limits a problem may have, in KiB.
+pub const MEMORY_LIMIT_KB: std::ops::RangeInclusive<i32> = 1..=1_048_576;
+
 pub fn validate_create_problem(req: &CreateProblemRequest) -> Result<(), AppError> {
     validate_title(&req.title)?;
-    if req.content.trim().is_empty() || req.content.len() > 1_000_000 {
+    if req.content.trim().is_empty() || req.content.len() > MAX_CONTENT_BYTES {
         return Err(AppError::Validation(
             "Content must be non-empty and at most 1MB".into(),
         ));
     }
-    if !(1..=30000).contains(&req.time_limit) {
+    if !TIME_LIMIT_MS.contains(&req.time_limit) {
         return Err(AppError::Validation("Time limit must be 1-30000 ms".into()));
     }
-    if !(1..=1_048_576).contains(&req.memory_limit) {
+    if !MEMORY_LIMIT_KB.contains(&req.memory_limit) {
         return Err(AppError::Validation(
             "Memory limit must be 1-1048576 KB".into(),
         ));
@@ -403,19 +410,19 @@ pub fn validate_update_problem(req: &UpdateProblemRequest) -> Result<(), AppErro
         validate_title(title)?;
     }
     if let Some(ref content) = req.content
-        && (content.trim().is_empty() || content.len() > 1_000_000)
+        && (content.trim().is_empty() || content.len() > MAX_CONTENT_BYTES)
     {
         return Err(AppError::Validation(
             "Content must be non-empty and at most 1MB".into(),
         ));
     }
     if let Some(tl) = req.time_limit
-        && !(1..=30000).contains(&tl)
+        && !TIME_LIMIT_MS.contains(&tl)
     {
         return Err(AppError::Validation("Time limit must be 1-30000 ms".into()));
     }
     if let Some(ml) = req.memory_limit
-        && !(1..=1_048_576).contains(&ml)
+        && !MEMORY_LIMIT_KB.contains(&ml)
     {
         return Err(AppError::Validation(
             "Memory limit must be 1-1048576 KB".into(),

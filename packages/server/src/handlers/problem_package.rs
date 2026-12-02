@@ -28,9 +28,9 @@ pub fn stage_body_limit() -> usize {
     LARGE_UPLOAD_LIMIT_BYTES
 }
 
-fn staged(package: &str) -> Result<ContentHash, AppError> {
-    ContentHash::from_hex(package)
-        .map_err(|_| AppError::NotFound("No package is staged under this name".into()))
+fn staged(state: &AppState, auth_user: &AuthUser, package: &str) -> Result<ContentHash, AppError> {
+    packages::staged_hash(state, auth_user.user_id, package)
+        .ok_or_else(|| AppError::NotFound("No package is staged under this name".into()))
 }
 
 #[utoipa::path(
@@ -95,7 +95,10 @@ pub async fn stage_package(
     let (_, analysis) = packages::analyze(&state, package, query.format.as_deref()).await?;
     Ok((
         StatusCode::CREATED,
-        Json(packages::preview(&hash, &analysis)),
+        Json(packages::preview(
+            packages::staged_name(&state, auth_user.user_id, &hash),
+            &analysis,
+        )),
     ))
 }
 
@@ -124,10 +127,11 @@ pub async fn preview_package(
     AppQuery(query): AppQuery<PackageFormatQuery>,
 ) -> Result<Json<PackagePreview>, AppError> {
     auth_user.require_permission(perm::PROBLEM_CREATE)?;
-    let hash = staged(&package)?;
+    let name = package;
+    let hash = staged(&state, &auth_user, &name)?;
     let package = packages::open_staged(&state, &hash).await?;
     let (_, analysis) = packages::analyze(&state, package, query.format.as_deref()).await?;
-    Ok(Json(packages::preview(&hash, &analysis)))
+    Ok(Json(packages::preview(name, &analysis)))
 }
 
 #[utoipa::path(
@@ -156,7 +160,7 @@ pub async fn import_package(
     AppJson(payload): AppJson<ImportPackageRequest>,
 ) -> Result<impl IntoResponse, AppError> {
     auth_user.require_permission(perm::PROBLEM_CREATE)?;
-    let hash = staged(&package)?;
+    let hash = staged(&state, &auth_user, &package)?;
     let package = packages::open_staged(&state, &hash).await?;
     let (package, analysis) = packages::analyze(&state, package, payload.format.as_deref()).await?;
     let model = packages::import(

@@ -67,6 +67,40 @@ const DEFAULT_TIME_LIMIT_MS: i32 = 1000;
 /// A memory limit when the package states none, in KiB.
 const DEFAULT_MEMORY_LIMIT_KB: i32 = 262_144;
 
+/// The name a staged package goes by for the setter who staged it: its
+/// content hash and a MAC binding that hash to them. Preview and import
+/// accept only a name made for the caller, so nobody reads or imports an
+/// archive they did not stage, whatever hashes they know.
+pub(crate) fn staged_name(state: &AppState, user_id: i32, hash: &ContentHash) -> String {
+    let hex = hash.to_hex();
+    use hmac::Mac;
+    let mac = staged_mac(state, user_id, &hex).finalize().into_bytes();
+    format!("{hex}.{}", hex::encode(&mac[..16]))
+}
+
+/// The package `name` names, when it was made for `user_id`.
+pub(crate) fn staged_hash(state: &AppState, user_id: i32, name: &str) -> Option<ContentHash> {
+    use hmac::Mac;
+    let (hex, mac) = name.split_once('.')?;
+    let mac = hex::decode(mac).ok()?;
+    staged_mac(state, user_id, hex)
+        .verify_truncated_left(&mac)
+        .ok()?;
+    ContentHash::from_hex(hex).ok()
+}
+
+fn staged_mac(state: &AppState, user_id: i32, hex: &str) -> hmac::Hmac<sha2::Sha256> {
+    use hmac::Mac;
+    let mut mac =
+        hmac::Hmac::<sha2::Sha256>::new_from_slice(state.config.auth.jwt_secret.as_bytes())
+            .expect("HMAC takes any key length");
+    mac.update(b"problem-package\0");
+    mac.update(user_id.to_string().as_bytes());
+    mac.update(b"\0");
+    mac.update(hex.as_bytes());
+    mac
+}
+
 /// One package format a plugin this server serves reads.
 #[derive(Debug, Clone)]
 pub(crate) struct Format {
@@ -198,6 +232,11 @@ impl Package {
 
     fn has(&self, path: &str) -> bool {
         self.files.contains_key(path)
+    }
+
+    /// The unpacked size of `path`, when the package holds it.
+    fn size(&self, path: &str) -> Option<u64> {
+        self.files.get(path).map(|(_, size)| *size)
     }
 
     fn listing(&self) -> Vec<PackageEntry> {
@@ -458,7 +497,7 @@ pub(crate) async fn analyze(
             );
             AppError::from(e)
         })?;
-    let plan: PackagePlan = serde_json::from_slice(&output).map_err(|e| {
+    let mut plan: PackagePlan = serde_json::from_slice(&output).map_err(|e| {
         plugin_core::guest_log::about(
             &format.plugin_id,
             "A package analyze call answered a malformed plan",
@@ -487,6 +526,7 @@ pub(crate) async fn analyze(
             message: note.message.clone(),
         });
     }
+    within_limits(&mut plan, &mut notes);
     let applied = check_plan(state, &package, &plan, &mut notes).await?;
     notes.sort_by_key(|note| std::cmp::Reverse(note.level));
     Ok((
@@ -499,6 +539,48 @@ pub(crate) async fn analyze(
             applied,
         },
     ))
+}
+
+/// Brings the plan's limits within the ones a problem may have, noting each
+/// it changes: a package's limits are its judge's, and a limit beyond this
+/// server's is the nearest one it allows.
+fn within_limits(plan: &mut PackagePlan, notes: &mut Vec<PackageNoteView>) {
+    let mut bound = |value: &mut Option<i32>,
+                     range: std::ops::RangeInclusive<i32>,
+                     (raised, lowered): (&str, &str),
+                     unit: &str| {
+        let Some(limit) = *value else { return };
+        let within = limit.clamp(*range.start(), *range.end());
+        if within != limit {
+            let code = if within > limit { raised } else { lowered };
+            *value = Some(within);
+            notes.push(with(
+                with(
+                    host_note(
+                        PackageNoteLevel::Warning,
+                        code,
+                        format!("The package's limit of {limit} {unit} becomes {within} {unit}, the nearest this server allows"),
+                    ),
+                    "limit",
+                    limit,
+                ),
+                "allowed",
+                within,
+            ));
+        }
+    };
+    bound(
+        &mut plan.time_limit_ms,
+        crate::models::problem::TIME_LIMIT_MS,
+        ("timeLimitRaised", "timeLimitLowered"),
+        "ms",
+    );
+    bound(
+        &mut plan.memory_limit_kb,
+        crate::models::problem::MEMORY_LIMIT_KB,
+        ("memoryLimitRaised", "memoryLimitLowered"),
+        "KiB",
+    );
 }
 
 /// Checks `plan` against the package and the plugins this server serves,
@@ -598,6 +680,87 @@ async fn check_plan(
                 ),
                 "filename",
                 &file.filename,
+            ));
+        }
+    }
+
+    for statement in &plan.statements {
+        if statement.content.len() > crate::models::problem::MAX_CONTENT_BYTES {
+            notes.push(with(
+                host_note(
+                    PackageNoteLevel::Error,
+                    "statementTooLarge",
+                    format!("The '{}' statement is larger than 1 MB", statement.language),
+                ),
+                "language",
+                &statement.language,
+            ));
+        }
+    }
+    // Two files under one name would be refused by the database once the
+    // problem's rows are written: the preview says so first.
+    let mut names = BTreeSet::new();
+    let mut duplicate = |scope: &str, filename: &str, notes: &mut Vec<PackageNoteView>| {
+        if !names.insert((scope.to_string(), filename.to_string())) {
+            notes.push(with(
+                host_note(
+                    PackageNoteLevel::Error,
+                    "duplicateFilename",
+                    format!("Two files are named '{filename}'"),
+                ),
+                "filename",
+                filename,
+            ));
+        }
+    };
+    for file in &plan.attachments {
+        duplicate("attachment", &file.filename, notes);
+    }
+    for file in &plan.checker_source {
+        duplicate("checker", &file.filename, notes);
+    }
+    for file in &plan.additional_files {
+        let path = validate_virtual_path(&file.filename).unwrap_or_else(|_| file.filename.clone());
+        duplicate(&format!("additional:{}", file.language), &path, notes);
+    }
+    let mut languages = BTreeSet::new();
+    for file in &plan.additional_files {
+        if crate::handlers::additional_file::validate_language_code(&file.language).is_err()
+            && languages.insert(file.language.clone())
+        {
+            notes.push(with(
+                host_note(
+                    PackageNoteLevel::Error,
+                    "badLanguage",
+                    format!("'{}' is not a language code", file.language),
+                ),
+                "language",
+                &file.language,
+            ));
+        }
+    }
+    // The texts the import reads whole: a checker's source and the files a
+    // setting takes as text.
+    let mut texts: BTreeSet<&str> = plan
+        .checker_source
+        .iter()
+        .map(|f| f.path.as_str())
+        .collect();
+    for config in &plan.configs {
+        visit_texts(&config.config, &mut |path| {
+            texts.insert(path);
+        });
+    }
+    for path in texts {
+        if package.size(path).is_some_and(|size| size > MAX_TEXT_BYTES) {
+            notes.push(with(
+                host_note(
+                    PackageNoteLevel::Error,
+                    "fileTooLarge",
+                    format!("'{path}' is larger than the 4 MB a text the import reads may be"),
+                ),
+                "path",
+                path,
             ));
         }
     }
@@ -747,6 +910,21 @@ fn package_file(value: &serde_json::Value) -> Option<(FileUse, &str)> {
     Some((kind, path.as_str()?))
 }
 
+/// Calls `visit` with each package file a config value takes as text.
+fn visit_texts<'a>(value: &'a serde_json::Value, visit: &mut impl FnMut(&'a str)) {
+    if let Some((kind, path)) = package_file(value) {
+        if kind == FileUse::Text {
+            visit(path);
+        }
+        return;
+    }
+    match value {
+        serde_json::Value::Array(items) => items.iter().for_each(|v| visit_texts(v, visit)),
+        serde_json::Value::Object(map) => map.values().for_each(|v| visit_texts(v, visit)),
+        _ => {}
+    }
+}
+
 fn visit_package_files(value: &serde_json::Value, visit: &mut impl FnMut(&str)) {
     if let Some((_, path)) = package_file(value) {
         visit(path);
@@ -787,7 +965,7 @@ fn substitute_package_files(
 }
 
 /// The preview of `analysis` of the package staged as `hash`.
-pub(crate) fn preview(hash: &ContentHash, analysis: &Analysis) -> PackagePreview {
+pub(crate) fn preview(name: String, analysis: &Analysis) -> PackagePreview {
     let plan = &analysis.plan;
     let mut groups: Vec<PackageTestGroupView> = Vec::new();
     for test in &plan.tests {
@@ -808,7 +986,7 @@ pub(crate) fn preview(hash: &ContentHash, analysis: &Analysis) -> PackagePreview
         group.score += i64::from(test.score);
     }
     PackagePreview {
-        package: hash.to_hex(),
+        package: name,
         format: analysis.format.as_ref().map(Format::as_ref),
         candidates: analysis.candidates.iter().map(Format::as_ref).collect(),
         title: plan.title.clone(),
@@ -877,6 +1055,27 @@ pub(crate) struct ImportChoices {
 
 /// The stored path an attachment's URL names, as the problem page links it
 /// (`scopeAttachmentUrl` in the web app).
+/// `content` with each link to package file `path` (`package:<path>`)
+/// pointing at `url`. A link ends where a Markdown or HTML link does, so a
+/// link to `a.png` leaves one to `a.png.bak` alone.
+fn replace_package_link(content: &str, path: &str, url: &str) -> String {
+    let link = format!("{PACKAGE_LINK_SCHEME}{path}");
+    let mut out = String::with_capacity(content.len());
+    let mut rest = content;
+    while let Some(at) = rest.find(&link) {
+        let after = &rest[at + link.len()..];
+        let ends = after
+            .chars()
+            .next()
+            .is_none_or(|c| c == ')' || c == '"' || c == '\'' || c == '>' || c.is_whitespace());
+        out.push_str(&rest[..at]);
+        out.push_str(if ends { url } else { &link });
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
 fn attachment_url(problem_id: i32, attachment: Uuid) -> String {
     use crate::routes::{API_PATH, V1_PATH};
     format!("{API_PATH}{V1_PATH}/problems/{problem_id}/attachments/{attachment}")
@@ -910,7 +1109,12 @@ pub(crate) async fn import(
         .filter(|t| !t.is_empty())
         .unwrap_or(plan.title.trim())
         .to_string();
-    let content = chosen.map(|s| s.content.clone()).unwrap_or_default();
+    // A problem holds a statement; a package without one starts with its
+    // title, for the setter to write the rest in the editor.
+    let content = chosen
+        .map(|s| s.content.clone())
+        .filter(|c| !c.trim().is_empty())
+        .unwrap_or_else(|| format!("# {title}"));
     let problem_type = plan
         .problem_type
         .clone()
@@ -1083,10 +1287,7 @@ pub(crate) async fn import(
         }
         .insert(db)
         .await?;
-        content = content.replace(
-            &format!("{PACKAGE_LINK_SCHEME}{}", file.path),
-            &attachment_url(model.id, id),
-        );
+        content = replace_package_link(&content, &file.path, &attachment_url(model.id, id));
     }
     for file in &plan.additional_files {
         let (hash, size) = stored.next().expect("one stored file per additional file");
