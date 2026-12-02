@@ -1,6 +1,25 @@
+//! A sandbox of plain host processes, for machines without isolate and for
+//! tests. It runs each step in a directory of its own, with only the
+//! environment its rules name, ends every process of the step's process
+//! group with it, and charges it CPU time as isolate does, with two gaps it
+//! does not close:
+//!
+//! - A step is charged its main process's CPU time and that of the children
+//!   that process waited for. isolate charges the whole control group, so a
+//!   child the step leaves running, or one it never waits for, costs the step
+//!   CPU time only on isolate.
+//! - A process that leaves the step's process group (`setsid`) outlives the
+//!   step here; isolate ends every process of the box.
+//!
+//! It enforces only a step's wall-clock limit, never its CPU time or memory
+//! limit, so what needs those is judged on isolate (the corpus rows marked
+//! `isolate = true`).
+
 use super::capture::{INLINE_OUTPUT_PREVIEW_BYTES, read_text_preview, text_preview_from_bytes};
 use super::error::SandboxError;
-use super::{DirectoryRule, ExecutionResult, RunOptions, SandboxManager, SandboxStatus};
+use super::{
+    DirectoryRule, EnvRule, ExecutionResult, RunOptions, SandboxManager, SandboxStatus, Stop,
+};
 use async_trait::async_trait;
 use std::collections::HashMap;
 use std::fs::OpenOptions;
@@ -40,6 +59,95 @@ where
         }
     }
     preview
+}
+
+/// The default environment of a step that names no rules, as isolate gives
+/// it: `PATH`, never the worker's own variables (its secrets among them).
+const DEFAULT_PATH: &str = "/usr/local/bin:/usr/bin:/bin";
+
+/// Gives `command` the environment `rules` describe and nothing else, as
+/// isolate does.
+fn apply_env_rules(command: &mut Command, rules: &[EnvRule]) {
+    command.env_clear();
+    if rules.is_empty() {
+        command.env("PATH", DEFAULT_PATH);
+        return;
+    }
+    for rule in rules {
+        match rule {
+            EnvRule::Inherit(name) => {
+                if let Some(value) = std::env::var_os(name) {
+                    command.env(name, value);
+                }
+            }
+            EnvRule::Set(name, value) => {
+                command.env(name, value);
+            }
+            EnvRule::FullEnv => {
+                command.envs(std::env::vars_os());
+            }
+        }
+    }
+}
+
+/// Waits for `child` to exit and returns its status with the CPU time it
+/// was charged, as isolate charges a step: its own user and system time and
+/// that of the children it waited for, read from its process entry after it
+/// exits and before it is reaped. `None` where the host keeps no such entry.
+async fn wait_charging_cpu(
+    child: &mut tokio::process::Child,
+) -> std::io::Result<(std::process::ExitStatus, Option<f64>)> {
+    #[cfg(target_os = "linux")]
+    if let Some(pid) = child.id() {
+        let exited = tokio::task::spawn_blocking(move || {
+            loop {
+                let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+                // WNOWAIT leaves the exited child to `child.wait()` below.
+                let rc = unsafe {
+                    libc::waitid(libc::P_PID, pid, &mut info, libc::WEXITED | libc::WNOWAIT)
+                };
+                if rc == 0
+                    || std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted
+                {
+                    return rc == 0;
+                }
+            }
+        })
+        .await
+        .unwrap_or(false);
+        let cpu = if exited { cpu_seconds(pid) } else { None };
+        return Ok((child.wait().await?, cpu));
+    }
+    Ok((child.wait().await?, None))
+}
+
+/// The CPU time `/proc/<pid>/stat` charges an exited process: its user and
+/// system time and its waited-for children's.
+#[cfg(target_os = "linux")]
+fn cpu_seconds(pid: u32) -> Option<f64> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    // The fields after the parenthesised command name, from `state` on.
+    let fields: Vec<&str> = stat.get(stat.rfind(')')? + 2..)?.split(' ').collect();
+    let ticks: u64 = [11, 12, 13, 14]
+        .iter()
+        .map(|&i| fields.get(i)?.parse::<u64>().ok())
+        .sum::<Option<u64>>()?;
+    let per_second = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
+    (per_second > 0).then(|| ticks as f64 / per_second as f64)
+}
+
+/// Kills every process left in the process group a step's main process led.
+fn end_process_group(group: Option<u32>) {
+    #[cfg(unix)]
+    if let Some(group) = group.and_then(|g| i32::try_from(g).ok()) {
+        // SAFETY: `killpg` only sends a signal; a group already gone is
+        // ESRCH, which is fine.
+        unsafe {
+            libc::killpg(group, libc::SIGKILL);
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = group;
 }
 
 #[derive(Debug, Clone)]
@@ -156,16 +264,46 @@ impl MockSandboxManager {
         stream_name: &str,
     ) -> Result<std::fs::File, SandboxError> {
         if Self::is_fifo(path) {
-            return OpenOptions::new()
-                .read(true)
-                .write(true)
-                .open(path)
-                .map_err(|err| {
-                    SandboxError::Execution(format!(
-                        "failed to open {stream_name} pipe {}: {err}",
-                        path.display()
-                    ))
-                });
+            // Write-only, as isolate opens it: a read end of its own would
+            // keep the program from ever seeing EPIPE once its reader has
+            // gone. Opened without blocking (the worker's keep-alive is the
+            // reader it needs), then made blocking for the program.
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                use std::os::unix::io::AsRawFd;
+
+                let file = OpenOptions::new()
+                    .write(true)
+                    .custom_flags(libc::O_NONBLOCK)
+                    .open(path)
+                    .map_err(|err| {
+                        SandboxError::Execution(format!(
+                            "failed to open {stream_name} pipe {}: {err}",
+                            path.display()
+                        ))
+                    })?;
+                let fd = file.as_raw_fd();
+                // SAFETY: `fd` is a valid open descriptor owned by `file`.
+                let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+                if flags < 0
+                    || unsafe { libc::fcntl(fd, libc::F_SETFL, flags & !libc::O_NONBLOCK) } < 0
+                {
+                    return Err(SandboxError::Execution(format!(
+                        "failed to make {stream_name} pipe {} blocking: {}",
+                        path.display(),
+                        std::io::Error::last_os_error()
+                    )));
+                }
+                return Ok(file);
+            }
+            #[cfg(not(unix))]
+            return OpenOptions::new().write(true).open(path).map_err(|err| {
+                SandboxError::Execution(format!(
+                    "failed to open {stream_name} pipe {}: {err}",
+                    path.display()
+                ))
+            });
         }
 
         std::fs::File::create(path).map_err(|err| {
@@ -439,16 +577,21 @@ impl SandboxManager for MockSandboxManager {
         Ok(())
     }
 
-    async fn execute(
+    async fn execute_until(
         &self,
         box_id: &str,
         argv: Vec<String>,
         run_options: &RunOptions,
+        mut stop: Stop,
     ) -> Result<ExecutionResult, SandboxError> {
         if argv.is_empty() {
             return Err(SandboxError::Execution(
                 "mock sandbox requires at least one argv element".to_string(),
             ));
+        }
+        // The arbiter ended before this step started: it never runs.
+        if stop.is_requested() {
+            return Ok(super::stopped_before_it_ran());
         }
 
         Self::check_program_in_box(&argv[0], &run_options.directory_rules)?;
@@ -477,6 +620,7 @@ impl SandboxManager for MockSandboxManager {
         let mut command = Command::new(&rewritten_argv[0]);
         command.args(rewritten_argv.iter().skip(1));
         command.current_dir(&sandbox_path);
+        apply_env_rules(&mut command, &run_options.env_rules);
 
         Self::apply_directory_rules(&sandbox_path, &run_options.directory_rules).await?;
 
@@ -518,10 +662,16 @@ impl SandboxManager for MockSandboxManager {
             command.stderr(Stdio::piped());
         }
 
+        // Each step runs in its own process group, which ends with the step
+        // (see `end_process_group`), as isolate ends every process of a box.
+        #[cfg(unix)]
+        command.process_group(0);
+
         let start = Instant::now();
         let mut child = command.spawn().map_err(|err| {
             SandboxError::Execution(format!("failed to spawn mock sandbox process: {err}"))
         })?;
+        let group = child.id();
 
         let piped_stdout_handle = child.stdout.take();
         let piped_stderr_handle = child.stderr.take();
@@ -536,27 +686,58 @@ impl SandboxManager for MockSandboxManager {
                 .map(|t| (t * 1.5).max(t + 5.0))
         });
 
-        let (timed_out, exit_status) = if let Some(limit) = time_limit_secs {
-            let timeout_dur = Duration::from_secs_f64(limit);
-            tokio::select! {
-                result = child.wait() => {
-                    let status = result.map_err(|err| {
-                        SandboxError::Execution(format!("failed to wait mock sandbox process: {err}"))
-                    })?;
-                    (false, status)
-                }
-                _ = tokio::time::sleep(timeout_dur) => {
-                    let _ = child.kill().await;
-                    let _ = child.wait().await;
-                    (true, std::process::ExitStatus::default())
-                }
+        let timeout_dur = time_limit_secs.map(Duration::from_secs_f64);
+        let mut stopped = false;
+        let mut cpu_time = None;
+        // `biased`: a program that has already ended is reported as it ended,
+        // never as timed out or stopped.
+        let (timed_out, exit_status) = tokio::select! {
+            biased;
+            result = wait_charging_cpu(&mut child) => {
+                let (status, cpu) = result.map_err(|err| {
+                    SandboxError::Execution(format!("failed to wait mock sandbox process: {err}"))
+                })?;
+                cpu_time = cpu;
+                (false, status)
             }
-        } else {
-            let status = child.wait().await.map_err(|err| {
-                SandboxError::Execution(format!("failed to wait mock sandbox process: {err}"))
-            })?;
-            (false, status)
+            _ = async {
+                match timeout_dur {
+                    Some(limit) => tokio::time::sleep(limit).await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                end_process_group(group);
+                let _ = child.kill().await;
+                let _ = child.wait().await;
+                (true, std::process::ExitStatus::default())
+            }
+            _ = stop.requested() => {
+                end_process_group(group);
+                let _ = child.kill().await;
+                let (status, cpu) = wait_charging_cpu(&mut child)
+                    .await
+                    .map_err(|err| {
+                        SandboxError::Execution(format!(
+                            "failed to wait mock sandbox process: {err}"
+                        ))
+                    })?;
+                cpu_time = cpu;
+                // A program that ended on its own before the kill reached it
+                // is reported as it ended.
+                #[cfg(unix)]
+                {
+                    stopped = status.signal() == Some(libc::SIGKILL);
+                }
+                #[cfg(not(unix))]
+                {
+                    stopped = true;
+                }
+                (false, status)
+            }
         };
+        // Whatever the step forked ends with it, so nothing it left behind
+        // holds its pipes open.
+        end_process_group(group);
 
         let elapsed = start.elapsed().as_secs_f64();
 
@@ -629,12 +810,17 @@ impl SandboxManager for MockSandboxManager {
         Ok(ExecutionResult {
             exit_code,
             signal,
-            time_used: elapsed,
+            time_used: cpu_time.unwrap_or(elapsed),
             wall_time_used: elapsed,
             memory_used: None,
             killed: timed_out || signal.is_some(),
             cg_oom_killed: false,
-            sandbox_status: SandboxStatus::from_isolate(&status),
+            // The mock enforces only the wall clock.
+            sandbox_status: if timed_out {
+                SandboxStatus::WallTimedOut
+            } else {
+                SandboxStatus::from_isolate(&status, "")
+            },
             status,
             message: if timed_out {
                 "wall-time limit exceeded".to_string()
@@ -645,6 +831,9 @@ impl SandboxManager for MockSandboxManager {
             },
             stdout,
             stderr,
+            stopped,
+            reader_finished: false,
+            start_failure: None,
         })
     }
 }
@@ -680,6 +869,132 @@ mod tests {
         manager.remove_sandbox("nul-test").await.unwrap();
 
         assert_eq!(result.stdout, "a\0b");
+    }
+
+    /// Like isolate, a step sees only the environment its rules give it, never
+    /// the worker's: `PATH` alone when it names none.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_step_sees_only_the_environment_its_rules_give_it() {
+        let manager = MockSandboxManager::new(std::env::temp_dir().join(format!(
+            "broccoli-mock-sandbox-env-test-{}",
+            std::process::id()
+        )));
+        manager.create_sandbox(Some("env-test")).await.unwrap();
+        let print = |rules: Vec<EnvRule>| RunOptions {
+            env_rules: rules,
+            ..RunOptions::default()
+        };
+        let argv = vec![
+            "/bin/sh".to_string(),
+            "-c".to_string(),
+            "printf '%s|%s|%s' \"$PATH\" \"${HOME-unset}\" \"${BROCCOLI_MOCK_SET-unset}\""
+                .to_string(),
+        ];
+
+        let bare = manager
+            .execute("env-test", argv.clone(), &print(vec![]))
+            .await
+            .unwrap();
+        let set = manager
+            .execute(
+                "env-test",
+                argv,
+                &print(vec![
+                    EnvRule::Set("PATH".into(), "/bin".into()),
+                    EnvRule::Set("BROCCOLI_MOCK_SET".into(), "yes".into()),
+                ]),
+            )
+            .await
+            .unwrap();
+        manager.remove_sandbox("env-test").await.unwrap();
+
+        assert_eq!(bare.stdout, "/usr/local/bin:/usr/bin:/bin|unset|unset");
+        assert_eq!(set.stdout, "/bin|unset|yes");
+    }
+
+    /// Like isolate, the mock charges a step its own CPU time, never the
+    /// time it spent waiting: an interactive program blocked on its peer is
+    /// charged only what it computed, so a time limit judges the program,
+    /// not the load on the host.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_step_is_charged_its_own_cpu_time_not_its_wall_time() {
+        let manager = MockSandboxManager::new(std::env::temp_dir().join(format!(
+            "broccoli-mock-sandbox-cpu-test-{}",
+            std::process::id()
+        )));
+        manager.create_sandbox(Some("cpu-test")).await.unwrap();
+        let options = RunOptions::default();
+        let run = |script: &str| {
+            manager.execute(
+                "cpu-test",
+                vec!["/bin/sh".to_string(), "-c".to_string(), script.to_string()],
+                &options,
+            )
+        };
+
+        let waits = run("sleep 1").await.unwrap();
+        let computes = run("i=0; while [ $i -lt 300000 ]; do i=$((i+1)); done")
+            .await
+            .unwrap();
+        manager.remove_sandbox("cpu-test").await.unwrap();
+
+        assert!(waits.wall_time_used >= 1.0, "{waits:?}");
+        assert!(
+            waits.time_used < 0.5,
+            "a sleeping step is charged {}",
+            waits.time_used
+        );
+        assert!(computes.time_used > 0.0, "{computes:?}");
+        assert!(
+            computes.time_used <= computes.wall_time_used + 0.05,
+            "{computes:?}"
+        );
+    }
+
+    /// Like isolate, which kills every process of a box once its main
+    /// process ends, the mock ends a step's whole process group: a child the
+    /// step forked never outlives it, so a child holding the step's output
+    /// open cannot keep the step from finishing.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_child_the_step_forked_ends_with_the_step() {
+        let manager = MockSandboxManager::new(std::env::temp_dir().join(format!(
+            "broccoli-mock-sandbox-fork-test-{}",
+            std::process::id()
+        )));
+        let dir = manager.create_sandbox(Some("fork-test")).await.unwrap();
+
+        let result = tokio::time::timeout(
+            Duration::from_secs(60),
+            manager.execute(
+                "fork-test",
+                vec![
+                    "/bin/sh".to_string(),
+                    "-c".to_string(),
+                    "sleep 1000 & echo $! > child.pid; echo done".to_string(),
+                ],
+                &RunOptions::default(),
+            ),
+        )
+        .await
+        .expect("the step finishes while its child would sleep on")
+        .unwrap();
+        let pid: i32 = std::fs::read_to_string(dir.join("child.pid"))
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        manager.remove_sandbox("fork-test").await.unwrap();
+
+        assert_eq!(result.stdout, "done\n");
+        // Killed, the child is gone or a zombie its new parent has yet to reap.
+        let state = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+        let running = state
+            .rsplit_once(") ")
+            .is_some_and(|(_, rest)| !rest.starts_with('Z'));
+        assert!(!running, "the forked child outlived its step: {state}");
     }
 
     /// A host path isolate never sees fails the step under the mock too,

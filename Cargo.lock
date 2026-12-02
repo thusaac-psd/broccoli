@@ -1340,11 +1340,13 @@ dependencies = [
  "plugin-e2e-support",
  "reqwest",
  "sea-orm",
+ "serde",
  "serde_json",
  "server",
  "tempfile",
  "test-support",
  "tokio",
+ "toml 0.9.12+spec-1.1.0",
  "zip",
 ]
 

@@ -38,6 +38,7 @@ use tokio::task::JoinHandle;
 use worker::consumer::Settlement;
 use worker::models::operation::OperationTaskExecutor;
 use worker::models::operation::executor::{PlatformTools, derived_tools_dir};
+use worker::models::operation::sandbox::BOX_SYSTEM_DIRS;
 use worker::models::operation::sandbox::isolate::IsolateSandboxManager;
 use worker::models::operation::sandbox::mock::MockSandboxManager;
 
@@ -72,6 +73,29 @@ pub fn repo_root() -> PathBuf {
 // ---------------------------------------------------------------------------
 // Sandbox backend
 // ---------------------------------------------------------------------------
+
+/// Whether a program at `path` on this host runs in a sandbox box: it and
+/// every symlink on the way to it lie in the host directories a box sees
+/// ([`BOX_SYSTEM_DIRS`]), since the box resolves the links itself.
+pub fn runs_in_a_box(path: &Path) -> bool {
+    let seen = |path: &Path| BOX_SYSTEM_DIRS.iter().any(|dir| path.starts_with(dir));
+    let mut path = path.to_path_buf();
+    for _ in 0..40 {
+        if !seen(&path) {
+            return false;
+        }
+        match std::fs::read_link(&path) {
+            Ok(target) => {
+                path = match path.parent() {
+                    Some(parent) => parent.join(target),
+                    None => target,
+                }
+            }
+            Err(_) => return path.exists(),
+        }
+    }
+    false
+}
 
 /// The sandbox the in-process workers judge in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

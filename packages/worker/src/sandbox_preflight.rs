@@ -303,11 +303,12 @@ mod tests {
             Ok(())
         }
 
-        async fn execute(
+        async fn execute_until(
             &self,
             box_id: &str,
             _argv: Vec<String>,
             _run_options: &crate::models::operation::sandbox::RunOptions,
+            _stop: crate::models::operation::sandbox::Stop,
         ) -> Result<
             crate::models::operation::sandbox::ExecutionResult,
             crate::models::operation::sandbox::error::SandboxError,

@@ -222,6 +222,7 @@ mod tests {
             depends_on: vec![],
             cache: None,
             mounts: vec![],
+            start_failure: None,
         };
         assert_eq!(step_kind(&step), "compile");
 
