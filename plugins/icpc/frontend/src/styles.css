@@ -172,11 +172,15 @@
   background-size: 200% 200% !important;
 }
 @keyframes icpc-rays {
+  from {
+    transform: translate(-50%, -50%) rotate(0deg);
+  }
   to {
     transform: translate(-50%, -50%) rotate(360deg);
   }
 }
 .icpc-rays {
+  transform: translate(-50%, -50%);
   -webkit-mask-image: radial-gradient(closest-side, black, transparent);
   mask-image: radial-gradient(closest-side, black, transparent);
   opacity: 0.35;

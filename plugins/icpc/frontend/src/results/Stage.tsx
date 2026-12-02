@@ -728,14 +728,10 @@ function BoardView({
     );
 
   // The camera keeps the cursor a little below the middle, so the places
-  // still to be decided fill the screen above it. A team that climbs out of
-  // view takes the camera with it, and the next press brings it back.
-  const resting = topFor(cameraAt, 0.62);
-  const follow =
-    climb !== null &&
-    climb.to * rowHeight < resting &&
-    climb.from - climb.to <= MAX_GLIDE_ROWS;
-  const top = follow ? topFor(climb.to, 0.4) : resting;
+  // still to be decided fill the screen above it. It stays there while a
+  // team climbs: the team slides up out of view and the line under the
+  // board says where it lands, so the camera never darts up and back.
+  const top = topFor(cameraAt, 0.62);
 
   // Where the camera was when its last pan ended, and every place it has
   // headed for since: a pan that cuts into another starts wherever the
@@ -779,6 +775,7 @@ function BoardView({
   const columns: CSSProperties = {
     gridTemplateColumns: `${em(3.4)} minmax(${em(10)}, 1fr) ${em(3.2)} ${em(4.4)} repeat(${problems}, minmax(${em(2.2)}, ${em(3.3)}))`,
   };
+  const label: CSSProperties = { fontSize: Math.max(8, fontSize * 0.6) };
   const ease = 'cubic-bezier(0.25, 0.8, 0.25, 1)';
   const rowTransition =
     animate && climb ? `transform ${climbMs}ms ${ease}` : 'none';
@@ -787,18 +784,24 @@ function BoardView({
     // Isolated, so a climbing row never rises above the award card.
     <div className="relative isolate flex min-h-0 flex-1 flex-col px-[3cqw]">
       <div
-        className="grid items-end gap-x-[0.35em] border-b border-white/10 pb-2 font-semibold uppercase tracking-wider text-white/50"
-        style={{ ...columns, fontSize: Math.max(8, fontSize * 0.6) }}
+        className="grid items-end gap-x-[0.35em] border-b border-l-[0.3em] border-white/10 border-l-transparent px-1 pb-2 font-semibold uppercase text-white/50"
+        // The rows' type size and padding, so its columns are theirs to
+        // the pixel; the labels shrink inside them.
+        style={{ ...columns, fontSize }}
       >
-        <span className="text-center">{t('icpc.scoreboard.header.rank')}</span>
-        <span>{t('icpc.scoreboard.header.team')}</span>
-        <span className="text-center">{t('icpc.results.header.solved')}</span>
-        <span className="text-center">
+        <span className="text-center" style={label}>
+          {t('icpc.scoreboard.header.rank')}
+        </span>
+        <span style={label}>{t('icpc.scoreboard.header.team')}</span>
+        <span className="text-center" style={label}>
+          {t('icpc.results.header.solved')}
+        </span>
+        <span className="text-center" style={label}>
           {t('icpc.scoreboard.header.penalty')}
         </span>
-        {data.problem_labels.map((label) => (
-          <span key={label} className="text-center">
-            {label}
+        {data.problem_labels.map((name) => (
+          <span key={name} className="text-center" style={label}>
+            {name}
           </span>
         ))}
       </div>
@@ -1149,25 +1152,35 @@ function AwardCard({
           }}
           aria-hidden="true"
         />
-        {medal ? (
+        {/* The rays turn about the medal's centre, wherever it sits. */}
+        <span className="relative flex items-center justify-center">
           <span
-            className="icpc-medal relative flex aspect-square h-[13cqh] items-center justify-center rounded-full text-[5.4cqh] font-black text-[#1a1408] shadow-[inset_0_-0.7cqh_0_rgba(0,0,0,0.22),0_1cqh_4cqh_rgba(0,0,0,0.5)]"
-            style={{ background: MEDAL_STYLE[medal].disc }}
+            className="icpc-rays pointer-events-none absolute left-1/2 top-1/2 aspect-square w-[70cqh]"
+            style={{
+              background: `repeating-conic-gradient(from 0deg, ${glow} 0deg 6deg, transparent 6deg 18deg)`,
+            }}
             aria-hidden="true"
-          >
-            {champion ? <Trophy /> : rank}
-          </span>
-        ) : (
-          <span
-            className="relative flex aspect-square h-[11cqh] items-center justify-center rounded-full bg-gradient-to-br from-emerald-200 to-emerald-400 text-[4cqh] font-black text-emerald-950 shadow-[0_1cqh_4cqh_rgba(0,0,0,0.5)]"
-            aria-hidden="true"
-          >
-            <Bolt />
-          </span>
-        )}
+          />
+          {medal ? (
+            <span
+              className="icpc-medal relative flex aspect-square h-[13cqh] items-center justify-center rounded-full text-[5.4cqh] font-black text-[#1a1408] shadow-[inset_0_-0.7cqh_0_rgba(0,0,0,0.22),0_1cqh_4cqh_rgba(0,0,0,0.5)]"
+              style={{ background: MEDAL_STYLE[medal].disc }}
+              aria-hidden="true"
+            >
+              {champion ? <Trophy /> : rank}
+            </span>
+          ) : (
+            <span
+              className="relative flex aspect-square h-[11cqh] items-center justify-center rounded-full bg-gradient-to-br from-emerald-200 to-emerald-400 text-[4cqh] font-black text-emerald-950 shadow-[0_1cqh_4cqh_rgba(0,0,0,0.5)]"
+              aria-hidden="true"
+            >
+              <Bolt />
+            </span>
+          )}
+        </span>
         <p
           className={cn(
-            'relative text-[clamp(14px,1.8cqw,30px)] font-semibold uppercase tracking-[0.3em]',
+            'relative pl-[0.3em] text-[clamp(14px,1.8cqw,30px)] font-semibold uppercase tracking-[0.3em]',
             champion ? 'icpc-shimmer' : 'text-sky-300',
           )}
         >
