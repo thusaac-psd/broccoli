@@ -74,3 +74,38 @@ async fn an_answer_that_must_not_be_stored_is_never_tagged() {
     assert_eq!(me.status(), 200);
     assert!(me.headers().get("etag").is_none());
 }
+
+#[tokio::test]
+async fn a_head_is_tagged_as_its_get_and_any_named_tag_matches() {
+    let app = TestApp::spawn().await;
+    let admin = app
+        .create_user_with_role("admin1", "pass1234", "admin")
+        .await;
+    let contest = app.create_contest(&admin, "Head", true, true).await;
+    let path = routes::contest(contest);
+    let tag = tag_of(&get(&app, &path, &admin, None).await);
+    // Weak: the compressed and plain bodies of one answer share it.
+    assert!(tag.starts_with("W/\""), "{tag}");
+
+    let head = app
+        .client
+        .head(app.url(&path))
+        .bearer_auth(&admin)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(head.status(), 200);
+    assert_eq!(tag_of(&head), tag);
+    assert_eq!(head.headers()["cache-control"], "private, no-cache");
+
+    let named_second = app
+        .client
+        .get(app.url(&path))
+        .bearer_auth(&admin)
+        .header("If-None-Match", "\"another\"")
+        .header("If-None-Match", &tag)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(named_second.status(), 304);
+}

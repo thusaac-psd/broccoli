@@ -152,8 +152,9 @@ Other path parameters, such as a match or submission id, are yours to read with
 `req.param::<T>("name")`. A missing or unparsable value is a `400
 INVALID_PATH_PARAMETER` response.
 
-Every successful JSON answer to a `GET`, a plugin route's included, carries an
-`ETag` computed from its bytes and `Cache-Control: private, no-cache`. The
+A successful JSON answer to a `GET`, a plugin route's included, carries an
+`ETag` computed from its bytes and `Cache-Control: private, no-cache`, unless
+it is larger than 4 MiB or marked `no-store`. The
 browser keeps the answer and revalidates it on the next poll, and an unchanged
 answer comes back as a bodiless `304`. Your handler still runs for each
 request; declare `shared` (below) when computing the answer is what costs.

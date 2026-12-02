@@ -30,11 +30,15 @@ export const POLL_BACKOFF_MAX_MS = 30_000;
 export const UNLOADED_POLL_MS = 1_000;
 
 /**
- * How far either way a succeeding poll's wait strays from its pace, as a
- * share of it: seats that loaded a page together drift apart instead of
- * asking the server at the same instant every time.
+ * How much earlier than its pace a succeeding poll may ask, as a share of
+ * it: seats that loaded a page together drift apart instead of asking the
+ * server at the same instant every time. Only earlier, so a pace that names
+ * a deadline (a contest's start) is never missed.
  */
 export const POLL_SPREAD = 0.1;
+
+/** The longest wait a browser's timer holds; a longer one fires at once. */
+const MAX_TIMER_MS = 2 ** 31 - 1;
 
 export interface PollOptions {
   /** Spreads the waits of seats that polled together (default `Math.random`). */
@@ -42,7 +46,7 @@ export interface PollOptions {
 }
 
 export interface PollIntervalOptions extends PollOptions {
-  /** How far a succeeding poll's wait strays from its pace (`POLL_SPREAD`). */
+  /** How much earlier than its pace a succeeding poll may ask (`POLL_SPREAD`). */
   spread?: number;
 }
 
@@ -140,7 +144,8 @@ export function pollInterval<T>(
     const pace = typeof every === 'number' ? every : every(state.data);
     const failures = failuresInARow(query);
     if (state.error == null) {
-      if (pace === false || spread === 0) return pace;
+      if (pace === false) return pace;
+      if (spread === 0) return Math.min(pace, MAX_TIMER_MS);
       // Drawn once per answer: TanStack asks on every render and restarts
       // its timer whenever the answer changes.
       const drawn = drawnPace.get(query);
@@ -150,7 +155,10 @@ export function pollInterval<T>(
       ) {
         return drawn.wait;
       }
-      const wait = Math.round(pace * (1 - spread + 2 * spread * random()));
+      const wait = Math.min(
+        MAX_TIMER_MS,
+        Math.round(pace * (1 - spread * random())),
+      );
       drawnPace.set(query, {
         dataUpdateCount: state.dataUpdateCount,
         pace,

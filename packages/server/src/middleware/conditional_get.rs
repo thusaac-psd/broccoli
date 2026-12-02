@@ -1,13 +1,14 @@
 //! Answers an unchanged read `304 Not Modified` without its body.
 //!
 //! Pages poll their reads (the contest, its problems, a submission being
-//! judged, a plugin's board), and most polls find nothing new. Every
-//! successful JSON answer to a `GET` carries a strong `ETag`, a SHA-256 of the
+//! judged, a plugin's board), and most polls find nothing new. A successful
+//! JSON answer to a `GET` (or `HEAD`) carries an `ETag`, a SHA-256 of the
 //! exact bytes served, and `Cache-Control: private, no-cache`, so the
 //! browser's cache keeps the answer and revalidates it on the next poll with
-//! `If-None-Match`. A matching tag gets a bodiless 304: the page keeps what it
-//! has, and neither the network nor the browser carries or parses the body
-//! again.
+//! `If-None-Match`. A matching tag gets a bodiless 304, and the browser hands
+//! the page the answer it kept: the body does not cross the network again.
+//! The tag is weak (`W/`) because the compression layer outside this one
+//! serves the same answer gzipped or plain under it.
 //!
 //! The tag is a hash of the bytes, never of who asked, so a tag matches only
 //! the very body this viewer would be sent now: a viewer whose answer differs
@@ -33,10 +34,15 @@ pub const MAX_TAGGED_BODY: usize = 4 * 1_048_576;
 const REVALIDATE: HeaderValue = HeaderValue::from_static("private, no-cache");
 
 pub async fn conditional_get(req: Request, next: Next) -> Response {
-    if req.method() != Method::GET {
+    if req.method() != Method::GET && req.method() != Method::HEAD {
         return next.run(req).await;
     }
-    let if_none_match = req.headers().get(header::IF_NONE_MATCH).cloned();
+    let if_none_match: Vec<HeaderValue> = req
+        .headers()
+        .get_all(header::IF_NONE_MATCH)
+        .iter()
+        .cloned()
+        .collect();
     let response = next.run(req).await;
     if !taggable(&response) {
         return response;
@@ -58,7 +64,7 @@ pub async fn conditional_get(req: Request, next: Next) -> Response {
     if !parts.headers.contains_key(header::CACHE_CONTROL) {
         parts.headers.insert(header::CACHE_CONTROL, REVALIDATE);
     }
-    if if_none_match.is_some_and(|value| matches_any(&value, &tag)) {
+    if if_none_match.iter().any(|value| matches_any(value, &tag)) {
         return not_modified(parts.headers);
     }
     Response::from_parts(parts, Body::from(bytes))
@@ -85,13 +91,13 @@ fn taggable(response: &Response) -> bool {
             .is_some_and(|len| len <= MAX_TAGGED_BODY as u64)
 }
 
-/// The strong entity tag of `bytes`.
+/// The weak entity tag of `bytes`.
 fn entity_tag(bytes: &[u8]) -> HeaderValue {
     let digest = Sha256::digest(bytes);
     // 128 bits of the digest: a tag only has to tell one body of a URL from
     // the next.
     let hex: String = digest[..16].iter().map(|b| format!("{b:02x}")).collect();
-    HeaderValue::from_str(&format!("\"{hex}\"")).expect("a hex tag is a valid header value")
+    HeaderValue::from_str(&format!("W/\"{hex}\"")).expect("a hex tag is a valid header value")
 }
 
 /// Whether an `If-None-Match` value names `tag` (or is `*`). A weak
@@ -100,10 +106,12 @@ fn matches_any(if_none_match: &HeaderValue, tag: &HeaderValue) -> bool {
     let Ok(value) = if_none_match.to_str() else {
         return false;
     };
-    let tag = tag.to_str().unwrap_or_default();
-    value.split(',').map(str::trim).any(|candidate| {
-        candidate == "*" || candidate.strip_prefix("W/").unwrap_or(candidate) == tag
-    })
+    let opaque = |t: &str| t.strip_prefix("W/").unwrap_or(t).to_string();
+    let tag = opaque(tag.to_str().unwrap_or_default());
+    value
+        .split(',')
+        .map(str::trim)
+        .any(|candidate| candidate == "*" || opaque(candidate) == tag)
 }
 
 /// A 304 that keeps the headers a cache updates its stored answer from.
@@ -138,6 +146,7 @@ mod tests {
         assert!(matches_any(&value("\"abc\""), &tag));
         assert!(matches_any(&value("\"x\", W/\"abc\""), &tag));
         assert!(matches_any(&value("*"), &tag));
+        assert!(matches_any(&value("\"abc\""), &value("W/\"abc\"")));
         assert!(!matches_any(&value("\"abd\""), &tag));
         assert!(!matches_any(&value("abc"), &tag));
     }

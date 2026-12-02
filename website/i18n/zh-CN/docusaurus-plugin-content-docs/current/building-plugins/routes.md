@@ -102,7 +102,7 @@ fn handle_submission_status(
 
 其他路径参数（例如对局 ID 或提交 ID）由插件自行通过 `req.param::<T>("name")` 读取。缺失或无法解析的值返回 `400 INVALID_PATH_PARAMETER`。
 
-每个成功的 `GET` JSON 响应（包括插件路由的响应）都带有按响应字节计算的 `ETag` 和 `Cache-Control: private, no-cache`。浏览器会保留该响应，并在下一次轮询时向服务器重新验证；内容未变时，服务器返回不带响应体的 `304`。处理函数仍会为每个请求运行一次；如果开销主要在于计算答案，请声明下文的 `shared`。
+成功的 `GET` JSON 响应（包括插件路由的响应）会带有按响应字节计算的 `ETag` 和 `Cache-Control: private, no-cache`，超过 4 MiB 或标记为 `no-store` 的响应除外。浏览器会保留该响应，并在下一次轮询时向服务器重新验证；内容未变时，服务器返回不带响应体的 `304`。处理函数仍会为每个请求运行一次；如果开销主要在于计算答案，请声明下文的 `shared`。
 
 ## 共享开销大的读取
 
