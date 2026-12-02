@@ -1,6 +1,10 @@
 import { useApiClient } from '@broccoli/web-sdk/api';
 import { useAuth } from '@broccoli/web-sdk/auth';
-import { pollInterval } from '@broccoli/web-sdk/hooks';
+import {
+  loadedData,
+  pollInterval,
+  useQueryState,
+} from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { SUBMISSION_VIEW_ALL } from '@broccoli/web-sdk/permissions';
 import { EmptyState, QueryView, Timestamp } from '@broccoli/web-sdk/ui';
@@ -12,7 +16,14 @@ import { Link } from 'react-router';
 import type { SystemErrorEntry } from '@/features/system/types';
 
 import { useDebounced } from '../use-debounced';
-import { Chip, SearchBox, type Window, WindowSelect } from './OpsFilters';
+import {
+  Chip,
+  SearchBox,
+  ShowMore,
+  useShowMore,
+  type Window,
+  WindowSelect,
+} from './OpsFilters';
 
 /** The code an error that recorded none is listed under (as the server
  * filters it). */
@@ -39,35 +50,23 @@ export function SystemErrorsPanel() {
 
 function Errors() {
   const { t } = useTranslation();
-  const apiClient = useApiClient();
   const [search, setSearch] = useState('');
   const [code, setCode] = useState<string | null>(null);
   const [since, setSince] = useState<Window>(60);
   const q = useDebounced(search.trim());
 
-  const query = useQuery({
-    queryKey: ['ops', 'system-errors', { q, since }],
-    refetchInterval: pollInterval(10_000),
-    placeholderData: (previous) => previous,
-    queryFn: async () => {
-      const { data, error } = await apiClient.GET(
-        '/admin/system/system-errors',
-        {
-          params: { query: { q: q || undefined, since_minutes: since } },
-        },
-      );
-      if (error) throw error;
-      return data;
-    },
-  });
+  // Every code, for the chips; and, once a chip is pressed, that code
+  // alone from the server, so it is never lost behind the newest 200.
+  const all = useSystemErrors(q, since, null);
+  const one = useSystemErrors(q, since, code);
+  const allState = useQueryState(all);
+  const query = code === null ? all : one;
 
   const codes = new Map<string, number>();
-  for (const e of query.data?.errors ?? []) {
+  for (const e of loadedData(allState)?.errors ?? []) {
     const c = e.error_code ?? UNKNOWN;
     codes.set(c, (codes.get(c) ?? 0) + 1);
   }
-  const shown = (errors: readonly SystemErrorEntry[]) =>
-    errors.filter((e) => code === null || (e.error_code ?? UNKNOWN) === code);
 
   return (
     <div className="space-y-4">
@@ -97,7 +96,7 @@ function Errors() {
       )}
       <QueryView
         query={query}
-        isEmpty={(data) => shown(data.errors).length === 0}
+        isEmpty={(data) => data.errors.length === 0}
         empty={
           <EmptyState
             icon={
@@ -113,11 +112,7 @@ function Errors() {
       >
         {(data) => (
           <>
-            <ul className="divide-y rounded-lg border bg-card">
-              {shown(data.errors).map((e) => (
-                <ErrorRow key={e.judgement_id} entry={e} />
-              ))}
-            </ul>
+            <ErrorList key={code ?? 'all'} errors={data.errors} />
             {data.truncated && (
               <p className="mt-2 text-xs text-muted-foreground">
                 {t('ops.truncated')}
@@ -127,6 +122,45 @@ function Errors() {
         )}
       </QueryView>
     </div>
+  );
+}
+
+function useSystemErrors(q: string, since: Window, code: string | null) {
+  const apiClient = useApiClient();
+  return useQuery({
+    queryKey: ['ops', 'system-errors', { q, since, code }],
+    refetchInterval: pollInterval(10_000),
+    placeholderData: (previous) => previous,
+    queryFn: async () => {
+      const { data, error } = await apiClient.GET(
+        '/admin/system/system-errors',
+        {
+          params: {
+            query: {
+              q: q || undefined,
+              since_minutes: since,
+              code: code ?? undefined,
+            },
+          },
+        },
+      );
+      if (error) throw error;
+      return data;
+    },
+  });
+}
+
+function ErrorList({ errors }: { errors: readonly SystemErrorEntry[] }) {
+  const { visible, hidden, more, step } = useShowMore(errors, 50);
+  return (
+    <>
+      <ul className="divide-y rounded-lg border bg-card">
+        {visible.map((e) => (
+          <ErrorRow key={e.judgement_id} entry={e} />
+        ))}
+      </ul>
+      <ShowMore hidden={hidden} step={step} onClick={more} />
+    </>
   );
 }
 

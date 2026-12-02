@@ -5,11 +5,16 @@ import { SUBMISSION_REJUDGE } from '@broccoli/web-sdk/permissions';
 import { Button, useConfirmDialog } from '@broccoli/web-sdk/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { PauseCircle } from 'lucide-react';
+import { useState } from 'react';
 import { Link } from 'react-router';
 import { toast } from 'sonner';
 
 import { systemOverviewKey } from '@/features/system/hooks/useSystemOverview';
 import type { JudgingHold } from '@/features/system/types';
+
+/** Holds shown before the rest fold away, so a page under many holds still
+ * shows its own content. */
+const FOLDED = 2;
 
 /**
  * The judging holds in force, impossible to miss and to forget: shown on
@@ -31,6 +36,7 @@ export function HoldBanners({
   const [confirm, confirmDialog] = useConfirmDialog();
   const canRelease = !!user?.permissions.includes(SUBMISSION_REJUDGE);
 
+  const [expanded, setExpanded] = useState(false);
   if (holds.length === 0) return null;
 
   const release = (hold: JudgingHold) =>
@@ -57,7 +63,7 @@ export function HoldBanners({
       aria-label={t('ops.hold.held')}
     >
       {confirmDialog}
-      {holds.map((hold) => (
+      {(expanded ? holds : holds.slice(0, FOLDED)).map((hold) => (
         <div
           key={hold.id}
           role="status"
@@ -98,6 +104,19 @@ export function HoldBanners({
           </div>
         </div>
       ))}
+      {holds.length > FOLDED && (
+        <Button
+          variant="ghost"
+          size="sm"
+          className="self-start text-amber-800 dark:text-amber-300"
+          aria-expanded={expanded}
+          onClick={() => setExpanded(!expanded)}
+        >
+          {expanded
+            ? t('ops.hold.banner.fewer')
+            : t('ops.hold.banner.more', { count: holds.length - FOLDED })}
+        </Button>
+      )}
     </div>
   );
 }

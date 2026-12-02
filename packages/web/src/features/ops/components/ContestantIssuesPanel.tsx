@@ -1,5 +1,9 @@
 import { useApiClient, useErrorMessage } from '@broccoli/web-sdk/api';
-import { pollInterval } from '@broccoli/web-sdk/hooks';
+import {
+  loadedData,
+  pollInterval,
+  useQueryState,
+} from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import {
   Button,
@@ -32,7 +36,14 @@ import type {
 
 import { useDebounced } from '../use-debounced';
 import { useDuration } from '../use-duration';
-import { Chip, SearchBox, type Window, WindowSelect } from './OpsFilters';
+import {
+  Chip,
+  SearchBox,
+  ShowMore,
+  useShowMore,
+  type Window,
+  WindowSelect,
+} from './OpsFilters';
 
 const KINDS: readonly ClientIssueKind[] = [
   'report',
@@ -67,39 +78,24 @@ export const clientIssuesKey = ['ops', 'client-issues'] as const;
  */
 export function ContestantIssuesPanel() {
   const { t } = useTranslation();
-  const apiClient = useApiClient();
   const [search, setSearch] = useState('');
   const [kind, setKind] = useState<ClientIssueKind | null>(null);
   const [openOnly, setOpenOnly] = useState(false);
   const [since, setSince] = useState<Window>(60);
   const q = useDebounced(search.trim());
 
-  const query = useQuery({
-    queryKey: [...clientIssuesKey, { q, openOnly, since }],
-    refetchInterval: pollInterval(10_000),
-    placeholderData: (previous) => previous,
-    queryFn: async () => {
-      const { data, error } = await apiClient.GET(
-        '/admin/system/client-issues',
-        {
-          params: {
-            query: {
-              q: q || undefined,
-              open_only: openOnly || undefined,
-              since_minutes: since,
-            },
-          },
-        },
-      );
-      if (error) throw error;
-      return data;
-    },
-  });
+  const filter = { q, openOnly, since };
+  // Every kind, for the chips; and, once a chip is pressed, that kind alone
+  // from the server, so a kind is never lost behind the newest 200 of others.
+  const all = useClientIssues(filter, null);
+  const one = useClientIssues(filter, kind);
+  const allState = useQueryState(all);
+  const query = kind === null ? all : one;
 
   // The chips count contestants, not events: ten crashes on one machine
   // are one contestant's problem.
   const usersByKind = new Map<ClientIssueKind, Set<number>>();
-  for (const issue of query.data?.issues ?? []) {
+  for (const issue of loadedData(allState)?.issues ?? []) {
     const users = usersByKind.get(issue.kind) ?? new Set();
     users.add(issue.user.id);
     usersByKind.set(issue.kind, users);
@@ -139,10 +135,7 @@ export function ContestantIssuesPanel() {
 
       <QueryView
         query={query}
-        isEmpty={(data) =>
-          data.issues.filter((i) => kind === null || i.kind === kind).length ===
-          0
-        }
+        isEmpty={(data) => data.issues.length === 0}
         empty={
           <EmptyState
             icon={
@@ -158,13 +151,7 @@ export function ContestantIssuesPanel() {
       >
         {(data) => (
           <>
-            <ul className="divide-y rounded-lg border bg-card">
-              {data.issues
-                .filter((i) => kind === null || i.kind === kind)
-                .map((issue) => (
-                  <IssueRow key={issue.id} issue={issue} />
-                ))}
-            </ul>
+            <IssueList key={kind ?? 'all'} issues={data.issues} />
             {data.truncated && (
               <p className="mt-2 text-xs text-muted-foreground">
                 {t('ops.truncated')}
@@ -174,6 +161,50 @@ export function ContestantIssuesPanel() {
         )}
       </QueryView>
     </div>
+  );
+}
+
+function useClientIssues(
+  filter: { q: string; openOnly: boolean; since: Window },
+  kind: ClientIssueKind | null,
+) {
+  const apiClient = useApiClient();
+  const { q, openOnly, since } = filter;
+  return useQuery({
+    queryKey: [...clientIssuesKey, { q, openOnly, since, kind }],
+    refetchInterval: pollInterval(10_000),
+    placeholderData: (previous) => previous,
+    queryFn: async () => {
+      const { data, error } = await apiClient.GET(
+        '/admin/system/client-issues',
+        {
+          params: {
+            query: {
+              q: q || undefined,
+              open_only: openOnly || undefined,
+              since_minutes: since,
+              kind: kind ?? undefined,
+            },
+          },
+        },
+      );
+      if (error) throw error;
+      return data;
+    },
+  });
+}
+
+function IssueList({ issues }: { issues: readonly ClientIssueEntry[] }) {
+  const { visible, hidden, more, step } = useShowMore(issues, 50);
+  return (
+    <>
+      <ul className="divide-y rounded-lg border bg-card">
+        {visible.map((issue) => (
+          <IssueRow key={issue.id} issue={issue} />
+        ))}
+      </ul>
+      <ShowMore hidden={hidden} step={step} onClick={more} />
+    </>
   );
 }
 
