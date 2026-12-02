@@ -330,7 +330,6 @@ function AddParticipantsTab({ contest }: { contest: ContestSummary }) {
       queryClient.invalidateQueries({
         queryKey: ['contest-participants', contest.id],
       });
-
     }
   }
 

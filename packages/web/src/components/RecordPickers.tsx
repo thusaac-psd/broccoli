@@ -186,7 +186,10 @@ export function UserPicker({ value, onChange, className }: PickerProps) {
       searchPlaceholder={t('picker.searchUsers')}
       queryKey={['users', 'lookup']}
       load={async (search) => (await lookUp(search)).map(option)}
-      selected={selectedOption(value, picked.data ? option(picked.data) : undefined)}
+      selected={selectedOption(
+        value,
+        picked.data ? option(picked.data) : undefined,
+      )}
       onChange={(next) => onChange(next ? Number(next.value) : null)}
       className={className}
     />

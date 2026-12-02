@@ -32,4 +32,3 @@ test('a contest problem is found by its label, its title or its id', () => {
   );
   assert.equal(matchContestProblems(problems, '  ').length, 3);
 });
-

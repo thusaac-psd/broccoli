@@ -20,4 +20,3 @@ export function matchContestProblems<P extends RecordOption>(
       (id !== null && p.value === id),
   );
 }
-
