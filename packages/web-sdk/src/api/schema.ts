@@ -296,7 +296,7 @@ export interface paths {
     };
     /**
      * Aggregated system health
-     * @description Returns workers, queue depths, whether the fleet takes work (`intake`), submissions in flight, queued and parked (waiting until every plugin they need, of any kind `Provided` names, has an enabled provider), the unresolved DLQ count, and each server's readiness (`servers`: whether it passes `GET /readyz`, and the plugins it lacks while another server serves them) in a single response. While the message queue is unreachable, `queue_state` is `unreachable`, `queues` is empty and `workers` is the list last read, marked by `workers_stale`. Requires `system:view` permission.
+     * @description Returns the worker counts (live, taking work, tasks in flight; `GET /admin/system/workers` lists the workers), whether the fleet takes work (`intake`), submissions in flight, queued and parked (waiting until every plugin they need, of any kind `Provided` names, has an enabled provider), the unresolved DLQ count, and each server's readiness (`servers`: whether it passes `GET /readyz`, and the plugins it lacks while another server serves them) in a single response. While the message queue is unreachable, `queue_state` is `unreachable` and the worker counts are of the list last read, marked by `workers_stale`. Requires `system:view` permission.
      */
     get: operations['getSystemOverview'];
     put?: never;
@@ -316,7 +316,7 @@ export interface paths {
     };
     /**
      * List MQ queue depths
-     * @description Returns the depth of each message queue stream (shared operation tasks, each live worker's pinned tasks, this server's replies, dead letters), split into unread and pending entries. Requires `system:view` permission.
+     * @description Returns a page of the message queue streams' depths (shared operation tasks, each live worker's pinned tasks, this server's replies, dead letters), split into unread and pending entries. `search` keeps the streams whose name contains it, ignoring case. Empty while the queue is unreachable. Requires `system:view` permission.
      */
     get: operations['listSystemQueues'];
     put?: never;
@@ -336,7 +336,7 @@ export interface paths {
     };
     /**
      * List active workers
-     * @description Returns the live workers: those whose liveness key in Redis has not expired (it lives 15 seconds without renewal). While the message queue is unreachable, `queue_state` is `unreachable` and `workers` is the list last read, marked by `workers_stale`. Requires `system:view` permission.
+     * @description Returns a page of the live workers, in id order: those whose liveness key in Redis has not expired (it lives 15 seconds without renewal). `search` keeps the workers whose id, host name, IP address, version or OS contains it, ignoring case. While the message queue is unreachable, `queue_state` is `unreachable` and `workers` is of the list last read, marked by `workers_stale`. Requires `system:view` permission.
      */
     get: operations['listSystemWorkers'];
     put?: never;
@@ -4497,6 +4497,8 @@ export interface components {
      */
     QueueState: 'reachable' | 'unreachable';
     QueuesResponse: {
+      pagination: components['schemas']['Pagination'];
+      /** @description A page of the queues matching the search. */
       queues: components['schemas']['QueueInfo'][];
     };
     RegisterRequest: {
@@ -5110,16 +5112,20 @@ export interface components {
        */
       dlq_unresolved_count: number;
       /**
+       * Format: int64
+       * @description Tasks the live workers are running.
+       * @example 0
+       */
+      in_flight: number;
+      /**
        * @description Live workers of another version, whose heartbeats this server cannot
        *     read; empty while the queue is unreachable.
        */
       incompatible_workers: components['schemas']['IncompatibleWorker'][];
       /** @description Whether the fleet takes work, as this server's claim gate sees it. */
       intake: components['schemas']['FleetIntake'];
-      /** @description Whether the worker list and queue depths below were read just now. */
+      /** @description Whether the worker counts below were read just now. */
       queue_state: components['schemas']['QueueState'];
-      /** @description Queue depths; empty while the queue is unreachable. */
-      queues: components['schemas']['QueueInfo'][];
       /**
        * @description Each live server, by id: whether it is ready (`GET /readyz`) and the
        *     plugins it lacks while another serves them, as each last reported.
@@ -5155,11 +5161,24 @@ export interface components {
        */
       submissions_queued: number;
       /**
-       * @description The live workers. While the queue is unreachable: the list this server
-       *     last read, and `workers_stale` is true.
+       * Format: int64
+       * @description Live workers that take work: a worker lacking a platform tool is live
+       *     but no capacity.
+       * @example 4
        */
-      workers: components['schemas']['WorkerInfo'][];
-      /** @description `workers` is the last list read before the queue became unreachable. */
+      workers_accepting: number;
+      /**
+       * Format: int64
+       * @description Live workers (`GET /admin/system/workers` lists them). While the
+       *     queue is unreachable: of the list this server last read, and
+       *     `workers_stale` is true.
+       * @example 4
+       */
+      workers_live: number;
+      /**
+       * @description The worker counts are of the last list read before the queue became
+       *     unreachable.
+       */
       workers_stale: boolean;
     };
     TestCaseListItem: {
@@ -5703,11 +5722,13 @@ export interface components {
        *     read; empty while the queue is unreachable.
        */
       incompatible_workers: components['schemas']['IncompatibleWorker'][];
+      pagination: components['schemas']['Pagination'];
       /** @description Whether the worker list below was read just now. */
       queue_state: components['schemas']['QueueState'];
       /**
-       * @description The live workers. While the queue is unreachable: the list this server
-       *     last read, and `workers_stale` is true.
+       * @description A page of the live workers matching the search, in id order. While
+       *     the queue is unreachable: of the list this server last read, and
+       *     `workers_stale` is true.
        */
       workers: components['schemas']['WorkerInfo'][];
       /** @description `workers` is the last list read before the queue became unreachable. */
@@ -6708,7 +6729,15 @@ export interface operations {
   };
   listSystemQueues: {
     parameters: {
-      query?: never;
+      query?: {
+        page?: number;
+        per_page?: number;
+        /**
+         * @description Kept: rows whose id or name (a worker's host name, IP addresses,
+         *     version and OS too) contains it, ignoring case.
+         */
+        search?: string;
+      };
       header?: never;
       path?: never;
       cookie?: never;
@@ -6746,7 +6775,15 @@ export interface operations {
   };
   listSystemWorkers: {
     parameters: {
-      query?: never;
+      query?: {
+        page?: number;
+        per_page?: number;
+        /**
+         * @description Kept: rows whose id or name (a worker's host name, IP addresses,
+         *     version and OS too) contains it, ignoring case.
+         */
+        search?: string;
+      };
       header?: never;
       path?: never;
       cookie?: never;

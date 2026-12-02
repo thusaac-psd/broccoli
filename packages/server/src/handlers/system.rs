@@ -13,9 +13,11 @@ use common::worker::HeartbeatPayload;
 
 use crate::error::{AppError, ErrorBody};
 use crate::extractors::auth::AuthUser;
+use crate::extractors::query::AppQuery;
+use crate::models::shared::{PageWindow, Pagination};
 use crate::models::system::{
     IncompatibleWorker, QueueInfo, QueueState, QueuesResponse, ServerReadiness,
-    SystemOverviewResponse, WorkerInfo, WorkersResponse,
+    SystemListQuery, SystemOverviewResponse, WorkerInfo, WorkersResponse,
 };
 use crate::state::AppState;
 
@@ -25,7 +27,8 @@ use crate::state::AppState;
     tag = "System",
     operation_id = "listSystemWorkers",
     summary = "List active workers",
-    description = "Returns the live workers: those whose liveness key in Redis has not expired (it lives 15 seconds without renewal). While the message queue is unreachable, `queue_state` is `unreachable` and `workers` is the list last read, marked by `workers_stale`. Requires `system:view` permission.",
+    description = "Returns a page of the live workers, in id order: those whose liveness key in Redis has not expired (it lives 15 seconds without renewal). `search` keeps the workers whose id, host name, IP address, version or OS contains it, ignoring case. While the message queue is unreachable, `queue_state` is `unreachable` and `workers` is of the list last read, marked by `workers_stale`. Requires `system:view` permission.",
+    params(SystemListQuery),
     responses(
         (status = 200, description = "List of workers", body = WorkersResponse),
         (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
@@ -33,24 +36,47 @@ use crate::state::AppState;
     ),
     security(("jwt" = [])),
 )]
-#[instrument(skip(state, auth_user))]
+#[instrument(skip(state, auth_user, query))]
 pub async fn list_workers(
     auth_user: AuthUser,
     State(state): State<AppState>,
+    AppQuery(query): AppQuery<SystemListQuery>,
 ) -> Result<Json<WorkersResponse>, AppError> {
     auth_user.require_permission(perm::SYSTEM_VIEW)?;
 
-    Ok(Json(worker_list(&state).await))
+    let window = PageWindow::new(query.page, query.per_page)?;
+    let fleet = worker_list(&state).await;
+    let mut workers: Vec<WorkerInfo> = fleet
+        .workers
+        .into_iter()
+        .filter(|worker| matches_search(query.search.as_deref(), &worker_text(worker)))
+        .collect();
+    workers.sort_by(|a, b| a.id.cmp(&b.id));
+    let (workers, pagination) = page_of(workers, window);
+    Ok(Json(WorkersResponse {
+        queue_state: fleet.queue_state,
+        workers,
+        pagination,
+        workers_stale: fleet.workers_stale,
+        incompatible_workers: fleet.incompatible_workers,
+    }))
 }
 
 /// The live workers as this server can tell them: read just now, or, while
 /// the queue is unreachable, the list it last read, marked stale. The one
-/// builder of every worker list the System page shows.
-async fn worker_list(state: &AppState) -> WorkersResponse {
+/// reader of every worker list and count the System page shows.
+struct Fleet {
+    queue_state: QueueState,
+    workers: Vec<WorkerInfo>,
+    workers_stale: bool,
+    incompatible_workers: Vec<IncompatibleWorker>,
+}
+
+async fn worker_list(state: &AppState) -> Fleet {
     match try_read_workers(state).await {
         Ok((workers, incompatible_workers)) => {
             state.last_workers.remember(&workers);
-            WorkersResponse {
+            Fleet {
                 queue_state: QueueState::Reachable,
                 workers,
                 workers_stale: false,
@@ -59,7 +85,7 @@ async fn worker_list(state: &AppState) -> WorkersResponse {
         }
         Err(error) => {
             warn!(%error, "The message queue is unreachable; showing the last worker list");
-            WorkersResponse {
+            Fleet {
                 queue_state: QueueState::Unreachable,
                 workers: state.last_workers.get(),
                 workers_stale: true,
@@ -69,13 +95,45 @@ async fn worker_list(state: &AppState) -> WorkersResponse {
     }
 }
 
+/// The text a worker search looks in: its id, host name, IP addresses,
+/// version and OS.
+fn worker_text(worker: &WorkerInfo) -> Vec<&str> {
+    let mut text = vec![worker.id.as_str(), worker.version.as_str()];
+    text.extend(worker.hostname.as_deref());
+    text.extend(worker.os.as_deref());
+    text.extend(worker.ip_addresses.iter().map(String::as_str));
+    text
+}
+
+/// Whether one of `text` contains `search` (trimmed, ignoring case); no
+/// search keeps everything.
+fn matches_search(search: Option<&str>, text: &[&str]) -> bool {
+    let Some(search) = search.map(str::trim).filter(|s| !s.is_empty()) else {
+        return true;
+    };
+    let search = search.to_lowercase();
+    text.iter().any(|t| t.to_lowercase().contains(&search))
+}
+
+/// The page `window` of `items`, with its pagination.
+fn page_of<T>(items: Vec<T>, window: PageWindow) -> (Vec<T>, Pagination) {
+    let pagination = window.pagination(items.len() as u64);
+    let page = items
+        .into_iter()
+        .skip(usize::try_from(window.offset()).unwrap_or(usize::MAX))
+        .take(usize::try_from(window.limit()).unwrap_or(usize::MAX))
+        .collect();
+    (page, pagination)
+}
+
 #[utoipa::path(
     get,
     path = "/queues",
     tag = "System",
     operation_id = "listSystemQueues",
     summary = "List MQ queue depths",
-    description = "Returns the depth of each message queue stream (shared operation tasks, each live worker's pinned tasks, this server's replies, dead letters), split into unread and pending entries. Requires `system:view` permission.",
+    description = "Returns a page of the message queue streams' depths (shared operation tasks, each live worker's pinned tasks, this server's replies, dead letters), split into unread and pending entries. `search` keeps the streams whose name contains it, ignoring case. Empty while the queue is unreachable. Requires `system:view` permission.",
+    params(SystemListQuery),
     responses(
         (status = 200, description = "Queue depths", body = QueuesResponse),
         (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
@@ -83,15 +141,22 @@ async fn worker_list(state: &AppState) -> WorkersResponse {
     ),
     security(("jwt" = [])),
 )]
-#[instrument(skip(state, auth_user))]
+#[instrument(skip(state, auth_user, query))]
 pub async fn list_queues(
     auth_user: AuthUser,
     State(state): State<AppState>,
+    AppQuery(query): AppQuery<SystemListQuery>,
 ) -> Result<Json<QueuesResponse>, AppError> {
     auth_user.require_permission(perm::SYSTEM_VIEW)?;
 
-    let queues = read_queues(&state).await;
-    Ok(Json(QueuesResponse { queues }))
+    let window = PageWindow::new(query.page, query.per_page)?;
+    let queues = read_queues(&state)
+        .await
+        .into_iter()
+        .filter(|queue| matches_search(query.search.as_deref(), &[queue.name.as_str()]))
+        .collect();
+    let (queues, pagination) = page_of(queues, window);
+    Ok(Json(QueuesResponse { queues, pagination }))
 }
 
 #[utoipa::path(
@@ -100,7 +165,7 @@ pub async fn list_queues(
     tag = "System",
     operation_id = "getSystemOverview",
     summary = "Aggregated system health",
-    description = "Returns workers, queue depths, whether the fleet takes work (`intake`), submissions in flight, queued and parked (waiting until every plugin they need, of any kind `Provided` names, has an enabled provider), the unresolved DLQ count, and each server's readiness (`servers`: whether it passes `GET /readyz`, and the plugins it lacks while another server serves them) in a single response. While the message queue is unreachable, `queue_state` is `unreachable`, `queues` is empty and `workers` is the list last read, marked by `workers_stale`. Requires `system:view` permission.",
+    description = "Returns the worker counts (live, taking work, tasks in flight; `GET /admin/system/workers` lists the workers), whether the fleet takes work (`intake`), submissions in flight, queued and parked (waiting until every plugin they need, of any kind `Provided` names, has an enabled provider), the unresolved DLQ count, and each server's readiness (`servers`: whether it passes `GET /readyz`, and the plugins it lacks while another server serves them) in a single response. While the message queue is unreachable, `queue_state` is `unreachable` and the worker counts are of the list last read, marked by `workers_stale`. Requires `system:view` permission.",
     responses(
         (status = 200, description = "System overview", body = SystemOverviewResponse),
         (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
@@ -115,35 +180,23 @@ pub async fn system_overview(
 ) -> Result<Json<SystemOverviewResponse>, AppError> {
     auth_user.require_permission(perm::SYSTEM_VIEW)?;
 
-    let mut workers = worker_list(&state).await;
-    let queues = match workers.queue_state {
-        QueueState::Reachable => match try_read_queues(&state).await {
-            Ok(queues) => queues,
-            Err(error) => {
-                warn!(%error, "The message queue is unreachable; showing the last worker list");
-                workers.queue_state = QueueState::Unreachable;
-                workers.workers_stale = true;
-                Vec::new()
-            }
-        },
-        QueueState::Unreachable => Vec::new(),
-    };
-    let WorkersResponse {
+    let Fleet {
         queue_state,
         workers,
         workers_stale,
         incompatible_workers,
-    } = workers;
+    } = worker_list(&state).await;
 
     let backlog = read_backlog(&state.db).await?;
     let (servers, servers_mixed) = read_server_readiness(&state).await?;
 
     Ok(Json(SystemOverviewResponse {
         queue_state,
-        workers,
+        workers_live: workers.len() as u64,
+        workers_accepting: workers.iter().filter(|w| w.accepting_work).count() as u64,
+        in_flight: workers.iter().map(|w| u64::from(w.in_flight)).sum(),
         workers_stale,
         incompatible_workers,
-        queues,
         intake: state.worker_slots.intake(),
         submissions_in_progress: count(backlog.in_progress),
         submissions_queued: count(backlog.queued),

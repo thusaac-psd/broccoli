@@ -69,13 +69,27 @@ pub struct IncompatibleWorker {
     pub reason: String,
 }
 
+/// A page of a System list (`page` from 1, `per_page` default 20, at most
+/// 100), and the text a row must contain to be listed.
+#[derive(Debug, Default, Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct SystemListQuery {
+    pub page: Option<u64>,
+    pub per_page: Option<u64>,
+    /// Kept: rows whose id or name (a worker's host name, IP addresses,
+    /// version and OS too) contains it, ignoring case.
+    pub search: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct WorkersResponse {
     /// Whether the worker list below was read just now.
     pub queue_state: QueueState,
-    /// The live workers. While the queue is unreachable: the list this server
-    /// last read, and `workers_stale` is true.
+    /// A page of the live workers matching the search, in id order. While
+    /// the queue is unreachable: of the list this server last read, and
+    /// `workers_stale` is true.
     pub workers: Vec<WorkerInfo>,
+    pub pagination: crate::models::shared::Pagination,
     /// `workers` is the last list read before the queue became unreachable.
     pub workers_stale: bool,
     /// Live workers of another version, whose heartbeats this server cannot
@@ -97,7 +111,9 @@ pub struct QueueInfo {
 
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct QueuesResponse {
+    /// A page of the queues matching the search.
     pub queues: Vec<QueueInfo>,
+    pub pagination: crate::models::shared::Pagination,
 }
 
 /// Whether this server reached the message queue (Redis) for a response.
@@ -110,18 +126,26 @@ pub enum QueueState {
 
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct SystemOverviewResponse {
-    /// Whether the worker list and queue depths below were read just now.
+    /// Whether the worker counts below were read just now.
     pub queue_state: QueueState,
-    /// The live workers. While the queue is unreachable: the list this server
-    /// last read, and `workers_stale` is true.
-    pub workers: Vec<WorkerInfo>,
-    /// `workers` is the last list read before the queue became unreachable.
+    /// Live workers (`GET /admin/system/workers` lists them). While the
+    /// queue is unreachable: of the list this server last read, and
+    /// `workers_stale` is true.
+    #[schema(example = 4)]
+    pub workers_live: u64,
+    /// Live workers that take work: a worker lacking a platform tool is live
+    /// but no capacity.
+    #[schema(example = 4)]
+    pub workers_accepting: u64,
+    /// Tasks the live workers are running.
+    #[schema(example = 0)]
+    pub in_flight: u64,
+    /// The worker counts are of the last list read before the queue became
+    /// unreachable.
     pub workers_stale: bool,
     /// Live workers of another version, whose heartbeats this server cannot
     /// read; empty while the queue is unreachable.
     pub incompatible_workers: Vec<IncompatibleWorker>,
-    /// Queue depths; empty while the queue is unreachable.
-    pub queues: Vec<QueueInfo>,
     /// Whether the fleet takes work, as this server's claim gate sees it.
     pub intake: FleetIntake,
     /// Submissions being judged: claimed and not finished (Pending,
