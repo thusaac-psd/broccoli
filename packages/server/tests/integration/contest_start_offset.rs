@@ -455,9 +455,17 @@ mod offset_vs_submission {
         let other = Database::connect(&app.state.config.database.url)
             .await
             .unwrap();
-        // An offset change in progress: the participant's row locked, as
-        // `set_start_offset` locks it.
+        // An offset change in progress, locked as `set_start_offset` locks
+        // it: the contest row, then the participant's.
         let change = other.begin().await.unwrap();
+        change
+            .execute_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT 1 FROM contest WHERE id = $1 FOR UPDATE",
+                [s.contest_id.into()],
+            ))
+            .await
+            .unwrap();
         change
             .execute_raw(Statement::from_sql_and_values(
                 DbBackend::Postgres,
@@ -550,6 +558,75 @@ mod offset_vs_submission {
                 r.expect("the change should queue behind the submission's row lock");
             }
         }
+        write.commit().await.unwrap();
+
+        let res = change.await;
+        assert_eq!(res.status, 409, "{}", res.text);
+        assert_eq!(
+            res.body["code"], "START_OFFSET_AFTER_ACTIVITY",
+            "{}",
+            res.text
+        );
+    }
+
+    /// The real offset change and a submission's real window check, in the
+    /// order that deadlocks unless both lock the contest row first: the
+    /// submission has checked its window under the participant's row lock,
+    /// the change then locks the contest row and waits on the participant's,
+    /// and the submission's insert takes the contest row through its foreign
+    /// key. Neither is aborted: the insert commits and the change refuses.
+    #[tokio::test]
+    async fn an_offset_change_and_a_submission_take_the_rows_in_one_order() {
+        let app = TestApp::spawn().await;
+        let s = setup(&app).await;
+        let other = Database::connect(&app.state.config.database.url)
+            .await
+            .unwrap();
+        let contest_model = contest::Entity::find_by_id(s.contest_id)
+            .one(&other)
+            .await
+            .unwrap()
+            .unwrap();
+        let contestant = server::extractors::auth::AuthUser {
+            user_id: s.late_id,
+            session_id: 0,
+            username: "team2".into(),
+            roles: vec![],
+            permissions: vec![],
+        };
+        let write = other.begin().await.unwrap();
+        server::utils::contest::lock_participant_window(
+            &write,
+            &contestant,
+            &contest_model,
+            chrono::Utc::now(),
+        )
+        .await
+        .expect("the window is open");
+
+        let change = set_offset(&app, &s, 600);
+        tokio::pin!(change);
+        tokio::select! {
+            res = &mut change => panic!("the change did not wait for the submission: {}", res.text),
+            r = tokio::time::timeout(Duration::from_secs(15), a_backend_waits_on_a_lock(&other)) => {
+                r.expect("the change should queue behind the submission's locks");
+            }
+        }
+        server::entity::submission::ActiveModel {
+            files: Set(submission_body()["files"].clone()),
+            language: Set("cpp".into()),
+            user_id: Set(s.late_id),
+            problem_id: Set(s.problem_id),
+            contest_id: Set(Some(s.contest_id)),
+            contest_type: Set("standard".into()),
+            status: Set(common::SubmissionStatus::Queued),
+            judge_epoch: Set(0),
+            created_at: Set(chrono::Utc::now()),
+            ..Default::default()
+        }
+        .insert(&write)
+        .await
+        .expect("the submission is written, not aborted as a deadlock");
         write.commit().await.unwrap();
 
         let res = change.await;

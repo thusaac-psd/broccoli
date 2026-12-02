@@ -619,7 +619,8 @@ pub async fn set_start_offset(
 
     // The contest row's lock orders offset changes with pauses and edits;
     // the trigger keeps `contest.max_start_offset_seconds` in this
-    // transaction.
+    // transaction. Lock order: the contest row, then the participant's row,
+    // on every path that locks both (`lock_participant_window` too).
     let txn = state.db.begin().await?;
     let contest = find_contest_for_update(&txn, contest_id).await?;
     // The participant's row, locked: a submission or code run in flight

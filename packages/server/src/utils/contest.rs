@@ -388,7 +388,8 @@ pub async fn require_participant_window<C: sea_orm::ConnectionTrait>(
 /// (`set_start_offset`, which locks the row `FOR UPDATE` and refuses once a
 /// submission or code run exists) either commits before this read and is
 /// seen, or waits until this write commits and then sees it. A submission is
-/// never recorded before its contestant's start. `contest:manage` always may.
+/// never recorded before its contestant's start. Every path that locks both
+/// rows locks the contest row first. `contest:manage` always may.
 pub async fn lock_participant_window<C: sea_orm::ConnectionTrait>(
     txn: &C,
     auth_user: &AuthUser,
@@ -396,9 +397,19 @@ pub async fn lock_participant_window<C: sea_orm::ConnectionTrait>(
     at: DateTime<Utc>,
 ) -> Result<(), AppError> {
     use sea_orm::QuerySelect;
+    use sea_orm::sea_query::LockType;
     if auth_user.has_permission(perm::CONTEST_MANAGE) {
         return Ok(());
     }
+    // Lock order: the contest row first, then the participant's. The write
+    // that follows takes the contest row `FOR KEY SHARE` through its foreign
+    // key anyway; taking it here, before the participant's row, keeps the
+    // order of `set_start_offset` and `remove_participant` (contest row
+    // `FOR UPDATE`, then the participant's), so the two never deadlock.
+    contest::Entity::find_by_id(contest.id)
+        .lock(LockType::KeyShare)
+        .one(txn)
+        .await?;
     let offset = contest_user::Entity::find_by_id((contest.id, auth_user.user_id))
         .lock_shared()
         .one(txn)
