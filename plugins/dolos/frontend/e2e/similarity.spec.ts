@@ -24,7 +24,7 @@ test('a flagged pair opens side by side with its matches, and reviews in bulk', 
   await expect(
     page.getByRole('heading', { name: 'Similarity check' }),
   ).toBeVisible();
-  await expect(page.getByText('2 to review')).toBeVisible();
+  await expect(page.getByText('2 to review').first()).toBeVisible();
 
   await page
     .getByRole('button', { name: 'Compare', exact: true })
@@ -52,6 +52,14 @@ test('a flagged pair opens side by side with its matches, and reviews in bulk', 
     (r) => r.method() === 'POST' && r.url().endsWith('/contests/1/reviews'),
   );
   await bar.getByRole('button', { name: 'Mark not copied' }).click();
+  // The table loads again once the review lands, so the list is not stale.
+  const refetched = reviewed.then(() =>
+    page.waitForRequest(
+      (r) =>
+        r.method() === 'GET' &&
+        new URL(r.url()).pathname.endsWith('/contests/1/pairs'),
+    ),
+  );
   await page
     .getByRole('dialog')
     .getByRole('button', { name: 'Mark not copied' })
@@ -62,6 +70,7 @@ test('a flagged pair opens side by side with its matches, and reviews in bulk', 
   };
   expect(body.status).toBe('dismissed');
   expect(body.pair_ids).toEqual([1, 2, 3, 4]);
+  await refetched;
 });
 
 test('groups link contestants who share a solution', async ({ page }) => {

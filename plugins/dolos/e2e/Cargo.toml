@@ -13,4 +13,5 @@ plugin-e2e-support = { path = "../../e2e-support" }
 [dev-dependencies]
 serde_json.workspace = true
 server = { path = "../../../packages/server" }
+sea-orm.workspace = true
 tokio.workspace = true

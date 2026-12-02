@@ -73,7 +73,8 @@ pub fn queue_runs(
          SELECT {c}, x.pid, {t}, {r}::int \
          FROM (SELECT DISTINCT jsonb_array_elements_text({ids}::jsonb)::int AS pid) x \
          WHERE NOT EXISTS (SELECT 1 FROM dolos_run q WHERE q.contest_id = {c2} \
-                           AND q.problem_id = x.pid AND q.status IN ('queued', 'running'))",
+                           AND q.problem_id = x.pid AND q.status IN ('queued', 'running')) \
+         ON CONFLICT (contest_id, problem_id) WHERE status IN ('queued', 'running') DO NOTHING",
         c = p.bind(contest_id),
         t = p.bind(trigger.as_str()),
         r = p.bind(requested_by),
@@ -348,8 +349,9 @@ pub fn contest_problem_ids(host: &Host, contest_id: i32) -> Result<Vec<i32>, Sdk
     Ok(rows.into_iter().map(|r| r.problem_id).collect())
 }
 
-/// Fail runs a lost call left running, and queue the automatic check of
-/// every contest that ended within the window and asks for one.
+/// Fail runs a lost call left running, queue the automatic check of every
+/// contest that ended within the window and asks for one, and wake the queue
+/// when runs wait in it.
 pub fn sweep(host: &Host) -> Result<(), SdkError> {
     let mut p = Params::new();
     let stale = format!(
@@ -384,6 +386,19 @@ pub fn sweep(host: &Host) -> Result<(), SdkError> {
         if host.db.execute_with_args(&mark, &p.into_args())? == 1 {
             queue_runs(host, contest.id, &problems, Trigger::Auto, None)?;
         }
+    }
+
+    // Queued runs whose work timer is gone (the plugin was disabled, or the
+    // timer spent its deliveries) start again here.
+    #[derive(Deserialize)]
+    struct Queued {
+        queued: bool,
+    }
+    let queued: Option<Queued> = host
+        .db
+        .query_one("SELECT EXISTS (SELECT 1 FROM dolos_run WHERE status = 'queued') AS queued")?;
+    if queued.is_some_and(|q| q.queued) {
+        wake(host)?;
     }
     Ok(())
 }

@@ -53,18 +53,4 @@ export function useSimilarityApi(contestId: number) {
 
 export type SimilarityApi = ReturnType<typeof useSimilarityApi>;
 
-/** Query keys, so a review or a new run refreshes every view of a contest. */
-export const keys = {
-  all: (contestId: number) => ['dolos', contestId] as const,
-  overview: (contestId: number) => ['dolos', contestId, 'overview'] as const,
-  pair: (contestId: number, pairId: number) =>
-    ['dolos', contestId, 'pair', pairId] as const,
-  clusters: (contestId: number, problemId?: number, min?: number) =>
-    [
-      'dolos',
-      contestId,
-      'clusters',
-      problemId ?? 'all',
-      min ?? 'flag',
-    ] as const,
-};
+export { keys } from './lib/keys';

@@ -64,6 +64,9 @@ pub struct ProblemStatus {
     pub confirmed: i64,
     /// Whether a newer run than the one shown is queued or running.
     pub pending: bool,
+    /// Whether a finished run's pairs are shown, even when a newer check
+    /// failed.
+    pub has_results: bool,
 }
 
 /// Every problem of the contest with its newest run, finished or not.
@@ -95,7 +98,9 @@ pub fn problem_statuses(
            d.submissions, d.pairs, \
            COALESCE(n.flagged, 0) AS flagged, COALESCE(n.flagged_unreviewed, 0) AS flagged_unreviewed, \
            COALESCE(n.confirmed, 0) AS confirmed, \
-           COALESCE(w.status IN ('queued', 'running'), false) AS pending \
+           COALESCE(w.status IN ('queued', 'running'), false) AS pending, \
+           EXISTS (SELECT 1 FROM shown s JOIN dolos_run sr ON sr.id = s.id \
+                   WHERE sr.problem_id = cp.problem_id) AS has_results \
          FROM contest_problem cp JOIN problem p ON p.id = cp.problem_id \
          LEFT JOIN newest w ON w.problem_id = cp.problem_id \
          LEFT JOIN LATERAL (SELECT r.* FROM dolos_run r WHERE r.contest_id = cp.contest_id \
@@ -454,13 +459,21 @@ pub fn set_reviews(
             )
         }
     };
-    let changed = host.db.execute_with_args(&sql, &p.into_args())?;
-    // A delete of pairs never reviewed changes no row but reached them.
-    Ok(if review == Review::Unreviewed {
-        pair_ids.len() as u64
-    } else {
-        changed
-    })
+    let args = p.into_args();
+    let changed = host.db.execute_with_args(&sql, &args)?;
+    if review != Review::Unreviewed {
+        return Ok(changed);
+    }
+    // Clearing pairs never reviewed deletes nothing yet reaches them: count
+    // the pairs the ids name in the shown results, as the upsert does.
+    #[derive(Deserialize)]
+    struct Reached {
+        n: i64,
+    }
+    let reached: Option<Reached> = host
+        .db
+        .query_one_with_args(&format!("SELECT COUNT(*) AS n FROM ({targets}) t"), &args)?;
+    Ok(reached.map_or(0, |r| u64::try_from(r.n).unwrap_or(0)))
 }
 
 #[cfg(test)]

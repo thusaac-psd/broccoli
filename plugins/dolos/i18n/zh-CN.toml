@@ -135,7 +135,7 @@
 'config.dolos.similarity.min_similarity.description' = '低于该值的代码对不保留。'
 'config.dolos.similarity.min_similarity.unit' = '%'
 'config.dolos.similarity.common_code_percent.title' = '公共代码比例'
-'config.dolos.similarity.common_code_percent.description' = '超过该比例的提交中都出现的代码（如模板、快读）不计入相似度。同一语言至少 10 份提交时生效。'
+'config.dolos.similarity.common_code_percent.description' = '超过该比例的提交中都出现的代码（如题目给的模板）不计入相似度。设为 100 即关闭。注意：传播这么广的抄袭代码也会被忽略。'
 'config.dolos.similarity.common_code_percent.unit' = '%'
 
 # Refusals

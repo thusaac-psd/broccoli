@@ -25,6 +25,10 @@ const STATEMENTS: &[&str] = &[
     "#,
     "CREATE INDEX IF NOT EXISTS dolos_run_contest_idx ON dolos_run (contest_id, problem_id, id DESC)",
     "CREATE INDEX IF NOT EXISTS dolos_run_status_idx ON dolos_run (status, id)",
+    // At most one check of a problem waits or runs at a time, however many
+    // replicas or clicks queue one.
+    "CREATE UNIQUE INDEX IF NOT EXISTS dolos_run_one_active_idx ON dolos_run (contest_id, problem_id) \
+     WHERE status IN ('queued', 'running')",
     // One reported pair. `left_user < right_user`, so a pair of contestants
     // keys its review the same way in every run.
     r#"

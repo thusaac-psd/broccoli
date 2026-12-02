@@ -37,7 +37,7 @@ function Section({ contestId }: { contestId: number }) {
       <div className="min-w-0 flex-1 basis-60 text-sm text-muted-foreground">
         <QueryView query={overview} failure={t('dolos.page.loadFailed')}>
           {(o) => {
-            const checked = o.problems.filter((p) => p.run_status === 'done');
+            const checked = o.problems.filter((p) => p.has_results);
             const toReview = checked.reduce(
               (n, p) => n + p.flagged_unreviewed,
               0,

@@ -71,7 +71,7 @@ export function CompareDialog({
 
   return (
     <Dialog open={pairId != null} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="flex h-[92vh] w-[96vw] max-w-[1400px] flex-col gap-3 p-4 sm:max-w-[1400px] sm:p-5">
+      <DialogContent className="flex h-[92vh] w-[96vw] max-w-[1400px] flex-col gap-3 p-5 max-sm:p-4 sm:max-w-[1400px]">
         <QueryView
           query={query}
           failure={t('dolos.compare.loadFailed')}

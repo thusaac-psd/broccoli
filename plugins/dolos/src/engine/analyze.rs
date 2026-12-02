@@ -43,7 +43,7 @@ impl Default for Options {
         Self {
             kgram: DEFAULT_KGRAM,
             window: DEFAULT_WINDOW,
-            common_fraction: 0.5,
+            common_fraction: 1.0,
             min_similarity: 0.3,
             max_pairs: 5000,
         }
@@ -169,28 +169,75 @@ pub fn analyze(documents: &[Document], options: &Options) -> Vec<PairResult> {
         groups.entry(d.grammar).or_default().push(i);
     }
 
-    let mut results = Vec::new();
+    // Score every pair first and keep the top `max_pairs`; only the kept
+    // pairs pay for their fragments.
+    let mut ignored: Vec<HashSet<u64>> = Vec::new();
+    let mut candidates: Vec<Candidate> = Vec::new();
     for members in groups.values() {
-        compare_group(members, &prints, options, &mut results);
+        let group = ignored.len();
+        ignored.push(compare_group(
+            members,
+            &prints,
+            options,
+            group,
+            &mut candidates,
+        ));
     }
+    candidates.sort_by(|a, b| {
+        b.similarity
+            .total_cmp(&a.similarity)
+            .then((a.left, a.right).cmp(&(b.left, b.right)))
+    });
+    candidates.truncate(options.max_pairs);
+
+    let mut results: Vec<PairResult> = candidates
+        .into_iter()
+        .map(|c| {
+            let fragments = fragments(&prints[c.left], &prints[c.right], &ignored[c.group]);
+            PairResult {
+                left: c.left,
+                right: c.right,
+                similarity: c.similarity,
+                longest: fragments.iter().map(|f| f.length).max().unwrap_or(0),
+                overlap: c.overlap,
+                left_total: c.left_total,
+                right_total: c.right_total,
+                fragments,
+            }
+        })
+        .collect();
     results.sort_by(|a, b| {
         b.similarity
             .total_cmp(&a.similarity)
             .then(b.longest.cmp(&a.longest))
             .then((a.left, a.right).cmp(&(b.left, b.right)))
     });
-    results.truncate(options.max_pairs);
     results
 }
 
+/// A scored pair whose fragments are not computed yet.
+struct Candidate {
+    left: usize,
+    right: usize,
+    similarity: f64,
+    overlap: u32,
+    left_total: u32,
+    right_total: u32,
+    /// The grammar group, whose ignored fingerprints its fragments skip.
+    group: usize,
+}
+
+/// Scores every pair of one grammar group into `out`, and returns the
+/// fingerprints the group ignores as shared code.
 fn compare_group(
     members: &[usize],
     prints: &[Vec<Fingerprint>],
     options: &Options,
-    out: &mut Vec<PairResult>,
-) {
+    group: usize,
+    out: &mut Vec<Candidate>,
+) -> HashSet<u64> {
     if members.len() < 2 {
-        return;
+        return HashSet::new();
     }
     // Occurrences of each hash per document.
     let mut occurrences: Vec<HashMap<u64, u32>> = Vec::with_capacity(members.len());
@@ -267,18 +314,17 @@ fn compare_group(
         } else {
             (right, left, totals[b], totals[a])
         };
-        let fragments = fragments(&prints[left], &prints[right], &ignored);
-        out.push(PairResult {
+        out.push(Candidate {
             left,
             right,
             similarity,
-            longest: fragments.iter().map(|f| f.length).max().unwrap_or(0),
             overlap: left_covered.min(right_covered),
             left_total,
             right_total,
-            fragments,
+            group,
         });
     }
+    ignored
 }
 
 /// Runs of fingerprints shared in order by both documents, longest first.
@@ -501,12 +547,46 @@ int main() {
     }
 
     #[test]
+    fn only_the_most_similar_pairs_are_kept_and_they_keep_their_matches() {
+        let docs = vec![
+            doc(Grammar::Cpp, ORIGINAL),
+            doc(Grammar::Cpp, ORIGINAL),
+            doc(Grammar::Cpp, DISGUISED),
+        ];
+        let options = Options {
+            max_pairs: 1,
+            ..Options::default()
+        };
+        let pairs = analyze(&docs, &options);
+        assert_eq!(pairs.len(), 1);
+        assert_eq!((pairs[0].left, pairs[0].right), (0, 1));
+        assert!(!pairs[0].fragments.is_empty());
+        assert!(pairs[0].longest > 0);
+    }
+
+    #[test]
     fn identical_documents_are_fully_similar() {
         let docs = vec![doc(Grammar::Cpp, ORIGINAL), doc(Grammar::Cpp, ORIGINAL)];
         let pairs = analyze(&docs, &Options::default());
         assert_eq!(pairs.len(), 1);
         assert!((pairs[0].similarity - 1.0).abs() < 1e-9);
         assert_eq!(pairs[0].left_total, pairs[0].right_total);
+    }
+
+    #[test]
+    fn a_copy_shared_by_most_contestants_is_still_found_by_default() {
+        // Seven of twelve contestants hand in the same program in disguise:
+        // the ring is over half the field, and must not vanish as boilerplate.
+        let mut docs: Vec<Document> = (0..7)
+            .map(|i| doc(Grammar::Cpp, if i % 2 == 0 { ORIGINAL } else { DISGUISED }))
+            .collect();
+        docs.extend((0..5).map(|_| doc(Grammar::Cpp, UNRELATED)));
+        let pairs = analyze(&docs, &Options::default());
+        let ring = pairs
+            .iter()
+            .filter(|p| p.left < 7 && p.right < 7 && p.similarity >= 0.75)
+            .count();
+        assert_eq!(ring, 21, "every pair of the seven copies is flagged");
     }
 
     #[test]

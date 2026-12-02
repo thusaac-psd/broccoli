@@ -45,6 +45,22 @@ export function SimilarityContestantPanel({
   );
 }
 
+/** Previous and next over the pairs the panel lists, as the dialog takes them. */
+export function stepThrough(
+  listed: Pair[],
+  open: number | null,
+  setOpen: (id: number) => void,
+): { onPrev?: () => void; onNext?: () => void } {
+  const at = listed.findIndex((p) => p.id === open);
+  return {
+    onPrev: at > 0 ? () => setOpen(listed[at - 1].id) : undefined,
+    onNext:
+      at >= 0 && at < listed.length - 1
+        ? () => setOpen(listed[at + 1].id)
+        : undefined,
+  };
+}
+
 function Panel({
   contestId,
   userId,
@@ -62,7 +78,7 @@ function Panel({
   // The two contestants' own pairs, pinned above the rest whatever their
   // rank.
   const between = useQuery({
-    queryKey: [...keys.all(contestId), 'between', userId, withUserId],
+    queryKey: keys.between(contestId, userId, withUserId),
     queryFn: () =>
       api.pairs(
         { userId, withUserId },
@@ -71,7 +87,7 @@ function Panel({
     enabled: withUserId != null,
   });
   const pairs = useQuery({
-    queryKey: [...keys.all(contestId), 'contestant', userId, page],
+    queryKey: keys.contestant(contestId, userId, page),
     queryFn: async () => {
       const [overview, loaded] = await Promise.all([
         api.overview(),
@@ -165,6 +181,11 @@ function Panel({
               pairId={open}
               flagThreshold={loaded.flag}
               onClose={() => setOpen(null)}
+              {...stepThrough(
+                [...pinned, ...loaded.data.filter((p) => !pinnedIds.has(p.id))],
+                open,
+                setOpen,
+              )}
             />
           </>
         )}

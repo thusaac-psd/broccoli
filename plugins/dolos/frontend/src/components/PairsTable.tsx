@@ -373,11 +373,7 @@ export function PairsTable({
 
       <DataTable<Pair>
         columns={columns}
-        queryKey={[
-          ...keys.all(contestId).map(String),
-          'pairs',
-          JSON.stringify(filters),
-        ]}
+        queryKey={keys.pairs(contestId, filters)}
         fetchFn={fetchPairs}
         searchable
         searchPlaceholder={t('dolos.pairs.search')}

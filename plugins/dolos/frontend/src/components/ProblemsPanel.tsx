@@ -58,7 +58,7 @@ export function CheckBar({
   runs: StartRuns;
 }) {
   const { t } = useTranslation();
-  const anyChecked = overview.problems.some((p) => p.run_status === 'done');
+  const anyChecked = overview.problems.some((p) => p.has_results);
   const anyPending = overview.problems.some((p) => p.pending);
   const toReview = overview.problems.reduce(
     (n, p) => n + p.flagged_unreviewed,
@@ -144,7 +144,7 @@ function ProblemRow({
   onPick: () => void;
 }) {
   const { t } = useTranslation();
-  const checked = problem.run_status === 'done';
+  const checked = problem.has_results;
   return (
     <li className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-1.5">
       <button

@@ -79,7 +79,7 @@ set them for the whole server or for one contest, as described in
 | Check after the contest ends | on | checks every problem once the contest ends |
 | Flag at | 75% | pairs at least this similar are flagged for review |
 | Keep pairs from | 30% | pairs less similar than this are not kept at all |
-| Ignore shared code above | 50% | code that more than this share of submissions contain, such as a template or a fast input routine, is ignored once a language has 10 submissions |
+| Ignore shared code above | 100% (off) | code found in more than this share of submissions, such as provided starter code, is ignored once a language has 10 submissions. A copy shared this widely is ignored too, so lower it only when the problem hands out starter code |
 
 Automatic checks cover contests that ended in the last 48 hours, so turning the
 plugin on does not check every past contest.

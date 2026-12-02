@@ -96,6 +96,19 @@ pub fn hash_str(text: &str) -> u64 {
     hash
 }
 
+/// Where a node's last character sits. A node that ends with its line's
+/// newline ends at column 0 of the next row, which holds none of it.
+fn last_char(start: Point, end: Point) -> Point {
+    if end.column == 0 && end.row > start.row {
+        Point {
+            row: end.row - 1,
+            column: 0,
+        }
+    } else {
+        end
+    }
+}
+
 /// The token stream of `source` under `grammar`. A source the grammar cannot
 /// parse at all is compared as text rather than dropped.
 pub fn tokenize(grammar: Grammar, source: &str) -> Vec<Token> {
@@ -155,7 +168,7 @@ fn walk<'t>(
                     hash: hash_str(node.kind()),
                     at: start,
                 });
-                stack.push(Step::Leave(point(node.end_position())));
+                stack.push(Step::Leave(last_char(start, point(node.end_position()))));
                 let children: Vec<Node<'t>> = node
                     .named_children(cursor)
                     .filter(|child| !is_comment(*child))
@@ -219,6 +232,27 @@ mod tests {
             hashes(&tokenize(Grammar::Cpp, a)),
             hashes(&tokenize(Grammar::Cpp, b))
         );
+    }
+
+    #[test]
+    fn no_token_sits_past_the_last_line() {
+        // Nodes that end with a newline end at column 0 of the next row; a
+        // match must not highlight that row.
+        for (grammar, source) in [
+            (Grammar::Python, "def f(x):\n    return x + 1\n"),
+            (
+                Grammar::Cpp,
+                "#include <cstdio>\nint main() { return 0; }\n",
+            ),
+        ] {
+            let last_row = u32::try_from(source.trim_end().lines().count() - 1).unwrap();
+            let tokens = tokenize(grammar, source);
+            assert!(
+                tokens.iter().all(|t| t.at.row <= last_row),
+                "{grammar:?}: {:?}",
+                tokens.iter().map(|t| t.at.row).max()
+            );
+        }
     }
 
     #[test]

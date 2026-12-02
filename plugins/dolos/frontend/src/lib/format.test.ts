@@ -9,6 +9,7 @@ import {
   percent,
   tone,
 } from './format.ts';
+import { keys } from './keys.ts';
 import { pairQueryString } from './query.ts';
 
 const frag = (
@@ -88,4 +89,21 @@ test('long unmatched runs fold, keeping context next to matches', () => {
   short[0] = 0;
   short[9] = 1;
   assert.deepEqual(foldLines(short), [{ kind: 'lines', from: 0, to: 9 }]);
+});
+
+test('every query key starts with the contest key, so one invalidation refreshes all', () => {
+  const all = keys.all(5);
+  const built = [
+    keys.overview(5),
+    keys.pairs(5, { review: 'unreviewed', minSimilarity: 75 }),
+    keys.pair(5, 9),
+    keys.clusters(5, 2),
+    keys.contestant(5, 3, 1),
+    keys.between(5, 3, 4),
+  ];
+  for (const key of built) {
+    // TanStack matches a prefix element by element with ===.
+    assert.deepEqual(key.slice(0, all.length), all);
+    for (const part of key) assert.equal(typeof part, 'string');
+  }
 });

@@ -18,6 +18,8 @@ export interface ProblemStatus {
   flagged_unreviewed: number;
   confirmed: number;
   pending: boolean;
+  /** Whether a finished check's pairs are shown. */
+  has_results: boolean;
 }
 
 export interface Overview {

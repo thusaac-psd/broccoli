@@ -81,7 +81,7 @@ pub fn pair_query(req: &PluginHttpRequest) -> Result<PairQuery, ApiError> {
         search: req.query.get("search").cloned(),
         sort_by: req.query.get("sort_by").cloned().unwrap_or_default(),
         sort_order: req.query.get("sort_order").cloned().unwrap_or_default(),
-        page: query_opt(req, "page")?.unwrap_or(1).max(1),
+        page: query_opt(req, "page")?.unwrap_or(1).clamp(1, 1_000_000),
         per_page: query_opt(req, "per_page")?.unwrap_or(25).clamp(1, 200),
     })
 }
@@ -299,6 +299,9 @@ mod tests {
         assert_eq!(q.min_similarity, Some(0.8));
         assert_eq!(q.search.as_deref(), Some("alice"));
         assert_eq!((q.user_id, q.with_user_id), (Some(7), Some(9)));
+        // A page far past the end must not overflow the offset.
+        let far = pair_query(&req(&[("page", "2147483647"), ("per_page", "200")])).unwrap();
+        assert_eq!(far.page, 1_000_000);
         assert_eq!((q.page, q.per_page), (2, 200));
     }
 

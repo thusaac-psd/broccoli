@@ -2244,6 +2244,7 @@ name = "dolos-e2e"
 version = "0.0.0"
 dependencies = [
  "plugin-e2e-support",
+ "sea-orm",
  "serde_json",
  "server",
  "tokio",

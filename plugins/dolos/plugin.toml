@@ -64,19 +64,19 @@ handler = "api_review"
 # -- Configuration --
 [config.similarity]
 title = "Similarity check"
-description = "How source code similarity is checked and flagged"
+description = "Code similarity checking"
 scopes = ["contest", "plugin"]
 
 [config.similarity.properties.auto_check]
 type = "boolean"
-title = "Check automatically after the contest"
-description = "Check every problem once the contest ends. Results are flags for staff to review; nothing changes a verdict."
+title = "Check after the contest ends"
+description = "Checks every problem once the contest ends."
 default = true
 
 [config.similarity.properties.flag_threshold]
 type = "integer"
-title = "Flag threshold"
-description = "Pairs at least this similar are flagged for review."
+title = "Flag at"
+description = "Pairs at or above this similarity are flagged."
 default = 75
 min = 1
 max = 100
@@ -85,7 +85,7 @@ unit = "%"
 [config.similarity.properties.min_similarity]
 type = "integer"
 title = "Keep pairs from"
-description = "Pairs less similar than this are not kept at all."
+description = "Less similar pairs are dropped."
 default = 30
 min = 0
 max = 100
@@ -93,9 +93,9 @@ unit = "%"
 
 [config.similarity.properties.common_code_percent]
 type = "integer"
-title = "Ignore code shared by more than"
-description = "Code that more than this share of submissions contain (a template, a fast-input routine) is ignored. Applies from 10 submissions of a language."
-default = 50
+title = "Ignore shared code above"
+description = "Code found in more than this share of submissions, like provided starter code, is ignored. 100 turns this off. A copy shared this widely is ignored too."
+default = 100
 min = 1
 max = 100
 unit = "%"

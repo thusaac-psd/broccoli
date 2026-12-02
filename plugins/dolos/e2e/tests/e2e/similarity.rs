@@ -1,5 +1,4 @@
-use std::time::Duration;
-
+use sea_orm::{ConnectionTrait, DbBackend, Statement};
 use serde_json::{Value, json};
 use server::dispatcher::plugin_timer::{TimerConfig, tick_once};
 
@@ -51,9 +50,11 @@ fn base(contest_id: i32) -> String {
 
 /// Waits until no problem of the contest has a check queued or running.
 async fn checks_finished(app: &E2eTestApp, contest_id: i32, token: &str) -> Value {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
-    loop {
-        // The e2e stack runs no timer loop: deliver the plugin's timers here.
+    // The e2e stack runs no timer loop: deliver the plugin's timers here. Each
+    // delivery runs one problem and the work timer is due again at once, so a
+    // bounded number of ticks is enough without waiting on the clock.
+    let mut last = String::new();
+    for _ in 0..40 {
         tick_once(app.state(), &TimerConfig::default())
             .await
             .expect("timer tick");
@@ -68,13 +69,18 @@ async fn checks_finished(app: &E2eTestApp, contest_id: i32, token: &str) -> Valu
         {
             return res.body["data"].clone();
         }
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "checks did not finish: {}",
-            res.text
-        );
-        tokio::time::sleep(Duration::from_millis(250)).await;
+        last = res.text;
     }
+    panic!("checks did not finish: {last}");
+}
+
+/// Runs one statement against the stack's database; the rows it touched.
+async fn sql(app: &E2eTestApp, statement: &str) -> u64 {
+    app.db
+        .execute_raw(Statement::from_string(DbBackend::Postgres, statement))
+        .await
+        .expect(statement)
+        .rows_affected()
 }
 
 struct Setup {
@@ -258,6 +264,39 @@ async fn a_disguised_copy_is_flagged_and_its_review_survives_a_recheck() {
     let clusters = res.body["data"].as_array().unwrap();
     assert_eq!(clusters.len(), 1, "{}", res.text);
     assert_eq!(clusters[0]["members"].as_array().unwrap().len(), 2);
+}
+
+/// A queued run whose work timer is gone (the plugin was disabled mid-check,
+/// or the timer spent its deliveries) is started by the periodic sweep.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_sweep_restarts_a_queued_run_without_a_work_timer() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let s = setup(&app).await;
+
+    let res = app
+        .post_with_token(
+            &format!("{}/runs", base(s.contest_id)),
+            &json!({}),
+            &s.admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let deleted = sql(
+        &app,
+        "DELETE FROM plugin_timer WHERE plugin_id = 'dolos' AND key = 'work'",
+    )
+    .await;
+    assert_eq!(deleted, 1, "the check queued a work timer");
+    let due = sql(
+        &app,
+        "UPDATE plugin_timer SET fire_at = now() - interval '1 second' \
+         WHERE plugin_id = 'dolos' AND key = 'sweep'",
+    )
+    .await;
+    assert_eq!(due, 1, "the sweep is scheduled");
+
+    let overview = checks_finished(&app, s.contest_id, &s.admin).await;
+    assert_eq!(overview["problems"][0]["run_status"], "done", "{overview}");
 }
 
 /// Contestants cannot read or start checks, and a check names only the

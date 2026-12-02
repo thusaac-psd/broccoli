@@ -134,6 +134,7 @@ export const OVERVIEW = {
       flagged_unreviewed: 2,
       confirmed: 0,
       pending: false,
+      has_results: true,
     },
     {
       problem_id: 2,
@@ -151,6 +152,7 @@ export const OVERVIEW = {
       flagged_unreviewed: 0,
       confirmed: 1,
       pending: false,
+      has_results: true,
     },
     {
       problem_id: 3,
@@ -168,6 +170,7 @@ export const OVERVIEW = {
       flagged_unreviewed: 0,
       confirmed: 0,
       pending: false,
+      has_results: false,
     },
   ],
   flag_threshold: 75,

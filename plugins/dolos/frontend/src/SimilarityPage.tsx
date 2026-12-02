@@ -9,9 +9,9 @@ import {
   TabsList,
   TabsTrigger,
 } from '@broccoli/web-sdk/ui';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, ScanSearch, ShieldCheck } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useMatch, useSearchParams } from 'react-router';
 
 import { keys, useSimilarityApi } from './api';
@@ -24,6 +24,12 @@ import {
 } from './components/ProblemsPanel';
 import { SIMILARITY_ROUTE } from './lib/links';
 import type { Overview, PairFilters } from './types';
+
+/**
+ * Tabs stay mounted while hidden, so a tab keeps its page, filters and
+ * selection, and the compare view's previous and next, across switches.
+ */
+const KEEP_MOUNTED = 'data-[state=inactive]:hidden';
 
 /** While a check runs, the page asks for news this often. */
 const RUNNING_POLL_MS = 3_000;
@@ -69,8 +75,19 @@ function SimilarityContent({ contestId }: { contestId: number }) {
     ),
   });
 
+  // A finished check replaces the contest's pairs: refresh every view.
+  const queryClient = useQueryClient();
+  const pending = query.data?.problems.some((p) => p.pending) === true;
+  const wasPending = useRef(pending);
+  useEffect(() => {
+    if (wasPending.current && !pending) {
+      void queryClient.invalidateQueries({ queryKey: keys.all(contestId) });
+    }
+    wasPending.current = pending;
+  }, [contestId, pending, queryClient]);
+
   return (
-    <div className="mx-auto w-full max-w-7xl space-y-4 p-4 sm:p-6">
+    <div className="mx-auto w-full max-w-7xl space-y-4 p-6 max-sm:p-4">
       <Link
         to={`/contests/${contestId}`}
         className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
@@ -113,9 +130,7 @@ function Loaded({
   const runs = useStartRuns(contestId);
   // Nothing to review before the first check: open where checks start.
   const [tab, setTab] = useState(() =>
-    overview.problems.some((p) => p.run_status === 'done')
-      ? 'pairs'
-      : 'problems',
+    overview.problems.some((p) => p.has_results) ? 'pairs' : 'problems',
   );
   const [filters, setFilters] = useState<PairFilters>(() => {
     const problemId = idParam('problem');
@@ -139,7 +154,7 @@ function Loaded({
           <TabsTrigger value="clusters">{t('dolos.tab.clusters')}</TabsTrigger>
           <TabsTrigger value="problems">{t('dolos.tab.problems')}</TabsTrigger>
         </TabsList>
-        <TabsContent value="pairs">
+        <TabsContent value="pairs" forceMount className={KEEP_MOUNTED}>
           <PairsTable
             contestId={contestId}
             overview={overview}
@@ -147,7 +162,7 @@ function Loaded({
             onFiltersChange={setFilters}
           />
         </TabsContent>
-        <TabsContent value="clusters">
+        <TabsContent value="clusters" forceMount className={KEEP_MOUNTED}>
           <ClustersPanel
             contestId={contestId}
             overview={overview}
@@ -162,7 +177,7 @@ function Loaded({
             }}
           />
         </TabsContent>
-        <TabsContent value="problems">
+        <TabsContent value="problems" forceMount className={KEEP_MOUNTED}>
           <ProblemsList
             overview={overview}
             runs={runs}
