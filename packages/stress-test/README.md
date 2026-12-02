@@ -257,6 +257,21 @@ value = { subtasks = [{ name = "All", scoring_method = "group_min", max_score = 
 [arrivals]                    # submissions per modeled second, piecewise
 phase = [{ until_s = 1800, rate = 3.0 }, { until_s = 18000, rate = 1.2 }]
 
+[clarifications]              # each contest's Q&A, posted before the arrivals
+questions = 300               # each from a different contestant
+answered_publicly = 0.3       # for every contestant
+answered_privately = 0.55     # to the asker alone; the rest stay unanswered
+announcements = 15
+
+[[page]]                      # a contest page the contestants keep open
+id = "scoreboard"
+weight = 25                   # its share of the contestants
+poll = [                      # what it reads, every_ms apart, each seat's pace
+  { read = "contest", every_ms = 60000, spread = 0.25 },  # drawn a quarter either way
+  { read = "clarifications", every_ms = 30000 },
+  { read = "scoreboard", every_ms = 30000, spread = 0.25 }, # the [scoreboards] route
+]
+
 [echo]                        # what --contest-id submits: prints a sample answer
 language = "python3"
 file = { name = "main.py", path = "echo.py" }  # its source holds {{output_hex}}
@@ -290,6 +305,17 @@ broccoli-stress-test workload --url ... --admin-username ... --admin-password ..
     --scenario plugins/e2e-support/scenarios/contest-day --time-scale 0.1
 ```
 
+With `[clarifications]`, each contest first gets its questions, from distinct
+contestants, the admin's public and private answers, and its announcements. With
+`[[page]]`, every contestant of the pool signs in before the replay and keeps
+one page of a contest it is enrolled in open until the replay ends: a page drawn
+by weight, polling each of its reads at a pace drawn within its spread, in real
+seconds whatever `--time-scale`, as a browser polls, and asking for a tagged
+answer again with its `ETag`. An expired access token is renewed with the
+refresh cookie, as the browser does, so the run's sign-ins happen once. The
+summary gives each read's count, rate, errors, mean answer size and latency, and
+a failed read fails the run.
+
 Every client of the run answers the server's back-pressure as the web app does:
 a request answered busy (503) is sent again after its `Retry-After`, up to six
 times, and a submission whose outcome is withheld because a plugin cannot decide
@@ -316,7 +342,7 @@ src/
 ├── main.rs           # `tokio::main` shim: parses CLI, calls `runner::run`
 ├── runner.rs         # phase orchestration + exit-code mapping
 ├── cli.rs            # clap definitions + Cli::validate
-├── client.rs         # reqwest wrapper + 401 auto-relogin + multipart
+├── client.rs         # reqwest wrapper + 401 token renewal + multipart
 ├── dto.rs            # mirrored server request/response types
 ├── error.rs          # StressError / StressResult
 ├── events.rs         # Event enum sent runners → ui

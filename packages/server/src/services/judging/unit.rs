@@ -157,6 +157,15 @@ impl Unit {
         })
     }
 
+    /// SQL over a [`Unit::scan_from`] scan: an administrator holds the unit
+    /// ([`crate::services::judging_holds`]), so the claim leaves it `Queued`.
+    pub(crate) fn held(self) -> String {
+        match self {
+            Unit::Judgement => crate::services::judging_holds::held_judgement("s"),
+            Unit::CodeRun => crate::services::judging_holds::held_code_run().to_string(),
+        }
+    }
+
     /// `SET` items, each led by `, `, that claiming a row of this unit adds to
     /// its lease columns: a judgement records whether its problem's stored
     /// configs had issues (`problem.config_issues`) when it was dispatched.
@@ -610,7 +619,7 @@ pub(crate) fn claim_statement(
     b.statement(format!(
         "WITH room AS (SELECT ({room})::bigint AS n), \
               picked AS (SELECT u.id FROM {from} \
-                         WHERE {waiting} AND {takes} \
+                         WHERE {waiting} AND {takes} AND NOT {held} \
                          ORDER BY {order} LIMIT {take} {lock}), \
               moved AS (UPDATE {table} t SET status = '{pending}', owner_server_id = {owner}, \
                             lease_heartbeat_at = NOW(), leased_at = NOW(){claim_sets} \
@@ -625,6 +634,7 @@ pub(crate) fn claim_statement(
         from = unit.scan_from(),
         checker_language = crate::providers::checker_language_sql("p.id", "p.checker_format"),
         takes = unit.takes_here(&waiting, &local, jit_off),
+        held = unit.held(),
         lock = unit.scan_lock(),
         table = unit.table(),
         pending = SubmissionStatus::Pending,

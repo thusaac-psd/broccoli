@@ -245,6 +245,54 @@ impl Arrivals {
     }
 }
 
+/// The questions and announcements each contest of the `workload` command
+/// holds before its submissions arrive.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Clarifications {
+    /// Questions per contest, each from a different contestant, so at most
+    /// one per enrolled contestant.
+    pub questions: u32,
+    /// The share of the questions answered for every contestant.
+    pub answered_publicly: f64,
+    /// The share answered to the asker alone; the rest stay unanswered.
+    pub answered_privately: f64,
+    /// Announcements per contest.
+    pub announcements: u32,
+}
+
+/// What a contest page reads again and again while it is open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PageRead {
+    /// The contest itself (`GET /api/v1/contests/{id}`).
+    Contest,
+    /// The contest's clarifications.
+    Clarifications,
+    /// The contest's scoreboard, at the route `[scoreboards]` gives its
+    /// contest type.
+    Scoreboard,
+}
+
+/// One read a page repeats, at its pace.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PagePoll {
+    pub read: PageRead,
+    /// The wait between two reads.
+    pub every: std::time::Duration,
+    /// Each open page draws its pace once, within this share of `every`
+    /// either way, as the web app spreads its seats.
+    pub spread: f64,
+}
+
+/// A contest page a contestant keeps open, and what it polls.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PageSpec {
+    pub id: &'static str,
+    /// Its share of the contestants.
+    pub weight: u32,
+    pub polls: &'static [PagePoll],
+}
+
 /// A loaded scenario.
 #[derive(Debug, Clone, Copy)]
 pub struct ScenarioSet {
@@ -262,6 +310,10 @@ pub struct ScenarioSet {
     pub scoreboards: &'static [(&'static str, &'static str)],
     /// The pass-through phase's program, if the scenario has one.
     pub echo: Option<&'static Echo>,
+    /// The questions and announcements of each contest of a workload.
+    pub clarifications: Option<&'static Clarifications>,
+    /// The contest pages the contestants of a workload keep open.
+    pub pages: &'static [PageSpec],
 }
 
 /// Where a scenario's files are read from: a directory on disk, or the
@@ -417,6 +469,40 @@ struct ScenarioFile {
     #[serde(default)]
     scoreboards: BTreeMap<String, String>,
     echo: Option<EchoFile>,
+    clarifications: Option<ClarificationsFile>,
+    #[serde(default, rename = "page")]
+    pages: Vec<PageFile>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ClarificationsFile {
+    questions: u32,
+    #[serde(default)]
+    answered_publicly: f64,
+    #[serde(default)]
+    answered_privately: f64,
+    #[serde(default)]
+    announcements: u32,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PageFile {
+    id: String,
+    #[serde(default = "one")]
+    weight: u32,
+    #[serde(rename = "poll")]
+    polls: Vec<PagePollFile>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PagePollFile {
+    read: PageRead,
+    every_ms: u64,
+    #[serde(default)]
+    spread: f64,
 }
 
 #[derive(Deserialize)]
@@ -894,7 +980,56 @@ impl ScenarioSet {
             None => None,
         };
 
+        let clarifications = match file.clarifications {
+            Some(c) => {
+                let share = 0.0..=1.0;
+                anyhow::ensure!(
+                    share.contains(&c.answered_publicly)
+                        && share.contains(&c.answered_privately)
+                        && c.answered_publicly + c.answered_privately <= 1.0,
+                    "[clarifications] answers shares between 0 and 1 of its questions, \
+                     together at most 1"
+                );
+                Some(&*Box::leak(Box::new(Clarifications {
+                    questions: c.questions,
+                    answered_publicly: c.answered_publicly,
+                    answered_privately: c.answered_privately,
+                    announcements: c.announcements,
+                })))
+            }
+            None => None,
+        };
+
+        let mut pages = Vec::with_capacity(file.pages.len());
+        for page in file.pages {
+            let mut polls = Vec::with_capacity(page.polls.len());
+            for poll in page.polls {
+                anyhow::ensure!(
+                    poll.every_ms > 0 && (0.0..1.0).contains(&poll.spread),
+                    "page `{}` polls every millisecond count above 0, spread by less than 1",
+                    page.id
+                );
+                polls.push(PagePoll {
+                    read: poll.read,
+                    every: std::time::Duration::from_millis(poll.every_ms),
+                    spread: poll.spread,
+                });
+            }
+            anyhow::ensure!(!polls.is_empty(), "page `{}` polls nothing", page.id);
+            pages.push(PageSpec {
+                id: leak(page.id),
+                weight: page.weight,
+                polls: leak_slice(polls),
+            });
+        }
+        anyhow::ensure!(
+            pages.is_empty() || pages.iter().any(|page| page.weight > 0),
+            "every [[page]] has weight 0"
+        );
+
         Ok(Self {
+            clarifications,
+            pages: leak_slice(pages),
             echo,
             contest_type: file.contest_type.map(leak),
             problem_type: file.problem_type.map(leak),
@@ -1332,5 +1467,118 @@ mod tests {
                 ("3", "3 3\n", "6\n")
             ]
         );
+    }
+
+    const ONE_PROBLEM: &str = r#"
+        [[problem]]
+        id = "p"
+        checker_format = "fmt"
+        time_limit_ms = 1
+        memory_limit_kb = 1
+        test = [{ input = "", output = "" }]
+        solution = [{ id = "a", language = "lang", files = [{ name = "main", path = "a.src" }], expected_status = "Judged" }]
+    "#;
+
+    #[test]
+    fn a_workload_declares_its_clarifications_and_the_pages_its_contestants_keep_open() {
+        let text = format!(
+            r#"
+            [clarifications]
+            questions = 300
+            answered_publicly = 0.4
+            answered_privately = 0.45
+            announcements = 20
+
+            [[page]]
+            id = "problem"
+            weight = 7
+            poll = [
+              {{ read = "contest", every_ms = 60000, spread = 0.25 }},
+              {{ read = "clarifications", every_ms = 30000 }},
+            ]
+
+            [[page]]
+            id = "scoreboard"
+            poll = [{{ read = "scoreboard", every_ms = 30000, spread = 0.25 }}]
+            {ONE_PROBLEM}
+            "#
+        );
+        let set = ScenarioSet::parse(&text, &files(&[("a.src", "")])).expect("parse");
+        assert_eq!(
+            set.clarifications,
+            Some(&Clarifications {
+                questions: 300,
+                answered_publicly: 0.4,
+                answered_privately: 0.45,
+                announcements: 20,
+            })
+        );
+        const MINUTE: std::time::Duration = std::time::Duration::from_secs(60);
+        const HALF_MINUTE: std::time::Duration = std::time::Duration::from_secs(30);
+        assert_eq!(
+            set.pages,
+            [
+                PageSpec {
+                    id: "problem",
+                    weight: 7,
+                    polls: &[
+                        PagePoll {
+                            read: PageRead::Contest,
+                            every: MINUTE,
+                            spread: 0.25
+                        },
+                        PagePoll {
+                            read: PageRead::Clarifications,
+                            every: HALF_MINUTE,
+                            spread: 0.0
+                        },
+                    ],
+                },
+                PageSpec {
+                    id: "scoreboard",
+                    weight: 1,
+                    polls: &[PagePoll {
+                        read: PageRead::Scoreboard,
+                        every: HALF_MINUTE,
+                        spread: 0.25
+                    }],
+                },
+            ]
+        );
+
+        let bare = ScenarioSet::parse(ONE_PROBLEM, &files(&[("a.src", "")])).expect("parse");
+        assert_eq!((bare.clarifications, bare.pages), (None, &[][..]));
+    }
+
+    #[test]
+    fn answer_shares_and_poll_paces_out_of_range_are_refused() {
+        for (table, refused) in [
+            (
+                "[clarifications]\nquestions = 1\nanswered_publicly = 0.6\nanswered_privately = 0.6",
+                "at most 1",
+            ),
+            (
+                "[clarifications]\nquestions = 1\nanswered_publicly = -0.1",
+                "between 0 and 1",
+            ),
+            (
+                "[[page]]\nid = \"x\"\npoll = [{ read = \"contest\", every_ms = 0 }]",
+                "above 0",
+            ),
+            (
+                "[[page]]\nid = \"x\"\npoll = [{ read = \"contest\", every_ms = 1, spread = 1.0 }]",
+                "less than 1",
+            ),
+            ("[[page]]\nid = \"x\"\npoll = []", "polls nothing"),
+            (
+                "[[page]]\nid = \"x\"\nweight = 0\npoll = [{ read = \"contest\", every_ms = 1 }]",
+                "weight 0",
+            ),
+        ] {
+            let err =
+                ScenarioSet::parse(&format!("{table}\n{ONE_PROBLEM}"), &files(&[("a.src", "")]))
+                    .expect_err(table);
+            assert!(err.to_string().contains(refused), "{table}: {err}");
+        }
     }
 }

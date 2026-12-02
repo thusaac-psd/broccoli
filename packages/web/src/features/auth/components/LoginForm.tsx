@@ -15,7 +15,10 @@ import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 
 import { useRegistrationOpen } from '@/features/auth/hooks/use-registration-status';
-import { signInRetryDelay } from '@/features/auth/utils/sign-in-retry';
+import {
+  signInRetryDelay,
+  signInRetryNotice,
+} from '@/features/auth/utils/sign-in-retry';
 
 export default function LoginForm() {
   const { t } = useTranslation();
@@ -53,7 +56,7 @@ export default function LoginForm() {
         } catch (err) {
           const delay = signInRetryDelay(err, failures);
           if (delay === null || !mounted.current) throw err;
-          setError(t('auth.signInRetrying'));
+          setError(t(signInRetryNotice(err)));
           await new Promise((resolve) => setTimeout(resolve, delay));
           if (!mounted.current) return;
         }

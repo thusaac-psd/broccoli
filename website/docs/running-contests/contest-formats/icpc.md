@@ -35,10 +35,23 @@ misconfigured problem cannot hand every team an accidental solve.
 A problem counts as solved once a submission earns an Accepted verdict. Its
 penalty in minutes is `floor(solve_time_ms / 60000) + attempts_before_solve * penalty_minutes`, and it is zero for an unsolved problem.
 
-Teams rank by problems solved, high to low, then by penalty, low to high. A
-tie that survives both breaks by team name, not by the time of the last
-accepted submission. The team that solves a problem first is highlighted on
-the board.
+Teams rank by problems solved, high to low, then by penalty, low to high.
+Teams still tied rank by the time of their last accepted submission, earlier
+first, then by the time of the one before it, and so on, as the ICPC World
+Finals rules and DOMjudge do. Solve times compare in whole minutes from the
+contest start, as the board shows them. Teams tied on all of these share a
+rank, the next rank skips past them, and the board lists them by username.
+
+Only a rejected attempt costs penalty: a wrong answer, a time or memory
+limit, a runtime error or a custom rejection verdict. A compile error costs
+penalty only with `count_compile_error` on. A system error, a skipped or
+cancelled run and every submission after the first accepted one cost
+nothing. A rejudge changes the board once its new judgement is final: until
+then the board keeps the earlier result.
+
+The team that solves a problem first is highlighted on the board. On a frozen
+board only solves before the freeze count for it, until the board is
+revealed.
 
 A contestant who sees only their own row, with `public_standings` off, sees
 no rank on it, since one row cannot be placed among the others.
@@ -78,3 +91,34 @@ start or end time or `freeze_minutes`, the board freezes again until you reveal
 it once more.
 
 :::
+
+## Presenting the results
+
+At an awards ceremony you can reveal the frozen board team by team instead of
+all at once. Open **Present results**, from the contest's admin actions or
+beside the reveal button on the standings page, once the contest has ended.
+The page previews the final standings, which only organizers see, so you can
+check them before the ceremony. Set the number of gold, silver and bronze
+medals and the place to start revealing live; the preview shows both.
+
+With a projector, choose **Open audience screen**. It opens a window that
+shows only the board: drag it to the projector and press **F** for full
+screen. Your own tab becomes the presenter view, with a copy of what the
+audience sees, the controls, and the next few results in words, so you know
+what is coming before the room does. Without a second screen, choose
+**Present on this screen**: the board fills the screen and the controls hide
+while the mouse rests.
+
+Each press opens one pending result, starting from the team in last place:
+the cell is highlighted, the next press shows its verdict, and a team that
+solves it climbs to its new place. Once a team has nothing left pending its
+place is final, and medal winners, the champion and (if you choose) every
+team that solved a problem first get a card of their own to announce. A
+presentation clicker works, as do the arrow keys and the space bar; press
+**?** for every shortcut, including auto-play, jumping to a team and blacking
+out the screen. The presentation remembers where it was, so a reload resumes
+it.
+
+Presenting reveals nothing to contestants: their board stays frozen until you
+choose **Reveal final board** at the end, which is the same reveal as on
+the standings page.

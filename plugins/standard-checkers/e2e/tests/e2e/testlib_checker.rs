@@ -60,10 +60,9 @@ int main(int argc, char* argv[]) {
 }
 "#;
 
-/// Real, unmodified `testlib.h` (github.com/MikeMirzayanov/testlib), vendored as
-/// a fixture so the checker genuinely compiles in the sandbox. `include_str!`
-/// keeps the test hermetic (no network at judge time).
-pub const TESTLIB_H: &str = include_str!("fixtures/testlib.h");
+/// Real, unmodified `testlib.h` (github.com/MikeMirzayanov/testlib): the copy
+/// the plugin bundles for checkers that include it without uploading it.
+pub const TESTLIB_H: &str = include_str!("../../../vendor/testlib.h");
 
 /// Sums `n` integers -> for input "5\n1 2 3 4 5" prints "15": the checker
 /// accepts it (tokens equal the answer "15").
@@ -299,6 +298,43 @@ async fn testlib_checker_judges_via_problem_config() {
         "testlib checker should reject the wrong solution: {}",
         wa.text
     );
+}
+
+/// A setter uploads only checker.cpp, as on Codeforces/Polygon: the plugin
+/// provides testlib.h, so the checker compiles and judges.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_checker_uploaded_without_testlib_h_compiles_against_the_bundled_one() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let admin = app
+        .create_user_with_role("v_bundled_testlib_admin", "pass1234", "admin")
+        .await;
+    let problem_id = app
+        .create_problem_with_checker_format(&admin, "Bundled testlib", "testlib")
+        .await;
+    let res = app
+        .put_with_token(
+            &format!("/api/v1/problems/{problem_id}/checker-source"),
+            &serde_json::json!({
+                "files": [{ "filename": "checker.cpp", "content": WCMP_CHECKER }]
+            }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "checker-source upload: {}", res.text);
+    app.create_test_case_with(problem_id, "5\n1 2 3 4 5", "15", 100, true, &admin)
+        .await;
+
+    for (source, verdict) in [
+        (SOLUTION_ACCEPTED, "Accepted"),
+        (SOLUTION_WRONG, "WrongAnswer"),
+    ] {
+        let id = app
+            .create_submission(problem_id, &admin, "cpp", source)
+            .await;
+        let sub = app.wait_for_submission_terminal(id, &admin, 120).await;
+        assert_eq!(sub.body["status"], "Judged", "{}", sub.text);
+        assert_eq!(sub.body["result"]["verdict"], verdict, "{}", sub.text);
+    }
 }
 
 /// A testlib checker that reads its files and then crashes.
