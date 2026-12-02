@@ -851,7 +851,7 @@ export interface paths {
     };
     /**
      * List participants of a contest
-     * @description Returns all participants in the contest, ordered by registration time. Requires `contest:manage` permission if `show_participants_list` is false.
+     * @description Returns all participants in the contest, ordered by registration time. Requires `contest:manage` permission if `show_participants_list` is false. Each participant's `room` and `seat` are shown only to a viewer with `contest:manage`.
      */
     get: operations['listParticipants'];
     put?: never;
@@ -886,6 +886,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/contests/{id}/participants/seats': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * Seat a contest's participants from a seat plan
+     * @description Sets the room and seat of each enrolled participant a seat plan names, by username, up to 10,000 per request (a whole roster), in one statement. A blank or missing field clears it; participants the plan does not name keep theirs. Usernames that are not enrolled are reported in `not_enrolled`, in request order, and change nothing. Requires `contest:manage` permission.
+     */
+    put: operations['assignSeats'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/contests/{id}/participants/{user_id}': {
     parameters: {
       query?: never;
@@ -901,6 +921,26 @@ export interface paths {
      * @description Removes a participant from the contest (admin action). Requires `contest:manage` permission.
      */
     delete: operations['removeParticipant'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/contests/{id}/participants/{user_id}/seat': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * Set where a participant sits
+     * @description Sets an enrolled participant's room and seat at an onsite contest. A blank or missing field clears it. Requires `contest:manage` permission.
+     */
+    put: operations['setParticipantSeat'];
+    post?: never;
+    delete?: never;
     options?: never;
     head?: never;
     patch?: never;
@@ -2449,6 +2489,24 @@ export interface components {
     AdminFanOutSubmissionResponse: {
       submissions: components['schemas']['SubmissionResponseAfterMutation'][];
     };
+    AssignSeatsRequest: {
+      seats: components['schemas']['SeatAssignment'][];
+    };
+    AssignSeatsResponse: {
+      /**
+       * @description Usernames the plan names that are not enrolled in the contest, in
+       *     request order.
+       * @example [
+       *       "team999"
+       *     ]
+       */
+      not_enrolled: string[];
+      /**
+       * @description How many enrolled contestants the plan seated.
+       * @example 118
+       */
+      updated: number;
+    };
     AttachmentListResponse: {
       attachments: components['schemas']['AttachmentResponse'][];
       /** Format: int64 */
@@ -3017,6 +3075,16 @@ export interface components {
        * @example 2025-09-30T12:00:00Z
        */
       registered_at: string;
+      /**
+       * @description The room the contestant sits in. Shown only to contest managers.
+       * @example Hall B
+       */
+      room?: string | null;
+      /**
+       * @description The contestant's seat. Shown only to contest managers.
+       * @example B12
+       */
+      seat?: string | null;
       /**
        * Format: int32
        * @example 7
@@ -4690,6 +4758,18 @@ export interface components {
       /** @example 4 */
       output_size: number;
     };
+    /**
+     * @description One row of a seat plan: an enrolled contestant, by username, and where
+     *     they sit. A blank field clears it.
+     */
+    SeatAssignment: {
+      /** @example Hall B */
+      room?: string | null;
+      /** @example B12 */
+      seat?: string | null;
+      /** @example team042 */
+      username: string;
+    };
     ServerDetailResponse: {
       permissions: string[];
       routes: components['schemas']['ServerRouteConfig'][];
@@ -4750,6 +4830,13 @@ export interface components {
        */
       problem?: string | null;
       shared?: components['schemas']['SharedRead'] | null;
+    };
+    /** @description Where one contestant sits. A blank field clears it. */
+    SetParticipantSeatRequest: {
+      /** @example Hall B */
+      room?: string | null;
+      /** @example B12 */
+      seat?: string | null;
     };
     /**
      * @description A `[server.routes.shared]` table: the host computes the route's answer
@@ -8452,6 +8539,69 @@ export interface operations {
       };
     };
   };
+  assignSeats: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['AssignSeatsRequest'];
+      };
+    };
+    responses: {
+      /** @description Seats assigned */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['AssignSeatsResponse'];
+        };
+      };
+      /** @description Validation error (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
   removeParticipant: {
     parameters: {
       query?: never;
@@ -8472,6 +8622,71 @@ export interface operations {
           [name: string]: unknown;
         };
         content?: never;
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Participant not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  setParticipantSeat: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+        /** @description User ID */
+        user_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['SetParticipantSeatRequest'];
+      };
+    };
+    responses: {
+      /** @description Seat set */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ContestParticipantResponse'];
+        };
+      };
+      /** @description Validation error (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
       };
       /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
       401: {
