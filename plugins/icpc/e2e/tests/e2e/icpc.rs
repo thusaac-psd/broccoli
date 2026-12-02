@@ -1255,6 +1255,93 @@ async fn icpc_a_frozen_board_stays_live_after_the_end_until_it_is_revealed() {
     assert_eq!(board.body["live"], json!(false), "final: {}", board.text);
 }
 
+/// While contestants read a frozen board, an organizer's board stays live and
+/// says since when contestants see it frozen, so the organizer knows this view
+/// and its export must not be shown to them. A contestant's board, and every
+/// board once revealed, says nothing of the kind.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_organizer_board_says_since_when_contestants_see_it_frozen() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let admin = app
+        .create_user_with_role("icpc_since_admin", "password", "admin")
+        .await;
+    let team = app
+        .create_authenticated_user("icpc_since_team", "password")
+        .await;
+    let problem_id = app.create_problem(&admin, "ICPC Since Problem").await;
+    app.create_test_case(problem_id, &admin).await;
+    let contest_id = app
+        .create_typed_contest(&admin, "ICPC Since Contest", "icpc", true, true)
+        .await;
+    app.add_problem_to_contest(contest_id, problem_id, &admin)
+        .await;
+    app.register_for_contest(contest_id, &team).await;
+    let start = open_icpc_freeze_window(&app, contest_id, &admin).await;
+    // A 10-minute contest with a 4-minute freeze: frozen 6 minutes in.
+    let since_ms = (start + Duration::minutes(6)).timestamp_millis();
+
+    let base = format!("/api/v1/p/icpc/api/plugins/icpc/contests/{contest_id}");
+    let organizer = app
+        .get_with_token(&format!("{base}/standings"), &admin)
+        .await;
+    assert_eq!(organizer.status, 200, "{}", organizer.text);
+    assert_eq!(organizer.body["frozen"], json!(false), "{}", organizer.text);
+    let reported = organizer.body["contestants_frozen_since_ms"]
+        .as_i64()
+        .unwrap_or_else(|| panic!("organizer is told of the freeze: {}", organizer.text));
+    assert!(
+        (reported - since_ms).abs() < 1_000,
+        "frozen since the window opened: {reported} vs {since_ms}"
+    );
+
+    let contestant = app
+        .get_with_token(&format!("{base}/standings"), &team)
+        .await;
+    assert_eq!(contestant.status, 200, "{}", contestant.text);
+    assert_eq!(
+        contestant.body["frozen"],
+        json!(true),
+        "{}",
+        contestant.text
+    );
+    assert_eq!(
+        contestant.body["contestants_frozen_since_ms"],
+        json!(null),
+        "{}",
+        contestant.text
+    );
+
+    let mut ended: contest::ActiveModel = contest::Entity::find_by_id(contest_id)
+        .one(&app.db)
+        .await
+        .expect("query contest")
+        .expect("contest should exist")
+        .into();
+    ended.end_time = Set(Utc::now() - Duration::minutes(1));
+    ended.update(&app.db).await.expect("end the contest");
+    let after = app
+        .get_with_token(&format!("{base}/standings"), &admin)
+        .await;
+    assert!(
+        after.body["contestants_frozen_since_ms"].is_i64(),
+        "still frozen for contestants until revealed: {}",
+        after.text
+    );
+    let revealed = app
+        .post_with_token(&format!("{base}/reveal"), &json!({}), &admin)
+        .await;
+    assert_eq!(revealed.status, 200, "{}", revealed.text);
+    let after = app
+        .get_with_token(&format!("{base}/standings"), &admin)
+        .await;
+    assert_eq!(
+        after.body["contestants_frozen_since_ms"],
+        json!(null),
+        "revealed: {}",
+        after.text
+    );
+}
+
 /// A frozen board is one board for every participant: it shows each team's
 /// frozen-window results as pending, the viewer's own too, and says that the
 /// viewer's own row is read apart. That row (`standings/own`) holds the
