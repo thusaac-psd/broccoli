@@ -39,7 +39,12 @@ import {
   useFormatTitle,
   useLanguageName,
 } from '@/features/problem-import/format-text';
-import { fileSize, readiness } from '@/features/problem-import/package-import';
+import {
+  fileSize,
+  groupNotes,
+  packageTitle,
+  readiness,
+} from '@/features/problem-import/package-import';
 import type { PackageEntry } from '@/features/problem-import/ProblemImportView';
 
 /** The host's limits when a package sets none. */
@@ -66,25 +71,129 @@ const NOTE_STYLE = {
   },
 } as const;
 
-function NoteList({ notes }: { notes: readonly PackageNote[] }) {
+/** Note groups shown before the setter asks for the rest. */
+const VISIBLE_NOTE_GROUPS = 4;
+/** Items of a file list shown before the setter asks for the rest. */
+const VISIBLE_FILES = 8;
+
+/** A note, and the others of its kind behind a toggle. */
+function NoteGroup({ notes }: { notes: readonly PackageNote[] }) {
+  const { t } = useTranslation();
   const text = useNoteText();
-  if (notes.length === 0) return null;
+  const [open, setOpen] = useState(false);
+  const [first, ...rest] = notes;
+  const style = NOTE_STYLE[first.level];
+  const Icon = style.icon;
   return (
-    <ul className="space-y-1.5 text-sm">
-      {notes.map((note) => {
-        const style = NOTE_STYLE[note.level];
-        const Icon = style.icon;
-        return (
-          <li
-            key={`${note.key}:${JSON.stringify(note.params)}`}
-            className={cn('flex gap-2', style.className)}
-          >
-            <Icon className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
-            <span>{text(note)}</span>
-          </li>
-        );
-      })}
-    </ul>
+    <li className={cn('flex gap-2', style.className)}>
+      <Icon className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+      <div className="min-w-0 flex-1">
+        <span className="break-words">{text(first)}</span>
+        {rest.length > 0 && (
+          <>
+            {' '}
+            <button
+              type="button"
+              onClick={() => setOpen((v) => !v)}
+              aria-expanded={open}
+              className="font-medium underline-offset-2 hover:underline"
+            >
+              {open
+                ? t('packageImport.hideAlike')
+                : t('packageImport.moreAlike', { count: rest.length })}
+            </button>
+            {open && (
+              <ul className="mt-1 max-h-48 space-y-1 overflow-y-auto border-l pl-3">
+                {rest.map((note) => (
+                  <li key={JSON.stringify(note.params)} className="break-words">
+                    {text(note)}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </>
+        )}
+      </div>
+    </li>
+  );
+}
+
+/**
+ * Notes grouped by kind, the first few groups shown: a package with
+ * hundreds of problems still reads in a few lines.
+ */
+function NoteList({ notes }: { notes: readonly PackageNote[] }) {
+  const { t } = useTranslation();
+  const [all, setAll] = useState(false);
+  if (notes.length === 0) return null;
+  // Errors first: they decide whether the package imports at all.
+  const order = { error: 0, warning: 1, info: 2 } as const;
+  const groups = groupNotes(
+    [...notes].sort((a, b) => order[a.level] - order[b.level]),
+  );
+  const shown = all ? groups : groups.slice(0, VISIBLE_NOTE_GROUPS);
+  const hidden = groups.length - shown.length;
+  return (
+    <div className="space-y-1.5 text-sm">
+      <ul className="space-y-1.5">
+        {shown.map((group) => (
+          <NoteGroup key={`${group[0].level}:${group[0].key}`} notes={group} />
+        ))}
+      </ul>
+      {(hidden > 0 || (all && groups.length > VISIBLE_NOTE_GROUPS)) && (
+        <button
+          type="button"
+          onClick={() => setAll((v) => !v)}
+          aria-expanded={all}
+          className="text-sm font-medium text-muted-foreground hover:text-foreground"
+        >
+          {all
+            ? t('packageImport.fewerNotes')
+            : t('packageImport.moreNotes', { count: hidden })}
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** A list of names, the first few shown and the rest behind a toggle. */
+function FileList({ names }: { names: readonly string[] }) {
+  const { t } = useTranslation();
+  const { list } = useFormat();
+  const [open, setOpen] = useState(false);
+  const hidden = names.length - VISIBLE_FILES;
+  if (hidden <= 0) return <>{list(names)}</>;
+  if (open) {
+    return (
+      <>
+        <ul className="max-h-40 overflow-y-auto break-all">
+          {names.map((name) => (
+            <li key={name}>{name}</li>
+          ))}
+        </ul>
+        <button
+          type="button"
+          onClick={() => setOpen(false)}
+          aria-expanded
+          className="font-medium hover:text-foreground"
+        >
+          {t('packageImport.fewerFiles')}
+        </button>
+      </>
+    );
+  }
+  return (
+    <>
+      {list(names.slice(0, VISIBLE_FILES))}{' '}
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        aria-expanded={false}
+        className="font-medium hover:text-foreground"
+      >
+        {t('packageImport.moreFiles', { count: hidden })}
+      </button>
+    </>
   );
 }
 
@@ -145,43 +254,48 @@ function Facts({
 /** The package's tests, files and settings, for a setter who wants to check. */
 function Details({ preview }: { preview: PackagePreview }) {
   const { t } = useTranslation();
-  const { list } = useFormat();
   return (
     <div className="grid gap-4 text-sm sm:grid-cols-2">
       {preview.test_groups.length > 0 && (
         <div>
           <h4 className="mb-1 font-medium">{t('packageImport.testGroups')}</h4>
-          <table className="w-full text-left">
-            <thead className="text-xs text-muted-foreground">
-              <tr>
-                <th className="py-1 font-normal">{t('packageImport.group')}</th>
-                <th className="py-1 font-normal">
-                  {t('packageImport.groupTests')}
-                </th>
-                <th className="py-1 font-normal text-right">
-                  {t('packageImport.groupScore')}
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {preview.test_groups.map((group, i) => (
-                <tr key={group.name ?? `ungrouped-${i}`} className="border-t">
-                  <td className="py-1">
-                    {group.name ?? t('packageImport.ungrouped')}
-                  </td>
-                  <td className="py-1">
-                    {t('packageImport.tests', {
-                      count: group.tests,
-                      samples: group.samples,
-                    })}
-                  </td>
-                  <td className="py-1 text-right tabular-nums">
-                    {group.score}
-                  </td>
+          {/* A package may hold dozens of groups: the table scrolls, its
+              header stays. */}
+          <div className="max-h-64 overflow-y-auto">
+            <table className="w-full text-left">
+              <thead className="sticky top-0 bg-card text-xs text-muted-foreground">
+                <tr>
+                  <th className="py-1 font-normal">
+                    {t('packageImport.group')}
+                  </th>
+                  <th className="py-1 font-normal">
+                    {t('packageImport.groupTests')}
+                  </th>
+                  <th className="py-1 font-normal text-right">
+                    {t('packageImport.groupScore')}
+                  </th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {preview.test_groups.map((group, i) => (
+                  <tr key={group.name ?? `ungrouped-${i}`} className="border-t">
+                    <td className="py-1">
+                      {group.name ?? t('packageImport.ungrouped')}
+                    </td>
+                    <td className="py-1">
+                      {t('packageImport.tests', {
+                        count: group.tests,
+                        samples: group.samples,
+                      })}
+                    </td>
+                    <td className="py-1 text-right tabular-nums">
+                      {group.score}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
       <dl className="space-y-2">
@@ -189,7 +303,7 @@ function Details({ preview }: { preview: PackagePreview }) {
           <div>
             <dt className="font-medium">{t('packageImport.checkerFiles')}</dt>
             <dd className="text-muted-foreground">
-              {list(preview.checker_files)}
+              <FileList names={preview.checker_files} />
             </dd>
           </div>
         )}
@@ -199,7 +313,9 @@ function Details({ preview }: { preview: PackagePreview }) {
               {t('packageImport.additionalFiles')}
             </dt>
             <dd className="text-muted-foreground">
-              {list(preview.additional_files.map((f) => f.filename))}
+              <FileList
+                names={preview.additional_files.map((f) => f.filename)}
+              />
             </dd>
           </div>
         )}
@@ -207,7 +323,7 @@ function Details({ preview }: { preview: PackagePreview }) {
           <div>
             <dt className="font-medium">{t('packageImport.attachments')}</dt>
             <dd className="text-muted-foreground">
-              {list(preview.attachments)}
+              <FileList names={preview.attachments} />
             </dd>
           </div>
         )}
@@ -215,11 +331,11 @@ function Details({ preview }: { preview: PackagePreview }) {
           <div>
             <dt className="font-medium">{t('packageImport.settings')}</dt>
             <dd className="text-muted-foreground">
-              {list(
-                preview.configs
+              <FileList
+                names={preview.configs
                   .filter((c) => c.applied)
-                  .map((c) => `${c.plugin_id}/${c.namespace}`),
-              )}
+                  .map((c) => `${c.plugin_id}/${c.namespace}`)}
+              />
             </dd>
           </div>
         )}
@@ -326,8 +442,7 @@ export function PackageCard({
   const { preview, stage } = entry;
   const imported = stage.kind === 'imported';
   const editable = !locked && !imported && stage.kind !== 'importing';
-  const statement = preview?.statements.find((s) => s.language === language);
-  const title = statement?.title || preview?.title || entry.file.name;
+  const title = packageTitle(preview, language, entry.file.name);
   const attention = preview?.notes.filter((n) => n.level !== 'info') ?? [];
   const infos = preview?.notes.filter((n) => n.level === 'info') ?? [];
   const labelId = `package-label-${entry.id}`;

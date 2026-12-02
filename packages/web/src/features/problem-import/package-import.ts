@@ -104,3 +104,75 @@ export function fileSize(bytes: number): string {
     unit === 0 || value >= 10 ? Math.round(value) : value.toFixed(1);
   return `${shown} ${units[unit]}`;
 }
+
+/**
+ * Notes of the same kind, in the order their first one came: a package
+ * missing three hundred files reads as one row, not three hundred.
+ */
+export function groupNotes<T extends NoteLike & { key: string }>(
+  notes: readonly T[],
+): T[][] {
+  const groups = new Map<string, T[]>();
+  for (const note of notes) {
+    const id = `${note.level}:${note.key}`;
+    const group = groups.get(id);
+    if (group) group.push(note);
+    else groups.set(id, [note]);
+  }
+  return [...groups.values()];
+}
+
+/** The shelves a long batch is sorted onto when the setter filters it. */
+export type PackageShelf = 'needsLook' | 'ready' | 'imported' | 'other';
+
+/**
+ * Where a package belongs when the batch is filtered: `needsLook` for one
+ * that cannot import, failed, or has warnings to read.
+ */
+export function packageShelf(
+  stage: PackageStage,
+  importable: boolean | undefined,
+  notes: readonly NoteLike[],
+  skipped: boolean,
+): PackageShelf {
+  switch (stage.kind) {
+    case 'imported':
+      return 'imported';
+    case 'unreadable':
+    case 'importFailed':
+      return 'needsLook';
+    case 'reviewing':
+      if (skipped) return 'other';
+      return readiness(importable ?? false, notes) === 'clean'
+        ? 'ready'
+        : 'needsLook';
+    case 'uploading':
+    case 'importing':
+      return 'other';
+  }
+}
+
+/** Whether `query` finds a package by its title or its file's name. */
+export function packageMatches(
+  query: string,
+  ...names: readonly (string | undefined)[]
+): boolean {
+  const wanted = query.trim().toLowerCase();
+  if (!wanted) return true;
+  return names.some((name) => name?.toLowerCase().includes(wanted));
+}
+
+/** What a package is called: its statement's title, else its own, else its file. */
+export function packageTitle(
+  preview:
+    | {
+        title?: string | null;
+        statements: readonly { language: string; title?: string | null }[];
+      }
+    | undefined,
+  language: string | undefined,
+  fileName: string,
+): string {
+  const statement = preview?.statements.find((s) => s.language === language);
+  return statement?.title || preview?.title || fileName;
+}

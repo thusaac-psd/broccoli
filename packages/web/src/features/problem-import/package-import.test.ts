@@ -5,6 +5,9 @@ import {
   batchLabels,
   clashingLabels,
   fileSize,
+  groupNotes,
+  packageMatches,
+  packageShelf,
   readiness,
   statementLanguage,
 } from './package-import.ts';
@@ -38,4 +41,53 @@ test('sizes read short', () => {
   assert.equal(fileSize(512), '512 B');
   assert.equal(fileSize(3.4 * 1024 * 1024), '3.4 MB');
   assert.equal(fileSize(42 * 1024), '42 KB');
+});
+
+test('notes of one kind group together, in first-seen order', () => {
+  const note = (level: 'error' | 'warning', key: string) => ({ level, key });
+  const groups = groupNotes([
+    note('error', 'missingFile'),
+    note('warning', 'noTimeLimit'),
+    note('error', 'missingFile'),
+  ]);
+  assert.deepEqual(
+    groups.map((g) => [g[0].key, g.length]),
+    [
+      ['missingFile', 2],
+      ['noTimeLimit', 1],
+    ],
+  );
+});
+
+test('a long batch sorts into what needs a look, what is ready and what is done', () => {
+  const warn = [{ level: 'warning' as const }];
+  assert.equal(
+    packageShelf({ kind: 'reviewing' }, false, [], false),
+    'needsLook',
+  );
+  assert.equal(
+    packageShelf({ kind: 'reviewing' }, true, warn, false),
+    'needsLook',
+  );
+  assert.equal(packageShelf({ kind: 'reviewing' }, true, [], false), 'ready');
+  assert.equal(packageShelf({ kind: 'reviewing' }, true, [], true), 'other');
+  assert.equal(
+    packageShelf({ kind: 'importFailed', message: 'x' }, true, [], false),
+    'needsLook',
+  );
+  assert.equal(
+    packageShelf({ kind: 'imported', problemId: 1 }, true, [], false),
+    'imported',
+  );
+  assert.equal(
+    packageShelf({ kind: 'uploading' }, undefined, [], false),
+    'other',
+  );
+});
+
+test('a package is found by its title or its file name', () => {
+  assert.ok(packageMatches(' sum ', 'Sum of Two', 'a.zip'));
+  assert.ok(packageMatches('A.ZIP', undefined, 'a.zip'));
+  assert.ok(!packageMatches('xor', 'Sum of Two', 'a.zip'));
+  assert.ok(packageMatches('', undefined));
 });

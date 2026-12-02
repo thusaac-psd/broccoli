@@ -184,3 +184,79 @@ test('the list offers no import when nothing reads packages', async ({
     0,
   );
 });
+
+// A whole round, one package missing hundreds of files: the missing files
+// read as one row, the batch can be searched and filtered, and nothing on
+// the page grows without bound.
+test('a long round stays readable', async ({ page }) => {
+  await mockApi(page, 'admin', { translations: TRANSLATIONS });
+  await page.route(/\/api\/v1\/problem-packages\/formats$/, (route) =>
+    route.fulfill({ json: { formats: [FORMAT] } }),
+  );
+  const missing = Array.from({ length: 300 }, (_, i) => ({
+    level: 'error',
+    source: null,
+    key: 'packageImport.note.missingFile',
+    params: { path: `tests/${i + 1}.a` },
+    message: 'missing',
+  }));
+  const groups = Array.from({ length: 60 }, (_, i) => ({
+    name: `${i + 1}`,
+    tests: 5,
+    samples: 0,
+    score: 1,
+  }));
+  await page.route(/\/api\/v1\/problem-packages$/, (route) => {
+    const body = route.request().postDataBuffer()?.toString('latin1') ?? '';
+    const n = /p(\d+)\.zip/.exec(body)?.[1] ?? '0';
+    const json =
+      n === '1'
+        ? preview({
+            package: '1'.repeat(64),
+            title: 'Gaps',
+            statements: [],
+            importable: false,
+            notes: missing,
+          })
+        : preview({
+            package: n.repeat(64).slice(0, 64),
+            title: `Problem ${n}`,
+            statements: [],
+            test_groups: groups,
+            attachments: Array.from({ length: 30 }, (_, i) => `img${i}.png`),
+          });
+    return route.fulfill({ status: 201, json });
+  });
+
+  await page.goto('/problems/import');
+  await page
+    .getByRole('button', { name: 'Add problem packages' })
+    .locator('input[type=file]')
+    .setInputFiles(Array.from({ length: 8 }, (_, i) => zip(`p${i + 1}.zip`)));
+
+  const gaps = page.getByRole('article', { name: 'Gaps' });
+  await expect(
+    gaps.getByText('The package has no tests/1.a, which the import needs.'),
+  ).toBeVisible();
+  await expect(gaps.getByText(/^The package has no /)).toHaveCount(1);
+  await gaps.getByRole('button', { name: 'and 299 more like this' }).click();
+  await expect(gaps.getByText('tests/300.a', { exact: false })).toBeVisible();
+
+  const two = page.getByRole('article', { name: 'Problem 2' });
+  await two.getByRole('button', { name: 'Show details' }).click();
+  await expect(two.getByRole('button', { name: 'and 22 more' })).toBeVisible();
+
+  await page.screenshot({
+    path: test.info().outputPath('long-round.png'),
+    fullPage: true,
+  });
+
+  await page.getByRole('button', { name: /All packages \(8\)/ }).click();
+  await page.getByRole('menuitem', { name: 'Needs a look (1)' }).click();
+  await expect(page.getByRole('article')).toHaveCount(1);
+  await page.getByRole('button', { name: /Needs a look/ }).click();
+  await page.getByRole('menuitem', { name: 'All packages (8)' }).click();
+  await page.getByRole('searchbox').fill('problem 7');
+  await expect(page.getByRole('article')).toHaveCount(1);
+  await expect(page.getByRole('article', { name: 'Problem 7' })).toBeVisible();
+});
