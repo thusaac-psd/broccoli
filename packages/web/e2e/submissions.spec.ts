@@ -295,3 +295,17 @@ test('staff see a system error once, its cause in their language and the server 
     page.getByText('sandbox: cgroup memory controller unavailable'),
   ).toBeVisible();
 });
+
+test("a contest problem's recent submissions link to all of the viewer's submissions to it", async ({
+  page,
+}) => {
+  await mockApi(page, 'contestant');
+  await page.goto('/contests/1/problems/1?tab=coding');
+  const all = page.getByRole('link', { name: 'View all submissions' });
+  await expect(all).toHaveAttribute(
+    'href',
+    '/contests/1/submissions?problem=1',
+  );
+  await all.click();
+  await expect(page).toHaveURL(/\/contests\/1\/submissions\?problem=1$/);
+});

@@ -115,6 +115,11 @@ export function ProblemCodingTab({
             isSubmitting={isSubmitting}
             visibleCount={overviewVisibleCount}
             linkBuilder={submissionDetailLinkBuilder}
+            allLink={
+              contestId
+                ? `/contests/${contestId}/submissions?problem=${problemId}`
+                : undefined
+            }
           />
           <Slot
             name="problem-detail.sidebar"
