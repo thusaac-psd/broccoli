@@ -726,10 +726,10 @@ mod tests {
             .await;
         Mock::given(method("GET"))
             .and(path("/api/v1/problems/5/test-cases"))
-            .respond_with(
-                ResponseTemplate::new(200)
-                    .set_body_json(json!([test_case_list_item(11, true, 0),])),
-            )
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": [test_case_list_item(11, true, 0)],
+                "pagination": { "page": 1, "per_page": 100, "total": 1, "total_pages": 1 },
+            })))
             .mount(&server)
             .await;
         Mock::given(method("GET"))
@@ -828,10 +828,10 @@ mod tests {
             .await;
         Mock::given(method("GET"))
             .and(path("/api/v1/problems/5/test-cases"))
-            .respond_with(
-                ResponseTemplate::new(200)
-                    .set_body_json(json!([test_case_list_item(11, true, 0),])),
-            )
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": [test_case_list_item(11, true, 0)],
+                "pagination": { "page": 1, "per_page": 100, "total": 1, "total_pages": 1 },
+            })))
             .mount(&server)
             .await;
         Mock::given(method("GET"))

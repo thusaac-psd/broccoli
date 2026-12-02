@@ -173,6 +173,7 @@ fn problem_routes(submission_max_size: usize) -> OpenApiRouter<AppState> {
             handlers::problem::update_problem,
             handlers::problem::delete_problem,
         ))
+        .routes(routes!(handlers::readiness::get_problem_readiness))
         .nest("/{id}/test-cases", test_case_routes())
         .nest("/{id}/attachments", attachment_routes())
         .nest("/{id}/additional-files", additional_file_routes())
@@ -271,6 +272,7 @@ fn contest_routes(submission_max_size: usize) -> OpenApiRouter<AppState> {
         ))
         .routes(routes!(handlers::contest::get_contest_my_info))
         .routes(routes!(handlers::live::stream_contest_events))
+        .routes(routes!(handlers::readiness::get_contest_readiness))
         .routes(routes!(
             handlers::warm::prewarm_contest,
             handlers::warm::prewarm_status,
@@ -298,6 +300,15 @@ fn clarification_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::clarification::reply_clarification))
         .routes(routes!(handlers::clarification::toggle_reply_public))
         .routes(routes!(handlers::clarification::resolve_clarification))
+        .routes(routes!(handlers::clarification::claim_clarification))
+        .routes(routes!(handlers::clarification::answer_clarifications))
+        .routes(routes!(
+            handlers::clarification::list_clarification_templates,
+            handlers::clarification::create_clarification_template,
+        ))
+        .routes(routes!(
+            handlers::clarification::delete_clarification_template
+        ))
 }
 
 fn contest_submission_routes() -> OpenApiRouter<AppState> {

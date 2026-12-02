@@ -432,42 +432,44 @@ function PreviewUserTable({
       <div className="px-3 py-2 border-b bg-muted/40 text-sm font-medium">
         {title}
       </div>
-      <table className="w-full text-sm">
-        <thead>
-          <tr className="border-b bg-muted/20">
-            <th className="px-3 py-2 text-left font-medium text-foreground/80">
-              #
-            </th>
-            <th className="px-3 py-2 text-left font-medium text-foreground/80">
-              {t('auth.username')}
-            </th>
-            <th className="px-3 py-2 text-left font-medium text-foreground/80">
-              {t('auth.displayName')}
-            </th>
-            <th className="px-3 py-2 text-left font-medium text-foreground/80">
-              {t('admin.field.role')}
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {users.map((user) => (
-            <tr
-              key={`${title}-${user.id}-${user.username}`}
-              className="border-b last:border-0"
-            >
-              <td className="px-3 py-2">{user.id}</td>
-              <td className="px-3 py-2">{user.username}</td>
-              <td className="px-3 py-2">{user.display_name}</td>
-              <td className="px-3 py-2">
-                {formatList(
-                  user.roles.map((r) => label('role', r)),
-                  locale,
-                )}
-              </td>
+      <div className="max-h-60 overflow-y-auto">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="border-b bg-muted/20">
+              <th className="px-3 py-2 text-left font-medium text-foreground/80">
+                #
+              </th>
+              <th className="px-3 py-2 text-left font-medium text-foreground/80">
+                {t('auth.username')}
+              </th>
+              <th className="px-3 py-2 text-left font-medium text-foreground/80">
+                {t('auth.displayName')}
+              </th>
+              <th className="px-3 py-2 text-left font-medium text-foreground/80">
+                {t('admin.field.role')}
+              </th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {users.map((user) => (
+              <tr
+                key={`${title}-${user.id}-${user.username}`}
+                className="border-b last:border-0"
+              >
+                <td className="px-3 py-2">{user.id}</td>
+                <td className="px-3 py-2">{user.username}</td>
+                <td className="px-3 py-2">{user.display_name}</td>
+                <td className="px-3 py-2">
+                  {formatList(
+                    user.roles.map((r) => label('role', r)),
+                    locale,
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }
@@ -745,36 +747,38 @@ function BulkImportTab({
               <div className="px-3 py-2 border-b bg-muted/40 text-sm font-medium">
                 {t('admin.bulkParticipantsWillCreateList')}
               </div>
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b bg-muted/20">
-                    <th className="px-3 py-2 text-left font-medium text-foreground/80">
-                      {t('auth.username')}
-                    </th>
-                    <th className="px-3 py-2 text-left font-medium text-foreground/80">
-                      {t('auth.displayName')}
-                    </th>
-                    <th className="px-3 py-2 text-left font-medium text-foreground/80">
-                      {t('admin.field.password')}
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {preview.willCreate.map((entry) => (
-                    <tr
-                      key={`create-${entry.username}`}
-                      className="border-b last:border-0"
-                    >
-                      <td className="px-3 py-2">{entry.username}</td>
-                      <td className="px-3 py-2">{entry.display_name}</td>
-                      <td className="px-3 py-2 text-xs text-muted-foreground">
-                        {entry.password ??
-                          t('admin.bulkParticipantsAutoPassword')}
-                      </td>
+              <div className="max-h-60 overflow-y-auto">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b bg-muted/20">
+                      <th className="px-3 py-2 text-left font-medium text-foreground/80">
+                        {t('auth.username')}
+                      </th>
+                      <th className="px-3 py-2 text-left font-medium text-foreground/80">
+                        {t('auth.displayName')}
+                      </th>
+                      <th className="px-3 py-2 text-left font-medium text-foreground/80">
+                        {t('admin.field.password')}
+                      </th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {preview.willCreate.map((entry) => (
+                      <tr
+                        key={`create-${entry.username}`}
+                        className="border-b last:border-0"
+                      >
+                        <td className="px-3 py-2">{entry.username}</td>
+                        <td className="px-3 py-2">{entry.display_name}</td>
+                        <td className="px-3 py-2 text-xs text-muted-foreground">
+                          {entry.password ??
+                            t('admin.bulkParticipantsAutoPassword')}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
 
@@ -869,32 +873,37 @@ function BulkImportTab({
                   {t('users.create.download')}
                 </Button>
               </div>
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b bg-muted/40">
-                    <th className="px-3 py-2 text-left font-medium text-foreground/80">
-                      {t('auth.username')}
-                    </th>
-                    <th className="px-3 py-2 text-left font-medium text-foreground/80">
-                      {t('auth.displayName')}
-                    </th>
-                    <th className="px-3 py-2 text-left font-medium text-foreground/80">
-                      {t('admin.field.password')}
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {result.created.map((entry) => (
-                    <tr key={entry.user_id} className="border-b last:border-0">
-                      <td className="px-3 py-2">{entry.username}</td>
-                      <td className="px-3 py-2">{entry.display_name}</td>
-                      <td className="px-3 py-2 font-mono text-xs">
-                        {entry.password}
-                      </td>
+              <div className="max-h-60 overflow-y-auto">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b bg-muted/40">
+                      <th className="px-3 py-2 text-left font-medium text-foreground/80">
+                        {t('auth.username')}
+                      </th>
+                      <th className="px-3 py-2 text-left font-medium text-foreground/80">
+                        {t('auth.displayName')}
+                      </th>
+                      <th className="px-3 py-2 text-left font-medium text-foreground/80">
+                        {t('admin.field.password')}
+                      </th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {result.created.map((entry) => (
+                      <tr
+                        key={entry.user_id}
+                        className="border-b last:border-0"
+                      >
+                        <td className="px-3 py-2">{entry.username}</td>
+                        <td className="px-3 py-2">{entry.display_name}</td>
+                        <td className="px-3 py-2 font-mono text-xs">
+                          {entry.password}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
 
@@ -903,30 +912,35 @@ function BulkImportTab({
               <div className="px-3 py-2 border-b bg-muted/40 text-sm font-medium">
                 {t('admin.bulkParticipantsAddedList')}
               </div>
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b bg-muted/20">
-                    <th className="px-3 py-2 text-left font-medium text-foreground/80">
-                      #
-                    </th>
-                    <th className="px-3 py-2 text-left font-medium text-foreground/80">
-                      {t('auth.username')}
-                    </th>
-                    <th className="px-3 py-2 text-left font-medium text-foreground/80">
-                      {t('auth.displayName')}
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {result.added.map((entry) => (
-                    <tr key={entry.user_id} className="border-b last:border-0">
-                      <td className="px-3 py-2">{entry.user_id}</td>
-                      <td className="px-3 py-2">{entry.username}</td>
-                      <td className="px-3 py-2">{entry.display_name}</td>
+              <div className="max-h-60 overflow-y-auto">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b bg-muted/20">
+                      <th className="px-3 py-2 text-left font-medium text-foreground/80">
+                        #
+                      </th>
+                      <th className="px-3 py-2 text-left font-medium text-foreground/80">
+                        {t('auth.username')}
+                      </th>
+                      <th className="px-3 py-2 text-left font-medium text-foreground/80">
+                        {t('auth.displayName')}
+                      </th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {result.added.map((entry) => (
+                      <tr
+                        key={entry.user_id}
+                        className="border-b last:border-0"
+                      >
+                        <td className="px-3 py-2">{entry.user_id}</td>
+                        <td className="px-3 py-2">{entry.username}</td>
+                        <td className="px-3 py-2">{entry.display_name}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
         </div>

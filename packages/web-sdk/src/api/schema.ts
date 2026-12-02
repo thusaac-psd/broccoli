@@ -420,7 +420,7 @@ export interface paths {
     };
     /**
      * Aggregated system health
-     * @description Returns workers, queue depths, whether the fleet takes work (`intake`), submissions in flight, queued and parked (waiting until every plugin they need, of any kind `Provided` names, has an enabled provider), the unresolved DLQ count, and each server's readiness (`servers`: whether it passes `GET /readyz`, and the plugins it lacks while another server serves them) in a single response. While the message queue is unreachable, `queue_state` is `unreachable`, `queues` is empty and `workers` is the list last read, marked by `workers_stale`. Requires `system:view` permission.
+     * @description Returns the worker counts (live, taking work, tasks in flight; `GET /admin/system/workers` lists the workers), whether the fleet takes work (`intake`), submissions in flight, queued and parked (waiting until every plugin they need, of any kind `Provided` names, has an enabled provider), the unresolved DLQ count, and each server's readiness (`servers`: whether it passes `GET /readyz`, and the plugins it lacks while another server serves them) in a single response. While the message queue is unreachable, `queue_state` is `unreachable` and the worker counts are of the list last read, marked by `workers_stale`. Requires `system:view` permission.
      */
     get: operations['getSystemOverview'];
     put?: never;
@@ -440,7 +440,7 @@ export interface paths {
     };
     /**
      * List MQ queue depths
-     * @description Returns the depth of each message queue stream (shared operation tasks, each live worker's pinned tasks, this server's replies, dead letters), split into unread and pending entries. Requires `system:view` permission.
+     * @description Returns a page of the message queue streams' depths (shared operation tasks, each live worker's pinned tasks, this server's replies, dead letters), split into unread and pending entries. `search` keeps the streams whose name contains it, ignoring case. Empty while the queue is unreachable. Requires `system:view` permission.
      */
     get: operations['listSystemQueues'];
     put?: never;
@@ -480,7 +480,7 @@ export interface paths {
     };
     /**
      * List active workers
-     * @description Returns the live workers: those whose liveness key in Redis has not expired (it lives 15 seconds without renewal). While the message queue is unreachable, `queue_state` is `unreachable` and `workers` is the list last read, marked by `workers_stale`. Requires `system:view` permission.
+     * @description Returns a page of the live workers, in id order: those whose liveness key in Redis has not expired (it lives 15 seconds without renewal). `search` keeps the workers whose id, host name, IP address, version or OS contains it, ignoring case. While the message queue is unreachable, `queue_state` is `unreachable` and `workers` is of the list last read, marked by `workers_stale`. Requires `system:view` permission.
      */
     get: operations['listSystemWorkers'];
     put?: never;
@@ -847,6 +847,90 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/contests/{id}/clarifications/answer': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Send one answer to several questions
+     * @description Requires `contest:manage` permission. Replies to every question named, 1 to 100 of them, with the same text, in one transaction. With `publish`, the answer is published once, under the earliest of the questions, which becomes public with it; the other askers get it as a private reply, so participants do not see the same answer repeated. With `resolve`, every question is marked answered. Each question's claim is released.
+     */
+    post: operations['answerClarifications'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/contests/{id}/clarifications/templates': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List a contest's canned replies
+     * @description Requires `contest:manage` permission. The canned replies the contest's judges share, by title.
+     */
+    get: operations['listClarificationTemplates'];
+    put?: never;
+    /**
+     * Save a canned reply
+     * @description Requires `contest:manage` permission. Saves a reply the contest's judges can pick by its title, at most 200 a contest.
+     */
+    post: operations['createClarificationTemplate'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/contests/{id}/clarifications/templates/{template_id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /**
+     * Delete a canned reply
+     * @description Requires `contest:manage` permission.
+     */
+    delete: operations['deleteClarificationTemplate'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/contests/{id}/clarifications/{clarification_id}/claim': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Claim a question to answer it, or release it
+     * @description Requires `contest:manage` permission. A claim tells the other judges who is answering, so two do not answer the same question; claiming a question another judge holds takes it over, and a release clears only the caller's own claim. Only an unresolved question can be claimed. A judge's reply, or resolving the thread, releases the claim.
+     */
+    post: operations['claimClarification'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/contests/{id}/clarifications/{clarification_id}/replies/{reply_id}/toggle-public': {
     parameters: {
       query?: never;
@@ -878,7 +962,7 @@ export interface paths {
     put?: never;
     /**
      * Reply to a clarification
-     * @description Users with `contest:manage` permission, the question author, or the DM recipient can reply. Multiple replies are allowed; a participant's replies count toward the same 10 a minute as their questions. When an admin sets `is_public`, the reply and its question become visible to every participant; `is_public` from anyone else is ignored.
+     * @description Users with `contest:manage` permission, the question author, or the DM recipient can reply. Multiple replies are allowed; a participant's replies count toward the same 10 a minute as their questions. When an admin sets `is_public`, the reply and its question become visible to every participant; `is_public` from anyone else is ignored. `resolve` marks the thread answered with the reply, for staff and the question's author; a staff reply also releases the question's claim.
      */
     post: operations['replyClarification'];
     delete?: never;
@@ -1389,6 +1473,26 @@ export interface paths {
      * @description Creates a new submission for a problem within a contest. The user must be a contest participant (or have `contest:manage` permission), and the contest must be active. Requires `submission:submit` permission.
      */
     post: operations['createContestSubmission'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/contests/{id}/readiness': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * What a contest and its problems still lack before they can be judged
+     * @description Lists what keeps the contest from being judged as set up: no problems, its contest type unprovided or closed, the configs of the contest and its contest problems the plugins find something wrong with, and each problem's readiness as the contest judges it, in contest order. `ready` when nothing is listed anywhere.
+     */
+    get: operations['getContestReadiness'];
+    put?: never;
+    post?: never;
     delete?: never;
     options?: never;
     head?: never;
@@ -1986,6 +2090,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/problems/{id}/readiness': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * What a problem still lacks before it can be judged
+     * @description Lists what keeps the problem from being judged as set up, judged under its default contest type: no test cases, a key no plugin provides, a plugin that provides one disabled or loaded on no live server, a checker that compiles a checker source with no file it compiles, and every config the plugins find something wrong with (as `GET /problems/{id}/config/issues` lists them; those in contests too when the caller may manage contests). `ready` when nothing is listed.
+     */
+    get: operations['getProblemReadiness'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/problems/{id}/submissions': {
     parameters: {
       query?: never;
@@ -2015,7 +2139,7 @@ export interface paths {
     };
     /**
      * List test cases for a problem
-     * @description Returns all test cases for a problem, ordered by position. Requires `problem:create` or `problem:edit` permission. Input and output are truncated to 100-character previews.
+     * @description Returns one page of a problem's test cases, ordered by position, optionally only those whose label or description contains `search` (case-insensitive). Requires `problem:create` or `problem:edit` permission. Input and output are truncated to 100-character previews.
      */
     get: operations['listTestCases'];
     put?: never;
@@ -2672,6 +2796,27 @@ export interface components {
       | 'technical_reports';
     /** @enum {string} */
     AlertSeverity: 'critical' | 'warning';
+    /** @description One answer sent to several questions at once. */
+    AnswerClarificationsRequest: {
+      /**
+       * @description The questions to answer, 1 to 100 of them, all in this contest.
+       * @example [
+       *       3,
+       *       5,
+       *       8
+       *     ]
+       */
+      clarification_ids: number[];
+      /** @example Yes, N can be 1. */
+      content: string;
+      /**
+       * @description Publish the answer to every participant. It is published once, under
+       *     the earliest of the questions; the other askers get it privately.
+       */
+      publish?: boolean;
+      /** @description Mark every question answered (resolved). */
+      resolve?: boolean;
+    };
     AttachmentListResponse: {
       attachments: components['schemas']['AttachmentResponse'][];
       /** Format: int64 */
@@ -2853,6 +2998,11 @@ export interface components {
     CheckerSourceResponse: {
       files?: components['schemas']['CheckerSourceFile'][] | null;
     };
+    /** @description Claim a question to answer it, or release it. */
+    ClaimClarificationRequest: {
+      /** @example true */
+      claimed: boolean;
+    };
     ClarificationListResponse: {
       data: components['schemas']['ClarificationResponse'][];
     };
@@ -2883,6 +3033,14 @@ export interface components {
       author_id: number;
       /** @example alice */
       author_name: string;
+      /** Format: date-time */
+      claimed_at?: string | null;
+      /**
+       * Format: int32
+       * @description The judge answering it right now. Shown only to staff.
+       */
+      claimed_by?: number | null;
+      claimed_by_name?: string | null;
       /** @example question */
       clarification_type: string;
       content: string;
@@ -2900,6 +3058,12 @@ export interface components {
       id: number;
       /** @example false */
       is_public: boolean;
+      /**
+       * Format: int32
+       * @description The contest problem it is about; `None` for the contest in general.
+       * @example 12
+       */
+      problem_id?: number | null;
       /** Format: int32 */
       recipient_id?: number | null;
       recipient_name?: string | null;
@@ -2912,6 +3076,23 @@ export interface components {
       resolved_by_name?: string | null;
       /** Format: date-time */
       updated_at: string;
+    };
+    ClarificationTemplateListResponse: {
+      data: components['schemas']['ClarificationTemplateResponse'][];
+    };
+    /** @description A canned reply a contest's judges share. */
+    ClarificationTemplateResponse: {
+      /** @example All constraints are as stated in the problem statement. */
+      content: string;
+      /** Format: date-time */
+      created_at: string;
+      /**
+       * Format: int32
+       * @example 1
+       */
+      id: number;
+      /** @example Constraints are as stated */
+      title: string;
     };
     /**
      * @description What a config write sends in place of a secret field's value to clear
@@ -3411,6 +3592,20 @@ export interface components {
       problem_title?: string | null;
       withheld?: components['schemas']['Withheld'] | null;
     };
+    /**
+     * @description What a contest still lacks: its own issues, the configs of the contest
+     *     and its contest problems that have issues, and each problem's readiness
+     *     as it is judged in the contest, in contest order. `ready` when nothing is
+     *     listed anywhere.
+     */
+    ContestReadiness: {
+      config_issues: components['schemas']['IncompatibleConfig'][];
+      /** Format: int32 */
+      contest_id: number;
+      issues: components['schemas']['ReadinessIssue'][];
+      problems: components['schemas']['ProblemReadiness'][];
+      ready: boolean;
+    };
     ContestResponse: {
       /**
        * Format: date-time
@@ -3522,9 +3717,21 @@ export interface components {
       is_public?: boolean | null;
       /**
        * Format: int32
+       * @description The contest problem it is about; omitted for the contest in general.
+       * @example 12
+       */
+      problem_id?: number | null;
+      /**
+       * Format: int32
        * @example 7
        */
       recipient_id?: number | null;
+    };
+    CreateClarificationTemplateRequest: {
+      /** @example All constraints are as stated in the problem statement. */
+      content: string;
+      /** @example Constraints are as stated */
+      title: string;
     };
     CreateContestRequest: {
       /**
@@ -4131,6 +4338,12 @@ export interface components {
        *     problem scopes.
        */
       contest_id?: number | null;
+      /**
+       * @description The title of the contest the config belongs to, at the contest and
+       *     contest problem scopes.
+       * @example Spring Cup
+       */
+      contest_title?: string | null;
       /**
        * @description What the plugin finds: what its schema or its namespace's validate
        *     function refuses in the config itself, then what the target's data
@@ -4874,6 +5087,21 @@ export interface components {
       data: components['schemas']['ProblemListItem'][];
       pagination: components['schemas']['Pagination'];
     };
+    /**
+     * @description What a problem still lacks (`issues`), and what the plugins find wrong
+     *     with its configs (`config_issues`, as `GET /problems/{id}/config/issues`
+     *     lists them). `ready` when both are empty.
+     */
+    ProblemReadiness: {
+      config_issues: components['schemas']['IncompatibleConfig'][];
+      issues: components['schemas']['ReadinessIssue'][];
+      /** @description Its label in the contest, in a contest's readiness. */
+      label?: string | null;
+      /** Format: int32 */
+      problem_id: number;
+      ready: boolean;
+      title: string;
+    };
     ProblemResponse: {
       /** @example lines */
       checker_format: string;
@@ -4994,8 +5222,43 @@ export interface components {
      */
     QueueState: 'reachable' | 'unreachable';
     QueuesResponse: {
+      pagination: components['schemas']['Pagination'];
+      /** @description A page of the queues matching the search. */
       queues: components['schemas']['QueueInfo'][];
     };
+    /** @description One thing that keeps a problem or contest from being judged as set up. */
+    ReadinessIssue:
+      | {
+          /** @enum {string} */
+          code: 'no_test_cases';
+        }
+      | {
+          /** @enum {string} */
+          code: 'no_provider';
+          key: string;
+          provides: components['schemas']['Provided'];
+        }
+      | {
+          closed_by: components['schemas']['ClosedBy'];
+          /** @enum {string} */
+          code: 'plugin_closed';
+        }
+      | {
+          /** @enum {string} */
+          code: 'no_checker_source';
+          format: string;
+          namespace: string;
+          plugin_id: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'configs_unchecked';
+          plugin_id: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'no_problems';
+        };
     RecentClientEvent: {
       kind: components['schemas']['ClientIssueKind'];
       /**
@@ -5137,6 +5400,12 @@ export interface components {
       content: string;
       /** @example true */
       is_public: boolean;
+      /**
+       * @description Mark the thread answered (resolved) with this reply. Honored for staff
+       *     and the question's author, the two who may resolve a thread.
+       * @example true
+       */
+      resolve?: boolean;
     };
     /** @description `POST /telemetry/issues`. */
     ReportClientIssueRequest: {
@@ -5679,6 +5948,12 @@ export interface components {
       dlq_unresolved_count: number;
       holds: components['schemas']['JudgingHold'][];
       /**
+       * Format: int64
+       * @description Tasks the live workers are running.
+       * @example 0
+       */
+      in_flight: number;
+      /**
        * @description Live workers of another version, whose heartbeats this server cannot
        *     read; empty while the queue is unreachable.
        */
@@ -5693,10 +5968,8 @@ export interface components {
        * @example 0
        */
       offline_workers: number;
-      /** @description Whether the worker list and queue depths below were read just now. */
+      /** @description Whether the worker counts below were read just now. */
       queue_state: components['schemas']['QueueState'];
-      /** @description Queue depths; empty while the queue is unreachable. */
-      queues: components['schemas']['QueueInfo'][];
       /**
        * @description Each live server, by id: whether it is ready (`GET /readyz`) and the
        *     plugins it lacks while another serves them, as each last reported.
@@ -5739,11 +6012,24 @@ export interface components {
        */
       submissions_queued: number;
       /**
-       * @description The live workers. While the queue is unreachable: the list this server
-       *     last read, and `workers_stale` is true.
+       * Format: int64
+       * @description Live workers that take work: a worker lacking a platform tool is live
+       *     but no capacity.
+       * @example 4
        */
-      workers: components['schemas']['WorkerInfo'][];
-      /** @description `workers` is the last list read before the queue became unreachable. */
+      workers_accepting: number;
+      /**
+       * Format: int64
+       * @description Live workers (`GET /admin/system/workers` lists them). While the
+       *     queue is unreachable: of the list this server last read, and
+       *     `workers_stale` is true.
+       * @example 4
+       */
+      workers_live: number;
+      /**
+       * @description The worker counts are of the last list read before the queue became
+       *     unreachable.
+       */
       workers_stale: boolean;
     };
     TestCaseListItem: {
@@ -5786,6 +6072,11 @@ export interface components {
        * @example 10
        */
       score: number;
+    };
+    /** @description One page of a problem's test cases, in position order. */
+    TestCaseListResponse: {
+      data: components['schemas']['TestCaseListItem'][];
+      pagination: components['schemas']['Pagination'];
     };
     TestCaseResponse: {
       /**
@@ -6299,11 +6590,13 @@ export interface components {
        *     read; empty while the queue is unreachable.
        */
       incompatible_workers: components['schemas']['IncompatibleWorker'][];
+      pagination: components['schemas']['Pagination'];
       /** @description Whether the worker list below was read just now. */
       queue_state: components['schemas']['QueueState'];
       /**
-       * @description The live workers. While the queue is unreachable: the list this server
-       *     last read, and `workers_stale` is true.
+       * @description A page of the live workers matching the search, in id order. While
+       *     the queue is unreachable: of the list this server last read, and
+       *     `workers_stale` is true.
        */
       workers: components['schemas']['WorkerInfo'][];
       /** @description `workers` is the last list read before the queue became unreachable. */
@@ -7655,7 +7948,15 @@ export interface operations {
   };
   listSystemQueues: {
     parameters: {
-      query?: never;
+      query?: {
+        page?: number;
+        per_page?: number;
+        /**
+         * @description Kept: rows whose id or name (a worker's host name, IP addresses,
+         *     version and OS too) contains it, ignoring case.
+         */
+        search?: string;
+      };
       header?: never;
       path?: never;
       cookie?: never;
@@ -7743,7 +8044,15 @@ export interface operations {
   };
   listSystemWorkers: {
     parameters: {
-      query?: never;
+      query?: {
+        page?: number;
+        per_page?: number;
+        /**
+         * @description Kept: rows whose id or name (a worker's host name, IP addresses,
+         *     version and OS too) contains it, ignoring case.
+         */
+        search?: string;
+      };
       header?: never;
       path?: never;
       cookie?: never;
@@ -8728,6 +9037,315 @@ export interface operations {
       };
       /** @description Too many clarifications and replies from this user in the last minute (RATE_LIMITED); carries Retry-After */
       429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description A plugin this request needs could not answer in time (PLUGIN_UNAVAILABLE); carries Retry-After */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  answerClarifications: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['AnswerClarificationsRequest'];
+      };
+    };
+    responses: {
+      /** @description The answered questions, earliest first */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ClarificationListResponse'];
+        };
+      };
+      /** @description Validation error, or a named clarification is not a question (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description A named clarification is not in this contest (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description A plugin this request needs could not answer in time (PLUGIN_UNAVAILABLE); carries Retry-After */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  listClarificationTemplates: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Canned replies */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ClarificationTemplateListResponse'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  createClarificationTemplate: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['CreateClarificationTemplateRequest'];
+      };
+    };
+    responses: {
+      /** @description Canned reply saved */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ClarificationTemplateResponse'];
+        };
+      };
+      /** @description Validation error, or the contest already keeps 200 (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  deleteClarificationTemplate: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+        /** @description Canned reply ID */
+        template_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Canned reply deleted */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Canned reply not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  claimClarification: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+        /** @description Clarification ID */
+        clarification_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['ClaimClarificationRequest'];
+      };
+    };
+    responses: {
+      /** @description Claim updated */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ClarificationResponse'];
+        };
+      };
+      /** @description Only an unresolved question can be claimed (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Clarification not found (NOT_FOUND) */
+      404: {
         headers: {
           [name: string]: unknown;
         };
@@ -10874,6 +11492,56 @@ export interface operations {
       };
       /** @description Durable queue depth exceeded (QUEUE_OVERLOADED), or this server cannot judge the contest's type right now (CONTEST_TYPE_UNAVAILABLE); both carry Retry-After; or the plugin judging the contest's type is disabled (CONTEST_TYPE_DISABLED, carries Retry-After); or a plugin it needs is disabled (PLUGIN_DISABLED, carries Retry-After), loaded on no server (PLUGIN_NOT_LOADED, carries Retry-After), served by another server but not this one (PLUGIN_NOT_LOADED_HERE, carries Retry-After) or could not answer in time (PLUGIN_UNAVAILABLE); an answer about one plugin names it in details.plugin_id */
       503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  getContestReadiness: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The contest's readiness */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ContestReadiness'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest not found (NOT_FOUND) */
+      404: {
         headers: {
           [name: string]: unknown;
         };
@@ -13851,6 +14519,56 @@ export interface operations {
       };
     };
   };
+  getProblemReadiness: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Problem ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The problem's readiness */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ProblemReadiness'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Problem not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
   createSubmission: {
     parameters: {
       query?: never;
@@ -13943,7 +14661,14 @@ export interface operations {
   };
   listTestCases: {
     parameters: {
-      query?: never;
+      query?: {
+        /** @example 1 */
+        page?: number;
+        /** @example 20 */
+        per_page?: number;
+        /** @example large */
+        search?: string;
+      };
       header?: never;
       path: {
         /** @description Problem ID */
@@ -13953,13 +14678,13 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description List of test cases */
+      /** @description One page of test cases */
       200: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          'application/json': components['schemas']['TestCaseListItem'][];
+          'application/json': components['schemas']['TestCaseListResponse'];
         };
       };
       /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */

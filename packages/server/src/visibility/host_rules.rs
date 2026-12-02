@@ -1270,6 +1270,9 @@ mod tests {
             resolved: false,
             resolved_at: None,
             resolved_by: None,
+            problem_id: None,
+            claimed_by: None,
+            claimed_at: None,
             created_at: now,
             updated_at: now,
         }

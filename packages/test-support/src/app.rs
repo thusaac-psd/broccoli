@@ -198,6 +198,10 @@ pub mod routes {
         format!("/api/v1/problems/{id}")
     }
 
+    pub fn problem_readiness(problem_id: i32) -> String {
+        format!("/api/v1/problems/{problem_id}/readiness")
+    }
+
     pub fn test_cases(problem_id: i32) -> String {
         format!("/api/v1/problems/{problem_id}/test-cases")
     }
@@ -214,6 +218,10 @@ pub mod routes {
 
     pub fn contest(id: i32) -> String {
         format!("/api/v1/contests/{id}")
+    }
+
+    pub fn contest_readiness(id: i32) -> String {
+        format!("/api/v1/contests/{id}/readiness")
     }
 
     pub fn contest_problems(id: i32) -> String {
@@ -324,6 +332,22 @@ pub mod routes {
         format!(
             "/api/v1/contests/{contest_id}/clarifications/{clar_id}/replies/{reply_id}/toggle-public"
         )
+    }
+
+    pub fn contest_clarification_claim(contest_id: i32, clar_id: i32) -> String {
+        format!("/api/v1/contests/{contest_id}/clarifications/{clar_id}/claim")
+    }
+
+    pub fn contest_clarifications_answer(contest_id: i32) -> String {
+        format!("/api/v1/contests/{contest_id}/clarifications/answer")
+    }
+
+    pub fn contest_clarification_templates(contest_id: i32) -> String {
+        format!("/api/v1/contests/{contest_id}/clarifications/templates")
+    }
+
+    pub fn contest_clarification_template(contest_id: i32, template_id: i32) -> String {
+        format!("/api/v1/contests/{contest_id}/clarifications/templates/{template_id}")
     }
 
     pub fn contest_clarification_resolve(contest_id: i32, clar_id: i32) -> String {

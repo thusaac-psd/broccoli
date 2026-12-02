@@ -17,12 +17,12 @@ use plugin_core::manifest::{
 use plugin_core::registry::PluginRegistry;
 use plugin_core::traits::PluginManager;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use common::db::{DatabaseConnection, DatabaseTransaction};
 
-use crate::entity::{contest_problem, plugin_config, problem};
+use crate::entity::{contest, contest_problem, plugin_config, problem};
 use crate::error::AppError;
 use crate::host_funcs::config::{resolve_namespace, strip_namespace_prefix};
 use crate::host_funcs::sql::ReadThrough;
@@ -1305,8 +1305,9 @@ pub(crate) async fn config_cascade<C: ConnectionTrait>(
 
 pub use broccoli_api_types::plugin::IncompatibleConfig;
 
-/// `issues` with each contest problem named by its label in its contest, as
-/// every route that lists config issues answers them.
+/// `issues` named the way people know where each config is set: its
+/// contest by its title, a contest problem by its label in its contest. Every
+/// route that lists config issues answers them so.
 pub(crate) async fn labelled<C: ConnectionTrait>(
     db: &C,
     mut issues: Vec<IncompatibleConfig>,
@@ -1316,27 +1317,44 @@ pub(crate) async fn labelled<C: ConnectionTrait>(
         .filter(|issue| issue.scope == ConfigScope::ContestProblem)
         .filter_map(|issue| Some((issue.contest_id?, issue.problem_id?)))
         .collect();
-    if pairs.is_empty() {
-        return Ok(issues);
-    }
-    let rows = contest_problem::Entity::find()
-        .filter(pairs.iter().fold(
-            sea_orm::Condition::any(),
-            |any, &(contest_id, problem_id)| {
-                any.add(
-                    sea_orm::Condition::all()
-                        .add(contest_problem::Column::ContestId.eq(contest_id))
-                        .add(contest_problem::Column::ProblemId.eq(problem_id)),
-                )
-            },
-        ))
-        .all(db)
-        .await?;
+    let contests: BTreeSet<i32> = issues.iter().filter_map(|issue| issue.contest_id).collect();
+    let labels = if pairs.is_empty() {
+        Vec::new()
+    } else {
+        contest_problem::Entity::find()
+            .filter(pairs.iter().fold(
+                sea_orm::Condition::any(),
+                |any, &(contest_id, problem_id)| {
+                    any.add(
+                        sea_orm::Condition::all()
+                            .add(contest_problem::Column::ContestId.eq(contest_id))
+                            .add(contest_problem::Column::ProblemId.eq(problem_id)),
+                    )
+                },
+            ))
+            .all(db)
+            .await?
+    };
+    let titles: BTreeMap<i32, String> = if contests.is_empty() {
+        BTreeMap::new()
+    } else {
+        contest::Entity::find()
+            .select_only()
+            .column(contest::Column::Id)
+            .column(contest::Column::Title)
+            .filter(contest::Column::Id.is_in(contests))
+            .into_tuple::<(i32, String)>()
+            .all(db)
+            .await?
+            .into_iter()
+            .collect()
+    };
     for issue in &mut issues {
+        issue.contest_title = issue.contest_id.and_then(|id| titles.get(&id).cloned());
         if issue.scope != ConfigScope::ContestProblem {
             continue;
         }
-        issue.label = rows
+        issue.label = labels
             .iter()
             .find(|row| {
                 Some(row.contest_id) == issue.contest_id && Some(row.problem_id) == issue.problem_id
