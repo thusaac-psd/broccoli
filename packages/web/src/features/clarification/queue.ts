@@ -312,3 +312,77 @@ export function foldReplies<T>(
     rest: replies.slice(-tail),
   };
 }
+
+/**
+ * How a contestant slices a contest's Q&A: everything, the announcements,
+ * their own threads (their questions and what the judges sent them), and
+ * the questions of others the judges answered for everyone.
+ */
+export type ContestantView = 'all' | 'announcements' | 'mine' | 'everyone';
+
+export const CONTESTANT_VIEWS: readonly ContestantView[] = [
+  'all',
+  'announcements',
+  'mine',
+  'everyone',
+];
+
+export function parseContestantView(value: string | null): ContestantView {
+  return CONTESTANT_VIEWS.find((view) => view === value) ?? 'all';
+}
+
+export function inContestantView(
+  c: Clarification,
+  view: ContestantView,
+  viewerId: number,
+): boolean {
+  switch (view) {
+    case 'all':
+      return true;
+    case 'announcements':
+      return c.clarification_type === 'announcement';
+    case 'mine':
+      return (
+        c.clarification_type === 'direct_message' ||
+        (c.clarification_type === 'question' && c.author_id === viewerId)
+      );
+    case 'everyone':
+      return c.clarification_type === 'question' && c.author_id !== viewerId;
+    default:
+      return view satisfies never;
+  }
+}
+
+/** The threads a contestant's view lists, latest activity first. */
+export function contestantList(
+  clarifications: readonly Clarification[],
+  viewerId: number,
+  view: ContestantView,
+  problem: ProblemFilter,
+  search: string,
+): Clarification[] {
+  return clarificationsFor(clarifications, problem).filter(
+    (c) => inContestantView(c, view, viewerId) && matchesSearch(c, search),
+  );
+}
+
+/** How many threads each of a contestant's views holds. */
+export function contestantCounts(
+  clarifications: readonly Clarification[],
+  viewerId: number,
+  problem: ProblemFilter,
+): Record<ContestantView, number> {
+  const counts: Record<ContestantView, number> = {
+    all: 0,
+    announcements: 0,
+    mine: 0,
+    everyone: 0,
+  };
+  for (const c of clarifications) {
+    if (!inProblem(c, problem)) continue;
+    for (const view of CONTESTANT_VIEWS) {
+      if (inContestantView(c, view, viewerId)) counts[view] += 1;
+    }
+  }
+  return counts;
+}

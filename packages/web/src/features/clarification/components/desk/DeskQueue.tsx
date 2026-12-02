@@ -27,6 +27,7 @@ import {
   needsAnswer,
 } from '../../queue';
 import { type ProblemChoice, ProblemTag } from '../problem-tags';
+import { ViewTabs } from '../ViewTabs';
 import { WaitBadge } from './WaitBadge';
 
 /** How many rows the queue draws at a time. */
@@ -60,45 +61,15 @@ export function DeskViewTabs({
 }) {
   const { t } = useTranslation();
   return (
-    <div
-      role="tablist"
-      aria-label={t('clarification.desk.views')}
-      className="-mx-1 flex gap-1 overflow-x-auto px-1 pb-1"
-    >
-      {DESK_VIEWS.map((v) => {
-        const active = v === view;
-        const urgent = v === 'open' && counts.open > 0;
-        return (
-          <button
-            key={v}
-            type="button"
-            role="tab"
-            aria-selected={active}
-            onClick={() => onChange(v)}
-            className={cn(
-              'flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1 text-sm transition-colors',
-              active
-                ? 'border-primary bg-primary text-primary-foreground'
-                : 'bg-background hover:bg-muted',
-            )}
-          >
-            {t(VIEW_LABEL[v])}
-            <span
-              className={cn(
-                'rounded-full px-1.5 text-xs tabular-nums',
-                active
-                  ? 'bg-primary-foreground/20'
-                  : urgent
-                    ? 'bg-amber-500 text-white'
-                    : 'bg-muted text-muted-foreground',
-              )}
-            >
-              {counts[v]}
-            </span>
-          </button>
-        );
-      })}
-    </div>
+    <ViewTabs
+      views={DESK_VIEWS}
+      value={view}
+      labelOf={(v) => t(VIEW_LABEL[v])}
+      counts={counts}
+      urgent={(v) => v === 'open'}
+      label={t('clarification.desk.views')}
+      onChange={onChange}
+    />
   );
 }
 

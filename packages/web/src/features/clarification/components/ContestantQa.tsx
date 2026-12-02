@@ -1,38 +1,55 @@
 import type { Clarification } from '@broccoli/web-sdk/clarification';
+import { useIsMobile } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import {
-  Input,
-  ShowMoreButton,
-  Timestamp,
-  useShowMore,
-} from '@broccoli/web-sdk/ui';
+import { Timestamp } from '@broccoli/web-sdk/ui';
 import { cn } from '@broccoli/web-sdk/utils';
-import { Megaphone, MessageCircle, Search } from 'lucide-react';
-import { type ReactNode, useState } from 'react';
+import { Megaphone, MessageCircle } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router';
 
 import { ClampedText } from '@/features/clarification/components/ClampedText';
-import { ClarificationCard } from '@/features/clarification/components/ClarificationCard';
+import { ContestantList } from '@/features/clarification/components/contestant/ContestantList';
+import { ContestantThread } from '@/features/clarification/components/contestant/ContestantThread';
 import {
   type ProblemChoice,
+  ProblemFilterSelect,
   ProblemTag,
 } from '@/features/clarification/components/problem-tags';
+import { ViewTabs } from '@/features/clarification/components/ViewTabs';
 import {
   useReplyClarification,
   useResolveClarification,
 } from '@/features/clarification/hooks/use-clarifications';
+import { loadNoticeRecord } from '@/features/clarification/notice-store';
+import { noticesFor } from '@/features/clarification/notices';
 import {
-  clarificationsFor,
-  matchesSearch,
+  CONTESTANT_VIEWS,
+  contestantCounts,
+  contestantList,
+  type ContestantView,
+  parseContestantView,
   type ProblemFilter,
 } from '@/features/clarification/queue';
 
-/** How many threads it takes before a search box is worth its space. */
-const SEARCH_FROM = 8;
+const VIEW_LABEL = {
+  all: 'clarification.contestant.view.all',
+  announcements: 'clarification.contestant.view.announcements',
+  mine: 'clarification.contestant.view.mine',
+  everyone: 'clarification.contestant.view.everyone',
+} as const satisfies Record<ContestantView, string>;
+
+const EMPTY_LABEL = {
+  all: 'clarification.contestant.empty',
+  announcements: 'clarification.contestant.emptyAnnouncements',
+  mine: 'clarification.contestant.emptyMine',
+  everyone: 'clarification.contestant.emptyEveryone',
+} as const satisfies Record<ContestantView, string>;
 
 /**
- * A contestant's Q&A: what the judges announced, what they told this
- * contestant, the contestant's own questions, and the answers published to
- * everyone, each narrowed to one problem when the contestant picks one.
+ * A contestant's Q&A, laid out like an inbox: a compact list of what the
+ * judges announced, what they told this contestant, the contestant's own
+ * questions and the answers published to everyone, beside the thread being
+ * read. Which view, problem and thread are open lives in the URL.
  */
 export function ContestantQa({
   contestId,
@@ -50,184 +67,162 @@ export function ContestantQa({
   onProblemChange: (problem: ProblemFilter) => void;
 }) {
   const { t } = useTranslation();
+  const isMobile = useIsMobile();
+  const [params, setParams] = useSearchParams();
+  const view = parseContestantView(params.get('view'));
+  const requestedId = Number(params.get('id')) || null;
+  const [search, setSearch] = useState('');
+  const [drafts, setDrafts] = useState<Record<number, string>>({});
   const reply = useReplyClarification(contestId);
   const resolve = useResolveClarification(contestId);
-  const byId = new Map(problems.map((p) => [p.id, p]));
-  const problemOf = (c: Clarification) =>
-    c.problem_id != null ? byId.get(c.problem_id) : undefined;
-
-  const [search, setSearch] = useState('');
-  const inProblem = clarificationsFor(clarifications, problem);
-  const shown = inProblem.filter((c) => matchesSearch(c, search));
-  const resetKey = `${String(problem)}|${search}`;
-  const announcements = shown.filter(
-    (c) => c.clarification_type === 'announcement',
-  );
-  const messages = shown.filter(
-    (c) => c.clarification_type === 'direct_message',
-  );
-  const mine = shown.filter(
-    (c) => c.clarification_type === 'question' && c.author_id === viewerId,
-  );
-  const everyone = shown.filter(
-    (c) => c.clarification_type === 'question' && c.author_id !== viewerId,
+  const byId = useMemo(
+    () => new Map(problems.map((p) => [p.id, p])),
+    [problems],
   );
 
-  const card = (c: Clarification) => (
-    <ClarificationCard
-      key={c.id}
-      clarification={c}
-      problem={problemOf(c)}
-      isAdmin={false}
-      currentUserId={viewerId}
-      onReply={(content) =>
-        reply.mutateAsync({ clarificationId: c.id, content })
+  // What was new when the contestant arrived, and whatever arrives while
+  // they are here, keeps a dot until they open its thread. The record is
+  // read before this visit marks everything seen; on a first visit nothing
+  // already there counts as new.
+  const [baseline] = useState(() => {
+    const record = loadNoticeRecord(contestId, viewerId);
+    return new Set(
+      record?.seen ?? noticesFor(clarifications, viewerId).map((n) => n.key),
+    );
+  });
+  const [opened, setOpened] = useState<ReadonlySet<number>>(() => new Set());
+  const fresh = useMemo(() => {
+    const ids = new Set<number>();
+    for (const n of noticesFor(clarifications, viewerId)) {
+      if (!baseline.has(n.key) && !opened.has(n.clarificationId)) {
+        ids.add(n.clarificationId);
       }
-      onResolve={(resolved) =>
-        resolve.mutate({ clarificationId: c.id, resolved })
-      }
-      onToggleReplyPublic={() => undefined}
-    />
+    }
+    return ids;
+  }, [clarifications, viewerId, baseline, opened]);
+
+  const items = useMemo(
+    () => contestantList(clarifications, viewerId, view, problem, search),
+    [clarifications, viewerId, view, problem, search],
   );
-
-  return (
-    <div className="flex flex-col gap-6">
-      {problems.length > 0 && (
-        <ProblemChips
-          problems={problems}
-          value={problem}
-          onChange={onProblemChange}
-        />
-      )}
-
-      {(inProblem.length > SEARCH_FROM || search) && (
-        <div className="relative">
-          <Search
-            className="pointer-events-none absolute top-2.5 h-4 w-4 text-muted-foreground"
-            style={{ insetInlineStart: '0.625rem' }}
-          />
-          <Input
-            type="search"
-            aria-label={t('clarification.contestant.search')}
-            placeholder={t('clarification.contestant.search')}
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="h-9"
-            style={{ paddingInlineStart: '2.25rem' }}
-          />
-        </div>
-      )}
-
-      {shown.length === 0 && search && (
-        <p className="py-6 text-center text-sm text-muted-foreground">
-          {t('clarification.contestant.noMatch')}
-        </p>
-      )}
-
-      {shown.length === 0 && !search && (
-        <div className="rounded-lg border border-dashed p-8 text-center text-sm text-muted-foreground">
-          <MessageCircle className="mx-auto mb-2 h-10 w-10 opacity-20" />
-          <p>
-            {problem === 'all'
-              ? t('clarification.contestant.empty')
-              : t('clarification.contestant.emptyProblem')}
-          </p>
-        </div>
-      )}
-
-      {announcements.length > 0 && (
-        <Section
-          title={t('clarification.contestant.announcements')}
-          count={announcements.length}
-          items={announcements}
-          first={5}
-          resetKey={resetKey}
-        >
-          {(list) => (
-            <ul className="divide-y rounded-lg border bg-card">
-              {list.map((c) => (
-                <li key={c.id}>
-                  <AnnouncementItem announcement={c} problem={problemOf(c)} />
-                </li>
-              ))}
-            </ul>
-          )}
-        </Section>
-      )}
-      {messages.length > 0 && (
-        <Section
-          title={t('clarification.contestant.messages')}
-          count={messages.length}
-          items={messages}
-          first={5}
-          resetKey={resetKey}
-        >
-          {(list) => list.map(card)}
-        </Section>
-      )}
-      {mine.length > 0 && (
-        <Section
-          title={t('clarification.contestant.mine')}
-          count={mine.length}
-          items={mine}
-          first={5}
-          resetKey={resetKey}
-        >
-          {(list) => list.map(card)}
-        </Section>
-      )}
-      {everyone.length > 0 && (
-        <Section
-          title={t('clarification.contestant.everyone')}
-          hint={t('clarification.contestant.everyoneHint')}
-          count={everyone.length}
-          items={everyone}
-          first={5}
-          resetKey={resetKey}
-        >
-          {(list) => list.map(card)}
-        </Section>
-      )}
-    </div>
+  const counts = useMemo(
+    () => contestantCounts(clarifications, viewerId, problem),
+    [clarifications, viewerId, problem],
   );
-}
+  const selectedId = requestedId ?? (isMobile ? null : (items[0]?.id ?? null));
+  const selected = clarifications.find((c) => c.id === selectedId) ?? null;
 
-const STEP = 20;
+  const update = (change: (next: URLSearchParams) => void) => {
+    const next = new URLSearchParams(params);
+    change(next);
+    setParams(next);
+  };
+  const select = (id: number | null) => {
+    if (id !== null) setOpened((all) => new Set(all).add(id));
+    update((next) => {
+      if (id === null) next.delete('id');
+      else next.set('id', String(id));
+    });
+  };
+  const setView = (v: ContestantView) =>
+    update((next) => {
+      if (v === 'all') next.delete('view');
+      else next.set('view', v);
+      next.delete('id');
+    });
 
-/**
- * One kind of thread, newest first. A contest can publish hundreds, so only
- * the newest few show until the contestant asks for more.
- */
-function Section<T>({
-  title,
-  hint,
-  count,
-  items,
-  first,
-  resetKey,
-  children,
-}: {
-  title: string;
-  hint?: string;
-  count: number;
-  items: readonly T[];
-  first: number;
-  resetKey: string;
-  children: (shown: readonly T[]) => ReactNode;
-}) {
-  const list = useShowMore(items, first, { step: STEP, resetKey });
-  return (
-    <section className="space-y-3">
-      <div>
-        <h2 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
-          {title}
-          <span className="ml-2 font-normal tabular-nums">{count}</span>
-        </h2>
-        {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
+  if (clarifications.length === 0) {
+    return (
+      <div className="rounded-lg border border-dashed p-8 text-center text-sm text-muted-foreground">
+        <MessageCircle className="mx-auto mb-2 h-10 w-10 opacity-20" />
+        <p>{t('clarification.contestant.empty')}</p>
       </div>
-      <div className="space-y-4">{children(list.shown)}</div>
-      <ShowMoreButton state={list} />
-    </section>
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-3">
+      <ViewTabs
+        views={CONTESTANT_VIEWS}
+        value={view}
+        labelOf={(v) => t(VIEW_LABEL[v])}
+        counts={counts}
+        label={t('clarification.desk.views')}
+        onChange={setView}
+      />
+      <div className="grid overflow-hidden rounded-lg border bg-card md:h-[calc(100dvh-14rem)] md:min-h-[480px] md:grid-cols-[minmax(300px,400px)_1fr]">
+        <section
+          aria-label={t('clarification.desk.listLabel')}
+          className={cn(
+            'min-h-[60dvh] md:min-h-0 md:border-r',
+            selected && 'hidden md:block',
+          )}
+        >
+          <ContestantList
+            items={items}
+            selectedId={selectedId}
+            onSelect={select}
+            fresh={fresh}
+            problems={byId}
+            viewerId={viewerId}
+            search={search}
+            onSearchChange={setSearch}
+            listKey={`${view}|${String(problem)}|${search}`}
+            empty={
+              problem === 'all'
+                ? t(EMPTY_LABEL[view])
+                : t('clarification.contestant.emptyProblem')
+            }
+            filters={
+              problems.length > 0 && (
+                <ProblemFilterSelect
+                  choices={problems}
+                  value={problem}
+                  onChange={onProblemChange}
+                />
+              )
+            }
+          />
+        </section>
+        <section
+          aria-label={t('clarification.desk.threadLabel')}
+          // On a phone an open thread takes the whole screen, like a chat.
+          className={cn(
+            'md:static md:z-auto md:min-h-0 md:bg-transparent',
+            selected ? 'fixed inset-0 z-40 bg-background' : 'hidden md:block',
+          )}
+        >
+          {selected ? (
+            <ContestantThread
+              key={selected.id}
+              clarification={selected}
+              problem={
+                selected.problem_id != null
+                  ? byId.get(selected.problem_id)
+                  : undefined
+              }
+              viewerId={viewerId}
+              draft={drafts[selected.id] ?? ''}
+              onDraftChange={(d) =>
+                setDrafts((all) => ({ ...all, [selected.id]: d }))
+              }
+              onReply={(content) =>
+                reply.mutateAsync({ clarificationId: selected.id, content })
+              }
+              onResolve={(resolved) =>
+                resolve.mutate({ clarificationId: selected.id, resolved })
+              }
+              onBack={() => select(null)}
+            />
+          ) : (
+            <div className="flex h-full flex-col items-center justify-center gap-2 p-8 text-center text-sm text-muted-foreground">
+              <MessageCircle className="h-10 w-10 opacity-20" />
+              <p>{t('clarification.contestant.pickOne')}</p>
+            </div>
+          )}
+        </section>
+      </div>
+    </div>
   );
 }
 
@@ -253,48 +248,6 @@ export function AnnouncementItem({
           className="text-sm"
         />
       </div>
-    </div>
-  );
-}
-
-function ProblemChips({
-  problems,
-  value,
-  onChange,
-}: {
-  problems: readonly ProblemChoice[];
-  value: ProblemFilter;
-  onChange: (value: ProblemFilter) => void;
-}) {
-  const { t } = useTranslation();
-  const entries: [ProblemFilter, string][] = [
-    ['all', t('clarification.problem.all')],
-    ...problems.map((p): [ProblemFilter, string] => [p.id, p.short]),
-    ['general', t('clarification.problem.general')],
-  ];
-  const chip = ([target, label]: [ProblemFilter, string]) => (
-    <button
-      key={String(target)}
-      type="button"
-      aria-pressed={value === target}
-      onClick={() => onChange(target)}
-      className={cn(
-        'shrink-0 rounded-full border px-3 py-1 text-sm transition-colors',
-        value === target
-          ? 'border-primary bg-primary text-primary-foreground'
-          : 'bg-background hover:bg-muted',
-      )}
-    >
-      {label}
-    </button>
-  );
-  return (
-    <div
-      role="group"
-      aria-label={t('clarification.problem.filter')}
-      className="-mx-1 flex gap-1.5 overflow-x-auto px-1 pb-1"
-    >
-      {entries.map(chip)}
     </div>
   );
 }
