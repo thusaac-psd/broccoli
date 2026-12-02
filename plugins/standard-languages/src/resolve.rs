@@ -487,6 +487,7 @@ fn jvm_run<const N: usize>(runner: &str, target: [String; N]) -> RunSpec {
     let mut command = vec![
         runner.to_string(),
         format!("-XX:ActiveProcessorCount={JAVA_ACTIVE_PROCESSORS}"),
+        JAVA_THREAD_STACK.to_string(),
     ];
     command.extend(target);
     RunSpec {
@@ -573,6 +574,14 @@ const JAVA_MIN_PROCESS_LIMIT: u32 = 64;
 /// also selects SerialGC and a single compiler thread - the minimal, most
 /// deterministic footprint. Flag is JDK-version stable (present since JDK 10).
 const JAVA_ACTIVE_PROCESSORS: u32 = 1;
+
+/// Stack size of the JVM's threads, `main` included: the launcher runs
+/// `main` on a thread of its own, sized by `-Xss`, not by the sandbox's stack
+/// limit. The JVM's default of 1 MB overflows at a recursion depth of a few
+/// ten thousand, where a C++ solution of the same depth runs; 64 MB is what
+/// other judges give Java. Only the pages a program touches are committed,
+/// and they count against the problem's memory limit.
+const JAVA_THREAD_STACK: &str = "-Xss64m";
 
 /// The primary source file and the basename of what it compiles to.
 ///
