@@ -1,9 +1,13 @@
-import { expect, test } from '@playwright/test';
-
-import { mockApi, problem, submission } from './api';
+import {
+  expect,
+  mockApi,
+  problem,
+  submission,
+  test,
+} from '../../../../packages/web/e2e/api';
 
 // The communication namespace as the server describes it for a problem: the
-// fields of `plugins/communication-evaluator/plugin.toml` an admin sets.
+// fields of this plugin's `plugin.toml` an admin sets.
 const COMMUNICATION_SCHEMA = {
   type: 'object',
   title: 'Communication',
