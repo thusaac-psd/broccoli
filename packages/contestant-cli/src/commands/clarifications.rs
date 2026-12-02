@@ -97,12 +97,16 @@ fn list(client: &Client, contest: ContestId) -> anyhow::Result<()> {
             kind,
             resolved
         );
-        println!("    {}: {}", style(&c.author_name).dim(), c.content);
+        println!(
+            "    {}: {}",
+            style(author_label(&c.author_name)).dim(),
+            c.content
+        );
         for reply in &c.replies {
             println!(
                 "    {} {}: {}",
                 style("↳").green(),
-                style(&reply.author_name).green(),
+                style(author_label(&reply.author_name)).green(),
                 reply.content
             );
         }
@@ -152,4 +156,10 @@ fn ask(client: &Client, contest: ContestId, message: Option<String>) -> anyhow::
         contest
     );
     Ok(())
+}
+
+/// The name shown for a clarification's author: the server leaves it out of a
+/// question someone else asked.
+pub(crate) fn author_label(name: &Option<String>) -> &str {
+    name.as_deref().unwrap_or("a contestant")
 }

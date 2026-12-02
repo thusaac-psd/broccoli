@@ -1077,6 +1077,7 @@
 'clarification.notice.open' = "打开问答"
 'clarification.resolveError' = "更新问题状态失败。"
 'clarification.you' = "你"
+'clarification.anonymousAsker' = "一位选手"
 'clarification.announcement' = "公告"
 'clarification.direct' = "私信"
 'clarification.statusResolved' = "已解决"

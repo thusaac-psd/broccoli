@@ -2636,11 +2636,13 @@ export interface components {
     ClarificationReplyResponse: {
       /**
        * Format: int32
+       * @description Null when the reply is the asker's own and the viewer may not see who
+       *     asked (see `ClarificationResponse::author_id`).
        * @example 42
        */
-      author_id: number;
+      author_id?: number | null;
       /** @example admin */
-      author_name: string;
+      author_name?: string | null;
       content: string;
       /** Format: date-time */
       created_at: string;
@@ -2655,11 +2657,14 @@ export interface components {
     ClarificationResponse: {
       /**
        * Format: int32
+       * @description Null on a question shown to a contestant who did not ask it: a
+       *     question answered for everyone does not say who asked it. The asker
+       *     and contest staff always see it.
        * @example 101
        */
-      author_id: number;
+      author_id?: number | null;
       /** @example alice */
-      author_name: string;
+      author_name?: string | null;
       /** @example question */
       clarification_type: string;
       content: string;
@@ -2684,7 +2689,11 @@ export interface components {
       resolved: boolean;
       /** Format: date-time */
       resolved_at?: string | null;
-      /** Format: int32 */
+      /**
+       * Format: int32
+       * @description Null as well when the asker resolved the question and the viewer may
+       *     not see who asked.
+       */
       resolved_by?: number | null;
       resolved_by_name?: string | null;
       /** Format: date-time */

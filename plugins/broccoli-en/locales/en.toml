@@ -1076,6 +1076,7 @@
 'clarification.notice.open' = "Open Q & A"
 'clarification.resolveError' = "Failed to update thread status."
 'clarification.you' = "you"
+'clarification.anonymousAsker' = "A contestant"
 'clarification.announcement' = "Announcement"
 'clarification.direct' = "Direct"
 'clarification.statusResolved' = "Resolved"

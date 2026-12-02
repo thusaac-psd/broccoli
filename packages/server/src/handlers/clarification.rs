@@ -105,12 +105,23 @@ async fn render_threads(
     let items: Vec<(Resource, ClarificationResponse)> = rows
         .into_iter()
         .map(|r| {
-            let author_name = user_map
-                .get(&r.author_id)
-                .cloned()
-                .unwrap_or_else(|| "[Deleted]".into());
+            let name_of = |uid: i32| {
+                user_map
+                    .get(&uid)
+                    .cloned()
+                    .unwrap_or_else(|| "[Deleted]".into())
+            };
+            // A question answered for everyone does not say who asked it, as
+            // on DOMjudge, Kattis and Codeforces: another contestant sees no
+            // field that names the asker. The asker and staff see it.
+            let hides_asker =
+                !is_admin && r.author_id != auth_user.user_id && r.clarification_type == "question";
+            let shown = |uid: i32| !(hides_asker && uid == r.author_id);
+            let author_id = shown(r.author_id).then_some(r.author_id);
+            let author_name = author_id.map(name_of);
             let recipient_name = r.recipient_id.and_then(|rid| user_map.get(&rid).cloned());
-            let resolved_by_name = r.resolved_by.and_then(|uid| user_map.get(&uid).cloned());
+            let resolved_by = r.resolved_by.filter(|&uid| shown(uid));
+            let resolved_by_name = resolved_by.and_then(|uid| user_map.get(&uid).cloned());
 
             // The `replies` array's per-element filter stays handler-side: a
             // `FieldMask` can blank a field uniformly across every array
@@ -128,11 +139,8 @@ async fn render_threads(
                 .filter(|rep| is_admin || rep.is_public || is_participant)
                 .map(|rep| ClarificationReplyResponse {
                     id: rep.id,
-                    author_id: rep.author_id,
-                    author_name: user_map
-                        .get(&rep.author_id)
-                        .cloned()
-                        .unwrap_or_else(|| "[Deleted]".into()),
+                    author_id: shown(rep.author_id).then_some(rep.author_id),
+                    author_name: shown(rep.author_id).then(|| name_of(rep.author_id)),
                     content: rep.content,
                     is_public: rep.is_public,
                     created_at: rep.created_at,
@@ -143,7 +151,7 @@ async fn render_threads(
             let dto = ClarificationResponse {
                 id: r.id,
                 contest_id: r.contest_id,
-                author_id: r.author_id,
+                author_id,
                 author_name,
                 content: r.content,
                 clarification_type: r.clarification_type,
@@ -153,7 +161,7 @@ async fn render_threads(
                 replies,
                 resolved: r.resolved,
                 resolved_at: r.resolved_at,
-                resolved_by: r.resolved_by,
+                resolved_by,
                 resolved_by_name,
                 created_at: r.created_at,
                 updated_at: r.updated_at,
@@ -558,8 +566,8 @@ pub async fn toggle_reply_public(
 
     Ok(Json(ClarificationReplyResponse {
         id: updated.id,
-        author_id: updated.author_id,
-        author_name,
+        author_id: Some(updated.author_id),
+        author_name: Some(author_name),
         content: updated.content,
         is_public: updated.is_public,
         created_at: updated.created_at,

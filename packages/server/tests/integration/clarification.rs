@@ -262,6 +262,105 @@ mod clarification_visibility {
     }
 }
 
+mod clarification_asker {
+    use super::*;
+
+    /// A question answered for everyone does not say who asked it: other
+    /// contestants see the question and the answer, as on DOMjudge, Kattis
+    /// and Codeforces, while the asker and the staff still see the name.
+    /// The asker stays hidden in every field that names them: the author,
+    /// a reply of theirs that staff publish, and their own resolve.
+    #[tokio::test]
+    async fn a_public_question_does_not_name_its_asker_to_other_contestants() {
+        let app = TestApp::spawn().await;
+        let admin = app
+            .create_user_with_role("admin1", "pass1234", "admin")
+            .await;
+        let asker = app
+            .create_user_with_role("asker", "pass1234", "contestant")
+            .await;
+        let other = app
+            .create_user_with_role("other", "pass1234", "contestant")
+            .await;
+        let cid = app.create_contest(&admin, "C1", true, false).await;
+        app.register_for_contest(cid, &asker).await;
+        app.register_for_contest(cid, &other).await;
+
+        let clar_id = app
+            .post_with_token(
+                &routes::contest_clarifications(cid),
+                &json!({ "content": "Can n be 0?", "clarification_type": "question" }),
+                &asker,
+            )
+            .await
+            .id();
+        let follow_up = app
+            .post_with_token(
+                &routes::contest_clarification_reply(cid, clar_id),
+                &json!({ "content": "I mean in problem A.", "is_public": false }),
+                &asker,
+            )
+            .await;
+        assert_eq!(follow_up.status, 200, "{}", follow_up.text);
+        let follow_up_id = follow_up.body["replies"][0]["id"].as_i64().unwrap() as i32;
+        let answer = app
+            .post_with_token(
+                &routes::contest_clarification_reply(cid, clar_id),
+                &json!({ "content": "No, n >= 1.", "is_public": true }),
+                &admin,
+            )
+            .await;
+        assert_eq!(answer.status, 200, "{}", answer.text);
+        let toggled = app
+            .post_with_token(
+                &routes::contest_clarification_toggle(cid, clar_id, follow_up_id),
+                &json!({}),
+                &admin,
+            )
+            .await;
+        assert_eq!(toggled.status, 200, "{}", toggled.text);
+        let resolved = app
+            .post_with_token(
+                &routes::contest_clarification_resolve(cid, clar_id),
+                &json!({ "resolved": true }),
+                &asker,
+            )
+            .await;
+        assert_eq!(resolved.status, 200, "{}", resolved.text);
+
+        let seen_by = |token: String| {
+            let app = &app;
+            async move {
+                let res = app
+                    .get_with_token(&routes::contest_clarifications(cid), &token)
+                    .await;
+                assert_eq!(res.status, 200, "{}", res.text);
+                res.body["data"][0].clone()
+            }
+        };
+
+        let thread = seen_by(other.clone()).await;
+        assert_eq!(thread["content"], "Can n be 0?");
+        assert!(thread["author_id"].is_null(), "{thread}");
+        assert!(thread["author_name"].is_null(), "{thread}");
+        assert!(thread["resolved_by"].is_null(), "{thread}");
+        assert!(thread["resolved_by_name"].is_null(), "{thread}");
+        assert_eq!(thread["resolved"], true);
+        let replies = thread["replies"].as_array().unwrap();
+        assert_eq!(replies.len(), 2, "{thread}");
+        assert!(replies[0]["author_id"].is_null(), "{thread}");
+        assert!(replies[0]["author_name"].is_null(), "{thread}");
+        assert_eq!(replies[1]["author_name"], "admin1");
+
+        for token in [asker.clone(), admin.clone()] {
+            let thread = seen_by(token).await;
+            assert_eq!(thread["author_name"], "asker", "{thread}");
+            assert_eq!(thread["resolved_by_name"], "asker", "{thread}");
+            assert_eq!(thread["replies"][0]["author_name"], "asker", "{thread}");
+        }
+    }
+}
+
 mod clarification_actions {
     use super::*;
 

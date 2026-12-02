@@ -80,7 +80,7 @@ export function ClarificationCard({
             <User className="h-4 w-4 text-muted-foreground" />
           )}
           <span className="font-medium">
-            {clarification.author_name}
+            {clarification.author_name ?? t('clarification.anonymousAsker')}
             {isOwn && (
               <span className="text-xs text-muted-foreground ml-1">
                 ({t('clarification.you')})
@@ -281,7 +281,9 @@ function ReplyMessage({
       </div>
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-2 mb-1">
-          <span className="text-sm font-medium">{reply.author_name}</span>
+          <span className="text-sm font-medium">
+            {reply.author_name ?? t('clarification.anonymousAsker')}
+          </span>
           <span className="text-xs text-muted-foreground">
             <Timestamp value={reply.created_at} format="time" />
           </span>
