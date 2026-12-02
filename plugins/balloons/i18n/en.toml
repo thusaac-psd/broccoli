@@ -5,6 +5,7 @@
 'balloons.apiError.TOO_MANY_BALLOONS' = 'Take at most {max} balloons at once.'
 'balloons.apiError.INVALID_COLOR' = '“{color}” is not a color.'
 'balloons.apiError.COLOR_NAME_TOO_LONG' = 'Color names are at most {max} characters.'
+'balloons.apiError.BALLOONS_OFF' = 'Balloons are off for this contest.'
 'balloons.apiError.INVALID_VIEW' = 'This list does not exist.'
 'balloons.apiError.INVALID_PATH_PARAMETER' = 'This link is not valid.'
 'balloons.apiError.SIGN_IN_REQUIRED' = 'Sign in to do this.'

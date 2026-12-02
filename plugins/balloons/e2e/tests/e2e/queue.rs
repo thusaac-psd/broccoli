@@ -122,7 +122,7 @@ fn item(user: i32, problem: i32) -> Value {
 /// Every balloon `token` can see, each with its team, from the board's lists.
 async fn everything(app: &E2eTestApp, c: &Contest, token: &str) -> Vec<Value> {
     let mut out = Vec::new();
-    for view in ["queue", "held", "mine"] {
+    for view in ["queue", "mine"] {
         let page = list(app, c, token, &format!("teams?view={view}")).await;
         for card in page["data"].as_array().expect("data") {
             for b in card["balloons"].as_array().expect("balloons") {
@@ -265,12 +265,99 @@ async fn a_solve_in_the_hold_window_waits_and_cannot_be_taken() {
         .await;
     solve(&app, &c, &token, a).await;
 
-    let held = balloon(&app, &c, &runner, id, a).await.expect("held");
-    assert_eq!(held["state"], "held", "{held}");
+    assert!(
+        balloon(&app, &c, &runner, id, a).await.is_none(),
+        "a held balloon is counted, never listed: the list would show the frozen results"
+    );
+    let res = app
+        .get_with_token(&format!("{BALLOONS}/{}/teams?view=held", c.id), &runner)
+        .await;
+    assert_eq!(res.status, 400, "{}", res.text);
     let b = board(&app, &c, &runner).await;
     assert_eq!(b["counts"]["held"], 1, "{b}");
     assert_eq!(b["counts"]["waiting"], 0, "{b}");
     assert!(b["hold_from"].is_number(), "{b}");
     let claim = act(&app, &c, &runner, "claim", item(id, a)).await;
     assert_eq!(claim[0]["state"], Value::Null, "{claim:?}");
+}
+
+async fn set_config(app: &E2eTestApp, c: &Contest, enabled: bool, hold: i32) {
+    let res = app
+        .put_with_token(
+            &format!("/api/v1/contests/{}/config/balloons/balloons", c.id),
+            &json!({ "config": { "enabled": enabled, "hold_last_minutes": hold } }),
+            &c.admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_balloon_in_hand_is_delivered_after_the_hold_window_grows_over_it() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let c = contest(&app, "late", 30, 0).await;
+    let [a, _] = c.problems;
+    let (token, id) = team(&app, &c, "late_team", "C3").await;
+    let runner = app
+        .create_user_with_permissions("late_runner", "password", &["contest:assist"])
+        .await;
+    solve(&app, &c, &token, a).await;
+    let took = act(&app, &c, &runner, "claim", item(id, a)).await;
+    assert_eq!(took[0]["state"], "claimed");
+
+    // The organizer turns the hold on at the freeze, over a balloon in hand.
+    set_config(&app, &c, true, 60).await;
+    let done = act(&app, &c, &runner, "deliver", item(id, a)).await;
+    assert_eq!(done[0]["state"], "delivered", "{done:?}");
+
+    set_config(&app, &c, false, 60).await;
+    let res = app
+        .post_with_token(
+            &format!("{BALLOONS}/{}/undeliver", c.id),
+            &item(id, a),
+            &runner,
+        )
+        .await;
+    assert_eq!(
+        res.status, 409,
+        "no moves while balloons are off: {}",
+        res.text
+    );
+    assert_eq!(res.body["code"], "balloons.BALLOONS_OFF", "{}", res.text);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_result_still_in_flight_earns_no_balloon_and_a_removed_team_is_still_named() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let c = contest(&app, "flight", 24 * 60, 0).await;
+    let [a, b] = c.problems;
+    let (token, id) = team(&app, &c, "flight_team", "D4").await;
+    let runner = app
+        .create_user_with_permissions("flight_runner", "password", &["contest:assist"])
+        .await;
+    let pending = solve(&app, &c, &token, b).await;
+    app.db
+        .execute_unprepared(&format!(
+            "UPDATE submission SET status = 'Judging' WHERE id = {pending}"
+        ))
+        .await
+        .expect("mark in flight");
+    assert!(
+        balloon(&app, &c, &runner, id, b).await.is_none(),
+        "an Accepted verdict the host may still change earns nothing yet"
+    );
+
+    solve(&app, &c, &token, a).await;
+    act(&app, &c, &runner, "deliver", item(id, a)).await;
+    app.db
+        .execute_unprepared(&format!(
+            "DELETE FROM contest_user WHERE contest_id = {} AND user_id = {id}",
+            c.id
+        ))
+        .await
+        .expect("remove the team");
+    let page = list(&app, &c, &runner, "balloons?view=fetch&room=Elsewhere").await;
+    assert_eq!(page["pagination"]["total"], 1, "every room's: {page}");
+    assert_eq!(page["data"][0]["team"]["username"], "flight_team", "{page}");
+    assert_eq!(board(&app, &c, &runner).await["counts"]["fetch"], 1);
 }

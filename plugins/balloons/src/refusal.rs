@@ -15,6 +15,8 @@ broccoli_server_sdk::refusal_codes! {
         ColorNameTooLong = "COLOR_NAME_TOO_LONG",
         /// A list was asked for a view it does not have.
         InvalidView = "INVALID_VIEW",
+        /// A runner moved a balloon while the contest does not use balloons.
+        BalloonsOff = "BALLOONS_OFF",
     }
 }
 

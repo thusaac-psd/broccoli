@@ -260,63 +260,45 @@ impl Filter {
     }
 }
 
-/// Every balloon of a contest with the teams they go to, read once per
-/// request and cut into the views below.
+/// The balloons one list shows with the teams they go to, read once per
+/// request and cut into a page.
 pub struct Snapshot {
     pub balloons: Vec<Balloon>,
     pub teams: HashMap<i32, Team>,
-    /// The problems each team has a balloon for already.
-    pub delivered_by_team: BTreeMap<i32, Vec<i32>>,
-    pub participant_count: usize,
-    unseated: Vec<String>,
+    /// The problems each team has a balloon in hand for.
+    pub in_hand: BTreeMap<i32, Vec<i32>>,
 }
 
 impl Snapshot {
-    pub fn new(rows: &[BalloonRow], teams: &[TeamRow]) -> Self {
-        let balloons: Vec<Balloon> = rows.iter().map(Balloon::from).collect();
-        let mut delivered_by_team: BTreeMap<i32, Vec<i32>> = BTreeMap::new();
-        for b in balloons.iter().filter(|b| b.state == State::Delivered) {
-            delivered_by_team
-                .entry(b.user_id)
+    pub fn new(rows: &[BalloonRow], teams: &[TeamRow], in_hand: &[Item]) -> Self {
+        let mut by_team: BTreeMap<i32, Vec<i32>> = BTreeMap::new();
+        for item in in_hand {
+            by_team
+                .entry(item.user_id)
                 .or_default()
-                .push(b.problem_id);
+                .push(item.problem_id);
         }
-        for problems in delivered_by_team.values_mut() {
+        for problems in by_team.values_mut() {
             problems.sort_unstable();
+            problems.dedup();
         }
-        let mut unseated: Vec<&TeamRow> = teams.iter().filter(|t| t.seat.is_none()).collect();
-        unseated.sort_by(|a, b| {
-            a.display_name
-                .cmp(&b.display_name)
-                .then(a.user_id.cmp(&b.user_id))
-        });
         Self {
-            balloons,
+            balloons: rows.iter().map(Balloon::from).collect(),
             teams: teams.iter().map(|t| (t.user_id, Team::from(t))).collect(),
-            delivered_by_team,
-            participant_count: teams.len(),
-            unseated: unseated
-                .into_iter()
-                .map(|t| t.display_name.clone())
-                .collect(),
+            in_hand: by_team,
         }
+    }
+
+    /// The teams `rows` name, as one more read.
+    pub fn users(rows: &[BalloonRow]) -> Vec<i32> {
+        let mut users: Vec<i32> = rows.iter().map(|r| r.user_id).collect();
+        users.sort_unstable();
+        users.dedup();
+        users
     }
 
     fn team(&self, user_id: i32) -> Option<&Team> {
         self.teams.get(&user_id)
-    }
-
-    /// The rooms of the contest's seated teams, in walking order.
-    fn rooms(&self) -> Vec<String> {
-        let mut rooms: Vec<String> = self
-            .teams
-            .values()
-            .filter_map(|t| t.room.clone())
-            .collect::<HashSet<_>>()
-            .into_iter()
-            .collect();
-        rooms.sort_by(|a, b| natural_cmp(a, b));
-        rooms
     }
 }
 
@@ -387,8 +369,6 @@ fn walk_cmp(a: Option<&Team>, b: Option<&Team>) -> std::cmp::Ordering {
 pub enum TeamView {
     /// Waiting for a runner, whoever waited longest first.
     Queue,
-    /// Held until the contest ends, in walking order.
-    Held,
     /// What the caller carries, in walking order.
     Mine,
 }
@@ -437,7 +417,6 @@ pub fn team_page(
 ) -> Page<TeamCard> {
     let keep = |b: &Balloon| match view {
         TeamView::Queue => b.state == State::Waiting,
-        TeamView::Held => b.state == State::Held,
         TeamView::Mine => b.state == State::Claimed && b.runner_id == Some(me),
     };
     // What a runner carries stays theirs whichever room they look at.
@@ -453,11 +432,7 @@ pub fn team_page(
             team: team.cloned(),
             balloons: Vec::new(),
             oldest: None,
-            has: snap
-                .delivered_by_team
-                .get(&b.user_id)
-                .cloned()
-                .unwrap_or_default(),
+            has: snap.in_hand.get(&b.user_id).cloned().unwrap_or_default(),
         });
         card.oldest = match (card.oldest, b.solved_at) {
             (Some(x), Some(y)) => Some(x.min(y)),
@@ -473,7 +448,7 @@ pub fn team_page(
         TeamView::Queue => {
             list.sort_by(|a, b| cmp_f64(a.oldest, b.oldest).then(a.user_id.cmp(&b.user_id)))
         }
-        TeamView::Held | TeamView::Mine => list.sort_by(|a, b| {
+        TeamView::Mine => list.sort_by(|a, b| {
             walk_cmp(a.team.as_ref(), b.team.as_ref()).then(a.user_id.cmp(&b.user_id))
         }),
     }
@@ -491,9 +466,9 @@ pub fn line_page(snap: &Snapshot, view: LineView, filter: &Filter, q: PageQuery)
         })
         .filter(|b| {
             let team = snap.team(b.user_id);
-            // Fetching back is room work; the desk sees every runner.
-            (view != LineView::Fetch || filter.in_room(team))
-                && filter.found(team, b.runner_name.as_deref())
+            // Every room's: a balloon to fetch back often belongs to a team
+            // removed from the contest, which sits in no room.
+            filter.found(team, b.runner_name.as_deref())
         })
         .map(|b| Line {
             balloon: b.clone(),
@@ -524,8 +499,9 @@ pub fn line_page(snap: &Snapshot, view: LineView, filter: &Filter, q: PageQuery)
     paginate(list, q)
 }
 
-/// How many balloons each view holds. Queue, held and fetch-back count the
-/// chosen room only.
+/// How many balloons each view holds. Queue and held count the chosen room
+/// only; fetching back counts every room, since a team removed from the
+/// contest sits in none.
 #[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
 pub struct Counts {
     pub waiting: usize,
@@ -535,6 +511,31 @@ pub struct Counts {
     pub fetch: usize,
     pub out: usize,
     pub delivered: usize,
+}
+
+impl Counts {
+    pub fn from_rows(rows: &[board::CountRow]) -> Self {
+        let mut c = Counts::default();
+        let n = |v: i64| usize::try_from(v).unwrap_or(0);
+        for row in rows.iter().filter(|r| r.problem_id.is_none()) {
+            match (row.kind.as_str(), row.in_room) {
+                ("waiting", true) => {
+                    c.waiting += n(row.balloons);
+                    c.waiting_teams += n(row.teams);
+                }
+                ("held", true) => c.held += n(row.balloons),
+                ("mine", _) => {
+                    c.mine += n(row.balloons);
+                    c.out += n(row.balloons);
+                }
+                ("out", _) => c.out += n(row.balloons),
+                ("delivered", _) => c.delivered += n(row.balloons),
+                ("fetch", _) => c.fetch += n(row.balloons),
+                _ => {}
+            }
+        }
+        c
+    }
 }
 
 /// How many balloons of one problem a runner fetches from the desk.
@@ -569,34 +570,10 @@ pub fn assemble(
     contest: &ContestRow,
     settings: Settings,
     problems: Vec<board::ProblemRow>,
-    snap: &Snapshot,
-    filter: &Filter,
+    counts: &[board::CountRow],
+    roster: board::Roster,
     me: i32,
 ) -> Board {
-    let mut counts = Counts::default();
-    let mut waiting_teams = HashSet::new();
-    let mut pickup: BTreeMap<i32, usize> = BTreeMap::new();
-    for b in &snap.balloons {
-        let in_room = filter.in_room(snap.team(b.user_id));
-        match b.state {
-            State::Waiting if in_room => {
-                counts.waiting += 1;
-                waiting_teams.insert(b.user_id);
-            }
-            State::Held if in_room => counts.held += 1,
-            State::Revoked if in_room => counts.fetch += 1,
-            State::Claimed => {
-                counts.out += 1;
-                if b.runner_id == Some(me) {
-                    counts.mine += 1;
-                    *pickup.entry(b.problem_id).or_default() += 1;
-                }
-            }
-            State::Delivered => counts.delivered += 1,
-            _ => {}
-        }
-    }
-    counts.waiting_teams = waiting_teams.len();
     let problems: Vec<Problem> = problems
         .into_iter()
         .map(|p| Problem {
@@ -607,15 +584,23 @@ pub fn assemble(
             color_name: p.color_name.filter(|n| !n.is_empty()),
         })
         .collect();
+    let mut carried: BTreeMap<i32, usize> = BTreeMap::new();
+    for row in counts.iter().filter(|r| r.kind == "mine") {
+        if let Some(problem) = row.problem_id {
+            *carried.entry(problem).or_default() += usize::try_from(row.balloons).unwrap_or(0);
+        }
+    }
     let pickup = problems
         .iter()
         .filter_map(|p| {
-            pickup.get(&p.problem_id).map(|&count| Pickup {
+            carried.get(&p.problem_id).map(|&count| Pickup {
                 problem_id: p.problem_id,
                 count,
             })
         })
         .collect();
+    let mut rooms = roster.rooms.unwrap_or_default();
+    rooms.sort_by(|a, b| natural_cmp(a, b));
     Board {
         contest: BoardContest {
             id: contest.id,
@@ -628,33 +613,30 @@ pub fn assemble(
             .then(|| contest.end_time - f64::from(settings.hold_last_minutes) * 60.0),
         settings,
         problems,
-        rooms: snap.rooms(),
-        counts,
+        rooms,
+        counts: Counts::from_rows(counts),
         pickup,
-        participant_count: snap.participant_count,
-        unseated_count: snap.unseated.len(),
-        unseated: snap.unseated.iter().take(UNSEATED_NAMED).cloned().collect(),
+        participant_count: usize::try_from(roster.participants).unwrap_or(0),
+        unseated_count: usize::try_from(roster.unseated).unwrap_or(0),
+        unseated: roster.unseated_names.unwrap_or_default(),
         me,
     }
 }
 
-/// The contest's balloons as one read: the config, and a snapshot of every
-/// balloon and team.
-fn read(
-    host: &Host,
-    req: &PluginHttpRequest,
-) -> Result<(ContestRow, config::BalloonConfig, Snapshot), ApiError> {
-    let contest = contest_of(host, req)?;
-    let cfg = config::load(host, contest.id)?;
-    let rows = board::balloons(host, contest.id, cfg.hold_last_minutes)?;
-    let teams = board::teams(host, contest.id)?;
-    Ok((contest, cfg, Snapshot::new(&rows, &teams)))
-}
-
 pub fn handle_board(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
     let me = req.require_user_id()?;
-    let (contest, cfg, snap) = read(host, req)?;
+    let contest = contest_of(host, req)?;
+    let cfg = config::load(host, contest.id)?;
+    let filter = Filter::from_request(req);
+    let counts = board::counts(
+        host,
+        contest.id,
+        cfg.hold_last_minutes,
+        me,
+        filter.room.as_deref(),
+    )?;
     let problems = board::problems(host, contest.id)?;
+    let roster = board::roster(host, contest.id, UNSEATED_NAMED)?;
     ok(assemble(
         &contest,
         Settings {
@@ -662,10 +644,30 @@ pub fn handle_board(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
             hold_last_minutes: cfg.hold_last_minutes,
         },
         problems,
-        &snap,
-        &Filter::from_request(req),
+        &counts,
+        roster,
         me,
     ))
+}
+
+/// The balloons in `scope` with their teams, and with what those teams have
+/// in hand when `in_hand` asks for it.
+fn snapshot(
+    host: &Host,
+    contest: &ContestRow,
+    hold_minutes: i32,
+    scope: board::Scope,
+    in_hand: bool,
+) -> Result<Snapshot, ApiError> {
+    let rows = board::balloons(host, contest.id, hold_minutes, scope)?;
+    let users = Snapshot::users(&rows);
+    let teams = board::teams(host, contest.id, &users)?;
+    let hand = if in_hand {
+        board::in_hand(host, contest.id, &users)?
+    } else {
+        Vec::new()
+    };
+    Ok(Snapshot::new(&rows, &teams, &hand))
 }
 
 fn bad_view(view: &str) -> ApiError {
@@ -674,16 +676,22 @@ fn bad_view(view: &str) -> ApiError {
         .into()
 }
 
-/// One page of teams: `view` is `queue`, `held` or `mine`.
+/// One page of teams: `view` is `queue` or `mine`. Held balloons are only
+/// counted: listing them would show the frozen results.
 pub fn handle_teams(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
     let me = req.require_user_id()?;
     let view = match req.query.get("view").map(String::as_str).unwrap_or("queue") {
         "queue" => TeamView::Queue,
-        "held" => TeamView::Held,
         "mine" => TeamView::Mine,
         other => return Err(bad_view(other)),
     };
-    let (_, _, snap) = read(host, req)?;
+    let contest = contest_of(host, req)?;
+    let cfg = config::load(host, contest.id)?;
+    let scope = match view {
+        TeamView::Queue => board::Scope::Waiting,
+        TeamView::Mine => board::Scope::ClaimedBy(me),
+    };
+    let snap = snapshot(host, &contest, cfg.hold_last_minutes, scope, true)?;
     ok(team_page(
         &snap,
         view,
@@ -702,7 +710,14 @@ pub fn handle_lines(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
         "delivered" => LineView::Delivered,
         other => return Err(bad_view(other)),
     };
-    let (_, _, snap) = read(host, req)?;
+    let contest = contest_of(host, req)?;
+    let cfg = config::load(host, contest.id)?;
+    let scope = match view {
+        LineView::Out => board::Scope::Claimed,
+        LineView::Fetch => board::Scope::Revoked,
+        LineView::Delivered => board::Scope::Delivered,
+    };
+    let snap = snapshot(host, &contest, cfg.hold_last_minutes, scope, false)?;
     ok(line_page(
         &snap,
         view,
@@ -734,7 +749,7 @@ pub fn handle_summary(
             mine: 0,
         });
     }
-    let counts = board::counts(host, contest.id, cfg.hold_last_minutes, me)?;
+    let counts = board::summary(host, contest.id, cfg.hold_last_minutes, me)?;
     ok(Summary {
         enabled: true,
         waiting: counts.waiting,
@@ -785,6 +800,14 @@ fn handle_move(
     let mv = mv(&body);
     let items = checked_items(body.items)?;
     let cfg = config::load(host, contest.id)?;
+    if !cfg.enabled {
+        return Err(PluginHttpResponse::refuse(
+            409,
+            Refusal::BalloonsOff,
+            "Balloons are off for this contest",
+        )
+        .into());
+    }
     let outcomes = board::apply(host, contest.id, cfg.hold_last_minutes, me, mv, &items)?;
     ok(serde_json::json!({ "items": outcomes }))
 }
@@ -1048,7 +1071,17 @@ mod tests {
             },
         ];
         let teams = vec![team(1, Some("A1")), team(2, Some("A2")), team(3, None)];
-        let snap = Snapshot::new(&rows, &teams);
+        let hand = [
+            Item {
+                user_id: 2,
+                problem_id: 3,
+            },
+            Item {
+                user_id: 2,
+                problem_id: 3,
+            },
+        ];
+        let snap = Snapshot::new(&rows, &teams, &hand);
         let queue = team_page(&snap, TeamView::Queue, &Filter::default(), 9, all());
         assert_eq!(ids(&queue), vec![1, 2], "team 1 solved first");
         let first = &queue.data[0];
@@ -1062,11 +1095,8 @@ mod tests {
             "a card lists its balloons in problem order"
         );
         assert_eq!(first.oldest, Some(100.0));
-        assert_eq!(queue.data[1].has, vec![3]);
-        assert_eq!(queue.pagination.total, 2);
-
-        let held = team_page(&snap, TeamView::Held, &Filter::default(), 9, all());
-        assert_eq!(ids(&held), vec![3]);
+        assert_eq!(queue.data[1].has, vec![3], "each problem once");
+        assert_eq!(queue.pagination.total, 2, "a held balloon is not listed");
     }
 
     #[test]
@@ -1085,7 +1115,7 @@ mod tests {
             team_in(4, "Hall A", "A9"),
             team_in(5, "Hall A", "A8"),
         ];
-        let snap = Snapshot::new(&rows, &teams);
+        let snap = Snapshot::new(&rows, &teams, &[]);
         let hall_b = Filter {
             room: Some("Hall B".into()),
             q: String::new(),
@@ -1136,7 +1166,7 @@ mod tests {
             team_in(4, "Hall A", "A4"),
             team_in(5, "Hall B", "B5"),
         ];
-        let snap = Snapshot::new(&rows, &teams);
+        let snap = Snapshot::new(&rows, &teams, &[]);
         let users = |p: Page<Line>| p.data.iter().map(|l| l.balloon.user_id).collect::<Vec<_>>();
         let any = Filter::default();
         assert_eq!(
@@ -1168,10 +1198,10 @@ mod tests {
             vec![2, 1],
             "the desk sees every runner"
         );
-        assert!(
-            line_page(&snap, LineView::Fetch, &hall_a, all())
-                .data
-                .is_empty()
+        assert_eq!(
+            users(line_page(&snap, LineView::Fetch, &hall_a, all())),
+            vec![5],
+            "fetching back spans rooms"
         );
         let line = &line_page(&snap, LineView::Out, &any, page(1, 1)).data[0];
         let json = serde_json::to_value(line).unwrap();
@@ -1182,32 +1212,39 @@ mod tests {
         assert_eq!(json["team"]["seat"], "B1");
     }
 
+    fn count(
+        kind: &str,
+        in_room: bool,
+        problem_id: Option<i32>,
+        balloons: i64,
+        teams: i64,
+    ) -> board::CountRow {
+        board::CountRow {
+            kind: kind.into(),
+            in_room,
+            problem_id,
+            balloons,
+            teams,
+        }
+    }
+
     #[test]
     fn the_board_counts_each_view_and_what_to_pick_up() {
-        let rows = vec![
-            row(1, 1),
-            row(1, 2),
-            row(2, 1),
-            BalloonRow {
-                held: true,
-                ..row(3, 1)
-            },
-            claimed(4, 2, 9, 10.0),
-            claimed(5, 2, 9, 10.0),
-            claimed(5, 1, 9, 10.0),
-            claimed(6, 1, 8, 10.0),
-            delivered(1, 3, 10.0),
+        let counts = vec![
+            count("waiting", true, None, 3, 2),
+            count("waiting", true, Some(1), 3, 2),
+            count("waiting", false, None, 5, 4),
+            count("held", true, None, 1, 1),
+            count("held", false, None, 7, 7),
+            count("mine", true, None, 1, 1),
+            count("mine", false, None, 2, 1),
+            count("mine", true, Some(2), 1, 1),
+            count("mine", false, Some(2), 1, 1),
+            count("mine", false, Some(1), 1, 1),
+            count("out", false, None, 1, 1),
+            count("delivered", true, None, 4, 3),
+            count("fetch", false, None, 2, 2),
         ];
-        let teams = vec![
-            team_in(1, "Hall A", "A1"),
-            team_in(2, "Hall B", "B1"),
-            team_in(3, "Hall A", "A3"),
-            team_in(4, "Hall A", "A4"),
-            team_in(5, "Hall B", "B5"),
-            team_in(6, "Hall B", "B6"),
-            team(7, None),
-        ];
-        let snap = Snapshot::new(&rows, &teams);
         let problems = vec![
             board::ProblemRow {
                 problem_id: 2,
@@ -1224,14 +1261,13 @@ mod tests {
                 color_name: None,
             },
         ];
-        let b = assemble(
-            &contest(),
-            settings(),
-            problems.clone(),
-            &snap,
-            &Filter::default(),
-            9,
-        );
+        let roster = board::Roster {
+            participants: 7,
+            unseated: 1,
+            unseated_names: Some(vec!["Team 7".into()]),
+            rooms: Some(vec!["Hall B10".into(), "Hall B2".into()]),
+        };
+        let b = assemble(&contest(), settings(), problems.clone(), &counts, roster, 9);
         assert_eq!(
             b.counts,
             Counts {
@@ -1239,10 +1275,11 @@ mod tests {
                 waiting_teams: 2,
                 held: 1,
                 mine: 3,
-                fetch: 0,
+                fetch: 2,
                 out: 4,
-                delivered: 1
-            }
+                delivered: 4
+            },
+            "queue and held count the room; the rest count everywhere"
         );
         assert_eq!(
             b.pickup,
@@ -1256,33 +1293,23 @@ mod tests {
                     count: 1
                 }
             ],
-            "in problem order"
+            "in problem order, from every room"
         );
-        assert_eq!(b.rooms, vec!["Hall", "Hall A", "Hall B"]);
+        assert_eq!(b.rooms, vec!["Hall B2", "Hall B10"]);
         assert_eq!(b.unseated_count, 1);
         assert_eq!(b.unseated, vec!["Team 7"]);
         assert_eq!(b.participant_count, 7);
         assert_eq!(b.problems[0].color_name, None, "a blank name is no name");
         assert_eq!(b.hold_from, None);
 
-        let hall_a = Filter {
-            room: Some("Hall A".into()),
-            q: String::new(),
-        };
         let held = Settings {
             enabled: true,
             hold_last_minutes: 5,
         };
-        let b = assemble(&contest(), held, problems, &snap, &hall_a, 9);
-        assert_eq!(
-            (b.counts.waiting, b.counts.waiting_teams, b.counts.held),
-            (2, 1, 1)
-        );
-        assert_eq!(
-            b.counts.mine, 3,
-            "what the runner carries counts in every room"
-        );
+        let b = assemble(&contest(), held, problems, &[], board::Roster::default(), 9);
         assert_eq!(b.hold_from, Some(700.0));
+        assert_eq!(b.counts, Counts::default());
+        assert!(b.rooms.is_empty());
     }
 
     #[test]

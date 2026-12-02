@@ -5,6 +5,7 @@
 'balloons.apiError.TOO_MANY_BALLOONS' = '一次最多领取 {max} 个气球。'
 'balloons.apiError.INVALID_COLOR' = '“{color}”不是有效的颜色。'
 'balloons.apiError.COLOR_NAME_TOO_LONG' = '颜色名称最多 {max} 个字符。'
+'balloons.apiError.BALLOONS_OFF' = '本场比赛未启用气球。'
 'balloons.apiError.INVALID_VIEW' = '列表不存在。'
 'balloons.apiError.INVALID_PATH_PARAMETER' = '链接无效。'
 'balloons.apiError.SIGN_IN_REQUIRED' = '请先登录。'
