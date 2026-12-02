@@ -197,9 +197,9 @@ per problem times, and it defaults to `equal_rank`, the IOI rule.
 
 :::note[Settings a contest never saved]
 
-A setting a contest never saved reads as the current default whenever the
-contest is scored, so it follows the defaults of the build that serves it. To
-pin a contest to best-submission scoring or to a time tiebreak, save
-`scoring_mode` or `scoreboard_tiebreaker` on it explicitly.
+Upgrading changes contests that never saved these settings: they score by the
+best of each subtask, and equal scores share a rank. To keep best-submission
+scoring or a time tiebreak, save `scoring_mode` or `scoreboard_tiebreaker` on
+the contest.
 
 :::

@@ -17,10 +17,10 @@ attempt and compile errors free.
 
 :::note[Settings a contest never saved]
 
-A setting a contest never saved reads as the current default whenever the
-board is computed, so it follows the defaults of the build that serves it. To
-pin a contest to a private board or to no freeze, save `public_standings` or
-`freeze_minutes` on it explicitly.
+Upgrading changes contests that never saved these settings: they get a public
+live board with the last hour frozen. To keep a private board or no freeze,
+save `public_standings` or `freeze_minutes` on the contest. A contest of 60
+minutes or less is frozen from the start unless it saves a shorter freeze.
 
 :::
 
