@@ -62,6 +62,21 @@ if [ -e "$T/out/plugins/fixture" ] || [ -e "$T/out/plugins-available/fixture" ];
   fail "a plugin never shipped was staged"
 fi
 
+# A build that only checks the packaging says so explicitly: it stages the
+# plugins anyway and still names what is missing. No release path says so.
+rm "$T/src/later/later.wasm"
+rm -rf "$T/out"
+BROCCOLI_STAGE_UNBUILT_PLUGINS=true stage_bundle_plugins "$T/src" "$T/out" 2> "$T/err" \
+  || fail "BROCCOLI_STAGE_UNBUILT_PLUGINS=true still refused"
+grep -qF later/later.wasm "$T/err" || fail "staging unbuilt plugins does not name what is missing"
+[ -f "$T/out/plugins-available/later/plugin.toml" ] || fail "BROCCOLI_STAGE_UNBUILT_PLUGINS=true staged nothing"
+for shipping in .github/workflows/release.yml scripts/build-bundle.sh release/native/build-native-bundle.sh \
+  release/airgap/build-bundle.sh; do
+  if grep -n BROCCOLI_STAGE_UNBUILT_PLUGINS "$root/$shipping"; then
+    fail "$shipping ships a bundle or image yet stages unbuilt plugins"
+  fi
+done
+
 # The server image stages its plugins through it.
 grep -q 'stage_bundle_plugins /src/plugins /out' "$root/Dockerfile.server" \
   || fail "Dockerfile.server does not stage its plugins through stage_bundle_plugins"

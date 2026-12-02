@@ -57,7 +57,10 @@ plugin_unbuilt() {
 # stage_bundle_plugins SRC DEST: copy every plugin under SRC into
 # DEST/plugins or DEST/plugins-available according to its mode. Refuses,
 # naming every missing file, when a plugin it would ship was never built, so
-# no bundle or image ships plugins that fail to load at boot.
+# no bundle or image ships plugins that fail to load at boot. A build that only
+# checks the packaging, and never ships, says so with
+# BROCCOLI_STAGE_UNBUILT_PLUGINS=true: the missing files are then listed and
+# the plugins staged without them.
 stage_bundle_plugins() {
   local src="$1" dest="$2" dir name mode unbuilt=""
   for dir in "$src"/*/; do
@@ -66,7 +69,11 @@ stage_bundle_plugins() {
     unbuilt="$unbuilt$(plugin_unbuilt "$dir")"$'\n'
   done
   unbuilt="$(printf '%s' "$unbuilt" | sed '/^$/d')"
-  if [ -n "$unbuilt" ]; then
+  if [ -n "$unbuilt" ] && [ "${BROCCOLI_STAGE_UNBUILT_PLUGINS:-false}" = true ]; then
+    echo "staging plugins that were never built (BROCCOLI_STAGE_UNBUILT_PLUGINS=true);" \
+      "the result cannot load them. Missing:" >&2
+    printf '%s\n' "$unbuilt" | sed 's/^/  /' >&2
+  elif [ -n "$unbuilt" ]; then
     echo "plugins to bundle were never built; these files are missing:" >&2
     printf '%s\n' "$unbuilt" | sed 's/^/  /' >&2
     echo "run scripts/build-plugins.sh before bundling or building the server image" >&2
