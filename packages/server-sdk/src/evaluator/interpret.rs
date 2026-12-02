@@ -275,7 +275,12 @@ pub(crate) fn precheck_verdict(
         RunOutcome::TimedOut => (
             Verdict::TimeLimitExceeded,
             format!(
-                "Time limit exceeded ({}ms)",
+                "{} limit exceeded ({}ms)",
+                if sandbox.sandbox_status == SandboxStatus::WallTimedOut {
+                    "Wall-clock time"
+                } else {
+                    "Time"
+                },
                 extract_time_used(result).map_or("?".into(), |t| t.to_string())
             ),
         ),
@@ -314,12 +319,20 @@ fn without_run(test_case_id: i32, verdict: Verdict) -> TestCaseVerdict {
     }
 }
 
+/// The run's CPU time in milliseconds, or its wall time when the sandbox
+/// stopped it at the wall-clock limit: a program blocked on a sleep or a read
+/// spends almost no CPU, and its CPU time says nothing about why it failed.
 fn extract_time_used(result: &OperationResult) -> Option<i64> {
     result
         .task_results
         .get(EXEC_STEP_ID)
         .and_then(|exec_result| {
-            let t = exec_result.sandbox_result.time_used;
+            let sandbox = &exec_result.sandbox_result;
+            let t = if sandbox.sandbox_status == SandboxStatus::WallTimedOut {
+                sandbox.wall_time_used
+            } else {
+                sandbox.time_used
+            };
             if t > 0.0 && t.is_finite() && t < (i64::MAX as f64 / 1000.0) {
                 Some((t * 1000.0) as i64)
             } else {
@@ -962,5 +975,48 @@ mod tests {
         let result = op(vec![("compile", compile_ok()), ("exec", exec)]);
         let v = interpret_fused_result(&host.checker, 1, &result, "none", "check").unwrap();
         assert_eq!(v.verdict, Verdict::TimeLimitExceeded);
+    }
+
+    /// A run stopped at its wall-clock limit shows the wall time it spent,
+    /// not the few milliseconds of CPU a sleeping program used.
+    #[test]
+    fn a_run_out_of_wall_clock_time_shows_its_wall_time() {
+        let sleeper = task(
+            false,
+            ExecutionResult {
+                status: "TO".into(),
+                sandbox_status: SandboxStatus::WallTimedOut,
+                time_used: 0.002,
+                wall_time_used: 3.0,
+                ..Default::default()
+            },
+        );
+        let verdict = precheck_verdict(1, &op(vec![(EXEC_STEP_ID, sleeper)]))
+            .expect("a wall-clock timeout ends the case");
+        assert_eq!(verdict.verdict, Verdict::TimeLimitExceeded);
+        assert_eq!(verdict.time_used_ms, Some(3000));
+        assert_eq!(
+            verdict.message.as_deref(),
+            Some("Wall-clock time limit exceeded (3000ms)")
+        );
+    }
+
+    /// A run that spent its CPU limit still shows CPU time.
+    #[test]
+    fn a_run_out_of_cpu_time_shows_its_cpu_time() {
+        let spinner = task(
+            false,
+            ExecutionResult {
+                status: "TO".into(),
+                sandbox_status: SandboxStatus::TimedOut,
+                time_used: 1.01,
+                wall_time_used: 1.2,
+                ..Default::default()
+            },
+        );
+        let verdict = precheck_verdict(1, &op(vec![(EXEC_STEP_ID, spinner)]))
+            .expect("a CPU timeout ends the case");
+        assert_eq!(verdict.verdict, Verdict::TimeLimitExceeded);
+        assert_eq!(verdict.time_used_ms, Some(1010));
     }
 }

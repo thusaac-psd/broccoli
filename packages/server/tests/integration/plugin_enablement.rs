@@ -119,6 +119,29 @@ async fn a_config_write_cannot_switch_its_plugin() {
     assert_eq!(res.body["enabled"], json!(null));
 }
 
+/// A switch write says what it decides: a body that leaves `enabled` out is
+/// refused, not read as clearing the record.
+#[tokio::test]
+async fn a_switch_write_must_say_what_it_decides() {
+    let app = TestApp::spawn_with_config_schemas().await;
+    let admin = app
+        .create_user_with_role("enable_empty_admin", "password123", "admin")
+        .await;
+    let problem_id = app.create_problem(&admin, "P1").await;
+    let path = routes::problem_enablement(problem_id, "test-plugin");
+    let res = app
+        .put_with_token(&path, &json!({"enabled": true}), &admin)
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+
+    let res = app.put_with_token(&path, &json!({}), &admin).await;
+    assert_eq!(res.status, 400, "{}", res.text);
+    assert_eq!(
+        app.get_with_token(&path, &admin).await.body["enabled"],
+        true
+    );
+}
+
 /// Whether `test-plugin` runs, by the first of its namespaces in the
 /// cascade at `path`.
 async fn effective(app: &TestApp, path: &str, token: &str) -> serde_json::Value {

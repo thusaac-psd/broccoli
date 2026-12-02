@@ -10,7 +10,7 @@ use plugin_core::error::PluginError;
 use plugin_core::executor::CallOptions;
 use plugin_core::hook::{HookMode, HookScope, PLUGIN_RUNTIME_ERROR_CODE, PluginHook};
 use plugin_core::traits::PluginManager;
-use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter};
+use sea_orm::{ConnectionTrait, EntityTrait};
 use tokio::sync::RwLock;
 
 /// How long one dispatch holds a background event before the re-scan may
@@ -423,12 +423,9 @@ impl Drop for EventClaim {
     }
 }
 
-use crate::entity::{plugin_config, plugin_enablement};
 use crate::error::{AppError, PluginFailure};
-use crate::host_funcs::config::extract_plugin_id;
 use crate::services::plugin_output::PluginRefusal;
 use plugin_core::manifest::ConfigScope;
-use sea_orm::sea_query::Condition;
 
 const MAX_CHAIN_DEPTH: u8 = 3;
 
@@ -616,16 +613,6 @@ struct EnablementRecord {
     enabled: bool,
 }
 
-impl EnablementRecord {
-    fn of(record: plugin_enablement::Model) -> Option<Self> {
-        Some(Self {
-            scope: ConfigScope::parse(&record.scope)?,
-            plugin_id: record.plugin_id,
-            enabled: record.enabled,
-        })
-    }
-}
-
 /// Where one stored config of a plugin that applies to a resource sorts the
 /// plugin's hooks.
 #[derive(Debug, Clone)]
@@ -633,21 +620,6 @@ struct PositionRow {
     plugin_id: String,
     scope: ConfigScope,
     position: i32,
-}
-
-impl PositionRow {
-    fn of(row: plugin_config::Model) -> Option<Self> {
-        let scope = ConfigScope::parse(&row.scope)?;
-        let plugin_id = match scope {
-            ConfigScope::Plugin => row.ref_id,
-            _ => extract_plugin_id(&row.namespace).to_string(),
-        };
-        Some(Self {
-            plugin_id,
-            scope,
-            position: row.position,
-        })
-    }
 }
 
 /// The cascade's scopes, most specific first: the order
@@ -785,36 +757,61 @@ async fn fetch_resource_enablements<C: ConnectionTrait>(
             config_key::contest_problem(cid, problem_id),
         ));
     }
-    let records = scopes.iter().fold(
-        Condition::any().add(plugin_enablement::Column::Scope.eq(ConfigScope::Plugin.as_str())),
-        |any, (scope, ref_id)| {
-            any.add(
-                Condition::all()
-                    .add(plugin_enablement::Column::Scope.eq(scope.as_str()))
-                    .add(plugin_enablement::Column::RefId.eq(ref_id)),
-            )
-        },
-    );
-    let rows = scopes.iter().fold(
-        Condition::any().add(plugin_config::Column::Scope.eq(ConfigScope::Plugin.as_str())),
-        |any, (scope, ref_id)| {
-            any.add(
-                Condition::all()
-                    .add(plugin_config::Column::Scope.eq(scope.as_str()))
-                    .add(plugin_config::Column::RefId.eq(ref_id)),
-            )
-        },
-    );
-    let records = plugin_enablement::Entity::find()
-        .filter(records)
-        .all(db)
+    // One round trip on the submission path: the records that apply, and the
+    // position of each config that applies, without the configs themselves.
+    let mut values: Vec<sea_orm::Value> = Vec::with_capacity(scopes.len() * 2);
+    let pairs = scopes
+        .iter()
+        .map(|(scope, ref_id)| {
+            values.push(scope.as_str().into());
+            values.push(ref_id.clone().into());
+            format!("(${}, ${})", values.len() - 1, values.len())
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    let applies = format!("scope = 'plugin' OR (scope, ref_id) IN ({pairs})");
+    let rows = db
+        .query_all_raw(sea_orm::Statement::from_sql_and_values(
+            sea_orm::DbBackend::Postgres,
+            format!(
+                "SELECT scope, plugin_id, enabled, NULL::integer AS position \
+                   FROM plugin_enablement WHERE {applies} \
+                 UNION ALL \
+                 SELECT scope, \
+                        CASE WHEN scope = 'plugin' THEN ref_id \
+                             ELSE split_part(namespace, ':', 1) END, \
+                        NULL::boolean, position \
+                   FROM plugin_config WHERE {applies}"
+            ),
+            values,
+        ))
         .await?;
-    let rows = plugin_config::Entity::find().filter(rows).all(db).await?;
+    let mut records = Vec::new();
+    let mut positions = Vec::new();
+    for row in &rows {
+        let Some(scope) = ConfigScope::parse(&row.try_get::<String>("", "scope")?) else {
+            continue;
+        };
+        let plugin_id: String = row.try_get("", "plugin_id")?;
+        match (
+            row.try_get::<Option<bool>>("", "enabled")?,
+            row.try_get::<Option<i32>>("", "position")?,
+        ) {
+            (Some(enabled), _) => records.push(EnablementRecord {
+                plugin_id,
+                scope,
+                enabled,
+            }),
+            (None, Some(position)) => positions.push(PositionRow {
+                plugin_id,
+                scope,
+                position,
+            }),
+            (None, None) => {}
+        }
+    }
 
-    Ok(merge_resource_enablements(
-        records.into_iter().filter_map(EnablementRecord::of),
-        rows.into_iter().filter_map(PositionRow::of),
-    ))
+    Ok(merge_resource_enablements(records, positions))
 }
 
 #[derive(Debug)]

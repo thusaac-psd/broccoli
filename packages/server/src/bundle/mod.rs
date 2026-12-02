@@ -403,7 +403,7 @@ fn resource_settings(s: &Scope) -> Option<String> {
 /// lives now ([`restore_moved`]), and restores the rest of the row.
 ///
 /// - `plugin_config.enabled`: whether the config's plugin runs at its scope,
-///   now one `plugin_enablement` record per plugin and scope (m0028).
+///   now one `plugin_enablement` record per plugin and scope (m0029).
 const MOVED: &[(&str, &str, &str)] = &[("plugin_config", "enabled", "boolean")];
 
 /// The tables of settings a problem or contest names by id in text, with no
@@ -415,9 +415,8 @@ fn moved(table: &str, column: &str) -> bool {
 }
 
 /// Brings each [`MOVED`] column a loaded table carried to where this build
-/// keeps it, in the migration's rule: a scope's record is on where any of
-/// the plugin's configs there was switched on, off where they were only
-/// switched off, and absent where none said.
+/// keeps it, by the migration's rule
+/// ([`crate::migration::m0029_plugin_enablement::records_from_switches`]).
 async fn restore_moved(
     tx: &mut Transaction<'_, Postgres>,
     loaded: &[(&Table, &Vec<String>)],
@@ -428,19 +427,14 @@ async fn restore_moved(
             .any(|(t, columns)| t.name == table && columns.iter().any(|c| c == column))
     };
     if carried("plugin_config", "enabled") {
-        sqlx::query(AssertSqlSafe(format!(
-            "INSERT INTO plugin_enablement (scope, ref_id, plugin_id, enabled) \
-             SELECT scope, ref_id, \
-                    CASE WHEN scope = 'plugin' THEN ref_id \
-                         ELSE split_part(namespace, ':', 1) END, \
-                    bool_or(enabled) \
-               FROM {} WHERE enabled IS NOT NULL GROUP BY 1, 2, 3 \
-             ON CONFLICT (scope, ref_id, plugin_id) DO UPDATE SET enabled = EXCLUDED.enabled",
-            staging("plugin_config")
-        )))
-        .execute(&mut **tx)
-        .await
-        .context("restore plugin_config.enabled as enablement records")?;
+        for statement in crate::migration::m0029_plugin_enablement::records_from_switches(&staging(
+            "plugin_config",
+        )) {
+            sqlx::query(AssertSqlSafe(statement))
+                .execute(&mut **tx)
+                .await
+                .context("restore plugin_config.enabled as enablement records")?;
+        }
     }
     Ok(())
 }

@@ -4909,9 +4909,10 @@ export interface components {
     SetPluginEnablementRequest: {
       /**
        * @description `true` or `false` decides at this scope; `null` removes the scope's
-       *     record and leaves it to the scope above.
+       *     record and leaves it to the scope above. Required: a body that leaves
+       *     it out says nothing, so it is refused rather than read as `null`.
        */
-      enabled?: boolean | null;
+      enabled: boolean | null;
     };
     /**
      * @description A `[server.routes.shared]` table: the host computes the route's answer

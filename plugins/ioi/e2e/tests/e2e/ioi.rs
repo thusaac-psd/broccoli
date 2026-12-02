@@ -161,10 +161,16 @@ async fn a_retryable_system_error_leaves_the_last_standing_score_on_the_board() 
     let res = app
         .put_with_token(
             &format!("/api/v1/contests/{contest_id}/config/ioi/contest"),
-            &json!({ "config": { "scoring_mode": "best_tokened_or_last" }, "enabled": true }),
+            &json!({ "config": { "scoring_mode": "best_tokened_or_last" } }),
             &admin,
         )
         .await;
+    app.set_enablement(
+        &format!("/api/v1/contests/{contest_id}/config/ioi/contest"),
+        Some(true),
+        &admin,
+    )
+    .await;
     assert_eq!(res.status, 200, "{}", res.text);
     seed_accepted_ioi_submission(&app, "ioi_standing_user", problem_id, contest_id, 70.0).await;
     seed_ioi_submission(
@@ -293,12 +299,17 @@ async fn ioi_feedback_none_withholds_every_score_on_the_scoreboard() {
                 "config": {
                     "feedback_level": "none",
                     "scoreboard_visibility": "all_contest_viewers"
-                },
-                "enabled": true
+                }
             }),
             &admin,
         )
         .await;
+    app.set_enablement(
+        &format!("/api/v1/contests/{contest_id}/config/ioi/contest"),
+        Some(true),
+        &admin,
+    )
+    .await;
     assert_eq!(res.status, 200, "{}", res.text);
     seed_accepted_ioi_submission(&app, "ioi_none_board_a", problem_id, contest_id, 10.0).await;
     seed_accepted_ioi_submission(&app, "ioi_none_board_b", problem_id, contest_id, 90.0).await;
@@ -374,12 +385,17 @@ async fn ioi_feedback_none_shows_a_submissions_scores_only_by_token_or_after_the
                 "config": {
                     "feedback_level": "none",
                     "tokens": { "mode": "fixed_budget", "initial": 1 }
-                },
-                "enabled": true
+                }
             }),
             &admin,
         )
         .await;
+    app.set_enablement(
+        &format!("/api/v1/contests/{contest_id}/config/ioi/contest"),
+        Some(true),
+        &admin,
+    )
+    .await;
     assert_eq!(res.status, 200, "{}", res.text);
 
     let mut subs = Vec::new();
@@ -514,10 +530,16 @@ async fn judged_sum_best_subtask_submission(
     let res = app
         .put_with_token(
             &format!("/api/v1/contests/{contest_id}/config/ioi/contest"),
-            &json!({ "config": { "scoring_mode": "sum_best_subtask" }, "enabled": true }),
+            &json!({ "config": { "scoring_mode": "sum_best_subtask" } }),
             &admin,
         )
         .await;
+    app.set_enablement(
+        &format!("/api/v1/contests/{contest_id}/config/ioi/contest"),
+        Some(true),
+        &admin,
+    )
+    .await;
     assert_eq!(res.status, 200, "{}", res.text);
 
     let sub_id = app
@@ -713,10 +735,16 @@ async fn a_judgements_subtask_scores_are_the_ones_it_was_scored_with_after_the_c
     let res = app
         .put_with_token(
             &format!("/api/v1/contests/{contest_id}/config/ioi/contest"),
-            &json!({ "config": { "scoring_mode": "max_submission" }, "enabled": true }),
+            &json!({ "config": { "scoring_mode": "max_submission" } }),
             &admin,
         )
         .await;
+    app.set_enablement(
+        &format!("/api/v1/contests/{contest_id}/config/ioi/contest"),
+        Some(true),
+        &admin,
+    )
+    .await;
     assert_eq!(res.status, 200, "{}", res.text);
     assert_eq!(
         cell().await,
@@ -846,12 +874,12 @@ async fn ioi_feedback_filter_redacts_judgement_history() {
             &json!({
                 "config": {
                     "feedback_level": "none"
-                },
-                "enabled": true
+                }
             }),
             &admin,
         )
         .await;
+    app.set_enablement(&config_path, Some(true), &admin).await;
     assert_eq!(
         put_res.status, 200,
         "Failed to set IOI feedback config: {}",
@@ -1009,12 +1037,12 @@ async fn ioi_feedback_organiser_without_submission_view_all_sees_unredacted_judg
             &json!({
                 "config": {
                     "feedback_level": "none"
-                },
-                "enabled": true
+                }
             }),
             &admin,
         )
         .await;
+    app.set_enablement(&config_path, Some(true), &admin).await;
     assert_eq!(
         put_res.status, 200,
         "Failed to set IOI feedback config: {}",
@@ -1139,12 +1167,12 @@ async fn ioi_feedback_filter_subtask_scores_redacts_per_test_case_verdict() {
             &json!({
                 "config": {
                     "feedback_level": "subtask_scores"
-                },
-                "enabled": true
+                }
             }),
             &admin,
         )
         .await;
+    app.set_enablement(&config_path, Some(true), &admin).await;
     assert_eq!(
         put_res.status, 200,
         "Failed to set IOI feedback config: {}",
@@ -1276,12 +1304,12 @@ async fn ioi_contest_config_scoring_mode() {
                 "config": {
                     "scoring_mode": "sum_best_subtask",
                     "feedback_level": "subtask_scores"
-                },
-                "enabled": true
+                }
             }),
             &admin,
         )
         .await;
+    app.set_enablement(&config_path, Some(true), &admin).await;
     assert_eq!(
         put_res.status, 200,
         "Failed to set IOI contest config: {}",
@@ -1457,12 +1485,12 @@ async fn ioi_scoreboard_visibility_config_can_show_all_viewers_during_contest() 
             &json!({
                 "config": {
                     "scoreboard_visibility": "all_contest_viewers"
-                },
-                "enabled": true
+                }
             }),
             &admin,
         )
         .await;
+    app.set_enablement(&config_path, Some(true), &admin).await;
     assert_eq!(
         put_res.status, 200,
         "Failed to set IOI scoreboard visibility config: {}",
@@ -2430,10 +2458,11 @@ async fn a_contest_config_write_rechecks_the_config_issues_of_its_problems() {
             let res = app
                 .put_with_token(
                     &path,
-                    &json!({ "config": { "scoring_mode": mode }, "enabled": true }),
+                    &json!({ "config": { "scoring_mode": mode } }),
                     &admin,
                 )
                 .await;
+            app.set_enablement(&path, Some(true), &admin).await;
             assert_eq!(res.status, 200, "{}", res.text);
         }
     };

@@ -125,7 +125,10 @@ pub struct PluginEnablement {
 #[serde(deny_unknown_fields)]
 pub struct SetPluginEnablementRequest {
     /// `true` or `false` decides at this scope; `null` removes the scope's
-    /// record and leaves it to the scope above.
+    /// record and leaves it to the scope above. Required: a body that leaves
+    /// it out says nothing, so it is refused rather than read as `null`.
+    #[serde(deserialize_with = "Option::<bool>::deserialize")]
+    #[schema(required = true)]
     pub enabled: Option<bool>,
 }
 

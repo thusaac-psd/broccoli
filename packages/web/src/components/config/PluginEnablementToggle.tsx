@@ -10,15 +10,18 @@ import {
   enablementQueryKey,
   fetchEnablement,
   putEnablement,
-  type ResourceScope,
 } from './queries';
+import type { ConfigScope } from './types';
 
 type Choice = boolean | null;
 
 /**
- * Whether a plugin runs at a problem, contest or problem in a contest: the
- * scope's own record, apart from the plugin's settings, so it applies to all
- * of them at once and takes effect as soon as it is picked.
+ * Whether a plugin runs everywhere, or at a problem, contest or problem in a
+ * contest: the scope's own record, apart from the plugin's settings, so it
+ * applies to all of them at once and takes effect as soon as it is picked.
+ * Plugin-wide there is no level above, so no record and an off one both
+ * leave the plugin off unless a problem or contest switches it on: the
+ * switch offers on and off, and off removes the record.
  */
 export function PluginEnablementToggle({
   apiClient,
@@ -27,7 +30,7 @@ export function PluginEnablementToggle({
   invalidateKeys,
 }: {
   apiClient: ApiClient;
-  scope: ResourceScope;
+  scope: ConfigScope;
   pluginId: string;
   invalidateKeys: string[][];
 }) {
@@ -58,32 +61,46 @@ export function PluginEnablementToggle({
     state.status === 'data' || state.status === 'empty'
       ? state.data
       : undefined;
-  const shown = change.isPending ? change.variables : current;
-  const options: { value: Choice; label: string }[] = [
-    { value: null, label: t('plugins.config.inherit') },
-    { value: true, label: t('plugins.config.enabledLabel') },
-    { value: false, label: t('plugins.config.disabledLabel') },
-  ];
+  const pluginWide = scope.scope === 'plugin';
+  const picked = change.isPending ? change.variables : current;
+  // Plugin-wide, an off record reads as no record: both leave it off.
+  const shown = pluginWide && picked === false ? null : picked;
+  const options: { value: Choice; label: string }[] = pluginWide
+    ? [
+        { value: null, label: t('plugins.config.disabledLabel') },
+        { value: true, label: t('plugins.config.enabledLabel') },
+      ]
+    : [
+        { value: null, label: t('plugins.config.inherit') },
+        { value: true, label: t('plugins.config.enabledLabel') },
+        { value: false, label: t('plugins.config.disabledLabel') },
+      ];
   const hint =
     shown === undefined
       ? null
-      : shown === null
-        ? t('plugins.config.inheritHint')
-        : shown
-          ? t('plugins.config.enabledHint')
-          : t('plugins.config.disabledHint');
+      : pluginWide
+        ? shown
+          ? t('plugins.config.everywhereHint')
+          : t('plugins.config.nowhereHint')
+        : shown === null
+          ? t('plugins.config.inheritHint')
+          : shown
+            ? t('plugins.config.enabledHint')
+            : t('plugins.config.disabledHint');
 
   return (
     <div className="rounded-lg border p-3 space-y-2">
       <Label id={labelId} className="text-sm font-medium">
-        {t('plugins.config.pluginStatus')}
+        {pluginWide
+          ? t('plugins.config.pluginWideStatus')
+          : t('plugins.config.pluginStatus')}
       </Label>
       <div
         role="radiogroup"
         aria-labelledby={labelId}
         aria-describedby={hintId}
         aria-busy={change.isPending || state.status === 'loading'}
-        className="grid grid-cols-3 rounded-lg border border-border overflow-hidden bg-muted text-center divide-x divide-border"
+        className={`grid ${pluginWide ? 'grid-cols-2' : 'grid-cols-3'} rounded-lg border border-border overflow-hidden bg-muted text-center divide-x divide-border`}
       >
         {options.map((option) => {
           const checked = shown === option.value;
@@ -95,7 +112,7 @@ export function PluginEnablementToggle({
               aria-checked={checked}
               disabled={current === undefined || change.isPending}
               onClick={() => {
-                if (option.value !== current) change.mutate(option.value);
+                if (option.value !== shown) change.mutate(option.value);
               }}
               className={`py-2 px-2 text-xs border-none transition-all duration-150 cursor-pointer disabled:cursor-default ${
                 checked

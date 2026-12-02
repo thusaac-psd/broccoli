@@ -318,8 +318,7 @@ function usePluginScopeSchemas(
             s.scopes.includes('plugin'),
           ),
         }),
-      )
-      .filter((e: { schemas: ConfigSchemaResponse[] }) => e.schemas.length > 0);
+      );
   }, [plugins, scopePluginId]);
   return { schemas, query };
 }
@@ -581,15 +580,14 @@ function SinglePluginContent({
     [apiClient, scope, pluginId, schemas],
   );
 
-  const enabledToggle =
-    scope.scope === 'plugin' ? null : (
-      <PluginEnablementToggle
-        apiClient={apiClient}
-        scope={scope}
-        pluginId={pluginId}
-        invalidateKeys={invalidateKeys}
-      />
-    );
+  const enabledToggle = (
+    <PluginEnablementToggle
+      apiClient={apiClient}
+      scope={scope}
+      pluginId={pluginId}
+      invalidateKeys={invalidateKeys}
+    />
+  );
 
   if (cascade.status === 'error') {
     return <QueryErrorState state={cascade} failure={t('config.loadFailed')} />;
@@ -600,6 +598,18 @@ function SinglePluginContent({
     cascade.refreshError != null ? (
       <RefreshFailedNotice retry={cascade.retry} />
     ) : null;
+
+  if (schemas.length === 0) {
+    return (
+      <div className="space-y-4">
+        {refreshFailed}
+        {enabledToggle}
+        <p className="text-sm text-muted-foreground">
+          {t('config.noSchemasHere')}
+        </p>
+      </div>
+    );
+  }
 
   if (schemas.length === 1) {
     return (

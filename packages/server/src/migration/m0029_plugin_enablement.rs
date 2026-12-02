@@ -7,10 +7,8 @@ use sea_orm_migration::prelude::*;
 /// (`plugin_config.enabled`), so one plugin's namespaces at one scope could
 /// disagree and a plugin could not be switched on where it stored no config.
 ///
-/// Each scope's record is what its config rows said: on where any of the
-/// plugin's namespaces was switched on there (the rule the host read them
-/// by), off where they were only switched off, and no record where none
-/// said. The column goes.
+/// The records keep where each plugin ran ([`records_from_switches`]). The
+/// column goes.
 ///
 /// A change to a record moves the config change counter, as a config change
 /// does (`services::plugin_config_cache::expected`), and counts in the
@@ -23,11 +21,11 @@ pub struct Migration;
 
 impl MigrationName for Migration {
     fn name(&self) -> &str {
-        "m0028_plugin_enablement"
+        "m0029_plugin_enablement"
     }
 }
 
-const UP: &str = r#"
+const CREATE: &str = r#"
 CREATE TABLE public.plugin_enablement (
     scope character varying NOT NULL,
     ref_id character varying NOT NULL,
@@ -36,13 +34,9 @@ CREATE TABLE public.plugin_enablement (
     updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     CONSTRAINT "pk-plugin_enablement" PRIMARY KEY (scope, ref_id, plugin_id)
 );
-INSERT INTO public.plugin_enablement (scope, ref_id, plugin_id, enabled)
-SELECT scope, ref_id,
-       CASE WHEN scope = 'plugin' THEN ref_id ELSE split_part(namespace, ':', 1) END,
-       bool_or(enabled)
-  FROM public.plugin_config
- WHERE enabled IS NOT NULL
- GROUP BY 1, 2, 3;
+"#;
+
+const DROP_COLUMN: &str = r#"
 ALTER TABLE public.plugin_config DROP COLUMN enabled;
 CREATE CONSTRAINT TRIGGER broccoli_plugin_enablement_changed
   AFTER INSERT OR UPDATE OR DELETE ON public.plugin_enablement
@@ -189,10 +183,103 @@ BEGIN
 END $$;
 "#;
 
+/// The statements that turn the per-config switches in `source` (rows of
+/// `plugin_config` with their `enabled` column) into `plugin_enablement`
+/// records, so each plugin runs exactly where it ran before.
+///
+/// It ran for a resource when any of its namespaces was on there, each
+/// namespace by its own most specific row that said (contest problem,
+/// contest, problem, then plugin-wide). So:
+///
+/// - each scope where some config of the plugin said gets a record, holding
+///   whether the plugin ran at that scope by that rule, so what an admin set
+///   there stays set there;
+/// - each problem in a contest where none said gets a record only where the
+///   records above it would now decide otherwise (one namespace switched on
+///   for the contest and another off for the problem, say). Elsewhere the
+///   records above already decide as the old rule did.
+///
+/// Existing records at a scope are replaced, as a restore replaces what it
+/// restores.
+pub(crate) fn records_from_switches(source: &str) -> Vec<String> {
+    vec![
+        "DROP TABLE IF EXISTS moved_switch_rows, moved_switch_runs".into(),
+        format!(
+            "CREATE TEMP TABLE moved_switch_rows AS \
+             SELECT scope, ref_id, \
+                    CASE WHEN scope = 'plugin' THEN ref_id \
+                         ELSE split_part(namespace, ':', 1) END AS plugin_id, \
+                    CASE WHEN scope = 'plugin' THEN namespace \
+                         ELSE substring(namespace FROM '^[^:]*:(.*)$') END AS ns, \
+                    enabled \
+               FROM {source} WHERE enabled IS NOT NULL"
+        ),
+        // Whether each plugin ran at each scope some config of it said at,
+        // and at every problem in a contest, by the old rule.
+        "CREATE TEMP TABLE moved_switch_runs AS \
+         WITH instances AS ( \
+             SELECT DISTINCT scope, ref_id, plugin_id FROM moved_switch_rows \
+             UNION \
+             SELECT 'contest_problem', cp.contest_id || ':' || cp.problem_id, r.plugin_id \
+               FROM public.contest_problem cp \
+              CROSS JOIN (SELECT DISTINCT plugin_id FROM moved_switch_rows) r) \
+         SELECT i.scope, i.ref_id, i.plugin_id, bool_or(d.enabled) AS enabled \
+           FROM instances i \
+           JOIN LATERAL ( \
+               SELECT DISTINCT ON (r.ns) r.ns, r.enabled \
+                 FROM moved_switch_rows r \
+                WHERE r.plugin_id = i.plugin_id \
+                  AND ((r.scope = i.scope AND r.ref_id = i.ref_id) \
+                       OR r.scope = 'plugin' \
+                       OR (i.scope = 'contest_problem' AND r.scope = 'contest' \
+                           AND r.ref_id = split_part(i.ref_id, ':', 1)) \
+                       OR (i.scope = 'contest_problem' AND r.scope = 'problem' \
+                           AND r.ref_id = split_part(i.ref_id, ':', 2))) \
+                ORDER BY r.ns, CASE r.scope WHEN 'contest_problem' THEN 0 \
+                                            WHEN 'contest' THEN 1 \
+                                            WHEN 'problem' THEN 2 ELSE 3 END \
+           ) d ON true \
+          GROUP BY 1, 2, 3"
+            .into(),
+        "INSERT INTO public.plugin_enablement (scope, ref_id, plugin_id, enabled) \
+         SELECT o.scope, o.ref_id, o.plugin_id, o.enabled FROM moved_switch_runs o \
+          WHERE EXISTS (SELECT 1 FROM moved_switch_rows r \
+                         WHERE (r.scope, r.ref_id, r.plugin_id) = (o.scope, o.ref_id, o.plugin_id)) \
+         ON CONFLICT (scope, ref_id, plugin_id) DO UPDATE SET enabled = EXCLUDED.enabled"
+            .into(),
+        "INSERT INTO public.plugin_enablement (scope, ref_id, plugin_id, enabled) \
+         SELECT o.scope, o.ref_id, o.plugin_id, o.enabled FROM moved_switch_runs o \
+          WHERE o.scope = 'contest_problem' \
+            AND NOT EXISTS (SELECT 1 FROM moved_switch_rows r \
+                             WHERE (r.scope, r.ref_id, r.plugin_id) = (o.scope, o.ref_id, o.plugin_id)) \
+            AND o.enabled IS DISTINCT FROM COALESCE( \
+                (SELECT e.enabled FROM public.plugin_enablement e \
+                  WHERE e.plugin_id = o.plugin_id AND e.scope = 'contest_problem' \
+                    AND e.ref_id = o.ref_id), \
+                (SELECT e.enabled FROM public.plugin_enablement e \
+                  WHERE e.plugin_id = o.plugin_id AND e.scope = 'contest' \
+                    AND e.ref_id = split_part(o.ref_id, ':', 1)), \
+                (SELECT e.enabled FROM public.plugin_enablement e \
+                  WHERE e.plugin_id = o.plugin_id AND e.scope = 'problem' \
+                    AND e.ref_id = split_part(o.ref_id, ':', 2)), \
+                (SELECT e.enabled FROM public.plugin_enablement e \
+                  WHERE e.plugin_id = o.plugin_id AND e.scope = 'plugin'), \
+                false) \
+         ON CONFLICT (scope, ref_id, plugin_id) DO UPDATE SET enabled = EXCLUDED.enabled"
+            .into(),
+        "DROP TABLE moved_switch_rows, moved_switch_runs".into(),
+    ]
+}
+
 #[async_trait::async_trait]
 impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
-        manager.get_connection().execute_unprepared(UP).await?;
+        let db = manager.get_connection();
+        db.execute_unprepared(CREATE).await?;
+        for statement in records_from_switches("public.plugin_config") {
+            db.execute_unprepared(&statement).await?;
+        }
+        db.execute_unprepared(DROP_COLUMN).await?;
         Ok(())
     }
 

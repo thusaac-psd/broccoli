@@ -125,10 +125,7 @@ export function useConfigCascade(
   });
 }
 
-/** A resource scope a plugin is switched on or off at. */
-export type ResourceScope = Exclude<ConfigScope, { scope: 'plugin' }>;
-
-export function enablementQueryKey(scope: ResourceScope, pluginId: string) {
+export function enablementQueryKey(scope: ConfigScope, pluginId: string) {
   return ['plugin-enablement', scope, pluginId] as const;
 }
 
@@ -138,11 +135,15 @@ export function enablementQueryKey(scope: ResourceScope, pluginId: string) {
  */
 export async function fetchEnablement(
   apiClient: ApiClient,
-  scope: ResourceScope,
+  scope: ConfigScope,
   pluginId: string,
 ): Promise<boolean | null> {
   const result = await (() => {
     switch (scope.scope) {
+      case 'plugin':
+        return apiClient.GET('/admin/plugins/{id}/enablement', {
+          params: { path: { id: scope.pluginId } },
+        });
       case 'problem':
         return apiClient.GET('/problems/{id}/enablement/{plugin_id}', {
           params: { path: { id: scope.problemId, plugin_id: pluginId } },
@@ -173,13 +174,18 @@ export async function fetchEnablement(
 /** Records whether `pluginId` runs at `scope`; `null` removes the record. */
 export async function putEnablement(
   apiClient: ApiClient,
-  scope: ResourceScope,
+  scope: ConfigScope,
   pluginId: string,
   enabled: boolean | null,
 ): Promise<void> {
   const body = { enabled };
   const result = await (() => {
     switch (scope.scope) {
+      case 'plugin':
+        return apiClient.PUT('/admin/plugins/{id}/enablement', {
+          params: { path: { id: scope.pluginId } },
+          body,
+        });
       case 'problem':
         return apiClient.PUT('/problems/{id}/enablement/{plugin_id}', {
           params: { path: { id: scope.problemId, plugin_id: pluginId } },

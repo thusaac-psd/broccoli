@@ -305,6 +305,92 @@ async fn error_stands_marks_the_system_errors_decided_before_it() {
     );
 }
 
+/// The relations a plan reads by a sequential scan, over every node.
+fn seq_scanned(node: &serde_json::Value, out: &mut Vec<String>) {
+    if node["Node Type"] == "Seq Scan"
+        && let Some(relation) = node["Relation Name"].as_str()
+    {
+        out.push(relation.to_owned());
+    }
+    for child in node["Plans"].as_array().into_iter().flatten() {
+        seq_scanned(child, out);
+    }
+}
+
+/// Contest-scoped reads of submissions, the shapes a contest's board and its
+/// submission list read (every submission of one contest on its problems; one
+/// page of contestants' submissions to some problems), read through an index
+/// once the table holds many contests, never by scanning every submission.
+/// A board is polled by every contestant of a contest, so a scan of the whole
+/// table there grows with every contest the installation ever ran.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn contest_scoped_submission_reads_use_an_index() {
+    let (_pg, port) = postgres().await;
+    let boot = BootSession::acquire(
+        &url(port, "postgres"),
+        &crate::database::app_session(&crate::config::DatabaseConfig::default()),
+    )
+    .await
+    .expect("boot session");
+    boot.migrate().await.expect("migrate");
+    let db = boot.conn();
+    // 40 contests of 8 problems, 5,000 contestants and 400,000 submissions.
+    db.execute_unprepared(
+        "INSERT INTO \"user\" (id, username, display_name, password, created_at) \
+             SELECT g, 'u' || g, 'u' || g, 'x', NOW() FROM generate_series(1, 5000) g; \
+         INSERT INTO problem (id, title, content, time_limit, memory_limit, problem_type, \
+             default_contest_type, checker_format, created_at, updated_at) \
+             SELECT g, 'p', 'c', 1000, 1024, 'standard', 'standard', 'lines', NOW(), NOW() \
+             FROM generate_series(1, 8) g; \
+         INSERT INTO contest (id, title, description, start_time, end_time, contest_type, \
+             created_at, updated_at) \
+             SELECT g, 'c', 'd', NOW(), NOW() + interval '5 hours', 'standard', NOW(), NOW() \
+             FROM generate_series(1, 40) g; \
+         INSERT INTO contest_problem (contest_id, problem_id, label, position) \
+             SELECT c, p, 'P' || p, p FROM generate_series(1, 40) c, generate_series(1, 8) p; \
+         INSERT INTO submission (files, language, user_id, problem_id, contest_id, \
+             contest_type, status, verdict, created_at) \
+             SELECT '[]', 'cpp', g % 5000 + 1, g % 8 + 1, g % 40 + 1, 'standard', 'Judged', \
+                 'Accepted', NOW() - make_interval(secs => g) \
+             FROM generate_series(1, 400000) g; \
+         ANALYZE;",
+    )
+    .await
+    .expect("seed contests and their submissions");
+
+    for read in [
+        "SELECT s.id, s.user_id, s.problem_id, s.status, s.verdict, \
+                s.created_at - c.start_time AS elapsed \
+         FROM submission s \
+         JOIN contest c ON c.id = s.contest_id \
+         JOIN contest_problem cp ON cp.contest_id = s.contest_id \
+          AND cp.problem_id = s.problem_id \
+         WHERE s.contest_id = 7",
+        "SELECT s.id, s.score FROM submission s \
+         WHERE s.contest_id = 7 AND s.user_id IN (1, 2, 3, 4, 5, 6, 7, 8, 9, 10) \
+           AND s.problem_id IN (1, 2, 3)",
+        "SELECT s.id FROM submission s WHERE s.contest_id = 7 AND s.problem_id = 3",
+    ] {
+        let plan: serde_json::Value = db
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                format!("EXPLAIN (FORMAT JSON) {read}"),
+            ))
+            .await
+            .expect("explain")
+            .expect("plan")
+            .try_get_by_index(0)
+            .expect("plan json");
+        let mut scanned = Vec::new();
+        seq_scanned(&plan[0]["Plan"], &mut scanned);
+        assert!(
+            !scanned.iter().any(|relation| relation == "submission"),
+            "{read}\nscans every submission: {plan:#}"
+        );
+    }
+    boot.release().await.expect("release");
+}
+
 /// The last migration of the release installations run (`master`). Every
 /// migration after it is part of this release's upgrade.
 const RELEASED: &str = "m0009_config_issues";
@@ -360,6 +446,10 @@ async fn released_database(db: &DatabaseConnection) {
              ('contest', '1', 'alpha:limits', '{}', TRUE), \
              ('contest_problem', '1:1', 'beta:limits', '{}', FALSE), \
              ('contest_problem', '1:1', 'notes:pad', '{}', NULL), \
+             ('contest', '1', 'gamma:a', '{}', FALSE), \
+             ('problem', '1', 'gamma:b', '{}', TRUE), \
+             ('contest', '1', 'delta:a', '{}', FALSE), \
+             ('plugin', 'delta', 'b', '{}', TRUE), \
              ('plugin', 'epsilon', 'epsilon', \
                  '{\"stations\": [{\"name\": \"desk\", \"token\": \"desk-token\"}]}', NULL); \
          INSERT INTO problem (id, title, content, time_limit, memory_limit, problem_type, \
@@ -472,9 +562,14 @@ async fn a_database_the_released_build_ran_upgrades_to_this_build() {
     );
 
     // Whether a plugin runs at a scope moved off its config rows onto a
-    // record of its own: one per plugin and scope, on where any of its
-    // namespaces was switched on there, and a scope that said nothing has
-    // none.
+    // record of its own, so each plugin runs where it ran: it ran where any
+    // of its namespaces was on, each by its most specific row that said.
+    // Each scope a config said at keeps a record of what that made it there
+    // (delta ran at contest 1, its plugin-wide namespace on though its
+    // contest one was off); a scope that said nothing has none, except a
+    // problem in a contest where the records above would now decide
+    // otherwise (gamma ran at problem 1 in contest 1 by its problem's
+    // namespace, which the contest's record alone would switch off).
     let mut enablements: Vec<_> = entity::plugin_enablement::Entity::find()
         .all(db)
         .await
@@ -495,8 +590,13 @@ async fn a_database_the_released_build_ran_upgrades_to_this_build() {
         enablements,
         [
             record("contest", "1", "alpha", true),
+            record("contest", "1", "delta", true),
+            record("contest", "1", "gamma", false),
             record("contest_problem", "1:1", "beta", false),
+            record("contest_problem", "1:1", "gamma", true),
+            record("plugin", "delta", "delta", true),
             record("problem", "1", "alpha", true),
+            record("problem", "1", "gamma", true),
         ]
     );
 
