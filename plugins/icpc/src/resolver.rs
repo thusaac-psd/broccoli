@@ -310,13 +310,7 @@ mod tests {
         ];
         let resolution = run(&teams, &[10, 11], &subs);
         let team2 = resolution.initial.iter().find(|r| r.team == 1).unwrap();
-        assert_eq!(
-            team2.score,
-            Score {
-                solved: 0,
-                penalty: 0
-            }
-        );
+        assert_eq!(team2.score, Score::default());
         let pending = team2.cells[0].as_ref().unwrap();
         assert_eq!((pending.solved, pending.pending), (false, Some(1)));
         assert_eq!(team2.cells[1].as_ref().unwrap().attempts, 1);
