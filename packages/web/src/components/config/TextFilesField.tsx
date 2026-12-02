@@ -137,7 +137,7 @@ export function TextFilesField({
                       id={`${id}-${i}-name`}
                       value={file.filename}
                       spellCheck={false}
-                      className="h-8 font-mono text-xs"
+                      className="h-8 font-mono text-xs md:text-xs"
                       onChange={(e) => {
                         const renamed = renamedTextFiles(
                           files,
