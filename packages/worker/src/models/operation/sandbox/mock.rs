@@ -1183,7 +1183,8 @@ mod tests {
     }
 
     /// A step stopped while it waits to spawn its busy program again ends at
-    /// once as stopped before it ran, without waiting out the retries.
+    /// once, never spawning it again: the stop, sent on the first refusal,
+    /// ends the wait before the second spawn.
     #[cfg(unix)]
     #[tokio::test]
     async fn a_step_stopped_while_its_program_is_busy_never_runs() {
@@ -1192,30 +1193,28 @@ mod tests {
             std::process::id()
         )));
         let writer = box_with_a_program_held_for_writing(&manager, "busy-stop-test").await;
+        let program = manager
+            .get_sandbox_path("busy-stop-test")
+            .await
+            .unwrap()
+            .join("prog");
+        let mut command = Command::new(&program);
         let (end, ended) = tokio::sync::watch::channel(false);
-        let stopper = tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(30)).await;
-            let _ = end.send(true);
-            end
-        });
+        let mut refused = Vec::new();
 
-        let started = Instant::now();
-        let result = manager
-            .execute_until(
-                "busy-stop-test",
-                vec!["/box/prog".to_string()],
-                &RunOptions::default(),
-                Stop::when(ended),
-            )
-            .await;
-        let waited = started.elapsed();
-        drop(stopper.await.unwrap());
+        let spawned = spawn_when_not_busy(&mut command, &mut Stop::when(ended), |attempt| {
+            refused.push(attempt);
+            end.send(true).unwrap();
+        })
+        .await;
         drop(writer);
         manager.remove_sandbox("busy-stop-test").await.unwrap();
 
-        let result = result.expect("a stopped step is a result");
-        assert!(result.stopped, "{result:?}");
-        assert!(waited < Duration::from_millis(500), "waited {waited:?}");
+        assert_eq!(refused, vec![1], "the program is spawned only once");
+        assert!(
+            spawned.unwrap().is_none(),
+            "a step stopped while it waits never runs"
+        );
     }
 
     /// A program still held for writing once the retries are spent fails as
