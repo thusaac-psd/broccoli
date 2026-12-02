@@ -32,6 +32,7 @@ fn telemetry_routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(handlers::telemetry::report_error))
         .routes(routes!(handlers::telemetry::report_vitals))
+        .routes(routes!(handlers::telemetry::report_client_issue))
         .body_limit(handlers::telemetry::telemetry_body_limit())
 }
 
@@ -107,6 +108,12 @@ fn system_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::system::list_workers))
         .routes(routes!(handlers::system::list_queues))
         .routes(routes!(handlers::system::system_overview))
+        .routes(routes!(handlers::system::place_judging_hold))
+        .routes(routes!(handlers::system::release_judging_hold))
+        .routes(routes!(handlers::system::forget_offline_worker))
+        .routes(routes!(handlers::system::list_system_errors))
+        .routes(routes!(handlers::system::list_client_issues))
+        .routes(routes!(handlers::system::resolve_client_issue))
 }
 
 fn plugin_global_config_routes() -> OpenApiRouter<AppState> {

@@ -6,16 +6,22 @@ use broccoli_server_sdk::permissions as perm;
 use common::{StatusPhase, SubmissionStatus};
 use opentelemetry::KeyValue;
 use sea_orm::{ConnectionTrait, DbBackend, Statement, TransactionTrait};
-use tracing::{instrument, warn};
+use tracing::{info, instrument, warn};
 
 use common::liveness::{self, NodeRole};
 use common::worker::HeartbeatPayload;
 
 use crate::error::{AppError, ErrorBody};
 use crate::extractors::auth::AuthUser;
+use crate::extractors::json::AppJson;
+use crate::extractors::path::AppPath;
+use crate::extractors::query::AppQuery;
 use crate::models::system::{
-    IncompatibleWorker, QueueInfo, QueueState, QueuesResponse, ServerReadiness,
-    SystemOverviewResponse, WorkerInfo, WorkersResponse,
+    ClientIssueEntry, ClientIssueKindCount, ClientIssuesResponse, ClientIssuesSummary,
+    IncompatibleWorker, JudgingHold, JudgingPulse, LastSubmission, ListClientIssuesParams,
+    ListSystemErrorsParams, OfflineWorker, OpsUser, PlaceHoldRequest, QueueInfo, QueueState,
+    QueuesResponse, ServerReadiness, SystemErrorCount, SystemErrorEntry, SystemErrorsResponse,
+    SystemOverviewResponse, TrendMinute, WorkerInfo, WorkersResponse,
 };
 use crate::state::AppState;
 
@@ -137,6 +143,43 @@ pub async fn system_overview(
 
     let backlog = read_backlog(&state.db).await?;
     let (servers, servers_mixed) = read_server_readiness(&state).await?;
+    let pulse = crate::services::ops_pulse::read(&state.db).await?;
+    let holds = crate::services::judging_holds::list(&state.db).await?;
+    let live: Vec<String> = workers
+        .iter()
+        .map(|w| w.id.clone())
+        .chain(incompatible_workers.iter().map(|w| w.id.clone()))
+        .collect();
+    // While the queue is unreachable nobody can tell which workers are live.
+    let offline_workers = match queue_state {
+        QueueState::Reachable => crate::services::worker_sightings::offline(&state.db, &live)
+            .await?
+            .into_iter()
+            .map(offline_worker)
+            .collect(),
+        QueueState::Unreachable => Vec::new(),
+    };
+    let intake = state.worker_slots.intake();
+    let client_issues = crate::services::client_issues::recent(&state.db).await?;
+
+    let alerts = crate::services::ops_alerts::assess(&crate::services::ops_alerts::Inputs {
+        queue_unreachable: queue_state == QueueState::Unreachable,
+        intake: Some(intake),
+        offline_workers: offline_workers.len() as u64,
+        incompatible_workers: incompatible_workers.len() as u64,
+        latency_p95_secs: pulse.p95_secs,
+        oldest_waiting_secs: backlog.oldest_waiting_secs,
+        system_errors: count(pulse.system_error_total()),
+        trend: &pulse.trend,
+        queued: count(backlog.queued),
+        parked: count(backlog.parked),
+        dead_letters: count(backlog.dlq_unresolved),
+        servers_not_ready: servers.iter().filter(|s| !s.ready).count() as u64,
+        servers_mixed,
+        everything_held: holds.iter().any(|h| h.problem_id.is_none()),
+        unreachable_users: count(client_issues.unreachable_users),
+        open_reports: count(client_issues.open_reports),
+    });
 
     Ok(Json(SystemOverviewResponse {
         queue_state,
@@ -144,14 +187,388 @@ pub async fn system_overview(
         workers_stale,
         incompatible_workers,
         queues,
-        intake: state.worker_slots.intake(),
+        intake,
         submissions_in_progress: count(backlog.in_progress),
         submissions_queued: count(backlog.queued),
         submissions_parked: count(backlog.parked),
         dlq_unresolved_count: count(backlog.dlq_unresolved),
         servers,
         servers_mixed,
+        submissions_held: count(backlog.held),
+        judging: judging_pulse(pulse, backlog.oldest_waiting_secs),
+        holds: holds.into_iter().map(judging_hold).collect(),
+        offline_workers,
+        client_issues: client_issues_summary(client_issues),
+        alerts,
     }))
+}
+
+fn judging_pulse(
+    pulse: crate::services::ops_pulse::Pulse,
+    oldest_waiting_secs: Option<f64>,
+) -> JudgingPulse {
+    use crate::services::ops_pulse::{ERROR_WINDOW_MINUTES, WINDOW_MINUTES};
+    JudgingPulse {
+        window_minutes: WINDOW_MINUTES as u32,
+        error_window_minutes: ERROR_WINDOW_MINUTES as u32,
+        judged: count(pulse.judged),
+        submitted: count(pulse.submitted),
+        latency_p50_secs: pulse.p50_secs,
+        latency_p95_secs: pulse.p95_secs,
+        latency_max_secs: pulse.max_secs,
+        oldest_waiting_secs,
+        system_errors: pulse
+            .system_errors
+            .into_iter()
+            .map(|e| SystemErrorCount {
+                code: e.code,
+                count: count(e.count),
+            })
+            .collect(),
+        trend: pulse
+            .trend
+            .into_iter()
+            .map(|m| TrendMinute {
+                minute: m.minute,
+                submitted: count(m.submitted),
+                judged: count(m.judged),
+                latency_p95_secs: m.p95_secs,
+                system_errors: count(m.system_errors),
+            })
+            .collect(),
+    }
+}
+
+pub(crate) fn judging_hold(hold: crate::services::judging_holds::Hold) -> JudgingHold {
+    JudgingHold {
+        id: hold.id,
+        problem_id: hold.problem_id,
+        problem_title: hold.problem_title,
+        reason: hold.reason,
+        held_by: hold.held_by,
+        held_at: hold.held_at,
+        waiting: count(hold.waiting),
+    }
+}
+
+fn client_issues_summary(recent: crate::services::client_issues::Recent) -> ClientIssuesSummary {
+    use crate::services::client_issues::{ClientIssueKind, RECENT_MINUTES};
+    ClientIssuesSummary {
+        window_minutes: RECENT_MINUTES as u32,
+        kinds: recent
+            .kinds
+            .into_iter()
+            .filter_map(|k| match ClientIssueKind::parse(&k.kind) {
+                Some(kind) => Some(ClientIssueKindCount {
+                    kind,
+                    users: count(k.users),
+                    occurrences: count(k.occurrences),
+                }),
+                None => {
+                    warn!(kind = %k.kind, "A client issue of an unknown kind is stored");
+                    None
+                }
+            })
+            .collect(),
+        open_reports: count(recent.open_reports),
+    }
+}
+
+fn offline_worker(w: crate::services::worker_sightings::Offline) -> OfflineWorker {
+    let ip_addresses = match serde_json::from_value(w.ip_addresses) {
+        Ok(ips) => ips,
+        Err(error) => {
+            warn!(%error, worker_id = %w.worker_id, "A worker sighting's addresses do not parse");
+            Vec::new()
+        }
+    };
+    OfflineWorker {
+        id: w.worker_id,
+        hostname: w.hostname,
+        ip_addresses,
+        last_seen: w.last_seen_at,
+        seconds_since_last_seen: count(w.seconds_since_last_seen),
+    }
+}
+
+#[utoipa::path(
+    post,
+    path = "/holds",
+    tag = "System",
+    operation_id = "placeJudgingHold",
+    summary = "Hold judging",
+    description = "Holds judging of one problem (`problem_id`), or of every problem and code runs (no `problem_id`), for every server at once. Submissions are still accepted and wait `Queued`; what is already being judged finishes. A scope already held keeps its hold and takes the new reason. Release with `DELETE /admin/system/holds/{id}`. Requires `submission:rejudge` permission.",
+    request_body = PlaceHoldRequest,
+    responses(
+        (status = 200, description = "The hold now in place", body = JudgingHold),
+        (status = 400, description = "Validation error (VALIDATION_ERROR)", body = ErrorBody),
+        (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
+        (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
+        (status = 404, description = "No such problem (NOT_FOUND)", body = ErrorBody),
+    ),
+    security(("jwt" = [])),
+)]
+#[instrument(skip(state, auth_user, payload), fields(user_id = auth_user.user_id, problem_id = ?payload.problem_id))]
+pub async fn place_judging_hold(
+    auth_user: AuthUser,
+    State(state): State<AppState>,
+    AppJson(payload): AppJson<PlaceHoldRequest>,
+) -> Result<Json<JudgingHold>, AppError> {
+    auth_user.require_permission(perm::SUBMISSION_REJUDGE)?;
+    let reason = payload.reason.trim();
+    if reason.is_empty() || reason.chars().count() > HOLD_REASON_MAX_CHARS {
+        return Err(AppError::Validation(format!(
+            "reason must be 1 to {HOLD_REASON_MAX_CHARS} characters"
+        )));
+    }
+    use crate::services::judging_holds::{Placed, place};
+    match place(&state.db, payload.problem_id, reason, auth_user.user_id).await? {
+        Placed::Held(hold) => {
+            info!(hold_id = hold.id, problem_id = ?hold.problem_id, reason, "Judging held");
+            Ok(Json(judging_hold(hold)))
+        }
+        Placed::NoSuchProblem => Err(AppError::NotFound("Problem not found".into())),
+    }
+}
+
+/// The longest reason a judging hold takes.
+const HOLD_REASON_MAX_CHARS: usize = 500;
+
+#[utoipa::path(
+    delete,
+    path = "/holds/{id}",
+    tag = "System",
+    operation_id = "releaseJudgingHold",
+    summary = "Release a judging hold",
+    description = "Releases a judging hold. Every server claims the work it held at once, in arrival order. Requires `submission:rejudge` permission.",
+    params(("id" = i32, Path, description = "Hold id")),
+    responses(
+        (status = 204, description = "Released"),
+        (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
+        (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
+        (status = 404, description = "No such hold (NOT_FOUND)", body = ErrorBody),
+    ),
+    security(("jwt" = [])),
+)]
+#[instrument(skip(state, auth_user), fields(user_id = auth_user.user_id))]
+pub async fn release_judging_hold(
+    auth_user: AuthUser,
+    State(state): State<AppState>,
+    AppPath(id): AppPath<i32>,
+) -> Result<axum::http::StatusCode, AppError> {
+    auth_user.require_permission(perm::SUBMISSION_REJUDGE)?;
+    if !crate::services::judging_holds::release(&state.db, id).await? {
+        return Err(AppError::NotFound(format!("judging hold {id} not found")));
+    }
+    info!(hold_id = id, "Judging hold released");
+    Ok(axum::http::StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(
+    delete,
+    path = "/workers/{id}/sighting",
+    tag = "System",
+    operation_id = "forgetOfflineWorker",
+    summary = "Forget an offline worker",
+    description = "Removes a worker that is no longer live from the offline list, for a machine taken out of the fleet. A worker that heartbeats again shows again. Requires `system:admin` permission.",
+    params(("id" = String, Path, description = "Worker id")),
+    responses(
+        (status = 204, description = "Forgotten"),
+        (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
+        (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
+        (status = 404, description = "No such offline worker (NOT_FOUND)", body = ErrorBody),
+    ),
+    security(("jwt" = [])),
+)]
+#[instrument(skip(state, auth_user), fields(user_id = auth_user.user_id))]
+pub async fn forget_offline_worker(
+    auth_user: AuthUser,
+    State(state): State<AppState>,
+    AppPath(id): AppPath<String>,
+) -> Result<axum::http::StatusCode, AppError> {
+    auth_user.require_permission(perm::SYSTEM_ADMIN)?;
+    if !crate::services::worker_sightings::forget(&state.db, &id).await? {
+        return Err(AppError::NotFound(format!("offline worker {id} not found")));
+    }
+    Ok(axum::http::StatusCode::NO_CONTENT)
+}
+
+/// Most rows a drill-down list returns.
+const DRILL_DOWN_LIMIT: u64 = 200;
+
+/// A drill-down window in minutes: 60 by default, at most a day.
+fn since_minutes(requested: Option<u32>) -> i64 {
+    i64::from(requested.unwrap_or(60).clamp(1, 24 * 60))
+}
+
+#[utoipa::path(
+    get,
+    path = "/system-errors",
+    tag = "System",
+    operation_id = "listSystemErrors",
+    summary = "Recent system errors, with who they hit",
+    description = "Each judgement that ended as a system error in the window, the latest first: the contestant, the contest and problem, the error code and message, and whether it stands (the contestant sees it) or the retry may still take it back. At most 200; `truncated` says more matched. Requires `submission:view_all` permission.",
+    params(ListSystemErrorsParams),
+    responses(
+        (status = 200, description = "System errors", body = SystemErrorsResponse),
+        (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
+        (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
+    ),
+    security(("jwt" = [])),
+)]
+#[instrument(skip(state, auth_user, params), fields(user_id = auth_user.user_id))]
+pub async fn list_system_errors(
+    auth_user: AuthUser,
+    State(state): State<AppState>,
+    AppQuery(params): AppQuery<ListSystemErrorsParams>,
+) -> Result<Json<SystemErrorsResponse>, AppError> {
+    // Staff see every contestant's submissions as the host stores them
+    // (`permissions::STAFF`): these rows are submissions.
+    auth_user.require_permission(perm::SUBMISSION_VIEW_ALL)?;
+    let mut rows = crate::services::ops_pulse::list_system_errors(
+        &state.db,
+        &crate::services::ops_pulse::SystemErrorFilter {
+            search: params.q,
+            code: params.code,
+            contest_id: params.contest_id,
+            problem_id: params.problem_id,
+            since_minutes: since_minutes(params.since_minutes),
+            limit: DRILL_DOWN_LIMIT + 1,
+        },
+    )
+    .await?;
+    let truncated = rows.len() as u64 > DRILL_DOWN_LIMIT;
+    rows.truncate(DRILL_DOWN_LIMIT as usize);
+    Ok(Json(SystemErrorsResponse {
+        errors: rows
+            .into_iter()
+            .map(|r| SystemErrorEntry {
+                judgement_id: r.judgement_id,
+                submission_id: r.submission_id,
+                version: r.version,
+                at: r.finalized_at,
+                error_code: r.error_code,
+                error_message: r.error_message,
+                stands: r.stands,
+                user: OpsUser {
+                    id: r.user_id,
+                    username: r.username,
+                    display_name: r.display_name,
+                },
+                problem_id: r.problem_id,
+                problem_title: r.problem_title,
+                contest_id: r.contest_id,
+                contest_title: r.contest_title,
+                problem_label: r.problem_label,
+            })
+            .collect(),
+        truncated,
+    }))
+}
+
+#[utoipa::path(
+    get,
+    path = "/client-issues",
+    tag = "System",
+    operation_id = "listClientIssues",
+    summary = "What users' browsers ran into",
+    description = "Issues signed-in browsers reported in the window (page crashes, failed requests, lost connections, outdated copies of the app) and technical problems users reported themselves, the latest first, each with the user, the contest, what the browser knew, and the user's latest submission. Repeats of one issue are folded into one entry that counts them. At most 200; `truncated` says more matched. Requires `system:view` permission.",
+    params(ListClientIssuesParams),
+    responses(
+        (status = 200, description = "Client issues", body = ClientIssuesResponse),
+        (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
+        (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
+    ),
+    security(("jwt" = [])),
+)]
+#[instrument(skip(state, auth_user, params), fields(user_id = auth_user.user_id))]
+pub async fn list_client_issues(
+    auth_user: AuthUser,
+    State(state): State<AppState>,
+    AppQuery(params): AppQuery<ListClientIssuesParams>,
+) -> Result<Json<ClientIssuesResponse>, AppError> {
+    auth_user.require_permission(perm::SYSTEM_VIEW)?;
+    let mut rows = crate::services::client_issues::list(
+        &state.db,
+        &crate::services::client_issues::Filter {
+            search: params.q,
+            kind: params.kind,
+            user_id: params.user_id,
+            open_only: params.open_only.unwrap_or(false),
+            since_minutes: since_minutes(params.since_minutes),
+            limit: DRILL_DOWN_LIMIT + 1,
+        },
+    )
+    .await?;
+    let truncated = rows.len() as u64 > DRILL_DOWN_LIMIT;
+    rows.truncate(DRILL_DOWN_LIMIT as usize);
+    let issues = rows
+        .into_iter()
+        .map(|r| {
+            let kind = crate::services::client_issues::ClientIssueKind::parse(&r.kind)
+                .ok_or_else(|| AppError::Internal(format!("client issue kind {:?}", r.kind)))?;
+            let detail = serde_json::from_value(r.detail)
+                .map_err(|e| AppError::Internal(format!("client issue {} detail: {e}", r.id)))?;
+            let last_submission = match (
+                r.last_submission_id,
+                r.last_submission_status,
+                r.last_submission_at,
+            ) {
+                (Some(id), Some(status), Some(at)) => Some(LastSubmission { id, status, at }),
+                _ => None,
+            };
+            Ok(ClientIssueEntry {
+                id: r.id,
+                kind,
+                summary: r.summary,
+                detail,
+                occurrences: u32::try_from(r.occurrences).unwrap_or(0),
+                client_addr: r.client_addr,
+                first_at: r.first_at,
+                last_at: r.last_at,
+                resolved_at: r.resolved_at,
+                resolved_by: r.resolved_by,
+                user: OpsUser {
+                    id: r.user_id,
+                    username: r.username,
+                    display_name: r.display_name,
+                },
+                contest_id: r.contest_id,
+                contest_title: r.contest_title,
+                last_submission,
+            })
+        })
+        .collect::<Result<Vec<_>, AppError>>()?;
+    Ok(Json(ClientIssuesResponse { issues, truncated }))
+}
+
+#[utoipa::path(
+    post,
+    path = "/client-issues/{id}/resolve",
+    tag = "System",
+    operation_id = "resolveClientIssue",
+    summary = "Mark a client issue resolved",
+    description = "Marks an issue, typically a user's report, as handled; it leaves the open count. Requires `system:view` permission.",
+    params(("id" = i64, Path, description = "Issue id")),
+    responses(
+        (status = 204, description = "Resolved"),
+        (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
+        (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
+        (status = 404, description = "No such issue (NOT_FOUND)", body = ErrorBody),
+    ),
+    security(("jwt" = [])),
+)]
+#[instrument(skip(state, auth_user), fields(user_id = auth_user.user_id))]
+pub async fn resolve_client_issue(
+    auth_user: AuthUser,
+    State(state): State<AppState>,
+    AppPath(id): AppPath<i64>,
+) -> Result<axum::http::StatusCode, AppError> {
+    auth_user.require_permission(perm::SYSTEM_VIEW)?;
+    if !crate::services::client_issues::resolve(&state.db, id, auth_user.user_id).await? {
+        return Err(AppError::NotFound(format!("client issue {id} not found")));
+    }
+    Ok(axum::http::StatusCode::NO_CONTENT)
 }
 
 /// Each live server, by the one fleet decision `/readyz` and admission read
@@ -196,12 +613,17 @@ struct Backlog {
     in_progress: i64,
     queued: i64,
     parked: i64,
+    held: i64,
     dlq_unresolved: i64,
+    oldest_waiting_secs: Option<f64>,
 }
 
 /// The overview's counts in one statement: submissions in flight, queued
 /// (and of those, parked: a plugin they need has no enabled provider,
-/// `providers::runnable`), and unresolved dead letters.
+/// `providers::runnable`; and held: an administrator holds their judging,
+/// `services::judging_holds`), unresolved dead letters, and how long the
+/// oldest submission waiting for its first verdict, and not held, has
+/// waited.
 /// Aggregate operator telemetry behind `system:view` (pinned by
 /// `contestant_cannot_view_system_overview`): counts only, never a row the
 /// visibility kernel governs.
@@ -218,15 +640,25 @@ async fn read_backlog(db: &common::db::DatabaseConnection) -> Result<Backlog, se
                                   FROM submission s \
                                   WHERE s.status IN {queued} OR s.status IN {in_flight} \
                                   GROUP BY 1, 2, 3, 4), \
-                      typed AS (SELECT queued, {open} AS open, n FROM waiting) \
+                      typed AS (SELECT queued, {open} AS open, {held} AS held, n FROM waiting) \
                  SELECT COALESCE(SUM(n) FILTER (WHERE NOT queued), 0)::bigint AS in_progress, \
-                        COALESCE(SUM(n) FILTER (WHERE queued AND open), 0)::bigint AS queued, \
+                        COALESCE(SUM(n) FILTER (WHERE queued AND open AND NOT held), 0)::bigint \
+                            AS queued, \
                         COALESCE(SUM(n) FILTER (WHERE queued AND NOT open), 0)::bigint AS parked, \
+                        COALESCE(SUM(n) FILTER (WHERE queued AND open AND held), 0)::bigint \
+                            AS held, \
                         (SELECT COUNT(*) FROM dead_letter_message WHERE NOT resolved)::bigint \
-                            AS dlq_unresolved \
+                            AS dlq_unresolved, \
+                        (SELECT GREATEST(EXTRACT(EPOCH FROM NOW() - MIN(j.queued_at)), 0)::float8 \
+                         FROM submission_judgement j JOIN submission s ON s.id = j.submission_id \
+                         WHERE j.{queued_predicate} AND j.version = 1 \
+                           AND NOT {held_here}) AS oldest_waiting_secs \
                  FROM typed",
                 queued = StatusPhase::Queued.sql_list(),
                 in_flight = StatusPhase::InFlight.sql_list(),
+                held = crate::services::judging_holds::held_judgement("waiting"),
+                held_here = crate::services::judging_holds::held_judgement("s"),
+                queued_predicate = crate::dispatcher::QUEUED_PREDICATE,
                 open = crate::providers::runnable(
                     &crate::providers::NeedsOf {
                         contest_type: "waiting.contest_type",
@@ -272,6 +704,7 @@ pub fn spawn_queue_depth_sampler(state: AppState, interval: Duration) {
                 common::deadline::BACKGROUND_STEP,
                 async {
                     record_queue_depths(&state, &mut previous_queue_depths).await;
+                    record_worker_sightings(&state).await;
                     record_submission_lifecycle_metrics(
                         &state,
                         &mut previous_submission_in_flight,
@@ -283,6 +716,26 @@ pub fn spawn_queue_depth_sampler(state: AppState, interval: Duration) {
             .await;
         }
     });
+}
+
+/// Records the workers live now as seen (`services::worker_sightings`), so
+/// one that stops heartbeating shows as offline. Nothing is recorded while
+/// the queue is unreachable: which workers are live is unknown.
+async fn record_worker_sightings(state: &AppState) {
+    let Ok((workers, _)) = try_read_workers(state).await else {
+        return;
+    };
+    let seen: Vec<_> = workers
+        .into_iter()
+        .map(|w| crate::services::worker_sightings::Seen {
+            worker_id: w.id,
+            hostname: w.hostname,
+            ip_addresses: w.ip_addresses,
+        })
+        .collect();
+    if let Err(error) = crate::services::worker_sightings::record(&state.db, &seen).await {
+        warn!(%error, "Recording worker sightings failed");
+    }
 }
 
 /// Shared operation backlog at which the depth sampler raises an error: work
