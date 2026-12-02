@@ -59,6 +59,7 @@ import {
   nextNewFilename,
   normalizeEditorFiles,
   readEditorUploads,
+  rememberLastLanguage,
   restoreEditorDraft,
   saveEditorDraft,
 } from './code-editor-draft';
@@ -291,6 +292,9 @@ function CodeEditorContent({
 
   const handleLanguageChange = useCallback(
     (language: Language) => {
+      if (storageKey) {
+        rememberLastLanguage(localStorage, storageKey, language.id);
+      }
       setDraft(
         restoreEditorDraft(
           storageKey ? localStorage : undefined,
@@ -467,6 +471,9 @@ function CodeEditorContent({
   };
 
   const handleSubmit = () => {
+    if (storageKey) {
+      rememberLastLanguage(localStorage, storageKey, selectedLanguage.id);
+    }
     if (onSubmit) {
       onSubmit(files, selectedLanguage.id);
     }

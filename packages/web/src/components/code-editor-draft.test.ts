@@ -8,6 +8,7 @@ import {
   nextNewFilename,
   normalizeEditorFiles,
   readEditorUploads,
+  rememberLastLanguage,
   restoreEditorDraft,
   saveEditorDraft,
 } from './code-editor-draft.ts';
@@ -216,6 +217,7 @@ test('a problem not opened before starts in the language its user last chose', (
     'python3',
   );
   saveEditorDraft(storage, first);
+  rememberLastLanguage(storage, first.storageKey, first.language.id);
 
   assert.equal(
     restoreEditorDraft(storage, 'u42:contest-1-problem-2', languages, null)
@@ -237,16 +239,16 @@ test('a problem not opened before starts in the language its user last chose', (
     'cpp',
   );
   saveEditorDraft(storage, own);
-  saveEditorDraft(
+  rememberLastLanguage(storage, own.storageKey, own.language.id);
+  const later = restoreEditorDraft(
     storage,
-    restoreEditorDraft(
-      storage,
-      'u42:contest-1-problem-4',
-      languages,
-      null,
-      'python3',
-    ),
+    'u42:contest-1-problem-4',
+    languages,
+    null,
+    'python3',
   );
+  saveEditorDraft(storage, later);
+  rememberLastLanguage(storage, later.storageKey, later.language.id);
   assert.equal(
     restoreEditorDraft(storage, 'u42:contest-1-problem-3', languages, null)
       .language.id,
@@ -462,4 +464,30 @@ test('several unmatched uploads change nothing for a single required filename', 
   );
   assert.equal(result.draft, draft);
   assert.deepEqual(result.skipped, ['x.cpp', 'y.cpp']);
+});
+
+test('only a choice or a submit sets the language new problems start in', () => {
+  const storage = memoryStorage();
+  rememberLastLanguage(storage, 'u42:contest-1-problem-1', 'cpp');
+
+  // Reading a problem saved in Python, and one that offers only Python,
+  // restores and saves their drafts but chooses nothing.
+  const own = restoreEditorDraft(
+    storage,
+    'u42:contest-1-problem-2',
+    languages,
+    null,
+    'python3',
+  );
+  saveEditorDraft(storage, own);
+  saveEditorDraft(
+    storage,
+    restoreEditorDraft(storage, 'u42:contest-1-problem-3', [python], null),
+  );
+
+  assert.equal(
+    restoreEditorDraft(storage, 'u42:contest-1-problem-4', languages, null)
+      .language.id,
+    'cpp',
+  );
 });

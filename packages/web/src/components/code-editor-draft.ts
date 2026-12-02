@@ -200,8 +200,21 @@ export function saveEditorDraft(
   );
   storage.setItem(keys.activeFile, draft.activeFilename);
   storage.setItem(selectedLanguageKey(draft.storageKey), draft.language.id);
-  const lastKey = lastLanguageKey(draft.storageKey);
-  if (lastKey) storage.setItem(lastKey, draft.language.id);
+}
+
+/**
+ * Records `languageId` as the language its user last chose, for the problems
+ * they open next. Only a choice or a submit records it: restoring a problem's
+ * own language, or the fallback of a problem that lacks the user's, chooses
+ * nothing.
+ */
+export function rememberLastLanguage(
+  storage: Pick<Storage, 'setItem'>,
+  storageKey: string | undefined,
+  languageId: string,
+) {
+  const lastKey = storageKey ? lastLanguageKey(storageKey) : null;
+  if (lastKey) storage.setItem(lastKey, languageId);
 }
 
 export async function readEditorUploads(
