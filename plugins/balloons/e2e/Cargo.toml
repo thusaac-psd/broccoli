@@ -1,0 +1,17 @@
+# The balloons plugin's host-side tests: a native crate in the root workspace
+# (see plugins/e2e-support), while the plugin itself builds to WASM.
+[package]
+name = "balloons-e2e"
+version = "0.0.0"
+edition = "2024"
+publish = false
+workspace = "../../.."
+
+[dependencies]
+plugin-e2e-support = { path = "../../e2e-support" }
+
+[dev-dependencies]
+chrono.workspace = true
+sea-orm.workspace = true
+serde_json.workspace = true
+tokio.workspace = true

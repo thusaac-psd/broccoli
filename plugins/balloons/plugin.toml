@@ -1,0 +1,107 @@
+name = "balloons"
+version = "0.1.0"
+description = "Balloon delivery for onsite contests: a runner queue routed by seat"
+
+[translations]
+en = "i18n/en.toml"
+zh-CN = "i18n/zh-CN.toml"
+
+[server]
+entry = "balloons_plugin.wasm"
+permissions = ["logger", "sql", "config:read"]
+
+# Every route is for the people running the venue. A runner holds
+# `contest:assist`, which shows who solved what but no submission; colors are
+# the organizers' (`contest:manage`). The routes read the contest themselves
+# instead of declaring `contest`, since a runner is not contest staff and the
+# contest may be private.
+[[server.routes]]
+method = "GET"
+path = "/api/plugins/balloons/contests/{contest_id}/board"
+handler = "api_board"
+permission = "contest:assist"
+
+[[server.routes]]
+method = "GET"
+path = "/api/plugins/balloons/contests/{contest_id}/summary"
+handler = "api_summary"
+permission = "contest:assist"
+
+[[server.routes]]
+method = "POST"
+path = "/api/plugins/balloons/contests/{contest_id}/claim"
+handler = "api_claim"
+permission = "contest:assist"
+
+[[server.routes]]
+method = "POST"
+path = "/api/plugins/balloons/contests/{contest_id}/release"
+handler = "api_release"
+permission = "contest:assist"
+
+[[server.routes]]
+method = "POST"
+path = "/api/plugins/balloons/contests/{contest_id}/deliver"
+handler = "api_deliver"
+permission = "contest:assist"
+
+[[server.routes]]
+method = "POST"
+path = "/api/plugins/balloons/contests/{contest_id}/undeliver"
+handler = "api_undeliver"
+permission = "contest:assist"
+
+[[server.routes]]
+method = "POST"
+path = "/api/plugins/balloons/contests/{contest_id}/retrieved"
+handler = "api_retrieved"
+permission = "contest:assist"
+
+[[server.routes]]
+method = "POST"
+path = "/api/plugins/balloons/contests/{contest_id}/colors"
+handler = "api_set_colors"
+permission = "contest:manage"
+
+# -- Configuration --
+[config.balloons]
+title = "Balloons"
+description = "Hand out a balloon for every problem a contestant solves"
+scopes = ["contest"]
+
+[config.balloons.properties.enabled]
+type = "boolean"
+title = "Use balloons"
+description = "Show the balloon queue to runners for this contest."
+default = false
+
+[config.balloons.properties.hold_last_minutes]
+type = "integer"
+title = "Hold balloons in the last minutes"
+description = "Balloons for solves this close to the end wait until the contest ends, so the room cannot read the frozen scoreboard off them. Set to 0 to deliver every balloon straight away."
+default = 0
+min = 0
+max = 600
+unit = "minutes"
+
+# -- Web UI --
+[web]
+root = "frontend/dist"
+entry = "index.js"
+css = ["styles.css"]
+
+[web.components]
+BalloonsPage = "BalloonsPage"
+BalloonsNavItem = "BalloonsNavItem"
+
+# The contest's Balloons page, in the contest's own sidebar menu, for runners.
+[[web.slots]]
+name = "sidebar.contest.menu"
+position = "append"
+component = "BalloonsNavItem"
+permission = "contest:assist"
+
+[[web.routes]]
+path = "/contests/:contestId/balloons"
+component = "BalloonsPage"
+title = "balloons.page.title"

@@ -1,0 +1,43 @@
+//! Balloons for onsite contests: every problem a contestant solves earns a
+//! balloon, which runners take to the contestant's seat. The queue is read
+//! from the contest's accepted submissions (`board`); the plugin stores only
+//! what runners did and each problem's balloon color.
+
+pub mod board;
+pub mod config;
+pub mod handlers;
+pub mod refusal;
+pub mod schema;
+
+#[cfg(target_arch = "wasm32")]
+mod entry {
+    use broccoli_server_sdk::prelude::*;
+    use extism_pdk::{FnResult, plugin_fn};
+
+    use crate::{handlers, schema};
+
+    #[plugin_fn]
+    pub fn init() -> FnResult<String> {
+        let host = Host::new();
+        schema::create_tables(&host)?;
+        Ok("ok".into())
+    }
+
+    macro_rules! http_entry {
+        ($name:ident => $handler:path) => {
+            #[plugin_fn]
+            pub fn $name(input: String) -> FnResult<String> {
+                run_api_handler(&input, $handler)
+            }
+        };
+    }
+
+    http_entry!(api_board => handlers::handle_board);
+    http_entry!(api_summary => handlers::handle_summary);
+    http_entry!(api_claim => handlers::handle_claim);
+    http_entry!(api_release => handlers::handle_release);
+    http_entry!(api_deliver => handlers::handle_deliver);
+    http_entry!(api_undeliver => handlers::handle_undeliver);
+    http_entry!(api_retrieved => handlers::handle_retrieved);
+    http_entry!(api_set_colors => handlers::handle_set_colors);
+}

@@ -1,0 +1,156 @@
+'plugin.balloons.name' = 'Balloons'
+'plugin.balloons.description' = 'Balloon delivery for onsite contests: a runner queue routed by seat'
+'balloons.apiError.INVALID_REQUEST_BODY' = 'The balloon request is malformed.'
+'balloons.apiError.CONTEST_NOT_FOUND' = 'This contest does not exist.'
+'balloons.apiError.TOO_MANY_BALLOONS' = 'Pick at most {max} balloons at once.'
+'balloons.apiError.INVALID_COLOR' = '“{color}” is not a color. Pick one from the palette.'
+'balloons.apiError.COLOR_NAME_TOO_LONG' = 'Keep color names to {max} characters, so runners can read them at a glance.'
+'balloons.apiError.INVALID_PATH_PARAMETER' = 'This link is not valid.'
+'balloons.apiError.SIGN_IN_REQUIRED' = 'Sign in to do this.'
+
+# Sidebar
+'balloons.nav' = 'Balloons'
+'balloons.navWaiting' = '{count, plural, one {# balloon waiting} other {# balloons waiting}}'
+
+# Page
+'balloons.page.title' = 'Balloons'
+'balloons.page.subtitle' = '{contest} · {delivered} delivered'
+'balloons.page.loadFailed' = 'Could not load the balloon queue.'
+'balloons.page.noContest' = 'Open Balloons from a contest.'
+
+'balloons.tab.queue' = 'Queue'
+'balloons.tab.mine' = 'Mine'
+'balloons.tab.desk' = 'Desk'
+'balloons.tab.setup' = 'Setup'
+
+'balloons.room.label' = 'Room'
+'balloons.room.all' = 'All rooms'
+'balloons.room.none' = 'No room set'
+'balloons.room.teams' = '{count, plural, one {# team} other {# teams}}'
+
+# Notices
+'balloons.notice.off' = 'Balloons are off for this contest.'
+'balloons.notice.offManager' = 'Balloons are off for this contest, so runners do not see this page.'
+'balloons.notice.openSetup' = 'Turn them on in Setup'
+'balloons.notice.uncolored' = 'Problems {problems} have no balloon color yet.'
+'balloons.notice.setColors' = 'Set colors'
+'balloons.notice.unseated' = '{count, plural, one {# of {total} contestants has no seat} other {# of {total} contestants have no seat}}: their cards show only the team name.'
+'balloons.notice.setSeats' = 'Set seats'
+
+# Cards
+'balloons.card.label' = 'Seat {seat}, {team}'
+'balloons.card.noSeat' = 'No seat set'
+'balloons.card.unknownTeam' = 'Unknown team'
+'balloons.card.waited' = '{minutes} min'
+'balloons.card.held' = 'On hold'
+'balloons.card.noColor' = 'No color'
+'balloons.card.firstSolve' = 'First to solve {problems}: tell the desk'
+'balloons.card.firstSolveShort' = 'First to solve'
+'balloons.card.has' = 'Already has'
+'balloons.dot.label' = 'Problem {label}, {color} balloon'
+'balloons.dot.labelNoColor' = 'Problem {label}, no balloon color'
+
+# Actions
+'balloons.action.take' = 'Take'
+'balloons.action.takeAll' = 'Take all {count}'
+'balloons.action.delivered' = 'Delivered'
+'balloons.action.giveBack' = 'Give back'
+'balloons.action.undo' = 'Undo'
+'balloons.action.putBack' = 'Put back in the queue'
+'balloons.action.markDelivered' = 'Mark delivered'
+'balloons.action.retrieved' = 'Fetched back'
+
+# Queue
+'balloons.queue.empty' = 'No balloons waiting. New solves show up here within seconds.'
+'balloons.queue.emptyRoom' = 'No balloons waiting in {room}.'
+'balloons.held.title' = '{count, plural, one {# balloon on hold} other {# balloons on hold}} for solves after {time}'
+'balloons.held.description' = 'These wait until the contest ends, so the room cannot read the frozen scoreboard off the balloons. They move to the queue by themselves.'
+
+# Mine
+'balloons.mine.empty' = 'You are not carrying any balloons. Take some from the queue.'
+'balloons.mine.pickup' = 'Pick up at the desk'
+'balloons.mine.times' = '× {count}'
+
+# Revoked
+'balloons.revoked.title' = '{count, plural, one {# balloon to fetch back} other {# balloons to fetch back}}'
+'balloons.revoked.description' = 'A rejudge took these solves away after a runner took or delivered the balloon.'
+'balloons.revoked.runner' = 'Last with {runner}'
+
+# Desk
+'balloons.desk.out' = 'Out with runners ({count})'
+'balloons.desk.outEmpty' = 'No runner is carrying a balloon.'
+'balloons.desk.you' = 'You'
+'balloons.desk.outFor' = 'out {minutes} min'
+'balloons.desk.outLong' = 'out {minutes} min: check on them'
+'balloons.desk.takenAgo' = 'taken {minutes} min ago'
+'balloons.desk.putBackTitle' = 'Put back a balloon {runner} took?'
+'balloons.desk.putBackDescription' = 'It goes back to the queue for any runner. Do this when the runner is not coming back with it.'
+'balloons.desk.deliverTitle' = 'Mark a balloon {runner} took as delivered?'
+'balloons.desk.deliverDescription' = 'Do this when the team already has the balloon, for example when the runner forgot to tap Delivered.'
+'balloons.desk.delivered' = 'Delivered ({count})'
+'balloons.desk.deliveredEmpty' = 'Nothing delivered yet.'
+'balloons.desk.deliveredBy' = 'by {runner}, {minutes} min ago'
+
+# Toasts
+'balloons.toast.delivered' = 'Delivered to {seat}'
+'balloons.toast.failed' = 'The balloon queue did not take that. Try again.'
+'balloons.toast.someoneElse' = '{count, plural, one {# balloon was} other {# balloons were}} already taken by {runner}.'
+'balloons.toast.moved' = '{count, plural, one {# balloon had} other {# balloons had}} already moved on.'
+
+# Setup
+'balloons.setup.needsAttention' = 'Needs attention'
+'balloons.setup.settingsTitle' = 'Balloons in this contest'
+'balloons.setup.enabled' = 'Use balloons'
+'balloons.setup.enabledHint' = 'Runners see this page in the contest sidebar, with how many balloons wait.'
+'balloons.setup.hold' = 'Hold balloons in the last'
+'balloons.setup.minutes' = 'minutes'
+'balloons.setup.holdOn' = 'Balloons for solves in the last {minutes} minutes wait until the contest ends. Match this to the scoreboard freeze.'
+'balloons.setup.holdOff' = 'Every balloon goes out straight away.'
+'balloons.setup.save' = 'Save'
+'balloons.setup.saved' = 'Balloon settings saved'
+'balloons.setup.saveFailed' = 'Could not save. Try again.'
+'balloons.setup.colorsTitle' = 'Balloon colors'
+'balloons.setup.colorsHint' = "Runners match balloons by color, so give every problem its own. A color name is optional: palette colors are named in each runner's language."
+'balloons.setup.colorName' = 'Color name for problem {label}'
+'balloons.setup.pickColor' = 'Pick the balloon color of problem {label}'
+'balloons.setup.customColor' = 'Other color'
+'balloons.setup.customHint' = 'Name this color, so runners know which balloon to grab.'
+'balloons.setup.noColor' = 'No color'
+'balloons.setup.clash' = 'These problems share a color: {groups}. Runners can only tell them apart by the letter.'
+'balloons.setup.saveColors' = 'Save colors'
+'balloons.setup.colorsSaved' = 'Colors saved'
+'balloons.setup.autofill' = 'Fill in {count, plural, one {# missing color} other {# missing colors}}'
+'balloons.setup.printSheet' = 'Print color sheet'
+'balloons.setup.popupBlocked' = 'Your browser blocked the color sheet. Allow pop-ups for this site.'
+'balloons.setup.seatsTitle' = 'Seats'
+'balloons.setup.seatsHint' = "Cards lead with the seat, so runners walk straight to it. Set rooms and seats in the contest's participants, one by one or from a seat-plan CSV."
+'balloons.setup.seated' = '{seated} of {total} contestants have a seat.'
+'balloons.setup.andMore' = 'and {count} more'
+'balloons.setup.openParticipants' = 'Open participants'
+'balloons.sheet.title' = 'Balloon colors · {contest}'
+
+# Palette
+'balloons.color.red' = 'Red'
+'balloons.color.orange' = 'Orange'
+'balloons.color.yellow' = 'Yellow'
+'balloons.color.green' = 'Green'
+'balloons.color.lightGreen' = 'Light green'
+'balloons.color.blue' = 'Blue'
+'balloons.color.lightBlue' = 'Light blue'
+'balloons.color.navy' = 'Navy'
+'balloons.color.purple' = 'Purple'
+'balloons.color.pink' = 'Pink'
+'balloons.color.brown' = 'Brown'
+'balloons.color.gold' = 'Gold'
+'balloons.color.silver' = 'Silver'
+'balloons.color.white' = 'White'
+'balloons.color.black' = 'Black'
+
+# Config
+'config.balloons.balloons.title' = 'Balloons'
+'config.balloons.balloons.description' = 'Hand out a balloon for every problem a contestant solves'
+'config.balloons.balloons.enabled.title' = 'Use balloons'
+'config.balloons.balloons.enabled.description' = 'Show the balloon queue to runners for this contest.'
+'config.balloons.balloons.hold_last_minutes.title' = 'Hold balloons in the last minutes'
+'config.balloons.balloons.hold_last_minutes.description' = 'Balloons for solves this close to the end wait until the contest ends, so the room cannot read the frozen scoreboard off them. Set to 0 to deliver every balloon straight away.'
+'config.balloons.balloons.hold_last_minutes.unit' = 'minutes'
