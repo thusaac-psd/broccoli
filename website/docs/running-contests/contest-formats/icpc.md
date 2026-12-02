@@ -84,9 +84,17 @@ it once more.
 At an awards ceremony you can reveal the frozen board team by team instead of
 all at once. Open **Present results**, from the contest's admin actions or
 beside the reveal button on the standings page, once the contest has ended.
-The page checks that judging has finished, lets you set how many gold, silver
-and bronze medals there are and how many places at the top to reveal one
-press at a time, then opens the board full screen for the projector.
+The page previews the final standings, which only organizers see, so you can
+check them before the ceremony. Set the number of gold, silver and bronze
+medals and the place to start revealing live, and the preview shows both.
+
+With a projector, choose **Open audience screen**. It opens a window that
+shows only the board: drag it to the projector and press **F** for full
+screen. Your own tab becomes the presenter view, with a copy of what the
+audience sees, the controls, and the next few results in words, so you know
+what is coming before the room does. Without a second screen, choose
+**Present on this screen**: the board fills the screen and the controls hide
+while the mouse rests.
 
 Each press opens one pending result, starting from the team in last place:
 the cell is highlighted, the next press shows its verdict, and a team that
