@@ -17,6 +17,10 @@ scoreboardChecks({
   plugin: 'ioi',
   board: `${IOI}/scoreboard`,
   live: SCOREBOARD,
+  exported: [
+    'Rank,Username,Display name,Total score,Total time (s),C score',
+    '1,alice,Alice,40,600,40',
+  ],
 });
 
 for (const viewer of ['admin', 'contestant'] as const) {

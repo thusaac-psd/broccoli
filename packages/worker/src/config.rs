@@ -105,7 +105,11 @@ pub struct WorkerConfig {
     /// a host must therefore lock its ids in the SAME directory. Native
     /// installs share the temp dir and need nothing. Separate containers each
     /// have a private `/tmp`, so every worker container on a host must point
-    /// this at one shared volume; the shipped compose templates do. Whatever
+    /// this at one shared volume; the shipped compose templates do. A worker
+    /// in a container with the isolate sandbox refuses to start when this is
+    /// unset or names a directory on the container's own filesystem (see
+    /// `handler::box_lock_dir`); it cannot tell two different volumes apart,
+    /// so mount the SAME host directory or named volume in every one. Whatever
     /// it points at must be a directory nothing unlinks under a running
     /// worker: a lock file recreated at the same path is a new inode, whose
     /// lock is free while the old one is still held.

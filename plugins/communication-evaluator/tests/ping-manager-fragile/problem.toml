@@ -1,0 +1,51 @@
+title = "Ping (fragile manager)"
+mode = "redirect"
+processes = 1
+protocol = "cms"
+time_limit_ms = 3000
+memory_limit_kb = 262144
+manager = ["../ping/manager.cpp"]
+
+[tests]
+count = 4
+generator = "../ping/gen.py"
+args = ["fragile"]
+
+[[solution]]
+file = "../ping/solutions/ok.cpp"
+language = "cpp"
+verdict = "Accepted"
+score = 100.0
+why = "answers every number: the manager never reads past its last answer"
+
+[[solution]]
+file = "../ping/solutions/ok.py"
+language = "python3"
+verdict = "Accepted"
+score = 100.0
+why = "answers every number: the manager never reads past its last answer"
+
+[[solution]]
+file = "../ping/solutions/ignores.cpp"
+language = "cpp"
+verdict = "WrongAnswer"
+why = "answers wrongly: the manager decides before any read fails"
+
+[[solution]]
+file = "../ping/solutions/aborts.cpp"
+language = "cpp"
+verdict = "RuntimeError"
+why = "aborts before its first answer; the manager then aborts on the end of input, after the contestant's own failure"
+
+[[solution]]
+file = "../ping/solutions/never-answers.py"
+language = "python3"
+verdict = "TimeLimitExceeded"
+why = "waits for a number that never comes until its wall-clock limit; the manager then aborts on the end of input"
+
+[[solution]]
+file = "../ping/solutions/exits-early.cpp"
+language = "cpp"
+verdict = "SystemError"
+problem_failure = true
+why = "answers half the numbers and exits cleanly; the manager aborts on the end of input: the problem's own failure"

@@ -36,9 +36,12 @@ prints no valid score) is the problem's failure, which stands
 (`PROBLEM_FAILED`), however early the contestants exited: contestants
 normally exit before the manager scores, so timing cannot tell a contestant
 that left early from one that finished. The contestant is at fault only on
-protocol evidence: the manager died of SIGPIPE writing to a contestant that
-had exited (a wrong answer), or the manager scored the short interaction
-itself, for example with `0`.
+its own failure or on protocol evidence: a contestant that crashed, exited
+non-zero or ran out of its own time or memory gets that verdict whatever the
+manager did after it (a manager that asserts on the end of input a crashed
+contestant left is common), the manager died of SIGPIPE writing to a
+contestant that had exited (a wrong answer), or the manager scored the short
+interaction itself, for example with `0`.
 
 ## Scoring is decoupled from task type
 

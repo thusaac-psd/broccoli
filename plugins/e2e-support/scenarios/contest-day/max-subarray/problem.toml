@@ -1,0 +1,58 @@
+id = "max-subarray"
+title = "Maximum subarray"
+generate = { count = 60, input = ["python3", "gen.py", "{index}"], answer = ["python3", "answer.py"] }
+
+[[solution]]
+id = "max-subarray-ac-cpp"
+language = "cpp"
+files = [{ name = "solution.cpp", path = "ac.cpp" }]
+expected_status = "Judged"
+expected_verdict = "Accepted"
+weight = 30
+
+[[solution]]
+id = "max-subarray-ac-py"
+language = "python3"
+files = [{ name = "solution.py", path = "ac.py" }]
+expected_status = "Judged"
+expected_verdict = "Accepted"
+weight = 20
+
+[[solution]]
+id = "max-subarray-wa"
+language = "cpp"
+files = [{ name = "solution.cpp", path = "positives.cpp" }]
+expected_status = "Judged"
+expected_verdict = "WrongAnswer"
+weight = 20
+
+[[solution]]
+id = "max-subarray-tle"
+language = "cpp"
+files = [{ name = "solution.cpp", path = "cubic.cpp" }]
+expected_status = "Judged"
+expected_verdict = "TimeLimitExceeded"
+weight = 10
+
+[[solution]]
+id = "max-subarray-re-cpp"
+language = "cpp"
+files = [{ name = "solution.cpp", path = "../common/crash.cpp" }]
+expected_status = "Judged"
+expected_verdict = "RuntimeError"
+weight = 5
+
+[[solution]]
+id = "max-subarray-re-py"
+language = "python3"
+files = [{ name = "solution.py", path = "../common/crash.py" }]
+expected_status = "Judged"
+expected_verdict = "RuntimeError"
+weight = 5
+
+[[solution]]
+id = "max-subarray-ce"
+language = "cpp"
+files = [{ name = "solution.cpp", path = "../common/syntax.cpp" }]
+expected_status = "CompilationError"
+weight = 10

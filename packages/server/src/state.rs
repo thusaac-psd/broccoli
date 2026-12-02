@@ -29,14 +29,37 @@ pub struct RegistryState {
     pub live_dispatches: crate::services::judging::LiveDispatches,
 }
 
+/// The server's shared state. Every request and task holds the same one:
+/// cloning it is one reference count, never a copy of what it holds.
 #[derive(Clone)]
-pub struct AppState {
+pub struct AppState(Arc<AppStateInner>);
+
+impl std::ops::Deref for AppState {
+    type Target = AppStateInner;
+
+    fn deref(&self) -> &AppStateInner {
+        &self.0
+    }
+}
+
+impl From<AppStateInner> for AppState {
+    fn from(inner: AppStateInner) -> Self {
+        Self(Arc::new(inner))
+    }
+}
+
+/// What [`AppState`] holds.
+#[derive(Clone)]
+pub struct AppStateInner {
     pub plugins: Arc<dyn PluginManager>,
     pub db: DatabaseConnection,
     /// The platform wall clock (the database's); see [`crate::clock`].
     pub clock: crate::clock::PlatformClock,
     /// `plugin_config` point reads; see [`crate::services::plugin_config_cache`].
     pub plugin_config_cache: crate::services::plugin_config_cache::PluginConfigCache,
+    /// Visibility plugin answers kept across requests; see
+    /// [`crate::visibility::PluginAnswers`].
+    pub visibility_answers: crate::visibility::PluginAnswers,
     pub config: AppConfig,
     /// The message queue. Required: a server never runs without it; boot
     /// waits for Redis, and the claim fiber claims nothing while it is down.

@@ -123,8 +123,8 @@ pub(crate) use notify::ClaimWake;
 pub(crate) use notify::expected::install as install_claim_notify;
 pub use open::create_submission;
 pub(crate) use open::{
-    ApplyJudgement, DiscardJudgement, OpenJudgement, apply_judgement, discard_judgement,
-    open_judgement,
+    ApplyJudgement, DiscardJudgement, OpenJudgement, apply_final_replacements, apply_judgement,
+    apply_when_final, discard_judgement, open_judgement,
 };
 pub(crate) use plugin_writes::{
     SqlBindSink, as_recorded, code_run_write, code_run_write_fence, judgement_write, write_fence,

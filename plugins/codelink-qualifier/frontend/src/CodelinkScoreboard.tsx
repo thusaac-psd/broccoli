@@ -1,3 +1,4 @@
+import { useScoreboardExport } from '@broccoli/web-sdk/contest';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import {
   Badge,
@@ -7,11 +8,12 @@ import {
   Switch,
 } from '@broccoli/web-sdk/ui';
 import { cn, getUserDisplayName } from '@broccoli/web-sdk/utils';
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useMemo, useState } from 'react';
 import { Link } from 'react-router';
 
+import { type ExportText, standingsTable } from './export-table';
 import { type RankingMode, rankStandings } from './ranking';
-import type { ProblemCell, StandingsResponse } from './types';
+import type { ProblemCell, Standing, StandingsResponse } from './types';
 import { useCodelinkQuery } from './useCodelinkQuery';
 
 /** Ranking modes offered by the toggle, in display order. */
@@ -79,12 +81,58 @@ function Cell({
   );
 }
 
+/**
+ * A row's qualification: its verdict until the advancement is decided, then
+ * whether it advanced directly, as a reserve, or not at all.
+ */
+function qualificationStatus(data: StandingsResponse) {
+  const reserveIds = new Set(data.advancement?.reserve_user_ids ?? []);
+  const directIds = new Set(data.advancement?.direct_user_ids ?? []);
+  return (row: Standing) => {
+    if (!data.advancement) return row.qualification_verdict;
+    if (directIds.has(row.user_id)) return 'qualified';
+    return reserveIds.has(row.user_id) ? 'reserve' : 'not_advanced';
+  };
+}
+
+/** The export table's words, in the viewer's language. */
+function exportText(
+  data: StandingsResponse,
+  t: ReturnType<typeof useTranslation>['t'],
+): ExportText {
+  const statusFor = qualificationStatus(data);
+  return {
+    username: t('codelink-qualifier.export.username'),
+    displayName: t('codelink-qualifier.export.displayName'),
+    points: t('codelink-qualifier.table.score'),
+    credited: t('codelink-qualifier.table.credited'),
+    solved: t('codelink-qualifier.table.accepted'),
+    qualification: t('codelink-qualifier.table.status'),
+    qualificationTime: t('codelink-qualifier.export.qualificationTime'),
+    problemStatus: (label) =>
+      t('codelink-qualifier.export.problemStatus', { label }),
+    problemTime: (label) =>
+      t('codelink-qualifier.export.problemTime', { label }),
+    qualificationOf: (row) => {
+      const status = statusFor(row);
+      return status ? t(`codelink-qualifier.status.${status}`) : null;
+    },
+    creditStatus: (status) => t(`codelink-qualifier.cell.${status}`),
+  };
+}
+
 export function CodelinkScoreboard({ contestId, children }: Props) {
   const { t } = useTranslation();
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [rankingMode, setRankingMode] = useState<RankingMode>('points');
   const { data, isError, isPending, isFetching, refetch } =
     useCodelinkQuery<StandingsResponse>(contestId, 'standings', autoRefresh);
+  // The page exports the standings as they are, not as the cells draw them.
+  const exportTable = useMemo(
+    () => (data ? standingsTable(data, exportText(data, t)) : null),
+    [data, t],
+  );
+  useScoreboardExport(exportTable);
 
   if (!contestId) return <>{children}</>;
   if (isPending)
@@ -112,11 +160,7 @@ export function CodelinkScoreboard({ contestId, children }: Props) {
   const directIds = new Set(data.advancement?.direct_user_ids ?? []);
   const acceptedView = rankingMode === 'accepted';
   const rankedRows = rankStandings(data.rows, rankingMode);
-  const statusFor = (row: StandingsResponse['rows'][number]) => {
-    if (!data.advancement) return row.qualification_verdict;
-    if (directIds.has(row.user_id)) return 'qualified';
-    return reserveIds.has(row.user_id) ? 'reserve' : 'not_advanced';
-  };
+  const statusFor = qualificationStatus(data);
 
   return (
     <div className="space-y-4">

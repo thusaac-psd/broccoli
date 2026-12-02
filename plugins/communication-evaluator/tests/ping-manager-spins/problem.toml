@@ -1,0 +1,85 @@
+title = "Ping (manager spins)"
+mode = "redirect"
+processes = 1
+protocol = "cms"
+time_limit_ms = 1000
+memory_limit_kb = 262144
+manager_time_limit_s = 2.0
+manager = ["../ping/manager.cpp"]
+
+[tests]
+count = 4
+generator = "../ping/gen.py"
+args = ["spin"]
+
+[[solution]]
+file = "../ping/solutions/ok.c"
+language = "c"
+verdict = "SystemError"
+problem_failure = true
+isolate = true
+why = "correct; the manager spins in round 3 until its CPU limit: the problem's own failure"
+
+[[solution]]
+file = "../ping/solutions/ok.cpp"
+language = "cpp"
+verdict = "SystemError"
+problem_failure = true
+isolate = true
+why = "correct; the manager spins in round 3 until its CPU limit: the problem's own failure"
+
+[[solution]]
+file = "../ping/solutions/ok.py"
+language = "python3"
+verdict = "SystemError"
+problem_failure = true
+isolate = true
+why = "correct; the manager spins in round 3 until its CPU limit: the problem's own failure"
+
+[[solution]]
+file = "../ping/solutions/Ok.java"
+language = "java"
+verdict = "SystemError"
+problem_failure = true
+isolate = true
+why = "correct; the manager spins in round 3 until its CPU limit: the problem's own failure"
+
+[[solution]]
+file = "../ping/solutions/ok.kt"
+language = "kotlin"
+verdict = "SystemError"
+problem_failure = true
+isolate = true
+why = "correct; the manager spins in round 3 until its CPU limit: the problem's own failure"
+
+[[solution]]
+file = "../ping/solutions/ok.rs"
+language = "rust"
+verdict = "SystemError"
+problem_failure = true
+isolate = true
+why = "correct; the manager spins in round 3 until its CPU limit: the problem's own failure"
+
+[[solution]]
+file = "../ping/solutions/ok.go"
+language = "go"
+verdict = "SystemError"
+problem_failure = true
+isolate = true
+why = "correct; the manager spins in round 3 until its CPU limit: the problem's own failure"
+
+[[solution]]
+file = "../ping/solutions/ok.js"
+language = "javascript"
+verdict = "SystemError"
+problem_failure = true
+isolate = true
+why = "correct; the manager spins in round 3 until its CPU limit: the problem's own failure"
+
+[[solution]]
+file = "../ping/solutions/ok.pas"
+language = "pascal"
+verdict = "SystemError"
+problem_failure = true
+isolate = true
+why = "correct; the manager spins in round 3 until its CPU limit: the problem's own failure"

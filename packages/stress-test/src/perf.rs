@@ -309,7 +309,7 @@ async fn setup(
     let contest = create_scratch_contest(client, contest_type).await?;
     let problem = client
         .create_problem(&build_create_problem_request(
-            scenario,
+            scenario.problem,
             &practice_type,
             &problem_type,
         ))
@@ -320,8 +320,12 @@ async fn setup(
             .create_test_case(
                 problem.id,
                 &CreateTestCaseRequest {
-                    input: scenario.test_input.to_string(),
-                    expected_output: scenario.test_expected_output.to_string(),
+                    input: scenario.tests()[i % scenario.tests().len()]
+                        .input
+                        .to_string(),
+                    expected_output: scenario.tests()[i % scenario.tests().len()]
+                        .expected_output
+                        .to_string(),
                     score: (100 / n as i32).max(1),
                     is_sample: false,
                     position: None,

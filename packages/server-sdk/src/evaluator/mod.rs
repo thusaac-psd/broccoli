@@ -3,6 +3,7 @@ mod interpret;
 mod outcome;
 mod run;
 mod sandbox;
+pub mod testlib;
 
 pub use detached::{
     BATCH_START_FAILED, CaseOutcome, ContestJudge, DetachedEval, EVALUATION_PERSIST_FAILED,

@@ -127,7 +127,7 @@ RUN . /usr/local/lib/broccoli/cn-mirrors.sh && cn_apt && \
 # .github/actions/setup-isolate.
 RUN . /usr/local/lib/broccoli/cn-mirrors.sh && \
     isolate_repo="$(cn_choose "$ISOLATE_REPO" "$ISOLATE_REPO_CN_MIRROR")" && \
-    retry 3 git clone --branch "$ISOLATE_VERSION" --depth 1 "$isolate_repo" . && \
+    retry 3 fetch_git --branch "$ISOLATE_VERSION" --depth 1 "$isolate_repo" . && \
     make isolate isolate-cg-keeper && \
     mkdir -p /out/isolate/usr/local/bin /out/isolate/usr/local/sbin /out/isolate/usr/local/etc /out/isolate/usr/local/share/isolate && \
     install -m 4755 isolate /out/isolate/usr/local/bin/isolate && \
@@ -273,8 +273,9 @@ RUN . /usr/local/lib/broccoli/cn-mirrors.sh && apt_install \
 # under /usr: the sandbox mounts /usr but not /opt, so a compiler under /opt is
 # invisible to the compile step.
 RUN . /usr/local/lib/broccoli/cn-mirrors.sh && \
-    retry 3 curl -fsSL -o /tmp/kotlin.zip \
-      "https://github.com/JetBrains/kotlin/releases/download/v${KOTLIN_VERSION}/kotlin-compiler-${KOTLIN_VERSION}.zip" && \
+    retry 3 fetch \
+      "https://github.com/JetBrains/kotlin/releases/download/v${KOTLIN_VERSION}/kotlin-compiler-${KOTLIN_VERSION}.zip" \
+      /tmp/kotlin.zip && \
     unzip -q /tmp/kotlin.zip -d /usr/local/lib && \
     rm /tmp/kotlin.zip && \
     ln -s /usr/local/lib/kotlinc/bin/kotlinc /usr/local/bin/kotlinc && \
