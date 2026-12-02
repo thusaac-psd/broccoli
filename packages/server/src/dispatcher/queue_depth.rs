@@ -23,7 +23,7 @@
 //! load shedding, not strict admission, so racing past the threshold
 //! by a few dozen rows is acceptable.
 
-use sea_orm::{ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter};
+use sea_orm::{ConnectionTrait, DbBackend, EntityTrait, PaginatorTrait, QueryFilter, Statement};
 
 use crate::entity::{code_run, submission_judgement};
 use crate::error::AppError;
@@ -60,8 +60,40 @@ where
     Ok(code_runs + judgements)
 }
 
-/// Returns `Err(AppError::Overloaded)` if the live queued-depth is
-/// at or above the configured cap; returns `Ok(())` otherwise.
+/// Counts the queued dispatch units an administrator does not hold
+/// ([`crate::services::judging_holds`]): what the queue cap bounds. Held work
+/// waits on purpose and is claimed once the hold lifts, so a hold never shuts
+/// the door on submissions. The hold on every problem is an uncorrelated test
+/// the planner runs once; a per-problem hold reads each queued judgement's
+/// submission by primary key, over the partial index of `Queued` rows.
+pub async fn count_admitted_rows<C>(db: &C) -> Result<u64, AppError>
+where
+    C: ConnectionTrait,
+{
+    let row = db
+        .query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            format!(
+                "SELECT (SELECT COUNT(*) FROM code_run WHERE {queued} AND NOT {held_run}) \
+                      + (SELECT COUNT(*) FROM submission_judgement j \
+                         JOIN submission s ON s.id = j.submission_id \
+                         WHERE j.{queued} AND NOT {held_judgement}) AS depth",
+                queued = super::QUEUED_PREDICATE,
+                held_run = crate::services::judging_holds::held_code_run(),
+                held_judgement = crate::services::judging_holds::held_judgement("s"),
+            ),
+        ))
+        .await?;
+    let depth: i64 = match row {
+        Some(row) => row.try_get("", "depth")?,
+        None => 0,
+    };
+    Ok(u64::try_from(depth).unwrap_or(0))
+}
+
+/// Returns `Err(AppError::Overloaded)` if the live queued depth, less what
+/// a hold keeps waiting ([`count_admitted_rows`]), is at or above the
+/// configured cap; returns `Ok(())` otherwise.
 ///
 /// A cap of `0` disables the check entirely (used by integration
 /// tests that do not exercise backpressure) - the function returns
@@ -91,7 +123,7 @@ pub async fn enforce_queue_depth_admission(state: &AppState) -> Result<(), AppEr
     if cap == 0 {
         return Ok(());
     }
-    let depth = count_queued_rows(&state.db).await?;
+    let depth = count_admitted_rows(&state.db).await?;
     if depth >= cap as u64 {
         tracing::warn!(
             queue_depth = depth,
