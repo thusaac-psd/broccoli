@@ -32,10 +32,46 @@ copy_plugin() {
     -cf - "$2" | tar -C "$3" -xf -
 }
 
+# plugin_unbuilt DIR: print, one per line, the build outputs the plugin in DIR
+# names but lacks: its [server] wasm entry and its [web] bundle entry. Both are
+# git-ignored output of scripts/build-plugins.sh.
+plugin_unbuilt() {
+  local dir="${1%/}" file
+  awk '
+    /^[[:space:]]*\[/ { section = $0; gsub(/^[[:space:]]*\[|\][[:space:]]*$/, "", section); next }
+    /^[[:space:]]*(entry|root)[[:space:]]*=/ {
+      key = $0; sub(/[[:space:]]*=.*/, "", key); gsub(/[[:space:]]/, "", key)
+      value = $0; sub(/^[^=]*=[[:space:]]*"/, "", value); sub(/".*/, "", value)
+      if (section == "server" && key == "entry") server = value
+      if (section == "web" && key == "entry") web = value
+      if (section == "web" && key == "root") root = value
+    }
+    END {
+      if (server != "") print server
+      if (web != "") print (root != "" ? root "/" : "") web
+    }' "$dir/plugin.toml" | while IFS= read -r file; do
+    [ -f "$dir/$file" ] || echo "$dir/$file"
+  done
+}
+
 # stage_bundle_plugins SRC DEST: copy every plugin under SRC into
-# DEST/plugins or DEST/plugins-available according to its mode.
+# DEST/plugins or DEST/plugins-available according to its mode. Refuses,
+# naming every missing file, when a plugin it would ship was never built, so
+# no bundle or image ships plugins that fail to load at boot.
 stage_bundle_plugins() {
-  local src="$1" dest="$2" dir name mode
+  local src="$1" dest="$2" dir name mode unbuilt=""
+  for dir in "$src"/*/; do
+    [ -f "$dir/plugin.toml" ] || continue
+    [ "$(plugin_bundle_mode "$dir")" = none ] && continue
+    unbuilt="$unbuilt$(plugin_unbuilt "$dir")"$'\n'
+  done
+  unbuilt="$(printf '%s' "$unbuilt" | sed '/^$/d')"
+  if [ -n "$unbuilt" ]; then
+    echo "plugins to bundle were never built; these files are missing:" >&2
+    printf '%s\n' "$unbuilt" | sed 's/^/  /' >&2
+    echo "run scripts/build-plugins.sh before bundling or building the server image" >&2
+    return 1
+  fi
   mkdir -p "$dest/plugins" "$dest/plugins-available"
   for dir in "$src"/*/; do
     [ -f "$dir/plugin.toml" ] || continue
