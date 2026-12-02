@@ -1259,6 +1259,18 @@ impl Plugin {
         self.cancel_handle.clone()
     }
 
+    /// Bytes of linear memory this plugin's store holds now, every module's
+    /// memories and the kernel's together. Counted by the memory limiter, so
+    /// 0 for a plugin built without a memory maximum
+    /// (`Manifest::with_memory_max`).
+    pub fn memory_bytes(&self) -> u64 {
+        self.store
+            .data()
+            .memory_limiter
+            .as_ref()
+            .map_or(0, |limiter| limiter.held_bytes() as u64)
+    }
+
     pub(crate) fn clear_error(&mut self) -> Result<(), Error> {
         trace!(plugin = self.id.to_string(), "clearing error");
         self.error_msg = None;

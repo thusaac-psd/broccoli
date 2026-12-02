@@ -377,17 +377,24 @@ Pools (`packages/plugin-core/src/pool.rs`) build instances on demand and keep
 returned ones, most recently used first. Memory is bounded globally by
 `MemoryBudget` (`packages/plugin-core/src/memory.rs`):
 
-- The signal is the process's resident set from `/proc/self/statm`, read at most
-  every 50 ms when an instance is returned.
-- Once it is above the budget, idle instances are dropped least recently used
-  first across every plugin, keeping `WARM_PER_PLUGIN` per plugin, until it is
-  under the low watermark (nine tenths of the budget). The gap keeps a resident
-  set hovering at the budget from evicting on every return.
+- The signal is the linear memory of every live instance, summed over every
+  pool at most every 50 ms when an instance is returned. An instance's memory is
+  what its store's memory limiter has handed out, every memory's initial size
+  plus each growth (`Plugin::memory_bytes`, a patch to the vendored extism). An
+  idle instance is read at each check; a leased one counts what it held when it
+  was leased, since its store is in use.
+- The native heap is not counted: dropping an instance cannot shrink it, so a
+  process-wide signal would drop and rebuild an instance on nearly every call
+  once the native heap alone reached the budget.
+- Once the sum is above the budget, idle instances are dropped least recently
+  used first across every plugin, keeping `WARM_PER_PLUGIN` per plugin, until it
+  is under the low watermark (nine tenths of the budget). The gap keeps a sum
+  hovering at the budget from evicting on every return.
 - An instance that has moved more than `MemoryBudget::recycle_after` bytes of
   call input and output (a 64th of the budget, 32 MiB to 512 MiB) over at least
   `RECYCLE_MIN_CALLS` calls is dropped when it returns, the warm one included:
-  its allocator's high-water mark grows with the data it handled, and extism
-  does not expose an instance's memory size.
+  its allocator's high-water mark grows with the data it handled, growth the
+  budget sees only once the instance is idle.
 - Rebuilding an instance instantiates a cached module. wasmtime keeps compiled
   modules on disk, under `plugin.cache_dir` (`config::compile_cache_config`), so
   a rebuild deserializes in a few milliseconds instead of compiling (about 300
@@ -396,17 +403,18 @@ returned ones, most recently used first. Memory is bounded globally by
   on it.
 - The budget holds pools by weak reference, so a pool a reload replaced is still
   trimmed until its last lease returns.
-- The budget is 3/4 of the memory limit of the process's cgroup (cgroup v2: the
+- The budget is 1/2 of the memory limit of the process's cgroup (cgroup v2: the
   `0::` path in `/proc/self/cgroup`, then `memory.max` of that cgroup or its
   nearest limited parent; cgroup v1: `hierarchical_memory_limit` in the
   `memory.stat` of the memory cgroup `/proc/self/cgroup` names, or of the
-  hierarchy root when the container sees only its own cgroup), or 1/4 of
-  `MemTotal` without one, because the single-host compose shares the machine.
-  `plugin.memory_budget` overrides it.
+  hierarchy root when the container sees only its own cgroup), leaving the other
+  half to the native heap, or 1/8 of `MemTotal` without one, because the
+  single-host compose shares the machine. `plugin.memory_budget` overrides it.
 - Each instance keeps a runaway cap on its linear memory (`memory_max`), half
   the budget and at most 1.5 GiB.
 
-`broccoli_plugin_instances_live` and `broccoli_plugin_calls_in_flight` are
+`broccoli_plugin_instances_live`, `broccoli_plugin_wasm_memory_bytes` (the
+budget's signal, split by plugin) and `broccoli_plugin_calls_in_flight` are
 per-plugin gauges; `broccoli_plugin_admission_queued_total` and
 `broccoli_plugin_admission_wait_duration_seconds` show contention.
 

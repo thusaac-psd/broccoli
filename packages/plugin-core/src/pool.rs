@@ -5,14 +5,14 @@
 //! returned instance is kept for the next call, most recently used first.
 //! The pool never shrinks on its own; the process-wide [`MemoryBudget`]
 //! drops idle instances, least recently used first across every plugin, when
-//! the resident set is over budget.
+//! the linear memory of every live instance is over budget.
 //!
 //! One lease is one instance, so an instance is never re-entered: a nested
 //! call into the same plugin leases a second instance with its own store.
 
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 
 use extism::{Error, Plugin};
 use opentelemetry::KeyValue;
@@ -24,6 +24,18 @@ use crate::memory::{MemoryBudget, Trimmable, WARM_PER_PLUGIN};
 /// extism host functions it captures hold `Arc<Mutex<dyn Any>>` user data.
 /// See the `unsafe impl`s on `Shared` for why sharing it is sound.
 pub type PluginSource<T = Plugin> = Arc<dyn Fn() -> Result<T, Error>>;
+
+/// The linear memory an instance holds, which the [`MemoryBudget`] sums over
+/// every live instance.
+pub trait WasmMemory {
+    fn memory_bytes(&self) -> u64;
+}
+
+impl WasmMemory for Plugin {
+    fn memory_bytes(&self) -> u64 {
+        Plugin::memory_bytes(self)
+    }
+}
 
 struct Slot<T> {
     instance: T,
@@ -44,15 +56,20 @@ struct State<T> {
     free: Vec<Slot<T>>,
     /// Instances leased out.
     leased: usize,
+    /// Linear memory the leased instances held when they were leased.
+    leased_bytes: u64,
 }
 
-struct Shared<T> {
+struct Shared<T: WasmMemory> {
     plugin_id: String,
     liveness: Liveness,
     state: Mutex<State<T>>,
     source: PluginSource<T>,
     budget: Arc<MemoryBudget>,
     metrics: Option<common::metrics::Metrics>,
+    /// The memory this pool last added to `plugin_wasm_memory`, so a
+    /// replaced pool takes back only its own share of the plugin's gauge.
+    reported_bytes: AtomicI64,
 }
 
 // SAFETY: mirrors extism's own `unsafe impl`s on its pool. `source` only
@@ -61,15 +78,38 @@ struct Shared<T> {
 // invocations from several blocking threads are sound. Instances themselves
 // (`extism::Plugin` is `Send + Sync`) are only touched by the one caller that
 // holds their lease, and `state` is behind a `Mutex`.
-unsafe impl<T: Send> Send for Shared<T> {}
-unsafe impl<T: Send> Sync for Shared<T> {}
+unsafe impl<T: Send + WasmMemory> Send for Shared<T> {}
+unsafe impl<T: Send + WasmMemory> Sync for Shared<T> {}
 
-impl<T> Shared<T> {
+impl<T: WasmMemory> Shared<T> {
     fn live_changed(&self, delta: i64) {
         if let Some(metrics) = &self.metrics {
             metrics
                 .plugin_instances_live
                 .add(delta, &[KeyValue::new("plugin.id", self.plugin_id.clone())]);
+        }
+    }
+
+    fn memory_bytes(&self) -> u64 {
+        let state = self.state.lock();
+        state.leased_bytes
+            + state
+                .free
+                .iter()
+                .map(|s| s.instance.memory_bytes())
+                .sum::<u64>()
+    }
+
+    /// Bring this pool's share of the plugin's memory gauge up to date.
+    fn report_memory(&self) {
+        if let Some(metrics) = &self.metrics {
+            let now = i64::try_from(self.memory_bytes()).unwrap_or(i64::MAX);
+            let delta = now - self.reported_bytes.swap(now, Ordering::Relaxed);
+            if delta != 0 {
+                metrics
+                    .plugin_wasm_memory
+                    .add(delta, &[KeyValue::new("plugin.id", self.plugin_id.clone())]);
+            }
         }
     }
 }
@@ -99,11 +139,11 @@ impl Liveness {
 }
 
 /// A plugin's pool of instances. Cheap to clone; clones share one pool.
-pub struct InstancePool<T = Plugin> {
+pub struct InstancePool<T: WasmMemory = Plugin> {
     shared: Arc<Shared<T>>,
 }
 
-impl<T> Clone for InstancePool<T> {
+impl<T: WasmMemory> Clone for InstancePool<T> {
     fn clone(&self) -> Self {
         Self {
             shared: self.shared.clone(),
@@ -111,7 +151,7 @@ impl<T> Clone for InstancePool<T> {
     }
 }
 
-impl<T: Send + 'static> InstancePool<T> {
+impl<T: Send + WasmMemory + 'static> InstancePool<T> {
     pub fn new(
         plugin_id: &str,
         source: PluginSource<T>,
@@ -124,10 +164,12 @@ impl<T: Send + 'static> InstancePool<T> {
             state: Mutex::new(State {
                 free: Vec::new(),
                 leased: 0,
+                leased_bytes: 0,
             }),
             source,
             budget: budget.clone(),
             metrics,
+            reported_bytes: AtomicI64::new(0),
         });
         let trimmable: Arc<dyn Trimmable> = shared.clone();
         budget.register(Arc::downgrade(&trimmable));
@@ -158,16 +200,22 @@ impl<T: Send + 'static> InstancePool<T> {
             let mut state = self.shared.state.lock();
             let slot = state.free.pop();
             state.leased += 1;
-            slot
+            slot.map(|slot| {
+                let bytes = slot.instance.memory_bytes();
+                state.leased_bytes += bytes;
+                (slot, bytes)
+            })
         };
-        let (instance, usage) = match reused {
-            Some(slot) => (slot.instance, slot.usage),
+        let (instance, usage, bytes) = match reused {
+            Some((slot, bytes)) => (slot.instance, slot.usage, bytes),
             // Built outside the lock so a slow build does not stall callers
             // returning or taking instances.
             None => match (self.shared.source)() {
                 Ok(instance) => {
                     self.shared.live_changed(1);
-                    (instance, Usage::default())
+                    let bytes = instance.memory_bytes();
+                    self.shared.state.lock().leased_bytes += bytes;
+                    (instance, Usage::default(), bytes)
                 }
                 Err(e) => {
                     self.shared.state.lock().leased -= 1;
@@ -178,6 +226,7 @@ impl<T: Send + 'static> InstancePool<T> {
         Ok(PoolLease {
             instance: Some(instance),
             usage,
+            bytes,
             shared: self.shared.clone(),
         })
     }
@@ -196,7 +245,7 @@ impl<T: Send + 'static> InstancePool<T> {
     }
 }
 
-impl<T: Send> Trimmable for Shared<T> {
+impl<T: Send + WasmMemory> Trimmable for Shared<T> {
     fn oldest_spare(&self) -> Option<u64> {
         let state = self.state.lock();
         (state.free.len() > WARM_PER_PLUGIN).then(|| state.free[0].idle_since)
@@ -213,6 +262,7 @@ impl<T: Send> Trimmable for Shared<T> {
         // Freed outside the lock: dropping an instance unmaps its memory.
         drop(evicted);
         self.live_changed(-1);
+        self.report_memory();
         if let Some(metrics) = &self.metrics {
             metrics
                 .plugin_instance_evicted_total
@@ -220,16 +270,22 @@ impl<T: Send> Trimmable for Shared<T> {
         }
         true
     }
+
+    fn memory_bytes(&self) -> u64 {
+        Shared::memory_bytes(self)
+    }
 }
 
 /// An instance leased from an [`InstancePool`]; returned to the pool on drop.
-pub struct PoolLease<T = Plugin> {
+pub struct PoolLease<T: WasmMemory = Plugin> {
     instance: Option<T>,
     usage: Usage,
+    /// The instance's linear memory when it was leased.
+    bytes: u64,
     shared: Arc<Shared<T>>,
 }
 
-impl<T> PoolLease<T> {
+impl<T: WasmMemory> PoolLease<T> {
     /// Record one call that moved `bytes` of input and output.
     pub fn note_call(&mut self, bytes: u64) {
         self.usage.calls += 1;
@@ -237,20 +293,20 @@ impl<T> PoolLease<T> {
     }
 }
 
-impl<T> Deref for PoolLease<T> {
+impl<T: WasmMemory> Deref for PoolLease<T> {
     type Target = T;
     fn deref(&self) -> &T {
         self.instance.as_ref().expect("present until drop")
     }
 }
 
-impl<T> DerefMut for PoolLease<T> {
+impl<T: WasmMemory> DerefMut for PoolLease<T> {
     fn deref_mut(&mut self) -> &mut T {
         self.instance.as_mut().expect("present until drop")
     }
 }
 
-impl<T> Drop for PoolLease<T> {
+impl<T: WasmMemory> Drop for PoolLease<T> {
     fn drop(&mut self) {
         let Some(instance) = self.instance.take() else {
             return;
@@ -261,9 +317,14 @@ impl<T> Drop for PoolLease<T> {
         {
             // Moved enough data to have grown: drop it, warm or not; the
             // next call builds a fresh one.
-            self.shared.state.lock().leased -= 1;
+            {
+                let mut state = self.shared.state.lock();
+                state.leased -= 1;
+                state.leased_bytes -= self.bytes;
+            }
             drop(instance);
             self.shared.live_changed(-1);
+            self.shared.report_memory();
             if let Some(metrics) = &self.shared.metrics {
                 metrics.plugin_instance_recycled_total.add(
                     1,
@@ -276,30 +337,55 @@ impl<T> Drop for PoolLease<T> {
         {
             let mut state = self.shared.state.lock();
             state.leased -= 1;
+            state.leased_bytes -= self.bytes;
             state.free.push(Slot {
                 instance,
                 idle_since,
                 usage,
             });
         }
+        self.shared.report_memory();
         self.shared.budget.after_return();
     }
 }
 
-impl<T> Drop for Shared<T> {
+impl<T: WasmMemory> Drop for Shared<T> {
     fn drop(&mut self) {
         let live = self.state.get_mut().free.len();
         self.live_changed(-(live as i64));
+        if let Some(metrics) = &self.metrics {
+            let reported = self.reported_bytes.load(Ordering::Relaxed);
+            metrics.plugin_wasm_memory.add(
+                -reported,
+                &[KeyValue::new("plugin.id", self.plugin_id.clone())],
+            );
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
-    /// A pool of stand-in instances (their build number) under a budget whose
-    /// resident set is `rss`.
+    thread_local! {
+        /// The linear memory every stand-in instance on this test's thread
+        /// holds.
+        static STAND_IN_BYTES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    }
+
+    fn set_instance_bytes(bytes: u64) {
+        STAND_IN_BYTES.with(|b| b.set(bytes));
+    }
+
+    /// A stand-in instance is its build number.
+    impl WasmMemory for usize {
+        fn memory_bytes(&self) -> u64 {
+            STAND_IN_BYTES.with(|b| b.get())
+        }
+    }
+
+    /// A pool of stand-in instances (their build number).
     fn counting_pool(
         budget: &Arc<MemoryBudget>,
         id: &str,
@@ -311,14 +397,13 @@ mod tests {
         (InstancePool::new(id, source, budget.clone(), None), built)
     }
 
-    fn budget(limit: u64, rss: &Arc<AtomicU64>) -> Arc<MemoryBudget> {
-        let rss = rss.clone();
-        MemoryBudget::new(limit, Box::new(move || rss.load(Ordering::SeqCst)))
+    fn budget(limit: u64) -> Arc<MemoryBudget> {
+        MemoryBudget::new(limit)
     }
 
     #[test]
     fn instances_are_built_on_demand_and_reused() {
-        let b = budget(u64::MAX, &Arc::new(AtomicU64::new(0)));
+        let b = budget(u64::MAX);
         let (pool, built) = counting_pool(&b, "p");
         let first = *pool.get().unwrap();
         let again = *pool.get().unwrap();
@@ -329,7 +414,7 @@ mod tests {
 
     #[test]
     fn concurrent_leases_never_share_an_instance() {
-        let b = budget(u64::MAX, &Arc::new(AtomicU64::new(0)));
+        let b = budget(u64::MAX);
         let (pool, _) = counting_pool(&b, "p");
         let a = pool.get().unwrap();
         let c = pool.get().unwrap();
@@ -348,7 +433,7 @@ mod tests {
                 Ok(7)
             }
         });
-        let b = budget(u64::MAX, &Arc::new(AtomicU64::new(0)));
+        let b = budget(u64::MAX);
         let pool = InstancePool::new("p", source, b, None);
         assert!(pool.get().is_err());
         assert_eq!(pool.count(), 0);
@@ -357,7 +442,7 @@ mod tests {
 
     #[test]
     fn free_instances_are_reused_most_recent_first() {
-        let b = budget(u64::MAX, &Arc::new(AtomicU64::new(0)));
+        let b = budget(u64::MAX);
         let (pool, _) = counting_pool(&b, "p");
         let a = pool.get().unwrap();
         let c = pool.get().unwrap();
@@ -369,8 +454,7 @@ mod tests {
 
     #[test]
     fn over_budget_the_least_recently_used_idle_instances_go_across_plugins() {
-        let rss = Arc::new(AtomicU64::new(0));
-        let b = budget(100, &rss);
+        let b = budget(100);
         let (alpha, _) = counting_pool(&b, "alpha");
         let (checker, _) = counting_pool(&b, "checker");
         let leases: Vec<_> = (0..3)
@@ -378,7 +462,7 @@ mod tests {
             .collect();
         // Returned interleaved, oldest first: alpha, checker, alpha, ...
         drop(leases);
-        rss.store(1_000, Ordering::SeqCst);
+        set_instance_bytes(100);
         // Over budget forever: everything but one warm instance per plugin.
         assert_eq!(b.trim(), 4);
         assert_eq!((alpha.idle(), checker.idle()), (1, 1));
@@ -386,8 +470,8 @@ mod tests {
 
     #[test]
     fn leased_instances_are_never_trimmed() {
-        let rss = Arc::new(AtomicU64::new(1_000));
-        let b = budget(100, &rss);
+        set_instance_bytes(1_000);
+        let b = budget(100);
         let (pool, _) = counting_pool(&b, "p");
         let _held: Vec<_> = (0..3).map(|_| pool.get().unwrap()).collect();
         assert_eq!(b.trim(), 0);
@@ -396,8 +480,7 @@ mod tests {
 
     #[test]
     fn a_pool_replaced_by_a_reload_is_trimmed_until_its_last_lease_returns() {
-        let rss = Arc::new(AtomicU64::new(0));
-        let b = budget(100, &rss);
+        let b = budget(100);
         let (old, _) = counting_pool(&b, "p");
         let leases: Vec<_> = (0..3).map(|_| old.get().unwrap()).collect();
         // The registry drops the old pool; its leases keep it alive.
@@ -405,15 +488,44 @@ mod tests {
         let mut leases = leases.into_iter();
         let last = leases.next().unwrap();
         drop(leases);
-        rss.store(1_000, Ordering::SeqCst);
+        set_instance_bytes(1_000);
         assert_eq!(b.trim(), 1, "the old pool's spare idle instance goes");
         drop(last);
         assert_eq!(b.trim(), 0, "the old pool is gone with its last lease");
     }
 
     #[test]
+    fn a_resident_set_far_over_the_budget_evicts_nothing_while_instances_fit() {
+        // This test process's own resident set is many times 1 MiB; the
+        // instances' memory is not.
+        let b = MemoryBudget::for_this_host(Some(1 << 20));
+        let (pool, built) = counting_pool(&b, "p");
+        let leases: Vec<_> = (0..3).map(|_| pool.get().unwrap()).collect();
+        drop(leases);
+        assert_eq!(b.memory_bytes(), 0);
+        assert_eq!(b.trim(), 0);
+        assert_eq!(pool.idle(), 3, "every returned instance is kept");
+        let _again: Vec<_> = (0..3).map(|_| pool.get().unwrap()).collect();
+        assert_eq!(built.load(Ordering::SeqCst), 3, "no call built a new one");
+    }
+
+    #[test]
+    fn the_budget_reads_idle_instances_now_and_leased_ones_as_leased() {
+        let b = budget(u64::MAX);
+        let (pool, _) = counting_pool(&b, "p");
+        set_instance_bytes(10);
+        let held = pool.get().unwrap();
+        drop(pool.get().unwrap());
+        assert_eq!(b.memory_bytes(), 20);
+        set_instance_bytes(30);
+        assert_eq!(b.memory_bytes(), 40, "the idle one is read again");
+        drop(held);
+        assert_eq!(b.memory_bytes(), 60);
+    }
+
+    #[test]
     fn an_instance_that_moved_too_much_data_is_recycled_even_when_warm() {
-        let b = budget(4 << 30, &Arc::new(AtomicU64::new(0)));
+        let b = budget(4 << 30);
         let (pool, built) = counting_pool(&b, "checker");
         let limit = b.recycle_after();
         for _ in 0..crate::memory::RECYCLE_MIN_CALLS - 1 {

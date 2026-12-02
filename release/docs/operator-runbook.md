@@ -767,15 +767,17 @@ in a host function (a database query, a judging result, a call into another
 plugin). Half the tokens are guaranteed to interactive calls (visibility,
 request hooks, plugin routes) and half to background calls (judging, operations,
 timers); either side borrows the other's idle tokens. Plugin instances are built
-on demand and dropped, least recently used first, when the process's resident
-memory passes its budget.
+on demand and dropped, least recently used first, when the linear memory of all
+live plugin instances together passes its budget. The budget counts plugin
+instances only, not the server's native heap
+(`broccoli_plugin_wasm_memory_bytes` shows what it counts, by plugin).
 
 There are three settings, and all of them size themselves:
 
 | Setting                                  | Default                                                                         |
 | ---------------------------------------- | ------------------------------------------------------------------------------- |
 | `BROCCOLI__PLUGIN__MAX_CONCURRENT_CALLS` | two per available core                                                          |
-| `BROCCOLI__PLUGIN__MEMORY_BUDGET`        | 3/4 of the container's memory limit, or 1/4 of the machine's memory without one |
+| `BROCCOLI__PLUGIN__MEMORY_BUDGET`        | 1/2 of the container's memory limit, or 1/8 of the machine's memory without one |
 | `BROCCOLI__PLUGIN__CALL_TIMEOUT_SECS`    | 300                                                                             |
 
 Leave them unset unless a measurement says otherwise; an override goes in the
