@@ -4776,7 +4776,10 @@ export interface components {
     RunningContestRef: {
       /** @example my-contest-type */
       contest_type: string;
-      /** Format: date-time */
+      /**
+       * Format: date-time
+       * @description When it ends: its scheduled end moved by every pause so far.
+       */
       end_time: string;
       /**
        * Format: int32
