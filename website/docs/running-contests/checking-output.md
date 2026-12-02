@@ -35,6 +35,10 @@ Use `exact` only when the precise bytes matter, for example a problem about
 output formatting. Under `exact` an expected output entered without its final
 newline turns every correct solution into Wrong Answer.
 
+A `testlib` checker needs only its `.cpp` file. Broccoli provides `testlib.h`
+for `#include "testlib.h"`. To use a different version, upload your own
+`testlib.h` next to the checker and Broccoli compiles against it instead.
+
 ## Tolerances for numbers
 
 `tokens-float` accepts a number when it differs from the expected one by no

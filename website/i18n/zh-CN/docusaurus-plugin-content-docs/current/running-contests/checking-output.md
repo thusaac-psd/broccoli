@@ -31,6 +31,10 @@ sidebar_position: 4
 只有在确实需要逐字节比较时才使用 `exact`，例如考查输出格式的题目。使用
 `exact` 时，如果标准输出漏掉了最后的换行符，所有正确的程序都会被判为答案错误。
 
+`testlib` 比较器只需要上传它的 `.cpp` 文件。Broccoli 为 `#include "testlib.h"`
+提供 `testlib.h`。如果要使用其他版本，把你自己的 `testlib.h` 与比较器一起上传，
+Broccoli 就会用它编译。
+
 ## 数字的容差
 
 `tokens-float` 在一个数字与标准答案的差不超过两个界限中较大的那个时判为通过。
