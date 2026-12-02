@@ -13,6 +13,7 @@ import { SessionGate } from '@/components/SessionGate';
 import { SlotPermissionsBridge } from '@/components/SlotPermissionsBridge';
 import { appConfig } from '@/config';
 import { ContestProvider } from '@/features/contest/contexts/contest-context';
+import { ClientIssueWatcher } from '@/features/ops/components/ClientIssueWatcher';
 import { SubmissionNavigationProvider } from '@/features/submission/contexts/submission-navigation-context';
 import { useFollowSubmissionVisibility } from '@/features/submission/hooks/use-follow-submission-visibility';
 import { queryClient } from '@/lib/query-client';
@@ -36,6 +37,7 @@ export default function AppShell() {
                     <ProblemPresentationProvider>
                       <SubmissionNavigationProvider>
                         <DocumentTitle />
+                        <ClientIssueWatcher />
                         <AppLayout>
                           <SessionGate>
                             <Outlet />

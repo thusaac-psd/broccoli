@@ -3,6 +3,7 @@ export * from '@/api/ApiClientProvider';
 export * from '@/api/errors';
 export { type PluginApi, type PluginRequestBody } from '@/api/plugin-api';
 export type { RefreshedSession, RefreshOutcome } from '@/api/refresh-session';
+export { onRequestOutcome, type RequestOutcome } from '@/api/request-outcomes';
 export {
   serverNow,
   useServerNow,
