@@ -413,9 +413,8 @@ top-level field comes from.
 The rule is `resolve_cascade` in `broccoli-types`, and it is the one rule for
 every reader: your plugin's reads, the admin forms, which show what each scope
 inherits from `GET …/config/cascade` (`/problems/{id}`, `/contests/{id}` and
-`/contests/{id}/problems/{problem_id}`), and the host's choice of whose
-resource-scoped hooks run for a submission (a plugin runs when any of its
-namespaces is on there).
+and `/contests/{id}/problems/{problem_id}`). Whether your resource hooks run
+for a submission is a separate switch, below.
 
 ## Mark what judging reads
 

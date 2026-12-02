@@ -38,8 +38,10 @@ Turning a plugin off works the same way. Each level has one Plugin status
 switch per plugin, at the top of its settings form: Inherit, Enabled or
 Disabled. It applies to all of the plugin's settings there and takes effect as
 soon as you pick it, whether or not that level sets any values. The most
-specific level whose switch you set decides whether the plugin runs, the global
-level last, no matter what a broader level says. Disabling a plugin at the
+specific level whose switch you set decides whether the plugin runs, no matter
+what a broader level says. The global level comes last: in the plugin's own
+settings, Default for problems and contests is Enabled or Disabled, and a
+plugin left Disabled there runs only where a level switches it on. Disabling a plugin at the
 contest level turns it off for that whole contest even if the problem level
 leaves it on, and its values then fall back to the global ones.
 

@@ -56,6 +56,11 @@ export function PluginCard({
   const isEnabled = plugin.enabled;
   const failed = plugin.fleet.state === 'failed';
   const failures = fleetFailures(plugin.fleet);
+  // Settings can be filled in before a plugin is turned on; the switch for
+  // problems and contests is there once it runs.
+  const configurable =
+    isEnabled ||
+    plugin.config_schemas?.some((schema) => schema.scopes.includes('plugin'));
 
   return (
     <>
@@ -117,7 +122,7 @@ export function PluginCard({
               className="flex items-center gap-2 shrink-0"
               onClick={(e) => e.stopPropagation()}
             >
-              {isEnabled && (
+              {configurable && (
                 <Button
                   variant="ghost"
                   size="icon"
@@ -163,7 +168,7 @@ export function PluginCard({
           </div>
         </CardContent>
       </Card>
-      {isEnabled && (
+      {configurable && (
         <ResourceConfigDialog
           scope={{ scope: 'plugin', pluginId: plugin.id }}
           resourceLabel={plugin.name}

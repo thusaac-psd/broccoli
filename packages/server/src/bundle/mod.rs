@@ -417,6 +417,10 @@ fn moved(table: &str, column: &str) -> bool {
 /// Brings each [`MOVED`] column a loaded table carried to where this build
 /// keeps it, by the migration's rule
 /// ([`crate::migration::m0029_plugin_enablement::records_from_switches`]).
+/// A bundle carries no plugin-wide rows, and this server's no longer say
+/// which namespace was on, so the rule reads the bundle's problem and contest
+/// rows alone: a problem where only a plugin-wide namespace kept a plugin on
+/// gets the record its own rows say.
 async fn restore_moved(
     tx: &mut Transaction<'_, Postgres>,
     loaded: &[(&Table, &Vec<String>)],

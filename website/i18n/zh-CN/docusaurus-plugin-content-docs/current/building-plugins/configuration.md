@@ -306,7 +306,7 @@ let config: ContestConfig = host.config.get_contest(contest_id, "contest")?.pars
 
 这条规则就是 `broccoli-types` 中的 `resolve_cascade`，所有读取方都使用它：插件自己的读取；管理表单，它通过
 `GET …/config/cascade`（`/problems/{id}`、`/contests/{id}` 和 `/contests/{id}/problems/{problem_id}`）显示每个作用域
-继承的内容；以及宿主决定提交运行哪些资源级钩子（插件的任一命名空间在该处开启时，该插件即运行）。
+继承的内容。资源级钩子是否为某次提交运行，由另一个开关决定，见下文。
 
 ## 标记评测读取的配置
 

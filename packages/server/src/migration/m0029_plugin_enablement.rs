@@ -210,10 +210,12 @@ pub(crate) fn records_from_switches(source: &str) -> Vec<String> {
                     CASE WHEN scope = 'plugin' THEN ref_id \
                          ELSE split_part(namespace, ':', 1) END AS plugin_id, \
                     CASE WHEN scope = 'plugin' THEN namespace \
-                         ELSE substring(namespace FROM '^[^:]*:(.*)$') END AS ns, \
+                         ELSE coalesce(substring(namespace FROM '^[^:]*:(.*)$'), namespace) END AS ns, \
                     enabled \
                FROM {source} WHERE enabled IS NOT NULL"
         ),
+        // Read once for each problem in a contest and each plugin below.
+        "CREATE INDEX ON moved_switch_rows (plugin_id)".into(),
         // Whether each plugin ran at each scope some config of it said at,
         // and at every problem in a contest, by the old rule.
         "CREATE TEMP TABLE moved_switch_runs AS \
