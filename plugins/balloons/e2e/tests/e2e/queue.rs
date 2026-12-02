@@ -360,4 +360,12 @@ async fn a_result_still_in_flight_earns_no_balloon_and_a_removed_team_is_still_n
     assert_eq!(page["pagination"]["total"], 1, "every room's: {page}");
     assert_eq!(page["data"][0]["team"]["username"], "flight_team", "{page}");
     assert_eq!(board(&app, &c, &runner).await["counts"]["fetch"], 1);
+
+    // A runner who picked a room still gets a board when a balloon belongs
+    // to a team with no room (removed here, or never seated).
+    let res = app
+        .get_with_token(&format!("{BALLOONS}/{}/board?room=Hall%20A", c.id), &runner)
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(res.body["counts"]["fetch"], 1, "{}", res.text);
 }

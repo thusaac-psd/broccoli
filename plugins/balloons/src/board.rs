@@ -279,7 +279,7 @@ pub fn counts(
            FULL JOIN (SELECT * FROM balloon WHERE contest_id = $1) b \
              ON b.user_id = e.user_id AND b.problem_id = e.problem_id \
          ) \
-         SELECT r.kind, ({room}::text IS NULL OR cu.room = {room}::text) AS in_room, \
+         SELECT r.kind, COALESCE({room}::text IS NULL OR cu.room = {room}::text, false) AS in_room, \
                 CASE WHEN GROUPING(r.problem_id) = 0 THEN r.problem_id END AS problem_id, \
                 COUNT(*) AS balloons, COUNT(DISTINCT r.user_id) AS teams \
          FROM r LEFT JOIN contest_user cu ON cu.contest_id = $1 AND cu.user_id = r.user_id \
