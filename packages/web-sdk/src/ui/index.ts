@@ -33,5 +33,9 @@ export * from '@/ui/text-preview';
 export * from '@/ui/textarea';
 export * from '@/ui/timestamp';
 export * from '@/ui/tooltip';
-export * from '@/ui/use-show-more';
+export {
+  type ShowMoreOptions,
+  type ShowMoreState,
+  useShowMore,
+} from '@/ui/use-show-more';
 export { toast } from 'sonner';

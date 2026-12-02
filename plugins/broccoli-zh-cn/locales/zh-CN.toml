@@ -11,7 +11,7 @@
 'list.range' = "第 {start}–{end} 项，共 {total} 项"
 'list.previous' = "上一页"
 'list.next' = "下一页"
-'list.showMore' = "再显示 {count} 项"
+'list.showMore' = "再展开 {count} 项"
 'list.showFewer' = "收起"
 
 # App
@@ -234,7 +234,7 @@
 'result.noResults' = "暂无测试结果"
 'result.accepted' = "通过"
 'result.wrongAnswer' = "答案错误"
-'result.timeLimit' = "超时"
+'result.timeLimit' = "时间超限"
 'result.runtimeError' = "运行错误"
 'result.queued' = "排队中"
 'result.pending' = "等待中"
@@ -436,7 +436,8 @@
 'auth.haveAccount' = "已有账户？"
 'auth.logout' = "退出登录"
 'auth.invalidCredentials' = "用户名或密码错误。"
-'auth.signInRetrying' = "当前登录人数较多，正在自动重试…"
+'auth.signInRetrying' = "登录人数较多，正在重试…"
+'auth.signInUnavailableRetrying' = "服务暂不可用，正在重试…"
 'auth.passwordMismatch' = "两次输入的密码不一致。"
 'auth.validationError' = "请检查输入后重试。"
 'auth.registrationClosedTitle' = "注册已关闭"
