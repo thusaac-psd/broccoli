@@ -8,6 +8,8 @@ use std::time::Duration;
 
 mod box_id;
 pub use box_id::{BoxIdError, BoxIds, isolate_num_boxes};
+mod box_lock_dir;
+pub use box_lock_dir::{BoxLockDirError, box_lock_dir};
 mod caching;
 mod environment;
 mod execution;
