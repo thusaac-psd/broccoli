@@ -990,11 +990,23 @@ mod tests {
 
         assert_eq!(result.stdout, "done\n");
         // Killed, the child is gone or a zombie its new parent has yet to reap.
-        let state = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
-        let running = state
-            .rsplit_once(") ")
-            .is_some_and(|(_, rest)| !rest.starts_with('Z'));
-        assert!(!running, "the forked child outlived its step: {state}");
+        // SIGKILL lands asynchronously, so a loaded machine can still show the
+        // child running for a moment after the step returns: wait for it, up
+        // to a bound far below the child's 1000 s sleep.
+        let alive = || {
+            let state = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+            let running = state
+                .rsplit_once(") ")
+                .is_some_and(|(_, rest)| !rest.starts_with('Z'));
+            running.then_some(state)
+        };
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while alive().is_some() && std::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        if let Some(state) = alive() {
+            panic!("the forked child outlived its step: {state}");
+        }
     }
 
     /// A host path isolate never sees fails the step under the mock too,

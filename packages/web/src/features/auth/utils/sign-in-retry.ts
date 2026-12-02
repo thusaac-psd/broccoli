@@ -1,4 +1,4 @@
-import { isTemporaryApiError } from '@broccoli/web-sdk/api';
+import { isTemporaryApiError, parseApiError } from '@broccoli/web-sdk/api';
 import { nextPollDelay } from '@broccoli/web-sdk/hooks';
 
 /** Sign-in attempts the form makes on its own before it shows the failure. */
@@ -23,4 +23,17 @@ export function signInRetryDelay(
 ): number | null {
   if (failures >= SIGN_IN_ATTEMPTS || !isTemporaryApiError(error)) return null;
   return nextPollDelay(SIGN_IN_RETRY_MS, failures, { random, error });
+}
+
+/**
+ * What the form says while it waits to try a sign-in again after `error`:
+ * many people signing in for a busy server (`SIGN_IN_BUSY`), and an
+ * unavailable service for anything else, such as a database outage.
+ */
+export function signInRetryNotice(
+  error: unknown,
+): 'auth.signInRetrying' | 'auth.signInUnavailableRetrying' {
+  return parseApiError(error)?.code === 'SIGN_IN_BUSY'
+    ? 'auth.signInRetrying'
+    : 'auth.signInUnavailableRetrying';
 }
