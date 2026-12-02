@@ -3,6 +3,7 @@
 
 pub use broccoli_api_types::attachment::{AttachmentListResponse, AttachmentResponse};
 pub use broccoli_api_types::auth::{LoginRequest, LoginResponse};
+pub use broccoli_api_types::clarification::{ClarificationResponse, CreateClarificationRequest};
 pub use broccoli_api_types::code_run::{CodeRunResponse, CustomTestCaseInput, RunCodeRequest};
 pub use broccoli_api_types::contest::{
     AddContestProblemRequest, BulkAddParticipantsRequest, BulkAddParticipantsResponse,
