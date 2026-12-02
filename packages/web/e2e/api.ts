@@ -749,6 +749,8 @@ const ROUTES: [string, RegExp, Handler][] = [
     (_, __, plugins) => plugins.map((plugin) => plugin.active),
   ],
   ['GET', /^\/plugins\/registries$/, () => registries],
+  // No plugin reads problem packages unless a test serves one.
+  ['GET', /^\/problem-packages\/formats$/, () => ({ formats: [] })],
   [
     'GET',
     /^\/contests$/,

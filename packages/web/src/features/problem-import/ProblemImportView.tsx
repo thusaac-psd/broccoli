@@ -1,0 +1,604 @@
+import { useApiClient, useErrorMessage } from '@broccoli/web-sdk/api';
+import { useAuth } from '@broccoli/web-sdk/auth';
+import type { ContestProblem } from '@broccoli/web-sdk/contest';
+import {
+  isAlreadyDone,
+  loadedData,
+  useIdempotentRequest,
+  useQueryState,
+  useRegistries,
+} from '@broccoli/web-sdk/hooks';
+import {
+  useFormat,
+  useIdentifierLabel,
+  useTranslation,
+} from '@broccoli/web-sdk/i18n';
+import { PROBLEM_CREATE } from '@broccoli/web-sdk/permissions';
+import {
+  Button,
+  FileDropZone,
+  Label,
+  QueryErrorState,
+  QueryLoading,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@broccoli/web-sdk/ui';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { ArrowLeft, PackageOpen, Upload } from 'lucide-react';
+import { useCallback, useMemo, useRef, useState } from 'react';
+import { Link, useNavigate } from 'react-router';
+import { toast } from 'sonner';
+
+import { PageLayout } from '@/components/PageLayout';
+import { Unauthorized } from '@/components/Unauthorized';
+import { useAttachToContest } from '@/features/admin/hooks/use-attach-to-contest';
+import { invalidateReadiness } from '@/features/admin/hooks/use-readiness';
+import {
+  formatName,
+  type PackageFormatRef,
+  type PackagePreview,
+  previewPackage,
+  stagePackage,
+  usePackageFormats,
+} from '@/features/problem-import/api';
+import {
+  useFormatTitle,
+  useLanguageName,
+} from '@/features/problem-import/format-text';
+import { FormatGuide } from '@/features/problem-import/FormatGuide';
+import {
+  batchLabels,
+  clashingLabels,
+  type PackageStage,
+  statementLanguage,
+} from '@/features/problem-import/package-import';
+import { PackageCard } from '@/features/problem-import/PackageCard';
+
+/** One package the setter added, and what has happened to it. */
+export interface PackageEntry {
+  id: number;
+  file: File;
+  stage: PackageStage;
+  preview?: PackagePreview;
+  /** Left out of the import by the setter. */
+  skipped: boolean;
+  /** The statement language the setter picked for this package. */
+  language?: string;
+  /** Its label in the contest. */
+  label: string;
+}
+
+function isZip(file: File) {
+  return (
+    file.name.toLowerCase().endsWith('.zip') ||
+    file.type === 'application/zip' ||
+    file.type === 'application/x-zip-compressed'
+  );
+}
+
+/** Where the setter came from: the contest's problems or all problems. */
+function listPath(contestId?: number) {
+  return contestId ? `/contests/${contestId}/problems` : '/problems';
+}
+
+export function ProblemImportView({ contestId }: { contestId?: number }) {
+  const { t } = useTranslation();
+  const { user } = useAuth();
+
+  if (!user || !user.permissions.includes(PROBLEM_CREATE)) {
+    return <Unauthorized />;
+  }
+
+  return (
+    <PageLayout
+      pageId="problem-import"
+      title={t('packageImport.title')}
+      subtitle={
+        contestId
+          ? t('packageImport.subtitleContest')
+          : t('packageImport.subtitle')
+      }
+      icon={<PackageOpen className="h-6 w-6 text-primary" />}
+      actions={
+        <Button variant="ghost" size="sm" asChild>
+          <Link to={listPath(contestId)}>
+            <ArrowLeft className="h-3.5 w-3.5 mr-1" />
+            {contestId
+              ? t('packageImport.backToContestProblems')
+              : t('packageImport.backToProblems')}
+          </Link>
+        </Button>
+      }
+    >
+      <ImportWorkspace contestId={contestId} />
+    </PageLayout>
+  );
+}
+
+function ImportWorkspace({ contestId }: { contestId?: number }) {
+  const { t, locale } = useTranslation();
+  const apiClient = useApiClient();
+  const errorMessage = useErrorMessage();
+  const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const sendIdempotent = useIdempotentRequest();
+  const attachToContest = useAttachToContest();
+  const label = useIdentifierLabel();
+  const languageName = useLanguageName();
+  const formatTitle = useFormatTitle();
+  const { list } = useFormat();
+
+  const formatsQuery = usePackageFormats();
+  const formats = useQueryState(formatsQuery);
+  const registries = loadedData(useQueryState(useRegistries()));
+  const practiceTypes = registries?.practice_contest_types;
+
+  const contest = useQuery({
+    queryKey: ['contest', contestId],
+    enabled: !!contestId,
+    queryFn: async () => {
+      const { data, error } = await apiClient.GET('/contests/{id}', {
+        params: { path: { id: contestId! } },
+      });
+      if (error) throw error;
+      return data;
+    },
+  });
+  const contestLabels = useQuery({
+    queryKey: ['contest-problems', contestId, 'labels'],
+    enabled: !!contestId,
+    queryFn: async () => {
+      const { data, error } = await apiClient.GET('/contests/{id}/problems', {
+        params: { path: { id: contestId! } },
+      });
+      if (error) throw error;
+      return new Set(data.map((p: ContestProblem) => p.label));
+    },
+  });
+  // Until the contest's labels load, the batch's labels are checked only
+  // against each other; the server refuses a label the contest holds.
+  const loadedLabels = loadedData(useQueryState(contestLabels));
+  const usedLabels = useMemo(
+    () => loadedLabels ?? new Set<string>(),
+    [loadedLabels],
+  );
+
+  const [entries, setEntries] = useState<PackageEntry[]>([]);
+  const [chosenContestType, setChosenContestType] = useState<string>();
+  const [chosenLanguage, setChosenLanguage] = useState<string>();
+  const [importing, setImporting] = useState(false);
+  const nextId = useRef(1);
+  const uploads = useRef<Promise<void>>(Promise.resolve());
+
+  // A problem's practice rules: the setter's pick, else the contest's own
+  // type when it judges practice, else the first that does.
+  const contestType =
+    chosenContestType ??
+    (contest.data?.contest_type &&
+    practiceTypes?.includes(contest.data.contest_type)
+      ? contest.data.contest_type
+      : practiceTypes?.[0]);
+
+  const update = useCallback(
+    (id: number, change: (entry: PackageEntry) => PackageEntry) =>
+      setEntries((all) => all.map((e) => (e.id === id ? change(e) : e))),
+    [],
+  );
+
+  const upload = useCallback(
+    async (entry: PackageEntry) => {
+      try {
+        const preview = await stagePackage(apiClient, entry.file);
+        setEntries((all) => {
+          const twin = all.find(
+            (e) => e.id !== entry.id && e.preview?.package === preview.package,
+          );
+          if (twin) {
+            toast.info(t('packageImport.duplicate', { file: entry.file.name }));
+            return all.filter((e) => e.id !== entry.id);
+          }
+          return all.map((e) =>
+            e.id === entry.id
+              ? { ...e, preview, stage: { kind: 'reviewing' } }
+              : e,
+          );
+        });
+      } catch (error) {
+        update(entry.id, (e) => ({
+          ...e,
+          stage: {
+            kind: 'unreadable',
+            message: errorMessage(error, t('packageImport.uploadFailed')),
+          },
+        }));
+      }
+    },
+    [apiClient, errorMessage, t, update],
+  );
+
+  function addFiles(files: File[]) {
+    const zips = files.filter(isZip);
+    const others = files.filter((f) => !isZip(f));
+    if (others.length > 0) {
+      toast.error(
+        t('packageImport.notZip', { files: list(others.map((f) => f.name)) }),
+      );
+    }
+    if (zips.length === 0) return;
+    setEntries((all) => {
+      const labels = batchLabels(
+        new Set([...usedLabels, ...all.map((e) => e.label)]),
+        zips.length,
+      );
+      const added = zips.map(
+        (file, i): PackageEntry => ({
+          id: nextId.current++,
+          file,
+          stage: { kind: 'uploading' },
+          skipped: false,
+          label: labels[i],
+        }),
+      );
+      // Packages upload one at a time, in the order they were added, so a
+      // large one does not starve the rest of the connection.
+      for (const entry of added) {
+        uploads.current = uploads.current.then(() => upload(entry));
+      }
+      return [...all, ...added];
+    });
+  }
+
+  async function changeFormat(entry: PackageEntry, format: PackageFormatRef) {
+    if (!entry.preview) return;
+    update(entry.id, (e) => ({ ...e, stage: { kind: 'uploading' } }));
+    try {
+      const preview = await previewPackage(
+        apiClient,
+        entry.preview.package,
+        formatName(format),
+      );
+      update(entry.id, (e) => ({
+        ...e,
+        preview,
+        stage: { kind: 'reviewing' },
+      }));
+    } catch (error) {
+      toast.error(errorMessage(error, t('packageImport.uploadFailed')));
+      update(entry.id, (e) => ({ ...e, stage: { kind: 'reviewing' } }));
+    }
+  }
+
+  // One language for the batch is worth offering only when several
+  // packages have statements to choose among; a single package's card
+  // offers its own.
+  const languages = useMemo(() => {
+    const all = new Set<string>();
+    const withStatements = entries.filter(
+      (e) => (e.preview?.statements.length ?? 0) > 0,
+    );
+    if (withStatements.length < 2) return [];
+    for (const e of withStatements) {
+      for (const s of e.preview?.statements ?? []) all.add(s.language);
+    }
+    return [...all];
+  }, [entries]);
+
+  const languageOf = (entry: PackageEntry) =>
+    statementLanguage(
+      entry.preview?.statements.map((s) => s.language) ?? [],
+      entry.language ?? chosenLanguage,
+      locale,
+    );
+
+  const clashes = contestId
+    ? clashingLabels(
+        usedLabels,
+        entries
+          .filter((e) => !e.skipped && e.stage.kind !== 'imported')
+          .map((e) => e.label),
+      )
+    : new Set<string>();
+
+  const toImport = entries.filter(
+    (e) =>
+      !e.skipped &&
+      e.preview?.importable &&
+      (e.stage.kind === 'reviewing' || e.stage.kind === 'importFailed'),
+  );
+  const blocked = entries.filter(
+    (e) => e.stage.kind === 'reviewing' && !e.preview?.importable,
+  ).length;
+  const busy = entries.some((e) => e.stage.kind === 'uploading');
+  const missingLabel =
+    !!contestId &&
+    toImport.some((e) => !e.label.trim() || clashes.has(e.label.trim()));
+  const canImport =
+    toImport.length > 0 &&
+    !!contestType &&
+    !busy &&
+    !importing &&
+    !missingLabel;
+
+  const refetchLists = () => {
+    queryClient.invalidateQueries({ queryKey: ['admin-problems'] });
+    invalidateReadiness(queryClient);
+    if (contestId) {
+      queryClient.invalidateQueries({
+        queryKey: ['contest-problems', contestId],
+      });
+    }
+  };
+
+  async function importOne(entry: PackageEntry): Promise<number | undefined> {
+    const preview = entry.preview!;
+    update(entry.id, (e) => ({ ...e, stage: { kind: 'importing' } }));
+    const body = {
+      format: preview.format ? formatName(preview.format) : undefined,
+      statement_language: languageOf(entry),
+      default_contest_type: contestType!,
+    };
+    const result = await sendIdempotent(
+      { package: preview.package, body },
+      (key) =>
+        apiClient.POST('/problem-packages/{package}/import', {
+          headers: { 'Idempotency-Key': key },
+          params: { path: { package: preview.package } },
+          body,
+        }),
+    );
+    if (result.error && !isAlreadyDone(result.error)) {
+      update(entry.id, (e) => ({
+        ...e,
+        stage: {
+          kind: 'importFailed',
+          message: errorMessage(result.error, t('packageImport.importFailed')),
+        },
+      }));
+      return undefined;
+    }
+    if (!result.data) {
+      // An earlier attempt created it, but its id was lost with the
+      // response: it is in the problem list, not here.
+      update(entry.id, (e) => ({
+        ...e,
+        stage: {
+          kind: 'importFailed',
+          message: t('packageImport.importUnknown'),
+        },
+      }));
+      return undefined;
+    }
+    const problemId = result.data.id;
+    let warning: string | undefined;
+    if (contestId) {
+      const attached = await attachToContest(
+        contestId,
+        problemId,
+        entry.label.trim(),
+      );
+      if (attached === 'failed')
+        warning = t('toast.problem.createdNotAttached');
+      if (attached === 'unsettled')
+        warning = t('toast.problem.createdAttachUnknown');
+    }
+    update(entry.id, (e) => ({
+      ...e,
+      stage: { kind: 'imported', problemId, warning },
+    }));
+    return problemId;
+  }
+
+  async function importAll() {
+    setImporting(true);
+    const queued = [...toImport];
+    const imported: number[] = [];
+    try {
+      for (const entry of queued) {
+        const id = await importOne(entry);
+        if (id !== undefined) imported.push(id);
+      }
+    } finally {
+      setImporting(false);
+      refetchLists();
+    }
+    const failed = queued.length - imported.length;
+    if (imported.length === 1 && failed === 0 && entries.length === 1) {
+      toast.success(t('packageImport.importedOne'));
+      navigate(`/problems/${imported[0]}?tab=edit`);
+      return;
+    }
+    if (failed === 0) {
+      toast.success(
+        t('packageImport.importedMany', { count: imported.length }),
+      );
+    } else {
+      toast.error(
+        t('packageImport.importedSome', { count: imported.length, failed }),
+      );
+    }
+  }
+
+  if (formats.status === 'loading') return <QueryLoading />;
+  if (formats.status === 'error') return <QueryErrorState state={formats} />;
+  const formatList = formats.status === 'data' ? formats.data : [];
+  if (formatList.length === 0) {
+    return (
+      <div className="rounded-lg border border-dashed p-8 text-center text-sm text-muted-foreground">
+        {t('packageImport.noFormats')}
+      </div>
+    );
+  }
+
+  const settled = entries.filter((e) => e.stage.kind === 'imported').length;
+  const allDone = entries.length > 0 && settled === entries.length;
+
+  return (
+    <div className="flex flex-col gap-4">
+      <FileDropZone
+        multiple
+        accept=".zip,application/zip"
+        onFilesSelected={addFiles}
+        aria-label={t('packageImport.dropLabel')}
+        className={entries.length === 0 ? 'py-10' : 'py-4'}
+      >
+        <Upload className="h-5 w-5" />
+        <span className="font-medium text-foreground">
+          {entries.length === 0
+            ? t('packageImport.dropPrompt')
+            : t('packageImport.dropMore')}
+        </span>
+        <span className="text-xs">
+          {t('packageImport.reads', {
+            formats: list(formatList.map(formatTitle)),
+          })}
+        </span>
+      </FileDropZone>
+
+      {entries.length === 0 && <FormatGuide formats={formatList} />}
+
+      {entries.length > 0 && (
+        <div className="grid gap-4 rounded-lg border bg-muted/30 p-4 sm:grid-cols-2">
+          <div className="space-y-1.5">
+            <Label htmlFor="import-contest-type">
+              {t('packageImport.practiceType')}
+            </Label>
+            <Select
+              value={contestType ?? ''}
+              onValueChange={setChosenContestType}
+              disabled={
+                !practiceTypes || practiceTypes.length === 0 || importing
+              }
+            >
+              <SelectTrigger id="import-contest-type">
+                <SelectValue placeholder={t('admin.field.selectPlaceholder')} />
+              </SelectTrigger>
+              <SelectContent>
+                {(practiceTypes ?? []).map((type) => (
+                  <SelectItem key={type} value={type}>
+                    {label('contestType', type)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <p className="text-xs text-muted-foreground">
+              {t('packageImport.practiceTypeHint')}
+            </p>
+          </div>
+          {languages.length > 1 && (
+            <div className="space-y-1.5">
+              <Label htmlFor="import-language">
+                {t('packageImport.statementLanguage')}
+              </Label>
+              <Select
+                value={
+                  statementLanguage(languages, chosenLanguage, locale) ?? ''
+                }
+                onValueChange={(value) => {
+                  setChosenLanguage(value);
+                  // The batch's language replaces the picks made one by one.
+                  setEntries((all) =>
+                    all.map((e) => ({ ...e, language: undefined })),
+                  );
+                }}
+                disabled={importing}
+              >
+                <SelectTrigger id="import-language">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {languages.map((language) => (
+                    <SelectItem key={language} value={language}>
+                      {languageName(language)}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <p className="text-xs text-muted-foreground">
+                {t('packageImport.statementLanguageHint')}
+              </p>
+            </div>
+          )}
+        </div>
+      )}
+
+      <ul
+        className="flex flex-col gap-3"
+        aria-label={t('packageImport.packages')}
+      >
+        {entries.map((entry) => (
+          <li key={entry.id}>
+            <PackageCard
+              entry={entry}
+              contestId={contestId}
+              language={languageOf(entry)}
+              labelClash={clashes.has(entry.label.trim())}
+              locked={importing}
+              onSkip={(skipped) => update(entry.id, (e) => ({ ...e, skipped }))}
+              onRemove={() =>
+                setEntries((all) => all.filter((e) => e.id !== entry.id))
+              }
+              onLanguage={(language) =>
+                update(entry.id, (e) => ({ ...e, language }))
+              }
+              onLabel={(value) =>
+                update(entry.id, (e) => ({ ...e, label: value }))
+              }
+              onFormat={(format) => void changeFormat(entry, format)}
+              onRetry={() => {
+                update(entry.id, (e) => ({
+                  ...e,
+                  stage: { kind: 'uploading' },
+                }));
+                uploads.current = uploads.current.then(() => upload(entry));
+              }}
+            />
+          </li>
+        ))}
+      </ul>
+
+      {entries.length > 0 && (
+        <div className="sticky bottom-0 z-20 -mx-4 -mb-4 border-t bg-background/95 backdrop-blur md:-mx-6 md:-mb-6">
+          <div className="flex flex-wrap items-center gap-3 px-4 py-3 md:px-6">
+            <p className="text-sm text-muted-foreground" role="status">
+              {allDone
+                ? t('packageImport.footerDone', { count: settled })
+                : busy
+                  ? t('packageImport.footerReading')
+                  : t('packageImport.footerSummary', {
+                      ready: toImport.length,
+                      blocked,
+                    })}
+            </p>
+            {missingLabel && (
+              <p className="text-sm text-destructive">
+                {t('packageImport.labelsNeeded')}
+              </p>
+            )}
+            <div className="ml-auto flex gap-2">
+              {allDone ? (
+                <Button asChild>
+                  <Link to={listPath(contestId)}>
+                    {contestId
+                      ? t('packageImport.backToContestProblems')
+                      : t('packageImport.backToProblems')}
+                  </Link>
+                </Button>
+              ) : (
+                <Button onClick={() => void importAll()} disabled={!canImport}>
+                  {importing
+                    ? t('packageImport.importing')
+                    : t('packageImport.importCount', {
+                        count: toImport.length,
+                      })}
+                </Button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
