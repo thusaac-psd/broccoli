@@ -92,6 +92,16 @@ pub struct ProblemListQuery {
     pub sort_by: Option<String>,
     #[param(example = "desc")]
     pub sort_order: Option<String>,
+    /// Only public problems (`true`) or only hidden ones (`false`).
+    #[param(example = false)]
+    pub is_public: Option<bool>,
+}
+
+/// The problems a bulk action acts on.
+#[derive(Deserialize, utoipa::ToSchema)]
+pub struct BulkProblemsRequest {
+    #[schema(example = json!([5, 7, 9]))]
+    pub problem_ids: Vec<i32>,
 }
 
 #[derive(Deserialize, Default, PartialEq, utoipa::ToSchema)]

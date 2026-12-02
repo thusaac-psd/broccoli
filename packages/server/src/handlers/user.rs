@@ -21,11 +21,16 @@ use crate::extractors::auth::AuthUser;
 use crate::extractors::json::AppJson;
 use crate::extractors::path::AppPath;
 use crate::middleware::idempotency::NoStore;
+use crate::models::bulk::{BulkOutcome, each_record};
+use crate::models::shared::validate_bulk_ids;
 use crate::models::user::{
     BulkCreateUsersRequest, CreateUserRequest, CreatedUserResponse, normalize_display_name,
     normalize_username, validate_create_users, validate_password,
 };
-use crate::models::user::{RoleAssignmentRequest, UpdateUserRequest, UserResponse};
+use crate::models::user::{
+    BulkRoleChangeRequest, BulkUsersRequest, RoleAssignmentRequest, RoleChange, UpdateUserRequest,
+    UserResponse,
+};
 use crate::services::privileges::{
     AdminSetChange, CeilingTarget, SystemAdminLock, require_within_ceiling,
 };
@@ -220,7 +225,14 @@ pub async fn delete_user(
     AppPath(id): AppPath<i32>,
 ) -> Result<impl IntoResponse, AppError> {
     auth_user.require_permission(perm::USER_MANAGE)?;
+    delete_one_user(&state, &auth_user, id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
 
+/// Soft-deletes user `id`, cancelling their registrations in contests that
+/// have not started; refused while they take part in a contest whose
+/// standings still stand, or are the last `system:admin` holder.
+async fn delete_one_user(state: &AppState, auth_user: &AuthUser, id: i32) -> Result<(), AppError> {
     let txn = state.db.begin().await?;
     // Before the row lock, per the lock order in `services::privileges`.
     let admins = SystemAdminLock::acquire(&txn).await?;
@@ -233,7 +245,7 @@ pub async fn delete_user(
 
     // Deleting an account above the caller's ceiling would let a
     // USER_MANAGE-only principal remove every admin.
-    require_within_ceiling(&txn, &auth_user, CeilingTarget::User(id)).await?;
+    require_within_ceiling(&txn, auth_user, CeilingTarget::User(id)).await?;
     admins
         .require_survivor(AdminSetChange::DeleteUser { user_id: id })
         .await?;
@@ -298,7 +310,7 @@ pub async fn delete_user(
     refresh_token::Entity::revoke_all_for_user(&txn, id).await?;
 
     txn.commit().await?;
-    Ok(StatusCode::NO_CONTENT)
+    Ok(())
 }
 
 #[utoipa::path(
@@ -327,9 +339,23 @@ pub async fn assign_role(
     AppJson(payload): AppJson<RoleAssignmentRequest>,
 ) -> Result<impl IntoResponse, AppError> {
     auth_user.require_permission(perm::USER_MANAGE)?;
+    if grant_one_role(&state, &auth_user, id, &payload.role).await? {
+        Ok(StatusCode::CREATED)
+    } else {
+        Ok(StatusCode::OK)
+    }
+}
 
+/// Gives user `id` the role named `role`; `false` when they already hold it,
+/// so nothing changed and their sessions stay valid.
+async fn grant_one_role(
+    state: &AppState,
+    auth_user: &AuthUser,
+    id: i32,
+    role: &str,
+) -> Result<bool, AppError> {
     let role_model = role::Entity::find()
-        .filter(role::Column::Name.eq(payload.role))
+        .filter(role::Column::Name.eq(role))
         .one(&state.db)
         .await?
         .ok_or_else(|| AppError::Validation("Invalid role name".into()))?;
@@ -344,18 +370,18 @@ pub async fn assign_role(
 
     // USER_MANAGE governs accounts, not privilege definitions: without the
     // ceiling its holder could assign itself the `admin` role.
-    require_within_ceiling(&state.db, &auth_user, CeilingTarget::Role(&role_model.name)).await?;
+    require_within_ceiling(&state.db, auth_user, CeilingTarget::Role(&role_model.name)).await?;
 
     let txn = state.db.begin().await?;
     if !user_role::Entity::grant(&txn, id, &role_model.name).await? {
         // Already held: nothing changed, so existing sessions stay valid.
-        return Ok(StatusCode::OK);
+        return Ok(false);
     }
     refresh_token::Entity::revoke_all_for_user(&txn, id).await?;
     user::Entity::touch_credentials_changed(&txn, id).await?;
     txn.commit().await?;
 
-    Ok(StatusCode::CREATED)
+    Ok(true)
 }
 
 #[utoipa::path(
@@ -384,12 +410,22 @@ pub async fn revoke_role(
     AppPath((id, role_name)): AppPath<(i32, String)>,
 ) -> Result<impl IntoResponse, AppError> {
     auth_user.require_permission(perm::USER_MANAGE)?;
+    revoke_one_role(&state, &auth_user, id, &role_name).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
 
+/// Takes the role named `role_name` from user `id`.
+async fn revoke_one_role(
+    state: &AppState,
+    auth_user: &AuthUser,
+    id: i32,
+    role_name: &str,
+) -> Result<(), AppError> {
     // Same privilege ceiling as assign_role: revoking a role also crosses the
     // USER_MANAGE/ROLE_MANAGE boundary. Without it, a USER_MANAGE-only principal
     // could strip `admin` (system:admin/role:manage) from every other admin - an
     // administrative lockout, the inverse of the self-escalation assign_role guards.
-    require_within_ceiling(&state.db, &auth_user, CeilingTarget::Role(&role_name)).await?;
+    require_within_ceiling(&state.db, auth_user, CeilingTarget::Role(role_name)).await?;
 
     // Revoke the user's refresh tokens in the same transaction as the role
     // delete, mirroring `assign_role`. Removing a role is a de-authorization, so
@@ -405,9 +441,9 @@ pub async fn revoke_role(
         .one(&txn)
         .await?
         .ok_or_else(|| AppError::NotFound("User role not found".into()))?;
-    require_within_ceiling(&txn, &auth_user, CeilingTarget::User(id)).await?;
+    require_within_ceiling(&txn, auth_user, CeilingTarget::User(id)).await?;
 
-    let active = user_role::Entity::find_by_id((id, role_name.clone()))
+    let active = user_role::Entity::find_by_id((id, role_name.to_owned()))
         .one(&txn)
         .await?
         .ok_or_else(|| AppError::NotFound("User role not found".into()))?;
@@ -415,7 +451,7 @@ pub async fn revoke_role(
     admins
         .require_survivor(AdminSetChange::RevokeUserRole {
             user_id: id,
-            role: &role_name,
+            role: role_name,
         })
         .await?;
 
@@ -424,7 +460,102 @@ pub async fn revoke_role(
     user::Entity::touch_credentials_changed(&txn, id).await?;
     txn.commit().await?;
 
-    Ok(StatusCode::NO_CONTENT)
+    Ok(())
+}
+
+#[utoipa::path(
+    delete,
+    path = "/bulk",
+    tag = "Users",
+    operation_id = "bulkDeleteUsers",
+    summary = "Soft-delete several users",
+    description = "Deletes each named user as `DELETE /users/{id}` would, each on its own: a user that may not be deleted is listed in `refused` with the code deleting them alone would answer, and the rest are still deleted. The caller's own account is always refused (CONFLICT), so selecting every user never deletes the admin doing it. Requires `user:manage` permission. Accepts 1-1000 distinct IDs.",
+    request_body = BulkUsersRequest,
+    responses(
+        (status = 200, description = "What was deleted and what was refused", body = BulkOutcome),
+        (status = 400, description = "No IDs, too many, or a duplicate (VALIDATION_ERROR)", body = ErrorBody),
+        (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
+        (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
+    ),
+    security(("jwt" = [])),
+)]
+#[instrument(skip(state, auth_user, payload), fields(user_id = auth_user.user_id))]
+pub async fn bulk_delete_users(
+    auth_user: AuthUser,
+    State(state): State<AppState>,
+    AppJson(payload): AppJson<BulkUsersRequest>,
+) -> Result<Json<BulkOutcome>, AppError> {
+    auth_user.require_permission(perm::USER_MANAGE)?;
+    validate_bulk_ids(&payload.user_ids, "user_ids", 1000)?;
+    let outcome = each_record(&payload.user_ids, |id| {
+        let (state, auth_user) = (&state, &auth_user);
+        async move {
+            if id == auth_user.user_id {
+                return Err(AppError::Conflict(
+                    "A bulk delete never deletes the caller's own account".into(),
+                ));
+            }
+            delete_one_user(state, auth_user, id).await
+        }
+    })
+    .await?;
+    Ok(Json(outcome))
+}
+
+#[utoipa::path(
+    post,
+    path = "/bulk/roles",
+    tag = "Users",
+    operation_id = "bulkChangeUserRoles",
+    summary = "Give several users a role, or take it from them",
+    description = "Gives (`add`) or takes (`remove`) one role for each named user, as `POST /users/{id}/roles` and `DELETE /users/{id}/roles/{role}` would, each on its own: a user it cannot change is listed in `refused` with the code changing them alone would answer, and the rest are still changed. Giving a role a user already holds, or taking one they do not hold, counts as done. Requires `user:manage` permission. Accepts 1-1000 distinct IDs.",
+    request_body = BulkRoleChangeRequest,
+    responses(
+        (status = 200, description = "Which users were changed and which were refused", body = BulkOutcome),
+        (status = 400, description = "No IDs, too many, a duplicate, or no such role (VALIDATION_ERROR)", body = ErrorBody),
+        (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
+        (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
+    ),
+    security(("jwt" = [])),
+)]
+#[instrument(skip(state, auth_user, payload), fields(user_id = auth_user.user_id))]
+pub async fn bulk_change_user_roles(
+    auth_user: AuthUser,
+    State(state): State<AppState>,
+    AppJson(payload): AppJson<BulkRoleChangeRequest>,
+) -> Result<Json<BulkOutcome>, AppError> {
+    auth_user.require_permission(perm::USER_MANAGE)?;
+    validate_bulk_ids(&payload.user_ids, "user_ids", 1000)?;
+    if role::Entity::find_by_id(payload.role.clone())
+        .one(&state.db)
+        .await?
+        .is_none()
+    {
+        return Err(AppError::Validation("Invalid role name".into()));
+    }
+    let outcome = each_record(&payload.user_ids, |id| {
+        let (state, auth_user, role) = (&state, &auth_user, payload.role.as_str());
+        let action = payload.action;
+        async move {
+            match action {
+                RoleChange::Add => grant_one_role(state, auth_user, id, role).await.map(drop),
+                RoleChange::Remove => match revoke_one_role(state, auth_user, id, role).await {
+                    // Not holding the role is where removing it ends up.
+                    Err(AppError::NotFound(_))
+                        if user::Entity::find_active_by_id(id)
+                            .one(&state.db)
+                            .await?
+                            .is_some() =>
+                    {
+                        Ok(())
+                    }
+                    other => other,
+                },
+            }
+        }
+    })
+    .await?;
+    Ok(Json(outcome))
 }
 
 #[utoipa::path(

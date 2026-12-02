@@ -61,7 +61,11 @@ fn user_routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(handlers::user::list_users))
         .routes(routes!(handlers::user::create_user))
-        .routes(routes!(handlers::user::bulk_create_users))
+        .routes(routes!(
+            handlers::user::bulk_create_users,
+            handlers::user::bulk_delete_users
+        ))
+        .routes(routes!(handlers::user::bulk_change_user_roles))
         .routes(routes!(handlers::user::get_user))
         .routes(routes!(handlers::user::delete_user))
         .routes(routes!(handlers::user::update_user))
@@ -156,6 +160,7 @@ fn problem_routes(submission_max_size: usize) -> OpenApiRouter<AppState> {
             handlers::problem::list_problems,
             handlers::problem::create_problem,
         ))
+        .routes(routes!(handlers::problem::bulk_delete_problems))
         .routes(routes!(
             handlers::problem::get_problem,
             handlers::problem::update_problem,
@@ -252,6 +257,7 @@ fn contest_routes(submission_max_size: usize) -> OpenApiRouter<AppState> {
             handlers::contest::list_contests,
             handlers::contest::create_contest,
         ))
+        .routes(routes!(handlers::contest::bulk_delete_contests))
         .routes(routes!(
             handlers::contest::get_contest,
             handlers::contest::update_contest,
@@ -298,7 +304,10 @@ fn contest_problem_routes(submission_max_size: usize) -> OpenApiRouter<AppState>
             handlers::contest::add_contest_problem,
         ))
         .routes(routes!(handlers::contest::reorder_contest_problems))
-        .routes(routes!(handlers::contest::bulk_delete_contest_problems))
+        .routes(routes!(
+            handlers::contest::bulk_delete_contest_problems,
+            handlers::contest::bulk_add_contest_problems,
+        ))
         .routes(routes!(
             handlers::problem::get_contest_problem,
             handlers::contest::update_contest_problem,

@@ -26,3 +26,32 @@ pub fn validate_sorting_params(
 
     Ok(())
 }
+
+/// What a list's search box matches: the title containing the text (any
+/// case), or, for text that is a whole number, also the record of that id,
+/// so a record is found by what people know it by, its name or its number.
+/// Empty text matches everything.
+pub fn title_or_id<T, I>(search: &str, title: T, id: I) -> sea_orm::Condition
+where
+    T: sea_orm::ColumnTrait,
+    I: sea_orm::ColumnTrait,
+{
+    use sea_orm::ExprTrait;
+    use sea_orm::prelude::Expr;
+    use sea_orm::sea_query::{Func, LikeExpr};
+
+    let text = search.trim();
+    let mut any = sea_orm::Condition::any();
+    if text.is_empty() {
+        return sea_orm::Condition::all();
+    }
+    let term = crate::models::shared::escape_like(text).to_lowercase();
+    any = any.add(
+        Expr::expr(Func::lower(Expr::col(title)))
+            .like(LikeExpr::new(format!("%{term}%")).escape('\\')),
+    );
+    if let Ok(number) = text.trim_start_matches('#').parse::<i32>() {
+        any = any.add(id.eq(number));
+    }
+    any
+}

@@ -44,6 +44,33 @@ pub struct RoleAssignmentRequest {
     pub role: String,
 }
 
+/// Users a bulk action acts on.
+#[derive(Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BulkUsersRequest {
+    #[schema(example = json!([4, 8]))]
+    pub user_ids: Vec<i32>,
+}
+
+/// Whether a bulk role change gives the role or takes it.
+#[derive(Clone, Copy, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum RoleChange {
+    Add,
+    Remove,
+}
+
+/// One role given to, or taken from, several users.
+#[derive(Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BulkRoleChangeRequest {
+    #[schema(example = json!([4, 8]))]
+    pub user_ids: Vec<i32>,
+    #[schema(example = "problem_setter")]
+    pub role: String,
+    pub action: RoleChange,
+}
+
 #[derive(Deserialize, utoipa::ToSchema)]
 pub struct PermissionGrantRequest {
     #[schema(example = "manage_users")]
