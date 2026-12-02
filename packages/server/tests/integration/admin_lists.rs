@@ -264,6 +264,50 @@ mod contests {
     }
 }
 
+mod submissions {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_contests_submissions_are_found_by_text_as_every_submission_is() {
+        let app = TestApp::spawn().await;
+        let admin = app
+            .create_user_with_role("admin", "password123", "admin")
+            .await;
+        let sums = app.create_problem(&admin, "Sums").await;
+        let paths = app.create_problem(&admin, "Paths").await;
+        let contest = app.create_contest(&admin, "Round", true, true).await;
+        let added = app
+            .post_with_token(
+                &format!("/api/v1/contests/{contest}/problems/bulk"),
+                &json!({ "problem_ids": [sums, paths] }),
+                &admin,
+            )
+            .await;
+        assert_eq!(added.body["done"], json!([sums, paths]), "{}", added.text);
+        let mut ids = Vec::new();
+        for problem in [sums, paths] {
+            let res = app
+                .post_with_token(
+                    &routes::contest_problem_submissions(contest, problem),
+                    &json!({ "language": "cpp", "files": [{ "filename": "main.cpp", "content": "int main(){}" }] }),
+                    &admin,
+                )
+                .await;
+            assert_eq!(res.status, 201, "{}", res.text);
+            ids.push(res.body["id"].as_i64().unwrap());
+        }
+
+        let res = app
+            .get_with_token(
+                &format!("/api/v1/contests/{contest}/submissions?q=PATH"),
+                &admin,
+            )
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        assert_eq!(super::ids(&res.body), vec![ids[1]]);
+    }
+}
+
 mod users {
     use super::*;
 

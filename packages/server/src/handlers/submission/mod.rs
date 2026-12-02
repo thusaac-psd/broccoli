@@ -305,45 +305,8 @@ pub async fn list_submissions(
                 .eq(status.to_string()),
         );
     }
-    if let Some(ref raw) = query.q {
-        let escaped = escape_like(raw.trim());
-        if !escaped.is_empty() {
-            use sea_orm::prelude::Expr;
-            use sea_orm::sea_query::{Func, LikeExpr, Query as SeaQuery};
-
-            let pattern = format!("%{}%", escaped.to_lowercase());
-            let user_subq = SeaQuery::select()
-                .column(user::Column::Id)
-                .from(user::Entity)
-                .and_where(
-                    Expr::expr(Func::lower(Expr::col(user::Column::Username)))
-                        .like(LikeExpr::new(&pattern).escape('\\')),
-                )
-                .to_owned();
-            let problem_subq = SeaQuery::select()
-                .column(problem::Column::Id)
-                .from(problem::Entity)
-                .and_where(
-                    Expr::expr(Func::lower(Expr::col(problem::Column::Title)))
-                        .like(LikeExpr::new(&pattern).escape('\\')),
-                )
-                .to_owned();
-            let contest_subq = SeaQuery::select()
-                .column(contest::Column::Id)
-                .from(contest::Entity)
-                .and_where(
-                    Expr::expr(Func::lower(Expr::col(contest::Column::Title)))
-                        .like(LikeExpr::new(&pattern).escape('\\')),
-                )
-                .to_owned();
-
-            base_select = base_select.filter(
-                Condition::any()
-                    .add(submission::Column::UserId.in_subquery(user_subq))
-                    .add(submission::Column::ProblemId.in_subquery(problem_subq))
-                    .add(submission::Column::ContestId.in_subquery(contest_subq)),
-            );
-        }
+    if let Some(text) = query.q.as_deref().and_then(text_match) {
+        base_select = base_select.filter(text);
     }
 
     // Every row `base_select` matches is host-`Allow` for this viewer (a
@@ -1016,6 +979,9 @@ pub async fn list_contest_submissions(
                 .eq(status.to_string()),
         );
     }
+    if let Some(text) = query.q.as_deref().and_then(text_match) {
+        base_select = base_select.filter(text);
+    }
 
     // Every row is in this contest, so only a querier governing its type
     // can hide one.
@@ -1091,4 +1057,48 @@ mod tests {
             None
         );
     }
+}
+
+/// What a submission list's search text `raw` matches: submissions whose
+/// user's username, problem's title or contest's title contains it (any
+/// case); `None` for blank text.
+fn text_match(raw: &str) -> Option<Condition> {
+    use sea_orm::prelude::Expr;
+    use sea_orm::sea_query::{Func, LikeExpr, Query as SeaQuery};
+
+    let escaped = escape_like(raw.trim());
+    if escaped.is_empty() {
+        return None;
+    }
+    let pattern = format!("%{}%", escaped.to_lowercase());
+    let user_subq = SeaQuery::select()
+        .column(user::Column::Id)
+        .from(user::Entity)
+        .and_where(
+            Expr::expr(Func::lower(Expr::col(user::Column::Username)))
+                .like(LikeExpr::new(&pattern).escape('\\')),
+        )
+        .to_owned();
+    let problem_subq = SeaQuery::select()
+        .column(problem::Column::Id)
+        .from(problem::Entity)
+        .and_where(
+            Expr::expr(Func::lower(Expr::col(problem::Column::Title)))
+                .like(LikeExpr::new(&pattern).escape('\\')),
+        )
+        .to_owned();
+    let contest_subq = SeaQuery::select()
+        .column(contest::Column::Id)
+        .from(contest::Entity)
+        .and_where(
+            Expr::expr(Func::lower(Expr::col(contest::Column::Title)))
+                .like(LikeExpr::new(&pattern).escape('\\')),
+        )
+        .to_owned();
+    Some(
+        Condition::any()
+            .add(submission::Column::UserId.in_subquery(user_subq))
+            .add(submission::Column::ProblemId.in_subquery(problem_subq))
+            .add(submission::Column::ContestId.in_subquery(contest_subq)),
+    )
 }
