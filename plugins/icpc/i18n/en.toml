@@ -4,7 +4,7 @@
 'icpc.scoreboard.phase.before' = 'Not started'
 'icpc.scoreboard.phase.during' = 'In progress'
 'icpc.scoreboard.phase.after' = 'Finished'
-'icpc.scoreboard.liveOverFreeze' = 'Live results, not for projecting. Contestants see the board frozen since {since}.'
+'icpc.scoreboard.liveOverFreeze' = 'Live results: do not show contestants.'
 'icpc.scoreboard.frozen' = 'Frozen'
 'icpc.scoreboard.frozenHint' = 'Board frozen. Your own results are in Submissions.'
 'icpc.scoreboard.reveal' = 'Reveal final board'

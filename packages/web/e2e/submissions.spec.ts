@@ -168,7 +168,7 @@ test('a problem whose practice contest type has no provider offers no submit', a
   await page.goto('/problems/1?tab=coding');
   await expect(
     page.getByText(
-      'Submissions paused: the judging plugin alpha-rules is disabled.',
+      'Submissions paused: contest plugin alpha-rules is disabled.',
     ),
   ).toBeVisible();
   await expect(page.getByRole('button', { name: 'Submit' })).toHaveCount(0);

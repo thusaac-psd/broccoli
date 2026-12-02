@@ -184,7 +184,7 @@ test('a running contest page notices an outage that starts while it is open, and
   });
   const notice = page
     .getByText(
-      'Results and submissions paused: plugin alpha-rules is disabled.',
+      'Results and submissions paused: contest plugin alpha-rules is disabled.',
     )
     .first();
   await page.goto('/contests/1');

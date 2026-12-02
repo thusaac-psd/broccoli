@@ -83,7 +83,7 @@ test('a submission an outage withholds is asked for slowly, and shows its result
   await page.goto('/submissions/4');
   await expect(
     page
-      .getByText('Result unavailable: plugin alpha-rules is disabled')
+      .getByText('Result unavailable: contest plugin alpha-rules is disabled')
       .first(),
   ).toBeVisible();
 
@@ -130,7 +130,7 @@ test('a contest problem closed by an outage opens for submitting once the plugin
   await expect(
     page
       .getByText(
-        'Results and submissions paused: plugin alpha-rules is disabled.',
+        'Results and submissions paused: contest plugin alpha-rules is disabled.',
       )
       .first(),
   ).toBeVisible();
@@ -464,7 +464,7 @@ test('a practice problem whose contest plugin is not loaded here says so and reo
   await page.goto('/problems/1?tab=coding');
   await expect(
     page.getByText(
-      'Submissions unavailable on this server: plugin alpha-rules is not loaded here. Try again shortly.',
+      'Submissions unavailable on this server: contest plugin alpha-rules is not loaded. Try again shortly.',
     ),
   ).toBeVisible();
   await expect(page.getByRole('button', { name: 'Submit' })).toHaveCount(0);
