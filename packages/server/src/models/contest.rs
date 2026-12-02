@@ -303,6 +303,11 @@ impl From<crate::entity::user::Model> for BulkParticipantAdded {
     }
 }
 
+/// The most existing users one bulk enrolment names: a whole contest's
+/// roster, enrolled in one statement. Creating users costs a password hash
+/// each, so `create_users` keeps the user import's smaller limit.
+pub const BULK_ENROLL_USERNAMES_MAX: usize = 10_000;
+
 pub fn validate_bulk_add_participants(req: &BulkAddParticipantsRequest) -> Result<(), AppError> {
     if req.usernames.is_empty() && req.create_users.is_empty() {
         return Err(AppError::Validation(
@@ -310,11 +315,16 @@ pub fn validate_bulk_add_participants(req: &BulkAddParticipantsRequest) -> Resul
         ));
     }
 
-    let total = req.usernames.len() + req.create_users.len();
-    if total > 1000 {
-        return Err(AppError::Validation(
-            "Combined usernames and create_users cannot exceed 1,000 entries".into(),
-        ));
+    if req.usernames.len() > BULK_ENROLL_USERNAMES_MAX {
+        return Err(AppError::Validation(format!(
+            "At most {BULK_ENROLL_USERNAMES_MAX} usernames per request"
+        )));
+    }
+    if req.create_users.len() > super::user::BULK_CREATE_USERS_MAX {
+        return Err(AppError::Validation(format!(
+            "At most {} create_users per request",
+            super::user::BULK_CREATE_USERS_MAX
+        )));
     }
 
     let mut seen = std::collections::HashSet::new();
