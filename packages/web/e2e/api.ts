@@ -429,8 +429,30 @@ export const SYSTEM_OVERVIEW = {
   servers_mixed: false,
   submissions_in_progress: 0,
   submissions_queued: 3,
+  submissions_held: 0,
   submissions_parked: 0,
   dlq_unresolved_count: 0,
+  judging: {
+    window_minutes: 5,
+    error_window_minutes: 15,
+    judged: 0,
+    submitted: 3,
+    latency_p50_secs: null,
+    latency_p95_secs: null,
+    latency_max_secs: null,
+    oldest_waiting_secs: 95,
+    system_errors: [],
+    trend: [],
+  },
+  holds: [],
+  offline_workers: 0,
+  client_issues: {
+    window_minutes: 15,
+    users: 0,
+    kinds: [],
+    open_reports: 0,
+  },
+  alerts: [{ kind: 'none_accepting', severity: 'critical' }],
 };
 
 /** `METHOD path-pattern` to the body answered. */
@@ -558,6 +580,41 @@ const ROUTES: [string, RegExp, Handler][] = [
     }),
   ],
   ['GET', /^\/admin\/system\/overview$/, () => SYSTEM_OVERVIEW],
+  [
+    'GET',
+    /^\/admin\/system\/client-issues$/,
+    () => ({
+      issues: [],
+      kinds: [],
+      pagination: { page: 1, per_page: 50, total: 0, total_pages: 0 },
+    }),
+  ],
+  [
+    'GET',
+    /^\/admin\/system\/system-errors$/,
+    () => ({
+      errors: [],
+      codes: [],
+      pagination: { page: 1, per_page: 50, total: 0, total_pages: 0 },
+    }),
+  ],
+  [
+    'GET',
+    /^\/admin\/system\/fleet$/,
+    () => ({
+      entries: SYSTEM_OVERVIEW.workers.map((live) => ({
+        id: live.id,
+        state: 'refusing',
+        hostname: live.hostname,
+        ip_addresses: live.ip_addresses,
+        seconds_since_last_seen: live.seconds_since_last_seen,
+        live,
+      })),
+      counts: { offline: 0, refusing: 1, stale: 0, busy: 0, idle: 0 },
+      pagination: { page: 1, per_page: 50, total: 1, total_pages: 1 },
+    }),
+  ],
+  ['POST', /^\/telemetry\/issues$/, () => ({})],
   [
     'GET',
     /^\/admin\/plugins$/,

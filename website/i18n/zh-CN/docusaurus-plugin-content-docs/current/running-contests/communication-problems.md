@@ -52,7 +52,7 @@ int main(int argc, char** argv) {
 
 ## testlib 交互器
 
-将**管理程序协议**设为 `testlib`，即可使用为 Codeforces 编写、调用 `registerInteraction` 的管理程序，并在旁边上传 `testlib.h`。管理程序以 `interactor input.txt tout.txt` 运行，从 `inf` 读取测试数据，从 `ouf` 读取选手输出，并在标准输出上写给选手。testlib 交互器只对应一个选手，因此选手进程数必须为 1。
+将**管理程序协议**设为 `testlib`，即可使用为 Codeforces 编写、调用 `registerInteraction` 的管理程序。Broccoli 提供 `testlib.h`，只有要使用其他版本时才需要在旁边上传你自己的。管理程序以 `interactor input.txt tout.txt` 运行，从 `inf` 读取测试数据，从 `ouf` 读取选手输出，并在标准输出上写给选手。testlib 交互器只对应一个选手，因此选手进程数必须为 1。
 
 与 testlib 检查器一样，它的退出码就是结果。它之后不会运行检查器：它写入 `tout.txt` 的内容不会被读取，因此结果由交互器自己决定。
 

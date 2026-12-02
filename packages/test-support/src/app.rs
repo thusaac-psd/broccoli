@@ -368,6 +368,19 @@ pub mod routes {
     pub const SYSTEM_WORKERS: &str = "/api/v1/admin/system/workers";
     pub const SYSTEM_QUEUES: &str = "/api/v1/admin/system/queues";
     pub const SYSTEM_OVERVIEW: &str = "/api/v1/admin/system/overview";
+    pub const SYSTEM_HOLDS: &str = "/api/v1/admin/system/holds";
+    pub const SYSTEM_ERRORS: &str = "/api/v1/admin/system/system-errors";
+    pub const SYSTEM_CLIENT_ISSUES: &str = "/api/v1/admin/system/client-issues";
+    pub const SYSTEM_FLEET: &str = "/api/v1/admin/system/fleet";
+    pub const TELEMETRY_ISSUES: &str = "/api/v1/telemetry/issues";
+
+    pub fn system_hold(id: i64) -> String {
+        format!("/api/v1/admin/system/holds/{id}")
+    }
+
+    pub fn system_client_issue_resolve(id: i64) -> String {
+        format!("/api/v1/admin/system/client-issues/{id}/resolve")
+    }
 
     pub fn attachments(problem_id: i32) -> String {
         format!("/api/v1/problems/{problem_id}/attachments")
@@ -892,6 +905,7 @@ impl TestApp {
                 metrics: Some(test_metrics.clone()),
                 redis_client: None,
                 worker_slots: Default::default(),
+                stored_blobs: Default::default(),
                 plugin_config_cache: plugin_config_cache.clone(),
                 judging_sessions: judging_sessions.clone(),
             },
