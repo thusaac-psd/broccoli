@@ -20,7 +20,6 @@ import { type ReactNode, useEffect, useMemo, useState } from 'react';
 
 import { standingsTable } from './export-table';
 import { useIcpcApi } from './hooks/useIcpcApi';
-import { withOwnRow } from './overlay';
 import type { ProblemCell, StandingsEntry, StandingsResponse } from './types';
 
 interface IcpcScoreboardProps {
@@ -226,16 +225,6 @@ export function IcpcScoreboard({ contestId }: IcpcScoreboardProps) {
   );
   useScoreboardExport(exportTable);
 
-  // A frozen board every viewer shares leaves the participant's own
-  // frozen-window results off; their own row, read with each board, puts
-  // them back.
-  const ownRow = useQuery<StandingsResponse>({
-    queryKey: ['icpc-standings-own', contestId, dataUpdatedAt],
-    enabled: contestId !== undefined && query.data?.own_row_separate === true,
-    queryFn: () => api.getOwnStanding(contestId!),
-    retry: 2,
-  });
-
   // Reveal is final and cannot be undone from the UI, so it is confirmed
   // first. A failure stays in the dialog: the organizer never believes it
   // succeeded.
@@ -285,10 +274,7 @@ export function IcpcScoreboard({ contestId }: IcpcScoreboardProps) {
     >
       {(standings) => (
         <Standings
-          standings={withOwnRow(
-            standings,
-            standings.own_row_separate ? ownRow.data?.rows[0] : undefined,
-          )}
+          standings={standings}
           updated={updated}
           autoRefresh={autoRefresh}
           setAutoRefresh={setAutoRefresh}
@@ -358,6 +344,12 @@ function Standings({
           )}
         </div>
       </div>
+
+      {frozen && (
+        <p className="mb-3 text-[13px] text-muted-foreground">
+          {t('icpc.scoreboard.frozenHint')}
+        </p>
+      )}
 
       {contestants_frozen_since_ms != null && (
         <div

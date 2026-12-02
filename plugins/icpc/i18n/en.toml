@@ -6,6 +6,7 @@
 'icpc.scoreboard.phase.after' = 'Finished'
 'icpc.scoreboard.liveOverFreeze' = 'Contestants see the board frozen since {since}. This view and its CSV export show live results: do not show them to contestants.'
 'icpc.scoreboard.frozen' = 'Frozen'
+'icpc.scoreboard.frozenHint' = 'Submissions made during the freeze show as ? on every row, yours too. Your own verdicts are on your submissions page.'
 'icpc.scoreboard.reveal' = 'Reveal final board'
 'icpc.scoreboard.revealConfirm' = 'Reveal the final standings to everyone? This cannot be undone.'
 'icpc.scoreboard.revealFailed' = 'Reveal failed — try again'
