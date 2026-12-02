@@ -398,3 +398,163 @@ async fn the_overlap_names_shared_addresses_and_shared_solves() {
     assert_eq!(solves[0]["problem_title"], "P1");
     assert!(solves[0]["first_at"].as_str().unwrap() <= solves[0]["second_at"].as_str().unwrap());
 }
+
+#[tokio::test]
+async fn an_account_with_no_part_in_the_contest_is_not_found() {
+    let app = TestApp::spawn().await;
+    let (admin, cid, people) = contest_with(&app, &["alice"]).await;
+    let alice_id = people[0].1;
+    let outsider = app
+        .create_user_with_role("outsider", "pass1234", "contestant")
+        .await;
+    let outsider_id = user_id(&app, &outsider).await;
+    let admin_id = user_id(&app, &admin).await;
+
+    for other in [outsider_id, admin_id] {
+        for path in [
+            activity(cid, &format!("/{other}")),
+            activity(cid, &format!("/timeline?user={other}&scope=all")),
+            activity(cid, &format!("/timeline?user={alice_id}&with={other}")),
+            activity(cid, &format!("/overlap?first={alice_id}&second={other}")),
+            activity(cid, &format!("/overlap?first={other}&second={alice_id}")),
+        ] {
+            let res = app.get_with_token(&path, &admin).await;
+            assert_eq!(res.status, 404, "{path}: {}", res.text);
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_page_past_the_end_is_the_last_page() {
+    let app = TestApp::spawn().await;
+    let (admin, cid, people) = contest_with(&app, &["alice", "bob", "carol"]).await;
+    let alice_id = people[0].1;
+
+    let timeline = app
+        .get_with_token(
+            &activity(cid, &format!("/timeline?user={alice_id}&page=99")),
+            &admin,
+        )
+        .await;
+    assert_eq!(timeline.status, 200, "{}", timeline.text);
+    assert_eq!(timeline.body["pagination"]["page"], 1);
+    assert_eq!(timeline.body["data"].as_array().unwrap().len(), 1);
+    assert_eq!(timeline.body["previous_at"], Value::Null);
+
+    for path in ["/flagged?per_page=2&page=99", "/addresses?page=99"] {
+        let res = app.get_with_token(&activity(cid, path), &admin).await;
+        assert_eq!(res.status, 200, "{path}: {}", res.text);
+        let pagination = &res.body["pagination"];
+        assert_eq!(pagination["page"], pagination["total_pages"], "{path}");
+        assert!(!res.body["data"].as_array().unwrap().is_empty(), "{path}");
+    }
+}
+
+#[tokio::test]
+async fn an_overlap_needs_two_contestants() {
+    let app = TestApp::spawn().await;
+    let (admin, cid, people) = contest_with(&app, &["alice"]).await;
+    let alice_id = people[0].1;
+    let res = app
+        .get_with_token(
+            &activity(cid, &format!("/overlap?first={alice_id}&second={alice_id}")),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 400, "{}", res.text);
+}
+
+#[tokio::test]
+async fn an_address_pages_through_everyone_seen_at_it() {
+    let app = TestApp::spawn().await;
+    let names = ["u1", "u2", "u3", "u4", "u5", "u6", "u7"];
+    let (admin, cid, _) = contest_with(&app, &names).await;
+    let networks = app
+        .get_with_token(&activity(cid, "/addresses?networks=true"), &admin)
+        .await;
+    let address = networks.body["data"][0]["address"]
+        .as_str()
+        .expect("address")
+        .to_owned();
+
+    let first = app
+        .get_with_token(
+            &activity(
+                cid,
+                &format!("/address?address={}&per_page=5", urlencoding(&address)),
+            ),
+            &admin,
+        )
+        .await;
+    assert_eq!(first.status, 200, "{}", first.text);
+    assert_eq!(first.body["pagination"]["total"], 7);
+    let usernames: Vec<&str> = first.body["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["username"].as_str().unwrap())
+        .collect();
+    assert_eq!(usernames, ["u1", "u2", "u3", "u4", "u5"]);
+    let second = app
+        .get_with_token(
+            &activity(
+                cid,
+                &format!(
+                    "/address?address={}&per_page=5&page=2",
+                    urlencoding(&address)
+                ),
+            ),
+            &admin,
+        )
+        .await;
+    assert_eq!(second.body["data"].as_array().unwrap().len(), 2);
+
+    let nobody = app
+        .get_with_token(&activity(cid, "/address?address=192.0.2.200"), &admin)
+        .await;
+    assert_eq!(nobody.body["pagination"]["total"], 0);
+
+    let contestant = app
+        .get_with_token(
+            &activity(cid, &format!("/address?address={}", urlencoding(&address))),
+            &app.create_user_with_role("eve", "pass1234", "contestant")
+                .await,
+        )
+        .await;
+    assert_eq!(contestant.status, 403, "{}", contestant.text);
+}
+
+#[tokio::test]
+async fn the_sweep_drops_events_past_retention_for_accounts_that_never_return() {
+    let app = TestApp::spawn().await;
+    let (_admin, _cid, people) = contest_with(&app, &["alice"]).await;
+    let alice_id = people[0].1;
+    app.db
+        .execute_unprepared(&format!(
+            "INSERT INTO account_event (user_id, kind, client_addr, at) VALUES \
+             ({alice_id}, 'sign_in_failed', '192.0.2.9', now() - interval '366 days'), \
+             ({alice_id}, 'sign_in_failed', '192.0.2.9', now() - interval '364 days')"
+        ))
+        .await
+        .unwrap();
+
+    let deleted = server::services::account_activity::sweep_expired(&app.db)
+        .await
+        .unwrap();
+    assert_eq!(deleted, 1);
+    let left = app
+        .db
+        .query_one_raw(sea_orm::Statement::from_string(
+            sea_orm::DbBackend::Postgres,
+            format!(
+                "SELECT count(*) AS n FROM account_event \
+                 WHERE user_id = {alice_id} AND kind = 'sign_in_failed'"
+            ),
+        ))
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get::<i64>("", "n")
+        .unwrap();
+    assert_eq!(left, 1);
+}

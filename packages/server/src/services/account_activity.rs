@@ -859,6 +859,124 @@ FROM "user" u WHERE u.id = ANY($2) ORDER BY u.id
     )
 }
 
+/// Most expired events one sweep statement deletes, so a sweep holds its
+/// locks briefly however much has expired.
+pub const SWEEP_BATCH: i64 = 10_000;
+
+/// Delete every account event older than [`RETENTION_DAYS`], in batches of
+/// [`SWEEP_BATCH`]; returns how many it deleted. Signing in also drops the
+/// account's own expired events, but an account that never signs in again
+/// is swept only here.
+pub async fn sweep_expired<C: ConnectionTrait>(db: &C) -> Result<u64, AppError> {
+    let mut deleted = 0;
+    loop {
+        let result = db
+            .execute_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                r#"
+DELETE FROM account_event WHERE id IN (
+    SELECT id FROM account_event
+    WHERE at < now() - make_interval(days => $1::int)
+    LIMIT $2
+)
+"#,
+                [RETENTION_DAYS.into(), SWEEP_BATCH.into()],
+            ))
+            .await?;
+        deleted += result.rows_affected();
+        if result.rows_affected() < SWEEP_BATCH as u64 {
+            return Ok(deleted);
+        }
+    }
+}
+
+/// Whether every account `ids` names took part in contest `contest_id`:
+/// registered for it, or submitted or asked a question in it (so an account
+/// removed after it competed still counts). The review reads no one else.
+pub async fn all_took_part<C: ConnectionTrait>(
+    db: &C,
+    contest_id: i32,
+    ids: &[i32],
+) -> Result<bool, AppError> {
+    #[derive(FromQueryResult)]
+    struct Count {
+        count: i64,
+    }
+    let mut distinct = ids.to_vec();
+    distinct.sort_unstable();
+    distinct.dedup();
+    let row = Count::find_by_statement(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        r#"
+SELECT count(*) AS count FROM unnest($2::int[]) AS t(id)
+WHERE EXISTS (SELECT 1 FROM contest_user cu WHERE cu.contest_id = $1 AND cu.user_id = t.id)
+   OR EXISTS (SELECT 1 FROM submission s WHERE s.user_id = t.id AND s.contest_id = $1)
+   OR EXISTS (SELECT 1 FROM clarification c WHERE c.author_id = t.id AND c.contest_id = $1)
+"#,
+        [contest_id.into(), distinct.clone().into()],
+    ))
+    .one(db)
+    .await?;
+    Ok(row.is_some_and(|r| r.count == distinct.len() as i64))
+}
+
+/// One page of the participants of contest `contest_id` seen at `address`
+/// during `window`, by username, and how many there are in all.
+pub async fn address_people<C: ConnectionTrait>(
+    db: &C,
+    contest_id: i32,
+    window: Window,
+    address: &str,
+    offset: u64,
+    limit: u64,
+) -> Result<(Vec<ActivityUser>, u64), AppError> {
+    #[derive(FromQueryResult)]
+    struct Count {
+        count: i64,
+    }
+    let values = || -> Vec<sea_orm::Value> {
+        vec![
+            contest_id.into(),
+            window.from.into(),
+            window.to.into(),
+            address.into(),
+        ]
+    };
+    let total = Count::find_by_statement(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        format!(
+            "{}
+SELECT count(DISTINCT user_id) AS count FROM point WHERE client_addr = $4",
+            points_cte()
+        ),
+        values(),
+    ))
+    .one(db)
+    .await?
+    .map_or(0, |r| r.count as u64);
+    let mut page_values = values();
+    page_values.push((limit as i64).into());
+    page_values.push((offset as i64).into());
+    let people = ActivityUser::find_by_statement(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        format!(
+            r#"{},
+seen AS (SELECT DISTINCT user_id FROM point WHERE client_addr = $4)
+SELECT u.id, u.username, u.display_name, u.deleted_at IS NOT NULL AS is_deleted,
+       EXISTS (SELECT 1 FROM contest_user cu WHERE cu.contest_id = $1 AND cu.user_id = u.id)
+           AS is_participant
+FROM seen JOIN "user" u ON u.id = seen.user_id
+ORDER BY lower(u.username), u.id
+LIMIT $5 OFFSET $6"#,
+            points_cte()
+        ),
+        page_values,
+    ))
+    .all(db)
+    .await?;
+    Ok((people, total))
+}
+
 /// The participants of contest `contest_id` whose username or display name
 /// contains `term` (an escaped `LIKE` fragment, see `models::shared::escape_like`),
 /// those whose name starts with it first; at most [`SEARCH_LIMIT`].
@@ -1039,19 +1157,30 @@ point AS (
 /// Build the review of contest `contest_id` over `window`. Three statements,
 /// each bounded by the contest's participants and their activity in the
 /// window; the flags are worked out from their aggregates in memory.
+///
+/// With a `subject`, only that participant's flags are worked out (the
+/// segments and event counts read only theirs); the shared addresses are
+/// still the contest's, since a shared address names everyone seen there.
 pub async fn review<C: ConnectionTrait>(
     db: &C,
     contest_id: i32,
     window: Window,
+    subject: Option<i32>,
 ) -> Result<Review, AppError> {
-    let values =
-        || -> [sea_orm::Value; 3] { [contest_id.into(), window.from.into(), window.to.into()] };
+    let values = || -> [sea_orm::Value; 4] {
+        [
+            contest_id.into(),
+            window.from.into(),
+            window.to.into(),
+            subject.into(),
+        ]
+    };
     let segments = Segment::find_by_statement(Statement::from_sql_and_values(
         DbBackend::Postgres,
         format!(
             "{}
 SELECT user_id, session_id, client_addr, min(at) AS first_at, max(at) AS last_at
-FROM point WHERE session_id IS NOT NULL
+FROM point WHERE session_id IS NOT NULL AND ($4::int IS NULL OR user_id = $4)
 GROUP BY user_id, session_id, client_addr",
             points_cte()
         ),
@@ -1067,7 +1196,10 @@ SELECT client_addr, array_agg(DISTINCT user_id ORDER BY user_id) AS user_ids
 FROM point GROUP BY client_addr HAVING count(DISTINCT user_id) > 1",
             points_cte()
         ),
-        values(),
+        {
+            let [contest, from, to, _] = values();
+            [contest, from, to]
+        },
     ))
     .all(db)
     .await?;
@@ -1079,6 +1211,7 @@ SELECT e.user_id, e.kind, count(*) AS count, max(e.at) AS last_at
 FROM contest_user p JOIN account_event e ON e.user_id = p.user_id
 WHERE p.contest_id = $1 AND e.at BETWEEN $2 AND $3
   AND e.kind IN ('{failed}', '{revoked}')
+  AND ($4::int IS NULL OR e.user_id = $4)
 GROUP BY e.user_id, e.kind
 "#,
             failed = EventKind::SignInFailed.as_str(),
@@ -1097,6 +1230,9 @@ GROUP BY e.user_id, e.kind
         let shared_network = group.user_ids.len() > SMALL_GROUP_MAX;
         if !shared_network {
             for &user_id in &group.user_ids {
+                if subject.is_some_and(|s| s != user_id) {
+                    continue;
+                }
                 review
                     .flags
                     .entry(user_id)

@@ -294,6 +294,9 @@ fn contest_activity_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::contest::list_contest_activity_flagged))
         .routes(routes!(handlers::contest::list_contest_activity_addresses))
         .routes(routes!(
+            handlers::contest::list_contest_activity_address_people
+        ))
+        .routes(routes!(
             handlers::contest::search_contest_activity_participants
         ))
         .routes(routes!(handlers::contest::get_contest_activity_timeline))

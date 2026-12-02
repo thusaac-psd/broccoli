@@ -3,8 +3,8 @@
 //!
 //! Every route requires `contest:review_activity`, since it shows network
 //! addresses and devices, and a contest that is not soft-deleted. It reads no
-//! entity directly; the service scopes every read to the contest's
-//! participants.
+//! entity directly. Every account a request names must have taken part in the
+//! contest (`require_took_part`), and the lists read only its participants.
 
 use std::collections::BTreeSet;
 
@@ -31,6 +31,16 @@ async fn named(
 ) -> Result<Vec<ActivityUser>, AppError> {
     let ids: Vec<i32> = ids.into_iter().collect();
     account_activity::people(&state.db, contest_id, &ids).await
+}
+
+/// Not found unless every account `ids` names took part in the contest, so
+/// the review never reads an account the contest has nothing to do with.
+async fn require_took_part(state: &AppState, contest_id: i32, ids: &[i32]) -> Result<(), AppError> {
+    if account_activity::all_took_part(&state.db, contest_id, ids).await? {
+        Ok(())
+    } else {
+        Err(AppError::NotFound("User not found".into()))
+    }
 }
 
 fn events_window(scope: Option<ActivityScope>, window: Window) -> Option<Window> {
@@ -65,7 +75,7 @@ pub async fn get_contest_activity_summary(
     auth_user.require_permission(perm::CONTEST_REVIEW_ACTIVITY)?;
     let contest = find_contest(&state.db, contest_id).await?;
     let window = Window::around(contest.start_time, contest.end_time);
-    let review = account_activity::review(&state.db, contest_id, window).await?;
+    let review = account_activity::review(&state.db, contest_id, window, None).await?;
     let participant_count = account_activity::participant_count(&state.db, contest_id).await?;
 
     let mut flag_counts = FlagCounts::default();
@@ -122,7 +132,7 @@ pub async fn list_contest_activity_flagged(
     let page = PageWindow::new(query.page, query.per_page)?;
     let contest = find_contest(&state.db, contest_id).await?;
     let window = Window::around(contest.start_time, contest.end_time);
-    let review = account_activity::review(&state.db, contest_id, window).await?;
+    let review = account_activity::review(&state.db, contest_id, window, None).await?;
 
     let mut flagged: Vec<FlaggedParticipant> = review
         .flags
@@ -136,6 +146,7 @@ pub async fn list_contest_activity_flagged(
         .collect();
     flagged.sort_by_key(|p| (p.flags.first().map(|f| f.rank()), p.user_id));
     let total = flagged.len() as u64;
+    let page = page.within(total);
     let data: Vec<FlaggedParticipant> = flagged
         .into_iter()
         .skip(page.offset() as usize)
@@ -187,7 +198,7 @@ pub async fn list_contest_activity_addresses(
     let page = PageWindow::new(query.page, query.per_page)?;
     let contest = find_contest(&state.db, contest_id).await?;
     let window = Window::around(contest.start_time, contest.end_time);
-    let review = account_activity::review(&state.db, contest_id, window).await?;
+    let review = account_activity::review(&state.db, contest_id, window, None).await?;
     let networks = query.networks.unwrap_or(false);
     let matching: Vec<_> = review
         .shared_addresses
@@ -195,6 +206,7 @@ pub async fn list_contest_activity_addresses(
         .filter(|a| a.shared_network == networks)
         .collect();
     let total = matching.len() as u64;
+    let page = page.within(total);
     let data: Vec<_> = matching
         .into_iter()
         .skip(page.offset() as usize)
@@ -278,6 +290,7 @@ pub async fn get_contestant_activity(
 ) -> Result<Json<ContestantActivity>, AppError> {
     auth_user.require_permission(perm::CONTEST_REVIEW_ACTIVITY)?;
     let contest = find_contest(&state.db, contest_id).await?;
+    require_took_part(&state, contest_id, &[user_id]).await?;
     let user = account_activity::people(&state.db, contest_id, &[user_id])
         .await?
         .into_iter()
@@ -285,7 +298,7 @@ pub async fn get_contestant_activity(
         .ok_or_else(|| AppError::NotFound("User not found".into()))?;
     let window = Window::around(contest.start_time, contest.end_time);
 
-    let mut review = account_activity::review(&state.db, contest_id, window).await?;
+    let mut review = account_activity::review(&state.db, contest_id, window, Some(user_id)).await?;
     let flags = review.flags.remove(&user_id).unwrap_or_default();
     let people = named(
         &state,
@@ -350,6 +363,7 @@ pub async fn get_contest_activity_timeline(
     if let Some(with) = query.with.filter(|&w| w != query.user) {
         users.push(with);
     }
+    require_took_part(&state, contest_id, &users).await?;
     let filter = TimelineFilter {
         users,
         events: events_window(query.scope, window),
@@ -384,16 +398,10 @@ pub async fn get_contest_activity_timeline(
         page.limit(),
     )
     .await?;
-    let mut page = page;
-    // An `around` past the last entry lands on the last page, marking none.
-    if focus.is_some() && result.entries.is_empty() && result.total > 0 {
-        let last = result.total.div_ceil(per_page);
-        page = PageWindow::with_bounds(
-            Some(last),
-            Some(per_page),
-            TIMELINE_DEFAULT_PER_PAGE,
-            TIMELINE_MAX_PER_PAGE,
-        )?;
+    // A page (or an `around`) past the last entry lands on the last page,
+    // marking none.
+    if result.entries.is_empty() && page.offset() >= result.total && result.total > 0 {
+        let page = page.within(result.total);
         let result = account_activity::timeline_page(
             &state.db,
             contest_id,
@@ -444,7 +452,13 @@ pub async fn get_contest_activity_overlap(
     AppQuery(query): AppQuery<OverlapQuery>,
 ) -> Result<Json<Overlap>, AppError> {
     auth_user.require_permission(perm::CONTEST_REVIEW_ACTIVITY)?;
+    if query.first == query.second {
+        return Err(AppError::Validation(
+            "first and second must be two different contestants".into(),
+        ));
+    }
     let contest = find_contest(&state.db, contest_id).await?;
+    require_took_part(&state, contest_id, &[query.first, query.second]).await?;
     let window = Window::around(contest.start_time, contest.end_time);
     let overlap = account_activity::overlap(
         &state.db,
@@ -455,4 +469,55 @@ pub async fn get_contest_activity_overlap(
     )
     .await?;
     Ok(Json(overlap))
+}
+
+/// Largest page of an address's participants.
+const ADDRESS_PEOPLE_MAX_PER_PAGE: u64 = 100;
+
+#[utoipa::path(
+    get,
+    path = "/address",
+    tag = "Contest Activity",
+    operation_id = "listContestActivityAddressPeople",
+    summary = "Page through the participants seen at one address",
+    description = "Every participant seen at `address` (a sign-in, an address change or a submission) over the contest widened by an hour on each side, by username. Requires `contest:review_activity`.",
+    params(("id" = i32, Path, description = "Contest ID"), AddressPeopleQuery),
+    responses(
+        (status = 200, description = "One page", body = AddressPeoplePage),
+        (status = 400, description = "Invalid page (VALIDATION_ERROR)", body = ErrorBody),
+        (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
+        (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
+        (status = 404, description = "Contest not found (NOT_FOUND)", body = ErrorBody),
+    ),
+    security(("jwt" = [])),
+)]
+#[instrument(skip(state, auth_user, query), fields(contest_id))]
+pub async fn list_contest_activity_address_people(
+    auth_user: AuthUser,
+    State(state): State<AppState>,
+    AppPath(contest_id): AppPath<i32>,
+    AppQuery(query): AppQuery<AddressPeopleQuery>,
+) -> Result<Json<AddressPeoplePage>, AppError> {
+    auth_user.require_permission(perm::CONTEST_REVIEW_ACTIVITY)?;
+    let page = PageWindow::with_bounds(
+        query.page,
+        query.per_page,
+        PageWindow::DEFAULT_PER_PAGE,
+        ADDRESS_PEOPLE_MAX_PER_PAGE,
+    )?;
+    let contest = find_contest(&state.db, contest_id).await?;
+    let window = Window::around(contest.start_time, contest.end_time);
+    let (data, total) = account_activity::address_people(
+        &state.db,
+        contest_id,
+        window,
+        &query.address,
+        page.offset(),
+        page.limit(),
+    )
+    .await?;
+    Ok(Json(AddressPeoplePage {
+        data,
+        pagination: page.pagination(total),
+    }))
 }

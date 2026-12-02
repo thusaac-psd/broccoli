@@ -103,6 +103,22 @@ pub struct SharedAddressPage {
     pub people: Vec<ActivityUser>,
 }
 
+#[derive(Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct AddressPeopleQuery {
+    /// The address.
+    pub address: String,
+    pub page: Option<u64>,
+    pub per_page: Option<u64>,
+}
+
+/// One page of the participants seen at an address, by username.
+#[derive(Serialize, utoipa::ToSchema)]
+pub struct AddressPeoplePage {
+    pub data: Vec<ActivityUser>,
+    pub pagination: Pagination,
+}
+
 /// Which account events a contestant's timeline and devices include.
 #[derive(Deserialize, Default, Clone, Copy, PartialEq, Eq, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]

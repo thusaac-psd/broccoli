@@ -40,6 +40,7 @@ CREATE TABLE public.account_event (
     CONSTRAINT "fk-account_event-user_id" FOREIGN KEY (user_id) REFERENCES public."user"(id)
 );
 CREATE INDEX "idx-account_event-user_at" ON public.account_event USING btree (user_id, at);
+CREATE INDEX "idx-account_event-at" ON public.account_event USING btree (at);
 
 ALTER TABLE public.auth_session ADD COLUMN client_addr character varying;
 
