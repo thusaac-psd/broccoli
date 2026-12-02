@@ -8,6 +8,7 @@ import {
   beatOfTeam,
   createBoard,
   displayRanks,
+  finalTally,
   medalFor,
   type Medals,
   type ResolverResponse,
@@ -68,11 +69,20 @@ export function PresenterConsole({
   const { t } = useTranslation();
   const [jumpOpen, setJumpOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
-  const [audience, setAudience] = useState<{
-    width: number;
-    height: number;
-  } | null>(null);
-  const show = useShow({ data, beats, initialBeat, onBeat, hold: jumpOpen });
+  // The screens that follow this window, by id, and the size of the one
+  // heard from last: the mirror takes its shape.
+  const [screens, setScreens] = useState<{
+    sizes: Record<string, { width: number; height: number }>;
+    last: string | null;
+  }>({ sizes: {}, last: null });
+  const audience = screens.last ? screens.sizes[screens.last] : null;
+  const show = useShow({
+    data,
+    beats,
+    initialBeat,
+    onBeat,
+    hold: jumpOpen || helpOpen,
+  });
   const { run, setPlaying, state } = show;
 
   const openJump = useCallback(() => {
@@ -99,50 +109,86 @@ export function PresenterConsole({
   useCommandKeys(onKey, !jumpOpen);
 
   // The audience screen asks for the show when it opens (or reloads), and
-  // passes on the clicker presses it receives.
+  // passes on the clicker presses it receives; none while the presenter
+  // picks a team to jump to.
+  const [self] = useState(() => ({
+    id: crypto.randomUUID(),
+    started: performance.timeOrigin + performance.now(),
+  }));
   const channel = useRef<BroadcastChannel | null>(null);
   const latest = useRef({ data, beats, medals, title, state });
   latest.current = { data, beats, medals, title, state };
   const commandRef = useRef(onCommand);
-  commandRef.current = onCommand;
+  commandRef.current = jumpOpen ? () => {} : onCommand;
+  const sendSetup = useCallback(() => {
+    const { state: now, ...setup } = latest.current;
+    channel.current?.postMessage({
+      type: 'setup',
+      from: self.id,
+      started: self.started,
+      setup,
+      state: now,
+    } satisfies ToAudience);
+  }, [self]);
   useEffect(() => {
     const bc = showChannel(contestId);
     if (!bc) return;
     channel.current = bc;
-    const send = (message: ToAudience) => bc.postMessage(message);
-    const setup = () => {
-      const { state: now, ...rest } = latest.current;
-      send({ type: 'setup', setup: rest, state: now });
-    };
+    const sized = (from: string, width: number, height: number) =>
+      setScreens((now) => ({
+        sizes: { ...now.sizes, [from]: { width, height } },
+        last: from,
+      }));
     bc.onmessage = (event: MessageEvent<ToPresenter>) => {
       const message = event.data;
       switch (message.type) {
         case 'hello':
-          setup();
-          setAudience({ width: message.width, height: message.height });
+          sendSetup();
+          sized(message.from, message.width, message.height);
           break;
         case 'size':
-          setAudience({ width: message.width, height: message.height });
+          sized(message.from, message.width, message.height);
           break;
         case 'command':
-          commandRef.current(message.command);
+          if (message.to === self.id) commandRef.current(message.command);
           break;
         case 'bye':
-          setAudience(null);
+          setScreens((now) => {
+            const { [message.from]: _gone, ...sizes } = now.sizes;
+            const ids = Object.keys(sizes);
+            return {
+              sizes,
+              last:
+                now.last === message.from
+                  ? (ids[ids.length - 1] ?? null)
+                  : now.last,
+            };
+          });
           break;
         default:
           message satisfies never;
       }
     };
-    setup();
+    const leave = () =>
+      bc.postMessage({ type: 'bye', from: self.id } satisfies ToAudience);
+    window.addEventListener('pagehide', leave);
     return () => {
+      leave();
+      window.removeEventListener('pagehide', leave);
       bc.close();
       channel.current = null;
     };
-  }, [contestId]);
+  }, [contestId, self, sendSetup]);
+  // A new board (a fresh resolver run, other medals) reaches the screens
+  // at once, not on their next reload.
+  useEffect(sendSetup, [sendSetup, data, beats, medals, title]);
   useEffect(() => {
-    channel.current?.postMessage({ type: 'state', state } satisfies ToAudience);
-  }, [state]);
+    channel.current?.postMessage({
+      type: 'state',
+      from: self.id,
+      state,
+    } satisfies ToAudience);
+  }, [self, state]);
 
   const aspect = audience ? audience.width / audience.height : 16 / 9;
 
@@ -215,7 +261,7 @@ export function PresenterConsole({
           onClose={() => setJumpOpen(false)}
           onTeam={(team) => {
             setJumpOpen(false);
-            show.go(beatOfTeam(beats, data.steps, team) - 1, false);
+            show.go(beatOfTeam(beats, data.steps, team) - 1, false, true);
           }}
         />
       )}
@@ -286,6 +332,7 @@ function Lookahead({
   const { t } = useTranslation();
   // A board of its own, a few steps ahead of the audience's.
   const board = useMemo(() => createBoard(data), [data]);
+  const tally = useMemo(() => finalTally(data), [data]);
   const items: Upcoming[] = [];
   for (
     let i = beat + 1;
@@ -325,7 +372,7 @@ function Lookahead({
         tone: 'neutral',
       });
     } else if (step.kind === 'finalize') {
-      const medal = medalFor(step.rank, medals);
+      const medal = medalFor(step.rank, tally.solved[step.team], medals);
       const award =
         step.rank === 1
           ? t('icpc.results.award.champion')

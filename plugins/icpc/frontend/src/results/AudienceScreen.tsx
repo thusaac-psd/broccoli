@@ -34,32 +34,46 @@ export function AudienceScreen({ contestId }: { contestId: number }) {
   const [fullscreen, setFullscreen] = useState(false);
   const idle = useIdle(1500);
   const channel = useRef<BroadcastChannel | null>(null);
+  // This screen, and the presenter it follows: the newest one to open.
+  const [self] = useState(() => crypto.randomUUID());
+  const presenter = useRef<{ id: string; started: number } | null>(null);
 
   useEffect(() => {
     const bc = showChannel(contestId);
     if (!bc) return;
     channel.current = bc;
     const send = (message: ToPresenter) => bc.postMessage(message);
+    const size = () => ({
+      from: self,
+      width: window.innerWidth,
+      height: window.innerHeight,
+    });
     bc.onmessage = (event: MessageEvent<ToAudience>) => {
       const message = event.data;
+      const followed = presenter.current;
       switch (message.type) {
         case 'setup':
+          if (followed && message.started < followed.started) break;
+          presenter.current = { id: message.from, started: message.started };
           setShow({ setup: message.setup, state: message.state });
           break;
         case 'state':
+          if (message.from !== followed?.id) break;
           setShow((now) => now && { ...now, state: message.state });
+          break;
+        case 'bye':
+          // The board stays up; another presenter still open takes over.
+          if (message.from !== followed?.id) break;
+          presenter.current = null;
+          send({ type: 'hello', ...size() });
           break;
         default:
           message satisfies never;
       }
     };
-    const size = () => ({
-      width: window.innerWidth,
-      height: window.innerHeight,
-    });
     send({ type: 'hello', ...size() });
     const onResize = () => send({ type: 'size', ...size() });
-    const onLeave = () => send({ type: 'bye' });
+    const onLeave = () => send({ type: 'bye', from: self });
     window.addEventListener('resize', onResize);
     window.addEventListener('pagehide', onLeave);
     return () => {
@@ -69,7 +83,7 @@ export function AudienceScreen({ contestId }: { contestId: number }) {
       bc.close();
       channel.current = null;
     };
-  }, [contestId]);
+  }, [contestId, self]);
 
   useEffect(() => {
     const sync = () => setFullscreen(document.fullscreenElement !== null);
@@ -78,15 +92,21 @@ export function AudienceScreen({ contestId }: { contestId: number }) {
   }, []);
   useLeaveFullscreenOnExit();
 
-  const onKey = useCallback((command: Command | null) => {
-    if (command === 'fullscreen') toggleFullscreen();
-    else if (command && AUDIENCE_COMMANDS.includes(command)) {
-      channel.current?.postMessage({
-        type: 'command',
-        command,
-      } satisfies ToPresenter);
-    }
-  }, []);
+  const onKey = useCallback(
+    (command: Command | null) => {
+      const to = presenter.current?.id;
+      if (command === 'fullscreen') toggleFullscreen();
+      else if (to && command && AUDIENCE_COMMANDS.includes(command)) {
+        channel.current?.postMessage({
+          type: 'command',
+          from: self,
+          to,
+          command,
+        } satisfies ToPresenter);
+      }
+    },
+    [self],
+  );
   useCommandKeys(onKey, true);
 
   return (

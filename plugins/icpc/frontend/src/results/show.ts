@@ -83,15 +83,31 @@ export interface ShowSetup {
   title: string;
 }
 
+/**
+ * What a presenter tells the audience screens. `from` names the presenter,
+ * and `started` when its window opened: a screen follows the newest one, so
+ * a second presenter tab takes over instead of fighting the first.
+ */
 export type ToAudience =
-  | { type: 'setup'; setup: ShowSetup; state: ShowState }
-  | { type: 'state'; state: ShowState };
+  | {
+      type: 'setup';
+      from: string;
+      started: number;
+      setup: ShowSetup;
+      state: ShowState;
+    }
+  | { type: 'state'; from: string; state: ShowState }
+  | { type: 'bye'; from: string };
 
+/**
+ * What an audience screen tells the presenters. `from` names the screen; a
+ * command goes `to` the one presenter the screen follows.
+ */
 export type ToPresenter =
-  | { type: 'hello'; width: number; height: number }
-  | { type: 'size'; width: number; height: number }
-  | { type: 'command'; command: Command }
-  | { type: 'bye' };
+  | { type: 'hello'; from: string; width: number; height: number }
+  | { type: 'size'; from: string; width: number; height: number }
+  | { type: 'command'; from: string; to: string; command: Command }
+  | { type: 'bye'; from: string };
 
 /**
  * The channel between a contest's presenter and its audience screen. It
