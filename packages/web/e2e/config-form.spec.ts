@@ -318,3 +318,39 @@ test('a plugin is switched on everywhere from its settings', async ({
     .poll(() => switches)
     .toEqual([{ enabled: true }, { enabled: null }]);
 });
+
+test("a plugin's settings can be filled in before it is enabled", async ({
+  page,
+}) => {
+  await mockApi(page, 'admin');
+  const schema = {
+    type: 'object',
+    properties: { max_pages: { type: 'integer', title: 'Max pages' } },
+  };
+  await page.route('**/api/v1/admin/plugins', (route) =>
+    route.fulfill({
+      json: [
+        {
+          ...plugin,
+          enabled: false,
+          config_schemas: [
+            {
+              namespace: 'sample-plugin',
+              description: 'Code printing settings',
+              scopes: ['plugin'],
+              json_schema: schema,
+            },
+          ],
+        },
+      ],
+    }),
+  );
+  await page.route('**/api/v1/admin/plugins/sample-plugin/config', (route) =>
+    route.fulfill({ json: [] }),
+  );
+  await page.goto('/admin/plugins');
+  await page.getByRole('button', { name: 'Configure' }).click();
+  await expect(
+    page.getByRole('dialog').locator('#cfg-max_pages'),
+  ).toBeVisible();
+});
