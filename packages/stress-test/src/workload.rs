@@ -881,6 +881,7 @@ impl Day<'_> {
                             clarification_type: "announcement".into(),
                             recipient_id: None,
                             is_public: Some(true),
+                            problem_id: None,
                         },
                     )
                     .await
@@ -903,6 +904,7 @@ impl Day<'_> {
                     clarification_type: "question".into(),
                     recipient_id: None,
                     is_public: None,
+                    problem_id: None,
                 },
             )
             .await
