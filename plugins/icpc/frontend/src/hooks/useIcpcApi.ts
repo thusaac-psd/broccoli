@@ -19,11 +19,6 @@ export function useIcpcApi() {
       getStandings: (contestId: number) =>
         api.get<StandingsResponse>(`${ROUTES}/contests/${contestId}/standings`),
 
-      getOwnStanding: (contestId: number) =>
-        api.get<StandingsResponse>(
-          `${ROUTES}/contests/${contestId}/standings/own`,
-        ),
-
       getResolver: (contestId: number) =>
         api.get<ResolverResponse>(`${ROUTES}/contests/${contestId}/resolver`),
 
