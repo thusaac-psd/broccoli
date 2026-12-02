@@ -136,14 +136,18 @@ export function seek(board: Board, steps: ResolverStep[], applied: number) {
   while (board.applied > target) revert(board, steps[board.applied - 1]);
 }
 
-/** The rank each position shows: equal scores share the higher one. */
+/**
+ * The rank each position shows: a finalized team its final rank, and equal
+ * scores otherwise the higher one of the pair.
+ */
 export function displayRanks(board: Board): number[] {
   const ranks = new Array<number>(board.order.length);
   for (let p = 0; p < board.order.length; p++) {
+    const team = board.order[p];
+    const final = board.finalRank[team];
     const same =
-      p > 0 &&
-      board.scoreKey[board.order[p]] === board.scoreKey[board.order[p - 1]];
-    ranks[p] = same ? ranks[p - 1] : p + 1;
+      p > 0 && board.scoreKey[team] === board.scoreKey[board.order[p - 1]];
+    ranks[p] = final ?? (same ? ranks[p - 1] : p + 1);
   }
   return ranks;
 }
@@ -158,8 +162,16 @@ export interface Medals {
   bronze: number;
 }
 
-/** The medal a final rank earns: the first `gold` ranks gold, and so on. */
-export function medalFor(rank: number, medals: Medals): Medal | null {
+/**
+ * The medal a final rank earns: the first `gold` ranks gold, and so on. A
+ * team that solved nothing earns none.
+ */
+export function medalFor(
+  rank: number,
+  solved: number,
+  medals: Medals,
+): Medal | null {
+  if (solved === 0) return null;
   if (rank <= medals.gold) return 'gold';
   if (rank <= medals.gold + medals.silver) return 'silver';
   if (rank <= medals.gold + medals.silver + medals.bronze) return 'bronze';
@@ -181,27 +193,35 @@ export interface PresentationOptions {
   honourFirstSolves: boolean;
 }
 
+/** What each team ends the ceremony with, for the awards. */
+export interface Tally {
+  /** Problems each team solved first. */
+  firstSolves: number[];
+  /** Problems each team solved. */
+  solved: number[];
+}
+
 /** Whether the finalized team earns a pause of its own. */
 export function earnsAward(
   step: Extract<ResolverStep, { kind: 'finalize' }>,
-  firstSolves: number,
+  tally: Tally,
   options: PresentationOptions,
 ): boolean {
+  const solved = tally.solved[step.team];
   return (
-    step.rank === 1 ||
-    medalFor(step.rank, options.medals) !== null ||
-    (options.honourFirstSolves && firstSolves > 0)
+    (step.rank === 1 && solved > 0) ||
+    medalFor(step.rank, solved, options.medals) !== null ||
+    (options.honourFirstSolves && tally.firstSolves[step.team] > 0)
   );
 }
 
 /**
- * The presenter's beats over `steps`. `firstSolves[team]` counts the
- * problems a team solved first (`finalFirstSolves`): a team is finalized
- * only once its cells are final.
+ * The presenter's beats over `steps`. A team is finalized only once its
+ * cells are final, so `tally` (`finalTally`) holds for it.
  */
 export function buildBeats(
   steps: ResolverStep[],
-  firstSolves: number[],
+  tally: Tally,
   options: PresentationOptions,
 ): Beat[] {
   const beats: Beat[] = [];
@@ -210,7 +230,7 @@ export function buildBeats(
       beats.push({ kind: 'arm', step: i }, { kind: 'resolve', step: i });
     } else {
       beats.push({ kind: 'finalize', step: i });
-      if (earnsAward(step, firstSolves[step.team], options)) {
+      if (earnsAward(step, tally, options)) {
         beats.push({ kind: 'award', step: i });
       }
     }
@@ -219,20 +239,71 @@ export function buildBeats(
 }
 
 /**
- * How many problems each team solved first on the final board, from the
- * steps: a first solve is set either on the frozen board or by a reveal.
+ * What each team ends with on the final board, from the steps: a cell is
+ * set either on the frozen board or by a reveal.
  */
-export function finalFirstSolves(data: ResolverResponse): number[] {
-  const counts = data.teams.map(() => 0);
+export function finalTally(data: ResolverResponse): Tally {
   const cells = data.teams.map(() => [] as (ProblemCell | null)[]);
   for (const row of data.initial) cells[row.team] = [...row.cells];
   for (const step of data.steps) {
     if (step.kind === 'reveal') cells[step.team][step.problem] = step.cell;
   }
-  cells.forEach((row, team) => {
-    counts[team] = row.filter((c) => c?.solved && c.first_solve).length;
+  return {
+    firstSolves: cells.map(
+      (row) => row.filter((c) => c?.solved && c.first_solve).length,
+    ),
+    solved: cells.map((row) => row.filter((c) => c?.solved).length),
+  };
+}
+
+/**
+ * A point of the ceremony that outlives its beats: the step and what the
+ * beat did with it. Beats come and go with the options (an award pause),
+ * steps do not.
+ */
+export type Spot =
+  | { at: 'start' }
+  | { at: 'end' }
+  | { at: 'beat'; step: number; kind: Beat['kind'] };
+
+export function spotOf(beats: Beat[], index: number): Spot {
+  if (index < 0) return { at: 'start' };
+  if (index >= beats.length) return { at: 'end' };
+  return { at: 'beat', step: beats[index].step, kind: beats[index].kind };
+}
+
+/**
+ * The beat to rest on to resume at `spot`: never past what was shown. An
+ * armed cell rests before its arm, so the next press opens it again, and a
+ * beat the options no longer have rests on the last beat before it.
+ */
+export function restingBeat(beats: Beat[], spot: Spot): number {
+  if (spot.at === 'start') return -1;
+  if (spot.at === 'end') return beats.length;
+  const exact = beats.findIndex(
+    (b) => b.step === spot.step && b.kind === spot.kind,
+  );
+  if (exact >= 0) return spot.kind === 'arm' ? exact - 1 : exact;
+  let last = -1;
+  beats.forEach((b, i) => {
+    if (b.step <= spot.step) last = i;
   });
-  return counts;
+  return last;
+}
+
+/**
+ * Tells ceremonies apart: a rejudge that keeps the number of steps but
+ * changes them is another ceremony.
+ */
+export function boardFingerprint(data: ResolverResponse): string {
+  const text = JSON.stringify([data.frozen_since_ms, data.initial, data.steps]);
+  // FNV-1a, 32 bits: a checksum, not a secret.
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return `${data.teams.length}:${data.steps.length}:${(hash >>> 0).toString(16)}`;
 }
 
 /** Steps applied while beat `index` shows (-1: none; past the end: all). */

@@ -2,7 +2,7 @@
 // accidental exit resumes it. Keyed by the contest and the ceremony it was
 // for: a board that changed (a rejudge, a moved freeze) starts afresh.
 
-import type { Medals } from './board.ts';
+import type { Medals, Spot } from './board.ts';
 
 export interface PresentationSettings {
   medals: Medals;
@@ -13,8 +13,8 @@ export interface PresentationSettings {
 
 export interface Progress {
   fingerprint: string;
-  /** The beat last shown (-1: the frozen board). */
-  beat: number;
+  /** The point of the ceremony last shown. */
+  spot: Spot;
   options: PresentationSettings;
 }
 

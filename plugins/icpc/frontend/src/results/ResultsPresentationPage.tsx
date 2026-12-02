@@ -20,14 +20,17 @@ import { useRevealFinalBoard } from '../hooks/useRevealFinalBoard';
 import { AudienceScreen } from './AudienceScreen';
 import {
   beatAbove,
+  boardFingerprint,
   buildBeats,
-  finalFirstSolves,
   finalStandings,
+  finalTally,
   medalFor,
   MEDALS,
   type Medals,
   pendingCells,
   type ResolverResponse,
+  restingBeat,
+  spotOf,
 } from './board';
 import { PRESENTATION_ROUTE, scoreboardPath } from './links';
 import { PresenterConsole } from './PresenterConsole';
@@ -115,6 +118,8 @@ function Presentation({
     options: PresentationSettings;
     mode: Mode;
   } | null>(null);
+  // The setup reads saved progress afresh after each presentation.
+  const [round, setRound] = useState(0);
   const resolver = useQuery({
     queryKey: ['icpc-resolver', contestId],
     queryFn: () => api.getResolver(contestId),
@@ -178,6 +183,7 @@ function Presentation({
     );
     body = (
       <Setup
+        key={round}
         contestId={contestId}
         data={data}
         refreshing={resolver.isFetching}
@@ -224,16 +230,16 @@ function Presentation({
           startBeat={presenting.beat}
           options={presenting.options}
           mode={presenting.mode}
-          onExit={() => setPresenting(null)}
+          onExit={() => {
+            setPresenting(null);
+            setRound((r) => r + 1);
+          }}
           onPublish={publish}
         />
       )}
     </div>
   );
 }
-
-const fingerprint = (data: ResolverResponse) =>
-  `${data.frozen_since_ms}:${data.teams.length}:${data.steps.length}`;
 
 function defaultOptions(teams: number): PresentationSettings {
   const each = teams >= 24 ? 4 : Math.max(1, Math.floor(teams / 6));
@@ -249,18 +255,34 @@ function defaultOptions(teams: number): PresentationSettings {
 const audienceWindowName = (contestId: number) =>
   `icpc-results-audience-${contestId}`;
 
-/** Opens (or brings back) the audience screen; false if the browser refused. */
+/**
+ * Opens the audience screen, or brings back the one already open without
+ * reloading it, so the projector never blinks mid-ceremony. False if the
+ * browser refused the window.
+ */
 function openAudienceScreen(contestId: number): boolean {
-  const url = new URL(window.location.href);
-  url.search = '';
-  url.searchParams.set(AUDIENCE_PARAM, AUDIENCE_VALUE);
+  // An empty address finds the window by its name and leaves it as it is;
+  // only a window just created is still blank and needs the page.
   const opened = window.open(
-    url.toString(),
+    '',
     audienceWindowName(contestId),
     'popup,width=1280,height=720',
   );
-  opened?.focus();
-  return opened !== null;
+  if (!opened) return false;
+  let blank = true;
+  try {
+    blank = opened.location.href === 'about:blank';
+  } catch {
+    // A window on another origin is not ours to read: replace it.
+  }
+  if (blank) {
+    const url = new URL(window.location.href);
+    url.search = '';
+    url.searchParams.set(AUDIENCE_PARAM, AUDIENCE_VALUE);
+    opened.location.href = url.toString();
+  }
+  opened.focus();
+  return true;
 }
 
 function Setup({
@@ -278,20 +300,23 @@ function Setup({
 }) {
   const { t } = useTranslation();
   const teams = data.teams.length;
-  const saved = loadProgress(contestId, fingerprint(data));
+  const fingerprint = useMemo(() => boardFingerprint(data), [data]);
+  const [saved, setSaved] = useState(() =>
+    loadProgress(contestId, fingerprint),
+  );
   const [options, setOptions] = useState(
     () => saved?.options ?? defaultOptions(teams),
   );
   const [blocked, setBlocked] = useState(false);
-  const firstSolves = useMemo(() => finalFirstSolves(data), [data]);
+  const tally = useMemo(() => finalTally(data), [data]);
   const standings = useMemo(() => finalStandings(data), [data]);
 
   const update = (patch: Partial<PresentationSettings>) => {
     const nextOptions = { ...options, ...patch };
     setOptions(nextOptions);
     saveProgress(contestId, {
-      fingerprint: fingerprint(data),
-      beat: saved?.beat ?? -1,
+      fingerprint,
+      spot: saved?.spot ?? { at: 'start' },
       options: nextOptions,
     });
   };
@@ -306,10 +331,10 @@ function Setup({
       return;
     }
     setBlocked(false);
+    const beats = buildBeats(data.steps, tally, options);
     if (from === 'saved' && saved) {
-      onPresent(saved.beat, saved.options, mode);
+      onPresent(restingBeat(beats, saved.spot), options, mode);
     } else {
-      const beats = buildBeats(data.steps, firstSolves, options);
       // Start just before the cursor reaches the first place shown live.
       onPresent(
         beatAbove(beats, data.steps, options.startAt) - 1,
@@ -319,7 +344,7 @@ function Setup({
     }
     if (mode === 'single') enterFullscreen();
   };
-  const resumable = saved !== null && saved.beat >= 0;
+  const resumable = saved !== null && saved.spot.at !== 'start';
 
   return (
     <div className="space-y-6">
@@ -446,11 +471,11 @@ function Setup({
                 className="w-full pt-1 text-center text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
                 onClick={() => {
                   saveProgress(contestId, {
-                    fingerprint: fingerprint(data),
-                    beat: -1,
+                    fingerprint,
+                    spot: { at: 'start' },
                     options,
                   });
-                  begin('console', 'start');
+                  setSaved(null);
                 }}
               >
                 {t('icpc.results.present.restart')}
@@ -563,7 +588,7 @@ function StandingsPreview({
                       name={data.teams[row.team].display_name}
                       username={data.teams[row.team].username}
                       rank={row.rank}
-                      medal={medalFor(row.rank, medals)}
+                      medal={medalFor(row.rank, row.score.solved, medals)}
                       solved={row.score.solved}
                       penalty={row.score.penalty}
                       climbed={row.frozenPosition - row.position}
@@ -644,9 +669,7 @@ function StandingRow({
             'py-1.5 pr-3 text-right font-mono text-xs tabular-nums',
             climbed > 0
               ? 'text-emerald-700 dark:text-emerald-400'
-              : climbed < 0
-                ? 'text-muted-foreground'
-                : 'text-muted-foreground',
+              : 'text-muted-foreground',
           )}
         >
           {climbed > 0
@@ -686,17 +709,18 @@ function PresentationStage({
   onPublish: () => void;
 }) {
   const beats = useMemo(
-    () => buildBeats(data.steps, finalFirstSolves(data), options),
+    () => buildBeats(data.steps, finalTally(data), options),
     [data, options],
   );
+  const fingerprint = useMemo(() => boardFingerprint(data), [data]);
   const onBeat = useCallback(
     (beat: number) =>
       saveProgress(contestId, {
-        fingerprint: fingerprint(data),
-        beat,
+        fingerprint,
+        spot: spotOf(beats, beat),
         options,
       }),
-    [contestId, data, options],
+    [contestId, fingerprint, beats, options],
   );
   const exit = () => {
     if (document.fullscreenElement) void document.exitFullscreen();

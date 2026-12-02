@@ -5,15 +5,18 @@ import {
   appliedAt,
   beatAbove,
   beatOfTeam,
+  boardFingerprint,
   buildBeats,
   createBoard,
   displayRanks,
-  finalFirstSolves,
   finalStandings,
+  finalTally,
   medalFor,
   pendingCells,
   type ResolverResponse,
+  restingBeat,
   seek,
+  spotOf,
 } from './board.ts';
 
 const team = (i: number) => ({
@@ -115,9 +118,10 @@ test('equal scores show a shared rank and the next rank skips', () => {
 });
 
 test('every reveal is two presses, and medal teams earn an award beat', () => {
-  const firstSolves = finalFirstSolves(DATA);
-  assert.deepEqual(firstSolves, [1, 0, 1]);
-  const beats = buildBeats(DATA.steps, firstSolves, {
+  const tally = finalTally(DATA);
+  assert.deepEqual(tally.firstSolves, [1, 0, 1]);
+  assert.deepEqual(tally.solved, [1, 0, 1]);
+  const beats = buildBeats(DATA.steps, tally, {
     medals: { gold: 1, silver: 0, bronze: 0 },
     honourFirstSolves: false,
   });
@@ -140,7 +144,7 @@ test('every reveal is two presses, and medal teams earn an award beat', () => {
   assert.equal(appliedAt(beats, -1, DATA.steps.length), 0);
   assert.equal(appliedAt(beats, beats.length, DATA.steps.length), 5);
 
-  const honoured = buildBeats(DATA.steps, firstSolves, {
+  const honoured = buildBeats(DATA.steps, tally, {
     medals: { gold: 1, silver: 0, bronze: 0 },
     honourFirstSolves: true,
   });
@@ -148,7 +152,7 @@ test('every reveal is two presses, and medal teams earn an award beat', () => {
 });
 
 test('a presentation can start above a position, or at a team', () => {
-  const beats = buildBeats(DATA.steps, [0, 0, 0], {
+  const beats = buildBeats(DATA.steps, finalTally(DATA), {
     medals: { gold: 0, silver: 0, bronze: 0 },
     honourFirstSolves: false,
   });
@@ -162,10 +166,12 @@ test('a presentation can start above a position, or at a team', () => {
 
 test('medals follow the final rank', () => {
   const medals = { gold: 1, silver: 2, bronze: 1 };
-  assert.equal(medalFor(1, medals), 'gold');
-  assert.equal(medalFor(3, medals), 'silver');
-  assert.equal(medalFor(4, medals), 'bronze');
-  assert.equal(medalFor(5, medals), null);
+  assert.equal(medalFor(1, 3, medals), 'gold');
+  assert.equal(medalFor(3, 3, medals), 'silver');
+  assert.equal(medalFor(4, 1, medals), 'bronze');
+  assert.equal(medalFor(5, 1, medals), null);
+  // A team that solved nothing earns no medal, whatever its rank.
+  assert.equal(medalFor(1, 0, medals), null);
 });
 
 test('pending cells are counted per cell and per team', () => {
@@ -182,4 +188,88 @@ test('the final standings are where the ceremony ends', () => {
       [1, 3, 1],
     ],
   );
+});
+
+// Two teams tied on nothing: a has a pending cell, b has none, so b is
+// finalized first, below a.
+const TIED: ResolverResponse = {
+  ...DATA,
+  problem_labels: ['A'],
+  teams: [team(0), team(1)],
+  initial: [
+    {
+      team: 0,
+      score: { solved: 0, penalty: 0 },
+      cells: [{ attempts: 0, solved: false, pending: 1 }],
+    },
+    { team: 1, score: { solved: 0, penalty: 0 }, cells: [null] },
+  ],
+  steps: [
+    { kind: 'finalize', team: 1, position: 1, rank: 2 },
+    {
+      kind: 'reveal',
+      team: 0,
+      problem: 0,
+      from: 0,
+      to: 0,
+      cell: { attempts: 1, solved: true, time: 10, penalty: 10 },
+      score: { solved: 1, penalty: 10 },
+    },
+    { kind: 'finalize', team: 0, position: 0, rank: 1 },
+  ],
+};
+
+test('a finalized team shows its final rank, even tied with a pending one', () => {
+  const board = createBoard(TIED);
+  seek(board, TIED.steps, 1);
+  assert.deepEqual(displayRanks(board), [1, 2]);
+});
+
+test('a board where nobody solved anything honours nobody', () => {
+  const nobody: ResolverResponse = {
+    ...TIED,
+    initial: TIED.initial.map((row) => ({ ...row, cells: [null] })),
+    steps: [
+      { kind: 'finalize', team: 1, position: 1, rank: 1 },
+      { kind: 'finalize', team: 0, position: 0, rank: 1 },
+    ],
+  };
+  const beats = buildBeats(nobody.steps, finalTally(nobody), {
+    medals: { gold: 4, silver: 4, bronze: 4 },
+    honourFirstSolves: true,
+  });
+  assert.ok(beats.every((b) => b.kind !== 'award'));
+});
+
+test('saved progress lands on what was shown, whatever the options became', () => {
+  const tally = finalTally(DATA);
+  const honour = buildBeats(DATA.steps, tally, {
+    medals: { gold: 1, silver: 1, bronze: 0 },
+    honourFirstSolves: true,
+  });
+  const plain = buildBeats(DATA.steps, tally, {
+    medals: { gold: 0, silver: 0, bronze: 0 },
+    honourFirstSolves: false,
+  });
+  // The award of team 2 (step 3) is gone without the options: rest on its
+  // finalize, never past it.
+  const award = honour.findIndex((b) => b.kind === 'award' && b.step === 3);
+  assert.deepEqual(plain[restingBeat(plain, spotOf(honour, award))], {
+    kind: 'finalize',
+    step: 3,
+  });
+  // An armed cell rests before the arm, so the next press opens it again.
+  assert.equal(restingBeat(plain, spotOf(plain, 0)), -1);
+  assert.equal(restingBeat(plain, spotOf(plain, 1)), 1);
+  assert.equal(restingBeat(plain, spotOf(plain, -1)), -1);
+  assert.equal(restingBeat(plain, spotOf(plain, plain.length)), plain.length);
+});
+
+test('the fingerprint tells two ceremonies apart by their steps', () => {
+  const swapped = {
+    ...DATA,
+    steps: [DATA.steps[1], DATA.steps[0], ...DATA.steps.slice(2)],
+  };
+  assert.notEqual(boardFingerprint(DATA), boardFingerprint(swapped));
+  assert.equal(boardFingerprint(DATA), boardFingerprint({ ...DATA }));
 });
