@@ -48,7 +48,7 @@ just build-plugin plugins/codelink-bracket --install
 | **Advancement Places**（`advancement_slots`） | 16 | 直接晋级与补位合计的晋级名额数。 |
 | **Scoreboard Refresh Interval**（`scoreboard_refresh_seconds`） | 5 | 榜单自动刷新间隔，单位为秒。设为 0 时只能手动刷新。 |
 
-添加 20 道题目。在每道比赛题目的 **Configure** 对话框中，选择 `codelink-qualifier` 插件的 `problem` 配置。**Points per Scoring Slot**（`points`）默认为 1，只接受 1 或 2。将其中四道题设为 2 分，其余十六道题保持 1 分。分值属于当前比赛，同一道题在其他比赛中可以使用不同分值。
+添加 20 道题目。在每道比赛题目的 **本比赛中的设置** 对话框中，选择 `codelink-qualifier` 插件的 `problem` 配置。**Points per Scoring Slot**（`points`）默认为 1，只接受 1 或 2。将其中四道题设为 2 分，其余十六道题保持 1 分。分值属于当前比赛，同一道题在其他比赛中可以使用不同分值。
 
 每题名额数、晋级积分和晋级名额数的取值范围为 1～1000，预期题数为 0～1000，刷新间隔为 0～3600，均为整数。预期题数只用于显示提示，不会强制要求题目数量或各分值的题目数量。
 

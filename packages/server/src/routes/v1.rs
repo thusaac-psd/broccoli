@@ -117,6 +117,7 @@ fn plugin_global_config_routes() -> OpenApiRouter<AppState> {
             handlers::plugin_config::upsert_plugin_global_config,
             handlers::plugin_config::delete_plugin_global_config,
         ))
+        .body_limit(handlers::plugin_config::config_body_limit())
 }
 
 fn config_upload_routes() -> OpenApiRouter<AppState> {
@@ -356,6 +357,7 @@ fn problem_config_routes() -> OpenApiRouter<AppState> {
             handlers::plugin_config::upsert_problem_config,
             handlers::plugin_config::delete_problem_config,
         ))
+        .body_limit(handlers::plugin_config::config_body_limit())
 }
 
 fn contest_config_routes() -> OpenApiRouter<AppState> {
@@ -370,6 +372,7 @@ fn contest_config_routes() -> OpenApiRouter<AppState> {
             handlers::plugin_config::upsert_contest_config,
             handlers::plugin_config::delete_contest_config,
         ))
+        .body_limit(handlers::plugin_config::config_body_limit())
 }
 
 fn contest_problem_config_routes() -> OpenApiRouter<AppState> {
@@ -385,6 +388,7 @@ fn contest_problem_config_routes() -> OpenApiRouter<AppState> {
             handlers::plugin_config::upsert_contest_problem_config,
             handlers::plugin_config::delete_contest_problem_config,
         ))
+        .body_limit(handlers::plugin_config::config_body_limit())
 }
 
 fn code_run_routes() -> OpenApiRouter<AppState> {

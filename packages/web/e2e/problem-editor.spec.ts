@@ -188,7 +188,7 @@ test('the editor shows each setting judging reads and where it comes from', asyn
     'Compiler flags—Default',
     'ModeSafeServer-wide',
   ]);
-  await expect(limits.getByText('Off for this problem')).toHaveCount(0);
+  await expect(limits.getByText('Not running for this problem')).toHaveCount(0);
 
   // A plugin this server does not serve says why, naming it.
   const unserved = page.getByRole('region', { name: 'zeta-tools › archive' });
@@ -208,7 +208,7 @@ test('a plugin switched off for the problem says so', async ({ page }) => {
   await expect(
     page
       .getByRole('region', { name: 'compiler › Limits' })
-      .getByText('Off for this problem'),
+      .getByText('Not running for this problem'),
   ).toBeVisible();
 });
 
@@ -358,9 +358,25 @@ test("a plugin's file input lists its files and takes new ones", async ({
   await dialog.getByRole('button', { name: 'New file' }).click();
   const name = dialog.getByRole('textbox', { name: 'File name' });
   await expect(name).toHaveValue('untitled.txt');
-  await name.fill('testlib.h');
+  // Typing goes on through a name another file holds.
+  await name.fill('');
+  await name.pressSequentially('testlib.h');
   await expect(dialog.getByText('Name already in use')).toBeVisible();
+  await name.pressSequentially('pp');
+  await expect(name).toHaveValue('testlib.hpp');
+  await expect(dialog.getByText('Name already in use')).toBeHidden();
   await name.fill('notes.txt');
+  // Left on a taken name, the file keeps the name it had.
+  await name.fill('checker.cpp');
+  await name.blur();
+  await expect(name).toHaveValue('notes.txt');
+  // A binary is not taken as text.
+  await dialog.locator('input[type=file]').setInputFiles({
+    name: 'a.out',
+    mimeType: 'application/octet-stream',
+    buffer: Buffer.from([0x7f, 0x45, 0x4c, 0x46, 0x00, 0x01]),
+  });
+  await expect(dialog.getByText("Couldn't read a.out as text.")).toBeVisible();
   await dialog
     .getByRole('textbox', { name: 'Content of notes.txt' })
     .fill('line one\nline two');

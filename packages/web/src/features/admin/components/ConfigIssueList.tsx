@@ -58,7 +58,7 @@ export function ConfigIssueList({
           })
         : t('admin.configIssues.inContest', {
             config,
-            contest: issue.contest_title ?? '',
+            contest: issue.contest_title ?? `#${issue.contest_id}`,
           });
     }
     return t('admin.configIssues.onProblem', { config });

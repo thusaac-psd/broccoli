@@ -5,9 +5,18 @@ import {
 } from '@broccoli/web-sdk/api';
 import { useAsyncSubmit } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { Button } from '@broccoli/web-sdk/ui';
+import {
+  Button,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@broccoli/web-sdk/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { type ReactNode, useEffect, useState } from 'react';
+import { useBlocker } from 'react-router';
 import { toast } from 'sonner';
 
 import { RecordLoader } from '@/components/RecordLoader';
@@ -210,6 +219,25 @@ function StatementForm({
     invalidateReadiness(queryClient);
   }
 
+  // Leaving with edits not saved asks first; the page and the tab are
+  // left, never just a section.
+  const dirty =
+    JSON.stringify(problemRequestBody(saved)) !==
+    JSON.stringify(problemRequestBody(formData));
+  const blocker = useBlocker(
+    ({ currentLocation, nextLocation }) =>
+      dirty &&
+      !saving.submitting &&
+      (currentLocation.pathname !== nextLocation.pathname ||
+        currentLocation.search !== nextLocation.search),
+  );
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty]);
+
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     const problem = problemFormProblem(formData);
@@ -235,6 +263,29 @@ function StatementForm({
       >
         {saving.submitting ? t('admin.saving') : t('admin.save')}
       </Button>
+      <Dialog
+        open={blocker.state === 'blocked'}
+        onOpenChange={(open) => {
+          if (!open && blocker.state === 'blocked') blocker.reset();
+        }}
+      >
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>{t('admin.editor.unsaved.title')}</DialogTitle>
+            <DialogDescription>
+              {t('admin.editor.unsaved.description')}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => blocker.reset?.()}>
+              {t('admin.editor.unsaved.stay')}
+            </Button>
+            <Button variant="destructive" onClick={() => blocker.proceed?.()}>
+              {t('admin.editor.unsaved.leave')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </form>
   );
 }

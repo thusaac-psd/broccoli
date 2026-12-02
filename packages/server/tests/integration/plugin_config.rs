@@ -2347,3 +2347,28 @@ mod issue_names {
         }
     }
 }
+
+mod body_limit {
+    use super::*;
+
+    /// A config is read whole before it is checked, and holds text files
+    /// as well as settings: a few megabytes of sources reach the checks
+    /// instead of being cut off as too large.
+    #[tokio::test]
+    async fn a_config_of_a_few_megabytes_reaches_its_checks() {
+        let app = TestApp::spawn().await;
+        let admin = app
+            .create_user_with_role("cfg_big_admin", "password123", "admin")
+            .await;
+        let problem_id = app.create_problem(&admin, "Big config").await;
+        let source = "x".repeat(3 * 1024 * 1024);
+        let res = app
+            .put_with_token(
+                &routes::problem_config_ns(problem_id, "no-such-plugin", "files"),
+                &json!({ "config": { "files": [{ "filename": "a.cpp", "content": source }] } }),
+                &admin,
+            )
+            .await;
+        assert_ne!(res.status, 413, "{}", res.text);
+    }
+}

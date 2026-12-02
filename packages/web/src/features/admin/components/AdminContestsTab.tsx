@@ -373,6 +373,8 @@ function ContestForm({
       isEdit ? t('toast.contest.updated') : t('toast.contest.created'),
     );
     refetch();
+    // A new contest type changes what the contest needs to run.
+    invalidateReadiness(queryClient);
   }
 
   function handleSubmit(e: React.FormEvent) {
