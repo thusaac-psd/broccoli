@@ -711,7 +711,7 @@ pub async fn resolve_clarification(
     operation_id = "claimClarification",
     summary = "Claim a question to answer it, or release it",
     description = "Requires `contest:manage` permission. A claim tells the other judges who is answering, so two do not answer the same question; \
-                   claiming a question another judge holds takes it over. A judge's reply, or resolving the thread, releases the claim.",
+                   claiming a question another judge holds takes it over, and a release clears only the caller's own claim. Only an unresolved question can be claimed. A judge's reply, or resolving the thread, releases the claim.",
     params(
         ("id" = i32, Path, description = "Contest ID"),
         ("clarification_id" = i32, Path, description = "Clarification ID"),
@@ -719,6 +719,7 @@ pub async fn resolve_clarification(
     request_body = ClaimClarificationRequest,
     responses(
         (status = 200, description = "Claim updated", body = ClarificationResponse),
+        (status = 400, description = "Only an unresolved question can be claimed (VALIDATION_ERROR)", body = ErrorBody),
         (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
         (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
         (status = 404, description = "Clarification not found (NOT_FOUND)", body = ErrorBody),
@@ -745,17 +746,47 @@ pub async fn claim_clarification(
     )
     .await?;
 
+    if payload.claimed && (existing.clarification_type != "question" || existing.resolved) {
+        return Err(AppError::Validation(
+            "Only an unresolved question can be claimed".into(),
+        ));
+    }
+
     let now = state.clock.now();
-    let mut active: clarification::ActiveModel = existing.into();
-    if payload.claimed {
+    // A release clears only the caller's own claim: a judge who leaves a
+    // question another judge has since taken over leaves that claim alone.
+    // The condition is in the UPDATE, so a takeover that lands meanwhile is
+    // never overwritten.
+    let model = if payload.claimed {
+        let mut active: clarification::ActiveModel = existing.into();
         active.claimed_by = Set(Some(auth_user.user_id));
         active.claimed_at = Set(Some(now));
+        active.updated_at = Set(now);
+        active.update(&state.db).await?
     } else {
-        active.claimed_by = Set(None);
-        active.claimed_at = Set(None);
-    }
-    active.updated_at = Set(now);
-    let model = active.update(&state.db).await?;
+        clarification::Entity::update_many()
+            .col_expr(
+                clarification::Column::ClaimedBy,
+                Expr::value(Option::<i32>::None),
+            )
+            .col_expr(
+                clarification::Column::ClaimedAt,
+                Expr::value(Option::<sea_orm::prelude::DateTimeUtc>::None),
+            )
+            .col_expr(clarification::Column::UpdatedAt, Expr::value(now))
+            .filter(clarification::Column::Id.eq(clarification_id))
+            .filter(clarification::Column::ClaimedBy.eq(auth_user.user_id))
+            .exec(&state.db)
+            .await?;
+        find_active_child::<contest::Entity, clarification::Entity, _, _>(
+            &state.db,
+            clarification::Column::ContestId,
+            contest_id,
+            clarification_id,
+            "Clarification",
+        )
+        .await?
+    };
 
     Ok(Json(
         render_written(&state, &kernel, &auth_user, model).await?,
@@ -850,7 +881,7 @@ pub async fn answer_clarifications(
         )
         .col_expr(
             clarification::Column::ClaimedAt,
-            Expr::value(Option::<chrono::DateTime<chrono::Utc>>::None),
+            Expr::value(Option::<sea_orm::prelude::DateTimeUtc>::None),
         );
     if payload.resolve {
         update = update
@@ -964,9 +995,16 @@ pub async fn create_clarification_template(
     auth_user.require_permission(perm::CONTEST_MANAGE)?;
     validate_template(&payload)?;
     find_contest(&state.db, contest_id).await?;
+    // The count and the insert share a transaction holding the contest row,
+    // so two judges saving at once cannot both pass the cap.
+    let txn = state.db.begin().await?;
+    contest::Entity::find_by_id(contest_id)
+        .lock_exclusive()
+        .one(&txn)
+        .await?;
     let kept = clarification_template::Entity::find()
         .filter(clarification_template::Column::ContestId.eq(contest_id))
-        .count(&state.db)
+        .count(&txn)
         .await?;
     if kept >= TEMPLATES_MAX {
         return Err(AppError::Validation(format!(
@@ -981,8 +1019,9 @@ pub async fn create_clarification_template(
         created_at: Set(state.clock.now()),
         ..Default::default()
     }
-    .insert(&state.db)
+    .insert(&txn)
     .await?;
+    txn.commit().await?;
     Ok((StatusCode::CREATED, Json(template_response(model))))
 }
 

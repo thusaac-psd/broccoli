@@ -1059,6 +1059,71 @@ mod clarification_desk {
     }
 
     #[tokio::test]
+    async fn a_judge_releases_only_their_own_claim_and_claims_only_open_questions() {
+        let d = desk(1).await;
+        let other = d
+            .app
+            .create_user_with_role("admin2", "pass1234", "admin")
+            .await;
+        let q = ask(&d, 0, "Q?").await;
+        let claim = |token: &str, claimed: bool| {
+            let route = routes::contest_clarification_claim(d.cid, q);
+            let token = token.to_owned();
+            let app = &d.app;
+            async move {
+                app.post_with_token(&route, &json!({ "claimed": claimed }), &token)
+                    .await
+            }
+        };
+
+        assert_eq!(claim(&d.admin, true).await.status, 200);
+        let res = claim(&other, true).await;
+        assert_eq!(res.status, 200);
+        assert_eq!(res.body["claimed_by_name"], "admin2", "taking over");
+
+        // The first judge leaving the question must not wipe the claim the
+        // second one now holds.
+        let res = claim(&d.admin, false).await;
+        assert_eq!(res.status, 200);
+        assert_eq!(res.body["claimed_by_name"], "admin2");
+
+        let res = claim(&other, false).await;
+        assert_eq!(res.status, 200);
+        assert_eq!(res.body["claimed_by"], json!(null));
+
+        let res = d
+            .app
+            .post_with_token(
+                &routes::contest_clarification_resolve(d.cid, q),
+                &json!({ "resolved": true }),
+                &d.admin,
+            )
+            .await;
+        assert_eq!(res.status, 200);
+        let res = claim(&d.admin, true).await;
+        assert_eq!(res.status, 400, "a resolved question is not claimed");
+
+        let res = d
+            .app
+            .post_with_token(
+                &routes::contest_clarifications(d.cid),
+                &json!({ "content": "Note.", "clarification_type": "announcement" }),
+                &d.admin,
+            )
+            .await;
+        let note = res.id();
+        let res = d
+            .app
+            .post_with_token(
+                &routes::contest_clarification_claim(d.cid, note),
+                &json!({ "claimed": true }),
+                &d.admin,
+            )
+            .await;
+        assert_eq!(res.status, 400, "only a question is claimed");
+    }
+
+    #[tokio::test]
     async fn a_reply_resolves_only_for_staff_and_the_asker() {
         let d = desk(1).await;
         let u0_id = d.app.get_with_token(routes::ME, &d.users[0]).await.id();
