@@ -86,7 +86,7 @@ all at once. Open **Present results**, from the contest's admin actions or
 beside the reveal button on the standings page, once the contest has ended.
 The page previews the final standings, which only organizers see, so you can
 check them before the ceremony. Set the number of gold, silver and bronze
-medals and the place to start revealing live, and the preview shows both.
+medals and the place to start revealing live; the preview shows both.
 
 With a projector, choose **Open audience screen**. It opens a window that
 shows only the board: drag it to the projector and press **F** for full
