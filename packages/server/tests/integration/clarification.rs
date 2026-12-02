@@ -813,3 +813,335 @@ mod clarification_write_results {
         );
     }
 }
+
+/// What a judge needs to work through the queue: questions tagged with a
+/// problem, claims, one answer to many questions and shared canned replies.
+mod clarification_desk {
+    use super::*;
+
+    struct Desk {
+        app: TestApp,
+        admin: String,
+        cid: i32,
+        users: Vec<String>,
+    }
+
+    async fn desk(contestants: usize) -> Desk {
+        let app = TestApp::spawn().await;
+        let admin = app
+            .create_user_with_role("admin1", "pass1234", "admin")
+            .await;
+        let cid = app.create_contest(&admin, "C1", true, false).await;
+        let mut users = Vec::new();
+        for i in 0..contestants {
+            let user = app
+                .create_user_with_role(&format!("u{i}"), "pass1234", "contestant")
+                .await;
+            app.register_for_contest(cid, &user).await;
+            users.push(user);
+        }
+        Desk {
+            app,
+            admin,
+            cid,
+            users,
+        }
+    }
+
+    async fn ask(d: &Desk, user: usize, content: &str) -> i32 {
+        let res = d
+            .app
+            .post_with_token(
+                &routes::contest_clarifications(d.cid),
+                &json!({ "content": content, "clarification_type": "question" }),
+                &d.users[user],
+            )
+            .await;
+        assert_eq!(res.status, 201, "{:?}", res.body);
+        res.id()
+    }
+
+    async fn list(d: &Desk, token: &str) -> Vec<serde_json::Value> {
+        let res = d
+            .app
+            .get_with_token(&routes::contest_clarifications(d.cid), token)
+            .await;
+        assert_eq!(res.status, 200);
+        res.body["data"].as_array().cloned().unwrap_or_default()
+    }
+
+    fn find(rows: &[serde_json::Value], id: i32) -> Option<&serde_json::Value> {
+        rows.iter().find(|r| r["id"] == id)
+    }
+
+    #[tokio::test]
+    async fn a_question_names_a_problem_of_its_own_contest_only() {
+        let d = desk(1).await;
+        let pid = d.app.create_problem(&d.admin, "P1").await;
+        d.app.add_problem_to_contest(d.cid, pid, &d.admin).await;
+        let elsewhere = d.app.create_problem(&d.admin, "P2").await;
+
+        let res = d
+            .app
+            .post_with_token(
+                &routes::contest_clarifications(d.cid),
+                &json!({ "content": "Is N >= 1?", "clarification_type": "question", "problem_id": pid }),
+                &d.users[0],
+            )
+            .await;
+        assert_eq!(res.status, 201);
+        assert_eq!(res.body["problem_id"], pid);
+
+        let res = d
+            .app
+            .post_with_token(
+                &routes::contest_clarifications(d.cid),
+                &json!({ "content": "And here?", "clarification_type": "question", "problem_id": elsewhere }),
+                &d.users[0],
+            )
+            .await;
+        assert_eq!(res.status, 404);
+
+        let general = ask(&d, 0, "When does it end?").await;
+        let rows = list(&d, &d.users[0]).await;
+        assert_eq!(find(&rows, general).unwrap()["problem_id"], json!(null));
+    }
+
+    #[tokio::test]
+    async fn one_answer_goes_to_many_questions_and_is_published_once() {
+        let d = desk(3).await;
+        let first = ask(&d, 0, "Can N be 0?").await;
+        let second = ask(&d, 1, "Is N ever zero?").await;
+
+        let res = d
+            .app
+            .post_with_token(
+                &routes::contest_clarifications_answer(d.cid),
+                &json!({
+                    "clarification_ids": [second, first],
+                    "content": "No, N >= 1.",
+                    "publish": true,
+                    "resolve": true,
+                }),
+                &d.admin,
+            )
+            .await;
+        assert_eq!(res.status, 200, "{:?}", res.body);
+        let data = res.body["data"].as_array().unwrap();
+        assert_eq!(data.len(), 2);
+        assert_eq!(data[0]["id"], first, "earliest first");
+        assert_eq!(data[0]["is_public"], true);
+        assert_eq!(data[0]["replies"][0]["is_public"], true);
+        assert_eq!(data[1]["is_public"], false);
+        assert_eq!(data[1]["replies"][0]["is_public"], false);
+        assert!(data.iter().all(|r| r["resolved"] == true));
+        assert!(
+            data.iter()
+                .all(|r| r["replies"][0]["content"] == "No, N >= 1.")
+        );
+
+        // A bystander reads the answer once, under the earliest question.
+        let rows = list(&d, &d.users[2]).await;
+        assert!(find(&rows, first).is_some());
+        assert!(find(&rows, second).is_none());
+        // The second asker reads it under their own question as well.
+        let rows = list(&d, &d.users[1]).await;
+        assert_eq!(
+            find(&rows, second).unwrap()["replies"][0]["content"],
+            "No, N >= 1."
+        );
+    }
+
+    #[tokio::test]
+    async fn answering_many_is_for_staff_and_questions_of_this_contest() {
+        let d = desk(1).await;
+        let q = ask(&d, 0, "Q?").await;
+        let answer = |ids: serde_json::Value| json!({ "clarification_ids": ids, "content": "A.", "publish": false, "resolve": false });
+
+        let res = d
+            .app
+            .post_with_token(
+                &routes::contest_clarifications_answer(d.cid),
+                &answer(json!([q])),
+                &d.users[0],
+            )
+            .await;
+        assert_eq!(res.status, 403);
+
+        let other = d.app.create_contest(&d.admin, "C2", true, false).await;
+        let res = d
+            .app
+            .post_with_token(
+                &routes::contest_clarifications_answer(other),
+                &answer(json!([q])),
+                &d.admin,
+            )
+            .await;
+        assert_eq!(res.status, 404);
+
+        let ann = d
+            .app
+            .post_with_token(
+                &routes::contest_clarifications(d.cid),
+                &json!({ "content": "Hi all", "clarification_type": "announcement" }),
+                &d.admin,
+            )
+            .await
+            .id();
+        let res = d
+            .app
+            .post_with_token(
+                &routes::contest_clarifications_answer(d.cid),
+                &answer(json!([q, ann])),
+                &d.admin,
+            )
+            .await;
+        assert_eq!(res.status, 400);
+
+        let res = d
+            .app
+            .post_with_token(
+                &routes::contest_clarifications_answer(d.cid),
+                &answer(json!([])),
+                &d.admin,
+            )
+            .await;
+        assert_eq!(res.status, 400);
+
+        // Nothing was written by the refused requests.
+        let rows = list(&d, &d.admin).await;
+        assert_eq!(find(&rows, q).unwrap()["replies"], json!([]));
+    }
+
+    #[tokio::test]
+    async fn a_claim_shows_to_judges_only_and_a_judges_reply_releases_it() {
+        let d = desk(1).await;
+        let q = ask(&d, 0, "Q?").await;
+
+        let res = d
+            .app
+            .post_with_token(
+                &routes::contest_clarification_claim(d.cid, q),
+                &json!({ "claimed": true }),
+                &d.users[0],
+            )
+            .await;
+        assert_eq!(res.status, 403);
+
+        let res = d
+            .app
+            .post_with_token(
+                &routes::contest_clarification_claim(d.cid, q),
+                &json!({ "claimed": true }),
+                &d.admin,
+            )
+            .await;
+        assert_eq!(res.status, 200);
+        assert_eq!(res.body["claimed_by_name"], "admin1");
+
+        let rows = list(&d, &d.users[0]).await;
+        let mine = find(&rows, q).unwrap();
+        assert_eq!(mine["claimed_by"], json!(null));
+        assert_eq!(mine["claimed_by_name"], json!(null));
+
+        let res = d
+            .app
+            .post_with_token(
+                &routes::contest_clarification_reply(d.cid, q),
+                &json!({ "content": "Yes.", "is_public": false, "resolve": true }),
+                &d.admin,
+            )
+            .await;
+        assert_eq!(res.status, 200);
+        assert_eq!(res.body["claimed_by"], json!(null));
+        assert_eq!(res.body["resolved"], true);
+        assert_eq!(res.body["resolved_by_name"], "admin1");
+    }
+
+    #[tokio::test]
+    async fn a_reply_resolves_only_for_staff_and_the_asker() {
+        let d = desk(1).await;
+        let u0_id = d.app.get_with_token(routes::ME, &d.users[0]).await.id();
+        let dm = d
+            .app
+            .post_with_token(
+                &routes::contest_clarifications(d.cid),
+                &json!({ "content": "Please check your code", "clarification_type": "direct_message", "recipient_id": u0_id }),
+                &d.admin,
+            )
+            .await
+            .id();
+        let res = d
+            .app
+            .post_with_token(
+                &routes::contest_clarification_reply(d.cid, dm),
+                &json!({ "content": "Ok", "is_public": false, "resolve": true }),
+                &d.users[0],
+            )
+            .await;
+        assert_eq!(res.status, 200);
+        assert_eq!(res.body["resolved"], false, "a recipient does not resolve");
+
+        let q = ask(&d, 0, "Q?").await;
+        let res = d
+            .app
+            .post_with_token(
+                &routes::contest_clarification_reply(d.cid, q),
+                &json!({ "content": "Never mind", "is_public": false, "resolve": true }),
+                &d.users[0],
+            )
+            .await;
+        assert_eq!(res.status, 200);
+        assert_eq!(res.body["resolved"], true);
+    }
+
+    #[tokio::test]
+    async fn judges_share_a_contests_canned_replies() {
+        let d = desk(1).await;
+        let route = routes::contest_clarification_templates(d.cid);
+        let body = json!({ "title": "As stated", "content": "All constraints are as stated." });
+
+        let res = d.app.post_with_token(&route, &body, &d.users[0]).await;
+        assert_eq!(res.status, 403);
+        let res = d.app.get_with_token(&route, &d.users[0]).await;
+        assert_eq!(res.status, 403);
+
+        let res = d
+            .app
+            .post_with_token(&route, &json!({ "title": " ", "content": "x" }), &d.admin)
+            .await;
+        assert_eq!(res.status, 400);
+
+        let res = d.app.post_with_token(&route, &body, &d.admin).await;
+        assert_eq!(res.status, 201);
+        let tid = res.id();
+
+        let res = d.app.get_with_token(&route, &d.admin).await;
+        assert_eq!(res.status, 200);
+        assert_eq!(res.body["data"][0]["title"], "As stated");
+
+        let other = d.app.create_contest(&d.admin, "C2", true, false).await;
+        let res = d
+            .app
+            .delete_with_token(
+                &routes::contest_clarification_template(other, tid),
+                &d.admin,
+            )
+            .await;
+        assert_eq!(
+            res.status, 404,
+            "a template is deleted through its own contest"
+        );
+
+        let res = d
+            .app
+            .delete_with_token(
+                &routes::contest_clarification_template(d.cid, tid),
+                &d.admin,
+            )
+            .await;
+        assert_eq!(res.status, 204);
+        let res = d.app.get_with_token(&route, &d.admin).await;
+        assert_eq!(res.body["data"], json!([]));
+    }
+}

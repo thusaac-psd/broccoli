@@ -326,6 +326,22 @@ pub mod routes {
         )
     }
 
+    pub fn contest_clarification_claim(contest_id: i32, clar_id: i32) -> String {
+        format!("/api/v1/contests/{contest_id}/clarifications/{clar_id}/claim")
+    }
+
+    pub fn contest_clarifications_answer(contest_id: i32) -> String {
+        format!("/api/v1/contests/{contest_id}/clarifications/answer")
+    }
+
+    pub fn contest_clarification_templates(contest_id: i32) -> String {
+        format!("/api/v1/contests/{contest_id}/clarifications/templates")
+    }
+
+    pub fn contest_clarification_template(contest_id: i32, template_id: i32) -> String {
+        format!("/api/v1/contests/{contest_id}/clarifications/templates/{template_id}")
+    }
+
     pub fn contest_clarification_resolve(contest_id: i32, clar_id: i32) -> String {
         format!("/api/v1/contests/{contest_id}/clarifications/{clar_id}/resolve")
     }
