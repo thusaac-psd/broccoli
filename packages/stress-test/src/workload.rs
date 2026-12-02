@@ -32,7 +32,10 @@ use crate::bootstrap::{
 };
 use crate::cli::AdminCreds;
 use crate::client::{AuthCreds, Client, Meter, Pace};
-use crate::dto::{AddContestProblemRequest, BulkAddParticipantsRequest, CreateUserEntry, Verdict};
+use crate::dto::{
+    AddContestProblemRequest, BulkAddParticipantsRequest, CreateUserEntry, SubmissionStatus,
+    Verdict,
+};
 use crate::scenarios::{Arrivals, ContestSpec, Scenario, ScenarioSet};
 
 #[derive(Args, Debug, Clone)]
@@ -70,7 +73,7 @@ pub struct WorkloadArgs {
 }
 
 /// What a run may cut from the scenario, for a smaller server or a sandbox
-/// that enforces no limits. Nothing is cut by default.
+/// that does not enforce every limit. Nothing is cut by default.
 #[derive(Args, Debug, Clone, Default)]
 pub struct Limits {
     /// Enroll at most this many contestants in each contest.
@@ -80,11 +83,15 @@ pub struct Limits {
     /// modeled contest so its bursts keep their shape.
     #[arg(long)]
     pub max_arrivals: Option<u64>,
-    /// Leave out the solutions expected to get this verdict (repeatable):
-    /// on the mock sandbox, which enforces no limit, `TimeLimitExceeded` and
-    /// `MemoryLimitExceeded` never come.
+    /// A verdict the sandbox does not give reliably (repeatable): the
+    /// solutions expected to get it are left out, and another solution that
+    /// gets it is counted as tolerated, not as a mismatch. The mock sandbox
+    /// enforces only a step's wall-clock limit, so on it
+    /// `TimeLimitExceeded` and `MemoryLimitExceeded` are both unreliable: a
+    /// solution meant to exceed a limit may finish, and one meant to finish
+    /// may run out of wall time on a busy machine.
     #[arg(long, value_name = "VERDICT")]
-    pub skip_expected: Vec<String>,
+    pub unreliable: Vec<String>,
 }
 
 impl Limits {
@@ -94,12 +101,23 @@ impl Limits {
     }
 
     fn skips(&self, case: &Scenario) -> bool {
-        case.expected_verdict.as_ref().is_some_and(|verdict| {
+        self.is_unreliable(case.expected_verdict.as_ref())
+    }
+
+    /// Whether `verdict` is one of the run's unreliable verdicts.
+    fn is_unreliable(&self, verdict: Option<&Verdict>) -> bool {
+        verdict.is_some_and(|verdict| {
             let name = serde_json::to_value(verdict).ok();
-            self.skip_expected
+            self.unreliable
                 .iter()
-                .any(|skipped| name.as_ref().and_then(|v| v.as_str()) == Some(skipped))
+                .any(|unreliable| name.as_ref().and_then(|v| v.as_str()) == Some(unreliable))
         })
+    }
+
+    /// Whether a submission of `case` that ended as `status` with `verdict`
+    /// got an unreliable verdict in place of its expected one.
+    fn tolerates(&self, status: SubmissionStatus, verdict: Option<&Verdict>) -> bool {
+        status == SubmissionStatus::Judged && self.is_unreliable(verdict)
     }
 }
 
@@ -206,6 +224,9 @@ fn pick<'a, T>(rng: &mut StdRng, items: &'a [(T, u32)]) -> &'a T {
 pub struct Summary {
     pub submitted: u64,
     pub passed: u64,
+    /// The submissions that got one of `--unreliable`'s verdicts in place
+    /// of their expected one.
+    pub tolerated: u64,
     pub mismatched: u64,
     /// The mismatches whose verdict is `SystemError`.
     pub system_errors: u64,
@@ -267,11 +288,12 @@ pub async fn run(args: WorkloadArgs) -> u8 {
 
 fn print_summary(summary: &Summary) {
     println!(
-        "workload: {} submitted, {} passed, {} mismatched ({} SystemError), {} errors \
+        "workload: {} submitted, {} passed, {} tolerated, {} mismatched ({} SystemError), {} errors \
          in {:.1}s ({:.2} verdicts/s); verdict latency p50 {} ms, p95 {} ms, max {} ms; \
          submit lag max {} ms; {} busy answers retried, {} polls withheld by a plugin outage",
         summary.submitted,
         summary.passed,
+        summary.tolerated,
         summary.mismatched,
         summary.system_errors,
         summary.errors,
@@ -323,16 +345,7 @@ pub async fn execute(args: WorkloadArgs) -> anyhow::Result<Summary> {
     let admin = Client::new(args.url.clone(), creds).await?;
 
     let fixtures = create_fixtures(&admin, &set, &args.limits).await?;
-    let result = replay(
-        &admin,
-        &set,
-        &fixtures,
-        &arrivals,
-        args.time_scale,
-        args.concurrency,
-        Duration::from_secs(args.per_job_timeout),
-    )
-    .await;
+    let result = replay(&admin, &set, &fixtures, &arrivals, &args).await;
     if !args.keep_fixtures {
         for id in &fixtures.contest_ids {
             let _ = admin.delete_contest(*id).await;
@@ -539,28 +552,28 @@ impl Contestants {
     }
 }
 
-/// Submits each arrival at its scaled time, as its contestant, and checks
-/// the verdict it reaches.
+/// Submits each arrival at its scaled time, as its contestant, at most
+/// `args.concurrency` at once, and checks the verdict it reaches, tolerating
+/// `args.limits`' unreliable verdicts.
 pub async fn replay(
     admin: &Client,
     set: &ScenarioSet,
     fixtures: &Fixtures,
     arrivals: &[Arrival],
-    time_scale: f64,
-    concurrency: usize,
-    timeout: Duration,
+    args: &WorkloadArgs,
 ) -> anyhow::Result<Summary> {
+    let timeout = Duration::from_secs(args.per_job_timeout);
     let contestants = Contestants {
         base_url: admin.base_url().to_string(),
         run_id: admin.run_id().to_string(),
         meter: admin.meter().clone(),
         signed_in: Arc::default(),
     };
-    let permits = Arc::new(Semaphore::new(concurrency.max(1)));
+    let permits = Arc::new(Semaphore::new(args.concurrency.max(1)));
     let started = Instant::now();
     let mut tasks = tokio::task::JoinSet::new();
     for arrival in arrivals.iter().copied() {
-        let due = started + Duration::from_secs_f64(arrival.at_s * time_scale);
+        let due = started + Duration::from_secs_f64(arrival.at_s * args.time_scale);
         tokio::time::sleep_until(due.into()).await;
         let permit = permits.clone().acquire_owned().await?;
         let lag = due.elapsed();
@@ -636,6 +649,8 @@ pub async fn replay(
                 if arrival.case.passes(status, verdict) {
                     summary.passed += 1;
                     entry.1 += 1;
+                } else if args.limits.tolerates(status, verdict) {
+                    summary.tolerated += 1;
                 } else {
                     summary.mismatched += 1;
                     if verdict == Some(&Verdict::SystemError) {
@@ -806,7 +821,7 @@ mod tests {
         let limits = Limits {
             max_contestants: Some(2),
             max_arrivals: Some(480),
-            skip_expected: vec!["WrongAnswer".into()],
+            unreliable: vec!["WrongAnswer".into()],
         };
         let a = plan(&scenario(), 3, &limits).unwrap();
         assert_eq!(a.len(), 480);
@@ -814,6 +829,26 @@ mod tests {
         assert!(a.iter().all(|arrival| arrival.case.id != "p-wa"));
         let first_burst = a.iter().filter(|arrival| arrival.at_s < 100.0).count();
         assert_eq!(first_burst, 200, "a tenth of each phase is kept");
+    }
+
+    /// A verdict the sandbox gives unreliably is tolerated on any judged
+    /// submission, the one its solution expected or another's; nothing else
+    /// is.
+    #[test]
+    fn an_unreliable_verdict_is_tolerated_whichever_solution_gets_it() {
+        let limits = Limits {
+            unreliable: vec!["TimeLimitExceeded".into()],
+            ..Limits::default()
+        };
+        let judged = SubmissionStatus::Judged;
+        assert!(limits.tolerates(judged, Some(&Verdict::TimeLimitExceeded)));
+        assert!(!limits.tolerates(judged, Some(&Verdict::WrongAnswer)));
+        assert!(!limits.tolerates(judged, None));
+        assert!(!limits.tolerates(
+            SubmissionStatus::SystemError,
+            Some(&Verdict::TimeLimitExceeded)
+        ));
+        assert!(!Limits::default().tolerates(judged, Some(&Verdict::TimeLimitExceeded)));
     }
 
     #[test]

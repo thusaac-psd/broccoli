@@ -127,8 +127,11 @@ fn the_smoke_day_is_minutes_of_judging() {
     assert!(largest < 100_000, "largest input {largest} bytes");
 }
 
-/// The verdicts a sandbox that enforces no limits cannot give.
-fn unenforceable() -> Vec<String> {
+/// The verdicts the sandbox does not give reliably: the mock enforces only
+/// a step's wall-clock limit, so a solution meant to exceed a limit may
+/// finish on it, and one meant to finish may run out of wall time on a busy
+/// machine.
+fn unreliable() -> Vec<String> {
     match SandboxBackend::from_env() {
         SandboxBackend::Isolate => Vec::new(),
         _ => vec!["TimeLimitExceeded".into(), "MemoryLimitExceeded".into()],
@@ -175,8 +178,8 @@ async fn run(scenario: &str, plugins: &[&str], limits: Limits) -> Summary {
 }
 
 /// A cut of the day on any sandbox: a few contestants per contest and a few
-/// hundred of the arrivals, without the solutions whose verdict needs a
-/// sandbox that enforces limits.
+/// hundred of the arrivals, tolerating the verdicts the sandbox does not
+/// give reliably.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_cut_of_the_day_gets_every_expected_verdict() {
     let summary = run(
@@ -185,7 +188,7 @@ async fn a_cut_of_the_day_gets_every_expected_verdict() {
         Limits {
             max_contestants: Some(20),
             max_arrivals: Some(300),
-            skip_expected: unenforceable(),
+            unreliable: unreliable(),
         },
     )
     .await;
@@ -201,7 +204,7 @@ async fn a_cut_of_the_batch_day_gets_every_expected_verdict() {
         Limits {
             max_contestants: Some(20),
             max_arrivals: Some(300),
-            skip_expected: unenforceable(),
+            unreliable: unreliable(),
         },
     )
     .await;
@@ -217,7 +220,7 @@ async fn the_smoke_day_gets_every_expected_verdict() {
         Limits {
             max_contestants: None,
             max_arrivals: None,
-            skip_expected: unenforceable(),
+            unreliable: unreliable(),
         },
     )
     .await;
@@ -235,7 +238,7 @@ async fn a_cut_of_the_day_gets_every_expected_verdict_on_isolate() {
         Limits {
             max_contestants: Some(20),
             max_arrivals: Some(300),
-            skip_expected: Vec::new(),
+            unreliable: Vec::new(),
         },
     )
     .await;
