@@ -1,6 +1,7 @@
 //! What every format builds a plan with.
 
 use std::cmp::Ordering;
+use std::collections::HashSet;
 
 use broccoli_server_sdk::types::{
     PackageConfig, PackageFile, PackageNote, PackageNoteLevel, PackagePlan, PackageTest,
@@ -69,6 +70,50 @@ pub fn natural_cmp(a: &str, b: &str) -> Ordering {
 }
 
 /// The last segment of `path`.
+/// `content` with its links to the package file `path` turned into the
+/// file's bare name, for a file the package lacks. Only whole links go:
+/// `package:a.png` leaves `package:a.png2.png` alone.
+pub fn unlink_package_file(content: &str, path: &str) -> String {
+    content.replace(
+        &format!("{}{path})", broccoli_server_sdk::types::PACKAGE_LINK_SCHEME),
+        &format!("{})", basename(path)),
+    )
+}
+
+/// The most characters a test label may have.
+pub const MAX_LABEL_CHARS: usize = 64;
+
+/// Shortens every label over [`MAX_LABEL_CHARS`] to its end (where test
+/// names differ most), keeping all labels distinct.
+pub fn fit_labels(tests: &mut [PackageTest]) {
+    let mut taken: HashSet<String> = tests
+        .iter()
+        .filter(|t| t.label.chars().count() <= MAX_LABEL_CHARS)
+        .map(|t| t.label.clone())
+        .collect();
+    for test in tests.iter_mut() {
+        let chars: Vec<char> = test.label.chars().collect();
+        if chars.len() <= MAX_LABEL_CHARS {
+            continue;
+        }
+        let shortened = (1..)
+            .map(|n: usize| {
+                let lead = if n == 1 {
+                    "…".to_string()
+                } else {
+                    format!("{n}…")
+                };
+                let keep = MAX_LABEL_CHARS - lead.chars().count();
+                let tail: String = chars[chars.len() - keep..].iter().collect();
+                format!("{lead}{tail}")
+            })
+            .find(|label| !taken.contains(label))
+            .unwrap_or_default();
+        taken.insert(shortened.clone());
+        test.label = shortened;
+    }
+}
+
 pub fn basename(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
@@ -114,9 +159,27 @@ pub struct Subtask {
     pub labels: Vec<String>,
 }
 
-/// The IOI plugin's subtasks setting of a problem holding `subtasks`.
-pub fn subtasks_config(subtasks: &[Subtask]) -> PackageConfig {
-    PackageConfig {
+/// Adds the IOI plugin's subtasks setting for `subtasks` to the plan, and
+/// spreads each subtask's points over its tests where the method ignores
+/// their weights (all but `sum`), so the tests of every subtask carry what
+/// it is worth: the preview's group points and each test's recorded points
+/// then agree with the score judging gives.
+pub fn apply_subtasks(plan: &mut PackagePlan, subtasks: &[Subtask]) {
+    for subtask in subtasks.iter().filter(|s| s.method != stack::SUM) {
+        let members: Vec<usize> = (0..plan.tests.len())
+            .filter(|i| subtask.labels.contains(&plan.tests[*i].label))
+            .collect();
+        let count = members.len() as i64;
+        if count == 0 {
+            continue;
+        }
+        let total = subtask.max_score.round().max(0.0) as i64;
+        for (rank, index) in members.into_iter().enumerate() {
+            let share = total / count + i64::from((rank as i64) < total % count);
+            plan.tests[index].score = i32::try_from(share).unwrap_or(i32::MAX);
+        }
+    }
+    plan.configs.push(PackageConfig {
         plugin: stack::SUBTASKS_PLUGIN.into(),
         namespace: stack::SUBTASKS_NAMESPACE.into(),
         config: json!({
@@ -130,7 +193,7 @@ pub fn subtasks_config(subtasks: &[Subtask]) -> PackageConfig {
                 }))
                 .collect::<Vec<_>>()
         }),
-    }
+    });
 }
 
 /// The standard checkers' float tolerances of a problem.
@@ -389,7 +452,37 @@ pub fn test_input(files: &[(&str, &str)]) -> broccoli_server_sdk::types::Package
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
+    /// Checks that each subtask's tests carry its points between them, the
+    /// rule [`apply_subtasks`] keeps: the preview's group points and each
+    /// test's recorded points are what the subtask is worth.
+    pub(crate) fn assert_subtask_points(plan: &PackagePlan) {
+        let config = plan
+            .configs
+            .iter()
+            .find(|c| c.namespace == stack::SUBTASKS_NAMESPACE)
+            .expect("a subtasks config");
+        for subtask in config.config["subtasks"].as_array().expect("subtasks") {
+            let labels: Vec<&str> = subtask["test_cases"]
+                .as_array()
+                .expect("test cases")
+                .iter()
+                .filter_map(|l| l.as_str())
+                .collect();
+            let points: i64 = plan
+                .tests
+                .iter()
+                .filter(|t| labels.contains(&t.label.as_str()))
+                .map(|t| i64::from(t.score))
+                .sum();
+            assert_eq!(
+                points as f64,
+                subtask["max_score"].as_f64().expect("max score").round(),
+                "{subtask}"
+            );
+        }
+    }
+
     use super::*;
 
     #[test]

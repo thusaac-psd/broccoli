@@ -20,8 +20,11 @@ pub fn to_markdown(source: &str, image: &mut dyn FnMut(&str) -> String) -> Strin
         list: Vec::new(),
     };
     let text = parser.until(&|_| false);
-    tidy(&text)
+    tidy(&text).replace(LITERAL_AMP, "&")
 }
+
+/// Stands for `\&` until tables are split on `&`.
+const LITERAL_AMP: char = '\u{E000}';
 
 /// `source` without its comments: `%` to the end of the line, unless
 /// escaped. The line break after a comment goes too, as in TeX.
@@ -331,7 +334,10 @@ impl Parser<'_, '_> {
                 '[' => self.bracket_math("\\]", "$$"),
                 ',' | ';' | ':' | '!' | ' ' => " ".into(),
                 '$' => "\\$".into(),
-                '%' | '&' | '#' | '{' | '}' => first.to_string(),
+                // An escaped `&` is a character, not a column break: it
+                // stays a placeholder until tables are split.
+                '&' => LITERAL_AMP.to_string(),
+                '%' | '#' | '{' | '}' => first.to_string(),
                 '_' => "\\_".into(),
                 '-' => String::new(),
                 _ => first.to_string(),
@@ -561,10 +567,14 @@ fn table(body: &str) -> String {
         .map(|row| {
             row.split('&')
                 .map(|cell| {
+                    // Text is escaped already, math is not: escape every bar
+                    // once, since any bar would end the cell.
                     cell.split_whitespace()
                         .collect::<Vec<_>>()
                         .join(" ")
+                        .replace("\\|", "|")
                         .replace('|', "\\|")
+                        .replace(LITERAL_AMP, "&")
                 })
                 .collect::<Vec<_>>()
         })
@@ -657,6 +667,13 @@ mod tests {
         let table =
             md("\\begin{tabular}{|c|c|}\\hline a & b \\\\ \\hline 1 & 2 \\\\ \\end{tabular}");
         assert_eq!(table, "| a | b |\n| --- | --- |\n| 1 | 2 |");
+    }
+
+    #[test]
+    fn a_table_cell_keeps_its_bars_and_ampersands() {
+        let table = md("\\begin{tabular}{cc} a|b & $|x|$ \\\\ R\\&D & c \\\\ \\end{tabular}");
+        assert_eq!(table, "| a\\|b | $\\|x\\|$ |\n| --- | --- |\n| R&D | c |");
+        assert_eq!(md("Q\\&A"), "Q&A");
     }
 
     #[test]

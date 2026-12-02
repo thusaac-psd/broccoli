@@ -12,8 +12,9 @@ use broccoli_server_sdk::types::{
 use serde_yaml::Value;
 
 use crate::common::{
-    Subtask, attach, basename, dirname, error, float_tolerance_config, info, join, latex_argument,
-    link_markdown, natural_cmp, spread_scores, subtasks_config, warning,
+    Subtask, apply_subtasks, attach, basename, dirname, error, fit_labels, float_tolerance_config,
+    info, join, latex_argument, link_markdown, natural_cmp, spread_scores, unlink_package_file,
+    warning,
 };
 use crate::latex;
 use crate::stack;
@@ -181,6 +182,17 @@ fn read_validator(
     }
     let mut flags = words(problem.get("validator_flags"));
     flags.extend(words(problem.get("output_validator_args")));
+    // Older packages put the flags in the test data's own settings.
+    for path in ["data/testdata.yaml", "data/secret/testdata.yaml"] {
+        let Some(value) = input
+            .text(path)
+            .and_then(|t| serde_yaml::from_str::<Value>(t).ok())
+        else {
+            continue;
+        };
+        flags.extend(words(value.get("output_validator_flags")));
+        flags.extend(words(value.get("output_validator_args")));
+    }
     let value_after = |flag: &str| {
         flags
             .iter()
@@ -296,6 +308,7 @@ fn read_tests(input: &PackageAnalyzeInput, scoring: bool, plan: &mut PackagePlan
             group,
         });
     }
+    fit_labels(&mut plan.tests);
     if missing_answers > 0 {
         plan.notes.push(
             error(
@@ -361,7 +374,7 @@ fn read_tests(input: &PackageAnalyzeInput, scoring: bool, plan: &mut PackagePlan
         )
         .with("count", subtasks.len()),
     );
-    plan.configs.push(subtasks_config(&subtasks));
+    apply_subtasks(plan, &subtasks);
 }
 
 /// The statement files of the package, each with its language: `problem.tex`
@@ -441,8 +454,7 @@ fn read_statements(input: &PackageAnalyzeInput, plan: &mut PackagePlan) {
                             )
                             .with("file", &image),
                         );
-                        markdown = markdown
-                            .replace(&format!("{PACKAGE_LINK_SCHEME}{image}"), basename(&image));
+                        markdown = unlink_package_file(&markdown, &image);
                     }
                 }
             }
@@ -580,6 +592,71 @@ mod tests {
     }
 
     #[test]
+    fn testdata_yaml_can_set_the_validator_flags() {
+        let mut files = package("name: A\n");
+        files.push((
+            "data/testdata.yaml",
+            "output_validator_flags: float_tolerance 1e-4\n",
+        ));
+        let plan = analyze(&input(&files));
+        assert_eq!(plan.checker_format.as_deref(), Some("tokens-float"));
+        let mut files = package("name: A\n");
+        files.push((
+            "data/secret/testdata.yaml",
+            "output_validator_args: case_sensitive\n",
+        ));
+        let plan = analyze(&input(&files));
+        assert_eq!(plan.checker_format.as_deref(), Some("tokens"));
+    }
+
+    #[test]
+    fn long_test_paths_get_short_distinct_labels() {
+        let long = "a".repeat(80);
+        let (one, two) = (
+            format!("data/secret/{long}/x1"),
+            format!("data/secret/{long}/x2"),
+        );
+        let mut files = package("name: A\n");
+        for stem in [&one, &two] {
+            files.push((leak(format!("{stem}.in")), "1\n"));
+            files.push((leak(format!("{stem}.ans")), "1\n"));
+        }
+        let plan = analyze(&input(&files));
+        let labels: Vec<&str> = plan.tests.iter().map(|t| t.label.as_str()).collect();
+        assert!(labels.iter().all(|l| l.chars().count() <= 64), "{labels:?}");
+        let mut unique = labels.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(unique.len(), labels.len(), "{labels:?}");
+        assert!(labels.iter().any(|l| l.ends_with("x1")), "{labels:?}");
+    }
+
+    #[test]
+    fn a_missing_image_unlinks_only_itself() {
+        let mut files = package("name: A\n");
+        files.retain(|(p, _)| !p.starts_with("problem_statement/problem."));
+        files.push(("problem_statement/gone2.png", "png"));
+        files.push((
+            "problem_statement/problem.en.tex",
+            "\\problemname{A}\n\\includegraphics{gone} \\includegraphics{gone2}",
+        ));
+        let plan = analyze(&input(&files));
+        let content = &plan.statements[0].content;
+        assert!(
+            content.contains("(package:problem_statement/gone2.png)"),
+            "{content}"
+        );
+        assert!(
+            !content.contains("package:problem_statement/gone)"),
+            "{content}"
+        );
+    }
+
+    fn leak(s: String) -> &'static str {
+        Box::leak(s.into_boxed_str())
+    }
+
+    #[test]
     fn scoring_groups_become_subtasks() {
         let files = vec![
             (
@@ -592,6 +669,10 @@ mod tests {
             ),
             ("data/secret/group1/a.in", ""),
             ("data/secret/group1/a.ans", ""),
+            ("data/secret/group1/b.in", ""),
+            ("data/secret/group1/b.ans", ""),
+            ("data/secret/group1/c.in", ""),
+            ("data/secret/group1/c.ans", ""),
             ("data/secret/group2/testdata.yaml", "accept_score: 7\n"),
             ("data/secret/group2/a.in", ""),
             ("data/secret/group2/a.ans", ""),
@@ -603,10 +684,11 @@ mod tests {
         assert_eq!(
             plan.configs[0].config["subtasks"],
             serde_json::json!([
-                {"name": "group1", "scoring_method": "all_or_nothing", "max_score": 30.0, "test_cases": ["group1/a"]},
+                {"name": "group1", "scoring_method": "all_or_nothing", "max_score": 30.0, "test_cases": ["group1/a", "group1/b", "group1/c"]},
                 {"name": "group2", "scoring_method": "sum", "max_score": 14.0, "test_cases": ["group2/a", "group2/b"]}
             ])
         );
+        crate::common::tests::assert_subtask_points(&plan);
     }
 
     #[test]
