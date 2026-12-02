@@ -1,10 +1,16 @@
 import type { Clarification } from '@broccoli/web-sdk/clarification';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { Timestamp } from '@broccoli/web-sdk/ui';
+import {
+  Input,
+  ShowMoreButton,
+  Timestamp,
+  useShowMore,
+} from '@broccoli/web-sdk/ui';
 import { cn } from '@broccoli/web-sdk/utils';
-import { Megaphone, MessageCircle } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { Megaphone, MessageCircle, Search } from 'lucide-react';
+import { type ReactNode, useState } from 'react';
 
+import { ClampedText } from '@/features/clarification/components/ClampedText';
 import { ClarificationCard } from '@/features/clarification/components/ClarificationCard';
 import {
   type ProblemChoice,
@@ -16,8 +22,12 @@ import {
 } from '@/features/clarification/hooks/use-clarifications';
 import {
   clarificationsFor,
+  matchesSearch,
   type ProblemFilter,
 } from '@/features/clarification/queue';
+
+/** How many threads it takes before a search box is worth its space. */
+const SEARCH_FROM = 8;
 
 /**
  * A contestant's Q&A: what the judges announced, what they told this
@@ -46,7 +56,10 @@ export function ContestantQa({
   const problemOf = (c: Clarification) =>
     c.problem_id != null ? byId.get(c.problem_id) : undefined;
 
-  const shown = clarificationsFor(clarifications, problem);
+  const [search, setSearch] = useState('');
+  const inProblem = clarificationsFor(clarifications, problem);
+  const shown = inProblem.filter((c) => matchesSearch(c, search));
+  const resetKey = `${String(problem)}|${search}`;
   const announcements = shown.filter(
     (c) => c.clarification_type === 'announcement',
   );
@@ -87,7 +100,31 @@ export function ContestantQa({
         />
       )}
 
-      {shown.length === 0 && (
+      {(inProblem.length > SEARCH_FROM || search) && (
+        <div className="relative">
+          <Search
+            className="pointer-events-none absolute top-2.5 h-4 w-4 text-muted-foreground"
+            style={{ insetInlineStart: '0.625rem' }}
+          />
+          <Input
+            type="search"
+            aria-label={t('clarification.contestant.search')}
+            placeholder={t('clarification.contestant.search')}
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            className="h-9"
+            style={{ paddingInlineStart: '2.25rem' }}
+          />
+        </div>
+      )}
+
+      {shown.length === 0 && search && (
+        <p className="py-6 text-center text-sm text-muted-foreground">
+          {t('clarification.contestant.noMatch')}
+        </p>
+      )}
+
+      {shown.length === 0 && !search && (
         <div className="rounded-lg border border-dashed p-8 text-center text-sm text-muted-foreground">
           <MessageCircle className="mx-auto mb-2 h-10 w-10 opacity-20" />
           <p>
@@ -99,56 +136,97 @@ export function ContestantQa({
       )}
 
       {announcements.length > 0 && (
-        <Section title={t('clarification.contestant.announcements')}>
-          <ul className="divide-y rounded-lg border bg-card">
-            {announcements.map((c) => (
-              <li key={c.id}>
-                <AnnouncementItem announcement={c} problem={problemOf(c)} />
-              </li>
-            ))}
-          </ul>
+        <Section
+          title={t('clarification.contestant.announcements')}
+          count={announcements.length}
+          items={announcements}
+          first={5}
+          resetKey={resetKey}
+        >
+          {(list) => (
+            <ul className="divide-y rounded-lg border bg-card">
+              {list.map((c) => (
+                <li key={c.id}>
+                  <AnnouncementItem announcement={c} problem={problemOf(c)} />
+                </li>
+              ))}
+            </ul>
+          )}
         </Section>
       )}
       {messages.length > 0 && (
-        <Section title={t('clarification.contestant.messages')}>
-          {messages.map(card)}
+        <Section
+          title={t('clarification.contestant.messages')}
+          count={messages.length}
+          items={messages}
+          first={5}
+          resetKey={resetKey}
+        >
+          {(list) => list.map(card)}
         </Section>
       )}
       {mine.length > 0 && (
-        <Section title={t('clarification.contestant.mine')}>
-          {mine.map(card)}
+        <Section
+          title={t('clarification.contestant.mine')}
+          count={mine.length}
+          items={mine}
+          first={5}
+          resetKey={resetKey}
+        >
+          {(list) => list.map(card)}
         </Section>
       )}
       {everyone.length > 0 && (
         <Section
           title={t('clarification.contestant.everyone')}
           hint={t('clarification.contestant.everyoneHint')}
+          count={everyone.length}
+          items={everyone}
+          first={5}
+          resetKey={resetKey}
         >
-          {everyone.map(card)}
+          {(list) => list.map(card)}
         </Section>
       )}
     </div>
   );
 }
 
-function Section({
+const STEP = 20;
+
+/**
+ * One kind of thread, newest first. A contest can publish hundreds, so only
+ * the newest few show until the contestant asks for more.
+ */
+function Section<T>({
   title,
   hint,
+  count,
+  items,
+  first,
+  resetKey,
   children,
 }: {
   title: string;
   hint?: string;
-  children: ReactNode;
+  count: number;
+  items: readonly T[];
+  first: number;
+  resetKey: string;
+  children: (shown: readonly T[]) => ReactNode;
 }) {
+  const list = useShowMore(items, first, { step: STEP, resetKey });
   return (
     <section className="space-y-3">
       <div>
         <h2 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
           {title}
+          <span className="ml-2 font-normal tabular-nums">{count}</span>
         </h2>
         {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
       </div>
-      <div className="space-y-4">{children}</div>
+      <div className="space-y-4">{children(list.shown)}</div>
+      <ShowMoreButton state={list} />
     </section>
   );
 }
@@ -169,7 +247,11 @@ export function AnnouncementItem({
           <ProblemTag problem={problem} />
           <Timestamp value={announcement.created_at} format="time" />
         </div>
-        <p className="whitespace-pre-wrap text-sm">{announcement.content}</p>
+        <ClampedText
+          text={announcement.content}
+          lines={6}
+          className="text-sm"
+        />
       </div>
     </div>
   );

@@ -5,11 +5,13 @@ import type { Clarification } from '@broccoli/web-sdk/clarification';
 
 import {
   deskList,
+  foldReplies,
   minutesSince,
   needsAnswer,
   nextAfter,
   parseProblemFilter,
   publishedAbout,
+  rankByRelevance,
   viewCounts,
   waitingSince,
   waitLevel,
@@ -166,4 +168,31 @@ test('what was published about a problem is its announcements and public answers
     publishedAbout(rows, 10).map((c) => c.id),
     [1, 3],
   );
+});
+
+test('a question ranks published answers sharing its words first, in English and Chinese', () => {
+  const items = [
+    { id: 1, text: 'Can the output have trailing spaces?' },
+    { id: 2, text: 'Is n at most 10^5 or 10^6?' },
+    { id: 3, text: '输出末尾可以有空格吗' },
+  ];
+  const ids = (query: string) =>
+    rankByRelevance(items, query, (i) => i.text).map((i) => i.id);
+  assert.deepEqual(ids('what is the limit on n, 10^5?'), [2, 1, 3]);
+  assert.deepEqual(ids('trailing spaces allowed'), [1, 2, 3]);
+  assert.deepEqual(ids('末尾空格'), [3, 1, 2]);
+  // Nothing typed yet, or only common words: newest-first order stays.
+  assert.deepEqual(ids(''), [1, 2, 3]);
+  assert.deepEqual(ids('what is the'), [1, 2, 3]);
+});
+
+test('a long thread folds all but its first reply and latest three', () => {
+  const replies = Array.from({ length: 9 }, (_, i) => i);
+  assert.deepEqual(foldReplies(replies), {
+    head: [0],
+    folded: 5,
+    rest: [6, 7, 8],
+  });
+  // Folding one or two away saves nothing; the thread shows whole.
+  assert.deepEqual(foldReplies([0, 1, 2, 3, 4]).folded, 0);
 });

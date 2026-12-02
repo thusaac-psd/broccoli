@@ -15,6 +15,7 @@ import {
 } from '../../hooks/use-clarifications';
 import { useProblemChoices } from '../../hooks/use-problem-choices';
 import {
+  ANSWER_MANY_MAX,
   deskList,
   type DeskView,
   nextAfter,
@@ -182,6 +183,7 @@ export function JudgeDesk({
   const toggleCheck = (id: number) => {
     const next = new Set(checked);
     if (next.has(id)) next.delete(id);
+    else if (next.size >= ANSWER_MANY_MAX) return;
     else next.add(id);
     setChecked(next);
     if (next.size === 0) setBulk(false);
@@ -238,9 +240,11 @@ export function JudgeDesk({
             checked={checked}
             onToggleCheck={toggleCheck}
             onCheckAll={() => {
-              const questions = items.filter(
-                (c) => c.clarification_type === 'question',
-              );
+              // One answer goes to at most ANSWER_MANY_MAX questions, so
+              // "select all" on a long list takes the first that many.
+              const questions = items
+                .filter((c) => c.clarification_type === 'question')
+                .slice(0, ANSWER_MANY_MAX);
               const all = questions.every((c) => checked.has(c.id));
               setChecked(all ? new Set() : new Set(questions.map((c) => c.id)));
               if (all) setBulk(false);
@@ -254,6 +258,7 @@ export function JudgeDesk({
             viewerId={viewerId}
             search={search}
             onSearchChange={setSearch}
+            listKey={`${view}|${String(problem)}|${search}`}
             filters={
               <ProblemFilterSelect
                 choices={choices}
@@ -266,9 +271,11 @@ export function JudgeDesk({
         <section
           data-desk-thread
           aria-label={t('clarification.desk.threadLabel')}
+          // On a phone an open thread takes the whole screen, like a chat:
+          // the conversation scrolls and the answer box stays at the bottom.
           className={cn(
-            'min-h-[60dvh] md:min-h-0',
-            !showPane && 'hidden md:block',
+            'md:static md:z-auto md:min-h-0 md:bg-transparent',
+            showPane ? 'fixed inset-0 z-40 bg-background' : 'hidden md:block',
           )}
         >
           {bulk && checkedQuestions.length > 0 ? (

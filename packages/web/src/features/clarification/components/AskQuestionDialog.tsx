@@ -1,15 +1,24 @@
 import type { Clarification } from '@broccoli/web-sdk/clarification';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { Button, Label } from '@broccoli/web-sdk/ui';
+import {
+  Button,
+  Label,
+  ShowMoreButton,
+  useShowMore,
+} from '@broccoli/web-sdk/ui';
 import { ChevronDown, Lightbulb, MessageCircle } from 'lucide-react';
-import { type ReactNode, useId, useState } from 'react';
+import { type ReactNode, useId, useMemo, useState } from 'react';
 
+import { ClampedText } from '@/features/clarification/components/ClampedText';
 import { ComposeMessageDialog } from '@/features/clarification/components/ComposeMessageDialog';
 import {
   type ProblemChoice,
   ProblemPicker,
 } from '@/features/clarification/components/problem-tags';
-import { publishedAbout } from '@/features/clarification/queue';
+import {
+  publishedAbout,
+  rankByRelevance,
+} from '@/features/clarification/queue';
 
 /**
  * Asks the judges a question about one problem, or about the contest in
@@ -60,6 +69,11 @@ export function AskQuestionDialog({
       ready={problem !== undefined}
       onSubmit={(content) => onSubmit(content, problem ?? null)}
       onSent={() => setProblem(initialProblem)}
+      below={(draft) =>
+        published.length > 0 && (
+          <AlreadyAnswered items={published} draft={draft} />
+        )
+      }
     >
       <div className="space-y-2">
         <Label htmlFor={pickerId}>{t('clarification.ask.about')}</Label>
@@ -72,14 +86,42 @@ export function AskQuestionDialog({
           placeholder={t('clarification.ask.pickProblem')}
         />
       </div>
-      {published.length > 0 && <AlreadyAnswered items={published} />}
     </ComposeMessageDialog>
   );
 }
 
-function AlreadyAnswered({ items }: { items: readonly Clarification[] }) {
+const FIRST = 3;
+const STEP = 10;
+
+/** The published answer a contestant would read, or none yet. */
+function answerOf(c: Clarification) {
+  return c.replies.filter((r) => r.is_public).at(-1);
+}
+
+/**
+ * What the judges already published about the chosen problem. There can be
+ * dozens by the end of a contest, so the few closest to what the contestant
+ * is typing come first, each cut to a few lines, and the rest wait behind
+ * "Show more".
+ */
+function AlreadyAnswered({
+  items,
+  draft,
+}: {
+  items: readonly Clarification[];
+  draft: string;
+}) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(true);
+  const ranked = useMemo(
+    () =>
+      rankByRelevance(items, draft, (c) =>
+        [c.content, answerOf(c)?.content ?? ''].join(' '),
+      ),
+    [items, draft],
+  );
+  const list = useShowMore(ranked, FIRST, { step: STEP });
+  const typed = draft.trim().length > 0;
   return (
     <div className="rounded-md border border-amber-200 bg-amber-50 text-sm dark:border-amber-900 dark:bg-amber-950/40">
       <button
@@ -91,31 +133,41 @@ function AlreadyAnswered({ items }: { items: readonly Clarification[] }) {
         <Lightbulb className="h-4 w-4 shrink-0" />
         <span className="flex-1">
           {t('clarification.ask.alreadyAnswered', { count: items.length })}
+          {typed && items.length > FIRST && (
+            <span className="block text-xs font-normal text-amber-800/80 dark:text-amber-200/70">
+              {t('clarification.ask.closestFirst')}
+            </span>
+          )}
         </span>
         <ChevronDown
-          className={`h-4 w-4 transition-transform ${open ? 'rotate-180' : ''}`}
+          className={`h-4 w-4 shrink-0 transition-transform ${open ? 'rotate-180' : ''}`}
         />
       </button>
       {open && (
-        <ul className="max-h-48 space-y-2 overflow-y-auto border-t border-amber-200 px-3 py-2 dark:border-amber-900">
-          {items.map((c) => {
-            const answer = c.replies.filter((r) => r.is_public).at(-1);
-            return (
-              <li key={c.id} className="space-y-0.5">
-                <p className="whitespace-pre-wrap text-foreground">
-                  {c.content}
-                </p>
-                {answer && (
-                  <p className="whitespace-pre-wrap text-muted-foreground">
-                    {t('clarification.ask.answerPrefix', {
-                      text: answer.content,
-                    })}
-                  </p>
-                )}
-              </li>
-            );
-          })}
-        </ul>
+        <div className="max-h-56 overflow-y-auto border-t border-amber-200 px-3 py-2 dark:border-amber-900">
+          <ul className="space-y-3">
+            {list.shown.map((c) => {
+              const answer = answerOf(c);
+              return (
+                <li key={c.id} className="space-y-1">
+                  <ClampedText
+                    text={c.content}
+                    lines={2}
+                    className="text-foreground"
+                  />
+                  {answer && (
+                    <ClampedText
+                      text={answer.content}
+                      lines={3}
+                      className="border-l-2 border-amber-400/60 pl-2 text-muted-foreground"
+                    />
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+          <ShowMoreButton state={list} />
+        </div>
       )}
     </div>
   );

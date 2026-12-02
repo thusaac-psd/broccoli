@@ -214,3 +214,101 @@ export function publishedAbout(
         c.replies.some((r) => r.is_public)),
   );
 }
+
+/** The most questions one answer can go to at once, as the server allows. */
+export const ANSWER_MANY_MAX = 100;
+
+// Words too common in a question to say what it is about.
+const STOP_WORDS = new Set([
+  'a',
+  'an',
+  'and',
+  'are',
+  'be',
+  'can',
+  'do',
+  'does',
+  'for',
+  'how',
+  'i',
+  'if',
+  'in',
+  'is',
+  'it',
+  'my',
+  'of',
+  'on',
+  'or',
+  'problem',
+  'the',
+  'this',
+  'that',
+  'to',
+  'we',
+  'what',
+  'when',
+  'with',
+  'you',
+]);
+
+/**
+ * The words of `text` that say what it is about, lowercased: every word of
+ * two letters or more but the most common ones, and every pair of
+ * neighbouring characters in Chinese, which has no spaces between words.
+ */
+export function searchTerms(text: string): Set<string> {
+  const terms = new Set<string>();
+  const spaced = text
+    .toLocaleLowerCase()
+    .replace(/(\p{Script=Han}+)/gu, ' $1 ');
+  for (const word of spaced.split(/[^\p{L}\p{N}]+/u)) {
+    if (/\p{Script=Han}/u.test(word)) {
+      if (word.length === 1) terms.add(word);
+      for (let i = 0; i + 1 < word.length; i++) terms.add(word.slice(i, i + 2));
+    } else if (word.length >= 2 && !STOP_WORDS.has(word)) {
+      terms.add(word);
+    }
+  }
+  return terms;
+}
+
+/**
+ * `items` with those sharing the most words with `query` first, keeping
+ * their order otherwise; in their order when `query` says nothing yet.
+ */
+export function rankByRelevance<T>(
+  items: readonly T[],
+  query: string,
+  textOf: (item: T) => string,
+): T[] {
+  const wanted = searchTerms(query);
+  if (wanted.size === 0) return [...items];
+  return items
+    .map((item, at) => {
+      const own = searchTerms(textOf(item));
+      let score = 0;
+      for (const term of wanted) if (own.has(term)) score += 1;
+      return { item, at, score };
+    })
+    .sort((a, b) => b.score - a.score || a.at - b.at)
+    .map(({ item }) => item);
+}
+
+/**
+ * Which replies of a long thread to show folded: the first, which usually
+ * holds the answer, and the latest `tail`, with how many are folded between
+ * them. A thread short enough shows whole.
+ */
+export function foldReplies<T>(
+  replies: readonly T[],
+  tail = 3,
+): { head: T[]; folded: number; rest: T[] } {
+  if (replies.length <= tail + 2) {
+    return { head: [...replies], folded: 0, rest: [] };
+  }
+  return {
+    head: replies.slice(0, 1),
+    folded: replies.length - 1 - tail,
+    rest: replies.slice(-tail),
+  };
+}

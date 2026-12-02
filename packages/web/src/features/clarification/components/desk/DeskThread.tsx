@@ -24,9 +24,9 @@ import {
   MoreHorizontal,
   RotateCcw,
 } from 'lucide-react';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
-import { needsAnswer } from '../../queue';
+import { foldReplies, needsAnswer } from '../../queue';
 import { type ProblemChoice, ProblemTag } from '../problem-tags';
 import type { AnswerDraft } from './answer-draft';
 import { AnswerComposer } from './AnswerComposer';
@@ -88,6 +88,19 @@ export function DeskThread({
   useEffect(() => {
     if (!claimedByMe) claimedHere.current = false;
   }, [claimedByMe]);
+
+  // A long back-and-forth folds its middle, keeping the question's first
+  // answer and the latest messages in view.
+  const fold = foldReplies(c.replies);
+  const [unfolded, setUnfolded] = useState(false);
+  const item = (r: ClarificationReply) => (
+    <ReplyItem
+      key={r.id}
+      reply={r}
+      fromAsker={r.author_id === c.author_id}
+      onTogglePublic={() => onTogglePublic(r.id)}
+    />
+  );
 
   const claim = () => {
     claimedHere.current = true;
@@ -157,14 +170,21 @@ export function DeskThread({
         </div>
         {c.replies.length > 0 && (
           <ol className="space-y-3 border-t px-4 py-4">
-            {c.replies.map((r) => (
-              <ReplyItem
-                key={r.id}
-                reply={r}
-                fromAsker={r.author_id === c.author_id}
-                onTogglePublic={() => onTogglePublic(r.id)}
-              />
-            ))}
+            {(unfolded ? c.replies : fold.head).map(item)}
+            {!unfolded && fold.folded > 0 && (
+              <li>
+                <button
+                  type="button"
+                  className="w-full rounded-md border border-dashed px-3 py-1.5 text-xs font-medium text-primary hover:bg-muted/50"
+                  onClick={() => setUnfolded(true)}
+                >
+                  {t('clarification.list.foldedReplies', {
+                    count: fold.folded,
+                  })}
+                </button>
+              </li>
+            )}
+            {!unfolded && fold.rest.map(item)}
           </ol>
         )}
       </div>

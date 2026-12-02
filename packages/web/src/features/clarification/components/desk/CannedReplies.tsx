@@ -39,6 +39,9 @@ const BUILT_IN = [
   'ownSolution',
 ] as const;
 
+/** How many canned replies it takes before the menu offers a search. */
+const SEARCH_FROM = 10;
+
 const BUILT_IN_TITLE = {
   yes: 'clarification.canned.builtin.yes.title',
   no: 'clarification.canned.builtin.no.title',
@@ -75,21 +78,61 @@ export function CannedReplies({
   const templates = useQueryState(useClarificationTemplates(contestId));
   const remove = useDeleteClarificationTemplate(contestId);
   const [saving, setSaving] = useState(false);
-  const saved =
+  const [query, setQuery] = useState('');
+  const all =
     templates.status === 'data' || templates.status === 'empty'
       ? templates.data
       : [];
+  const term = query.trim().toLocaleLowerCase();
+  const has = (...texts: string[]) =>
+    !term || texts.some((text) => text.toLocaleLowerCase().includes(term));
+  // A contest can save up to 200; past a handful, finding one by eye in a
+  // menu is slower than typing a word of it.
+  const searchable = all.length + BUILT_IN.length > SEARCH_FROM;
+  const saved = all.filter((tpl) => has(tpl.title, tpl.content));
+  const builtIn = BUILT_IN.filter((key) =>
+    has(t(BUILT_IN_TITLE[key]), t(BUILT_IN_TEXT[key])),
+  );
 
   return (
     <>
-      <DropdownMenu>
+      <DropdownMenu onOpenChange={(open) => !open && setQuery('')}>
         <DropdownMenuTrigger asChild>
           <Button variant="outline" size="sm" className="h-8 gap-1.5">
             <MessageSquareQuote className="h-3.5 w-3.5" />
             {t('clarification.canned.trigger')}
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" className="w-72">
+        <DropdownMenuContent
+          align="start"
+          className="max-h-[min(70vh,32rem)] w-80 overflow-y-auto"
+        >
+          {searchable && (
+            <div className="sticky top-0 z-10 -mx-1 -mt-1 bg-popover p-1.5">
+              <Input
+                autoFocus
+                aria-label={t('clarification.canned.search')}
+                placeholder={t('clarification.canned.search')}
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                // The menu reads letters as jumps to an item; here they are
+                // the search. Arrows and Escape still drive the menu.
+                onKeyDown={(e) => {
+                  if (
+                    !['ArrowDown', 'ArrowUp', 'Escape', 'Tab'].includes(e.key)
+                  ) {
+                    e.stopPropagation();
+                  }
+                }}
+                className="h-8"
+              />
+            </div>
+          )}
+          {term && saved.length === 0 && builtIn.length === 0 && (
+            <p className="px-2 py-3 text-center text-xs text-muted-foreground">
+              {t('clarification.canned.noMatch')}
+            </p>
+          )}
           {saved.length > 0 && (
             <>
               <DropdownMenuLabel className="text-xs text-muted-foreground">
@@ -142,10 +185,12 @@ export function CannedReplies({
               <DropdownMenuSeparator />
             </>
           )}
-          <DropdownMenuLabel className="text-xs text-muted-foreground">
-            {t('clarification.canned.standard')}
-          </DropdownMenuLabel>
-          {BUILT_IN.map((key) => (
+          {builtIn.length > 0 && (
+            <DropdownMenuLabel className="text-xs text-muted-foreground">
+              {t('clarification.canned.standard')}
+            </DropdownMenuLabel>
+          )}
+          {builtIn.map((key) => (
             <DropdownMenuItem
               key={key}
               onSelect={() => onPick(t(BUILT_IN_TEXT[key]))}

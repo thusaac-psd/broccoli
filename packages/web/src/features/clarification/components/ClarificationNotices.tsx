@@ -35,6 +35,12 @@ import {
 import { needsAnswer } from '../queue';
 import { AnnouncementItem } from './ContestantQa';
 
+/** The most notices toasted one by one; more become a single toast. */
+const TOAST_MAX = 2;
+
+/** The most announcements the popup prints in full; older ones wait in Q&A. */
+const POPUP_MAX = 5;
+
 /** Whether `pathname` is contest `contestId`'s Q&A page. */
 function isQaPage(pathname: string, contestId: number): boolean {
   return new RegExp(`^/contests/${contestId}/qa/?$`, 'i').test(pathname);
@@ -99,16 +105,27 @@ export function ClarificationNotices({ contestId }: { contestId: number }) {
     if (announced.length > 0) {
       setPopup((open) => [...new Set([...open, ...announced])]);
     }
-    for (const notice of fresh) {
-      if (notice.kind === 'announcement') continue;
+    const others = fresh.filter((n) => n.kind !== 'announcement');
+    const openQa = {
+      label: t('clarification.notice.open'),
+      onClick: () => navigate(`/contests/${contestId}/qa`),
+    };
+    // A contestant back from a while away can have many at once: past a
+    // couple they are one toast pointing at Q&A, not a stack to dismiss.
+    if (others.length > TOAST_MAX) {
+      toast(t('clarification.notice.many', { count: others.length }), {
+        id: `clarification-notice:${contestId}:many`,
+        duration: Infinity,
+        action: openQa,
+      });
+      return;
+    }
+    for (const notice of others) {
       toast(t(NOTICE_TITLE[notice.kind]), {
         id: `clarification-notice:${contestId}:${notice.key}`,
         description: notice.content,
         duration: Infinity,
-        action: {
-          label: t('clarification.notice.open'),
-          onClick: () => navigate(`/contests/${contestId}/qa`),
-        },
+        action: openQa,
       });
     }
   }, [clarifications, contestId, viewerId, isStaff, onQaPage, navigate, t]);
@@ -149,14 +166,16 @@ function AnnouncementPopup({
 }) {
   const { t } = useTranslation();
   const { byId } = useProblemChoices(contestId);
-  const newest = [...announcements].sort((a, b) => b.id - a.id);
+  const sorted = [...announcements].sort((a, b) => b.id - a.id);
+  const newest = sorted.slice(0, POPUP_MAX);
+  const older = sorted.length - newest.length;
   return (
     <Dialog open onOpenChange={(open) => !open && onDismiss()}>
       <DialogContent className="max-w-lg">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Megaphone className="h-5 w-5 text-blue-600" />
-            {t('clarification.popup.title', { count: newest.length })}
+            {t('clarification.popup.title', { count: sorted.length })}
           </DialogTitle>
           <DialogDescription>
             {t('clarification.popup.description')}
@@ -173,6 +192,11 @@ function AnnouncementPopup({
               />
             </li>
           ))}
+          {older > 0 && (
+            <li className="px-4 py-2 text-xs text-muted-foreground">
+              {t('clarification.popup.more', { count: older })}
+            </li>
+          )}
         </ul>
         <DialogFooter className="gap-2 sm:gap-0">
           <Button variant="outline" onClick={onOpenQa}>

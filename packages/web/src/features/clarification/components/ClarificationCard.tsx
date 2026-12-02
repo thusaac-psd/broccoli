@@ -33,6 +33,7 @@ import {
   ProblemTag,
 } from '@/features/clarification/components/problem-tags';
 import { isSendableMessage } from '@/features/clarification/message';
+import { foldReplies } from '@/features/clarification/queue';
 
 interface ClarificationCardProps {
   clarification: Clarification;
@@ -63,6 +64,8 @@ export function ClarificationCard({
   const isDirectMessage = clarification.clarification_type === 'direct_message';
   const replies = clarification.replies ?? [];
   const hasReplies = replies.length > 0;
+  const fold = foldReplies(replies);
+  const [unfolded, setUnfolded] = useState(false);
   const isOwn = clarification.author_id === currentUserId;
   const isRecipient = clarification.recipient_id === currentUserId;
   const canReply = isAdmin || isOwn || isRecipient;
@@ -122,15 +125,34 @@ export function ClarificationCard({
       {/* Replies thread */}
       {replies.length > 0 && (
         <div className="border-t">
-          {replies.map((reply, idx) => (
+          {(unfolded ? replies : fold.head).map((reply) => (
             <ReplyMessage
               key={reply.id}
               reply={reply}
-              isLast={idx === replies.length - 1}
+              isLast={reply === replies.at(-1)}
               isAdmin={isAdmin}
               onTogglePublic={() => onToggleReplyPublic(reply.id)}
             />
           ))}
+          {!unfolded && fold.folded > 0 && (
+            <button
+              type="button"
+              className="w-full border-b bg-muted/30 px-5 py-1.5 text-left text-xs font-medium text-primary hover:bg-muted/60"
+              onClick={() => setUnfolded(true)}
+            >
+              {t('clarification.list.foldedReplies', { count: fold.folded })}
+            </button>
+          )}
+          {!unfolded &&
+            fold.rest.map((reply) => (
+              <ReplyMessage
+                key={reply.id}
+                reply={reply}
+                isLast={reply === replies.at(-1)}
+                isAdmin={isAdmin}
+                onTogglePublic={() => onToggleReplyPublic(reply.id)}
+              />
+            ))}
         </div>
       )}
 

@@ -15,12 +15,16 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 
 import { AskQuestionDialog } from '@/features/clarification/components/AskQuestionDialog';
+import { ClampedText } from '@/features/clarification/components/ClampedText';
 import {
   useClarifications,
   useCreateClarification,
 } from '@/features/clarification/hooks/use-clarifications';
 import { useProblemChoices } from '@/features/clarification/hooks/use-problem-choices';
 import { clarificationsFor, needsAnswer } from '@/features/clarification/queue';
+
+/** The most a statement's panel lists; the rest are a click away in Q&A. */
+const PANEL_MAX = 5;
 
 /**
  * What was clarified about one problem, on that problem's page: its
@@ -124,11 +128,12 @@ export function ProblemClarifications({
         )}
       </div>
       {open && about.length > 0 && (
-        <ul className="max-h-72 divide-y overflow-y-auto border-t">
-          {about.map((c) => {
+        <ul className="max-h-[28rem] divide-y overflow-y-auto border-t">
+          {about.slice(0, PANEL_MAX).map((c) => {
             const answers = c.replies.filter(
               (r) => r.is_public || c.author_id === user.id || isStaff,
             );
+            const latest = answers.at(-1);
             const Icon =
               c.clarification_type === 'announcement'
                 ? Megaphone
@@ -139,15 +144,24 @@ export function ProblemClarifications({
               <li key={c.id} className="flex gap-2 px-3 py-2">
                 <Icon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                 <div className="min-w-0 flex-1 space-y-1">
-                  <p className="whitespace-pre-wrap">{c.content}</p>
-                  {answers.map((r) => (
-                    <p
-                      key={r.id}
-                      className="whitespace-pre-wrap border-l-2 border-primary/40 pl-2 text-muted-foreground"
+                  <ClampedText text={c.content} lines={3} />
+                  {latest && (
+                    <ClampedText
+                      text={latest.content}
+                      lines={4}
+                      className="border-l-2 border-primary/40 pl-2 text-muted-foreground"
+                    />
+                  )}
+                  {answers.length > 1 && (
+                    <Link
+                      to={qaLink}
+                      className="block text-xs text-muted-foreground underline-offset-2 hover:underline"
                     >
-                      {r.content}
-                    </p>
-                  ))}
+                      {t('clarification.problemPanel.moreReplies', {
+                        count: answers.length - 1,
+                      })}
+                    </Link>
+                  )}
                   {c.clarification_type === 'question' &&
                     answers.length === 0 && (
                       <p className="text-xs text-muted-foreground">
@@ -166,7 +180,11 @@ export function ProblemClarifications({
               to={qaLink}
               className="text-xs text-primary underline-offset-2 hover:underline"
             >
-              {t('clarification.problemPanel.seeAll')}
+              {about.length > PANEL_MAX
+                ? t('clarification.problemPanel.seeAllCount', {
+                    count: about.length,
+                  })
+                : t('clarification.problemPanel.seeAll')}
             </Link>
           </li>
         </ul>

@@ -12,11 +12,25 @@ import {
   Search,
   X,
 } from 'lucide-react';
-import type { ReactNode } from 'react';
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 
-import { DESK_VIEWS, type DeskView, needsAnswer } from '../../queue';
+import {
+  ANSWER_MANY_MAX,
+  DESK_VIEWS,
+  type DeskView,
+  needsAnswer,
+} from '../../queue';
 import { type ProblemChoice, ProblemTag } from '../problem-tags';
 import { WaitBadge } from './WaitBadge';
+
+/** How many rows the queue draws at a time. */
+const PAGE = 100;
 
 const VIEW_LABEL = {
   open: 'clarification.desk.view.open',
@@ -108,6 +122,7 @@ export function DeskQueue({
   search,
   onSearchChange,
   filters,
+  listKey,
 }: {
   view: DeskView;
   items: readonly Clarification[];
@@ -124,11 +139,39 @@ export function DeskQueue({
   onSearchChange: (search: string) => void;
   /** The problem filter, beside the search. */
   filters: ReactNode;
+  /** Changes with the view, filter and search, to start the list short again. */
+  listKey: string;
 }) {
   const { t } = useTranslation();
+  // A contest's "all" view can hold thousands of threads: rows are drawn a
+  // page at a time as the judge scrolls, and far enough to show the one
+  // J and K moved to.
+  const [drawn, setDrawn] = useState({ key: listKey, count: PAGE });
+  const count = drawn.key === listKey ? drawn.count : PAGE;
+  const selectedAt = items.findIndex((c) => c.id === selectedId);
+  const reach = Math.max(count, selectedAt + 1);
+  const shown = items.slice(0, reach);
+  const hidden = items.length - shown.length;
+  const showMore = useCallback(
+    () => setDrawn({ key: listKey, count: reach + PAGE }),
+    [listKey, reach],
+  );
+  const sentinel = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    const el = sentinel.current;
+    if (!el) return;
+    const observer = new IntersectionObserver(
+      (entries) => entries.some((e) => e.isIntersecting) && showMore(),
+      { rootMargin: '200px' },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [showMore, hidden]);
+  const full = checked.size >= ANSWER_MANY_MAX;
   const checkable = items.filter((c) => c.clarification_type === 'question');
   const allChecked =
-    checkable.length > 0 && checkable.every((c) => checked.has(c.id));
+    checkable.length > 0 &&
+    checkable.slice(0, ANSWER_MANY_MAX).every((c) => checked.has(c.id));
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -154,6 +197,13 @@ export function DeskQueue({
           <div className="flex items-center gap-2 rounded-md bg-primary/10 px-2 py-1.5 text-sm">
             <span className="font-medium">
               {t('clarification.desk.selected', { count: checked.size })}
+              {full && (
+                <span className="ml-1 font-normal text-muted-foreground">
+                  {t('clarification.desk.selectedMax', {
+                    max: ANSWER_MANY_MAX,
+                  })}
+                </span>
+              )}
             </span>
             <Button size="sm" className="ml-auto h-7" onClick={onAnswerChecked}>
               {t('clarification.desk.answerTogether')}
@@ -177,9 +227,13 @@ export function DeskQueue({
             >
               {allChecked
                 ? t('clarification.desk.clearSelection')
-                : t('clarification.desk.selectAll', {
-                    count: checkable.length,
-                  })}
+                : checkable.length > ANSWER_MANY_MAX
+                  ? t('clarification.desk.selectFirst', {
+                      count: ANSWER_MANY_MAX,
+                    })
+                  : t('clarification.desk.selectAll', {
+                      count: checkable.length,
+                    })}
             </button>
           )
         )}
@@ -201,7 +255,7 @@ export function DeskQueue({
           className="min-h-0 flex-1 divide-y overflow-y-auto"
           aria-label={t(VIEW_LABEL[view])}
         >
-          {items.map((c) => (
+          {shown.map((c) => (
             <QueueRow
               key={c.id}
               clarification={c}
@@ -212,9 +266,21 @@ export function DeskQueue({
               checked={checked.has(c.id)}
               onSelect={() => onSelect(c.id)}
               onToggleCheck={() => onToggleCheck(c.id)}
+              checkDisabled={full && !checked.has(c.id)}
               viewerId={viewerId}
             />
           ))}
+          {hidden > 0 && (
+            <li ref={sentinel} className="px-3 py-2 text-center">
+              <button
+                type="button"
+                className="text-xs font-medium text-primary underline-offset-2 hover:underline"
+                onClick={showMore}
+              >
+                {t('list.showMore', { count: Math.min(PAGE, hidden) })}
+              </button>
+            </li>
+          )}
         </ul>
       )}
       <p className="hidden shrink-0 border-t px-3 py-1.5 text-[11px] text-muted-foreground md:block">
@@ -231,6 +297,7 @@ function QueueRow({
   checked,
   onSelect,
   onToggleCheck,
+  checkDisabled,
   viewerId,
 }: {
   clarification: Clarification;
@@ -239,14 +306,21 @@ function QueueRow({
   checked: boolean;
   onSelect: () => void;
   onToggleCheck: () => void;
+  checkDisabled: boolean;
   viewerId: number;
 }) {
   const { t } = useTranslation();
+  const ref = useRef<HTMLLIElement>(null);
+  // J and K move the selection past the edge of the list's scroll.
+  useEffect(() => {
+    if (selected) ref.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [selected]);
   const isQuestion = c.clarification_type === 'question';
   const waiting = needsAnswer(c);
   const last = c.replies.at(-1);
   return (
     <li
+      ref={ref}
       data-selected={selected || undefined}
       className={cn(
         'relative flex gap-2 px-3 py-2.5 transition-colors',
@@ -265,6 +339,12 @@ function QueueRow({
             })}
             className="h-4 w-4 accent-primary"
             checked={checked}
+            disabled={checkDisabled}
+            title={
+              checkDisabled
+                ? t('clarification.desk.selectedMax', { max: ANSWER_MANY_MAX })
+                : undefined
+            }
             onChange={onToggleCheck}
           />
         ) : c.clarification_type === 'announcement' ? (
