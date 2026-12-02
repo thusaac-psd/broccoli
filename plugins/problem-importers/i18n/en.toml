@@ -1,0 +1,47 @@
+'plugin.problem-importers.name' = 'Problem packages'
+'plugin.problem-importers.description' = 'Imports problems from Polygon, ICPC (Kattis, DOMjudge) and CMS packages'
+
+# Package formats, as the import page lists them
+'problem-importers.packageFormat.polygon.title' = 'Polygon'
+'problem-importers.packageFormat.polygon.hint' = 'On Polygon (or Codeforces), open Packages, build a Full package, and download the Linux ZIP.'
+'problem-importers.packageFormat.icpc.title' = 'ICPC / Kattis / DOMjudge'
+'problem-importers.packageFormat.icpc.hint' = 'A ZIP of the problem folder holding problem.yaml (or domjudge-problem.ini) and data/, as problemtools, BAPCtools or a DOMjudge export makes it.'
+'problem-importers.packageFormat.cms.title' = 'CMS (Italian format)'
+'problem-importers.packageFormat.cms.hint' = 'A ZIP of the task folder holding task.yaml, input/ and output/, as cmsImportTask reads it.'
+
+# Notes on a package
+'problem-importers.note.unreadable' = '{file} could not be read.'
+'problem-importers.note.invalidDescriptor' = '{file} could not be read: {error}'
+'problem-importers.note.noTestset' = 'problem.xml defines no testset.'
+'problem-importers.note.fileIo' = 'Solutions read and write {file} on the original judge; here they use standard input and output.'
+'problem-importers.note.generatedTestsMissing' = '{count, plural, one {# generated test is} other {# generated tests are}} not in the package. On Polygon, build a Full package and import the Linux one.'
+'problem-importers.note.testsMissing' = '{count, plural, one {# test} other {# tests}} the package describes {count, plural, one {is} other {are}} missing from it.'
+'problem-importers.note.answersMissing' = '{count, plural, one {# test has} other {# tests have}} no answer file. On Polygon, build a Full package, which holds the answers the main solution gives.'
+'problem-importers.note.ansFilesMissing' = '{count, plural, one {# test has} other {# tests have}} no .ans file beside their .in file.'
+'problem-importers.note.subtasks' = '{count, plural, one {# test group becomes a subtask} other {# test groups become subtasks}}.'
+'problem-importers.note.groupDependencies' = 'Some groups depend on others on Polygon. Subtasks here are scored on their own, so check the scores.'
+'problem-importers.note.graderLanguage' = '{file} is compiled with solutions, but its language is unknown, so it is left out.'
+'problem-importers.note.interactorProtocol' = "The interactor {file} talks to solutions the testlib way. A manager here reads the test on standard input, talks over the channels it is given as arguments, and prints a score from 0 to 1, so adapt it in the editor."
+'problem-importers.note.interactorChecker' = "Polygon also runs a checker on what the interactor writes; here the interactor's own verdict decides, so make sure it judges the answer."
+'problem-importers.note.noTestlib' = 'The package holds no testlib.h, which the checker includes; add it to the checker source.'
+'problem-importers.note.checker' = 'The checker {name} runs as a testlib checker.'
+'problem-importers.note.checkerLanguage' = 'The checker {file} is written in {language}; checkers here compile from C or C++, so set its source in the editor.'
+'problem-importers.note.defaultChecker' = 'The package names no checker; outputs are compared token by token.'
+'problem-importers.note.statementUnreadable' = '{file} could not be read.'
+'problem-importers.note.imageMissing' = 'The statement shows {file}, which is not in the package.'
+'problem-importers.note.pdfStatement' = "The statement is the package's PDF, linked from the problem."
+'problem-importers.note.noStatement' = 'The package holds no statement; write one in the editor.'
+'problem-importers.note.interactiveUnsupported' = 'Interactive and multi-pass ICPC problems talk to a Kattis output validator, which no evaluator here runs.'
+'problem-importers.note.noTimeLimit' = "The package sets no time limit (Kattis derives it from the judge solutions' run times); set one in the editor."
+'problem-importers.note.customValidator' = "The package's output validator follows the Kattis protocol, which testlib checkers do not; port it to a testlib checker in the editor."
+'problem-importers.note.floatTolerance' = 'Numbers in the output are compared within an absolute error of {abs} and a relative error of {rel}.'
+'problem-importers.note.spaceInsensitive' = "The package's validator counts changes in spacing; outputs here are compared token by token, so spacing is not checked."
+'problem-importers.note.passFail' = 'The problem is pass-fail; its tests share 100 points, and an ICPC-style contest counts only a full solve.'
+'problem-importers.note.ungroupedTests' = 'Some secret tests sit outside every test group; they are judged but score nothing.'
+'problem-importers.note.outputOnlyUnsupported' = 'The task is output-only: contestants submit outputs, not programs, which no problem type here judges.'
+'problem-importers.note.groupThresholdUnsupported' = 'The task scores groups with GroupThreshold, which no subtask scoring method here matches.'
+'problem-importers.note.groupPatternUnsupported' = 'A group of score_type_parameters picks its tests by a pattern; give each group its number of tests instead.'
+'problem-importers.note.groupSizes' = "The groups count {groups} tests but the package holds {tests}; check each subtask's tests."
+'problem-importers.note.samples' = 'Tests in groups worth no points become samples.'
+'problem-importers.note.manager' = 'The manager runs against each solution as CMS runs it.'
+'problem-importers.note.cmsChecker' = 'The checker {file} follows the CMS protocol, which testlib checkers do not; port it to a testlib checker in the editor.'
