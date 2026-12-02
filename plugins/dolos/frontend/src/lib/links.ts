@@ -1,9 +1,16 @@
 /** The page's route, as `[[web.routes]]` declares it in `plugin.toml`. */
 export const SIMILARITY_ROUTE = '/contests/:contestId/similarity';
 
-export function similarityPath(contestId: number, problemId?: number): string {
+/** The similarity page, optionally opened on one problem or contestant. */
+export function similarityPath(
+  contestId: number,
+  open: { problemId?: number; userId?: number } = {},
+): string {
+  const q = new URLSearchParams();
+  if (open.problemId != null) q.set('problem', String(open.problemId));
+  if (open.userId != null) q.set('user', String(open.userId));
   const base = `/contests/${contestId}/similarity`;
-  return problemId == null ? base : `${base}?problem=${problemId}`;
+  return q.size === 0 ? base : `${base}?${q.toString()}`;
 }
 
 export function submissionPath(

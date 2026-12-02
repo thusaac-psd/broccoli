@@ -165,6 +165,25 @@ async fn a_disguised_copy_is_flagged_and_its_review_survives_a_recheck() {
     assert_eq!(pair["review"], "unreviewed");
     let pair_id = pair["id"].as_i64().unwrap();
 
+    // The two contestants' own pairs, whatever their rank.
+    let (left, right) = (
+        pair["left_user"].as_i64().unwrap(),
+        pair["right_user"].as_i64().unwrap(),
+    );
+    let res = app
+        .get_with_token(
+            &format!(
+                "{}/pairs?user_id={left}&with_user_id={right}",
+                base(s.contest_id)
+            ),
+            &s.admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let between = res.body["data"].as_array().unwrap();
+    assert_eq!(between.len(), 1, "{}", res.text);
+    assert_eq!(between[0]["id"], pair_id);
+
     let res = app
         .get_with_token(&format!("{}/pairs/{pair_id}", base(s.contest_id)), &s.admin)
         .await;

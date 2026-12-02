@@ -105,15 +105,22 @@ function Loaded({
 }) {
   const { t } = useTranslation();
   const [searchParams] = useSearchParams();
-  const initialProblem = Number(searchParams.get('problem'));
+  const idParam = (name: string) => {
+    const id = Number(searchParams.get(name));
+    return Number.isInteger(id) && id > 0 ? id : undefined;
+  };
   const [tab, setTab] = useState('pairs');
-  const [filters, setFilters] = useState<PairFilters>({
-    minSimilarity: overview.flag_threshold,
-    review: 'unreviewed',
-    problemId:
-      Number.isInteger(initialProblem) && initialProblem > 0
-        ? initialProblem
-        : undefined,
+  const [filters, setFilters] = useState<PairFilters>(() => {
+    const problemId = idParam('problem');
+    const userId = idParam('user');
+    // Opened on a contestant: every pair of theirs, not just the flagged.
+    return userId != null
+      ? { problemId, userId }
+      : {
+          minSimilarity: overview.flag_threshold,
+          review: 'unreviewed',
+          problemId,
+        };
   });
 
   return (

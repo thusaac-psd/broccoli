@@ -2,7 +2,13 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import type { Fragment } from '../types.ts';
-import { lineFragments, orderedFragments, percent, tone } from './format.ts';
+import {
+  foldLines,
+  lineFragments,
+  orderedFragments,
+  percent,
+  tone,
+} from './format.ts';
 import { pairQueryString } from './query.ts';
 
 const frag = (
@@ -67,4 +73,19 @@ test('the pair query carries only the filters set', () => {
     pairQueryString({}, { page: 1, per_page: 10, search: '  ' }),
     'page=1&per_page=10',
   );
+});
+
+test('long unmatched runs fold, keeping context next to matches', () => {
+  const owners: (number | undefined)[] = new Array(40).fill(undefined);
+  for (let i = 20; i <= 22; i++) owners[i] = 0;
+  assert.deepEqual(foldLines(owners), [
+    { kind: 'fold', from: 0, to: 16 },
+    { kind: 'lines', from: 17, to: 25 },
+    { kind: 'fold', from: 26, to: 39 },
+  ]);
+  // A short gap stays shown.
+  const short: (number | undefined)[] = new Array(10).fill(undefined);
+  short[0] = 0;
+  short[9] = 1;
+  assert.deepEqual(foldLines(short), [{ kind: 'lines', from: 0, to: 9 }]);
 });

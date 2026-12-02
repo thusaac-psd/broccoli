@@ -21,6 +21,9 @@ export function pairQueryString(
   if (page.sort_order) q.set('sort_order', page.sort_order);
   if (filters.problemId != null) q.set('problem_id', String(filters.problemId));
   if (filters.userId != null) q.set('user_id', String(filters.userId));
+  if (filters.withUserId != null) {
+    q.set('with_user_id', String(filters.withUserId));
+  }
   if (filters.review) q.set('review', filters.review);
   if (filters.minSimilarity != null) {
     q.set('min_similarity', String(filters.minSimilarity));

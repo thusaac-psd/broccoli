@@ -89,7 +89,7 @@ export function ProblemsPanel({
               : t('dolos.run.checkAll')}
         </Button>
       </header>
-      <ul className="divide-y">
+      <ul className="max-h-[26rem] divide-y overflow-y-auto">
         {overview.problems.map((problem) => (
           <ProblemRow
             key={problem.problem_id}

@@ -99,6 +99,8 @@ export interface Paged<T> {
 export interface PairFilters {
   problemId?: number;
   userId?: number;
+  /** With `userId`: only the pairs of these two contestants. */
+  withUserId?: number;
   review?: Review;
   /** Percent. */
   minSimilarity?: number;

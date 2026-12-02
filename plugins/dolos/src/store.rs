@@ -114,6 +114,8 @@ pub fn problem_statuses(
 pub struct PairQuery {
     pub problem_id: Option<i32>,
     pub user_id: Option<i32>,
+    /// With `user_id`: only the pairs of these two contestants.
+    pub with_user_id: Option<i32>,
     pub review: Option<Review>,
     /// 0..=1.
     pub min_similarity: Option<f64>,
@@ -192,6 +194,10 @@ fn pair_where(p: &mut Params, contest_id: i32, q: &PairQuery) -> String {
     if let Some(user) = q.user_id {
         let u = p.bind(user);
         clauses.push(format!("(pr.left_user = {u} OR pr.right_user = {u})"));
+    }
+    if let Some(other) = q.with_user_id {
+        let o = p.bind(other);
+        clauses.push(format!("(pr.left_user = {o} OR pr.right_user = {o})"));
     }
     match q.review {
         None => {}

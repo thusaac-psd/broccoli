@@ -6,6 +6,12 @@ const HOUR_AGO = new Date(NOW - 3_600_000).toISOString();
 
 const BASE = '/p/dolos/api/plugins/dolos/contests/1';
 
+// Unmatched code after the match, so the compare view folds it.
+const LONG_TAIL = Array.from(
+  { length: 30 },
+  (_, i) => `int helper${i}(int x) { return x * ${i + 2}; }`,
+).join('\n');
+
 const SOURCE_A = `#include <bits/stdc++.h>
 using namespace std;
 int main() {
@@ -38,7 +44,8 @@ int main()
         if (running < 0) running = 0;
     }
     cout << answer << endl;
-}`;
+}
+${LONG_TAIL}`;
 
 const pair = (
   id: number,
@@ -87,6 +94,27 @@ const PAIRS = [
     'dismissed',
   ),
 ];
+
+const group = (
+  problemId: number,
+  label: string,
+  title: string,
+  firstUser: number,
+  size: number,
+) => ({
+  problem_id: problemId,
+  label,
+  title,
+  members: Array.from({ length: size }, (_, i) => ({
+    user_id: firstUser + i,
+    username: `team${firstUser + i}`,
+    display_name: `Team ${firstUser + i}`,
+    submission_id: (firstUser + i) * 10,
+  })),
+  pair_ids: Array.from({ length: size - 1 }, (_, i) => 1000 + firstUser + i),
+  max_similarity: 0.88,
+  mean_similarity: 0.8,
+});
 
 export const OVERVIEW = {
   problems: [
@@ -214,6 +242,11 @@ export const ROUTES: MockRoute[] = [
           max_similarity: 0.97,
           mean_similarity: 0.94,
         },
+        // A large group and many small ones, so both collapse.
+        group(2, 'B', 'Shortest path', 100, 20),
+        ...Array.from({ length: 13 }, (_, i) =>
+          group(2, 'B', 'Shortest path', 200 + i * 2, 2),
+        ),
       ],
     }),
   ],

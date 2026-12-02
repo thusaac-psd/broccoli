@@ -38,6 +38,11 @@ test('a flagged pair opens side by side with its matches, and reviews in bulk', 
   await expect(dialog.getByRole('region', { name: 'Bob Li' })).toContainText(
     'answer = max(answer, running);',
   );
+  // Long unmatched code is folded until asked for.
+  const bob = dialog.getByRole('region', { name: 'Bob Li' });
+  await expect(bob).not.toContainText('helper29');
+  await bob.getByRole('button', { name: /Show 28 unmatched lines/ }).click();
+  await expect(bob).toContainText('helper29');
   await page.keyboard.press('Escape');
 
   await page
@@ -68,4 +73,15 @@ test('groups link contestants who share a solution', async ({ page }) => {
   await page.getByRole('tab', { name: 'Groups' }).click();
   await expect(page.getByText('3 contestants')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Carol Chen' })).toBeVisible();
+
+  // A large group shows its first members, and the rest on request.
+  await expect(page.getByRole('button', { name: 'Team 111' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Team 112' })).toHaveCount(0);
+  await page.getByRole('button', { name: '8 more' }).click();
+  await expect(page.getByRole('button', { name: 'Team 119' })).toBeVisible();
+
+  // Past the first dozen groups, the rest come on request.
+  await expect(page.getByRole('button', { name: 'Team 224' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Show 3 more of 15 groups' }).click();
+  await expect(page.getByRole('button', { name: 'Team 224' })).toBeVisible();
 });

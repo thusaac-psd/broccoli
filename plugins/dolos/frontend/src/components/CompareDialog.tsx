@@ -18,6 +18,7 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  ChevronsUpDown,
   CircleDashed,
   ExternalLink,
   History,
@@ -28,6 +29,7 @@ import { Link } from 'react-router';
 
 import { keys, useSimilarityApi } from '../api';
 import {
+  foldLines,
   fragmentColor,
   fragmentSwatch,
   lineFragments,
@@ -418,6 +420,40 @@ function CodePane({
     () => lineFragments(fragments, side, lines.length),
     [fragments, side, lines.length],
   );
+  const segments = useMemo(() => foldLines(owners), [owners]);
+  // Folds opened for this source; another pair starts folded again.
+  const [opened, setOpened] = useState<{
+    source: string;
+    from: Set<number>;
+  }>({ source, from: new Set() });
+  const unfolded = opened.source === source ? opened.from : new Set<number>();
+  const unfold = (from: number) =>
+    setOpened({ source, from: new Set(unfolded).add(from) });
+
+  const renderLine = (line: string, i: number) => {
+    const owner = owners[i];
+    const highlighted = owner !== undefined;
+    return (
+      <tr
+        key={i}
+        data-line={i + 1}
+        onClick={highlighted ? () => onSelect(owner) : undefined}
+        className={cn(
+          highlighted && fragmentColor(owner),
+          highlighted && 'cursor-pointer',
+          highlighted &&
+            owner === selected &&
+            'outline outline-1 -outline-offset-1 outline-primary/50',
+        )}
+      >
+        <td className="select-none border-r px-2 text-right align-top text-muted-foreground tabular-nums">
+          {i + 1}
+        </td>
+        <td className="whitespace-pre px-3 align-top">{line || ' '}</td>
+      </tr>
+    );
+  };
+
   return (
     <section
       aria-label={title}
@@ -440,30 +476,31 @@ function CodePane({
       >
         <table className="w-full border-collapse">
           <tbody>
-            {lines.map((line, i) => {
-              const owner = owners[i];
-              const highlighted = owner !== undefined;
-              return (
-                <tr
-                  key={i}
-                  data-line={i + 1}
-                  onClick={highlighted ? () => onSelect(owner) : undefined}
-                  className={cn(
-                    highlighted && fragmentColor(owner),
-                    highlighted && 'cursor-pointer',
-                    highlighted &&
-                      owner === selected &&
-                      'outline outline-1 -outline-offset-1 outline-primary/50',
-                  )}
-                >
-                  <td className="select-none border-r px-2 text-right align-top text-muted-foreground tabular-nums">
-                    {i + 1}
-                  </td>
-                  <td className="whitespace-pre px-3 align-top">
-                    {line || ' '}
-                  </td>
-                </tr>
-              );
+            {segments.map((segment) => {
+              if (segment.kind === 'fold' && !unfolded.has(segment.from)) {
+                const count = segment.to - segment.from + 1;
+                return (
+                  <tr key={`fold-${segment.from}`}>
+                    <td colSpan={2} className="border-y bg-muted/40 p-0">
+                      <button
+                        type="button"
+                        onClick={() => unfold(segment.from)}
+                        className="flex w-full items-center gap-2 px-3 py-1 text-left font-sans text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
+                      >
+                        <ChevronsUpDown className="h-3.5 w-3.5" />
+                        {t('dolos.compare.hiddenLines', {
+                          count,
+                          from: segment.from + 1,
+                          to: segment.to + 1,
+                        })}
+                      </button>
+                    </td>
+                  </tr>
+                );
+              }
+              return lines
+                .slice(segment.from, segment.to + 1)
+                .map((line, offset) => renderLine(line, segment.from + offset));
             })}
           </tbody>
         </table>

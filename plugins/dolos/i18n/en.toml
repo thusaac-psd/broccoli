@@ -103,6 +103,7 @@
 'dolos.compare.noFragments' = 'No matching regions to show.'
 'dolos.compare.fragmentLines' = '{left} ↔ {right}'
 'dolos.compare.openSubmission' = 'Open submission'
+'dolos.compare.hiddenLines' = '{count, plural, one {Show # unmatched line} other {Show # unmatched lines}} ({from}–{to})'
 
 # Groups
 'dolos.clusters.explain' = 'Contestants linked by pairs at {percent}% or more. A group of three or more often means one solution was passed around.'
@@ -112,6 +113,9 @@
 'dolos.clusters.stats' = 'Up to {max}%, {mean}% on average, {pairs, plural, one {# pair} other {# pairs}}'
 'dolos.clusters.memberPairs' = 'Show this contestant’s pairs'
 'dolos.clusters.review' = 'Review pairs'
+'dolos.clusters.moreGroups' = 'Show {count} more of {total, plural, one {# group} other {# groups}}'
+'dolos.clusters.moreMembers' = '{count} more'
+'dolos.clusters.fewerMembers' = 'Show fewer'
 
 # Integrity review page
 'dolos.integrity.title' = 'Similar code'
@@ -121,6 +125,8 @@
 'dolos.contestant.title' = 'Similar code'
 'dolos.contestant.empty' = 'No similar pairs involve this contestant.'
 'dolos.contestant.with' = 'With {name}'
+'dolos.contestant.more' = 'Showing the {shown} most similar of {total} pairs.'
+'dolos.contestant.seeAll' = 'See all'
 
 # Configuration
 'config.dolos.similarity.title' = 'Similarity check'

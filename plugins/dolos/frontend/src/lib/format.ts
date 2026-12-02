@@ -53,6 +53,51 @@ export function lineFragments(
   return out;
 }
 
+/** A run of shown lines, or a run of unmatched lines folded away. */
+export type LineSegment = {
+  kind: 'lines' | 'fold';
+  /** Zero-based, inclusive. */
+  from: number;
+  /** Zero-based, inclusive. */
+  to: number;
+};
+
+/**
+ * Folds every unmatched run longer than `minFold` lines, keeping `context`
+ * lines next to each match, so a long file shows its matches and not pages of
+ * code nobody shares. Matched lines are never folded.
+ */
+export function foldLines(
+  owners: (number | undefined)[],
+  context = 3,
+  minFold = 8,
+): LineSegment[] {
+  const total = owners.length;
+  const keep: boolean[] = new Array(total).fill(false);
+  owners.forEach((owner, i) => {
+    if (owner === undefined) return;
+    for (
+      let j = Math.max(0, i - context);
+      j <= Math.min(total - 1, i + context);
+      j++
+    ) {
+      keep[j] = true;
+    }
+  });
+  const out: LineSegment[] = [];
+  let i = 0;
+  while (i < total) {
+    let j = i;
+    while (j + 1 < total && keep[j + 1] === keep[i]) j++;
+    const kind = !keep[i] && j - i + 1 >= minFold ? 'fold' : 'lines';
+    const last = out[out.length - 1];
+    if (kind === 'lines' && last?.kind === 'lines') last.to = j;
+    else out.push({ kind, from: i, to: j });
+    i = j + 1;
+  }
+  return out;
+}
+
 /** Highlight colours for fragments, cycled; Tailwind sees them here. */
 export const FRAGMENT_COLORS = [
   'bg-amber-200/60 dark:bg-amber-500/25',

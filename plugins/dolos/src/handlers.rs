@@ -75,6 +75,7 @@ pub fn pair_query(req: &PluginHttpRequest) -> Result<PairQuery, ApiError> {
     Ok(PairQuery {
         problem_id: query_opt(req, "problem_id")?,
         user_id: query_opt(req, "user_id")?,
+        with_user_id: query_opt(req, "with_user_id")?,
         review,
         min_similarity,
         search: req.query.get("search").cloned(),
@@ -287,6 +288,8 @@ mod tests {
             ("review", "confirmed"),
             ("min_similarity", "80"),
             ("search", "alice"),
+            ("user_id", "7"),
+            ("with_user_id", "9"),
             ("page", "2"),
             ("per_page", "500"),
         ]))
@@ -295,6 +298,7 @@ mod tests {
         assert_eq!(q.review, Some(Review::Confirmed));
         assert_eq!(q.min_similarity, Some(0.8));
         assert_eq!(q.search.as_deref(), Some("alice"));
+        assert_eq!((q.user_id, q.with_user_id), (Some(7), Some(9)));
         assert_eq!((q.page, q.per_page), (2, 200));
     }
 

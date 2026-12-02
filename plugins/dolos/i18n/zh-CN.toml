@@ -103,6 +103,7 @@
 'dolos.compare.noFragments' = '没有可显示的匹配区域。'
 'dolos.compare.fragmentLines' = '{left} ↔ {right}'
 'dolos.compare.openSubmission' = '打开提交'
+'dolos.compare.hiddenLines' = '显示 {count} 行未匹配代码（第 {from}–{to} 行）'
 
 # 分组
 'dolos.clusters.explain' = '通过 {percent}% 及以上的代码对相互关联的选手。三人及以上的分组通常意味着同一份代码被传阅。'
@@ -112,6 +113,9 @@
 'dolos.clusters.stats' = '最高 {max}%，平均 {mean}%，共 {pairs} 对'
 'dolos.clusters.memberPairs' = '显示该选手的代码对'
 'dolos.clusters.review' = '复核代码对'
+'dolos.clusters.moreGroups' = '再显示 {count} 个（共 {total} 个分组）'
+'dolos.clusters.moreMembers' = '还有 {count} 名'
+'dolos.clusters.fewerMembers' = '收起'
 
 # 诚信复核页面
 'dolos.integrity.title' = '相似代码'
@@ -121,6 +125,8 @@
 'dolos.contestant.title' = '相似代码'
 'dolos.contestant.empty' = '没有涉及该选手的相似代码对。'
 'dolos.contestant.with' = '与 {name}'
+'dolos.contestant.more' = '显示相似度最高的 {shown} 对，共 {total} 对。'
+'dolos.contestant.seeAll' = '查看全部'
 
 # 配置
 'config.dolos.similarity.title' = '代码查重'
