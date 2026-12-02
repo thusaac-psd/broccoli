@@ -18,6 +18,9 @@ use axum::{
     },
 };
 use plugin_core::http::{PluginHttpAuth, PluginHttpRequest, PluginHttpResponse};
+use plugin_core::manifest::RouteList;
+
+use crate::services::listed_rows::ListRequest;
 
 use crate::services::shared_reads::{self, Answer, Unserved};
 use tracing::{info, instrument, warn};
@@ -104,7 +107,7 @@ async fn handle_plugin_request_impl(
     // forwarded `auth.permissions`.
     let auth_user = authenticate(&state, &headers).await?;
 
-    let (handler_name, access, shared, params) = {
+    let (handler_name, access, shared, list, params) = {
         let registry = state
             .plugins
             .get_registry()
@@ -147,6 +150,7 @@ async fn handle_plugin_request_impl(
             route_info.handler.clone(),
             route_info.access.clone(),
             route_info.shared.clone(),
+            route_info.list.clone(),
             matched_route
                 .params
                 .iter()
@@ -156,6 +160,11 @@ async fn handle_plugin_request_impl(
     };
 
     let resolved = authorize(&state, auth_user.as_ref(), &access, &params).await?;
+    // A listed route's handler computes the whole list; the host pages it.
+    let mut query = query;
+    let list = list
+        .map(|list| ListRequest::take(&mut query).map(|request| (list, request)))
+        .transpose()?;
     let mut params = params;
     let mut normalized_path = normalized_path;
     canonical_ids(&access, &resolved, &mut params, &mut normalized_path);
@@ -225,6 +234,11 @@ async fn handle_plugin_request_impl(
                             body: response.body.map(std::sync::Arc::new),
                         });
                     }
+                    if list.is_some() {
+                        let (status, body) = plugin_json(&plugin_id, &handler_name, response)?;
+                        let size = body.to_string().len();
+                        return Ok(Answer::listed(status.as_u16(), body, size));
+                    }
                     let (status, body) = plugin_body(&plugin_id, &handler_name, response)?;
                     // Compressing and hashing a large board is CPU work.
                     tokio::task::spawn_blocking(move || Answer::shared(status.as_u16(), body))
@@ -243,6 +257,18 @@ async fn handle_plugin_request_impl(
             let body = body.map(|body| (*body).clone());
             return Err(PluginRefusal::from_route_body(&plugin_id, status, body).into());
         }
+        let answer = match (answer, &list) {
+            (Answer::Listed { status, body, .. }, Some((route_list, request))) => {
+                let (route_list, request) = (route_list.clone(), request.clone());
+                let page = listed_page(&plugin_id, &handler_name, &route_list, &request, &body)?;
+                tokio::task::spawn_blocking(move || Answer::shared(status, page))
+                    .await
+                    .map_err(|e| {
+                        AppError::Internal(format!("Failed to encode a shared answer: {e}"))
+                    })?
+            }
+            (answer, _) => answer,
+        };
         if let Answer::Shared {
             status,
             body,
@@ -277,7 +303,36 @@ async fn handle_plugin_request_impl(
             &format!("{handler_name} answered per_viewer to a request that names its caller"),
         )));
     }
+    if let Some((route_list, request)) = &list {
+        let (status, body) = plugin_json(&plugin_id, &handler_name, response)?;
+        let page = listed_page(&plugin_id, &handler_name, route_list, request, &body)?;
+        return Response::builder()
+            .status(status)
+            .header(CONTENT_TYPE, "application/json")
+            .body(Body::from(page))
+            .map_err(|e| AppError::Internal(format!("Failed to build plugin response: {e}")));
+    }
     plugin_answer(&plugin_id, &handler_name, response)
+}
+
+/// The page of a listed route's answer `body` that `request` asks for, as
+/// JSON text. An answer that holds no list is the plugin's failure.
+fn listed_page(
+    plugin_id: &str,
+    handler_name: &str,
+    list: &RouteList,
+    request: &ListRequest,
+    body: &serde_json::Value,
+) -> Result<Vec<u8>, AppError> {
+    let page = request.page(list, body).map_err(|why| {
+        AppError::PluginFailed(PluginFailure::new(
+            plugin_id,
+            "A listed plugin route answered no list",
+            &format!("{handler_name}: {why}"),
+        ))
+    })?;
+    serde_json::to_vec(&page)
+        .map_err(|e| AppError::Internal(format!("Failed to serialize plugin response body: {e}")))
 }
 
 /// A shared read's answer: `bytes` (the body, or its gzip encoding when
@@ -343,6 +398,19 @@ fn plugin_body(
     handler_name: &str,
     response: PluginHttpResponse,
 ) -> Result<(StatusCode, Vec<u8>), AppError> {
+    let (status, body) = plugin_json(plugin_id, handler_name, response)?;
+    let body = serde_json::to_vec(&body).map_err(|e| {
+        AppError::Internal(format!("Failed to serialize plugin response body: {e}"))
+    })?;
+    Ok((status, body))
+}
+
+/// [`plugin_body`] with the body as JSON.
+fn plugin_json(
+    plugin_id: &str,
+    handler_name: &str,
+    response: PluginHttpResponse,
+) -> Result<(StatusCode, serde_json::Value), AppError> {
     let status = StatusCode::from_u16(response.status).ok();
     if status.is_some_and(|status| status.is_client_error()) {
         return Err(
@@ -360,11 +428,7 @@ fn plugin_body(
             ),
         )));
     };
-    let body =
-        serde_json::to_vec(&response.body.unwrap_or(serde_json::Value::Null)).map_err(|e| {
-            AppError::Internal(format!("Failed to serialize plugin response body: {e}"))
-        })?;
-    Ok((status, body))
+    Ok((status, response.body.unwrap_or(serde_json::Value::Null)))
 }
 
 /// Stream changed snapshots of an existing GET route. Every read goes through

@@ -205,6 +205,32 @@ show. A write one of your routes accepts, such as an organizer revealing a
 frozen board, makes the server that took it compute your shared answers again
 at once; other servers catch up within `max_age_ms`.
 
+## Serve a long list a page at a time
+
+A route whose answer holds a list that can grow long, such as a scoreboard's
+rows, can declare `list`. The handler still computes the whole list, once for
+every viewer of a class when the route is also `shared`, and the server serves
+each caller one page of it:
+
+```toml
+list = { field = "rows", key = "user_id", search = ["username", "display_name"] }
+```
+
+`field` names the array in the answer that holds the rows, in order. The server
+reads four query parameters, which never reach the handler:
+
+- `page` (from 1) and `per_page` (default 50, at most 200) pick the page.
+- `search` keeps the rows whose `search` fields contain it, ignoring case.
+- `pin` names a row by its `key` field. The server returns that row whatever
+  page or search is asked, so a viewer can see their own row on any page.
+
+The answer is the handler's object with `field` holding the page, plus
+`pagination` (`page`, `per_page`, `total` rows matching the search,
+`total_pages`) and `pinned` (the pinned row, or `null`). The rows keep the
+fields the handler gave them, so a rank the handler computed over the whole
+list stays right on every page and in every search. A `shared` route may not
+also declare these parameters in its `query`.
+
 ## Errors
 
 A handler returns `Result<PluginHttpResponse, ApiError>`, and an `ApiError` is

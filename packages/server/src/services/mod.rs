@@ -9,6 +9,7 @@ pub mod failed_sign_ins;
 pub mod ip_quota;
 pub mod judging;
 pub mod judging_sessions;
+pub mod listed_rows;
 pub mod operation_batch;
 pub mod plugin_config;
 pub mod plugin_config_cache;

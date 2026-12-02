@@ -1021,6 +1021,91 @@ mod route_output {
     }
 }
 
+/// Listed routes (`[server.routes.list]`): the handler computes the whole
+/// list and the host serves each caller a page of it.
+mod listed_rows {
+    use super::*;
+
+    async fn get(app: &TestApp, path: &str) -> test_support::TestResponse {
+        app.get_without_token(&routes::plugin_proxy("server-plugin", path))
+            .await
+    }
+
+    fn ids(res: &test_support::TestResponse) -> Vec<i64> {
+        res.body["rows"]
+            .as_array()
+            .unwrap_or_else(|| panic!("rows: {}", res.text))
+            .iter()
+            .map(|row| row["user_id"].as_i64().unwrap())
+            .collect()
+    }
+
+    /// Every page, search and pin of a shared listed route is cut from one
+    /// computation of the whole list, which never sees the paging.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn each_page_of_a_shared_list_is_cut_from_one_computation() {
+        let app = TestApp::spawn_with_plugins().await;
+        let first = get(&app, "board?per_page=3").await;
+        assert_eq!(first.status, 200, "{}", first.text);
+        assert_eq!(ids(&first), [1, 2, 3]);
+        assert_eq!(
+            first.body["pagination"],
+            serde_json::json!({ "page": 1, "per_page": 3, "total": 7, "total_pages": 3 })
+        );
+        assert_eq!(first.body["pinned"], serde_json::Value::Null);
+        assert_eq!(first.body["query"], serde_json::json!({}));
+
+        let last = get(&app, "board?per_page=3&page=3&pin=2").await;
+        assert_eq!(ids(&last), [7]);
+        assert_eq!(last.body["pinned"]["display_name"], "Grace");
+        let found = get(&app, "board?search=AL").await;
+        assert_eq!(ids(&found), [3, 6]);
+        assert_eq!(found.body["pagination"]["total"], 2);
+        for res in [&first, &last, &found] {
+            assert_eq!(res.body["calls"], 1, "one computation: {}", res.text);
+        }
+        assert_ne!(first.headers["etag"], last.headers["etag"]);
+        let etag = last.headers["etag"].to_str().unwrap().to_owned();
+        let unchanged = app
+            .client
+            .get(app.url(&routes::plugin_proxy(
+                "server-plugin",
+                "board?per_page=3&page=3&pin=2",
+            )))
+            .header("If-None-Match", &etag)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(unchanged.status(), 304, "a page keeps its entity tag");
+    }
+
+    /// A listed route that is not shared is paged the same way, and a
+    /// page that is not a number is refused before the handler runs.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_list_that_is_not_shared_is_paged_too() {
+        let app = TestApp::spawn_with_plugins().await;
+        let page = get(&app, "board/live?per_page=2&page=2&search=a&pin=7").await;
+        assert_eq!(page.status, 200, "{}", page.text);
+        assert_eq!(page.body["pagination"]["total"], 6, "{}", page.text);
+        assert_eq!(ids(&page), [3, 5], "Edsger has no a");
+        assert_eq!(page.body["pinned"]["username"], "user7");
+        assert_eq!(page.body["query"], serde_json::json!({}));
+        let refused = get(&app, "board/live?page=two").await;
+        assert_eq!(refused.status, 400, "{}", refused.text);
+        assert_eq!(refused.body["code"], "VALIDATION_ERROR");
+    }
+
+    /// A listed route whose answer holds no list is the plugin's failure,
+    /// answered as one.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_listed_route_that_answers_no_list_fails() {
+        let app = TestApp::spawn_with_plugins().await;
+        let res = get(&app, "board/broken").await;
+        assert_eq!(res.status, 500, "{}", res.text);
+        assert_eq!(res.body["code"], "INTERNAL_ERROR");
+    }
+}
+
 /// Shared reads (`[server.routes.shared]`): one answer per class of viewers,
 /// computed by a handler that is never told who asks.
 mod shared_reads {
