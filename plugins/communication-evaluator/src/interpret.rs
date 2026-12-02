@@ -221,11 +221,19 @@ struct Usage {
 }
 
 impl Usage {
+    /// The contestants' summed CPU time, or the longest wall time of one the
+    /// sandbox stopped at its wall-clock limit when that is longer: a
+    /// contestant blocked on a read spends almost no CPU.
     fn of(contestants: &[&TaskExecutionResult]) -> Self {
-        let time_s: f64 = contestants
+        let cpu_s: f64 = contestants
             .iter()
             .map(|run| run.sandbox_result.time_used)
             .sum();
+        let time_s = contestants
+            .iter()
+            .filter(|run| run.sandbox_result.sandbox_status == SandboxStatus::WallTimedOut)
+            .map(|run| run.sandbox_result.wall_time_used)
+            .fold(cpu_s, f64::max);
         Self {
             time_ms: time_to_ms(time_s),
             memory_kb: contestants
@@ -1553,5 +1561,38 @@ mod tests {
         );
         assert_eq!(got.verdict, Verdict::SystemError, "{got:?}");
         assert!(got.problem_failure.is_some(), "{got:?}");
+    }
+
+    /// A contestant that waits past its wall clock shows the wall time it
+    /// spent, not the few milliseconds of CPU it used while blocked.
+    #[test]
+    fn a_contestant_out_of_wall_clock_time_shows_its_wall_time() {
+        let contestant = ExecutionResult {
+            status: "TO".into(),
+            sandbox_status: SandboxStatus::WallTimedOut,
+            time_used: 0.002,
+            wall_time_used: 3.0,
+            ..Default::default()
+        };
+        let manager = ExecutionResult {
+            exit_code: Some(0),
+            status: "OK".into(),
+            sandbox_status: SandboxStatus::Ok,
+            time_used: 0.001,
+            stdout: "1\n".into(),
+            ..Default::default()
+        };
+        let got = interpret_result(
+            42,
+            &operation(vec![
+                task_result("run_contestant_0", false, contestant),
+                task_result("run_manager", true, manager),
+            ]),
+            1,
+            ManagerProtocol::Cms,
+            1000,
+        );
+        assert_eq!(got.verdict, Verdict::TimeLimitExceeded, "{got:?}");
+        assert_eq!(got.time_used_ms, Some(3000), "{got:?}");
     }
 }
