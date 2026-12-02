@@ -25,7 +25,8 @@ use worker::models::operation::cache_leader::{
 use worker::models::operation::file_cacher::BlobStoreFileCacher;
 use worker::models::operation::handler::{CompileCache, OperationHandler};
 use worker::models::operation::models::{
-    Environment, IOConfig, OperationTask, RunOptions, SessionFile, Step, StepCacheConfig, StepKind,
+    Environment, IOConfig, OperationTask, OutputSpec, RunOptions, SessionFile, Step,
+    StepCacheConfig, StepKind,
 };
 use worker::models::operation::sandbox::SandboxManager;
 use worker::models::operation::sandbox::error::SandboxError;
@@ -162,6 +163,34 @@ async fn lease_drop_releases_lock() {
     );
 }
 
+/// A follower sees the lock held while the leader's lease lives, and gone
+/// once the lease drops.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_lock_reads_as_held_until_its_lease_drops() {
+    let (url, _container) = redis_url().await;
+    let elector =
+        RedisCacheLeaderElector::from_url(&url, opts_short_ttl(60)).expect("build elector");
+    let key = format!("held-{}", uuid::Uuid::new_v4());
+    assert!(!elector.is_held(&key).await.expect("is_held ok"));
+
+    let lease = match elector.acquire(&key).await.expect("acquire ok") {
+        LeaderRole::Leader(l) => l,
+        LeaderRole::Follower => panic!("first must be leader"),
+    };
+    assert!(elector.is_held(&key).await.expect("is_held ok"));
+    drop(lease);
+
+    let mut released = false;
+    for _ in 0..50 {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        if !elector.is_held(&key).await.expect("is_held ok") {
+            released = true;
+            break;
+        }
+    }
+    assert!(released, "the lock reads as gone once its lease drops");
+}
+
 /// Test 4: if the leader process dies without releasing (we simulate by
 /// std::mem::forget on the lease), the lock auto-expires after TTL.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -240,14 +269,17 @@ impl SandboxManager for CountingSandboxManager {
         self.inner.remove_sandbox(id).await
     }
 
-    async fn execute(
+    async fn execute_until(
         &self,
         box_id: &str,
         argv: Vec<String>,
         run_options: &RunOptions,
+        stop: worker::models::operation::sandbox::Stop,
     ) -> Result<worker::models::operation::sandbox::ExecutionResult, SandboxError> {
         self.exec_count.fetch_add(1, Ordering::SeqCst);
-        self.inner.execute(box_id, argv, run_options).await
+        self.inner
+            .execute_until(box_id, argv, run_options, stop)
+            .await
     }
 }
 
@@ -390,18 +422,20 @@ async fn end_to_end_concurrent_compile_runs_once() {
             ],
             conf: RunOptions::default(),
             io: IOConfig::default(),
-            collect: vec!["build.out".to_string()],
+            collect: vec![OutputSpec::file("build.out")],
             depends_on: vec![],
             cache: Some(StepCacheConfig {
                 key_inputs: vec!["src.txt".to_string()],
-                outputs: vec!["build.out".to_string()],
+                outputs: vec![OutputSpec::file("build.out")],
             }),
             mounts: vec![],
+            start_failure: None,
         }],
         channels: vec![],
         target_worker_id: None,
         evaluate_batch_id: None,
         test_case_id: None,
+        arbiter: None,
     };
 
     // Wrap each handler so the spawn closure can move-borrow it. Operation

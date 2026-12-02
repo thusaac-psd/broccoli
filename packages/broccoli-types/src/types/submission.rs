@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use super::query::TestCaseRow;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SourceFile {
     pub filename: String,
     pub content: String,

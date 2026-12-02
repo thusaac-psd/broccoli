@@ -38,6 +38,7 @@ use tokio::task::JoinHandle;
 use worker::consumer::Settlement;
 use worker::models::operation::OperationTaskExecutor;
 use worker::models::operation::executor::{PlatformTools, derived_tools_dir};
+use worker::models::operation::sandbox::BOX_SYSTEM_DIRS;
 use worker::models::operation::sandbox::isolate::IsolateSandboxManager;
 use worker::models::operation::sandbox::mock::MockSandboxManager;
 
@@ -72,6 +73,29 @@ pub fn repo_root() -> PathBuf {
 // ---------------------------------------------------------------------------
 // Sandbox backend
 // ---------------------------------------------------------------------------
+
+/// Whether a program at `path` on this host runs in a sandbox box: it and
+/// every symlink on the way to it lie in the host directories a box sees
+/// ([`BOX_SYSTEM_DIRS`]), since the box resolves the links itself.
+pub fn runs_in_a_box(path: &Path) -> bool {
+    let seen = |path: &Path| BOX_SYSTEM_DIRS.iter().any(|dir| path.starts_with(dir));
+    let mut path = path.to_path_buf();
+    for _ in 0..40 {
+        if !seen(&path) {
+            return false;
+        }
+        match std::fs::read_link(&path) {
+            Ok(target) => {
+                path = match path.parent() {
+                    Some(parent) => parent.join(target),
+                    None => target,
+                }
+            }
+            Err(_) => return path.exists(),
+        }
+    }
+    false
+}
 
 /// The sandbox the in-process workers judge in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -693,6 +717,17 @@ impl E2eTestApp {
             .expect("import the bundle");
     }
 
+    /// Forgets every shared read answer this server holds, as their
+    /// `max_age_ms` passing does: what a test that changed their data with
+    /// its own statements reads next is computed from that data.
+    pub fn forget_shared_reads(&self) {
+        self.state
+            .as_ref()
+            .expect("forgetting shared reads needs the in-process server")
+            .shared_reads
+            .clear();
+    }
+
     /// Converges this server onto the fleet's plugin table now, as its
     /// periodic reconcile does: what a change another replica published does
     /// here.
@@ -1035,11 +1070,12 @@ impl E2eTestApp {
         let clock = server::clock::PlatformClock::connect(&db_url)
             .await
             .expect("read the database clock");
-        let state = AppState {
+        let state = AppState::from(server::state::AppStateInner {
             plugins,
             db: db.clone(),
             clock,
             plugin_config_cache,
+            visibility_answers: Default::default(),
             config: app_config,
             mq: mq.clone(),
             redis_client: Some(Arc::new(
@@ -1065,7 +1101,8 @@ impl E2eTestApp {
             plugin_lifecycle,
             plugin_sql,
             last_workers: Default::default(),
-        };
+            shared_reads: Default::default(),
+        });
 
         let mut result_consumer_handle_opt = None;
         let mut claim_cancel_opt = None;
@@ -1113,6 +1150,13 @@ impl E2eTestApp {
                 state.clone(),
                 server_id.clone(),
                 0,
+                claim_cancel_rx.clone(),
+            ));
+            // As in production: a rejudge that finished on any path replaces
+            // the result it runs beside.
+            tokio::spawn(server::dispatcher::apply_when_final::run(
+                state.clone(),
+                server_id.clone(),
                 claim_cancel_rx,
             ));
 
@@ -1848,6 +1892,55 @@ impl E2eTestApp {
                 res.text
             );
 
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+    }
+
+    /// Waits until the submission's latest judgement, the one its last
+    /// rejudge opened, is its current one and the submission shows its
+    /// result, and returns the submission. A rejudge of a submission that
+    /// shows a result keeps showing that result until the new judgement is
+    /// final, so waiting for a terminal status alone would read the old one.
+    pub async fn wait_for_rejudge_applied(
+        &self,
+        submission_id: i32,
+        token: &str,
+        timeout_secs: u64,
+    ) -> TestResponse {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(timeout_secs);
+        loop {
+            let judgements = self
+                .get_with_token(
+                    &format!("/api/v1/submissions/{submission_id}/judgements"),
+                    token,
+                )
+                .await;
+            assert_eq!(
+                judgements.status, 200,
+                "Failed to list judgements: {}",
+                judgements.text
+            );
+            let latest_is_current = judgements
+                .body
+                .as_array()
+                .and_then(|all| all.iter().max_by_key(|j| j["version"].as_i64()))
+                .is_some_and(|j| j["is_current"].as_bool() == Some(true));
+            let res = self
+                .get_with_token(&format!("/api/v1/submissions/{submission_id}"), token)
+                .await;
+            assert_eq!(res.status, 200, "Failed to get submission: {}", res.text);
+            let status = res.body["status"].as_str().unwrap_or("");
+            if latest_is_current && matches!(status, "Judged" | "CompilationError" | "SystemError")
+            {
+                return res;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "Submission {submission_id}'s rejudge was not applied within {timeout_secs}s. \
+                 Judgements: {}, submission: {}",
+                judgements.text,
+                res.text
+            );
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
     }

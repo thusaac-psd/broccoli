@@ -633,16 +633,42 @@ pub struct CompileSpec {
     pub outputs: Vec<OutputSpec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resource_limits: Option<ResourceLimits>,
+    /// Minimum process/thread count the toolchain needs to compile at all, when
+    /// larger than the evaluator's compile process limit. A toolchain that runs
+    /// as several threaded processes (the `go` command and the compiler it
+    /// starts, a JVM-based compiler) raises it to its floor; evaluators take
+    /// `max(configured_limit, min_process_limit)` the way [`RunSpec`] does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_process_limit: Option<u32>,
+    /// How the toolchain says it could not start at all, and the probe that
+    /// confirms it. An evaluator puts it on the compile's step, and the
+    /// worker reads a failed compile's output against it.
+    #[serde(default, skip_serializing_if = "super::StartFailureSigns::is_empty")]
+    pub start_failure: super::StartFailureSigns,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "pattern")]
 pub enum OutputSpec {
+    /// One file, by its path in the box.
     File(String),
+    /// Every file whose path in the box matches the pattern (`*`, `?` and
+    /// `[...]` within one path component); a pattern spans as many directory
+    /// levels as it names.
     Glob(String),
 }
 
 impl OutputSpec {
+    /// The output named `path`.
+    pub fn file(path: impl Into<String>) -> Self {
+        OutputSpec::File(path.into())
+    }
+
+    /// Whether this output names the one file `path`.
+    pub fn is_file(&self, path: &str) -> bool {
+        matches!(self, OutputSpec::File(f) if f == path)
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         let (value, kind) = match self {
             OutputSpec::File(v) => (v.as_str(), "filename"),
@@ -657,6 +683,11 @@ impl OutputSpec {
         {
             return Err(format!(
                 "Output {kind} '{value}' contains unsafe path components"
+            ));
+        }
+        if matches!(self, OutputSpec::Glob(_)) && value.contains("**") {
+            return Err(format!(
+                "Output glob '{value}' uses '**': a glob matches within the directory levels it names"
             ));
         }
         Ok(())

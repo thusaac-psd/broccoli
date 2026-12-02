@@ -14,7 +14,7 @@ const complete = {
   content: 'Add two numbers.',
   problemType: 'standard',
   checkerFormat: 'exact',
-  defaultContestType: 'icpc',
+  defaultContestType: 'alpha-rules',
 };
 
 test('problemFormProblem accepts a complete problem', () => {

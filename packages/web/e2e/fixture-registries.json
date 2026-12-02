@@ -9,8 +9,8 @@
     "tokens-case-insensitive",
     "tokens-float"
   ],
-  "contest_types": ["codelink-bracket", "codelink-qualifier", "icpc", "ioi"],
-  "practice_contest_types": ["codelink-bracket", "codelink-qualifier", "icpc"],
+  "contest_types": ["alpha-rules", "beta-rules", "gamma-rules", "delta-rules"],
+  "practice_contest_types": ["alpha-rules", "beta-rules", "gamma-rules"],
   "languages": [
     {
       "id": "c",
@@ -30,59 +30,59 @@
   "evaluators": [
     {
       "problem_type": "batch",
-      "plugin_id": "batch-evaluator",
+      "plugin_id": "alpha-evaluator",
       "function_name": "prepare_evaluate_case",
       "interpret_function_name": "on_operation_results"
     },
     {
       "problem_type": "communication",
-      "plugin_id": "communication-evaluator",
+      "plugin_id": "beta-evaluator",
       "function_name": "evaluate_communication",
       "interpret_function_name": null
     }
   ],
   "contest_type_handlers": [
     {
-      "contest_type": "codelink-bracket",
-      "plugin_id": "codelink-bracket",
-      "submission_fn": "handle_codelink_bracket_submission",
-      "code_run_fn": "handle_codelink_bracket_code_run"
+      "contest_type": "alpha-rules",
+      "plugin_id": "alpha-rules",
+      "submission_fn": "handle_submission",
+      "code_run_fn": "handle_code_run"
     },
     {
-      "contest_type": "codelink-qualifier",
-      "plugin_id": "codelink-qualifier",
-      "submission_fn": "handle_codelink_submission",
-      "code_run_fn": "handle_codelink_code_run"
+      "contest_type": "beta-rules",
+      "plugin_id": "beta-rules",
+      "submission_fn": "handle_submission",
+      "code_run_fn": "handle_code_run"
     },
     {
-      "contest_type": "icpc",
-      "plugin_id": "icpc",
-      "submission_fn": "handle_icpc_submission",
-      "code_run_fn": "handle_icpc_code_run"
+      "contest_type": "gamma-rules",
+      "plugin_id": "gamma-rules",
+      "submission_fn": "handle_submission",
+      "code_run_fn": "handle_code_run"
     },
     {
-      "contest_type": "ioi",
-      "plugin_id": "ioi",
-      "submission_fn": "handle_ioi_submission",
-      "code_run_fn": "handle_ioi_code_run"
+      "contest_type": "delta-rules",
+      "plugin_id": "delta-rules",
+      "submission_fn": "handle_submission",
+      "code_run_fn": "handle_code_run"
     }
   ],
   "hooks": [
     {
       "topic": "before_submission",
-      "plugin_id": "codelink-bracket",
+      "plugin_id": "beta-rules",
       "scope": "global",
       "mode": "blocking"
     },
     {
       "topic": "before_submission",
-      "plugin_id": "cooldown",
+      "plugin_id": "alpha-gate",
       "scope": "resource",
       "mode": "blocking"
     },
     {
       "topic": "before_submission",
-      "plugin_id": "submission-limit",
+      "plugin_id": "beta-gate",
       "scope": "resource",
       "mode": "blocking"
     }

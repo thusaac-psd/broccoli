@@ -2212,7 +2212,7 @@ export interface paths {
     put?: never;
     /**
      * Create a user
-     * @description Requires user:manage. Creates accounts with default roles and supplied or generated passwords. Bulk imports accept 1-100 entries and are atomic: a conflict or invalid entry creates no accounts. Existing accounts are never modified.
+     * @description Requires user:manage. Creates accounts with default roles and supplied or generated passwords. Bulk imports accept 1-1000 entries and are atomic: a conflict or invalid entry creates no accounts. Existing accounts are never modified.
      */
     post: operations['createUser'];
     delete?: never;
@@ -2232,7 +2232,7 @@ export interface paths {
     put?: never;
     /**
      * Create users in bulk
-     * @description Requires user:manage. Creates accounts with default roles and supplied or generated passwords. Bulk imports accept 1-100 entries and are atomic: a conflict or invalid entry creates no accounts. Existing accounts are never modified.
+     * @description Requires user:manage. Creates accounts with default roles and supplied or generated passwords. Bulk imports accept 1-1000 entries and are atomic: a conflict or invalid entry creates no accounts. Existing accounts are never modified.
      */
     post: operations['bulkCreateUsers'];
     delete?: never;
@@ -2552,9 +2552,11 @@ export interface components {
     };
     BulkRejudgeRequest: {
       /**
-       * @description When true (default), the new judgement becomes current immediately
-       *     and the submission cache is reset to Pending. When false, the new
-       *     judgement runs as a non-current candidate until explicitly applied.
+       * @description When true (default), the new judgement replaces the submission's
+       *     result by itself: once it is final when the submission shows a
+       *     result, which every board reads until then, or at once when the
+       *     submission is still being judged. When false, the new judgement runs
+       *     as a non-current candidate until explicitly applied.
        * @default true
        */
       apply_immediately: boolean;
@@ -4564,9 +4566,11 @@ export interface components {
     };
     RejudgeRequest: {
       /**
-       * @description When true (default), the new judgement becomes current immediately
-       *     and the submission cache is reset to Pending. When false, the new
-       *     judgement runs as a non-current candidate until explicitly applied.
+       * @description When true (default), the new judgement replaces the submission's
+       *     result by itself: once it is final when the submission shows a
+       *     result, which every board reads until then, or at once when the
+       *     submission is still being judged. When false, the new judgement runs
+       *     as a non-current candidate until explicitly applied.
        * @default true
        */
       apply_immediately: boolean;
@@ -4745,6 +4749,41 @@ export interface components {
        *     problem there.
        */
       problem?: string | null;
+      shared?: components['schemas']['SharedRead'] | null;
+    };
+    /**
+     * @description A `[server.routes.shared]` table: the host computes the route's answer
+     *     once for every viewer of one class and serves that answer, with an
+     *     `ETag`, to each of them until it is `max_age_ms` old or the plugin's
+     *     state changes.
+     *
+     *     The handler of a shared read never learns who is asking: the request it
+     *     gets carries no `auth`, no headers and no body, only the viewer's class
+     *     ([`crate::types::SharedViewer`]: signed in or not, and the
+     *     permissions held) and whether the viewer is registered in the route's
+     *     contest. Its path parameters name the contest and problem by the ids the
+     *     host resolved, and its query holds only the parameters the route
+     *     declares in `query`. The host keys the answer by exactly that request, so an answer
+     *     can never depend on anything the key leaves out and no viewer is ever
+     *     served another's view. A handler that needs to know the viewer for some
+     *     request answers [`crate::types::PluginHttpResponse::per_viewer`],
+     *     and the host then calls it with the full request, unshared.
+     */
+    SharedRead: {
+      /**
+       * Format: int64
+       * @description How long an answer is served before it is computed again, in
+       *     milliseconds: what a viewer may see late. At most
+       *     [`SharedRead::MAX_AGE_MS`].
+       */
+      max_age_ms: number;
+      /**
+       * @description The query parameters the handler reads. Every other parameter a
+       *     client sends is left out of the request the handler gets, so a client
+       *     varying the query is served the one answer and never makes the host
+       *     compute or keep another. At most [`SharedRead::MAX_QUERY`].
+       */
+      query?: string[];
     };
     /**
      * @description A body the server keeps in storage (test case input and expected output),
@@ -13945,7 +13984,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description The judgement was judged against inputs the problem has changed since (its test data, limits, checker or other files), which `force=true` applies anyway, marking it `judged_on_earlier_inputs` (JUDGED_ON_OTHER_INPUTS) */
+      /** @description The judgement is already the current one (CONFLICT), or was judged against inputs the problem has changed since (its test data, limits, checker or other files), which `force=true` applies anyway, marking it `judged_on_earlier_inputs` (JUDGED_ON_OTHER_INPUTS) */
       409: {
         headers: {
           [name: string]: unknown;

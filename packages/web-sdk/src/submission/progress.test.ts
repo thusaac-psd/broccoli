@@ -8,9 +8,9 @@ import {
   submissionPollPace,
 } from './progress.ts';
 
-const DISABLED = { state: 'disabled', plugin_id: 'icpc' } as const;
+const DISABLED = { state: 'disabled', plugin_id: 'alpha-rules' } as const;
 const PARKED = {
-  plugin_id: 'icpc',
+  plugin_id: 'alpha-rules',
   provides: 'contest_type',
   reason: 'disabled',
 } as const;

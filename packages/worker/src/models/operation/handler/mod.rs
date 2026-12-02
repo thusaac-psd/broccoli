@@ -13,6 +13,7 @@ mod environment;
 mod execution;
 mod metrics;
 mod paths;
+mod start_probe;
 mod teardown;
 
 use crate::toolchain_fingerprint::{SharedFingerprint, ToolchainFingerprint};
@@ -43,7 +44,8 @@ pub struct CompileCache {
     pub leader: Arc<dyn CacheLeaderElector>,
     /// How often a waiting follower polls `store` for the leader's result.
     pub follower_poll_interval: Duration,
-    /// How long a follower waits before running the step itself.
+    /// How long a follower waits on a leader that keeps the key without
+    /// storing a result, before running the step itself.
     pub follower_max_wait: Duration,
     /// Part of every cache key, so only matching toolchains share outputs.
     pub toolchain_fingerprint: SharedFingerprint,

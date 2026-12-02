@@ -1,0 +1,51 @@
+title = "Treasure"
+mode = "redirect"
+processes = 1
+protocol = "cms"
+time_limit_ms = 4000
+memory_limit_kb = 262144
+manager = ["manager.cpp"]
+stubs = [
+  { language = "cpp", file = "stubs/grader.cpp" },
+  { language = "python3", file = "stubs/grader.py" },
+]
+
+[entry_points]
+python3 = "grader.py"
+
+[tests]
+count = 40
+subtasks = [
+  { name = "n ≤ 10", points = 10.0, tests = "1-8" },
+  { name = "Path", points = 30.0, tests = "9-20" },
+  { name = "Full", points = 60.0, tests = "21-40" },
+]
+
+[[solution]]
+file = "solutions/centroid.cpp"
+language = "cpp"
+verdict = "Accepted"
+score = 100.0
+why = "centroid decomposition, at most L questions"
+
+[[solution]]
+file = "solutions/centroid.py"
+language = "python3"
+submit_as = "solution.py"
+verdict = "Accepted"
+score = 100.0
+why = "centroid decomposition"
+
+[[solution]]
+file = "solutions/walk.cpp"
+language = "cpp"
+verdict = "WrongAnswer"
+score = 23.0
+why = "walks toward the treasure: at worst 50% of subtask 1 and 20% of subtasks 2 and 3, each subtask its weakest test"
+
+[[solution]]
+file = "solutions/neighbour.cpp"
+language = "cpp"
+verdict = "WrongAnswer"
+score = 0.0
+why = "returns a neighbour of the treasure"

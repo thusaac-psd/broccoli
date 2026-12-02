@@ -1020,3 +1020,300 @@ mod route_output {
         }
     }
 }
+
+/// Shared reads (`[server.routes.shared]`): one answer per class of viewers,
+/// computed by a handler that is never told who asks.
+mod shared_reads {
+    use super::*;
+    use sea_orm::ConnectionTrait;
+
+    async fn me(app: &TestApp, token: &str) -> i64 {
+        app.get_with_token(routes::ME, token).await.body["id"]
+            .as_i64()
+            .unwrap()
+    }
+
+    async fn get(
+        app: &TestApp,
+        path: &str,
+        token: Option<&str>,
+        etag: Option<&str>,
+    ) -> test_support::TestResponse {
+        let mut request = app
+            .client
+            .get(app.url(&routes::plugin_proxy("server-plugin", path)));
+        if let Some(token) = token {
+            request = request.header("Authorization", format!("Bearer {token}"));
+        }
+        if let Some(etag) = etag {
+            request = request.header("If-None-Match", etag);
+        }
+        test_support::TestResponse::from_response(request.send().await.unwrap()).await
+    }
+
+    /// Viewers of one class (signed in with the same permissions) share one
+    /// call of the handler, which sees no caller, no header and no body, only
+    /// the class; another class (staff, or signed out) gets its own call.
+    /// No answer names a viewer, so none is served to another.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn viewers_of_one_class_share_one_answer_that_names_none_of_them() {
+        let app = TestApp::spawn_with_plugins().await;
+        let alice = app
+            .create_user_with_role("shared_alice", "securepass", "contestant")
+            .await;
+        let bob = app
+            .create_user_with_role("shared_bob", "securepass", "contestant")
+            .await;
+        let admin = app
+            .create_user_with_role("shared_admin", "securepass", "admin")
+            .await;
+
+        let for_alice = get(&app, "shared/1", Some(&alice), None).await;
+        assert_eq!(for_alice.status, 200, "{}", for_alice.text);
+        assert_eq!(for_alice.body["auth_user_id"], serde_json::Value::Null);
+        assert_eq!(for_alice.body["headers"], 0);
+        assert_eq!(for_alice.body["viewer"]["signed_in"], true);
+        assert_eq!(for_alice.body["calls"], 1);
+        assert_eq!(
+            for_alice.headers["cache-control"].to_str().unwrap(),
+            "private, no-cache"
+        );
+        let for_bob = get(&app, "shared/1", Some(&bob), None).await;
+        assert_eq!(for_bob.text, for_alice.text, "bob shares alice's answer");
+        assert_eq!(for_bob.headers["etag"], for_alice.headers["etag"]);
+
+        let for_admin = get(&app, "shared/1", Some(&admin), None).await;
+        assert_eq!(for_admin.body["calls"], 2, "staff is another class");
+        assert_ne!(for_admin.body["viewer"], for_alice.body["viewer"]);
+        let anonymous = get(&app, "shared/1", None, None).await;
+        assert_eq!(anonymous.body["calls"], 3, "signed out is another class");
+        assert_eq!(anonymous.body["viewer"]["signed_in"], false);
+        // Another path, or a query parameter the route declares, is another
+        // answer; one it does not declare never reaches the handler.
+        assert_eq!(
+            get(&app, "shared/2", Some(&alice), None).await.body["calls"],
+            4
+        );
+        let paged = get(&app, "shared/1?page=2", Some(&alice), None).await;
+        assert_eq!(paged.body["calls"], 5);
+        assert_eq!(paged.body["query"], serde_json::json!({ "page": "2" }));
+        let undeclared = get(&app, "shared/1?x=1", Some(&alice), None).await;
+        assert_eq!(undeclared.text, for_alice.text, "x is not declared");
+    }
+
+    /// Distinct spellings of one request (undeclared query parameters, an id
+    /// written with leading zeros) are one answer and one cache entry, so a
+    /// client cannot make the server compute and hold a board per spelling.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn distinct_spellings_of_one_request_share_one_entry() {
+        let app = TestApp::spawn_with_plugins().await;
+        let admin = app
+            .create_user_with_role("spell_admin", "securepass", "admin")
+            .await;
+        let alice = app
+            .create_user_with_role("spell_alice", "securepass", "contestant")
+            .await;
+        let contest = app.create_contest(&admin, "Spelled", true, false).await;
+        app.register_for_contest(contest, &alice).await;
+
+        let first = get(&app, "shared/1", Some(&alice), None).await;
+        assert_eq!(first.status, 200, "{}", first.text);
+        let keys = app.state.shared_reads.keys();
+        for n in 0..200 {
+            let res = get(&app, &format!("shared/1?_={n}&cb={n}"), Some(&alice), None).await;
+            assert_eq!(res.text, first.text);
+        }
+        assert_eq!(app.state.shared_reads.keys(), keys);
+
+        let canonical = get(
+            &app,
+            &format!("contests/{contest}/shared"),
+            Some(&alice),
+            None,
+        )
+        .await;
+        assert_eq!(canonical.status, 200, "{}", canonical.text);
+        assert_eq!(canonical.body["contest"]["id"], contest);
+        let keys = app.state.shared_reads.keys();
+        for padded in [
+            format!("0{contest}"),
+            format!("000{contest}"),
+            format!("+{contest}"),
+        ] {
+            let res = get(
+                &app,
+                &format!("contests/{padded}/shared"),
+                Some(&alice),
+                None,
+            )
+            .await;
+            assert_eq!(res.status, 200, "{padded}: {}", res.text);
+            assert_eq!(res.text, canonical.text, "{padded} is contest {contest}");
+        }
+        assert_eq!(
+            canonical.body["path"],
+            format!("/contests/{contest}/shared")
+        );
+        assert_eq!(app.state.shared_reads.keys(), keys);
+    }
+
+    /// A shared read behind a contest gate answers each caller as the gate
+    /// does before anything is shared: a caller the gate refuses gets the
+    /// refusal, never the answer cached for those it lets in. Registered
+    /// contestants, staff, and every phase are classes of their own.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_shared_read_behind_a_contest_gate_shares_only_within_the_gate() {
+        let app = TestApp::spawn_with_plugins().await;
+        let admin = app
+            .create_user_with_role("gate_admin", "securepass", "admin")
+            .await;
+        let alice = app
+            .create_user_with_role("gate_alice", "securepass", "contestant")
+            .await;
+        let bob = app
+            .create_user_with_role("gate_bob", "securepass", "contestant")
+            .await;
+        let carol = app
+            .create_user_with_role("gate_carol", "securepass", "contestant")
+            .await;
+        let contest = app.create_contest(&admin, "Gated", true, false).await;
+        let private = app.create_contest(&admin, "Private", false, false).await;
+        app.register_for_contest(contest, &alice).await;
+        app.register_for_contest(contest, &bob).await;
+        let path = format!("contests/{contest}/shared");
+
+        let for_alice = get(&app, &path, Some(&alice), None).await;
+        assert_eq!(for_alice.status, 200, "{}", for_alice.text);
+        assert_eq!(for_alice.body["contest"]["participant"], true);
+        assert_eq!(for_alice.body["contest"]["phase"], "running");
+        let for_bob = get(&app, &path, Some(&bob), None).await;
+        assert_eq!(for_bob.text, for_alice.text, "registered viewers share");
+
+        let for_carol = get(&app, &path, Some(&carol), None).await;
+        assert_eq!(for_carol.status, 403, "{}", for_carol.text);
+        assert_eq!(for_carol.body["code"], "CONTEST_NOT_REGISTERED");
+        let signed_out = get(&app, &path, None, None).await;
+        assert_eq!(signed_out.status, 401, "{}", signed_out.text);
+        let hidden = get(
+            &app,
+            &format!("contests/{private}/shared"),
+            Some(&alice),
+            None,
+        )
+        .await;
+        assert_eq!(hidden.status, 404, "{}", hidden.text);
+
+        let for_admin = get(&app, &path, Some(&admin), None).await;
+        assert_eq!(for_admin.status, 200, "{}", for_admin.text);
+        assert_ne!(
+            for_admin.body["calls"], for_alice.body["calls"],
+            "staff is another class"
+        );
+        assert_ne!(for_admin.body["viewer"], for_alice.body["viewer"]);
+
+        // Before the start the contest is in another phase: a new answer,
+        // never the running one.
+        app.db
+            .execute_unprepared(&format!(
+                "UPDATE contest SET start_time = NOW() + INTERVAL '1 hour' WHERE id = {contest}"
+            ))
+            .await
+            .unwrap();
+        let early = get(&app, &path, Some(&alice), None).await;
+        assert_eq!(early.status, 200, "{}", early.text);
+        assert_eq!(early.body["contest"]["phase"], "upcoming");
+        assert_ne!(early.body["calls"], for_alice.body["calls"]);
+    }
+
+    /// A refusal is the class's answer: every viewer of the class gets it,
+    /// computed once, not a computation per request.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_shared_refusal_is_computed_once_for_the_class() {
+        let app = TestApp::spawn_with_plugins().await;
+        let alice = app
+            .create_user_with_role("refuse_alice", "securepass", "contestant")
+            .await;
+        let bob = app
+            .create_user_with_role("refuse_bob", "securepass", "contestant")
+            .await;
+        for token in [&alice, &bob, &alice] {
+            let refused = get(&app, "shared/1?refuse=1", Some(token), None).await;
+            assert_eq!(refused.status, 403, "{}", refused.text);
+            assert_eq!(refused.body["code"], "server-plugin.BOARD_HIDDEN");
+        }
+        let served = get(&app, "shared/1", Some(&alice), None).await;
+        assert_eq!(served.body["calls"], 2, "the refusal was computed once");
+    }
+
+    /// A client that holds the answer gets a bodiless 304 for it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_client_holding_the_answer_is_told_it_is_unchanged() {
+        let app = TestApp::spawn_with_plugins().await;
+        let alice = app
+            .create_user_with_role("etag_alice", "securepass", "contestant")
+            .await;
+        let first = get(&app, "shared/1", Some(&alice), None).await;
+        let etag = first.headers["etag"].to_str().unwrap().to_owned();
+        let again = get(&app, "shared/1", Some(&alice), Some(&etag)).await;
+        assert_eq!(again.status, 304);
+        assert!(again.text.is_empty());
+        assert_eq!(again.headers["etag"].to_str().unwrap(), etag);
+        let stale = get(&app, "shared/1", Some(&alice), Some("\"stale\"")).await;
+        assert_eq!(stale.status, 200);
+        assert_eq!(stale.text, first.text);
+    }
+
+    /// A client that accepts gzip gets the answer compressed once, when it
+    /// was computed, and it unzips to the answer every other client gets.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_shared_answer_is_sent_gzipped_to_a_client_that_accepts_it() {
+        let app = TestApp::spawn_with_plugins().await;
+        let alice = app
+            .create_user_with_role("gzip_alice", "securepass", "contestant")
+            .await;
+        let plain = get(&app, "shared/1", Some(&alice), None).await;
+        assert!(plain.headers.get("content-encoding").is_none());
+        let zipped = app
+            .client
+            .get(app.url(&routes::plugin_proxy("server-plugin", "shared/1")))
+            .header("Authorization", format!("Bearer {alice}"))
+            .header("Accept-Encoding", "gzip")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(zipped.headers()["content-encoding"], "gzip");
+        assert_eq!(zipped.headers()["vary"], "Accept-Encoding");
+        let plain_etag = plain.headers["etag"].to_str().unwrap();
+        assert_ne!(
+            zipped.headers()["etag"].to_str().unwrap(),
+            plain_etag,
+            "each encoding has its own entity tag"
+        );
+        let bytes = zipped.bytes().await.unwrap();
+        let mut unzipped = String::new();
+        std::io::Read::read_to_string(&mut flate2::read::GzDecoder::new(&bytes[..]), &mut unzipped)
+            .unwrap();
+        assert_eq!(unzipped, plain.text);
+    }
+
+    /// A handler that answers that its answer depends on who asks is called
+    /// again with each caller's own request, and each caller gets their own.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_answer_that_depends_on_the_viewer_is_each_callers_own() {
+        let app = TestApp::spawn_with_plugins().await;
+        let alice = app
+            .create_user_with_role("own_alice", "securepass", "contestant")
+            .await;
+        let bob = app
+            .create_user_with_role("own_bob", "securepass", "contestant")
+            .await;
+        let for_alice = get(&app, "shared/1?per_viewer=1", Some(&alice), None).await;
+        assert_eq!(for_alice.status, 200, "{}", for_alice.text);
+        assert_eq!(for_alice.body["auth_user_id"], me(&app, &alice).await);
+        assert!(for_alice.headers.get("etag").is_none());
+        let for_bob = get(&app, "shared/1?per_viewer=1", Some(&bob), None).await;
+        assert_eq!(for_bob.body["auth_user_id"], me(&app, &bob).await);
+        // The shared call ran once; each caller's own call ran once.
+        assert_eq!(for_bob.body["calls"], 3);
+    }
+}

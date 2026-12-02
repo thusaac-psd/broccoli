@@ -3,7 +3,7 @@
 // and a plugin names what it registers (its contest type, problem type,
 // checker), in its own translation pack, without the host knowing it:
 //
-//   identifier.<kind>.<id>              e.g. identifier.contestType.icpc
+//   identifier.<kind>.<id>              e.g. identifier.contestType.<type>
 //   plugin.<pluginId>.name / .description
 //   config.<pluginId>.<namespace>.description
 //   config.<pluginId>.<namespace>.<field path>.title / .description

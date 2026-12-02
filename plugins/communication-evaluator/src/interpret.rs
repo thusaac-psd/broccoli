@@ -1,18 +1,18 @@
-use broccoli_server_sdk::evaluator::{CompileOutcome, RunOutcome};
-use broccoli_server_sdk::types::{OperationResult, TestCaseVerdict, Verdict};
+use broccoli_server_sdk::evaluator::{CompileOutcome, RunOutcome, testlib};
 
-/// POSIX signal number for SIGPIPE: the program wrote to a pipe nobody reads
-/// any more. A contestant killed by it wrote after the manager closed its end,
-/// so the manager finished the interaction and its verdict decides. A manager
-/// killed by it wrote after every contestant left, which the contestants
-/// caused, so it is never the problem's failure.
-const SIGPIPE: i32 = 13;
+use crate::config::ManagerProtocol;
+use broccoli_server_sdk::types::{
+    OperationResult, SandboxStatus, TaskExecutionResult, TestCaseVerdict, Verdict,
+};
 
-/// Interpret the communication operation result into a TestCaseVerdict.
+/// Interpret the communication operation result into a TestCaseVerdict, for
+/// contestants each limited to `time_limit_ms` of their own CPU time.
 pub fn interpret_result(
     test_case_id: i32,
     result: &OperationResult,
     num_processes: usize,
+    protocol: ManagerProtocol,
+    time_limit_ms: i32,
 ) -> TestCaseVerdict {
     if result.is_cancelled_by_host() {
         return TestCaseVerdict {
@@ -91,9 +91,7 @@ pub fn interpret_result(
         }
     }
 
-    let mut total_time_s: f64 = 0.0;
-    let mut max_memory_kb: Option<u32> = None;
-    let mut runs = Vec::with_capacity(num_processes);
+    let mut contestants = Vec::with_capacity(num_processes);
     for i in 0..num_processes {
         let step_id = format!("run_contestant_{i}");
         let Some(run) = result.task_results.get(&step_id) else {
@@ -103,198 +101,276 @@ pub fn interpret_result(
                 format!("Missing expected step '{step_id}' in operation result"),
             );
         };
-        total_time_s += run.sandbox_result.time_used;
-        if let Some(mem) = run.sandbox_result.memory_used {
-            max_memory_kb = Some(max_memory_kb.map_or(mem, |m: u32| m.max(mem)));
-        }
-        runs.push(run);
+        contestants.push(run);
     }
-
-    let mut contestants_exited = true;
-    for (i, run) in runs.into_iter().enumerate() {
-        let sandbox = &run.sandbox_result;
-        let (verdict, message) = match RunOutcome::of(run) {
-            RunOutcome::Exited => continue,
-            // SIGPIPE means the contestant wrote after the interactor closed
-            // its end: the interactor finished the interaction and decided
-            // the verdict, so it is the authority, not the incidental signal.
-            RunOutcome::Signaled(Some(SIGPIPE)) => {
-                contestants_exited = false;
-                continue;
-            }
-            RunOutcome::NotRun => (
-                Verdict::SystemError,
-                format!("Contestant {i} run step was skipped"),
-            ),
-            RunOutcome::SandboxFault => (
-                Verdict::SystemError,
-                format!(
-                    "Contestant {i}: {}",
-                    truncate(&sandbox.message, "the sandbox reported an internal error")
-                ),
-            ),
-            RunOutcome::MemoryLimitExceeded => (
-                Verdict::MemoryLimitExceeded,
-                format!(
-                    "Memory limit exceeded (contestant {i}, {}KB)",
-                    sandbox.memory_used.unwrap_or(0)
-                ),
-            ),
-            RunOutcome::TimedOut => (
-                Verdict::TimeLimitExceeded,
-                format!("Time limit exceeded (contestant {i})"),
-            ),
-            RunOutcome::Signaled(_) => (
-                Verdict::RuntimeError,
-                format!("Signal received (contestant {i}): {}", sandbox.message),
-            ),
-            RunOutcome::NonZeroExit(code) => (
-                Verdict::RuntimeError,
-                format!("Runtime error (contestant {i}, exit code: {code})"),
-            ),
-        };
-        return TestCaseVerdict {
+    let Some(manager) = result.task_results.get("run_manager") else {
+        return without_run(
             test_case_id,
-            verdict,
-            score: 0.0,
-            time_used_ms: time_to_ms(total_time_s),
-            memory_used_kb: max_memory_kb.map(|m| m as i64),
-            message: Some(message),
-            stdout: None,
-            stderr: opt_nonempty(&sandbox.stderr),
-            problem_failure: None,
-        };
-    }
-
-    let run_mgr = match result.task_results.get("run_manager") {
-        Some(r) => r,
-        None => {
-            return TestCaseVerdict {
-                test_case_id,
-                verdict: Verdict::SystemError,
-                score: 0.0,
-                time_used_ms: time_to_ms(total_time_s),
-                memory_used_kb: max_memory_kb.map(|m| m as i64),
-                message: Some("Manager run step missing".into()),
-                stdout: None,
-                stderr: None,
-                problem_failure: None,
-            };
-        }
+            Verdict::SystemError,
+            "Manager run step missing".to_string(),
+        );
     };
-
-    let mgr_sandbox = &run_mgr.sandbox_result;
-    let manager_failed =
-        |verdict: Verdict, message: String, problem_failure: Option<String>| TestCaseVerdict {
-            test_case_id,
-            verdict,
-            score: 0.0,
-            time_used_ms: time_to_ms(total_time_s),
-            memory_used_kb: max_memory_kb.map(|m| m as i64),
-            message: Some(message),
-            stdout: None,
-            stderr: opt_nonempty(&mgr_sandbox.stderr),
-            problem_failure,
-        };
-    let detail = || truncate(&mgr_sandbox.stderr, "manager error");
-    // A manager that ran out of time or memory may have been waiting on or
-    // buffering a contestant's output, and a sandbox fault or a step that
-    // never ran says nothing about the manager: the platform judges these
-    // again.
-    let judged_again =
-        |how: &str| manager_failed(Verdict::SystemError, format!("{how}: {}", detail()), None);
-    let left_early = || {
-        manager_failed(
-            Verdict::WrongAnswer,
-            "The contestant exited before the interaction was over".into(),
-            None,
-        )
-    };
-    // The manager failed on its own: a non-zero exit, its own signal or a
-    // missing score. Contestants normally exit before the manager scores, so
-    // their timing says nothing about whose fault this is; every attempt
-    // fails alike, and the problem's failure stands. A manager that blames a
-    // short interaction on the contestant says so with a score.
-    let own_failure = |failure: String, message: String| {
-        manager_failed(Verdict::SystemError, message, Some(failure))
-    };
-    match RunOutcome::of(run_mgr) {
-        RunOutcome::Exited => {}
-        // The manager wrote to a pipe no contestant reads any more: every
-        // contestant exited (the loop above returned otherwise, or let a
-        // contestant's own SIGPIPE through) before the interaction was over.
-        // A contestant that left early fails the case; when the contestants
-        // died of SIGPIPE too, each closed on the other and the platform
-        // judges it again.
-        RunOutcome::Signaled(Some(SIGPIPE)) => {
-            return if contestants_exited {
-                left_early()
-            } else {
-                manager_failed(
-                    Verdict::SystemError,
-                    "The manager and the contestants closed their pipes on each other".into(),
-                    None,
-                )
-            };
-        }
-        RunOutcome::NonZeroExit(code) => {
-            let failure = format!("Manager exited with code {code}");
-            let message = format!("{failure}: {}", detail());
-            return own_failure(failure, message);
-        }
-        RunOutcome::Signaled(signal) => {
-            let failure = match signal {
-                Some(n) => format!("Manager was terminated by signal {n}"),
-                None => "Manager was terminated by a signal".to_string(),
-            };
-            let message = format!("{failure}: {}", detail());
-            return own_failure(failure, message);
-        }
-        RunOutcome::TimedOut => return judged_again("Manager timed out"),
-        RunOutcome::MemoryLimitExceeded => {
-            return judged_again("Manager exceeded its memory limit");
-        }
-        RunOutcome::SandboxFault => {
-            return judged_again("Manager sandbox reported an internal error");
-        }
-        RunOutcome::NotRun => return judged_again("Manager run step was skipped"),
-    }
-
-    let score_str = mgr_sandbox.stdout.lines().next().unwrap_or("").trim();
-    let score: f64 = match score_str.parse::<f64>() {
-        Ok(s) if s.is_finite() => s,
-        // The manager finished but printed no score.
-        _ => {
-            let failure = format!("Manager stdout is not a valid score: '{score_str}'");
-            return TestCaseVerdict {
-                stdout: opt_nonempty(&mgr_sandbox.stdout),
-                ..own_failure(failure.clone(), failure)
-            };
-        }
-    };
-
-    let message = opt_nonempty(mgr_sandbox.stderr.trim());
-
-    // `score` is guaranteed finite here (the `is_finite()` guard above rejects
-    // NaN/infinite manager output), so `clamp` is equivalent to the previous
-    // `.min(1.0).max(0.0)` chain without clamp's NaN-propagation caveat.
-    let capped_score = score.clamp(0.0, 1.0);
-    let verdict = if capped_score >= 1.0 {
-        Verdict::Accepted
-    } else {
-        Verdict::WrongAnswer
-    };
-
-    TestCaseVerdict {
+    let usage = Usage::of(&contestants);
+    let outcome = |verdict: Verdict, message: String| TestCaseVerdict {
         test_case_id,
         verdict,
-        score: capped_score,
-        time_used_ms: time_to_ms(total_time_s),
-        memory_used_kb: max_memory_kb.map(|m| m as i64),
-        message,
-        stdout: opt_nonempty(&mgr_sandbox.stdout),
-        stderr: opt_nonempty(&mgr_sandbox.stderr),
+        score: 0.0,
+        time_used_ms: usage.time_ms,
+        memory_used_kb: usage.memory_kb,
+        message: Some(message),
+        stdout: None,
+        stderr: None,
         problem_failure: None,
+    };
+
+    // What the sandbox failed around says nothing about the submission or
+    // the problem: the platform judges it again.
+    for (i, run) in contestants.iter().enumerate() {
+        match RunOutcome::of(run) {
+            RunOutcome::SandboxFault => {
+                return outcome(
+                    Verdict::SystemError,
+                    format!(
+                        "Contestant {i}: {}",
+                        truncate(
+                            &run.sandbox_result.message,
+                            "the sandbox reported an internal error"
+                        )
+                    ),
+                );
+            }
+            RunOutcome::NotRun => {
+                return outcome(
+                    Verdict::SystemError,
+                    format!("Contestant {i} run step was skipped"),
+                );
+            }
+            _ => {}
+        }
+    }
+
+    // A contestant that ran out of wall-clock time while the manager spent
+    // at least as long on its own CPU waited on a manager too slow for the
+    // problem's limits: every attempt fails alike.
+    if let Some(i) = contestants.iter().position(|run| {
+        run.sandbox_result.sandbox_status == SandboxStatus::WallTimedOut
+            && manager.sandbox_result.time_used >= run.sandbox_result.wall_time_used
+    }) {
+        let failure = format!(
+            "The manager spent {:.3} s of CPU time, past contestant {i}'s wall-clock limit",
+            manager.sandbox_result.time_used
+        );
+        return TestCaseVerdict {
+            problem_failure: Some(failure.clone()),
+            ..outcome(Verdict::SystemError, failure)
+        };
+    }
+
+    // The worker keeps the manager's ends of the channels open until every
+    // contestant has ended or been stopped, so nothing a contestant did
+    // after the manager ended was caused by it: a contestant's own failure
+    // always counts, whatever the manager made of the interaction, and one
+    // stopped within its time defers to the manager.
+    let own_failure = contestants.iter().enumerate().find_map(|(i, run)| {
+        contestant_failure(i, run, time_limit_ms).map(|(verdict, message)| TestCaseVerdict {
+            stderr: opt_nonempty(&run.sandbox_result.stderr),
+            ..outcome(verdict, message)
+        })
+    });
+
+    match manager_outcome(manager, protocol) {
+        ManagerOutcome::Decided(decision) => own_failure.unwrap_or(TestCaseVerdict {
+            test_case_id,
+            time_used_ms: usage.time_ms,
+            memory_used_kb: usage.memory_kb,
+            ..decision
+        }),
+        // The manager wrote to contestants that had all gone: they left
+        // before the interaction was over.
+        ManagerOutcome::Left => own_failure.unwrap_or_else(|| {
+            outcome(
+                Verdict::WrongAnswer,
+                "The contestant exited before the interaction was over".into(),
+            )
+        }),
+        // Killed from outside, by nothing of its own: judged again.
+        ManagerOutcome::KilledOutside => outcome(
+            Verdict::SystemError,
+            "The manager was killed from outside the sandbox".into(),
+        ),
+        // The manager failed: when a contestant failed on its own first
+        // (a manager that asserts on the end of input a crashed contestant
+        // left), the contestant's failure is the verdict. Otherwise every
+        // attempt fails alike, so the problem's failure stands.
+        ManagerOutcome::Failed { failure, detail } => {
+            own_failure.unwrap_or_else(|| TestCaseVerdict {
+                stderr: opt_nonempty(&manager.sandbox_result.stderr),
+                problem_failure: Some(failure.clone()),
+                ..outcome(Verdict::SystemError, format!("{failure}: {detail}"))
+            })
+        }
+        ManagerOutcome::SandboxFault(why) => outcome(Verdict::SystemError, why),
+    }
+}
+
+/// The contestants' resources: their CPU time added up and the most memory
+/// any of them used.
+struct Usage {
+    time_ms: Option<i64>,
+    memory_kb: Option<i64>,
+}
+
+impl Usage {
+    fn of(contestants: &[&TaskExecutionResult]) -> Self {
+        let time_s: f64 = contestants
+            .iter()
+            .map(|run| run.sandbox_result.time_used)
+            .sum();
+        Self {
+            time_ms: time_to_ms(time_s),
+            memory_kb: contestants
+                .iter()
+                .filter_map(|run| run.sandbox_result.memory_used)
+                .max()
+                .map(i64::from),
+        }
+    }
+}
+
+/// A contestant's own failure, with its verdict: running out of its time or
+/// memory, or crashing. A contestant stopped once the manager ended failed
+/// only when it had spent more than `time_limit_ms` of CPU time by then; one
+/// that exited, or wrote to a channel whose reader had finished, did not
+/// fail.
+fn contestant_failure(
+    i: usize,
+    run: &TaskExecutionResult,
+    time_limit_ms: i32,
+) -> Option<(Verdict, String)> {
+    let sandbox = &run.sandbox_result;
+    match RunOutcome::of_contestant(run) {
+        RunOutcome::Stopped if sandbox.time_used * 1000.0 > f64::from(time_limit_ms) => Some((
+            Verdict::TimeLimitExceeded,
+            format!("Time limit exceeded (contestant {i})"),
+        )),
+        RunOutcome::Exited
+        | RunOutcome::Stopped
+        | RunOutcome::ReaderGone
+        | RunOutcome::SandboxFault
+        | RunOutcome::NotRun => None,
+        RunOutcome::MemoryLimitExceeded => Some((
+            Verdict::MemoryLimitExceeded,
+            format!(
+                "Memory limit exceeded (contestant {i}, {}KB)",
+                sandbox.memory_used.unwrap_or(0)
+            ),
+        )),
+        RunOutcome::TimedOut => Some((
+            Verdict::TimeLimitExceeded,
+            format!("Time limit exceeded (contestant {i})"),
+        )),
+        // `of_contestant` gives no `KilledOutside`: a contestant's SIGKILL
+        // with no limit reached is its own signal.
+        RunOutcome::Signaled(_) | RunOutcome::KilledOutside => Some((
+            Verdict::RuntimeError,
+            format!("Signal received (contestant {i}): {}", sandbox.message),
+        )),
+        RunOutcome::NonZeroExit(code) => Some((
+            Verdict::RuntimeError,
+            format!("Runtime error (contestant {i}, exit code: {code})"),
+        )),
+    }
+}
+
+/// What the manager's run came to.
+enum ManagerOutcome {
+    /// It ran to its end and gave a verdict: the score a CMS manager printed,
+    /// or a testlib interactor's exit code. Its message is what it wrote to
+    /// stderr; its own output is never shown as the contestant's.
+    Decided(TestCaseVerdict),
+    /// It died of SIGPIPE writing to contestants that had all gone.
+    Left,
+    /// SIGKILL with none of its own limits reached: something outside the
+    /// sandbox killed it, the OOM killer of the machine or an operator.
+    KilledOutside,
+    /// It failed on its own: crashed, exited non-zero, gave no score, or ran
+    /// out of its own time or memory (it outlives every contestant,
+    /// `config::manager_limits`, so it was not left waiting on one).
+    Failed { failure: String, detail: String },
+    /// The sandbox failed around it, or it never ran.
+    SandboxFault(String),
+}
+
+fn manager_outcome(manager: &TaskExecutionResult, protocol: ManagerProtocol) -> ManagerOutcome {
+    let sandbox = &manager.sandbox_result;
+    let detail = || truncate(&sandbox.stderr, "manager error");
+    let failed = |failure: String| ManagerOutcome::Failed {
+        failure,
+        detail: detail(),
+    };
+    let decided = |verdict: Verdict, score: f64, message: Option<String>| {
+        ManagerOutcome::Decided(TestCaseVerdict {
+            test_case_id: 0,
+            verdict,
+            score,
+            time_used_ms: None,
+            memory_used_kb: None,
+            message,
+            stdout: None,
+            stderr: None,
+            problem_failure: None,
+        })
+    };
+    let interactor = |code: i32| {
+        let verdict = testlib::verdict_of_exit(code, &sandbox.stderr);
+        match verdict.checker_failure {
+            Some(failure) => failed(failure),
+            None => decided(verdict.verdict, verdict.score, verdict.message),
+        }
+    };
+    match RunOutcome::of(manager) {
+        RunOutcome::Exited if protocol == ManagerProtocol::Testlib => interactor(0),
+        RunOutcome::NonZeroExit(code) if protocol == ManagerProtocol::Testlib => interactor(code),
+        RunOutcome::Exited => {
+            let score = sandbox.stdout.lines().next().unwrap_or("").trim();
+            match score.parse::<f64>() {
+                Ok(score) if score.is_finite() => {
+                    let score = score.clamp(0.0, 1.0);
+                    let verdict = if score >= 1.0 {
+                        Verdict::Accepted
+                    } else {
+                        Verdict::WrongAnswer
+                    };
+                    let message = sandbox.stderr.trim();
+                    decided(
+                        verdict,
+                        score,
+                        (!message.is_empty()).then(|| truncate(message, "")),
+                    )
+                }
+                _ => failed(format!("Manager stdout is not a valid score: '{score}'")),
+            }
+        }
+        RunOutcome::ReaderGone => ManagerOutcome::Left,
+        RunOutcome::KilledOutside => ManagerOutcome::KilledOutside,
+        RunOutcome::NonZeroExit(code) => failed(format!("Manager exited with code {code}")),
+        RunOutcome::Signaled(signal) => failed(match signal {
+            Some(n) => format!("Manager was terminated by signal {n}"),
+            None => "Manager was terminated by a signal".to_string(),
+        }),
+        RunOutcome::TimedOut => failed("Manager timed out".to_string()),
+        RunOutcome::MemoryLimitExceeded => failed("Manager exceeded its memory limit".to_string()),
+        RunOutcome::SandboxFault => ManagerOutcome::SandboxFault(format!(
+            "Manager sandbox reported an internal error: {}",
+            detail()
+        )),
+        RunOutcome::NotRun => {
+            ManagerOutcome::SandboxFault("Manager run step was skipped".to_string())
+        }
+        // The manager is the arbiter, which nothing stops.
+        RunOutcome::Stopped => {
+            ManagerOutcome::SandboxFault("Manager was stopped by the worker".to_string())
+        }
     }
 }
 
@@ -344,8 +420,12 @@ fn truncate(s: &str, fallback: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// POSIX signal number for SIGPIPE.
+    const SIGPIPE: i32 = 13;
     use super::*;
-    use broccoli_server_sdk::types::{ExecutionResult, SandboxStatus, TaskExecutionResult};
+    use broccoli_server_sdk::types::{
+        ExecutionResult, SandboxStatus, StartFailureFinding, TaskExecutionResult,
+    };
     use std::collections::HashMap;
 
     const MEM_LIMIT: u32 = 262_144; // 256 MB
@@ -424,6 +504,50 @@ mod tests {
         ])
     }
 
+    /// A testlib interactor's exit code is its verdict, by testlib's own
+    /// codes: 0 accepts, 1 rejects, 7 gives the `points` it names; whatever
+    /// it writes to stderr is the message, and a stdout of its own is the
+    /// contestant's channel, never a score.
+    #[test]
+    fn a_testlib_interactor_says_its_verdict_by_its_exit_code() {
+        let interactor = |code: i32, stderr: &str| {
+            let status = if code == 0 {
+                SandboxStatus::Ok
+            } else {
+                SandboxStatus::NonZeroExit
+            };
+            let result = manager_run(
+                code == 0,
+                ExecutionResult {
+                    exit_code: Some(code),
+                    status: if code == 0 { "OK" } else { "RE" }.to_string(),
+                    sandbox_status: status,
+                    stderr: stderr.to_string(),
+                    ..Default::default()
+                },
+            );
+            interpret_result(42, &result, 1, ManagerProtocol::Testlib, 1000)
+        };
+        let ok = interactor(0, "ok 20 queries\n");
+        assert_eq!((ok.verdict, ok.score), (Verdict::Accepted, 1.0));
+        let wa = interactor(1, "wrong answer the answer 3 is wrong\n");
+        assert_eq!((wa.verdict, wa.score), (Verdict::WrongAnswer, 0.0));
+        assert!(wa.message.unwrap().contains("answer 3 is wrong"));
+        let half = interactor(7, "points 0.5 twice the queries\n");
+        assert_eq!((half.verdict, half.score), (Verdict::WrongAnswer, 0.5));
+        let failed = interactor(3, "FAIL the test is broken\n");
+        assert_eq!(failed.verdict, Verdict::SystemError);
+        // The same exit codes mean a crash under the CMS protocol.
+        let cms = interpret_result(
+            42,
+            &manager_run(false, ended(SandboxStatus::NonZeroExit, Some(1), "")),
+            1,
+            ManagerProtocol::Cms,
+            1000,
+        );
+        assert!(cms.problem_failure.is_some(), "{cms:?}");
+    }
+
     fn ended(
         sandbox_status: SandboxStatus,
         exit_code: Option<i32>,
@@ -440,10 +564,11 @@ mod tests {
 
     /// The problem is at fault (`problem_failure`, which stands) only for a
     /// failure every attempt repeats and no contestant can cause: the
-    /// manager's compiler rejecting its source, or the manager exiting
-    /// non-zero or dying of its own signal. A compile or run the platform
-    /// broke (a sandbox fault, a killed or timed-out compiler, a step that
-    /// never ran) is judged again.
+    /// manager's compiler rejecting its source or spending its whole CPU
+    /// time on it, or the manager exiting non-zero or dying of its own
+    /// signal. A compile or run the platform broke (a sandbox fault, a killed
+    /// compiler or one the host starved of a CPU, a step that never ran) is
+    /// judged again.
     #[test]
     fn only_the_managers_own_failure_is_the_problems_fault() {
         let rejected = manager_build(
@@ -454,7 +579,7 @@ mod tests {
                 "manager.cpp:3: error: expected ';'",
             ),
         );
-        let verdict = interpret_result(42, &rejected, 1);
+        let verdict = interpret_result(42, &rejected, 1, ManagerProtocol::Cms, 1000);
         assert_eq!(verdict.verdict, Verdict::SystemError);
         assert!(
             verdict
@@ -481,24 +606,43 @@ mod tests {
                 ended(SandboxStatus::Signaled, None, ""),
             ),
             (
-                "compiler timed out",
+                "compiler starved of a CPU",
                 false,
-                ended(SandboxStatus::TimedOut, None, ""),
+                ended(SandboxStatus::WallTimedOut, None, ""),
             ),
             (
-                "compiler could not fork",
+                "compiler could not fork, and neither could the probe",
                 false,
-                ended(
-                    SandboxStatus::NonZeroExit,
-                    Some(1),
-                    "g++: fatal error: cannot fork: Resource temporarily unavailable",
-                ),
+                ExecutionResult {
+                    start_failure: Some(StartFailureFinding::ProbeFailed),
+                    ..ended(
+                        SandboxStatus::NonZeroExit,
+                        Some(1),
+                        "g++: fatal error: cannot fork: Resource temporarily unavailable",
+                    )
+                },
             ),
         ] {
-            let verdict = interpret_result(42, &manager_build(success, sandbox), 1);
+            let verdict = interpret_result(
+                42,
+                &manager_build(success, sandbox),
+                1,
+                ManagerProtocol::Cms,
+                1000,
+            );
             assert_eq!(verdict.verdict, Verdict::SystemError, "{name}");
             assert_eq!(verdict.problem_failure, None, "{name}: {verdict:?}");
         }
+
+        let out_of_cpu = interpret_result(
+            42,
+            &manager_build(false, ended(SandboxStatus::TimedOut, None, "")),
+            1,
+            ManagerProtocol::Cms,
+            1000,
+        );
+        assert_eq!(out_of_cpu.verdict, Verdict::SystemError);
+        assert!(out_of_cpu.problem_failure.is_some(), "{out_of_cpu:?}");
 
         let exited = interpret_result(
             42,
@@ -507,6 +651,8 @@ mod tests {
                 ended(SandboxStatus::NonZeroExit, Some(3), "assertion failed"),
             ),
             1,
+            ManagerProtocol::Cms,
+            1000,
         );
         assert_eq!(exited.verdict, Verdict::SystemError);
         assert_eq!(
@@ -514,7 +660,13 @@ mod tests {
             Some("Manager exited with code 3")
         );
 
-        let garbled = interpret_result(42, &manager_run(true, mgr_result("abc\n", "")), 1);
+        let garbled = interpret_result(
+            42,
+            &manager_run(true, mgr_result("abc\n", "")),
+            1,
+            ManagerProtocol::Cms,
+            1000,
+        );
         assert_eq!(garbled.verdict, Verdict::SystemError);
         assert!(
             garbled
@@ -524,7 +676,13 @@ mod tests {
             "a manager that exits 0 without a score fails every attempt alike: {garbled:?}"
         );
 
-        let crashed = interpret_result(42, &manager_run(false, signal_sandbox(11)), 1);
+        let crashed = interpret_result(
+            42,
+            &manager_run(false, signal_sandbox(11)),
+            1,
+            ManagerProtocol::Cms,
+            1000,
+        );
         assert_eq!(crashed.verdict, Verdict::SystemError);
         assert_eq!(
             crashed.problem_failure.as_deref(),
@@ -538,19 +696,42 @@ mod tests {
                 ended(SandboxStatus::InternalError, None, "cgroup gone"),
             ),
             (
-                "run timed out",
-                false,
-                ended(SandboxStatus::TimedOut, None, ""),
-            ),
-            (
                 "run never ran",
                 false,
                 ended(SandboxStatus::Unknown, None, ""),
             ),
         ] {
-            let verdict = interpret_result(42, &manager_run(success, sandbox), 1);
+            let verdict = interpret_result(
+                42,
+                &manager_run(success, sandbox),
+                1,
+                ManagerProtocol::Cms,
+                1000,
+            );
             assert_eq!(verdict.verdict, Verdict::SystemError, "{name}");
             assert_eq!(verdict.problem_failure, None, "{name}: {verdict:?}");
+        }
+
+        // Out of time or memory once its contestants have finished, the
+        // manager failed on its own: it outlives every contestant, so it was
+        // not left waiting on one, and every attempt repeats the failure.
+        let out_of_memory = ExecutionResult {
+            cg_oom_killed: true,
+            ..ended(SandboxStatus::Signaled, None, "")
+        };
+        for (name, sandbox) in [
+            ("run timed out", ended(SandboxStatus::TimedOut, None, "")),
+            ("run out of memory", out_of_memory),
+        ] {
+            let verdict = interpret_result(
+                42,
+                &manager_run(false, sandbox),
+                1,
+                ManagerProtocol::Cms,
+                1000,
+            );
+            assert_eq!(verdict.verdict, Verdict::SystemError, "{name}");
+            assert!(verdict.problem_failure.is_some(), "{name}: {verdict:?}");
         }
 
         let lost = OperationResult {
@@ -558,7 +739,7 @@ mod tests {
             task_results: HashMap::new(),
             error: Some("worker gone".into()),
         };
-        let verdict = interpret_result(42, &lost, 1);
+        let verdict = interpret_result(42, &lost, 1, ManagerProtocol::Cms, 1000);
         assert_eq!(verdict.verdict, Verdict::SystemError);
         assert_eq!(verdict.problem_failure, None, "the platform's failure");
     }
@@ -582,6 +763,7 @@ mod tests {
         };
         let signaled = |signal: i32| ExecutionResult {
             signal: Some(signal),
+            reader_finished: signal == SIGPIPE,
             ..ended(SandboxStatus::Signaled, None, "")
         };
         const SIGFPE: i32 = 8;
@@ -596,6 +778,8 @@ mod tests {
                     task_result("run_manager", true, manager(mgr)),
                 ]),
                 1,
+                ManagerProtocol::Cms,
+                1000,
             )
         };
         enum Expect {
@@ -676,16 +860,23 @@ mod tests {
     /// is the submission's failure, not the problem's.
     #[test]
     fn a_manager_writing_to_a_contestant_that_left_is_the_contestants_failure() {
-        let verdict = interpret_result(42, &manager_run(false, signal_sandbox(SIGPIPE)), 1);
+        let verdict = interpret_result(
+            42,
+            &manager_run(false, signal_sandbox(SIGPIPE)),
+            1,
+            ManagerProtocol::Cms,
+            1000,
+        );
         assert_eq!(verdict.verdict, Verdict::WrongAnswer, "{verdict:?}");
         assert_eq!(verdict.score, 0.0);
         assert_eq!(verdict.problem_failure, None);
     }
 
-    /// When the contestant died of SIGPIPE too, each closed on the other and
-    /// nobody's fault is known: the platform judges it again.
+    /// When the contestant died of SIGPIPE too, on a channel whose reader had
+    /// finished, nothing failed on its own and the manager wrote to a
+    /// contestant that had gone: every attempt repeats it, a wrong answer.
     #[test]
-    fn a_manager_and_contestant_both_dying_of_sigpipe_is_judged_again() {
+    fn a_manager_and_contestant_both_dying_of_sigpipe_is_a_wrong_answer() {
         let verdict = interpret_result(
             42,
             &operation(vec![
@@ -694,8 +885,10 @@ mod tests {
                 task_result("run_manager", false, signal_sandbox(SIGPIPE)),
             ]),
             1,
+            ManagerProtocol::Cms,
+            1000,
         );
-        assert_eq!(verdict.verdict, Verdict::SystemError, "{verdict:?}");
+        assert_eq!(verdict.verdict, Verdict::WrongAnswer, "{verdict:?}");
         assert_eq!(verdict.problem_failure, None);
     }
 
@@ -712,10 +905,28 @@ mod tests {
             error: None,
         };
 
-        let verdict = interpret_result(42, &result, 1);
+        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000);
         assert_eq!(verdict.verdict, Verdict::Accepted);
         assert_eq!(verdict.score, 1.0);
         assert_eq!(verdict.message, Some("Correct".into()));
+    }
+
+    /// A manager's message is capped like every other text a verdict
+    /// carries.
+    #[test]
+    fn a_long_manager_message_is_truncated() {
+        let message = "x".repeat(10_000);
+        let result = manager_run(true, mgr_result("1\n", &message));
+
+        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000);
+
+        let shown = verdict.message.expect("the message is kept");
+        assert!(
+            shown.chars().count() < 4200,
+            "{} chars",
+            shown.chars().count()
+        );
+        assert!(shown.ends_with("... (truncated)"), "{shown}");
     }
 
     #[test]
@@ -729,7 +940,7 @@ mod tests {
             error: None,
         };
 
-        let verdict = interpret_result(42, &result, 1);
+        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000);
         assert_eq!(verdict.verdict, Verdict::WrongAnswer);
         assert_eq!(verdict.score, 0.75);
     }
@@ -745,7 +956,7 @@ mod tests {
             error: None,
         };
 
-        let verdict = interpret_result(42, &result, 1);
+        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000);
         assert_eq!(verdict.verdict, Verdict::WrongAnswer);
         assert_eq!(verdict.score, 0.0);
     }
@@ -767,7 +978,7 @@ mod tests {
             error: None,
         };
 
-        let verdict = interpret_result(42, &result, 1);
+        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000);
         assert_eq!(verdict.verdict, Verdict::TimeLimitExceeded);
     }
 
@@ -789,7 +1000,7 @@ mod tests {
             error: None,
         };
 
-        let verdict = interpret_result(42, &result, 1);
+        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000);
         assert_eq!(verdict.verdict, Verdict::MemoryLimitExceeded);
     }
 
@@ -814,7 +1025,7 @@ mod tests {
             error: None,
         };
 
-        let verdict = interpret_result(42, &result, 1);
+        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000);
         assert_eq!(verdict.verdict, Verdict::SystemError);
     }
 
@@ -829,7 +1040,7 @@ mod tests {
             error: None,
         };
 
-        let verdict = interpret_result(42, &result, 1);
+        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000);
         assert_eq!(verdict.verdict, Verdict::RuntimeError);
     }
 
@@ -841,6 +1052,7 @@ mod tests {
             sandbox_status: SandboxStatus::Signaled,
             time_used: 0.1,
             memory_used: Some(2048),
+            reader_finished: signal == SIGPIPE,
             ..Default::default()
         }
     }
@@ -859,7 +1071,7 @@ mod tests {
             error: None,
         };
 
-        let verdict = interpret_result(42, &result, 1);
+        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000);
         assert_eq!(verdict.verdict, Verdict::Accepted);
         assert_eq!(verdict.score, 1.0);
     }
@@ -877,7 +1089,7 @@ mod tests {
             error: None,
         };
 
-        let verdict = interpret_result(42, &result, 1);
+        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000);
         assert_eq!(verdict.verdict, Verdict::WrongAnswer);
     }
 
@@ -894,7 +1106,7 @@ mod tests {
             error: None,
         };
 
-        let verdict = interpret_result(42, &result, 1);
+        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000);
         assert_eq!(verdict.verdict, Verdict::RuntimeError);
     }
 
@@ -912,7 +1124,7 @@ mod tests {
             error: None,
         };
 
-        let verdict = interpret_result(42, &result, 1);
+        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000);
         assert_eq!(verdict.verdict, Verdict::CompileError);
         assert!(verdict.message.unwrap().contains("expected ';'"));
     }
@@ -936,7 +1148,7 @@ mod tests {
             error: None,
         };
 
-        let verdict = interpret_result(42, &result, 1);
+        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000);
         assert_eq!(verdict.verdict, Verdict::SystemError);
     }
 
@@ -956,20 +1168,20 @@ mod tests {
             error: None,
         };
 
-        let verdict = interpret_result(42, &result, 1);
+        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000);
         assert_eq!(verdict.verdict, Verdict::CompileError);
         assert!(verdict.message.unwrap().contains("cannot find symbol"));
     }
 
     #[test]
     fn contestant_compile_jvm_thread_eagain_is_system_error() {
-        // A Java compile that cannot start its VM threads says so instead of
-        // diagnosing the source: the platform's fault.
+        // A Java compile that cannot start its VM threads, confirmed by the
+        // worker's probe compile failing too: the platform's fault.
         let mut infra = ok_sandbox(1, 1.0, 8192);
-        infra.stderr = "Failed to start thread \"Unknown thread\" - pthread_create failed \
-                        (EAGAIN)\nError occurred during initialization of VM\n\
+        infra.stderr = "Error occurred during initialization of VM\n\
                         java.lang.OutOfMemoryError: unable to create native thread"
             .to_string();
+        infra.start_failure = Some(StartFailureFinding::ProbeFailed);
 
         let result = OperationResult {
             success: false,
@@ -980,34 +1192,38 @@ mod tests {
             error: None,
         };
 
-        let verdict = interpret_result(42, &result, 1);
+        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000);
         assert_eq!(verdict.verdict, Verdict::SystemError);
     }
 
     #[test]
     fn contestant_compile_aborted_without_exit_is_system_error() {
-        // A compile killed before it could exit (signal / wall-timeout / OOM) has
-        // exit_code == None. Even with partial output it is an infra fault, not a
-        // source error -> SystemError, matching server-sdk's exit_code None arm.
-        // This is the case the minimal `!success` gate got wrong; the faithful
-        // exit_code mirror fixes it.
-        let mut aborted = ok_sandbox(1, 1.0, 8192);
-        aborted.exit_code = None;
-        aborted.status = "TO".to_string();
-        aborted.sandbox_status = SandboxStatus::TimedOut;
-        aborted.stderr = "partial diagnostics before the kill".to_string();
-
-        let result = OperationResult {
-            success: false,
-            task_results: HashMap::from([
-                task_result("compile_manager", true, ok_sandbox(0, 1.0, 8192)),
-                task_result("compile_contestant_0", false, aborted),
-            ]),
-            error: None,
+        // A compile killed before it could exit by its wall clock, with CPU
+        // time to spare, was starved by the host: even with partial output it
+        // is an infra fault, not a source error. One that spent its whole CPU
+        // time limit is the source's.
+        let compile = |status: SandboxStatus| {
+            let mut aborted = ok_sandbox(1, 1.0, 8192);
+            aborted.exit_code = None;
+            aborted.status = "TO".to_string();
+            aborted.sandbox_status = status;
+            aborted.stderr = "partial diagnostics before the kill".to_string();
+            OperationResult {
+                success: false,
+                task_results: HashMap::from([
+                    task_result("compile_manager", true, ok_sandbox(0, 1.0, 8192)),
+                    task_result("compile_contestant_0", false, aborted),
+                ]),
+                error: None,
+            }
         };
 
-        let verdict = interpret_result(42, &result, 1);
+        let starved = compile(SandboxStatus::WallTimedOut);
+        let verdict = interpret_result(42, &starved, 1, ManagerProtocol::Cms, 1000);
         assert_eq!(verdict.verdict, Verdict::SystemError);
+        let out_of_cpu = compile(SandboxStatus::TimedOut);
+        let verdict = interpret_result(42, &out_of_cpu, 1, ManagerProtocol::Cms, 1000);
+        assert_eq!(verdict.verdict, Verdict::CompileError, "{verdict:?}");
     }
 
     #[test]
@@ -1029,7 +1245,7 @@ mod tests {
             error: None,
         };
 
-        let verdict = interpret_result(42, &result, 1);
+        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000);
         assert_eq!(verdict.verdict, Verdict::SystemError);
     }
 
@@ -1044,7 +1260,7 @@ mod tests {
             error: None,
         };
 
-        let verdict = interpret_result(42, &result, 1);
+        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000);
         assert_eq!(verdict.verdict, Verdict::SystemError);
     }
 
@@ -1064,7 +1280,7 @@ mod tests {
             error: None,
         };
 
-        let verdict = interpret_result(42, &result, 1);
+        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000);
         assert_eq!(verdict.verdict, Verdict::SystemError);
     }
 
@@ -1079,7 +1295,7 @@ mod tests {
             error: None,
         };
 
-        let verdict = interpret_result(42, &result, 1);
+        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000);
         assert_eq!(verdict.verdict, Verdict::SystemError);
         assert!(verdict.message.unwrap().contains("not a valid score"));
     }
@@ -1095,7 +1311,7 @@ mod tests {
             error: None,
         };
 
-        let verdict = interpret_result(42, &result, 1);
+        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000);
         assert_eq!(verdict.verdict, Verdict::SystemError);
         assert!(verdict.message.unwrap().contains("not a valid score"));
     }
@@ -1111,7 +1327,7 @@ mod tests {
             error: None,
         };
 
-        let verdict = interpret_result(42, &result, 1);
+        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000);
         assert_eq!(verdict.verdict, Verdict::SystemError);
     }
 
@@ -1127,7 +1343,7 @@ mod tests {
             error: None,
         };
 
-        let verdict = interpret_result(42, &result, 2);
+        let verdict = interpret_result(42, &result, 2, ManagerProtocol::Cms, 1000);
         assert_eq!(verdict.verdict, Verdict::Accepted);
         // Time = sum: 0.3 + 0.7 = 1.0s = 1000ms
         assert_eq!(verdict.time_used_ms, Some(1000));
@@ -1146,7 +1362,7 @@ mod tests {
             error: None,
         };
 
-        let verdict = interpret_result(42, &result, 1);
+        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000);
         assert_eq!(verdict.verdict, Verdict::Accepted);
         assert_eq!(verdict.score, 1.0);
     }
@@ -1162,8 +1378,180 @@ mod tests {
             error: None,
         };
 
-        let verdict = interpret_result(42, &result, 1);
+        let verdict = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000);
         assert_eq!(verdict.verdict, Verdict::WrongAnswer);
         assert_eq!(verdict.score, 0.0);
+    }
+
+    /// One rule decides every pairing of the manager's outcome with a
+    /// contestant's. The worker keeps the manager's channel ends open until
+    /// every contestant has ended, so no contestant failure is the manager's
+    /// doing: a contestant's own failure always counts, one stopped within
+    /// its time or cut off writing defers to the manager, and the verdict
+    /// never depends on the order the two ended in.
+    #[test]
+    fn one_rule_decides_every_pairing_of_manager_and_contestant() {
+        let ended = |status: SandboxStatus, exit: Option<i32>, signal: Option<i32>| {
+            ExecutionResult {
+                exit_code: exit,
+                signal,
+                status: "XX".into(),
+                sandbox_status: status,
+                // A SIGPIPE here is always a write to a channel whose
+                // reader had finished.
+                reader_finished: signal == Some(13),
+                wall_time_used: 1.0,
+                ..Default::default()
+            }
+        };
+        let manager = |sandbox: ExecutionResult, stdout: &str| ExecutionResult {
+            stdout: stdout.into(),
+            stderr: "manager says".into(),
+            ..sandbox
+        };
+        let managers: [(&str, ExecutionResult); 7] = [
+            (
+                "decides AC",
+                manager(ended(SandboxStatus::Ok, Some(0), None), "1\n"),
+            ),
+            (
+                "decides WA",
+                manager(ended(SandboxStatus::Ok, Some(0), None), "0\n"),
+            ),
+            (
+                "crashes",
+                manager(ended(SandboxStatus::Signaled, None, Some(11)), ""),
+            ),
+            (
+                "is killed outside",
+                manager(ended(SandboxStatus::Signaled, None, Some(9)), ""),
+            ),
+            (
+                "times out",
+                manager(ended(SandboxStatus::TimedOut, None, None), ""),
+            ),
+            (
+                "gives no score",
+                manager(ended(SandboxStatus::Ok, Some(0), None), ""),
+            ),
+            (
+                "left",
+                manager(ended(SandboxStatus::Signaled, None, Some(SIGPIPE)), ""),
+            ),
+        ];
+        let stopped = ExecutionResult {
+            stopped: true,
+            ..ended(SandboxStatus::Signaled, None, Some(15))
+        };
+        let stopped_past_its_limit = ExecutionResult {
+            stopped: true,
+            time_used: 1.5,
+            ..ended(SandboxStatus::Signaled, None, Some(15))
+        };
+        let contestants: [(&str, ExecutionResult); 9] = [
+            ("exits", ended(SandboxStatus::Ok, Some(0), None)),
+            ("is stopped", stopped),
+            (
+                "writes to a finished reader",
+                ended(SandboxStatus::Signaled, None, Some(SIGPIPE)),
+            ),
+            ("crashes", ended(SandboxStatus::NonZeroExit, Some(1), None)),
+            (
+                "runs out of CPU time",
+                ended(SandboxStatus::TimedOut, None, None),
+            ),
+            (
+                "waits past its wall clock on an idle manager",
+                ended(SandboxStatus::WallTimedOut, None, None),
+            ),
+            (
+                "runs out of memory",
+                ExecutionResult {
+                    cg_oom_killed: true,
+                    ..ended(SandboxStatus::Signaled, None, Some(9))
+                },
+            ),
+            (
+                "kills itself",
+                ended(SandboxStatus::Signaled, None, Some(9)),
+            ),
+            ("is stopped past its time limit", stopped_past_its_limit),
+        ];
+        // Expected: the verdict, and whether it stands as the problem's
+        // failure. "SE" alone is judged again.
+        #[rustfmt::skip]
+        let expected: [[&str; 9]; 7] = [
+            // exits  stopped late   crash  tle    idle   mle    sigkill stopped past
+            ["AC",   "AC",   "AC",   "RE",  "TLE", "TLE", "MLE", "RE",  "TLE"], // decides AC
+            ["WA",   "WA",   "WA",   "RE",  "TLE", "TLE", "MLE", "RE",  "TLE"], // decides WA
+            ["PF",   "PF",   "PF",   "RE",  "TLE", "TLE", "MLE", "RE",  "TLE"], // crashes
+            ["SE",   "SE",   "SE",   "SE",  "SE",  "SE",  "SE",  "SE",  "SE"],  // killed outside
+            ["PF",   "PF",   "PF",   "RE",  "TLE", "TLE", "MLE", "RE",  "TLE"], // times out
+            ["PF",   "PF",   "PF",   "RE",  "TLE", "TLE", "MLE", "RE",  "TLE"], // no score
+            ["WA",   "WA",   "WA",   "RE",  "TLE", "TLE", "MLE", "RE",  "TLE"], // left
+        ];
+        let mut wrong = Vec::new();
+        for (m, (manager_name, manager_run)) in managers.iter().enumerate() {
+            for (c, (contestant_name, contestant_run)) in contestants.iter().enumerate() {
+                let result = operation(vec![
+                    task_result("run_contestant_0", false, contestant_run.clone()),
+                    task_result("run_manager", false, manager_run.clone()),
+                ]);
+                let got = interpret_result(42, &result, 1, ManagerProtocol::Cms, 1000);
+                let short = match (got.verdict, got.problem_failure.is_some()) {
+                    (Verdict::SystemError, true) => "PF",
+                    (Verdict::SystemError, false) => "SE",
+                    (Verdict::Accepted, _) => "AC",
+                    (Verdict::WrongAnswer, _) => "WA",
+                    (Verdict::RuntimeError, _) => "RE",
+                    (Verdict::TimeLimitExceeded, _) => "TLE",
+                    (Verdict::MemoryLimitExceeded, _) => "MLE",
+                    _ => "??",
+                };
+                if short != expected[m][c] {
+                    wrong.push(format!(
+                        "manager {manager_name}, contestant {contestant_name}: expected {}, got {short} ({:?})",
+                        expected[m][c], got.message
+                    ));
+                }
+                // The manager's own output is never shown as the contestant's.
+                assert_ne!(got.stdout.as_deref(), Some("1\n"), "{manager_name}");
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// A contestant that ran out of wall-clock time while the manager spent
+    /// that long on its own CPU waited on a manager too slow for the
+    /// problem: the problem's failure, never the contestant's TLE.
+    #[test]
+    fn a_contestant_kept_waiting_by_a_busy_manager_is_the_problems_failure() {
+        let contestant = ExecutionResult {
+            status: "TO".into(),
+            sandbox_status: SandboxStatus::WallTimedOut,
+            time_used: 0.01,
+            wall_time_used: 5.0,
+            ..Default::default()
+        };
+        let manager = ExecutionResult {
+            exit_code: Some(0),
+            status: "OK".into(),
+            sandbox_status: SandboxStatus::Ok,
+            time_used: 5.2,
+            stdout: "1\n".into(),
+            ..Default::default()
+        };
+        let got = interpret_result(
+            42,
+            &operation(vec![
+                task_result("run_contestant_0", false, contestant),
+                task_result("run_manager", true, manager),
+            ]),
+            1,
+            ManagerProtocol::Cms,
+            1000,
+        );
+        assert_eq!(got.verdict, Verdict::SystemError, "{got:?}");
+        assert!(got.problem_failure.is_some(), "{got:?}");
     }
 }

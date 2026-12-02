@@ -1,4 +1,6 @@
 use serde::{Deserialize, Serialize};
+
+use super::evaluate::OutputSpec;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -124,7 +126,9 @@ impl Default for RunOptions {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StepCacheConfig {
     pub key_inputs: Vec<String>,
-    pub outputs: Vec<String>,
+    /// The step's outputs a cache entry holds. The worker resolves each one,
+    /// a glob to every file it matches, when it stores the entry.
+    pub outputs: Vec<OutputSpec>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -171,20 +175,27 @@ pub struct Step {
     /// hashes come back in [`TaskExecutionResult::collected_outputs`]. A file
     /// that is the step's own stdout or stderr redirect, and whose exact bytes
     /// [`ExecutionResult::stdout`] or [`ExecutionResult::stderr`] already
-    /// carries, is not uploaded and has no hash.
-    pub collect: Vec<String>,
+    /// carries, is not uploaded and has no hash. A glob collects every file it
+    /// matches, each under its own path.
+    pub collect: Vec<OutputSpec>,
     #[serde(default)]
     pub depends_on: Vec<String>,
     #[serde(default)]
     pub cache: Option<StepCacheConfig>,
     #[serde(default)]
     pub mounts: Vec<MountSpec>,
+    /// For a compile step: how its toolchain says it could not start (the
+    /// compile's [`CompileSpec::start_failure`](super::CompileSpec)). When the
+    /// step fails with output its signs read as a failure to start, the
+    /// worker compiles the signs' probe the same way and reports what it
+    /// found in [`ExecutionResult::start_failure`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_failure: Option<super::StartFailureSigns>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Channel {
     pub name: String,
-    pub buffer_size: Option<usize>,
     /// Step id that WRITES this channel FIFO when the writer opens it via a raw
     /// argv path instead of an `IOTarget::Pipe` on its stdio. The worker's
     /// keep-alive machinery infers a channel's producer/consumer from
@@ -203,17 +214,6 @@ pub struct Channel {
     /// though the read end is argv-opened, not an `IOTarget::Pipe` on stdin.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub consumer_step: Option<String>,
-}
-
-impl Default for Channel {
-    fn default() -> Self {
-        Self {
-            name: String::new(),
-            buffer_size: Some(8192),
-            producer_step: None,
-            consumer_step: None,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -237,6 +237,13 @@ pub struct OperationTask {
     /// to scope cancellation to a subset of in-flight work.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub test_case_id: Option<i32>,
+    /// The step whose end decides the operation, such as a communication
+    /// problem's manager. Once it ends, the worker stops every step still
+    /// running beside it ([`ExecutionResult::stopped`]): what they do after
+    /// the decision changes nothing, and they would otherwise hold the worker
+    /// until their wall time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arbiter: Option<String>,
 }
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
@@ -283,8 +290,12 @@ pub struct TaskExecutionResult {
 pub enum SandboxStatus {
     /// The program ran to completion and exited with code 0.
     Ok,
-    /// The program exceeded its CPU or wall-clock time limit.
+    /// The program exceeded its CPU time limit: it spent the time itself.
     TimedOut,
+    /// The program exceeded its wall-clock limit while still under its CPU
+    /// limit: it spent the time waiting, on input, on a peer, or for a CPU
+    /// the host did not give it.
+    WallTimedOut,
     /// The program was terminated by a signal.
     Signaled,
     /// The program exited with a non-zero exit code.
@@ -298,11 +309,13 @@ pub enum SandboxStatus {
 
 impl SandboxStatus {
     /// Map an isolate `meta` status code (or the empty/`OK`/`UNKNOWN` sentinels)
-    /// to a normalized status. This is the single place raw isolate status
-    /// strings are interpreted.
-    pub fn from_isolate(status: &str) -> Self {
+    /// and its `message` to a normalized status. This is the single place raw
+    /// isolate status strings are interpreted: isolate reports both time
+    /// limits as `TO` and names the wall clock in the message.
+    pub fn from_isolate(status: &str, message: &str) -> Self {
         match status {
             "OK" => Self::Ok,
+            "TO" if message.contains("wall clock") => Self::WallTimedOut,
             "TO" => Self::TimedOut,
             "SG" => Self::Signaled,
             "RE" => Self::NonZeroExit,
@@ -342,6 +355,39 @@ pub struct ExecutionResult {
     pub stdout: String,
     #[serde(default)]
     pub stderr: String,
+    /// The worker stopped the program because its operation's arbiter
+    /// ([`OperationTask::arbiter`]) had ended: it was still running when the
+    /// decision was made. It reports the CPU time it used up to then.
+    #[serde(default)]
+    pub stopped: bool,
+    /// A channel this step wrote had its reader finish while the step still
+    /// ran, so a write the step made after that failed (SIGPIPE): the reader
+    /// had what it needed. `false` for a step that writes no channel, whose
+    /// SIGPIPE is its own doing.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reader_finished: bool,
+    /// What the worker found when this compile failed with output its
+    /// toolchain's signs read as a failure to start ([`Step::start_failure`]);
+    /// `None` when the output does not read so or the step declares no signs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_failure: Option<StartFailureFinding>,
+}
+
+/// What the worker found about a compile whose output read as its toolchain
+/// failing to start.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "found", rename_all = "snake_case")]
+pub enum StartFailureFinding {
+    /// The probe compiled with the same toolchain and limits: the toolchain
+    /// starts, so the failure depends on the submitted source.
+    ProbeCompiled,
+    /// The probe failed too: the toolchain cannot start on this host now.
+    ProbeFailed,
+    /// The signs declare no probe, so nothing confirms the failure.
+    NoProbe,
+    /// The worker could not check: the signs do not parse, or the probe
+    /// could not be run.
+    Unchecked { reason: String },
 }
 
 impl Default for ExecutionResult {
@@ -359,6 +405,9 @@ impl Default for ExecutionResult {
             message: String::new(),
             stdout: String::new(),
             stderr: String::new(),
+            stopped: false,
+            reader_finished: false,
+            start_failure: None,
         }
     }
 }
@@ -371,20 +420,30 @@ mod tests {
 
     #[test]
     fn sandbox_status_maps_isolate_codes() {
-        assert_eq!(SandboxStatus::from_isolate("OK"), SandboxStatus::Ok);
-        assert_eq!(SandboxStatus::from_isolate("TO"), SandboxStatus::TimedOut);
-        assert_eq!(SandboxStatus::from_isolate("SG"), SandboxStatus::Signaled);
+        assert_eq!(SandboxStatus::from_isolate("OK", ""), SandboxStatus::Ok);
         assert_eq!(
-            SandboxStatus::from_isolate("RE"),
+            SandboxStatus::from_isolate("TO", "Time limit exceeded"),
+            SandboxStatus::TimedOut
+        );
+        assert_eq!(
+            SandboxStatus::from_isolate("TO", "Time limit exceeded (wall clock)"),
+            SandboxStatus::WallTimedOut
+        );
+        assert_eq!(
+            SandboxStatus::from_isolate("SG", ""),
+            SandboxStatus::Signaled
+        );
+        assert_eq!(
+            SandboxStatus::from_isolate("RE", ""),
             SandboxStatus::NonZeroExit
         );
         assert_eq!(
-            SandboxStatus::from_isolate("XX"),
+            SandboxStatus::from_isolate("XX", ""),
             SandboxStatus::InternalError
         );
-        assert_eq!(SandboxStatus::from_isolate(""), SandboxStatus::Unknown);
+        assert_eq!(SandboxStatus::from_isolate("", ""), SandboxStatus::Unknown);
         assert_eq!(
-            SandboxStatus::from_isolate("UNKNOWN"),
+            SandboxStatus::from_isolate("UNKNOWN", ""),
             SandboxStatus::Unknown
         );
     }
@@ -496,6 +555,7 @@ mod tests {
                     name: "testlib".to_string(),
                 },
             }],
+            start_failure: None,
         };
 
         let json = serde_json::to_value(&step).unwrap();

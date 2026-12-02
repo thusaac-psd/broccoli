@@ -272,9 +272,12 @@ fn run_guest(
         // resumes.
         None => (
             None,
-            resolved
-                .class
-                .and_then(|class| admission.resume(class, resolved.deadline)),
+            resolved.class.and_then(|class| {
+                admission.resume(
+                    crate::admission::ParkedToken::nested(class),
+                    resolved.deadline,
+                )
+            }),
         ),
     };
     let _admitted = admitted;

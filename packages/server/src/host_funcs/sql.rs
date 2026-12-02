@@ -1,5 +1,4 @@
 use common::db::{DatabaseConnection, DatabaseTransaction};
-use tokio::sync::OwnedSemaphorePermit;
 
 use crate::plugin_db::PluginSqlPools;
 
@@ -139,7 +138,7 @@ pub struct PluginTransaction {
     txn: StdMutex<Option<DatabaseTransaction>>,
     /// The opening call's permit from the plugin SQL budget, held until the
     /// transaction ends and this entry is dropped.
-    _permit: Arc<OwnedSemaphorePermit>,
+    _permit: Arc<crate::plugin_db::Permit>,
 }
 
 impl PluginTransaction {
@@ -147,7 +146,7 @@ impl PluginTransaction {
         txn: DatabaseTransaction,
         plugin_id: String,
         pid: i32,
-        permit: Arc<OwnedSemaphorePermit>,
+        permit: Arc<crate::plugin_db::Permit>,
     ) -> Self {
         Self {
             plugin_id,
@@ -1318,12 +1317,12 @@ mod tests {
         assert!(TxnSlot::take(&txn_map, "p").unwrap().is_ok());
     }
 
-    fn permit() -> Arc<OwnedSemaphorePermit> {
-        Arc::new(
+    fn permit() -> Arc<crate::plugin_db::Permit> {
+        Arc::new(crate::plugin_db::Permit::detached(
             Arc::new(tokio::sync::Semaphore::new(1))
                 .try_acquire_owned()
                 .expect("a free permit"),
-        )
+        ))
     }
 
     #[test]
@@ -1526,12 +1525,9 @@ mod tests {
         String,
         DatabaseConnection,
     ) {
-        use testcontainers::ImageExt;
         use testcontainers::runners::AsyncRunner;
-        use testcontainers_modules::postgres::Postgres;
 
-        let container = Postgres::default()
-            .with_tag("17-alpine")
+        let container = common::test_util::postgres_image()
             .start()
             .await
             .expect("start postgres container");
@@ -2230,12 +2226,9 @@ mod tests {
     /// nonexistent one, while the owner keeps full access.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn foreign_transaction_id_is_rejected_like_missing() {
-        use testcontainers::ImageExt;
         use testcontainers::runners::AsyncRunner;
-        use testcontainers_modules::postgres::Postgres;
 
-        let container = Postgres::default()
-            .with_tag("17-alpine")
+        let container = common::test_util::postgres_image()
             .start()
             .await
             .expect("start postgres container");
@@ -2284,12 +2277,9 @@ mod tests {
     /// the lookup, never across a transaction's DB call.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn slow_statement_in_one_transaction_does_not_block_another() {
-        use testcontainers::ImageExt;
         use testcontainers::runners::AsyncRunner;
-        use testcontainers_modules::postgres::Postgres;
 
-        let container = Postgres::default()
-            .with_tag("17-alpine")
+        let container = common::test_util::postgres_image()
             .start()
             .await
             .expect("start postgres container");
@@ -2417,12 +2407,9 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn one_statement_binds_each_json_type_on_one_connection() {
-        use testcontainers::ImageExt;
         use testcontainers::runners::AsyncRunner;
-        use testcontainers_modules::postgres::Postgres;
 
-        let container = Postgres::default()
-            .with_tag("17-alpine")
+        let container = common::test_util::postgres_image()
             .start()
             .await
             .expect("start postgres container");

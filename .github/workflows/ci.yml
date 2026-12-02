@@ -112,9 +112,20 @@ jobs:
           cargo test --workspace --locked $(./scripts/plugin-e2e-crates.sh
           --exclude) -- --test-threads=4
 
+      # Nor does it reach `broccoli-server-sdk`'s `guest` feature, which
+      # gates the evaluator code every plugin judges with and its tests (see
+      # `scripts/clippy-server-sdk-guest.sh`).
+      - name: Test server-sdk (guest feature)
+        run: cargo test -p broccoli-server-sdk --features guest --locked
+
       # `cargo test --workspace` does not reach plugin crates either.
       - name: Test plugins
         run: ./scripts/test-plugins.sh
+
+      # The SDK's evaluator surface builds only under the `guest` feature,
+      # which `cargo test --workspace` never turns on.
+      - name: Test server-sdk (guest feature)
+        run: cargo test -p broccoli-server-sdk --features guest --locked
 
       - name: Documentation
         run: cargo doc --workspace --no-deps --locked
