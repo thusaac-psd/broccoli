@@ -8,7 +8,14 @@ import { useState } from 'react';
 import { balloonKeys, useBalloonsApi } from '../lib/api';
 import { itemOf, minutesSince } from '../lib/board';
 import type { Board, Item, Line, LineView, Move, Problem } from '../types';
-import { Count, PagedRows, SearchBox, Segmented, useListState } from './List';
+import {
+  Count,
+  PagedRows,
+  searchable,
+  SearchBox,
+  Segmented,
+  useListState,
+} from './List';
 import { LIST_POLL_MS } from './QueueView';
 import { LineRow } from './Rows';
 
@@ -72,11 +79,16 @@ export function DeskPanel({ board, problems, now, busy, move }: Props) {
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
-        <SearchBox
-          value={list.text}
-          onChange={list.setText}
-          placeholder={t('balloons.desk.search')}
-        />
+        {searchable(
+          view === 'out' ? board.counts.out : board.counts.delivered,
+          list.text,
+        ) && (
+          <SearchBox
+            value={list.text}
+            onChange={list.setText}
+            placeholder={t('balloons.desk.search')}
+          />
+        )}
         <Segmented
           label={t('balloons.desk.views')}
           value={view}

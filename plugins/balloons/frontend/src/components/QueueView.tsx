@@ -8,7 +8,14 @@ import { useState } from 'react';
 import { balloonKeys, useBalloonsApi } from '../lib/api';
 import { itemOf } from '../lib/board';
 import type { Board, Item, Problem, TeamView } from '../types';
-import { Count, PagedRows, SearchBox, Segmented, useListState } from './List';
+import {
+  Count,
+  PagedRows,
+  searchable,
+  SearchBox,
+  Segmented,
+  useListState,
+} from './List';
 import { TeamRow, Wait } from './Rows';
 
 /** How often a list asks for news: balloons wait seconds, not minutes. */
@@ -74,7 +81,10 @@ export function QueueView({ board, room, problems, now, busy, take }: Props) {
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
-        <SearchBox value={list.text} onChange={list.setText} />
+        {searchable(
+          shown === 'queue' ? board.counts.waiting_teams : board.counts.held,
+          list.text,
+        ) && <SearchBox value={list.text} onChange={list.setText} />}
         {board.counts.held > 0 && (
           <Segmented
             label={t('balloons.queue.views')}

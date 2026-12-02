@@ -6,7 +6,7 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { balloonKeys, useBalloonsApi } from '../lib/api';
 import { itemOf } from '../lib/board';
 import type { Board, Item, Problem } from '../types';
-import { PagedRows, SearchBox, useListState } from './List';
+import { PagedRows, searchable, SearchBox, useListState } from './List';
 import { LIST_POLL_MS } from './QueueView';
 import { LineRow } from './Rows';
 
@@ -39,7 +39,9 @@ export function FetchView({ board, room, problems, busy, retrieved }: Props) {
       <p className="text-xs text-muted-foreground">
         {t('balloons.fetch.hint')}
       </p>
-      <SearchBox value={list.text} onChange={list.setText} />
+      {searchable(board.counts.fetch, list.text) && (
+        <SearchBox value={list.text} onChange={list.setText} />
+      )}
       <PagedRows
         query={query}
         onPageChange={list.setPage}

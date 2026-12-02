@@ -3,8 +3,9 @@ import { Input, PaginatedList, Skeleton } from '@broccoli/web-sdk/ui';
 import { cn } from '@broccoli/web-sdk/utils';
 import type { UseQueryResult } from '@tanstack/react-query';
 import { Search } from 'lucide-react';
-import { type ReactNode, useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 
+import { PER_PAGE } from '../lib/api';
 import type { Page } from '../types';
 
 /** `value`, once it has stopped changing for `ms`. */
@@ -31,6 +32,14 @@ export function useListState(scope: string) {
     setPage(1);
   }
   return { text, setText, q, page, setPage };
+}
+
+/**
+ * Whether a list of `total` rows needs a search box: once it runs past a
+ * page, or while something is typed.
+ */
+export function searchable(total: number, text: string): boolean {
+  return text !== '' || total > PER_PAGE;
 }
 
 /** Finds a team by seat, name or username. */
@@ -143,6 +152,7 @@ export function PagedRows<T>({
   children: (row: T) => ReactNode;
 }) {
   const { t } = useTranslation();
+  const top = useRef<HTMLDivElement>(null);
   const page = query.data;
   // A page that emptied (its last rows were taken) reads as the last one.
   const served = page?.pagination.page;
@@ -174,17 +184,23 @@ export function PagedRows<T>({
     );
   }
   return (
-    <PaginatedList
-      items={page.data}
-      pagination={page.pagination}
-      onPageChange={onPageChange}
-      loading={query.isPlaceholderData}
-    >
-      {(rows) => (
-        <ul className="divide-y overflow-hidden rounded-lg border bg-card">
-          {rows.map(children)}
-        </ul>
-      )}
-    </PaginatedList>
+    <div ref={top} className="scroll-mt-4">
+      <PaginatedList
+        items={page.data}
+        pagination={page.pagination}
+        onPageChange={(next) => {
+          onPageChange(next);
+          // The next page starts at its first row, not where the pager was.
+          top.current?.scrollIntoView({ block: 'start' });
+        }}
+        loading={query.isPlaceholderData}
+      >
+        {(rows) => (
+          <ul className="divide-y overflow-hidden rounded-lg border bg-card">
+            {rows.map(children)}
+          </ul>
+        )}
+      </PaginatedList>
+    </div>
   );
 }

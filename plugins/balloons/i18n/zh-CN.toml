@@ -52,7 +52,7 @@
 
 # Queue
 'balloons.queue.views' = '显示的气球'
-'balloons.queue.waiting' = '待送'
+'balloons.queue.waiting' = '可领取'
 'balloons.queue.held' = '封榜暂缓'
 'balloons.queue.empty' = '暂无待送气球。'
 'balloons.queue.picked' = '已选 {teams} 队 · {balloons} 个气球'

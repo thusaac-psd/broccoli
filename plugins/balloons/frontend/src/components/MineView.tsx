@@ -8,7 +8,7 @@ import { balloonKeys, useBalloonsApi } from '../lib/api';
 import { itemOf } from '../lib/board';
 import type { Board, Problem, TeamCard } from '../types';
 import { BalloonDot } from './BalloonChip';
-import { PagedRows, SearchBox, useListState } from './List';
+import { PagedRows, searchable, SearchBox, useListState } from './List';
 import { LIST_POLL_MS } from './QueueView';
 import { TeamRow } from './Rows';
 
@@ -60,7 +60,7 @@ export function MineView({ board, problems, busy, deliver, giveBack }: Props) {
           })}
         </section>
       )}
-      {board.counts.mine > 0 && (
+      {searchable(board.counts.mine, list.text) && (
         <SearchBox value={list.text} onChange={list.setText} />
       )}
       <PagedRows
