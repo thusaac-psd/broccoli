@@ -2,20 +2,51 @@ import { expect, test } from '@playwright/test';
 
 import { mockApi, SYSTEM_OVERVIEW } from './api';
 
-test('the system page says no worker takes work, counts the queued backlog and no refusing worker as capacity', async ({
+test('the operations page says no worker takes work, counts the waiting backlog and no refusing worker as capacity', async ({
   page,
 }) => {
   await mockApi(page, 'admin');
   await page.goto('/admin/system');
-  await expect(page.getByText('No worker takes work')).toBeVisible();
-  const stat = (label: string) =>
+  await expect(page.getByText('No worker is taking work')).toBeVisible();
+  const tile = (label: string) =>
     page
       .getByText(label, { exact: true })
-      .locator('xpath=following-sibling::p');
-  await expect(stat('Workers taking work')).toHaveText('0');
-  await expect(stat('Queued submissions')).toHaveText('3');
-  await expect(stat('Parked submissions')).toHaveText('0');
-  await expect(page.getByText('not taking work')).toBeVisible();
+      .locator('xpath=../following-sibling::p[1]');
+  await expect(tile('Workers taking work')).toHaveText('0');
+  await expect(tile('Waiting')).toHaveText('3');
+  await page.getByRole('tab', { name: /Workers/ }).click();
+  await expect(
+    page.getByRole('cell', { name: 'Not taking work' }),
+  ).toBeVisible();
+  await expect(page.getByText('Missing tools: broccoli-compare')).toBeVisible();
+});
+
+test('a judging hold shows on every admin page with its reason and a way to release it', async ({
+  page,
+}) => {
+  await mockApi(page, 'admin');
+  await page.route('**/api/v1/admin/system/overview', (route) =>
+    route.fulfill({
+      json: {
+        ...SYSTEM_OVERVIEW,
+        holds: [
+          {
+            id: 1,
+            problem_id: null,
+            problem_title: null,
+            reason: 'Workers are being restarted',
+            held_by: 'Admin',
+            held_at: '2026-06-01T09:55:00Z',
+            waiting: 3,
+          },
+        ],
+      },
+    }),
+  );
+  await page.goto('/admin/plugins');
+  await expect(page.getByText('All judging is held')).toBeVisible();
+  await expect(page.getByText('Workers are being restarted')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Release' })).toBeVisible();
 });
 
 // What a server lacks reads as the UI language lists names.
@@ -48,7 +79,7 @@ for (const [locale, text] of [
         },
       }),
     );
-    await page.goto('/admin/system');
+    await page.goto('/admin/system?tab=infra');
     await expect(page.getByText(text)).toBeVisible();
   });
 }

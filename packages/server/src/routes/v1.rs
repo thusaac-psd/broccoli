@@ -32,6 +32,7 @@ fn telemetry_routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(handlers::telemetry::report_error))
         .routes(routes!(handlers::telemetry::report_vitals))
+        .routes(routes!(handlers::telemetry::report_client_issue))
         .body_limit(handlers::telemetry::telemetry_body_limit())
 }
 
@@ -105,8 +106,15 @@ fn admin_routes() -> OpenApiRouter<AppState> {
 fn system_routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(handlers::system::list_workers))
+        .routes(routes!(handlers::system::list_fleet))
         .routes(routes!(handlers::system::list_queues))
         .routes(routes!(handlers::system::system_overview))
+        .routes(routes!(handlers::system::place_judging_hold))
+        .routes(routes!(handlers::system::release_judging_hold))
+        .routes(routes!(handlers::system::forget_offline_worker))
+        .routes(routes!(handlers::system::list_system_errors))
+        .routes(routes!(handlers::system::list_client_issues))
+        .routes(routes!(handlers::system::resolve_client_issue))
 }
 
 fn plugin_global_config_routes() -> OpenApiRouter<AppState> {
@@ -161,6 +169,7 @@ fn problem_routes(submission_max_size: usize) -> OpenApiRouter<AppState> {
             handlers::problem::update_problem,
             handlers::problem::delete_problem,
         ))
+        .routes(routes!(handlers::readiness::get_problem_readiness))
         .nest("/{id}/test-cases", test_case_routes())
         .nest("/{id}/attachments", attachment_routes())
         .nest("/{id}/additional-files", additional_file_routes())
@@ -258,6 +267,7 @@ fn contest_routes(submission_max_size: usize) -> OpenApiRouter<AppState> {
             handlers::contest::delete_contest,
         ))
         .routes(routes!(handlers::contest::get_contest_my_info))
+        .routes(routes!(handlers::readiness::get_contest_readiness))
         .routes(routes!(
             handlers::warm::prewarm_contest,
             handlers::warm::prewarm_status,
