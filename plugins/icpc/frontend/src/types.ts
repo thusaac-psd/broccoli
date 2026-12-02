@@ -5,6 +5,8 @@ export interface IcpcContestInfoResponse {
   penalty_minutes: number;
   count_compile_error: boolean;
   show_test_details: boolean;
+  /** Minutes before the end the board freezes; 0 for no freeze. */
+  freeze_minutes: number;
 }
 
 export interface ProblemCell {

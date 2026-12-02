@@ -7,26 +7,23 @@ import {
   useScoreboardExport,
   useScoreboardPaging,
 } from '@broccoli/web-sdk/contest';
-import { pollInterval, unsettledMessageKey } from '@broccoli/web-sdk/hooks';
+import { pollInterval } from '@broccoli/web-sdk/hooks';
 import {
   formatDateTime,
   formatRelativeSeconds,
   useTranslation,
 } from '@broccoli/web-sdk/i18n';
 import { useContestSlotContext } from '@broccoli/web-sdk/slot';
-import {
-  Button,
-  Label,
-  QueryView,
-  Switch,
-  useConfirmDialog,
-} from '@broccoli/web-sdk/ui';
+import { Button, Label, QueryView, Switch } from '@broccoli/web-sdk/ui';
 import { cn, getUserDisplayName } from '@broccoli/web-sdk/utils';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router';
 
 import { exportLabel, standingsTable } from './export-table';
 import { useIcpcApi } from './hooks/useIcpcApi';
+import { useRevealFinalBoard } from './hooks/useRevealFinalBoard';
+import { presentationPath } from './results/links';
 import type { ProblemCell, StandingsEntry, StandingsResponse } from './types';
 
 interface IcpcScoreboardProps {
@@ -192,7 +189,6 @@ export function IcpcScoreboard({ contestId }: IcpcScoreboardProps) {
   const [autoRefresh, setAutoRefresh] = useState(true);
   // eslint-disable-next-line no-restricted-properties -- see the tick below
   const [now, setNow] = useState(Date.now());
-  const [confirm, confirmDialog] = useConfirmDialog();
 
   const paging = useScoreboardPaging();
   const query = useQuery<StandingsResponse>({
@@ -247,26 +243,7 @@ export function IcpcScoreboard({ contestId }: IcpcScoreboardProps) {
   );
   useScoreboardExport(exporter);
 
-  // Reveal is final and cannot be undone from the UI, so it is confirmed
-  // first. A failure stays in the dialog: the organizer never believes it
-  // succeeded.
-  const handleReveal = () => {
-    if (!contestId) return;
-    confirm({
-      title: t('icpc.scoreboard.revealConfirm'),
-      confirmLabel: t('icpc.scoreboard.reveal'),
-      destructive: true,
-      failureMessage: t('icpc.scoreboard.revealFailed'),
-      onConfirm: async () => {
-        const result = await api.reveal(contestId);
-        await refetch();
-        // It may or may not be revealed: the refetched board shows which.
-        if (!result.settled) {
-          throw new Error(t(unsettledMessageKey(result.outcome)));
-        }
-      },
-    });
-  };
+  const [handleReveal, confirmDialog] = useRevealFinalBoard(contestId, refetch);
 
   const hasData = dataUpdatedAt > 0;
   useEffect(() => {
@@ -304,6 +281,7 @@ export function IcpcScoreboard({ contestId }: IcpcScoreboardProps) {
           setAutoRefresh={setAutoRefresh}
           onReveal={handleReveal}
           confirmDialog={confirmDialog}
+          contestId={contestId}
         />
       )}
     </QueryView>
@@ -319,7 +297,9 @@ function Standings({
   setAutoRefresh,
   onReveal,
   confirmDialog,
+  contestId,
 }: {
+  contestId?: number;
   standings: StandingsResponse;
   paging: ScoreboardPaging;
   loading: boolean;
@@ -347,10 +327,19 @@ function Standings({
       <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
         <PhaseBar phase={phase} frozen={frozen} />
         <div className="flex items-center gap-3">
+          {can_reveal && contestId !== undefined && (
+            // The ceremony reveals the board team by team; revealing it
+            // here shows the final board at once.
+            <Button asChild size="sm">
+              <Link to={presentationPath(contestId)}>
+                {t('icpc.results.action')}
+              </Link>
+            </Button>
+          )}
           {can_reveal && (
             <Button
               type="button"
-              variant="destructive"
+              variant="outline"
               size="sm"
               onClick={onReveal}
             >

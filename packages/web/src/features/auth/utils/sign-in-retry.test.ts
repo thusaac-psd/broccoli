@@ -3,7 +3,11 @@ import { test } from 'node:test';
 
 import { RequestError } from '@broccoli/web-sdk/api';
 
-import { SIGN_IN_ATTEMPTS, signInRetryDelay } from './sign-in-retry.ts';
+import {
+  SIGN_IN_ATTEMPTS,
+  signInRetryDelay,
+  signInRetryNotice,
+} from './sign-in-retry.ts';
 
 const busy = (retryAfterMs: number | null) =>
   new RequestError(503, 'SIGN_IN_BUSY', '', undefined, retryAfterMs);
@@ -36,6 +40,21 @@ test('a refusal is never tried again', () => {
       signInRetryDelay(error, 1, () => 0),
       null,
       String(error),
+    );
+  }
+});
+
+test('a busy sign-in says many people are signing in; an outage says the service is unavailable', () => {
+  assert.equal(signInRetryNotice(busy(null)), 'auth.signInRetrying');
+  for (const outage of [
+    new RequestError(503, 'DATABASE_UNAVAILABLE'),
+    new RequestError(503, 'SERVICE_UNAVAILABLE'),
+    new RequestError(null, 'NETWORK_ERROR'),
+  ]) {
+    assert.equal(
+      signInRetryNotice(outage),
+      'auth.signInUnavailableRetrying',
+      outage.code,
     );
   }
 });
