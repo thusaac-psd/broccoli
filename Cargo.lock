@@ -2240,6 +2240,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "dolos-e2e"
+version = "0.0.0"
+dependencies = [
+ "plugin-e2e-support",
+ "sea-orm",
+ "serde_json",
+ "server",
+ "tokio",
+]
+
+[[package]]
 name = "dotenvy"
 version = "0.15.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
