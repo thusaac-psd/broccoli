@@ -35,6 +35,10 @@ const FIX: &str = "place the time on the contest's clock: \
 /// with its reason after it, on the read's line or the line above it.
 const EXEMPT: &str = "raw-contest-time:";
 
+/// How many [`EXEMPT`] comments the plugins carry. A new one changes this
+/// number, so it shows up in review as a change to this guard.
+const EXEMPT_SITES: usize = 2;
+
 fn is_ident(c: u8) -> bool {
     c.is_ascii_alphanumeric() || c == b'_'
 }
@@ -227,6 +231,33 @@ fn plugins_read_the_contest_clock_not_its_raw_times() {
         }
     }
     assert_no_findings(&findings, FIX);
+}
+
+#[test]
+fn the_plugins_carry_exactly_the_reviewed_exemptions() {
+    let mut sites = Vec::new();
+    for path in source_files(&["plugins"], &["rs", "sql"]) {
+        let rel = relative(&path);
+        if rel.contains("/e2e/") || rel.contains("/frontend/") {
+            continue;
+        }
+        let code = std::fs::read_to_string(&path).unwrap();
+        for (index, line) in code.lines().enumerate() {
+            if line
+                .split_once("//")
+                .is_some_and(|(_, comment)| comment.contains(EXEMPT))
+            {
+                sites.push(format!("{rel}:{}", index + 1));
+            }
+        }
+    }
+    assert_eq!(
+        sites.len(),
+        EXEMPT_SITES,
+        "the plugins carry {} `{EXEMPT}` comments, the guard expects {EXEMPT_SITES}: {sites:#?}\n\
+         Fix: read each new one's reason, and change EXEMPT_SITES only if the read is not contest time",
+        sites.len()
+    );
 }
 
 #[test]
