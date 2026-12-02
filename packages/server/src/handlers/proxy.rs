@@ -20,7 +20,7 @@ use axum::{
 use plugin_core::http::{PluginHttpAuth, PluginHttpRequest, PluginHttpResponse};
 
 use crate::services::shared_reads::{self, Answer, Unserved};
-use tracing::{info, instrument, warn};
+use tracing::{debug, info, instrument, warn};
 
 use crate::error::{AppError, ErrorBody, PluginFailure};
 use crate::extractors::auth::{AuthUser, fresh_user};
@@ -188,16 +188,19 @@ async fn handle_plugin_request_impl(
         let (state, plugin_id, handler_name) = (&state, &plugin_id, &handler_name);
         async move {
             let request = serde_json::to_vec(&request).map_err(|e| {
-                AppError::Internal(format!("Failed to serialize plugin request: {e}"))
+                SharedFailure::from(AppError::Internal(format!(
+                    "Failed to serialize plugin request: {e}"
+                )))
             })?;
             let response = state
                 .plugins
                 .call_raw(plugin_id, handler_name, request, crate::route_call())
-                .await?;
+                .await
+                .map_err(SharedFailure::from_plugin)?;
             serde_json::from_slice::<PluginHttpResponse>(&response).map_err(|e| {
-                AppError::Internal(format!(
+                SharedFailure::from(AppError::Internal(format!(
                     "plugin '{plugin_id}' handler '{handler_name}' answered a malformed response: {e}"
-                ))
+                )))
             })
         }
     };
@@ -206,11 +209,12 @@ async fn handle_plugin_request_impl(
         let shared_request = shared_reads::shared_request(&request, &shared.query);
         let (answer, stale) = shared_answer(
             &state.shared_reads,
+            &state.metrics,
             &plugin_id,
             &handler_name,
             &shared_request,
             Duration::from_millis(shared.max_age_ms),
-            state.plugin_config_cache.generation(),
+            || state.plugin_config_cache.generation(),
             async || {
                 let response = call(shared_request.clone()).await?;
                 if response.per_viewer {
@@ -229,7 +233,7 @@ async fn handle_plugin_request_impl(
                 tokio::task::spawn_blocking(move || Answer::shared(status.as_u16(), body))
                     .await
                     .map_err(|e| {
-                        AppError::Internal(format!("Failed to encode a shared answer: {e}"))
+                        AppError::Internal(format!("Failed to encode a shared answer: {e}")).into()
                     })
             },
         )
@@ -280,59 +284,116 @@ async fn handle_plugin_request_impl(
 /// place. Its value is the answer's age in whole seconds.
 pub const STALE_HEADER: &str = "x-broccoli-stale";
 
+/// A plugin route call's failure, and whether it failed only because this
+/// server was busy: the call missed its deadline, or the database was busy
+/// or unreachable. A plugin that is not loaded here, is shutting down or
+/// failed to build an instance is not busy, nor is a plugin's error or a
+/// malformed answer.
+pub(crate) struct SharedFailure {
+    error: AppError,
+    busy: bool,
+}
+
+impl SharedFailure {
+    fn from_plugin(error: plugin_core::error::PluginError) -> Self {
+        use plugin_core::error::PluginError;
+        let busy = matches!(
+            error,
+            PluginError::Unavailable { .. }
+                | PluginError::DatabaseBusy { .. }
+                | PluginError::DatabaseUnavailable { .. }
+                | PluginError::SqlBusy { .. }
+        );
+        Self {
+            error: error.into(),
+            busy,
+        }
+    }
+}
+
+impl From<AppError> for SharedFailure {
+    fn from(error: AppError) -> Self {
+        Self { error, busy: false }
+    }
+}
+
+impl From<SharedFailure> for AppError {
+    fn from(failure: SharedFailure) -> Self {
+        failure.error
+    }
+}
+
+impl shared_reads::Failure for SharedFailure {
+    fn busy(&self) -> bool {
+        self.busy
+    }
+}
+
 /// The shared answer of `handler_name` of `plugin_id` to `request`, and its
 /// age when it is stale: as [`shared_reads::SharedReads::get_or_compute`]
-/// answers, unless no answer could be had because the server is busy (the
-/// computation, this request's or the one it waited for, failed or missed
-/// its deadline). Then the last good answer of the key is served while it
-/// is within [`shared_reads::AGED_GRACE`], else the busy error. A
-/// computation that failed for any other reason answers its error.
+/// answers, unless no answer could be had only because the server is busy:
+/// this request's computation failed busy ([`SharedFailure`]), the one it
+/// waited for did, or the wait ran past [`shared_reads::WAIT_CAP`]. Then the
+/// last good answer of the key, in the config generation current now
+/// (`generation` is read again), is served while it is within
+/// [`shared_reads::AGED_GRACE`] past its age, else the busy error. A
+/// computation that failed for any other reason answers its error, to the
+/// requests that waited for it too.
+#[allow(clippy::too_many_arguments)]
 async fn shared_answer<F>(
     reads: &shared_reads::SharedReads,
+    metrics: &common::metrics::Metrics,
     plugin_id: &str,
     handler_name: &str,
     request: &PluginHttpRequest,
     max_age: Duration,
-    generation: Option<u64>,
+    generation: impl Fn() -> Option<u64>,
     compute: F,
 ) -> Result<(Answer, Option<Duration>), AppError>
 where
-    F: AsyncFnOnce() -> Result<Answer, AppError>,
+    F: AsyncFnOnce() -> Result<Answer, SharedFailure>,
 {
-    let busy = match reads
+    let (busy, why) = match reads
         .get_or_compute(
             plugin_id,
             handler_name,
             request,
             max_age,
-            generation,
+            generation(),
             compute,
         )
         .await
     {
         Ok(answer) => return Ok((answer, None)),
-        Err(Unserved::Failed(e)) if e.is_busy() => {
-            if let Some((answer, age)) =
-                reads.last_good(plugin_id, handler_name, request, generation)
-            {
-                warn!(
-                    plugin_id,
-                    handler_name,
-                    age_ms = age.as_millis() as u64,
-                    error = ?e,
-                    "A shared read could not be computed; serving its last good answer, marked stale"
-                );
-                return Ok((answer, Some(age)));
-            }
-            e
+        Err(Unserved::Failed(failure)) if failure.busy => (failure.error, "failed"),
+        Err(Unserved::Failed(failure)) => return Err(failure.error),
+        Err(Unserved::LeaderFailed { busy: true }) => {
+            (AppError::PluginUnavailable, "leader_failed")
         }
-        Err(Unserved::Failed(e)) => return Err(e),
-        Err(Unserved::LeaderFailed | Unserved::Waited) => AppError::PluginUnavailable,
+        // The computation waited for failed for a reason of the work: no
+        // older answer stands in for a broken one.
+        Err(Unserved::LeaderFailed { busy: false }) => return Err(AppError::PluginUnavailable),
+        Err(Unserved::Waited) => (AppError::PluginUnavailable, "waited"),
     };
-    match reads.last_good(plugin_id, handler_name, request, generation) {
-        Some((answer, age)) => Ok((answer, Some(age))),
-        None => Err(busy),
-    }
+    let Some((answer, age)) = reads.last_good(plugin_id, handler_name, request, generation())
+    else {
+        return Err(busy);
+    };
+    metrics.shared_read_stale_total.add(
+        1,
+        &[
+            opentelemetry::KeyValue::new("plugin_id", plugin_id.to_owned()),
+            opentelemetry::KeyValue::new("why", why),
+        ],
+    );
+    debug!(
+        plugin_id,
+        handler_name,
+        age_ms = age.as_millis() as u64,
+        why,
+        "A shared read could not be computed; serving its last good answer, marked stale"
+    );
+    Ok((answer, Some(age)))
 }
 
 /// A shared read's answer: `bytes` (the body, or its gzip encoding when
@@ -647,169 +708,374 @@ proxy_handler!(
 mod tests {
     use super::is_forwardable_header;
 
+    /// Helpers for the stale fallback tests: a board request of one viewer
+    /// class, a read of it through [`super::shared_answer`], and its
+    /// response as the proxy would send it.
+    mod stale {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicU64, Ordering};
+        use std::time::Duration;
+
+        use axum::body::Body;
+        use axum::http::Response;
+        use axum::response::IntoResponse;
+        use plugin_core::http::{PluginHttpAuth, PluginHttpRequest};
+
+        use super::super::{SharedFailure, shared_answer, shared_response};
+        use crate::error::AppError;
+        use crate::services::shared_reads::{Answer, SharedReads, shared_request};
+
+        pub const MAX_AGE: Duration = Duration::from_secs(2);
+
+        /// The board request of a viewer signed in with `permissions`, or of
+        /// a guest when `None`.
+        pub fn board(permissions: Option<&[&str]>) -> PluginHttpRequest {
+            shared_request(
+                &PluginHttpRequest {
+                    method: "GET".into(),
+                    path: "/contests/7/standings".into(),
+                    params: Default::default(),
+                    query: Default::default(),
+                    headers: Default::default(),
+                    body: None,
+                    auth: permissions.map(|permissions| PluginHttpAuth {
+                        user_id: 1,
+                        username: "u".into(),
+                        roles: vec![],
+                        permissions: permissions.iter().map(|p| p.to_string()).collect(),
+                    }),
+                    contest: None,
+                    problem_id: None,
+                    viewer: None,
+                },
+                &[],
+            )
+        }
+
+        /// A route call that missed its deadline.
+        pub fn missed() -> Result<Answer, SharedFailure> {
+            Err(SharedFailure::from_plugin(
+                plugin_core::error::PluginError::Unavailable {
+                    plugin_id: "p".into(),
+                    func_name: "standings".into(),
+                },
+            ))
+        }
+
+        /// A route call whose plugin answered something malformed: a failure
+        /// of the work, not of load.
+        pub fn broken() -> Result<Answer, SharedFailure> {
+            Err(AppError::Internal("malformed".into()).into())
+        }
+
+        pub fn good(body: &'static str) -> Result<Answer, SharedFailure> {
+            Ok(Answer::shared(200, body.as_bytes().to_vec()))
+        }
+
+        /// Read `request` in the generation `generation` holds when the read
+        /// asks, computing it with `compute` after `delay`.
+        pub async fn read(
+            reads: &SharedReads,
+            request: &PluginHttpRequest,
+            generation: &Arc<AtomicU64>,
+            delay: Option<Duration>,
+            compute: fn() -> Result<Answer, SharedFailure>,
+        ) -> Result<(Answer, Option<Duration>), AppError> {
+            let (metrics, _provider) = common::observability::init_metrics_local("test");
+            shared_answer(
+                reads,
+                &metrics,
+                "p",
+                "standings",
+                request,
+                MAX_AGE,
+                || Some(generation.load(Ordering::SeqCst)),
+                async || {
+                    match delay {
+                        Some(Duration::MAX) => std::future::pending::<()>().await,
+                        Some(delay) => tokio::time::sleep(delay).await,
+                        None => {}
+                    }
+                    compute()
+                },
+            )
+            .await
+        }
+
+        /// The response the proxy sends for `served`, to a client holding
+        /// `etag`.
+        pub fn response(
+            served: Result<(Answer, Option<Duration>), AppError>,
+            etag_held: Option<&str>,
+        ) -> Response<Body> {
+            match served {
+                Ok((
+                    Answer::Shared {
+                        status, body, etag, ..
+                    },
+                    stale,
+                )) => shared_response(status, body, false, &etag, etag_held, stale).unwrap(),
+                Ok((other, _)) => panic!("not a shared answer: {other:?}"),
+                Err(e) => e.into_response(),
+            }
+        }
+
+        pub async fn body(response: Response<Body>) -> Vec<u8> {
+            axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap()
+                .to_vec()
+        }
+    }
+
     /// A board whose computation misses its deadline is answered with its
-    /// last good answer, marked stale, while that answer is within
-    /// `AGED_GRACE` past its age, even though writes made it out of date
-    /// for normal reads; past the grace the request is answered busy (503).
-    /// A computation that succeeds is always preferred to it.
+    /// last good answer, marked stale with its age, while that answer is
+    /// within `AGED_GRACE` past its age, even though a write made it out of
+    /// date for normal reads; past the grace the request is answered busy
+    /// (503). A computation that succeeds is always preferred to it, and a
+    /// client that holds the stale answer's tag gets a 304, marked too.
     #[tokio::test(start_paused = true)]
     async fn a_board_whose_computation_misses_its_deadline_is_served_stale_within_grace_and_busy_past_it()
      {
-        use super::{STALE_HEADER, shared_answer, shared_response};
-        use crate::error::AppError;
-        use crate::services::shared_reads::{AGED_GRACE, Answer, SharedReads, shared_request};
+        use super::STALE_HEADER;
+        use crate::services::shared_reads::{AGED_GRACE, SharedReads};
         use axum::http::StatusCode;
-        use axum::response::IntoResponse;
-        use plugin_core::http::PluginHttpRequest;
+        use stale::*;
+        use std::sync::Arc;
         use std::time::Duration;
 
         let reads = SharedReads::default();
-        let request = shared_request(
-            &PluginHttpRequest {
-                method: "GET".into(),
-                path: "/contests/7/standings".into(),
-                params: Default::default(),
-                query: Default::default(),
-                headers: Default::default(),
-                body: None,
-                auth: None,
-                contest: None,
-                problem_id: None,
-                viewer: None,
-            },
-            &[],
-        );
-        let max_age = Duration::from_secs(2);
-        let read = |board: Result<&'static str, AppError>| {
-            let (reads, request) = (&reads, &request);
-            async move {
-                shared_answer(
-                    reads,
-                    "p",
-                    "standings",
-                    request,
-                    max_age,
-                    Some(0),
-                    async || board.map(|body| Answer::shared(200, body.as_bytes().to_vec())),
-                )
-                .await
-            }
-        };
-        // What a route call that missed its deadline answers.
-        let missed = || Err(AppError::PluginUnavailable);
-        let response = |served: Result<(Answer, Option<Duration>), AppError>| match served {
-            Ok((
-                Answer::Shared {
-                    status, body, etag, ..
-                },
-                stale,
-            )) => shared_response(status, body, false, &etag, None, stale).unwrap(),
-            Ok((other, _)) => panic!("not a shared answer: {other:?}"),
-            Err(e) => e.into_response(),
-        };
-
-        let good = read(Ok("good")).await;
-        assert_eq!(good.as_ref().unwrap().1, None);
+        let request = board(None);
+        let generation = Arc::new(Default::default());
+        read(&reads, &request, &generation, None, || good("good"))
+            .await
+            .unwrap();
         // A judged submission makes the board out of date for normal reads.
         reads.forget_plugin("p");
         tokio::time::advance(Duration::from_secs(5)).await;
 
-        let stale = response(read(missed()).await);
+        let stale = response(
+            read(&reads, &request, &generation, None, missed).await,
+            None,
+        );
         assert_eq!(stale.status(), StatusCode::OK);
         assert_eq!(stale.headers()[STALE_HEADER], "5");
-        let body = axum::body::to_bytes(stale.into_body(), usize::MAX)
-            .await
-            .unwrap();
-        assert_eq!(&body[..], b"good");
+        let etag = stale.headers()["etag"].to_str().unwrap().to_owned();
+        assert_eq!(body(stale).await, b"good");
+
+        // A client that already holds it revalidates to a 304, still marked.
+        let revalidated = response(
+            read(&reads, &request, &generation, None, missed).await,
+            Some(&etag),
+        );
+        assert_eq!(revalidated.status(), StatusCode::NOT_MODIFIED);
+        assert_eq!(revalidated.headers()[STALE_HEADER], "5");
 
         // A computation that succeeds is served fresh, with no mark.
-        let fresh = response(read(Ok("fresh")).await);
+        let fresh = response(
+            read(&reads, &request, &generation, None, || good("fresh")).await,
+            None,
+        );
         assert_eq!(fresh.status(), StatusCode::OK);
         assert!(fresh.headers().get(STALE_HEADER).is_none());
+        assert_eq!(body(fresh).await, b"fresh");
 
-        tokio::time::advance(max_age + AGED_GRACE).await;
-        let busy = response(read(missed()).await);
+        tokio::time::advance(MAX_AGE + AGED_GRACE).await;
+        let busy = response(
+            read(&reads, &request, &generation, None, missed).await,
+            None,
+        );
         assert_eq!(busy.status(), StatusCode::SERVICE_UNAVAILABLE);
         assert!(busy.headers().get(STALE_HEADER).is_none());
     }
 
-    /// A request that waits on another's computation of its board, past the
-    /// wait's cap, is served the last good answer marked stale; one of
-    /// another config generation (a board made private) never is.
+    /// The stale answer's age counts from when its computation began, not
+    /// when it finished: a board that took 3 s to compute is 3 s older than
+    /// its store time says, and its grace ends 3 s sooner.
     #[tokio::test(start_paused = true)]
-    async fn a_request_waiting_on_a_stuck_computation_is_served_stale_but_never_across_a_config_change()
-     {
-        use super::{STALE_HEADER, shared_answer, shared_response};
-        use crate::services::shared_reads::{Answer, SharedReads, WAIT_CAP, shared_request};
+    async fn a_stale_answers_age_counts_from_when_its_computation_began() {
+        use super::STALE_HEADER;
+        use crate::services::shared_reads::{AGED_GRACE, SharedReads};
         use axum::http::StatusCode;
-        use axum::response::IntoResponse;
-        use plugin_core::http::PluginHttpRequest;
+        use stale::*;
+        use std::sync::Arc;
         use std::time::Duration;
 
         let reads = SharedReads::default();
-        let request = shared_request(
-            &PluginHttpRequest {
-                method: "GET".into(),
-                path: "/contests/7/standings".into(),
-                params: Default::default(),
-                query: Default::default(),
-                headers: Default::default(),
-                body: None,
-                auth: None,
-                contest: None,
-                problem_id: None,
-                viewer: None,
-            },
-            &[],
+        let request = board(None);
+        let generation = Arc::new(Default::default());
+        let slow = Some(Duration::from_secs(3));
+        read(&reads, &request, &generation, slow, || good("good"))
+            .await
+            .unwrap();
+        reads.forget_plugin("p");
+        tokio::time::advance(Duration::from_secs(1)).await;
+
+        let stale = response(
+            read(&reads, &request, &generation, None, missed).await,
+            None,
         );
-        let max_age = Duration::from_secs(2);
-        let read = |generation: u64, stuck: bool| {
-            let (reads, request) = (reads.clone(), request.clone());
+        assert_eq!(stale.headers()[STALE_HEADER], "4");
+
+        tokio::time::advance(MAX_AGE + AGED_GRACE - Duration::from_secs(4)).await;
+        let busy = response(
+            read(&reads, &request, &generation, None, missed).await,
+            None,
+        );
+        assert_eq!(busy.status(), StatusCode::SERVICE_UNAVAILABLE);
+    }
+
+    /// A request that waits on another's computation of its board, past the
+    /// wait's cap, is served the last good answer marked stale; and when the
+    /// config changes while it waits (a board made private), the generation
+    /// is read again and no answer of the old one is served.
+    #[tokio::test(start_paused = true)]
+    async fn a_request_waiting_on_a_stuck_computation_is_served_stale_but_never_across_a_config_change()
+     {
+        use super::STALE_HEADER;
+        use crate::services::shared_reads::{SharedReads, WAIT_CAP};
+        use axum::http::StatusCode;
+        use stale::*;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicU64, Ordering};
+        use std::time::Duration;
+
+        let reads = SharedReads::default();
+        let request = board(None);
+        let generation = Arc::new(AtomicU64::new(0));
+        read(&reads, &request, &generation, None, || good("good"))
+            .await
+            .unwrap();
+        reads.forget_plugin("p");
+
+        let spawn = |delay| {
+            let (reads, request, generation) = (reads.clone(), request.clone(), generation.clone());
             tokio::spawn(async move {
-                shared_answer(
+                read(&reads, &request, &generation, delay, || good("late")).await
+            })
+        };
+        let _stuck_leader = spawn(Some(Duration::MAX));
+        tokio::task::yield_now().await;
+        let waited = response(spawn(None).await.unwrap(), None);
+        assert_eq!(waited.status(), StatusCode::OK);
+        assert_eq!(
+            waited.headers()[STALE_HEADER],
+            WAIT_CAP.as_secs().to_string()
+        );
+
+        // The board is made private while this request waits on the same
+        // stuck computation: it began in generation 0, ends in 1.
+        let follower = spawn(None);
+        tokio::task::yield_now().await;
+        generation.store(1, Ordering::SeqCst);
+        let refused = response(follower.await.unwrap(), None);
+        assert_eq!(refused.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert!(refused.headers().get(STALE_HEADER).is_none());
+    }
+
+    /// A computation that fails for a reason of the work (a plugin's
+    /// malformed answer, a bug), not of load, is never covered by an older
+    /// answer: neither the request that ran it nor those that waited for it
+    /// are served stale.
+    #[tokio::test(start_paused = true)]
+    async fn a_board_that_fails_for_a_reason_of_the_work_is_never_served_stale() {
+        use super::STALE_HEADER;
+        use crate::services::shared_reads::SharedReads;
+        use axum::http::StatusCode;
+        use stale::*;
+        use std::sync::Arc;
+        use std::time::Duration;
+
+        let reads = SharedReads::default();
+        let request = board(None);
+        let generation = Arc::new(Default::default());
+        read(&reads, &request, &generation, None, || good("good"))
+            .await
+            .unwrap();
+        reads.forget_plugin("p");
+
+        let leader = {
+            let (reads, request, generation) = (reads.clone(), request.clone(), generation.clone());
+            tokio::spawn(async move {
+                read(
                     &reads,
-                    "p",
-                    "standings",
                     &request,
-                    max_age,
-                    Some(generation),
-                    async move || {
-                        if stuck {
-                            std::future::pending::<()>().await;
-                        }
-                        Ok(Answer::shared(200, b"good".to_vec()))
-                    },
+                    &generation,
+                    Some(Duration::from_secs(1)),
+                    broken,
                 )
                 .await
             })
         };
-        read(0, false).await.unwrap().unwrap();
-        reads.forget_plugin("p");
-
-        let _leader = read(0, true);
         tokio::task::yield_now().await;
-        let waited = read(0, false).await.unwrap();
-        let (answer, stale) = waited.expect("served stale");
-        let Answer::Shared {
-            status, body, etag, ..
-        } = answer
-        else {
-            panic!("not a shared answer");
-        };
-        let response = shared_response(status, body, false, &etag, None, stale).unwrap();
-        assert_eq!(response.status(), StatusCode::OK);
-        assert_eq!(
-            response.headers()[STALE_HEADER],
-            WAIT_CAP.as_secs().to_string()
+        let follower = response(
+            read(&reads, &request, &generation, None, || good("x")).await,
+            None,
         );
+        assert_eq!(follower.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert!(follower.headers().get(STALE_HEADER).is_none());
+        let leader = response(leader.await.unwrap(), None);
+        assert_eq!(leader.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert!(leader.headers().get(STALE_HEADER).is_none());
+    }
 
-        let _other_leader = read(1, true);
-        tokio::task::yield_now().await;
-        let refused = read(1, false).await.unwrap();
-        match refused {
-            Err(e) => assert_eq!(e.into_response().status(), StatusCode::SERVICE_UNAVAILABLE),
-            Ok(_) => panic!("an answer of another config generation was served"),
+    /// Only a shared answer is served stale: when the last answer of the key
+    /// is a refusal or "per viewer", a busy failure answers busy.
+    #[tokio::test(start_paused = true)]
+    async fn a_refusal_or_a_per_viewer_answer_is_never_served_stale() {
+        use crate::services::shared_reads::{Answer, SharedReads};
+        use axum::http::StatusCode;
+        use stale::*;
+        use std::sync::Arc;
+
+        let refused: fn() -> Result<Answer, super::SharedFailure> = || {
+            Ok(Answer::Refused {
+                status: 403,
+                body: None,
+            })
+        };
+        let per_viewer: fn() -> Result<Answer, super::SharedFailure> = || Ok(Answer::PerViewer);
+        for last in [refused, per_viewer] {
+            let reads = SharedReads::default();
+            let request = board(None);
+            let generation = Arc::new(Default::default());
+            read(&reads, &request, &generation, None, last)
+                .await
+                .unwrap();
+            reads.forget_plugin("p");
+            let busy = response(
+                read(&reads, &request, &generation, None, missed).await,
+                None,
+            );
+            assert_eq!(busy.status(), StatusCode::SERVICE_UNAVAILABLE);
         }
+    }
+
+    /// One viewer class's last good answer never stands in for another's:
+    /// a guest whose board fails busy is not served the staff board.
+    #[tokio::test(start_paused = true)]
+    async fn one_viewer_classs_last_good_answer_is_never_served_to_another() {
+        use crate::services::shared_reads::SharedReads;
+        use axum::http::StatusCode;
+        use stale::*;
+        use std::sync::Arc;
+
+        let reads = SharedReads::default();
+        let generation = Arc::new(Default::default());
+        let staff = board(Some(&["contest:manage"]));
+        read(&reads, &staff, &generation, None, || good("staff board"))
+            .await
+            .unwrap();
+        let guest = response(
+            read(&reads, &board(None), &generation, None, missed).await,
+            None,
+        );
+        assert_eq!(guest.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let signed_in = response(
+            read(&reads, &board(Some(&[])), &generation, None, missed).await,
+            None,
+        );
+        assert_eq!(signed_in.status(), StatusCode::SERVICE_UNAVAILABLE);
     }
 
     /// A route's server error answers the host's internal error, and its
