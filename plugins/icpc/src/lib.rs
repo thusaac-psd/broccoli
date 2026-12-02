@@ -806,7 +806,9 @@ use std::collections::HashMap;
 #[cfg(any(target_arch = "wasm32", test))]
 use broccoli_server_sdk::prelude::*;
 #[cfg(any(target_arch = "wasm32", test))]
-use broccoli_server_sdk::visibility::{ContestSubmission, decide_contest_submissions};
+use broccoli_server_sdk::visibility::{
+    ContestSubmission, decide_contest_submissions, hide_test_details,
+};
 #[cfg(target_arch = "wasm32")]
 use extism_pdk::{FnResult, plugin_fn};
 #[cfg(any(target_arch = "wasm32", test))]
@@ -869,30 +871,6 @@ struct SubmissionFreezeRow {
     duration_ms: Option<f64>,
     now_elapsed_ms: Option<f64>,
     submission_elapsed_ms: Option<f64>,
-}
-
-/// The per-test fields of a submission's result: blanked while the contest
-/// runs unless `show_test_details` is on, so a team sees its verdict but not
-/// which test failed or how long each test ran, as on DOMjudge. The overall
-/// verdict, time and memory stay.
-#[cfg(any(target_arch = "wasm32", test))]
-fn hide_test_details() -> WireDecision {
-    WireDecision::Redact {
-        fields: [
-            "verdict",
-            "score",
-            "time_used",
-            "memory_used",
-            "input",
-            "expected_output",
-            "stdout",
-            "stderr",
-            "checker_output",
-        ]
-        .iter()
-        .map(|field| format!("result.test_case_results.*.{field}"))
-        .collect(),
-    }
 }
 
 #[cfg(target_arch = "wasm32")]
