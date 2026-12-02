@@ -738,7 +738,7 @@ use crate::config::ContestConfig;
 #[cfg(any(target_arch = "wasm32", test))]
 use crate::config::{FreezeWindow, is_revealed, reveal_key};
 #[cfg(target_arch = "wasm32")]
-use crate::config::{ProblemState, freeze_view};
+use crate::config::{ProblemState, freeze_view, freeze_window_start_ms};
 #[cfg(target_arch = "wasm32")]
 use crate::evaluate::{
     evaluate_short_circuit_detached, handle_detached_eval_callback, recover_detached_callback_error,
@@ -1232,7 +1232,7 @@ fn handle_standings(
     let freeze_possible = scope == BoardScope::Board
         && config.freeze_minutes > 0
         && (phase == "during" || phase == "after");
-    let (revealed, duration_ms, now_elapsed_ms) = if freeze_possible {
+    let (revealed, start_epoch_ms, duration_ms, now_elapsed_ms) = if freeze_possible {
         let times = query_contest_times(host, contest_id)?;
         let record = host.storage.get_one(&reveal_key(contest_id)).ok().flatten();
         let window = FreezeWindow::current(
@@ -1242,11 +1242,12 @@ fn handle_standings(
         );
         (
             is_revealed(record.as_deref(), window),
+            times.start_epoch_ms,
             times.duration_ms,
             times.now_elapsed_ms,
         )
     } else {
-        (false, 0, 0)
+        (false, 0, 0, 0)
     };
     let fview = freeze_view(
         config.freeze_minutes,
@@ -1470,6 +1471,11 @@ fn handle_standings(
             // Organizer-only Reveal button - shown only while the board is actually
             // frozen (window open, not yet revealed), so it can't disable the freeze early.
             "can_reveal": fview.can_reveal,
+            // On an organizer's live board while contestants read a frozen
+            // one: when (epoch milliseconds) their board froze.
+            "contestants_frozen_since_ms": fview.live_over_freeze.then(|| {
+                start_epoch_ms + freeze_window_start_ms(config.freeze_minutes, duration_ms)
+            }),
             "penalty_minutes": config.penalty_minutes,
             "problem_labels": problem_labels,
             // Whether `rows` holds every team, rather than only the viewer's
