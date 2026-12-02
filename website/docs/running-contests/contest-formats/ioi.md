@@ -25,6 +25,7 @@ name, a scoring method, a max score, and the test labels it covers.
 | `scoring_method`  | group_min | group_min, all_or_nothing, sum, or group_mul |
 | `max_score`       | 100     | points the subtask is worth in full          |
 | `test_cases`      | empty   | labels of the test cases the subtask covers  |
+| `depends_on`      | empty   | names of the subtasks this one depends on    |
 
 A test case's label is the one set on the test case, or its numeric ID when
 it has none. Validation, scoring and the scoreboard all read a subtask's
@@ -52,6 +53,19 @@ there. The problem's config issues list the entry until the config is fixed.
 - `group_mul`, the subtask multiplies the per test fractions together, so one
   weak test drags the whole subtask down. Once one of its tests scores zero, the
   subtask's remaining tests are not judged.
+
+A subtask with dependencies scores 0 in a submission unless each subtask
+it depends on passes in that same submission. A subtask passes when every one
+of its tests scores in full and the subtasks it depends on pass, so a failed
+subtask zeroes every subtask after it in a chain. A dependency reads tests, not
+points, so a subtask worth 0 points, such as the samples, can gate the others.
+Under `sum_best_subtask` each submission's subtask scores are gated first, then
+the best of each is taken. In the subtask editor, the Depends on toggles on each
+subtask set them. Saving the config fails when a dependency names no subtask,
+is listed twice, or closes a cycle (a subtask depending on itself counts). The
+error names the cycle. Judging stops early only as each subtask's own scoring
+method allows: a failed dependency does not skip the tests of the subtasks that
+depend on it.
 
 A problem's total is the sum of its subtask scores. A problem with no
 subtask config gets one `sum` subtask, shown as All Tests in each viewer's

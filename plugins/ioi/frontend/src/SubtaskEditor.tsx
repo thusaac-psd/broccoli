@@ -34,6 +34,11 @@ import {
 import { createPortal } from 'react-dom';
 
 import { useTestCases } from './hooks/useTestCases';
+import {
+  removeSubtask as withoutSubtask,
+  renameSubtask,
+  toggleDependency,
+} from './subtask-dependencies';
 import type { SubtaskScoringMethod } from './types';
 
 /**
@@ -74,6 +79,7 @@ interface SubtaskValue {
   scoring_method: string;
   max_score: number;
   test_cases: string[];
+  depends_on: string[];
 }
 
 interface EditorStatusMessage {
@@ -155,6 +161,7 @@ function defaultSubtask(
     scoring_method: 'group_min',
     max_score: 100,
     test_cases: [],
+    depends_on: [],
   };
 }
 
@@ -204,6 +211,14 @@ function normalizeImportedSubtasks(value: unknown): SubtaskValue[] | null {
     });
     if (testCases.some((entry) => entry === null)) return null;
 
+    const dependsOn = raw.depends_on ?? raw.dependsOn ?? [];
+    if (
+      !Array.isArray(dependsOn) ||
+      dependsOn.some((entry) => typeof entry !== 'string')
+    ) {
+      return null;
+    }
+
     const name = raw.name;
     if (name !== undefined && typeof name !== 'string') return null;
 
@@ -212,6 +227,7 @@ function normalizeImportedSubtasks(value: unknown): SubtaskValue[] | null {
       scoring_method: scoringMethod,
       max_score: maxScore,
       test_cases: testCases as string[],
+      depends_on: dependsOn as string[],
     });
   }
 
@@ -911,6 +927,9 @@ export function SubtaskEditor({
         test_cases: Array.isArray(raw.test_cases)
           ? (raw.test_cases as string[])
           : [],
+        depends_on: Array.isArray(raw.depends_on)
+          ? (raw.depends_on as string[])
+          : [],
       }))
     : [];
 
@@ -1094,7 +1113,7 @@ export function SubtaskEditor({
         confirmLabel: t('ioi.subtask.remove'),
         destructive: true,
         onConfirm: () => {
-          onChange(subtasks.filter((_, i) => i !== index));
+          onChange(withoutSubtask(subtasks, index));
           setSubtaskKeys((prev) => prev.filter((_, i) => i !== index));
           // Shift index-keyed state maps so entries above the removed index move down by 1
           setOpenPools((prev) => {
@@ -1124,6 +1143,7 @@ export function SubtaskEditor({
         ...subtask,
         name: subtask.name.trim() || defaultSubtask(startIndex + index, t).name,
         test_cases: [...subtask.test_cases],
+        depends_on: [...subtask.depends_on],
       }));
       const nextSubtasks =
         mode === 'merge' ? [...subtasks, ...materialized] : materialized;
@@ -1667,7 +1687,7 @@ export function SubtaskEditor({
                     type="text"
                     value={subtask.name}
                     onChange={(e) =>
-                      updateSubtask(idx, { name: e.target.value })
+                      onChange(renameSubtask(subtasks, idx, e.target.value))
                     }
                     className={cn(
                       'w-full',
@@ -1751,8 +1771,45 @@ export function SubtaskEditor({
                 </Button>
               </div>
 
-              <div className="text-[11px] opacity-35 italic pl-0.5">
-                {t(methodInfo.hintKey)}
+              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 pl-0.5">
+                <div className="text-[11px] opacity-35 italic">
+                  {t(methodInfo.hintKey)}
+                </div>
+                {subtasks.some((other, i) => i !== idx && other.name) && (
+                  <div
+                    role="group"
+                    aria-label={t('ioi.subtask.fieldDependsOn')}
+                    className="flex flex-wrap items-center gap-1"
+                  >
+                    <span className="text-[9px] font-bold uppercase tracking-widest opacity-40 mr-0.5">
+                      {t('ioi.subtask.fieldDependsOn')}
+                    </span>
+                    {subtasks.map((other, i) => {
+                      if (i === idx || !other.name) return null;
+                      const on = subtask.depends_on.includes(other.name);
+                      return (
+                        <button
+                          key={subtaskKeys[i] ?? i}
+                          type="button"
+                          aria-pressed={on}
+                          onClick={() =>
+                            onChange(
+                              toggleDependency(subtasks, idx, other.name),
+                            )
+                          }
+                          className={cn(
+                            'text-[10px] leading-none px-1.5 py-[3px] rounded border transition-colors duration-150',
+                            on
+                              ? 'bg-indigo-600/[0.08] border-indigo-600/30 text-indigo-600'
+                              : 'border-border opacity-50 hover:opacity-100',
+                          )}
+                        >
+                          {other.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
 
               <div className="p-3 rounded-lg bg-muted">

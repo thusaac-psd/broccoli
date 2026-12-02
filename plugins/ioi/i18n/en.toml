@@ -113,6 +113,7 @@
 'ioi.subtask.fieldName' = 'Name'
 'ioi.subtask.fieldMethod' = 'Method'
 'ioi.subtask.fieldPoints' = 'Points'
+'ioi.subtask.fieldDependsOn' = 'Depends on'
 'ioi.subtask.removeSubtask' = 'Remove subtask'
 'ioi.subtask.removeConfirm' = 'Remove "{name}"? It has {count} test cases assigned.'
 'ioi.subtask.removeConfirmEmpty' = 'Remove "{name}"?'
@@ -245,6 +246,9 @@
 'ioi.config.task.scoreIgnored' = 'Test case “{testCase}” carries {score} points, but no subtask names it, so it scores nothing.'
 'ioi.config.task.problemHasNoTestCases' = 'This problem has no test cases, so it cannot be judged. Add test cases before contestants submit.'
 'ioi.config.task.nothingToScore' = 'No subtask of this problem can score: none is worth points and has a test case that counts toward it. Give a subtask points and a test case of this problem, or give a test case a score.'
+'ioi.config.task.unknownPrerequisite' = 'No subtask named “{name}”.'
+'ioi.config.task.duplicatePrerequisite' = 'Dependency “{name}” is listed twice.'
+'ioi.config.task.prerequisiteCycle' = 'Circular dependency: {cycle}.'
 
 # Judging refusals (a system error that stands)
 'ioi.apiError.NO_TEST_CASES' = 'This problem has no test cases, so it cannot be judged. Ask the contest staff to add them.'

@@ -168,12 +168,14 @@ mod tests {
                 scoring_method: crate::config::SubtaskScoringMethod::Sum,
                 max_score: 100.0,
                 test_cases: vec!["a".into()],
+                depends_on: Vec::new(),
             },
             SubtaskDef {
                 name: "Y".into(),
                 scoring_method: crate::config::SubtaskScoringMethod::Sum,
                 max_score: 100.0,
                 test_cases: vec!["b".into()],
+                depends_on: Vec::new(),
             },
         ];
 
@@ -228,6 +230,7 @@ mod tests {
             scoring_method: crate::config::SubtaskScoringMethod::Sum,
             max_score: 100.0,
             test_cases: vec!["a".into(), "b".into()],
+            depends_on: Vec::new(),
         }];
         let ratios: CaseRatios = [(11, 1.0), (12, 0.0)].into_iter().collect();
 
