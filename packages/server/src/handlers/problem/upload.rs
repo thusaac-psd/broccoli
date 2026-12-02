@@ -25,7 +25,7 @@ use crate::upload_limits::{
     LARGE_UPLOAD_LIMIT_BYTES, LARGE_UPLOAD_LIMIT_MIB,
 };
 use crate::utils::filename::{is_sample_directory, split_dir_filename};
-use crate::utils::test_case_body::{TestCaseFile, prepare_test_case_file};
+use crate::utils::test_case_body::{TestCaseFile, new_test_case, prepare_test_case_file};
 
 use super::test_cases::{delete_unjudged_test_cases, next_test_case_position, tc_to_list_item};
 use crate::extractors::query::AppQuery;
@@ -163,24 +163,16 @@ pub async fn upload_test_cases(
             }
         }
 
-        let new_tc = test_case::ActiveModel {
-            input: Set(input_body.inline_text),
-            expected_output: Set(output_body.inline_text),
-            input_blob_hash: Set(input_body.blob_hash),
-            expected_output_blob_hash: Set(output_body.blob_hash),
-            input_size: Set(Some(input_body.size)),
-            expected_output_size: Set(Some(output_body.size)),
-            input_preview: Set(Some(input_body.preview)),
-            expected_output_preview: Set(Some(output_body.preview)),
-            score: Set(score),
-            label: Set(entry.label),
-            description: Set(None),
-            is_sample: Set(entry.is_sample),
-            position: Set(start_pos),
-            problem_id: Set(problem_id),
-            created_at: Set(now),
-            ..Default::default()
-        };
+        let mut new_tc = new_test_case(
+            problem_id,
+            start_pos,
+            entry.label,
+            input_body,
+            output_body,
+            now,
+        );
+        new_tc.score = Set(score);
+        new_tc.is_sample = Set(entry.is_sample);
         let model = new_tc.insert(txn).await?;
         affected.push(model);
         created_count += 1;

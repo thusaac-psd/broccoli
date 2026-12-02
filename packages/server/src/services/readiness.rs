@@ -227,19 +227,12 @@ async fn problem_issues(
 
     if let Some(format) = needs.checker_format
         && checker_language.is_none()
-        && let FleetProvider::Plugin(plugin_id) =
-            lifecycle.provider(Provided::CheckerFormat, format)
-        && let Some(compiled) = lifecycle.governs(&plugin_id).and_then(|governs| {
-            governs
-                .checker_languages
-                .into_iter()
-                .find(|language| language.format == format)
-        })
+        && let Some((plugin_id, namespace)) = lifecycle.checker_source_of(format)
     {
         issues.push(ReadinessIssue::NoCheckerSource {
             format: format.to_string(),
             plugin_id,
-            namespace: compiled.namespace,
+            namespace,
         });
     }
     issues

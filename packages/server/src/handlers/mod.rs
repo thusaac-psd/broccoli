@@ -17,6 +17,7 @@ pub mod plugin;
 pub mod plugin_config;
 pub mod plugin_enablement;
 pub mod problem;
+pub mod problem_package;
 pub mod proxy;
 pub mod readiness;
 pub mod role;
