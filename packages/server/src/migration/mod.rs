@@ -60,7 +60,7 @@ mod m0025_plugin_governs_declarations;
 mod m0026_task_cache_removed;
 mod m0027_apply_when_final;
 mod m0028_submission_contest_index;
-mod m0033_contest_day_ops;
+mod m0029_contest_day_ops;
 
 pub use m0001_baseline::{PLUGIN_READABLE, PLUGIN_READABLE_COLUMNS};
 
@@ -220,7 +220,7 @@ impl MigratorTrait for Migrator {
             Box::new(m0026_task_cache_removed::Migration),
             Box::new(m0027_apply_when_final::Migration),
             Box::new(m0028_submission_contest_index::Migration),
-            Box::new(m0033_contest_day_ops::Migration),
+            Box::new(m0029_contest_day_ops::Migration),
         ]
     }
 }
