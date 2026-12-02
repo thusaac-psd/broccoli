@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use broccoli_server_sdk::prelude::Verdict;
+use serde::Serialize;
 
 use crate::config::ProblemState;
 
@@ -92,12 +93,88 @@ pub fn counts_as_live(sub: &StandingsSubmission, freeze_start_ms: i64) -> bool {
     sub.elapsed_ms < freeze_start_ms
 }
 
+/// A team's standing on a board, ordered better first by the ICPC ranking
+/// rules (World Finals rules, CCS specification, DOMjudge): more problems
+/// solved, then less penalty time, then the earlier time of the last
+/// accepted submission, then of the one before it, and so on. Solve times
+/// compare in whole minutes from the contest start, the granularity the
+/// board shows, so a viewer can check every place from the board itself.
+/// Teams equal in all of these share a rank.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Score {
+    pub solved: i32,
+    pub penalty: i32,
+    /// The minute of each solve, latest first.
+    pub solve_minutes_latest_first: Vec<i32>,
+}
+
+impl Score {
+    /// The score of one team from the states of its problems.
+    pub fn from_states<'a>(
+        states: impl IntoIterator<Item = &'a ProblemState>,
+        penalty_minutes: i32,
+    ) -> Self {
+        let mut score = Self::default();
+        for state in states.into_iter().filter(|state| state.solved) {
+            score.add(state, penalty_minutes);
+        }
+        score.finish()
+    }
+
+    /// The score of `user_id` from per-(user, problem) states.
+    pub fn of(
+        states: &HashMap<(i32, i32), ProblemState>,
+        user_id: i32,
+        penalty_minutes: i32,
+    ) -> Self {
+        Self::from_states(
+            states
+                .iter()
+                .filter(|((uid, _), _)| *uid == user_id)
+                .map(|(_, state)| state),
+            penalty_minutes,
+        )
+    }
+
+    fn add(&mut self, state: &ProblemState, penalty_minutes: i32) {
+        self.solved += 1;
+        self.penalty += state.penalty_minutes(penalty_minutes);
+        self.solve_minutes_latest_first
+            .push(state.solve_time_ms.unwrap_or(0).div_euclid(60_000) as i32);
+    }
+
+    fn finish(mut self) -> Self {
+        self.solve_minutes_latest_first
+            .sort_unstable_by(|a, b| b.cmp(a));
+        self
+    }
+}
+
+impl Ord for Score {
+    /// `Less` is the better standing.
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        other
+            .solved
+            .cmp(&self.solved)
+            .then_with(|| self.penalty.cmp(&other.penalty))
+            .then_with(|| {
+                self.solve_minutes_latest_first
+                    .cmp(&other.solve_minutes_latest_first)
+            })
+    }
+}
+
+impl PartialOrd for Score {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
 /// Each team's rank on the board every viewer of it may see, keyed by user
 /// id: submissions made before `freeze_start_ms` (`i64::MAX` when the board
 /// is not frozen) only, so a contestant's own frozen-window results, which
-/// only they see, never move a rank. Teams with more solved problems rank
-/// higher, then those with less penalty; equal teams share a rank and the
-/// next rank skips past them.
+/// only they see, never move a rank. Teams rank by [`Score`]; equal teams
+/// share a rank and the next rank skips past them.
 pub fn shared_board_ranks(
     submissions: &[StandingsSubmission],
     user_ids: &[i32],
@@ -111,23 +188,27 @@ pub fn shared_board_ranks(
         .cloned()
         .collect();
     let states = compute_problem_states(&visible_to_all, count_compile_error);
-    let mut totals: HashMap<i32, (i32, i32)> = user_ids.iter().map(|&uid| (uid, (0, 0))).collect();
+    let mut scores: HashMap<i32, Score> = user_ids
+        .iter()
+        .map(|&uid| (uid, Score::default()))
+        .collect();
     for (&(user_id, _), state) in &states {
-        if let Some((solved, penalty)) = totals.get_mut(&user_id)
+        if let Some(score) = scores.get_mut(&user_id)
             && state.solved
         {
-            *solved += 1;
-            *penalty += state.penalty_minutes(penalty_minutes);
+            score.add(state, penalty_minutes);
         }
     }
-    // Better first: more solved, then less penalty.
-    let key = |&(solved, penalty): &(i32, i32)| (std::cmp::Reverse(solved), penalty);
-    let mut ordered: Vec<(i32, i32)> = totals.values().copied().collect();
-    ordered.sort_by_key(key);
-    totals
+    let scores: HashMap<i32, Score> = scores
         .into_iter()
-        .map(|(user_id, total)| {
-            let better = ordered.partition_point(|other| key(other) < key(&total));
+        .map(|(uid, score)| (uid, score.finish()))
+        .collect();
+    let mut ordered: Vec<&Score> = scores.values().collect();
+    ordered.sort();
+    scores
+        .iter()
+        .map(|(&user_id, score)| {
+            let better = ordered.partition_point(|other| *other < score);
             (user_id, better + 1)
         })
         .collect()
@@ -221,6 +302,225 @@ mod tests {
             status: "Judged".into(),
             elapsed_ms: minute * 60_000,
         }
+    }
+
+    fn judged(
+        submission_id: i32,
+        user_id: i32,
+        problem_id: i32,
+        elapsed_ms: i64,
+        verdict: Verdict,
+    ) -> StandingsSubmission {
+        StandingsSubmission {
+            submission_id,
+            user_id,
+            problem_id,
+            verdict: Some(verdict),
+            status: "Judged".into(),
+            elapsed_ms,
+        }
+    }
+
+    /// The board order a set of ranks gives, best first, ties by user id.
+    fn order(ranks: &HashMap<i32, usize>) -> Vec<(usize, i32)> {
+        let mut order: Vec<(usize, i32)> = ranks.iter().map(|(&u, &r)| (r, u)).collect();
+        order.sort();
+        order
+    }
+
+    /// Equal solved and penalty: the earlier last accepted submission ranks
+    /// higher (ICPC World Finals rules; CCS scoreboard; DOMjudge).
+    #[test]
+    fn a_tie_on_solved_and_penalty_breaks_by_the_earlier_last_solve() {
+        // Team 1 solves at 10 and 50 (penalty 60), team 2 at 30 and 30
+        // (penalty 60): team 2's last solve is earlier.
+        let subs = [
+            accepted(1, 1, 100, 10),
+            accepted(2, 1, 101, 50),
+            accepted(3, 2, 100, 30),
+            accepted(4, 2, 101, 30),
+        ];
+        let ranks = shared_board_ranks(&subs, &[1, 2], i64::MAX, false, 20);
+        assert_eq!(order(&ranks), vec![(1, 2), (2, 1)]);
+    }
+
+    /// Equal last solves: the second-to-last decides, and so on.
+    #[test]
+    fn a_tie_on_the_last_solve_breaks_by_the_one_before_it() {
+        // Penalty 120 each, last solve 60 each; second-to-last 40 vs 50.
+        let subs = [
+            accepted(1, 1, 100, 20),
+            accepted(2, 1, 101, 40),
+            accepted(3, 1, 102, 60),
+            accepted(4, 2, 100, 10),
+            accepted(5, 2, 101, 50),
+            accepted(6, 2, 102, 60),
+        ];
+        let ranks = shared_board_ranks(&subs, &[2, 1], i64::MAX, false, 20);
+        assert_eq!(order(&ranks), vec![(1, 1), (2, 2)]);
+    }
+
+    /// The tie-break reads solve times, not each problem's penalty: a wrong
+    /// try moves the penalty but not the time of the solve.
+    #[test]
+    fn the_tie_break_reads_solve_times_not_penalties() {
+        // Team 1: A at 10 after one wrong try (30), B at 40: penalty 70.
+        // Team 2: A at 30, B at 40: penalty 70. Last solves tie at 40; the
+        // solves before them are at 10 and 30, so team 1 leads, though each
+        // first problem's penalty is 30.
+        let subs = [
+            judged(1, 1, 100, 5 * 60_000, Verdict::WrongAnswer),
+            accepted(2, 1, 100, 10),
+            accepted(3, 1, 101, 40),
+            accepted(4, 2, 100, 30),
+            accepted(5, 2, 101, 40),
+        ];
+        let ranks = shared_board_ranks(&subs, &[1, 2], i64::MAX, false, 20);
+        assert_eq!(order(&ranks), vec![(1, 1), (2, 2)]);
+    }
+
+    /// Solve times compare in whole minutes, as the board shows them: two
+    /// solves in the same minute tie, and the teams share the rank.
+    #[test]
+    fn solves_in_the_same_minute_tie_and_share_the_rank() {
+        let subs = [
+            judged(1, 1, 100, 30 * 60_000 + 59_000, Verdict::Accepted),
+            judged(2, 2, 100, 30 * 60_000 + 1_000, Verdict::Accepted),
+            accepted(3, 3, 100, 31),
+            accepted(4, 4, 100, 31),
+            accepted(5, 5, 100, 45),
+        ];
+        let ranks = shared_board_ranks(&subs, &[1, 2, 3, 4, 5, 6], i64::MAX, false, 20);
+        assert_eq!(
+            order(&ranks),
+            vec![(1, 1), (1, 2), (3, 3), (3, 4), (5, 5), (6, 6)]
+        );
+    }
+
+    /// The full ICPC order over one board: solved, penalty, last solve,
+    /// earlier solves, shared rank.
+    #[test]
+    fn a_board_orders_by_solved_then_penalty_then_solve_times_latest_first() {
+        let subs = [
+            // Team 10: three solved, penalty 100.
+            accepted(1, 10, 100, 20),
+            accepted(2, 10, 101, 30),
+            accepted(3, 10, 102, 50),
+            // Team 11: two solved, penalty 40 (last at 30).
+            accepted(4, 11, 100, 10),
+            accepted(5, 11, 101, 30),
+            // Team 12: two solved, penalty 40: A at 15 after a wrong try
+            // (35), B at 5 after a compile error, which costs nothing.
+            judged(6, 12, 100, 60_000, Verdict::TimeLimitExceeded),
+            accepted(7, 12, 100, 15),
+            judged(8, 12, 101, 2 * 60_000, Verdict::CompileError),
+            accepted(9, 12, 101, 5),
+            // Team 13: two solved, penalty 40, last at 30, before it 10:
+            // equal to team 11 in every respect.
+            accepted(10, 13, 101, 10),
+            accepted(11, 13, 100, 30),
+            // Team 14: two solved, penalty 41.
+            accepted(12, 14, 100, 1),
+            accepted(13, 14, 101, 40),
+            // Team 15: one solved.
+            accepted(14, 15, 100, 1),
+        ];
+        let ranks = shared_board_ranks(&subs, &[10, 11, 12, 13, 14, 15, 16], i64::MAX, false, 20);
+        assert_eq!(
+            order(&ranks),
+            vec![
+                (1, 10),
+                (2, 12),
+                (3, 11),
+                (3, 13),
+                (5, 14),
+                (6, 15),
+                (7, 16)
+            ]
+        );
+    }
+
+    /// On a frozen board the tie-break reads only solves before the freeze.
+    #[test]
+    fn a_frozen_board_breaks_ties_by_solves_before_the_freeze_only() {
+        // Before the freeze at 40: team 1 at 10 and 30, team 2 at 20 and 20,
+        // both penalty 40; team 2 leads on its last solve. Team 1's solve
+        // inside the freeze does not count yet.
+        let subs = [
+            accepted(1, 1, 100, 10),
+            accepted(2, 1, 101, 30),
+            accepted(3, 1, 102, 45),
+            accepted(4, 2, 100, 20),
+            accepted(5, 2, 101, 20),
+        ];
+        let frozen = shared_board_ranks(&subs, &[1, 2], 40 * 60_000, false, 20);
+        assert_eq!(order(&frozen), vec![(1, 2), (2, 1)]);
+        let revealed = shared_board_ranks(&subs, &[1, 2], i64::MAX, false, 20);
+        assert_eq!(order(&revealed), vec![(1, 1), (2, 2)]);
+    }
+
+    #[test]
+    fn a_score_lists_its_solve_minutes_latest_first() {
+        let subs = [
+            judged(1, 1, 100, 3 * 60_000, Verdict::WrongAnswer),
+            judged(2, 1, 100, 12 * 60_000 + 30_000, Verdict::Accepted),
+            accepted(3, 1, 101, 47),
+            accepted(4, 1, 102, 5),
+            judged(5, 1, 103, 60_000, Verdict::WrongAnswer),
+            accepted(6, 2, 100, 1),
+        ];
+        let states = compute_problem_states(&subs, false);
+        let score = Score::of(&states, 1, 20);
+        assert_eq!(
+            score,
+            Score {
+                solved: 3,
+                penalty: 12 + 20 + 47 + 5,
+                solve_minutes_latest_first: vec![47, 12, 5],
+            }
+        );
+        assert!(score < Score::of(&states, 2, 20), "more solved is better");
+    }
+
+    /// Only a rejected judged try costs penalty: a system error is the
+    /// judge's fault, and a skipped or cancelled run was never judged (CCS
+    /// judgement types: JE and the like carry no penalty).
+    #[test]
+    fn system_errors_skips_and_cancels_cost_no_penalty_and_rejections_do() {
+        let subs = [
+            judged(1, 1, 100, 60_000, Verdict::SystemError),
+            StandingsSubmission {
+                status: "SystemError".into(),
+                verdict: None,
+                ..judged(2, 1, 100, 2 * 60_000, Verdict::SystemError)
+            },
+            judged(3, 1, 100, 3 * 60_000, Verdict::Skipped),
+            judged(4, 1, 100, 4 * 60_000, Verdict::Cancelled),
+            judged(5, 1, 100, 5 * 60_000, Verdict::WrongAnswer),
+            judged(6, 1, 100, 6 * 60_000, Verdict::TimeLimitExceeded),
+            judged(7, 1, 100, 7 * 60_000, Verdict::MemoryLimitExceeded),
+            judged(8, 1, 100, 8 * 60_000, Verdict::RuntimeError),
+            judged(
+                9,
+                1,
+                100,
+                9 * 60_000,
+                Verdict::Other("OutputLimitExceeded".into()),
+            ),
+            judged(10, 1, 100, 10 * 60_000, Verdict::Accepted),
+        ];
+        let state = &compute_problem_states(&subs, false)[&(1, 100)];
+        assert_eq!(state.attempts, 5);
+        assert_eq!(state.penalty_minutes(20), 10 + 5 * 20);
+    }
+
+    /// Two first solves in the same millisecond: the balloon goes to one
+    /// team, the smaller user id, so every viewer sees the same owner.
+    #[test]
+    fn a_first_solve_tie_goes_to_one_team() {
+        let subs = [accepted(1, 9, 100, 10), accepted(2, 4, 100, 10)];
+        let first = compute_first_solvers(&subs, i64::MAX, false, false);
+        assert_eq!(first.get(&100), Some(&4));
     }
 
     #[test]
