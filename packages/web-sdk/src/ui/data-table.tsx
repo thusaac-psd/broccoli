@@ -315,7 +315,7 @@ export function DataTable<TData>({
       {(searchable || toolbar) && (
         <div className="flex flex-wrap items-center gap-3 p-4 border-b">
           {searchable && (
-            <div className="relative flex-1 max-w-sm">
+            <div className="relative w-full sm:w-auto sm:flex-1 sm:max-w-sm">
               <Search
                 className="pointer-events-none absolute top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground"
                 style={{ insetInlineStart: '0.625rem' }}
