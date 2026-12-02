@@ -2586,14 +2586,27 @@ async fn variable_bracket_size_and_five_game_stage_run_through_the_real_host() {
         .iter()
         .enumerate()
     {
-        let submitted = submit(
-            &app,
-            contest_id,
-            problem.as_i64().unwrap() as i32,
-            &players[0].token,
-            "ACCEPT",
-        )
-        .await;
+        // The match moves on when its state commits; the previous verdict's
+        // admission slot is released just after that, so a submit landing in
+        // between is refused as still in flight. Retry through that window.
+        let released_by = tokio::time::Instant::now() + Duration::from_secs(10);
+        let submitted = loop {
+            let submitted = submit(
+                &app,
+                contest_id,
+                problem.as_i64().unwrap() as i32,
+                &players[0].token,
+                "ACCEPT",
+            )
+            .await;
+            if submitted.status == 201
+                || !submitted.text.contains("SUBMISSION_IN_FLIGHT")
+                || tokio::time::Instant::now() >= released_by
+            {
+                break submitted;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        };
         assert_eq!(submitted.status, 201, "{}", submitted.text);
         // Wait for this submission's verdict to move the match on: the next
         // submission is refused while this one is still being judged.

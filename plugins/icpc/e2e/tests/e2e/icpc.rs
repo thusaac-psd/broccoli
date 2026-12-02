@@ -1399,6 +1399,90 @@ async fn icpc_a_frozen_board_stays_live_after_the_end_until_it_is_revealed() {
     assert_eq!(board.body["live"], json!(false), "final: {}", board.text);
 }
 
+/// The results presentation carries every frozen result, so only an
+/// organizer reads it, and only once the contest has ended. Reading it
+/// reveals nothing: contestants keep the frozen board until the reveal.
+#[tokio::test(flavor = "multi_thread")]
+async fn icpc_the_results_presentation_is_for_organizers_after_the_end() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let admin = app
+        .create_user_with_role("icpc_present_admin", "password", "admin")
+        .await;
+    let team = app
+        .create_authenticated_user("icpc_present_team", "password")
+        .await;
+    let problem_id = app.create_problem(&admin, "ICPC Present Problem").await;
+    app.create_test_case(problem_id, &admin).await;
+    let contest_id = app
+        .create_typed_contest(&admin, "ICPC Present Contest", "icpc", true, true)
+        .await;
+    app.add_problem_to_contest(contest_id, problem_id, &admin)
+        .await;
+    app.register_for_contest(contest_id, &team).await;
+    open_icpc_freeze_window(&app, contest_id, &admin).await;
+
+    let base = format!("/api/v1/p/icpc/api/plugins/icpc/contests/{contest_id}");
+    let running = app
+        .get_with_token(&format!("{base}/resolver"), &admin)
+        .await;
+    assert_eq!(running.status, 409, "{}", running.text);
+    assert_eq!(
+        running.body["code"],
+        json!("icpc.REVEAL_BEFORE_END"),
+        "{}",
+        running.text
+    );
+
+    let mut ended: contest::ActiveModel = contest::Entity::find_by_id(contest_id)
+        .one(&app.db)
+        .await
+        .expect("query contest")
+        .expect("contest should exist")
+        .into();
+    ended.end_time = Set(Utc::now() - Duration::minutes(1));
+    ended.update(&app.db).await.expect("end the contest");
+
+    let contestant = app.get_with_token(&format!("{base}/resolver"), &team).await;
+    assert_eq!(contestant.status, 403, "{}", contestant.text);
+
+    let presented = app
+        .get_with_token(&format!("{base}/resolver"), &admin)
+        .await;
+    assert_eq!(presented.status, 200, "{}", presented.text);
+    assert_eq!(
+        presented.body["revealed"],
+        json!(false),
+        "{}",
+        presented.text
+    );
+    assert_eq!(
+        presented.body["teams"].as_array().map(Vec::len),
+        Some(1),
+        "{}",
+        presented.text
+    );
+    assert_eq!(
+        presented.body["steps"],
+        json!([{ "kind": "finalize", "team": 0, "position": 0, "rank": 1 }]),
+        "{}",
+        presented.text
+    );
+    let board = app
+        .get_with_token(&format!("{base}/standings"), &team)
+        .await;
+    assert_eq!(board.body["frozen"], json!(true), "{}", board.text);
+
+    let revealed = app
+        .post_with_token(&format!("{base}/reveal"), &json!({}), &admin)
+        .await;
+    assert_eq!(revealed.status, 200, "{}", revealed.text);
+    let replay = app
+        .get_with_token(&format!("{base}/resolver"), &admin)
+        .await;
+    assert_eq!(replay.status, 200, "{}", replay.text);
+    assert_eq!(replay.body["revealed"], json!(true), "{}", replay.text);
+}
+
 /// While contestants read a frozen board, an organizer's board stays live and
 /// says since when contestants see it frozen, so the organizer knows this view
 /// and its export must not be shown to them. A contestant's board, and every
@@ -1616,4 +1700,112 @@ async fn a_frozen_board_freezes_every_row_the_viewers_own_too() {
     let staff = app.get_with_token(&board_path, &admin).await;
     assert_eq!(staff.body["frozen"], false, "{}", staff.text);
     assert_eq!(row(&staff.body, bob_id)["solved"], 1, "{}", staff.text);
+}
+
+/// The board ranks by the ICPC order through the API: solved, penalty, the
+/// earlier last solve, then the earlier solve before it, then a shared rank
+/// (ICPC World Finals rules; CCS scoreboard; DOMjudge). Each team below ties
+/// the next on solved and penalty, so only the solve times order them; the
+/// usernames run against the expected order, so a board that broke ties by
+/// name would fail.
+#[tokio::test(flavor = "multi_thread")]
+async fn icpc_standings_break_a_penalty_tie_by_the_earlier_last_solve() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let admin = app
+        .create_user_with_role("icpc_tie_admin", "password", "admin")
+        .await;
+    let problem_a = app.create_problem(&admin, "ICPC Tie A").await;
+    let problem_b = app.create_problem(&admin, "ICPC Tie B").await;
+    let contest_id = app
+        .create_typed_contest(&admin, "ICPC Tie Contest", "icpc", true, true)
+        .await;
+    app.add_problem_to_contest_with_label(contest_id, problem_a, "A", &admin)
+        .await;
+    app.add_problem_to_contest_with_label(contest_id, problem_b, "B", &admin)
+        .await;
+
+    let start = Utc.with_ymd_and_hms(2020, 1, 1, 0, 0, 0).unwrap();
+    // (username, [(problem, minute, verdict)]); every team solves both
+    // problems for a penalty of 60 minutes.
+    type Team<'a> = (&'a str, &'a [(i32, i64, Verdict)]);
+    let teams: [Team; 4] = [
+        // Last solve at 50, the one before at 10.
+        (
+            "icpc_tie_a",
+            &[
+                (problem_a, 10, Verdict::Accepted),
+                (problem_b, 50, Verdict::Accepted),
+            ],
+        ),
+        // Last solve at 40, the one before at 0, after a wrong try.
+        (
+            "icpc_tie_b",
+            &[
+                (problem_a, 0, Verdict::WrongAnswer),
+                (problem_a, 0, Verdict::Accepted),
+                (problem_b, 40, Verdict::Accepted),
+            ],
+        ),
+        // Last solve at 40, the one before at 20: behind icpc_tie_b.
+        (
+            "icpc_tie_c",
+            &[
+                (problem_a, 20, Verdict::Accepted),
+                (problem_b, 40, Verdict::Accepted),
+            ],
+        ),
+        // The same solve times as icpc_tie_c: they share a rank.
+        (
+            "icpc_tie_d",
+            &[
+                (problem_b, 20, Verdict::Accepted),
+                (problem_a, 40, Verdict::Accepted),
+            ],
+        ),
+    ];
+    for (username, submissions) in teams {
+        let token = app.create_authenticated_user(username, "password").await;
+        app.register_for_contest(contest_id, &token).await;
+        let user_id = user_id_by_username(&app, username).await;
+        for (offset, (problem_id, minute, verdict)) in submissions.iter().enumerate() {
+            seed_current_icpc_submission(
+                &app,
+                user_id,
+                *problem_id,
+                contest_id,
+                verdict.clone(),
+                start + Duration::minutes(*minute) + Duration::seconds(offset as i64),
+                1,
+            )
+            .await;
+        }
+    }
+
+    let standings_path = format!("/api/v1/p/icpc/api/plugins/icpc/contests/{contest_id}/standings");
+    let res = app.get_with_token(&standings_path, &admin).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let board: Vec<(Option<i64>, &str, i64, i64)> = res.body["rows"]
+        .as_array()
+        .expect("rows")
+        .iter()
+        .map(|row| {
+            (
+                row["rank"].as_i64(),
+                row["username"].as_str().unwrap(),
+                row["solved"].as_i64().unwrap(),
+                row["penalty"].as_i64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        board,
+        vec![
+            (Some(1), "icpc_tie_b", 2, 60),
+            (Some(2), "icpc_tie_c", 2, 60),
+            (Some(2), "icpc_tie_d", 2, 60),
+            (Some(4), "icpc_tie_a", 2, 60),
+        ],
+        "{}",
+        res.text
+    );
 }
