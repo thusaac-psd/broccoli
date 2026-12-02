@@ -1,15 +1,18 @@
 import { serverNow } from '@broccoli/web-sdk/api';
 import {
+  allScoreboardRows,
   liveBoardPace,
   ScoreboardPager,
+  type ScoreboardPaging,
   useScoreboardExport,
+  useScoreboardPaging,
 } from '@broccoli/web-sdk/contest';
 import { pollInterval } from '@broccoli/web-sdk/hooks';
 import { formatRelativeSeconds, useTranslation } from '@broccoli/web-sdk/i18n';
 import { useContestSlotContext } from '@broccoli/web-sdk/slot';
 import { Label, QueryView, Switch } from '@broccoli/web-sdk/ui';
 import { cn, getUserDisplayName } from '@broccoli/web-sdk/utils';
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { scoreboardTable } from './export-table';
@@ -187,10 +190,12 @@ export function IoiScoreboard({ contestId }: IoiScoreboardProps) {
   // eslint-disable-next-line no-restricted-properties -- see the tick below
   const [now, setNow] = useState(Date.now());
 
+  const paging = useScoreboardPaging();
   const query = useQuery<ScoreboardResponse>({
-    queryKey: ioiKeys.scoreboard(contestId),
+    queryKey: [...ioiKeys.scoreboard(contestId), paging.params],
     enabled: contestId !== undefined,
-    queryFn: () => api.getScoreboard(contestId!),
+    queryFn: () => api.getScoreboard(contestId!, paging.params),
+    placeholderData: keepPreviousData,
     retry: 2,
     // A board refreshes while the server says it may still change (`live`:
     // the contest runs or a submission is still being judged; one opened
@@ -203,22 +208,36 @@ export function IoiScoreboard({ contestId }: IoiScoreboardProps) {
     }),
   });
   const { data: scoreboard, dataUpdatedAt } = query;
-  // The page exports the scores as they are, not as the cells draw them.
-  const exportTable = useMemo(
+  // The page exports the whole board, fetched when asked, with the scores
+  // as they are, not as the cells draw them.
+  const hasRows =
+    (scoreboard?.pagination.total ?? 0) > 0 || paging.query !== '';
+  const exporter = useMemo(
     () =>
-      scoreboard
-        ? scoreboardTable(scoreboard, {
-            rank: t('ioi.export.rank'),
-            username: t('ioi.export.username'),
-            displayName: t('ioi.export.displayName'),
-            totalScore: t('ioi.export.totalScore'),
-            totalTime: t('ioi.export.totalTime'),
-            score: (label) => t('ioi.export.score', { label }),
-          })
+      contestId !== undefined && hasRows
+        ? {
+            table: async () => {
+              const { body, rows } = await allScoreboardRows(
+                (params) => api.getScoreboard(contestId, params),
+                (page) => page.rankings,
+              );
+              return scoreboardTable(
+                { problems: body.problems, rankings: rows },
+                {
+                  rank: t('ioi.export.rank'),
+                  username: t('ioi.export.username'),
+                  displayName: t('ioi.export.displayName'),
+                  totalScore: t('ioi.export.totalScore'),
+                  totalTime: t('ioi.export.totalTime'),
+                  score: (label) => t('ioi.export.score', { label }),
+                },
+              );
+            },
+          }
         : null,
-    [scoreboard, t],
+    [api, contestId, hasRows, t],
   );
-  useScoreboardExport(exportTable);
+  useScoreboardExport(exporter);
 
   useEffect(() => {
     const currentPhase = scoreboard?.phase ?? null;
@@ -275,6 +294,8 @@ export function IoiScoreboard({ contestId }: IoiScoreboardProps) {
           )}
           <Rankings
             scoreboard={scoreboard}
+            paging={paging}
+            loading={query.isPlaceholderData}
             updated={updated}
             autoRefresh={autoRefresh}
             setAutoRefresh={setAutoRefresh}
@@ -287,11 +308,15 @@ export function IoiScoreboard({ contestId }: IoiScoreboardProps) {
 
 function Rankings({
   scoreboard,
+  paging,
+  loading,
   updated,
   autoRefresh,
   setAutoRefresh,
 }: {
   scoreboard: ScoreboardResponse;
+  paging: ScoreboardPaging;
+  loading: boolean;
   updated: string;
   autoRefresh: boolean;
   setAutoRefresh: (on: boolean) => void;
@@ -302,7 +327,9 @@ function Rankings({
 
   // One column per contest problem, named as the contest labels it, when
   // the viewer's level shows per-problem scores.
-  const columns = rankings.some((r: ScoreboardEntry) => r.problems?.length)
+  const columns = [...rankings, scoreboard.pinned].some(
+    (r: ScoreboardEntry | null) => r?.problems?.length,
+  )
     ? scoreboard.problems
     : [];
   const problemIds = columns.map((p) => p.problem_id);
@@ -349,22 +376,24 @@ function Rankings({
           </div>
         )}
 
-      {rankings.length === 0 ? (
-        <div className="py-12 text-center text-muted-foreground">
-          {!scoreboard.full_board
-            ? t('ioi.scoreboard.hidden')
-            : phase === 'before'
-              ? t('ioi.scoreboard.empty.before')
-              : phase === 'during'
-                ? t('ioi.scoreboard.empty.during')
-                : t('ioi.scoreboard.empty.after')}
-        </div>
-      ) : (
-        <ScoreboardPager
-          rows={rankings}
-          userId={(entry) => entry.user_id}
-          names={(entry) => [entry.username, entry.display_name]}
-        >
+      <ScoreboardPager
+        paging={paging}
+        rows={rankings}
+        body={scoreboard}
+        loading={loading}
+        userId={(entry) => entry.user_id}
+        empty={
+          <div className="py-12 text-center text-muted-foreground">
+            {!scoreboard.full_board
+              ? t('ioi.scoreboard.hidden')
+              : phase === 'before'
+                ? t('ioi.scoreboard.empty.before')
+                : phase === 'during'
+                  ? t('ioi.scoreboard.empty.during')
+                  : t('ioi.scoreboard.empty.after')}
+          </div>
+        }
+      >
           {(page) => (
             <div
               className="overflow-x-auto rounded-lg border border-border"
@@ -443,8 +472,7 @@ function Rankings({
               </table>
             </div>
           )}
-        </ScoreboardPager>
-      )}
+      </ScoreboardPager>
     </div>
   );
 }

@@ -25,6 +25,9 @@ path = "/api/plugins/codelink-qualifier/contests/{contest_id}/standings"
 contest = "{contest_id}"
 contest_type = "codelink-qualifier"
 handler = "api_standings"
+# The board is computed whole; the host serves each viewer a page of it,
+# their search, and their own row (`pin`).
+list = { field = "rows", key = "user_id", search = ["username", "display_name"] }
 
 [config.contest]
 title = "Qualification"

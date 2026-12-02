@@ -9,6 +9,7 @@ import {
   runClockUntil,
   test,
 } from './api';
+import { listedPage } from './listed';
 
 const UNAVAILABLE = {
   status: 503,
@@ -95,8 +96,16 @@ export function scoreboardChecks({
       if (started) return route.fallback();
       const url = new URL(route.request().url());
       const body = live[2](url, 'contestant', [], {});
+      const none = { page: 1, per_page: 50, total: 0, total_pages: 0 };
       return route.fulfill({
-        json: { ...(body as object), phase: 'before', rows: [], rankings: [] },
+        json: {
+          ...(body as object),
+          phase: 'before',
+          rows: [],
+          rankings: [],
+          pagination: none,
+          pinned: null,
+        },
       });
     });
     await page.goto('/contests/1/rankings');
@@ -117,7 +126,12 @@ export function scoreboardChecks({
     await page.route(board, (route) => {
       const url = new URL(route.request().url());
       return route.fulfill({
-        json: crowded(live[2](url, 'contestant', [], {}), 120, 90),
+        json: crowded(
+          live[2](new URL(url.pathname, url), 'contestant', [], {}),
+          url,
+          250,
+          90,
+        ),
       });
     });
     await page.goto('/contests/1/rankings');
@@ -131,12 +145,21 @@ export function scoreboardChecks({
     ).toHaveCount(0);
     await expect(
       page.getByRole('navigation', { name: 'Pagination' }),
-    ).toContainText('1–50 of 120');
+    ).toContainText('1–50 of 250');
     // The viewer, 90th, is pinned above the first page.
     await expect(table.getByRole('row', { name: /Alice/ })).toHaveCount(1);
     await expect(
       table.getByRole('row', { name: /Alice/ }),
     ).toHaveAccessibleDescription('Your row');
+
+    await page.getByRole('button', { name: 'Next' }).click();
+    await expect(
+      table.getByRole('cell', { name: 'Team 51', exact: true }),
+    ).toBeVisible();
+    await expect(table.getByRole('row', { name: /Alice/ })).toHaveCount(1);
+    // The export holds the whole board, every page of it.
+    const lines = (await exportedCsv(page)).trim().split('\r\n');
+    expect(lines).toHaveLength(251);
 
     await page
       .getByRole('searchbox', { name: 'Find a contestant' })
@@ -158,25 +181,31 @@ export function scoreboardChecks({
 }
 
 /**
- * `body` with its entries (`rows` or `rankings`) replaced by `count` copies
- * of its first, "Team 1" to "Team N", with the viewer Alice at `viewerRank`.
+ * The page `url` asks for of `body`'s first page (its entries `rows` or
+ * `rankings`) grown to `count` copies of its first, "Team 1" to "Team N",
+ * with the viewer Alice at `viewerRank`, as the server pages it.
  */
-function crowded(body: unknown, count: number, viewerRank: number): unknown {
+function crowded(
+  body: unknown,
+  url: URL,
+  count: number,
+  viewerRank: number,
+): unknown {
   const board = body as Record<string, unknown>;
   const key = 'rows' in board ? 'rows' : 'rankings';
-  const [first] = board[key] as Record<string, unknown>[];
+  const [viewer] = board[key] as Record<string, unknown>[];
   const entries = Array.from({ length: count }, (_, i) => {
     const rank = i + 1;
-    if (rank === viewerRank) return { ...first, rank };
+    if (rank === viewerRank) return { ...viewer, rank };
     return {
-      ...first,
+      ...viewer,
       rank,
       user_id: 1000 + rank,
       username: `team${rank}`,
       display_name: `Team ${rank}`,
     };
   });
-  return { ...board, [key]: entries };
+  return listedPage({ ...board, [key]: entries }, url, key);
 }
 
 export { UNAVAILABLE };

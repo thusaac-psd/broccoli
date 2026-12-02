@@ -1,6 +1,9 @@
+import { usePluginApi } from '@broccoli/web-sdk/api';
 import {
+  allScoreboardRows,
   ScoreboardPager,
   useScoreboardExport,
+  useScoreboardPaging,
 } from '@broccoli/web-sdk/contest';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import {
@@ -15,9 +18,11 @@ import { type ReactNode, useMemo, useState } from 'react';
 import { Link } from 'react-router';
 
 import { type ExportText, standingsTable } from './export-table';
-import { type RankingMode, rankStandings } from './ranking';
 import type { ProblemCell, Standing, StandingsResponse } from './types';
-import { useCodelinkQuery } from './useCodelinkQuery';
+import { codelinkPath, useCodelinkQuery } from './useCodelinkQuery';
+
+/** How the board may be ranked: the server ranks it (`?ranking=`). */
+type RankingMode = 'points' | 'accepted';
 
 /** Ranking modes offered by the toggle, in display order. */
 const RANKING_MODES: readonly RankingMode[] = ['points', 'accepted'];
@@ -128,14 +133,40 @@ export function CodelinkScoreboard({ contestId, children }: Props) {
   const { t } = useTranslation();
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [rankingMode, setRankingMode] = useState<RankingMode>('points');
-  const { data, isError, isPending, isFetching, refetch } =
-    useCodelinkQuery<StandingsResponse>(contestId, 'standings', autoRefresh);
-  // The page exports the standings as they are, not as the cells draw them.
-  const exportTable = useMemo(
-    () => (data ? standingsTable(data, exportText(data, t)) : null),
-    [data, t],
+  const paging = useScoreboardPaging();
+  const params = new URLSearchParams(paging.params);
+  params.set('ranking', rankingMode);
+  const { data, isError, isPending, isFetching, isPlaceholderData, refetch } =
+    useCodelinkQuery<StandingsResponse>(
+      contestId,
+      'standings',
+      autoRefresh,
+      params.toString(),
+    );
+  const api = usePluginApi('codelink-qualifier');
+  // The page exports the whole board in its official order, fetched when
+  // asked, with the values as they are, not as the cells draw them.
+  const hasRows = (data?.pagination.total ?? 0) > 0 || paging.query !== '';
+  const exporter = useMemo(
+    () =>
+      contestId !== undefined && hasRows
+        ? {
+            table: async () => {
+              const { body, rows } = await allScoreboardRows(
+                (page) =>
+                  api.get<StandingsResponse>(
+                    codelinkPath(contestId, 'standings', page),
+                  ),
+                (page) => page.rows,
+              );
+              const board = { ...body, rows };
+              return standingsTable(board, exportText(board, t));
+            },
+          }
+        : null,
+    [api, contestId, hasRows, t],
   );
-  useScoreboardExport(exportTable);
+  useScoreboardExport(exporter);
 
   if (!contestId) return <>{children}</>;
   if (isPending)
@@ -162,7 +193,6 @@ export function CodelinkScoreboard({ contestId, children }: Props) {
   const reserveIds = new Set(data.advancement?.reserve_user_ids ?? []);
   const directIds = new Set(data.advancement?.direct_user_ids ?? []);
   const acceptedView = rankingMode === 'accepted';
-  const rankedRows = rankStandings(data.rows, rankingMode);
   const statusFor = qualificationStatus(data);
 
   return (
@@ -234,7 +264,10 @@ export function CodelinkScoreboard({ contestId, children }: Props) {
             variant={rankingMode === mode ? 'default' : 'outline'}
             size="sm"
             aria-pressed={rankingMode === mode}
-            onClick={() => setRankingMode(mode)}
+            onClick={() => {
+              setRankingMode(mode);
+              paging.setPage(1);
+            }}
           >
             {t(`codelink-qualifier.ranking.${mode}`)}
           </Button>
@@ -336,17 +369,18 @@ export function CodelinkScoreboard({ contestId, children }: Props) {
           },
         )}
       </p>
-      {data.rows.length === 0 ? (
-        <p className="rounded-lg border border-dashed p-8 text-center text-sm text-muted-foreground">
-          {t('codelink-qualifier.empty')}
-        </p>
-      ) : (
-        <ScoreboardPager
-          key={rankingMode}
-          rows={rankedRows}
-          userId={({ row }) => row.user_id}
-          names={({ row }) => [row.username, row.display_name]}
-        >
+      <ScoreboardPager
+        paging={paging}
+        rows={data.rows}
+        body={data}
+        loading={isPlaceholderData}
+        userId={(row) => row.user_id}
+        empty={
+          <p className="rounded-lg border border-dashed p-8 text-center text-sm text-muted-foreground">
+            {t('codelink-qualifier.empty')}
+          </p>
+        }
+      >
           {(page) => (
             <div className="overflow-x-auto rounded-lg border border-border">
               <table className="w-full text-sm">
@@ -404,23 +438,23 @@ export function CodelinkScoreboard({ contestId, children }: Props) {
                 </thead>
                 <tbody>
                   {[
-                    ...(page.pinned ? [{ ...page.pinned, pinned: true }] : []),
-                    ...page.rows.map((item) => ({ ...item, pinned: false })),
-                  ].map(({ row, rank, pinned }) => (
+                    ...(page.pinned ? [{ row: page.pinned, pinned: true }] : []),
+                    ...page.rows.map((row) => ({ row, pinned: false })),
+                  ].map(({ row, pinned }) => (
                     <tr
                       key={pinned ? `pinned-${row.user_id}` : row.user_id}
                       aria-describedby={
-                        page.isViewer({ row, rank })
+                        page.isViewer(row)
                           ? page.viewerDescriptionId
                           : undefined
                       }
                       className={`${
-                        page.isViewer({ row, rank }) ? 'bg-primary/5' : ''
+                        page.isViewer(row) ? 'bg-primary/5' : ''
                       } ${pinned ? 'border-b-2 border-primary/30' : ''}`}
                     >
                       {acceptedView && (
                         <td className="border-b border-border px-3 py-3 text-center font-mono">
-                          {rank}
+                          {row.rank}
                         </td>
                       )}
                       <th
@@ -490,8 +524,7 @@ export function CodelinkScoreboard({ contestId, children }: Props) {
               </table>
             </div>
           )}
-        </ScoreboardPager>
-      )}
+      </ScoreboardPager>
     </div>
   );
 }

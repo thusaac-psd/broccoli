@@ -1,11 +1,14 @@
 // The ICPC plugin's API as the browser checks see it: `mockApi` answers with
 // these whenever it serves the plugin.
 import type { MockRoute } from '../../../../packages/web/e2e/api';
+import { listedPage } from '../../../../packages/web/e2e/listed';
 
 export const STANDINGS: MockRoute = [
   'GET',
   /^\/p\/icpc\/api\/plugins\/icpc\/contests\/1\/standings$/,
-  () => ({
+  (url) =>
+    listedPage(
+      {
     phase: 'during',
     live: true,
     penalty_minutes: 20,
@@ -33,7 +36,9 @@ export const STANDINGS: MockRoute = [
         },
       },
     ],
-  }),
+      },
+      url,
+    ),
 ];
 
 export const ROUTES: MockRoute[] = [

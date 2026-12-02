@@ -1,8 +1,11 @@
 import { serverNow } from '@broccoli/web-sdk/api';
 import {
+  allScoreboardRows,
   liveBoardPace,
   ScoreboardPager,
+  type ScoreboardPaging,
   useScoreboardExport,
+  useScoreboardPaging,
 } from '@broccoli/web-sdk/contest';
 import { pollInterval, unsettledMessageKey } from '@broccoli/web-sdk/hooks';
 import {
@@ -19,10 +22,10 @@ import {
   useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
 import { cn, getUserDisplayName } from '@broccoli/web-sdk/utils';
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 
-import { standingsTable } from './export-table';
+import { exportLabel, standingsTable } from './export-table';
 import { useIcpcApi } from './hooks/useIcpcApi';
 import type { ProblemCell, StandingsEntry, StandingsResponse } from './types';
 
@@ -191,10 +194,12 @@ export function IcpcScoreboard({ contestId }: IcpcScoreboardProps) {
   const [now, setNow] = useState(Date.now());
   const [confirm, confirmDialog] = useConfirmDialog();
 
+  const paging = useScoreboardPaging();
   const query = useQuery<StandingsResponse>({
-    queryKey: ['icpc-standings', contestId],
+    queryKey: ['icpc-standings', contestId, paging.params],
     enabled: contestId !== undefined,
-    queryFn: () => api.getStandings(contestId!),
+    queryFn: () => api.getStandings(contestId!, paging.params),
+    placeholderData: keepPreviousData,
     retry: 2,
     refetchInterval: pollInterval<StandingsResponse>((d) => {
       // A board refreshes while the server says it may still change
@@ -207,27 +212,40 @@ export function IcpcScoreboard({ contestId }: IcpcScoreboardProps) {
     }),
   });
   const { data: standings, dataUpdatedAt, refetch } = query;
-  // The page exports the standings as they are, not as the cells draw them.
-  const exportTable = useMemo(
+  // The page exports the whole board, fetched when asked, with the values
+  // as they are, not as the cells draw them.
+  const liveLabel = standings
+    ? exportLabel(standings, t('icpc.export.live'))
+    : undefined;
+  const hasRows = (standings?.pagination.total ?? 0) > 0 || paging.query !== '';
+  const exporter = useMemo(
     () =>
-      standings
-        ? standingsTable(
-            standings,
-            {
-              rank: t('icpc.export.rank'),
-              username: t('icpc.export.username'),
-              displayName: t('icpc.export.displayName'),
-              solved: t('icpc.export.solved'),
-              penalty: t('icpc.export.penalty'),
-              attempts: (label) => t('icpc.export.attempts', { label }),
-              time: (label) => t('icpc.export.time', { label }),
+      contestId !== undefined && hasRows
+        ? {
+            label: liveLabel,
+            table: async () => {
+              const { body, rows } = await allScoreboardRows(
+                (params) => api.getStandings(contestId, params),
+                (page) => page.rows,
+              );
+              return standingsTable(
+                { problem_labels: body.problem_labels, rows },
+                {
+                  rank: t('icpc.export.rank'),
+                  username: t('icpc.export.username'),
+                  displayName: t('icpc.export.displayName'),
+                  solved: t('icpc.export.solved'),
+                  penalty: t('icpc.export.penalty'),
+                  attempts: (label) => t('icpc.export.attempts', { label }),
+                  time: (label) => t('icpc.export.time', { label }),
+                },
+              );
             },
-            t('icpc.export.live'),
-          )
+          }
         : null,
-    [standings, t],
+    [api, contestId, hasRows, liveLabel, t],
   );
-  useScoreboardExport(exportTable);
+  useScoreboardExport(exporter);
 
   // Reveal is final and cannot be undone from the UI, so it is confirmed
   // first. A failure stays in the dialog: the organizer never believes it
@@ -279,6 +297,8 @@ export function IcpcScoreboard({ contestId }: IcpcScoreboardProps) {
       {(standings) => (
         <Standings
           standings={standings}
+          paging={paging}
+          loading={query.isPlaceholderData}
           updated={updated}
           autoRefresh={autoRefresh}
           setAutoRefresh={setAutoRefresh}
@@ -292,6 +312,8 @@ export function IcpcScoreboard({ contestId }: IcpcScoreboardProps) {
 
 function Standings({
   standings,
+  paging,
+  loading,
   updated,
   autoRefresh,
   setAutoRefresh,
@@ -299,6 +321,8 @@ function Standings({
   confirmDialog,
 }: {
   standings: StandingsResponse;
+  paging: ScoreboardPaging;
+  loading: boolean;
   updated: string;
   autoRefresh: boolean;
   setAutoRefresh: (on: boolean) => void;
@@ -369,22 +393,24 @@ function Standings({
         </div>
       )}
 
-      {rows.length === 0 ? (
-        <div className="py-12 text-center text-muted-foreground">
-          {!standings.full_board
-            ? t('icpc.scoreboard.hidden')
-            : phase === 'before'
-              ? t('icpc.scoreboard.empty.before')
-              : phase === 'during'
-                ? t('icpc.scoreboard.empty.during')
-                : t('icpc.scoreboard.empty.after')}
-        </div>
-      ) : (
-        <ScoreboardPager
-          rows={rows}
-          userId={(entry) => entry.user_id}
-          names={(entry) => [entry.username, entry.display_name]}
-        >
+      <ScoreboardPager
+        paging={paging}
+        rows={rows}
+        body={standings}
+        loading={loading}
+        userId={(entry) => entry.user_id}
+        empty={
+          <div className="py-12 text-center text-muted-foreground">
+            {!standings.full_board
+              ? t('icpc.scoreboard.hidden')
+              : phase === 'before'
+                ? t('icpc.scoreboard.empty.before')
+                : phase === 'during'
+                  ? t('icpc.scoreboard.empty.during')
+                  : t('icpc.scoreboard.empty.after')}
+          </div>
+        }
+      >
           {(page) => (
             <div
               className="overflow-x-auto rounded-lg border border-border"
@@ -454,8 +480,7 @@ function Standings({
               </table>
             </div>
           )}
-        </ScoreboardPager>
-      )}
+      </ScoreboardPager>
     </div>
   );
 }

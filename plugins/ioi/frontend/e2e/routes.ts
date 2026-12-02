@@ -1,11 +1,14 @@
 // The IOI plugin's API as the browser checks see it: `mockApi` answers with
 // these whenever it serves the plugin.
 import type { MockRoute } from '../../../../packages/web/e2e/api';
+import { listedPage } from '../../../../packages/web/e2e/listed';
 
 export const SCOREBOARD: MockRoute = [
   'GET',
   /^\/p\/ioi\/api\/plugins\/ioi\/contests\/1\/scoreboard$/,
-  () => ({
+  (url) =>
+    listedPage(
+      {
     phase: 'during',
     live: true,
     scoring_mode: 'sum_best_subtask',
@@ -26,7 +29,10 @@ export const SCOREBOARD: MockRoute = [
         problems: [{ problem_id: 1, score: 40, max_score: 100 }],
       },
     ],
-  }),
+      },
+      url,
+      'rankings',
+    ),
 ];
 
 export const ROUTES: MockRoute[] = [
