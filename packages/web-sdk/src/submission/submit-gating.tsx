@@ -3,7 +3,8 @@
  *
  * Plugins register "gates" (e.g., cooldown timer, submission limit) via the
  * `useSubmitGate` hook. The host app reads `useSubmitGating()` to determine
- * whether the submit button should be disabled and why.
+ * whether the submit button should be disabled and why. A gate that also
+ * holds back a test run (`blocksRun`) disables Run the same way.
  */
 import {
   createContext,
@@ -15,11 +16,9 @@ import {
   useState,
 } from 'react';
 
-export interface SubmitGate {
-  id: string;
-  blocked: boolean;
-  reason?: string;
-}
+import { type SubmitGate, summarizeGates } from '@/submission/submit-gates';
+
+export type { SubmitGate } from '@/submission/submit-gates';
 
 export interface SubmitGatingContextValue {
   setGate: (gate: SubmitGate) => void;
@@ -28,6 +27,8 @@ export interface SubmitGatingContextValue {
   isBlocked: boolean;
   /** Human-readable reason from the first blocking gate (if any). */
   blockReason: string | undefined;
+  /** True if any blocked gate also holds back a test run. */
+  isRunBlocked: boolean;
 }
 
 const SubmitGatingContext = createContext<SubmitGatingContextValue | undefined>(
@@ -43,7 +44,8 @@ export function SubmitGatingProvider({ children }: { children: ReactNode }) {
       if (
         existing &&
         existing.blocked === gate.blocked &&
-        existing.reason === gate.reason
+        existing.reason === gate.reason &&
+        existing.blocksRun === gate.blocksRun
       ) {
         return prev;
       }
@@ -62,23 +64,14 @@ export function SubmitGatingProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  const isBlocked = useMemo(() => {
-    for (const gate of gates.values()) {
-      if (gate.blocked) return true;
-    }
-    return false;
-  }, [gates]);
-
-  const blockReason = useMemo(() => {
-    for (const gate of gates.values()) {
-      if (gate.blocked && gate.reason) return gate.reason;
-    }
-    return undefined;
-  }, [gates]);
+  const { isBlocked, blockReason, isRunBlocked } = useMemo(
+    () => summarizeGates(gates.values()),
+    [gates],
+  );
 
   const value = useMemo(
-    () => ({ setGate, removeGate, isBlocked, blockReason }),
-    [setGate, removeGate, isBlocked, blockReason],
+    () => ({ setGate, removeGate, isBlocked, blockReason, isRunBlocked }),
+    [setGate, removeGate, isBlocked, blockReason, isRunBlocked],
   );
 
   return <SubmitGatingContext value={value}>{children}</SubmitGatingContext>;
@@ -94,21 +87,24 @@ export function useSubmitGating(): SubmitGatingContextValue | undefined {
 }
 
 /**
- * Convenience hook for plugins to register a submit gate.
+ * Convenience hook for plugins to register a submit gate. With
+ * `options.blocksRun` it holds back a test run too.
  */
 export function useSubmitGate(
   id: string,
   blocked: boolean,
   reason?: string,
+  options?: { blocksRun?: boolean },
 ): void {
   const ctx = useSubmitGating();
   const setGate = ctx?.setGate;
   const removeGate = ctx?.removeGate;
+  const blocksRun = options?.blocksRun ?? false;
 
   // Update gate on value change
   useEffect(() => {
-    setGate?.({ id, blocked, reason });
-  }, [setGate, id, blocked, reason]);
+    setGate?.({ id, blocked, reason, blocksRun });
+  }, [setGate, id, blocked, reason, blocksRun]);
 
   // Remove gate on unmount only
   useEffect(() => {

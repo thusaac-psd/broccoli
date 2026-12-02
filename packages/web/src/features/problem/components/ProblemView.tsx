@@ -444,7 +444,8 @@ export default function ProblemView({
       ? submitClosesAt(contest, myWindow)
       : null;
   // A contestant who starts late sees the problems from the contest's
-  // start, but the server refuses their submissions until their own.
+  // start, but the server refuses their submissions and test runs until
+  // their own.
   const submitOpensAt =
     myWindow && !user?.permissions.includes(CONTEST_MANAGE)
       ? Date.parse(myWindow.starts_at)
@@ -628,8 +629,8 @@ function ContestEndedGate({ endsAt }: { endsAt: number | null }) {
 }
 
 /**
- * Holds Submit back until a late starter's own start by the server's clock,
- * saying why.
+ * Holds Submit and Run back until a late starter's own start by the server's
+ * clock, saying why: the server refuses both until then.
  */
 function ContestTimeNotStartedGate({ opensAt }: { opensAt: number | null }) {
   const { t } = useTranslation();
@@ -639,6 +640,7 @@ function ContestTimeNotStartedGate({ opensAt }: { opensAt: number | null }) {
     'contest-time-not-started',
     waiting,
     waiting ? t('problem.contestTimeNotStarted') : undefined,
+    { blocksRun: true },
   );
   return null;
 }

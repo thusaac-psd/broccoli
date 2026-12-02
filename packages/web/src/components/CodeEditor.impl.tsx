@@ -192,6 +192,7 @@ function CodeEditorContent({
       : undefined;
   const gating = useSubmitGating();
   const isGated = gating?.isBlocked ?? false;
+  const isRunGated = gating?.isRunBlocked ?? false;
 
   const [draft, setDraft] = useState(() =>
     restoreEditorDraft(
@@ -998,7 +999,7 @@ function CodeEditorContent({
   const actionButtons = (
     <div className="flex flex-col items-end gap-1.5">
       <div className="flex gap-2">
-        <Button variant="outline" onClick={handleRun}>
+        <Button variant="outline" onClick={handleRun} disabled={isRunGated}>
           <Play className="mr-2 h-4 w-4" />
           {t('editor.run')}
         </Button>
