@@ -1,0 +1,7 @@
+# The tree-sitter runtime and grammars are C. Built for wasm32-wasip1 they
+# need C library headers; `wasi-sysroot/include` declares the few libc
+# functions they call, which Rust's bundled wasi-libc defines at link time.
+# cc-rs passes WASI_SYSROOT to clang as `--sysroot` for wasi targets only, so
+# native builds (unit tests) use the system headers.
+[env]
+WASI_SYSROOT = { value = "wasi-sysroot", relative = true }

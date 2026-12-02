@@ -37,7 +37,13 @@ export function PageLayout({
               <h1 className="text-2xl font-bold tracking-tight">{title}</h1>
             </Slot>
           </div>
-          {actions && <div className="ml-auto max-w-full">{actions}</div>}
+          {/* On a phone the actions take their own row under the title, from
+              its left edge; from sm up they sit at the right of the title. */}
+          {actions && (
+            <div className="w-full sm:ml-auto sm:w-auto sm:max-w-full">
+              {actions}
+            </div>
+          )}
         </Slot>
         {subtitle && (
           <Markdown className="text-sm text-muted-foreground mt-3 max-h-24 overflow-y-auto">

@@ -348,7 +348,7 @@ contests/<contest>/
   clarifications.jsonl    questions and announcements, with replies
   data/*.jsonl            full records: participants, submissions,
                           judgements (rejudges), test results, custom runs,
-                          submission feedback
+                          submission feedback, clarification templates
   sources/<user>/<id>-<problem>/   each submission's files
   plugins/<plugin>/       what each plugin keeps (standings, ...)
 problems/<problem>/
@@ -1125,6 +1125,7 @@ async fn write_contest(
              'author_username', a.username, \
              'recipient_username', r.username, \
              'resolved_by_username', rb.username, \
+             'claimed_by_username', cb.username, \
              'replies', coalesce((SELECT jsonb_agg(to_jsonb(cr) || jsonb_build_object( \
                                       'author_username', ru.username) ORDER BY cr.id) \
                                   FROM clarification_reply cr \
@@ -1134,10 +1135,23 @@ async fn write_contest(
          LEFT JOIN \"user\" a ON a.id = c.author_id \
          LEFT JOIN \"user\" r ON r.id = c.recipient_id \
          LEFT JOIN \"user\" rb ON rb.id = c.resolved_by \
+         LEFT JOIN \"user\" cb ON cb.id = c.claimed_by \
          WHERE c.contest_id = $1 ORDER BY c.id",
         id,
         progress,
         true,
+    )
+    .await?;
+    let clarification_templates = jsonl(
+        tx,
+        sink,
+        &format!("{dir}data/clarification_templates.jsonl"),
+        "SELECT (to_jsonb(t) || jsonb_build_object('created_by_username', u.username))::text \
+         FROM clarification_template t LEFT JOIN \"user\" u ON u.id = t.created_by \
+         WHERE t.contest_id = $1 ORDER BY t.id",
+        id,
+        progress,
+        false,
     )
     .await?;
     let code_runs = jsonl(
@@ -1195,6 +1209,7 @@ async fn write_contest(
             "judgements": judgements,
             "test_results": test_results,
             "clarifications": clarifications,
+            "clarification_templates": clarification_templates,
             "code_runs": code_runs,
             "submission_feedback": feedback,
         }),

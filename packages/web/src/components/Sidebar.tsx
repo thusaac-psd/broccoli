@@ -194,10 +194,12 @@ function MenuGroupItems({
             </SidebarMenuButton>
             {!!badge && (
               <SidebarMenuBadge
+                // The base badge darkens its text on a hovered or active row,
+                // which reads black on this colour, so the foreground is pinned.
                 className={
                   badgeTone === 'alert'
-                    ? 'bg-destructive text-destructive-foreground'
-                    : 'bg-primary text-primary-foreground'
+                    ? 'bg-destructive text-destructive-foreground peer-hover/menu-button:text-destructive-foreground peer-data-[active=true]/menu-button:text-destructive-foreground'
+                    : 'bg-primary text-primary-foreground peer-hover/menu-button:text-primary-foreground peer-data-[active=true]/menu-button:text-primary-foreground'
                 }
                 role="status"
                 aria-label={

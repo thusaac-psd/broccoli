@@ -1,0 +1,85 @@
+---
+title: Similarity check
+sidebar_label: Similarity check
+sidebar_position: 6
+---
+
+# Similarity check
+
+The similarity check compares the code every contestant submitted for a problem
+and ranks the pairs that look alike. It finds copies even after variables are
+renamed, comments are added or the layout is changed, because it compares the
+structure of the program rather than its text. It is a port of
+[Dolos](https://dolos.ugent.be) and runs inside your Broccoli server, so no code
+leaves your network.
+
+Results are flags for you to review. The check never changes a verdict, a score
+or the scoreboard.
+
+## Run a check
+
+Open the contest, then choose **Similarity check** under **Actions**. The same
+entry is in the contest's menu on the admin **Contests** page.
+
+Choose **Check all**, or open the **Problems** tab and choose **Check** on one
+problem. A check runs in the background and the page fills in
+when it finishes, usually within a minute.
+
+By default every problem is checked once the contest ends, so the results are
+waiting for you after the last submission. Check again after a rejudge or when
+late submissions arrive. A new check replaces the old results and keeps every
+review you made.
+
+For each contestant the check uses their latest accepted submission to the
+problem, or their latest submission when none was accepted. Submissions are
+compared only with others in the same language. C and C++ count as one
+language, so a C solution pasted into C++ is still found.
+
+## Review the flagged pairs
+
+The **Pairs** tab opens on the flagged pairs nobody has reviewed yet, most
+similar first. Each pair shows the two contestants, the problem and three
+numbers.
+
+| Number | What it means |
+| --- | --- |
+| Similarity | the share of both programs that matches, from 0% to 100% |
+| Longest match | the length of the longest stretch the programs share in the same order |
+| Overlap | how much matching code the two programs share in total |
+
+Choose **Compare** to see both programs side by side. Each matching stretch has
+its own colour, and the list on the left jumps to it in both programs. Then
+record what you decided.
+
+1. **Mark copied** when the pair was copied.
+2. **Mark not copied** when the code is similar for an innocent reason, such as
+   a short problem with one obvious solution.
+3. **Unreview** to undo either.
+
+You can add a note for other organizers. To review many pairs at once, tick them
+and use the bar that appears above the list.
+
+Use the filters to show one problem, a review status or a lower similarity, and
+the search box to find a contestant or a problem by name.
+
+## Find groups
+
+The **Groups** tab joins contestants who are linked by flagged pairs. When three
+or more contestants share one solution, they show as one group rather than as
+several separate pairs. Choose a name to see that contestant's pairs.
+
+## Settings
+
+The check reads the **Similarity check** settings of the dolos plugin. You can
+set them for the whole server or for one contest, as described in
+[Plugin settings](./plugin-settings.md).
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| Check after the contest ends | on | checks every problem once the contest ends |
+| Flag at | 75% | pairs at least this similar are flagged for review |
+| Keep pairs from | 30% | pairs less similar than this are not kept at all |
+| Ignore shared code above | 100% (off) | code found in more than this share of submissions, such as provided starter code, is ignored once a language has 10 submissions. A copy shared this widely is ignored too, so lower it only when the problem hands out starter code |
+
+Automatic checks cover contests that ended in the last 48 hours, so turning the
+plugin on does not check every past contest.

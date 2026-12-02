@@ -1,0 +1,67 @@
+{
+  "name": "@broccoli/plugin-dolos",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsdown --dts",
+    "dev": "tsdown --watch --sourcemap",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "tsdown": {
+    "entry": [
+      "src/index.tsx",
+      "src/styles.css"
+    ],
+    "platform": "neutral",
+    "css": {
+      "transformer": "postcss",
+      "fileName": "styles.css"
+    },
+    "deps": {
+      "neverBundle": [
+        "react",
+        "react-dom",
+        "react-router",
+        "@tanstack/react-query",
+        "@broccoli/web-sdk/api",
+        "@broccoli/web-sdk/auth",
+        "@broccoli/web-sdk/hooks",
+        "@broccoli/web-sdk/i18n",
+        "@broccoli/web-sdk/permissions",
+        "@broccoli/web-sdk/slot",
+        "@broccoli/web-sdk/ui",
+        "@broccoli/web-sdk/utils"
+      ]
+    }
+  },
+  "dependencies": {
+    "@broccoli/web-sdk": "workspace:*"
+  },
+  "peerDependencies": {
+    "react": "^18.0.0 || ^19.0.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "catalog:",
+    "@tanstack/react-query": "catalog:",
+    "@tsdown/css": "catalog:",
+    "@types/node": "catalog:",
+    "@types/react": "catalog:",
+    "lucide-react": "^1.7.0",
+    "postcss": "catalog:",
+    "postcss-import": "catalog:",
+    "react-router": "catalog:",
+    "tailwindcss": "catalog:",
+    "tsdown": "catalog:",
+    "typescript": "catalog:"
+  }
+}

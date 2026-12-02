@@ -38,6 +38,7 @@ contests/<id>-<title>/
     data/code_runs.jsonl      custom runs, with their sources and inputs
     data/code_run_results.jsonl
     data/submission_feedback.jsonl
+    data/clarification_templates.jsonl
     sources/<user>/<submission>-<problem>/<file>
     plugins/<plugin>/         what each plugin keeps for the contest
 problems/<id>-<title>/

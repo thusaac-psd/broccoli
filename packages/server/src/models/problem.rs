@@ -16,7 +16,7 @@ use super::shared::{
 };
 pub use broccoli_api_types::problem::{
     CreateProblemRequest, CreateTestCaseRequest, ProblemResponse, SampleTestCaseMeta,
-    TestCaseListItem, TestCaseResponse,
+    TestCaseListItem, TestCaseListResponse, TestCaseResponse,
 };
 
 #[derive(Deserialize, Default, PartialEq, utoipa::ToSchema)]
@@ -77,6 +77,19 @@ pub struct ProblemListItem {
 pub struct ProblemListResponse {
     pub data: Vec<ProblemListItem>,
     pub pagination: Pagination,
+}
+
+/// A page of a problem's test cases, optionally only those whose label or
+/// description contains `search`.
+#[derive(Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct TestCaseListQuery {
+    #[param(example = 1)]
+    pub page: Option<u64>,
+    #[param(example = 20)]
+    pub per_page: Option<u64>,
+    #[param(example = "large")]
+    pub search: Option<String>,
 }
 
 #[derive(Deserialize, utoipa::IntoParams)]

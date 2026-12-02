@@ -276,6 +276,15 @@ async fn seed(app: &TestApp) -> (String, i64) {
         ),
     )
     .await;
+    exec(
+        app,
+        &format!(
+            "UPDATE clarification SET claimed_by = {admin_id}, claimed_at = now() WHERE id = {c}; \
+             INSERT INTO clarification_template (contest_id, title, content, created_by, created_at) \
+             VALUES ({contest}, 'Read the statement', 'Please read the statement again.', {admin_id}, now())"
+        ),
+    )
+    .await;
     (admin, contest as i64)
 }
 
@@ -417,6 +426,11 @@ async fn an_archive_holds_every_record_of_its_contests_with_checksums() {
         clarifications[0]["replies"][0]["author_username"],
         "archive_admin"
     );
+    assert_eq!(clarifications[0]["claimed_by_username"], "archive_admin");
+    let templates = jsonl(&files, &format!("{dir}data/clarification_templates.jsonl"));
+    assert_eq!(templates.len(), 1);
+    assert_eq!(templates[0]["title"], "Read the statement");
+    assert_eq!(templates[0]["created_by_username"], "archive_admin");
 
     // The contest's record.
     let record: Value = serde_json::from_str(&text(&files, &format!("{dir}contest.json"))).unwrap();

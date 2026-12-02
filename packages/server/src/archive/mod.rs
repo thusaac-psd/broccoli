@@ -128,6 +128,7 @@ pub const ARCHIVED_TABLES: &[&str] = &[
     "additional_file",
     "clarification",
     "clarification_reply",
+    "clarification_template",
     "code_run",
     "code_run_result",
     "contest",

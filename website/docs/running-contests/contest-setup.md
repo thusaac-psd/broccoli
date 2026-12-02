@@ -39,3 +39,17 @@ ICPC or IOI. You can change it until the contest receives its first
 submission. From then on the contest form shows it read only, and the server
 refuses a change, because every submission of a contest is judged and ranked
 under the same rules.
+
+## Check that the contest is ready before it starts
+
+The contest page shows administrators whether the contest is ready to run.
+When it is not, the line opens the contest's problems, where everything still
+missing is listed: a contest with no problems, a contest type no enabled
+plugin provides, settings the plugins find wrong, and, problem by problem,
+what each one lacks. A problem lacks test cases, a plugin for its problem
+type or checker format (none installed, disabled, or loaded on no server), or
+a checker source its checker can compile. The same list for one problem shows
+when you edit it or its test cases.
+
+Each item names what to fix. Judging finds the same faults only when the
+first submission arrives, so clear the list before the contest starts.

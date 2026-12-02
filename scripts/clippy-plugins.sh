@@ -58,9 +58,19 @@ ships_as_wasm() {
   [[ -f "${manifest_toml}" ]] && grep -Eq '^\[server\][[:space:]]*$' "${manifest_toml}"
 }
 
+# The WASM pass still reads the crate's own `.cargo/config.toml`, passed with
+# `--config` since we never `cd` there: a crate that compiles C for WASM sets
+# its build environment there (e.g. `WASI_SYSROOT`), and this pass names its
+# target, so a pinned `[build] target` is harmless.
 lint_wasm() {
   echo "==> Linting ${1#"${ROOT_DIR}/"} for ${WASM_TARGET}"
-  cargo clippy --manifest-path "$1" --target "${WASM_TARGET}" --locked -- -D warnings
+  local config=()
+  local local_config
+  local_config="$(dirname "$1")/.cargo/config.toml"
+  if [[ -f "${local_config}" ]]; then
+    config=(--config "${local_config}")
+  fi
+  cargo clippy ${config[@]+"${config[@]}"} --manifest-path "$1" --target "${WASM_TARGET}" --locked -- -D warnings
 }
 
 linted_any=0
