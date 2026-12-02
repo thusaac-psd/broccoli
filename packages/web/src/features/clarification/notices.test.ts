@@ -144,3 +144,17 @@ test('a guest gets announcements only', () => {
     ['announcement'],
   );
 });
+
+test('an answer published to everyone is a notice for contestants, not for staff', () => {
+  const published = clarification(8, {
+    author_id: 9,
+    clarification_type: 'question',
+    is_public: true,
+    replies: [{ ...reply(80, 1), is_public: true }, reply(81, 1)],
+  });
+  assert.deepEqual(
+    noticesFor([published], VIEWER).map((n) => [n.kind, n.key]),
+    [['publicAnswer', 'public:80']],
+  );
+  assert.deepEqual(noticesFor([published], VIEWER, true), []);
+});

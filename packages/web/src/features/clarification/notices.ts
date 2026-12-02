@@ -3,12 +3,13 @@ import type { Clarification } from '@broccoli/web-sdk/clarification';
 /**
  * Something in a contest's clarifications addressed to the viewer, which they
  * must not miss on whatever page of the contest they are: an announcement, a
- * message the organizers sent them, or an answer to a question they asked.
+ * message the organizers sent them, an answer to a question they asked, or
+ * an answer the judges published to everyone.
  */
 export interface ClarificationNotice {
   /** Stable across polls, so the viewer is told about it once. */
   key: string;
-  kind: 'announcement' | 'directMessage' | 'reply';
+  kind: 'announcement' | 'directMessage' | 'reply' | 'publicAnswer';
   clarificationId: number;
   content: string;
 }
@@ -24,11 +25,13 @@ export interface NoticeRecord {
 /**
  * The notices in `clarifications` for the viewer `viewerId` (`null` for a
  * guest, who is addressed only by announcements), in list order. Nothing the
- * viewer wrote is a notice.
+ * viewer wrote is a notice, and staff, who publish the answers, are not told
+ * about published answers.
  */
 export function noticesFor(
   clarifications: readonly Clarification[],
   viewerId: number | null,
+  isStaff = false,
 ): ClarificationNotice[] {
   const notices: ClarificationNotice[] = [];
   for (const c of clarifications) {
@@ -53,7 +56,21 @@ export function noticesFor(
         content: c.content,
       });
     }
-    if (!fromViewer && !toViewer) continue;
+    if (!fromViewer && !toViewer) {
+      if (isStaff || c.clarification_type !== 'question' || !c.is_public) {
+        continue;
+      }
+      for (const r of c.replies) {
+        if (!r.is_public || r.author_id === viewerId) continue;
+        notices.push({
+          key: `public:${r.id}`,
+          kind: 'publicAnswer',
+          clarificationId: c.id,
+          content: r.content,
+        });
+      }
+      continue;
+    }
     for (const r of c.replies) {
       if (r.author_id === viewerId) continue;
       notices.push({

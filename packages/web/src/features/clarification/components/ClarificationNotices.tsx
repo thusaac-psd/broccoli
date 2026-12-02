@@ -1,6 +1,18 @@
 import { useAuth } from '@broccoli/web-sdk/auth';
+import type { Clarification } from '@broccoli/web-sdk/clarification';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { useEffect } from 'react';
+import { CONTEST_MANAGE } from '@broccoli/web-sdk/permissions';
+import {
+  Button,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@broccoli/web-sdk/ui';
+import { Megaphone } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { toast } from 'sonner';
 
@@ -9,6 +21,7 @@ import {
   QA_PAGE_POLL_MS,
   useClarifications,
 } from '../hooks/use-clarifications';
+import { useProblemChoices } from '../hooks/use-problem-choices';
 import {
   loadNoticeRecord,
   publishUnseenCount,
@@ -19,6 +32,8 @@ import {
   noticesFor,
   surfaceNotices,
 } from '../notices';
+import { needsAnswer } from '../queue';
+import { AnnouncementItem } from './ContestantQa';
 
 /** Whether `pathname` is contest `contestId`'s Q&A page. */
 function isQaPage(pathname: string, contestId: number): boolean {
@@ -29,14 +44,21 @@ const NOTICE_TITLE = {
   announcement: 'clarification.notice.announcement',
   directMessage: 'clarification.notice.directMessage',
   reply: 'clarification.notice.reply',
+  publicAnswer: 'clarification.notice.publicAnswer',
 } as const satisfies Record<ClarificationNotice['kind'], string>;
 
 /**
  * The one poll of contest `contestId`'s clarifications, mounted by the
- * contest layout so it runs on every page of the contest. What is new and
- * addressed to the viewer (an announcement, a message to them, an answer to
- * their question) is toasted once, and the Q&A badge counts what the Q&A
- * page has not shown them yet. Renders nothing.
+ * contest layout so it runs on every page of the contest.
+ *
+ * For a contestant, what is new and addressed to them is surfaced once: an
+ * announcement pops up and stays until they dismiss it, since it can change
+ * what they are solving; a message, an answer to their question or an
+ * answer published to everyone is toasted. The Q&A badge counts what the
+ * Q&A page has not shown them yet.
+ *
+ * For a judge, the badge counts the questions waiting on a judge instead.
+ * Renders the announcement popup, or nothing.
  */
 export function ClarificationNotices({ contestId }: { contestId: number }) {
   const { t } = useTranslation();
@@ -44,6 +66,7 @@ export function ClarificationNotices({ contestId }: { contestId: number }) {
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const viewerId = user?.id ?? null;
+  const isStaff = !!user?.permissions?.includes(CONTEST_MANAGE);
   const onQaPage = isQaPage(pathname, contestId);
   const query = useClarifications(
     contestId,
@@ -51,9 +74,14 @@ export function ClarificationNotices({ contestId }: { contestId: number }) {
     onQaPage ? QA_PAGE_POLL_MS : CONTEST_PAGE_POLL_MS,
   );
   const clarifications = query.data;
+  const [popup, setPopup] = useState<number[]>([]);
 
   useEffect(() => {
     if (!clarifications) return;
+    if (isStaff) {
+      publishUnseenCount(contestId, clarifications.filter(needsAnswer).length);
+      return;
+    }
     const {
       unseen,
       toast: fresh,
@@ -65,7 +93,14 @@ export function ClarificationNotices({ contestId }: { contestId: number }) {
     );
     saveNoticeRecord(contestId, viewerId, record);
     publishUnseenCount(contestId, unseen.length);
+    const announced = fresh
+      .filter((n) => n.kind === 'announcement')
+      .map((n) => n.clarificationId);
+    if (announced.length > 0) {
+      setPopup((open) => [...new Set([...open, ...announced])]);
+    }
     for (const notice of fresh) {
+      if (notice.kind === 'announcement') continue;
       toast(t(NOTICE_TITLE[notice.kind]), {
         id: `clarification-notice:${contestId}:${notice.key}`,
         description: notice.content,
@@ -76,9 +111,78 @@ export function ClarificationNotices({ contestId }: { contestId: number }) {
         },
       });
     }
-  }, [clarifications, contestId, viewerId, onQaPage, navigate, t]);
+  }, [clarifications, contestId, viewerId, isStaff, onQaPage, navigate, t]);
 
   useEffect(() => () => publishUnseenCount(contestId, 0), [contestId]);
 
-  return null;
+  if (!clarifications) return null;
+  const shown = clarifications.filter((c) => popup.includes(c.id));
+  if (shown.length === 0) return null;
+  return (
+    <AnnouncementPopup
+      contestId={contestId}
+      announcements={shown}
+      onDismiss={() => setPopup([])}
+      onOpenQa={() => {
+        setPopup([]);
+        navigate(`/contests/${contestId}/qa`);
+      }}
+    />
+  );
+}
+
+/**
+ * New announcements, newest first, over whatever page the contestant is on.
+ * It stays until dismissed, so a contestant deep in the editor cannot miss
+ * a correction to a problem.
+ */
+function AnnouncementPopup({
+  contestId,
+  announcements,
+  onDismiss,
+  onOpenQa,
+}: {
+  contestId: number;
+  announcements: readonly Clarification[];
+  onDismiss: () => void;
+  onOpenQa: () => void;
+}) {
+  const { t } = useTranslation();
+  const { byId } = useProblemChoices(contestId);
+  const newest = [...announcements].sort((a, b) => b.id - a.id);
+  return (
+    <Dialog open onOpenChange={(open) => !open && onDismiss()}>
+      <DialogContent className="max-w-lg">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            <Megaphone className="h-5 w-5 text-blue-600" />
+            {t('clarification.popup.title', { count: newest.length })}
+          </DialogTitle>
+          <DialogDescription>
+            {t('clarification.popup.description')}
+          </DialogDescription>
+        </DialogHeader>
+        <ul className="max-h-[50vh] divide-y overflow-y-auto rounded-md border">
+          {newest.map((c) => (
+            <li key={c.id}>
+              <AnnouncementItem
+                announcement={c}
+                problem={
+                  c.problem_id != null ? byId.get(c.problem_id) : undefined
+                }
+              />
+            </li>
+          ))}
+        </ul>
+        <DialogFooter className="gap-2 sm:gap-0">
+          <Button variant="outline" onClick={onOpenQa}>
+            {t('clarification.notice.open')}
+          </Button>
+          <Button onClick={onDismiss}>
+            {t('clarification.popup.dismiss')}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
 }

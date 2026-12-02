@@ -28,6 +28,10 @@ import {
 import { useState } from 'react';
 
 import { MessageField } from '@/features/clarification/components/MessageField';
+import {
+  type ProblemChoice,
+  ProblemTag,
+} from '@/features/clarification/components/problem-tags';
 import { isSendableMessage } from '@/features/clarification/message';
 
 interface ClarificationCardProps {
@@ -38,6 +42,8 @@ interface ClarificationCardProps {
   onReply: (content: string) => Promise<unknown>;
   onResolve: (resolved: boolean) => void;
   onToggleReplyPublic: (replyId: number) => void;
+  /** The problem it is about; omitted for the contest in general. */
+  problem?: ProblemChoice;
 }
 
 export function ClarificationCard({
@@ -47,6 +53,7 @@ export function ClarificationCard({
   onReply,
   onResolve,
   onToggleReplyPublic,
+  problem,
 }: ClarificationCardProps) {
   const [replyContent, setReplyContent] = useState('');
   const reply = useAsyncSubmit();
@@ -71,7 +78,8 @@ export function ClarificationCard({
     <div className="rounded-lg border bg-card overflow-hidden">
       {/* Header */}
       <div className="flex items-center justify-between px-5 py-3 bg-muted/30 border-b">
-        <div className="flex items-center gap-2 text-sm">
+        <div className="flex min-w-0 flex-wrap items-center gap-2 text-sm">
+          <ProblemTag problem={problem} />
           {isAnnouncement ? (
             <Megaphone className="h-4 w-4 text-blue-600" />
           ) : isDirectMessage ? (

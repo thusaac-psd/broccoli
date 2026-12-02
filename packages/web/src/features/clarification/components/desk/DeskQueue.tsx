@@ -1,0 +1,341 @@
+import type { Clarification } from '@broccoli/web-sdk/clarification';
+import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { Button, Input } from '@broccoli/web-sdk/ui';
+import { cn } from '@broccoli/web-sdk/utils';
+import {
+  CheckCircle2,
+  Globe,
+  Hand,
+  Inbox,
+  Mail,
+  Megaphone,
+  Search,
+  X,
+} from 'lucide-react';
+import type { ReactNode } from 'react';
+
+import { DESK_VIEWS, type DeskView, needsAnswer } from '../../queue';
+import { type ProblemChoice, ProblemTag } from '../problem-tags';
+import { WaitBadge } from './WaitBadge';
+
+const VIEW_LABEL = {
+  open: 'clarification.desk.view.open',
+  answered: 'clarification.desk.view.answered',
+  announcements: 'clarification.desk.view.announcements',
+  messages: 'clarification.desk.view.messages',
+  all: 'clarification.desk.view.all',
+} as const satisfies Record<DeskView, string>;
+
+const EMPTY_LABEL = {
+  open: 'clarification.desk.empty.open',
+  answered: 'clarification.desk.empty.answered',
+  announcements: 'clarification.desk.empty.announcements',
+  messages: 'clarification.desk.empty.messages',
+  all: 'clarification.desk.empty.all',
+} as const satisfies Record<DeskView, string>;
+
+/** The judge's switch between the queue and the other views, with counts. */
+export function DeskViewTabs({
+  view,
+  counts,
+  onChange,
+}: {
+  view: DeskView;
+  counts: Record<DeskView, number>;
+  onChange: (view: DeskView) => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div
+      role="tablist"
+      aria-label={t('clarification.desk.views')}
+      className="-mx-1 flex gap-1 overflow-x-auto px-1 pb-1"
+    >
+      {DESK_VIEWS.map((v) => {
+        const active = v === view;
+        const urgent = v === 'open' && counts.open > 0;
+        return (
+          <button
+            key={v}
+            type="button"
+            role="tab"
+            aria-selected={active}
+            onClick={() => onChange(v)}
+            className={cn(
+              'flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1 text-sm transition-colors',
+              active
+                ? 'border-primary bg-primary text-primary-foreground'
+                : 'bg-background hover:bg-muted',
+            )}
+          >
+            {t(VIEW_LABEL[v])}
+            <span
+              className={cn(
+                'rounded-full px-1.5 text-xs tabular-nums',
+                active
+                  ? 'bg-primary-foreground/20'
+                  : urgent
+                    ? 'bg-amber-500 text-white'
+                    : 'bg-muted text-muted-foreground',
+              )}
+            >
+              {counts[v]}
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/**
+ * The list a judge works down. Each row says what the thread is about, who
+ * asked, how long they have waited and whether another judge has it. Rows
+ * can be ticked to answer several duplicates at once.
+ */
+export function DeskQueue({
+  view,
+  items,
+  selectedId,
+  onSelect,
+  checked,
+  onToggleCheck,
+  onCheckAll,
+  onClearChecks,
+  onAnswerChecked,
+  problems,
+  viewerId,
+  search,
+  onSearchChange,
+  filters,
+}: {
+  view: DeskView;
+  items: readonly Clarification[];
+  selectedId: number | null;
+  onSelect: (id: number) => void;
+  checked: ReadonlySet<number>;
+  onToggleCheck: (id: number) => void;
+  onCheckAll: () => void;
+  onClearChecks: () => void;
+  onAnswerChecked: () => void;
+  problems: ReadonlyMap<number, ProblemChoice>;
+  viewerId: number;
+  search: string;
+  onSearchChange: (search: string) => void;
+  /** The problem filter, beside the search. */
+  filters: ReactNode;
+}) {
+  const { t } = useTranslation();
+  const checkable = items.filter((c) => c.clarification_type === 'question');
+  const allChecked =
+    checkable.length > 0 && checkable.every((c) => checked.has(c.id));
+
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="shrink-0 space-y-2 border-b p-3">
+        <div className="flex flex-col gap-2 sm:flex-row">
+          <div className="relative flex-1">
+            <Search
+              className="pointer-events-none absolute top-2.5 h-4 w-4 text-muted-foreground"
+              style={{ insetInlineStart: '0.625rem' }}
+            />
+            <Input
+              aria-label={t('clarification.desk.search')}
+              placeholder={t('clarification.desk.search')}
+              value={search}
+              onChange={(e) => onSearchChange(e.target.value)}
+              className="h-9"
+              style={{ paddingInlineStart: '2.25rem' }}
+            />
+          </div>
+          {filters}
+        </div>
+        {checked.size > 0 ? (
+          <div className="flex items-center gap-2 rounded-md bg-primary/10 px-2 py-1.5 text-sm">
+            <span className="font-medium">
+              {t('clarification.desk.selected', { count: checked.size })}
+            </span>
+            <Button size="sm" className="ml-auto h-7" onClick={onAnswerChecked}>
+              {t('clarification.desk.answerTogether')}
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-7 w-7 p-0"
+              aria-label={t('clarification.desk.clearSelection')}
+              onClick={onClearChecks}
+            >
+              <X className="h-4 w-4" />
+            </Button>
+          </div>
+        ) : (
+          checkable.length > 1 && (
+            <button
+              type="button"
+              className="text-xs text-muted-foreground hover:text-foreground"
+              onClick={onCheckAll}
+            >
+              {allChecked
+                ? t('clarification.desk.clearSelection')
+                : t('clarification.desk.selectAll', {
+                    count: checkable.length,
+                  })}
+            </button>
+          )
+        )}
+      </div>
+
+      {items.length === 0 ? (
+        <div className="flex flex-1 flex-col items-center justify-center gap-2 p-8 text-center text-sm text-muted-foreground">
+          {view === 'open' ? (
+            <CheckCircle2 className="h-10 w-10 text-green-600/60" />
+          ) : (
+            <Inbox className="h-10 w-10 opacity-30" />
+          )}
+          <p>
+            {search ? t('clarification.desk.noMatch') : t(EMPTY_LABEL[view])}
+          </p>
+        </div>
+      ) : (
+        <ul
+          className="min-h-0 flex-1 divide-y overflow-y-auto"
+          aria-label={t(VIEW_LABEL[view])}
+        >
+          {items.map((c) => (
+            <QueueRow
+              key={c.id}
+              clarification={c}
+              problem={
+                c.problem_id != null ? problems.get(c.problem_id) : undefined
+              }
+              selected={c.id === selectedId}
+              checked={checked.has(c.id)}
+              onSelect={() => onSelect(c.id)}
+              onToggleCheck={() => onToggleCheck(c.id)}
+              viewerId={viewerId}
+            />
+          ))}
+        </ul>
+      )}
+      <p className="hidden shrink-0 border-t px-3 py-1.5 text-[11px] text-muted-foreground md:block">
+        {t('clarification.desk.keys')}
+      </p>
+    </div>
+  );
+}
+
+function QueueRow({
+  clarification: c,
+  problem,
+  selected,
+  checked,
+  onSelect,
+  onToggleCheck,
+  viewerId,
+}: {
+  clarification: Clarification;
+  problem: ProblemChoice | undefined;
+  selected: boolean;
+  checked: boolean;
+  onSelect: () => void;
+  onToggleCheck: () => void;
+  viewerId: number;
+}) {
+  const { t } = useTranslation();
+  const isQuestion = c.clarification_type === 'question';
+  const waiting = needsAnswer(c);
+  const last = c.replies.at(-1);
+  return (
+    <li
+      data-selected={selected || undefined}
+      className={cn(
+        'relative flex gap-2 px-3 py-2.5 transition-colors',
+        selected ? 'bg-primary/10' : 'hover:bg-muted/50',
+      )}
+    >
+      {selected && (
+        <span className="absolute inset-y-0 left-0 w-0.5 bg-primary" />
+      )}
+      <div className="pt-0.5">
+        {isQuestion ? (
+          <input
+            type="checkbox"
+            aria-label={t('clarification.desk.selectOne', {
+              name: c.author_name,
+            })}
+            className="h-4 w-4 accent-primary"
+            checked={checked}
+            onChange={onToggleCheck}
+          />
+        ) : c.clarification_type === 'announcement' ? (
+          <Megaphone className="h-4 w-4 text-blue-600" />
+        ) : (
+          <Mail className="h-4 w-4 text-purple-600" />
+        )}
+      </div>
+      <button
+        type="button"
+        onClick={onSelect}
+        className="min-w-0 flex-1 text-left"
+        aria-current={selected || undefined}
+      >
+        <div className="flex items-center gap-1.5">
+          <ProblemTag problem={problem} />
+          <span className="truncate text-sm font-medium">
+            {c.clarification_type === 'direct_message'
+              ? `→ ${c.recipient_name ?? ''}`
+              : c.author_name}
+          </span>
+          {c.is_public && isQuestion && (
+            <Globe
+              className="h-3 w-3 shrink-0 text-blue-600"
+              aria-label={t('clarification.desk.public')}
+            />
+          )}
+          <span className="ml-auto shrink-0">
+            {waiting ? (
+              <WaitBadge clarification={c} />
+            ) : isQuestion ? (
+              <CheckCircle2
+                className="h-3.5 w-3.5 text-green-600"
+                aria-label={t('clarification.desk.answered')}
+              />
+            ) : null}
+          </span>
+        </div>
+        <p className="mt-0.5 line-clamp-2 text-sm text-muted-foreground">
+          {c.content}
+        </p>
+        {(c.claimed_by != null || (last && !waiting && isQuestion)) && (
+          <div className="mt-1 flex items-center gap-2 text-[11px] text-muted-foreground">
+            {c.claimed_by != null && (
+              <span
+                className={cn(
+                  'inline-flex items-center gap-1 rounded px-1 py-0.5',
+                  c.claimed_by === viewerId
+                    ? 'bg-primary/10 text-primary'
+                    : 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300',
+                )}
+              >
+                <Hand className="h-3 w-3" />
+                {c.claimed_by === viewerId
+                  ? t('clarification.desk.claimedByYou')
+                  : t('clarification.desk.claimedBy', {
+                      name: c.claimed_by_name ?? '',
+                    })}
+              </span>
+            )}
+            {last && !waiting && isQuestion && (
+              <span className="truncate">
+                {t('clarification.desk.lastAnswer', {
+                  name: last.author_name,
+                  text: last.content,
+                })}
+              </span>
+            )}
+          </div>
+        )}
+      </button>
+    </li>
+  );
+}
