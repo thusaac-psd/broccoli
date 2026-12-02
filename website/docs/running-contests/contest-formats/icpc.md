@@ -19,8 +19,8 @@ attempt and compile errors free.
 
 Upgrading changes contests that never saved these settings: they get a public
 live board with the last hour frozen. To keep a private board or no freeze,
-save `public_standings` or `freeze_minutes` on the contest. A contest of 60
-minutes or less is frozen from the start unless it saves a shorter freeze.
+save `public_standings` or `freeze_minutes` on the contest. The default freeze
+applies only to a contest longer than an hour; a saved one applies as set.
 
 :::
 

@@ -27,6 +27,39 @@ pub struct ContestConfig {
     /// its own verdicts in its submission list. Organizers (contest:manage)
     /// always see the real board; the board unfreezes for everyone once revealed.
     pub freeze_minutes: i32,
+
+    /// Whether the contest saved `freeze_minutes`, rather than reading the
+    /// schema's default ([`ContestConfig::freeze_minutes_for`]).
+    #[serde(skip)]
+    pub freeze_minutes_saved: bool,
+}
+
+impl ContestConfig {
+    /// The contest's config, knowing which of its freeze settings it saved.
+    pub fn load(
+        host: &broccoli_server_sdk::Host,
+        contest_id: i32,
+    ) -> Result<Self, broccoli_server_sdk::error::SdkError> {
+        let result = host.config.get_contest(contest_id, "contest")?;
+        let mut config: Self = result.parse()?;
+        config.freeze_minutes_saved = result
+            .stored
+            .as_ref()
+            .is_some_and(|stored| stored.get("freeze_minutes").is_some());
+        Ok(config)
+    }
+
+    /// The freeze, in minutes, of a contest lasting `duration_ms`. A saved
+    /// `freeze_minutes` stands as set. The schema's default applies only to
+    /// a contest longer than it: one it would cover whole has no freeze, so
+    /// a short round that never saved a freeze keeps a live board.
+    pub fn freeze_minutes_for(&self, duration_ms: i64) -> i32 {
+        if !self.freeze_minutes_saved && i64::from(self.freeze_minutes) * 60_000 >= duration_ms {
+            0
+        } else {
+            self.freeze_minutes
+        }
+    }
 }
 
 /// The freeze-gating decision for one viewer, computed purely (no DB/host) so it
@@ -195,6 +228,39 @@ mod tests {
         assert!(!config.count_compile_error);
         assert!(config.public_standings);
         assert_eq!(config.freeze_minutes, 60);
+    }
+
+    fn loaded(stored: Option<serde_json::Value>) -> ContestConfig {
+        let host = broccoli_server_sdk::Host::mock();
+        if let Some(stored) = stored {
+            host.config.seed("contest", "2", "contest", stored);
+        }
+        ContestConfig::load(&host, 2).unwrap()
+    }
+
+    /// The default hour of freeze applies only to a contest longer than an
+    /// hour: on a shorter one it would freeze the whole contest, so a short
+    /// practice round that never saved a freeze has a live board.
+    #[test]
+    fn the_default_freeze_applies_only_to_a_contest_longer_than_it() {
+        let config = loaded(None);
+        assert_eq!(config.freeze_minutes_for(300 * 60_000), 60);
+        assert_eq!(config.freeze_minutes_for(61 * 60_000), 60);
+        assert_eq!(config.freeze_minutes_for(60 * 60_000), 0);
+        assert_eq!(config.freeze_minutes_for(45 * 60_000), 0);
+        let other_fields_only = loaded(Some(serde_json::json!({"penalty_minutes": 10})));
+        assert_eq!(other_fields_only.freeze_minutes_for(45 * 60_000), 0);
+    }
+
+    /// A saved freeze is honoured exactly as set, even one that covers the
+    /// whole contest.
+    #[test]
+    fn a_saved_freeze_is_honoured_as_set() {
+        let hour = loaded(Some(serde_json::json!({"freeze_minutes": 60})));
+        assert_eq!(hour.freeze_minutes_for(45 * 60_000), 60);
+        assert_eq!(hour.freeze_minutes_for(300 * 60_000), 60);
+        let none = loaded(Some(serde_json::json!({"freeze_minutes": 0})));
+        assert_eq!(none.freeze_minutes_for(300 * 60_000), 0);
     }
 
     #[test]
