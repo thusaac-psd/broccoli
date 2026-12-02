@@ -1,4 +1,5 @@
 import { expect, mockApi, numberedPage, problem, test } from './api';
+import plugin from './fixture-plugin.json' with { type: 'json' };
 
 // The problem library narrows by visibility and acts on the problems picked:
 // a bulk delete says how many it takes before it runs, and names each
@@ -145,4 +146,78 @@ test('users filter by role and take a role together, never the admin themselves'
   expect(changed).toEqual([
     { user_ids: [2], role: 'problem_setter', action: 'add' },
   ]);
+});
+
+// The plugin list narrows by name and status, and enables the plugins picked
+// one after another, saying how many it changed and which it could not.
+test('plugins filter by name and status and enable picked plugins together', async ({
+  page,
+}) => {
+  await mockApi(page, 'admin');
+  const fleet = (state: string) => ({ ...plugin.fleet, state });
+  await page.route('**/api/v1/admin/plugins', (route) =>
+    route.fulfill({
+      json: [
+        {
+          ...plugin,
+          id: 'zeta-tools',
+          name: 'Zeta Toolkit',
+          config_schemas: [],
+        },
+        {
+          ...plugin,
+          id: 'theta-checks',
+          name: 'Theta Checks',
+          enabled: false,
+          fleet: fleet('disabled'),
+          config_schemas: [],
+        },
+        {
+          ...plugin,
+          id: 'omega-lang',
+          name: 'Omega Language',
+          enabled: false,
+          fleet: fleet('disabled'),
+          config_schemas: [],
+        },
+      ],
+    }),
+  );
+  const enabled: string[] = [];
+  await page.route(/\/api\/v1\/admin\/plugins\/([a-z-]+)\/enable$/, (route) => {
+    const id = /plugins\/([a-z-]+)\/enable/.exec(route.request().url())![1];
+    enabled.push(id);
+    return id === 'omega-lang'
+      ? route.fulfill({
+          status: 409,
+          json: {
+            code: 'CONFLICT',
+            message: 'Its files are missing on a server',
+          },
+        })
+      : route.fulfill({ json: { id, enabled: true } });
+  });
+
+  await page.goto('/admin/plugins');
+  await page
+    .getByRole('searchbox', { name: 'Search by name or ID' })
+    .fill('toolkit');
+  await expect(page.getByLabel('Select Zeta Toolkit')).toBeVisible();
+  await expect(page.getByLabel('Select Theta Checks')).toBeHidden();
+  await page.getByRole('button', { name: 'Clear filters' }).click();
+  await page.getByRole('button', { name: 'Any status' }).click();
+  await page.getByRole('menuitem', { name: 'Disabled' }).click();
+  await expect(page).toHaveURL(/status=disabled/);
+  await expect(page.getByLabel('Select Zeta Toolkit')).toBeHidden();
+
+  await page.getByLabel('Select Theta Checks').check();
+  await page.getByLabel('Select Omega Language').check();
+  const bar = page.getByRole('region', { name: 'Selection' });
+  await bar.getByRole('button', { name: 'Enable 2' }).click();
+  await expect(page.getByText('Enabled 1 plugin.')).toBeVisible();
+  await expect(
+    page.getByText('1 plugin could not be changed: Omega Language ('),
+  ).toBeVisible();
+  expect(enabled).toEqual(['theta-checks', 'omega-lang']);
+  await expect(bar).toContainText('1 selected');
 });
