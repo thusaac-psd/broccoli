@@ -11,7 +11,7 @@ pub struct Migration;
 
 impl MigrationName for Migration {
     fn name(&self) -> &str {
-        "m0032_contest_solves_index"
+        "m0030_contest_solves_index"
     }
 }
 

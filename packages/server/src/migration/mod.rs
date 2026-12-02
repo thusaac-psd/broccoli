@@ -60,8 +60,8 @@ mod m0025_plugin_governs_declarations;
 mod m0026_task_cache_removed;
 mod m0027_apply_when_final;
 mod m0028_submission_contest_index;
-mod m0031_participant_seats;
-mod m0032_contest_solves_index;
+mod m0029_participant_seats;
+mod m0030_contest_solves_index;
 
 pub use m0001_baseline::{PLUGIN_READABLE, PLUGIN_READABLE_COLUMNS};
 
@@ -221,8 +221,8 @@ impl MigratorTrait for Migrator {
             Box::new(m0026_task_cache_removed::Migration),
             Box::new(m0027_apply_when_final::Migration),
             Box::new(m0028_submission_contest_index::Migration),
-            Box::new(m0031_participant_seats::Migration),
-            Box::new(m0032_contest_solves_index::Migration),
+            Box::new(m0029_participant_seats::Migration),
+            Box::new(m0030_contest_solves_index::Migration),
         ]
     }
 }
