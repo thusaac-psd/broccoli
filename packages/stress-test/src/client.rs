@@ -7,7 +7,6 @@ use serde::{Serialize, de::DeserializeOwned};
 use tokio::sync::RwLock;
 use uuid::Uuid;
 
-use crate::dto::SubmissionStatus;
 use crate::dto::{
     AddContestProblemRequest, BulkAddParticipantsRequest, BulkAddParticipantsResponse,
     ContestProblemResponse, ContestResponse, CreateContestRequest, CreateProblemRequest,
@@ -15,10 +14,70 @@ use crate::dto::{
     ProblemResponse, RegistriesResponse, RunCodeRequest, SubmissionResponse, TestCaseListItem,
     TestCaseResponse,
 };
+use crate::dto::{SubmissionStatus, Withheld};
 use crate::error::{StressError, StressResult};
 
 /// How often the `wait_for_*` helpers re-fetch a pending submission or code run.
 pub const TERMINAL_POLL_INTERVAL: Duration = Duration::from_millis(200);
+
+/// How often a pending submission is polled, while it is judged and while a
+/// plugin outage withholds its outcome.
+#[derive(Debug, Clone, Copy)]
+pub struct Pace {
+    pub judging: Duration,
+    pub outage: Duration,
+}
+
+impl Pace {
+    /// The pace of the run's own checks: [`TERMINAL_POLL_INTERVAL`] throughout.
+    pub const CHECK: Pace = Pace {
+        judging: TERMINAL_POLL_INTERVAL,
+        outage: TERMINAL_POLL_INTERVAL,
+    };
+
+    /// The web app's pace on a contestant's open submission (the web SDK's
+    /// `JUDGING_POLL_MS` and `PLUGIN_OUTAGE_POLL_MS`), so a modeled contestant
+    /// asks the server as often as a real one.
+    pub const CONTESTANT: Pace = Pace {
+        judging: Duration::from_secs(1),
+        outage: Duration::from_secs(30),
+    };
+}
+
+/// How many times a request the server answers busy (503, with
+/// `Retry-After`) is sent again, as the web app retries a busy query.
+pub const BUSY_RETRIES: u32 = 6;
+
+/// The wait before resending a busy request whose answer names none.
+const BUSY_WAIT: Duration = Duration::from_secs(1);
+
+/// The server's back-pressure the clients sharing it met: every busy answer
+/// a request was resent after, and every poll that found a submission's
+/// outcome withheld because a plugin could not decide on it.
+#[derive(Debug, Default)]
+pub struct Meter {
+    pub busy_retries: AtomicU64,
+    pub outage_polls: AtomicU64,
+}
+
+impl Meter {
+    pub fn busy_retries(&self) -> u64 {
+        self.busy_retries.load(Ordering::Relaxed)
+    }
+
+    pub fn outage_polls(&self) -> u64 {
+        self.outage_polls.load(Ordering::Relaxed)
+    }
+}
+
+/// What one poll of a pending resource read.
+enum Polled {
+    Status(SubmissionStatus),
+    /// Withheld while a plugin cannot decide on it: the poll goes on.
+    Outage(String),
+    /// Withheld from this client for good, or for longer than a run waits.
+    Withheld,
+}
 
 #[derive(Debug, Clone)]
 pub enum AuthCreds {
@@ -34,6 +93,7 @@ struct Inner {
     token: RwLock<String>,
     run_id: String,
     request_seq: AtomicU64,
+    meter: Arc<Meter>,
 }
 
 #[derive(Debug, Clone)]
@@ -48,6 +108,17 @@ impl Client {
         base_url: String,
         creds: AuthCreds,
         run_id: String,
+    ) -> StressResult<Self> {
+        Self::new_with_meter(base_url, creds, run_id, Arc::default()).await
+    }
+
+    /// A client counting the back-pressure it meets into `meter`, which
+    /// other clients may share.
+    pub async fn new_with_meter(
+        base_url: String,
+        creds: AuthCreds,
+        run_id: String,
+        meter: Arc<Meter>,
     ) -> StressResult<Self> {
         let http = reqwest::Client::builder()
             .build()
@@ -65,6 +136,7 @@ impl Client {
             token: RwLock::new(initial_token),
             run_id,
             request_seq: AtomicU64::new(0),
+            meter,
         }));
 
         if matches!(client.0.creds, AuthCreds::UsernamePassword { .. }) {
@@ -80,6 +152,10 @@ impl Client {
 
     pub fn base_url(&self) -> &str {
         &self.0.base_url
+    }
+
+    pub fn meter(&self) -> &Arc<Meter> {
+        &self.0.meter
     }
 
     pub fn supports_login_probe(&self) -> bool {
@@ -389,19 +465,37 @@ impl Client {
     }
 
     /// Poll a submission until it reaches a terminal status, and return it
-    /// with that status. A submission whose outcome is withheld from this
-    /// client never shows one, so it fails at once.
+    /// with that status. A submission whose outcome a plugin cannot decide on
+    /// right now is polled on; one withheld from this client otherwise never
+    /// shows a status, so it fails at once.
     pub async fn wait_for_submission(
         &self,
         id: i32,
         timeout: Duration,
     ) -> StressResult<(SubmissionStatus, SubmissionResponse)> {
+        self.wait_for_submission_at(id, timeout, Pace::CHECK).await
+    }
+
+    /// [`Self::wait_for_submission`], polling at `pace`.
+    pub async fn wait_for_submission_at(
+        &self,
+        id: i32,
+        timeout: Duration,
+        pace: Pace,
+    ) -> StressResult<(SubmissionStatus, SubmissionResponse)> {
         self.wait_until_terminal(
             "submission",
             id,
             timeout,
+            pace,
             || self.get_submission(id),
-            |s| s.status.as_ref(),
+            |s| match (s.status, &s.withheld) {
+                (Some(status), _) => Polled::Status(status),
+                (None, Some(Withheld::PluginOutage { outage })) => {
+                    Polled::Outage(format!("{outage:?}"))
+                }
+                (None, _) => Polled::Withheld,
+            },
         )
         .await
     }
@@ -416,8 +510,9 @@ impl Client {
             "code run",
             id,
             timeout,
+            Pace::CHECK,
             || self.get_code_run(id),
-            |r| Some(&r.status),
+            |r| Polled::Status(r.status),
         )
         .await
         .map(|(_, run)| run)
@@ -430,8 +525,9 @@ impl Client {
         what: &str,
         id: i32,
         timeout: Duration,
+        pace: Pace,
         fetch: impl Fn() -> F,
-        status: impl Fn(&T) -> Option<&SubmissionStatus>,
+        status: impl Fn(&T) -> Polled,
     ) -> StressResult<(SubmissionStatus, T)>
     where
         F: std::future::Future<Output = StressResult<T>>,
@@ -439,20 +535,25 @@ impl Client {
         let deadline = Instant::now() + timeout;
         loop {
             let value = fetch().await?;
-            let Some(last) = status(&value).copied() else {
-                return Err(StressError::Other(anyhow::anyhow!(
-                    "{what} {id}'s outcome is withheld from this client"
-                )));
+            let (last, wait) = match status(&value) {
+                Polled::Status(last) if last.is_terminal() => return Ok((last, value)),
+                Polled::Status(last) => (format!("{last:?}"), pace.judging),
+                Polled::Outage(outage) => {
+                    self.0.meter.outage_polls.fetch_add(1, Ordering::Relaxed);
+                    (format!("withheld, {outage}"), pace.outage)
+                }
+                Polled::Withheld => {
+                    return Err(StressError::Other(anyhow::anyhow!(
+                        "{what} {id}'s outcome is withheld from this client"
+                    )));
+                }
             };
-            if last.is_terminal() {
-                return Ok((last, value));
-            }
             if Instant::now() >= deadline {
                 return Err(StressError::Other(anyhow::anyhow!(
-                    "{what} {id} did not reach a terminal status within {timeout:?} (last status = {last:?})"
+                    "{what} {id} did not reach a terminal status within {timeout:?} (last status = {last})"
                 )));
             }
-            tokio::time::sleep(TERMINAL_POLL_INTERVAL).await;
+            tokio::time::sleep(wait).await;
         }
     }
 
@@ -510,6 +611,99 @@ impl Client {
         };
 
         decode_unit(resp).await
+    }
+
+    /// POSTs the multipart form `form` builds to `path` and decodes the
+    /// JSON answer, logging in again once on a 401.
+    async fn post_multipart<R: DeserializeOwned>(
+        &self,
+        path: &str,
+        form: impl Fn() -> multipart::Form,
+    ) -> StressResult<R> {
+        let url = format!("{}{path}", self.0.base_url);
+        let send_once = |token: String| {
+            let request = self
+                .instrument_request(self.0.http.post(&url))
+                .bearer_auth(token)
+                .multipart(form());
+            async move { request.send().await.map_err(StressError::Network) }
+        };
+        let resp = send_once(self.token_snapshot().await).await?;
+        let resp = if resp.status() == StatusCode::UNAUTHORIZED && self.can_relogin() {
+            self.login().await?;
+            send_once(self.token_snapshot().await).await?
+        } else {
+            resp
+        };
+        decode_json(resp).await
+    }
+
+    /// Uploads `content` as a blob a plugin config refers to, returning
+    /// the name and content hash the server stored it under.
+    pub async fn upload_config_blob(
+        &self,
+        filename: &str,
+        content: &[u8],
+    ) -> StressResult<(String, String)> {
+        #[derive(serde::Deserialize)]
+        struct Uploaded {
+            filename: String,
+            content_hash: String,
+        }
+        let uploaded: Uploaded = self
+            .post_multipart("/api/v1/config/upload", || {
+                multipart::Form::new().part(
+                    "file",
+                    multipart::Part::bytes(content.to_vec()).file_name(filename.to_string()),
+                )
+            })
+            .await?;
+        Ok((uploaded.filename, uploaded.content_hash))
+    }
+
+    /// Adds `content` as a file every submission to `problem_id` in
+    /// `language` is judged with.
+    pub async fn upload_additional_file(
+        &self,
+        problem_id: i32,
+        language: &str,
+        filename: &str,
+        content: &[u8],
+    ) -> StressResult<()> {
+        let _: serde_json::Value = self
+            .post_multipart(
+                &format!("/api/v1/problems/{problem_id}/additional-files"),
+                || {
+                    multipart::Form::new()
+                        .part(
+                            "file",
+                            multipart::Part::bytes(content.to_vec())
+                                .file_name(filename.to_string()),
+                        )
+                        .text("language", language.to_string())
+                },
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Writes plugin config `value` at `scope_path` (such as
+    /// `/api/v1/problems/7`) for `plugin`'s `namespace`.
+    pub async fn put_config(
+        &self,
+        scope_path: &str,
+        plugin: &str,
+        namespace: &str,
+        value: &serde_json::Value,
+    ) -> StressResult<()> {
+        let _: serde_json::Value = self
+            .send_json_with_retry(
+                reqwest::Method::PUT,
+                &format!("{scope_path}/config/{plugin}/{namespace}"),
+                Some(&serde_json::json!({ "config": value })),
+            )
+            .await?;
+        Ok(())
     }
 
     pub async fn disable_plugin(&self, plugin_id: &str) -> StressResult<()> {
@@ -590,17 +784,46 @@ impl Client {
             req.send().await.map_err(StressError::Network)
         };
 
-        let token = self.token_snapshot().await;
-        let resp = send_once(token).await?;
-
-        if resp.status() == StatusCode::UNAUTHORIZED && self.can_relogin() {
-            self.login().await?;
-            let new_token = self.token_snapshot().await;
-            send_once(new_token).await
-        } else {
-            Ok(resp)
+        // A read is sent again once when its connection fails, as the web app
+        // retries a query that lost its connection: a kept-alive connection
+        // the server closes as the request goes out fails that way.
+        let send = async |token: String| -> StressResult<reqwest::Response> {
+            match send_once(token.clone()).await {
+                Err(StressError::Network(_)) if method == reqwest::Method::GET => {
+                    send_once(token).await
+                }
+                sent => sent,
+            }
+        };
+        let mut busy = 0;
+        loop {
+            let token = self.token_snapshot().await;
+            let mut resp = send(token).await?;
+            if resp.status() == StatusCode::UNAUTHORIZED && self.can_relogin() {
+                self.login().await?;
+                let new_token = self.token_snapshot().await;
+                resp = send(new_token).await?;
+            }
+            if resp.status() != StatusCode::SERVICE_UNAVAILABLE || busy == BUSY_RETRIES {
+                return Ok(resp);
+            }
+            busy += 1;
+            self.0.meter.busy_retries.fetch_add(1, Ordering::Relaxed);
+            tokio::time::sleep(retry_after(&resp).unwrap_or(BUSY_WAIT)).await;
         }
     }
+}
+
+/// The wait a busy answer's `Retry-After` names, in whole seconds.
+fn retry_after(resp: &reqwest::Response) -> Option<Duration> {
+    resp.headers()
+        .get(reqwest::header::RETRY_AFTER)?
+        .to_str()
+        .ok()?
+        .trim()
+        .parse::<u64>()
+        .ok()
+        .map(Duration::from_secs)
 }
 
 async fn drain_error(resp: reqwest::Response) -> StressError {
@@ -661,10 +884,162 @@ async fn decode_bytes(resp: reqwest::Response) -> StressResult<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{client_with_login, contest_json, login_body};
+    use crate::dto::Verdict;
+    use crate::test_support::{client_with_login, contest_json, login_body, submission_json};
     use serde_json::json;
     use wiremock::matchers::{body_partial_json, header, header_exists, method, path};
     use wiremock::{Mock, MockServer, Request, ResponseTemplate};
+
+    fn busy() -> ResponseTemplate {
+        ResponseTemplate::new(503)
+            .insert_header("retry-after", "0")
+            .set_body_json(json!({ "code": "PLUGIN_UNAVAILABLE", "message": "busy" }))
+    }
+
+    #[tokio::test]
+    async fn a_busy_answer_is_sent_again_after_its_retry_after_and_counted() {
+        let server = MockServer::start().await;
+        let client = client_with_login(&server, "tok").await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/submissions/7"))
+            .respond_with(busy())
+            .up_to_n_times(2)
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/submissions/7"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(submission_json(
+                7,
+                SubmissionStatus::Judged,
+                Some(Verdict::Accepted),
+            )))
+            .with_priority(2)
+            .mount(&server)
+            .await;
+
+        let submission = client.get_submission(7).await.expect("the third answer");
+        assert_eq!(submission.status, Some(SubmissionStatus::Judged));
+        assert_eq!(client.meter().busy_retries(), 2);
+    }
+
+    /// A server that drops its first connection unanswered and answers the
+    /// next with `body`.
+    async fn drops_the_first_connection(body: serde_json::Value) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let address = listener.local_addr().expect("address");
+        tokio::spawn(async move {
+            let (first, _) = listener.accept().await.expect("first connection");
+            drop(first);
+            let (mut second, _) = listener.accept().await.expect("second connection");
+            let mut request = [0u8; 4096];
+            let _ = second.read(&mut request).await;
+            let body = body.to_string();
+            let response = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            second.write_all(response.as_bytes()).await.expect("answer");
+        });
+        format!("http://{address}")
+    }
+
+    #[tokio::test]
+    async fn a_read_whose_connection_fails_is_sent_once_more() {
+        let url = drops_the_first_connection(submission_json(
+            7,
+            SubmissionStatus::Judged,
+            Some(Verdict::Accepted),
+        ))
+        .await;
+        let client = Client::new(url, AuthCreds::Token("tok".into()))
+            .await
+            .expect("client builds");
+        let submission = client
+            .get_submission(7)
+            .await
+            .expect("the second connection");
+        assert_eq!(submission.status, Some(SubmissionStatus::Judged));
+    }
+
+    #[tokio::test]
+    async fn a_request_busy_past_its_retries_fails_with_the_busy_answer() {
+        let server = MockServer::start().await;
+        let client = client_with_login(&server, "tok").await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/submissions/7"))
+            .respond_with(busy())
+            .expect(u64::from(BUSY_RETRIES) + 1)
+            .mount(&server)
+            .await;
+
+        let err = client.get_submission(7).await.expect_err("busy throughout");
+        assert!(
+            matches!(&err, StressError::Api { status: 503, code, .. } if code == "PLUGIN_UNAVAILABLE"),
+            "got: {err}"
+        );
+        assert_eq!(client.meter().busy_retries(), u64::from(BUSY_RETRIES));
+    }
+
+    #[tokio::test]
+    async fn a_submission_withheld_by_a_plugin_outage_is_polled_until_it_shows_its_status() {
+        let server = MockServer::start().await;
+        let client = client_with_login(&server, "tok").await;
+        let mut withheld = submission_json(7, SubmissionStatus::Judged, None);
+        withheld["status"] = json!(null);
+        withheld["withheld"] = json!({
+            "reason": "plugin_outage",
+            "outage": { "state": "disabled", "plugin_id": "beta" },
+        });
+        Mock::given(method("GET"))
+            .and(path("/api/v1/submissions/7"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(withheld))
+            .up_to_n_times(2)
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/submissions/7"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(submission_json(
+                7,
+                SubmissionStatus::Judged,
+                Some(Verdict::Accepted),
+            )))
+            .with_priority(2)
+            .mount(&server)
+            .await;
+
+        let (status, _) = client
+            .wait_for_submission(7, Duration::from_secs(30))
+            .await
+            .expect("the status once the plugin decides");
+        assert_eq!(status, SubmissionStatus::Judged);
+        assert_eq!(client.meter().outage_polls(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_submission_hidden_from_its_viewer_fails_at_once() {
+        let server = MockServer::start().await;
+        let client = client_with_login(&server, "tok").await;
+        let mut hidden = submission_json(7, SubmissionStatus::Judged, None);
+        hidden["status"] = json!(null);
+        hidden["withheld"] = json!({ "reason": "hidden" });
+        Mock::given(method("GET"))
+            .and(path("/api/v1/submissions/7"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(hidden))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let err = client
+            .wait_for_submission(7, Duration::from_secs(30))
+            .await
+            .expect_err("hidden for good");
+        assert!(err.to_string().contains("withheld"), "got: {err}");
+    }
 
     #[tokio::test]
     async fn login_uses_post_v1_auth_login_and_stores_token() {

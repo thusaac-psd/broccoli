@@ -9,3 +9,7 @@ workspace = "../.."
 
 [dependencies]
 test-support = { path = "../../packages/test-support" }
+
+[dev-dependencies]
+stress-test = { path = "../../packages/stress-test" }
+tokio.workspace = true

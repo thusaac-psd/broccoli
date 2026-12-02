@@ -4890,7 +4890,9 @@ dependencies = [
 name = "plugin-e2e-support"
 version = "0.0.0"
 dependencies = [
+ "stress-test",
  "test-support",
+ "tokio",
 ]
 
 [[package]]
@@ -6786,6 +6788,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sqlx",
+ "tempfile",
  "testcontainers",
  "testcontainers-modules",
  "thiserror 2.0.21",

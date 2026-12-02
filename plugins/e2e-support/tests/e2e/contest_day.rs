@@ -1,0 +1,246 @@
+use std::path::PathBuf;
+
+use plugin_e2e_support::{E2eTestApp, SandboxBackend, require_real_sandbox, stack_with};
+use stress_test::cli::AdminCreds;
+use stress_test::scenarios::ScenarioSet;
+use stress_test::workload::{Limits, Summary, WorkloadArgs, execute};
+
+/// The plugins the contest day's identifiers name beyond the stack.
+const DAY_PLUGINS: &[&str] = &["ioi", "communication-evaluator"];
+
+/// The plugins the batch-only scenarios' identifiers name beyond the stack.
+const BATCH_PLUGINS: &[&str] = &["ioi"];
+
+/// In-process workers judging at once.
+const WORKERS: usize = 4;
+
+fn scenario_dir(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("scenarios")
+        .join(name)
+}
+
+/// The scenario is the contest day it describes: seven problems with 360
+/// tests, two of them communication problems whose managers are uploaded
+/// blobs their config names, two contests of 5,000 contestants each, and
+/// bursts at the start and in the last hour.
+#[test]
+fn the_scenario_is_a_whole_contest_day() {
+    let set = ScenarioSet::load(&scenario_dir("contest-day")).expect("the scenario loads");
+    assert_eq!(set.problems.len(), 7);
+    assert_eq!(
+        set.problems.iter().map(|p| p.tests.len()).sum::<usize>(),
+        360
+    );
+    let largest = set
+        .problems
+        .iter()
+        .flat_map(|p| p.tests)
+        .map(|t| t.input.len())
+        .max()
+        .unwrap_or(0);
+    assert!(largest > 2_000_000, "largest input {largest} bytes");
+
+    let communication: Vec<_> = set
+        .problems
+        .iter()
+        .filter(|p| p.problem_type == Some("communication"))
+        .collect();
+    assert_eq!(communication.len(), 2);
+    for problem in communication {
+        assert!(
+            !problem.uploads.is_empty(),
+            "{} uploads its manager",
+            problem.id
+        );
+        assert!(
+            problem
+                .configs
+                .iter()
+                .any(|c| c.value.to_string().contains("{{upload.manager}}")),
+            "{} names its manager by its upload",
+            problem.id
+        );
+    }
+
+    assert_eq!(set.contests.len(), 2);
+    assert!(set.contests.iter().all(|c| c.contestants == 5000));
+    let arrivals = set.arrivals.expect("the scenario declares arrivals");
+    let rate = |t: f64| {
+        arrivals
+            .phases
+            .iter()
+            .find(|p| t < p.until_s)
+            .map(|p| p.rate)
+    };
+    let middle = rate(7200.0).expect("a middle phase");
+    assert!(rate(0.0).expect("an opening phase") > middle);
+    assert!(rate(arrivals.duration_s() - 1.0).expect("a last phase") > middle);
+}
+
+/// The batch day is the contest day without its communication problems: the
+/// same batch problems, tests and solutions, contestants and arrivals.
+#[test]
+fn the_batch_day_is_the_contest_day_without_its_communication_problems() {
+    let day = ScenarioSet::load(&scenario_dir("contest-day")).expect("the day loads");
+    let batch = ScenarioSet::load(&scenario_dir("contest-day-batch")).expect("the batch day loads");
+    let batch_of_day: Vec<_> = day
+        .problems
+        .iter()
+        .filter(|p| p.problem_type != Some("communication"))
+        .collect();
+    assert_eq!(batch.problems.len(), batch_of_day.len());
+    for (a, b) in batch.problems.iter().zip(batch_of_day) {
+        assert_eq!(
+            (a.id, a.problem_type, a.tests),
+            (b.id, b.problem_type, b.tests)
+        );
+        let ids = |set: &ScenarioSet, id| -> Vec<_> {
+            set.solutions_of(id).iter().map(|c| c.id).collect()
+        };
+        assert_eq!(ids(&batch, a.id), ids(&day, b.id));
+    }
+    let contestants =
+        |set: &ScenarioSet| -> Vec<u32> { set.contests.iter().map(|c| c.contestants).collect() };
+    assert_eq!(contestants(&batch), contestants(&day));
+    let (a, b) = (
+        batch.arrivals.expect("arrivals"),
+        day.arrivals.expect("arrivals"),
+    );
+    assert_eq!(a.total(), b.total());
+}
+
+/// The smoke day is small enough for a release check: a few hundred arrivals
+/// of small tests.
+#[test]
+fn the_smoke_day_is_minutes_of_judging() {
+    let set = ScenarioSet::load(&scenario_dir("smoke")).expect("the smoke day loads");
+    let arrivals = set.arrivals.expect("the smoke day declares arrivals");
+    assert!(arrivals.total() <= 300, "{} arrivals", arrivals.total());
+    let largest = set
+        .problems
+        .iter()
+        .flat_map(|p| p.tests)
+        .map(|t| t.input.len())
+        .max()
+        .unwrap_or(0);
+    assert!(largest < 100_000, "largest input {largest} bytes");
+}
+
+/// The verdicts the sandbox does not give reliably: the mock enforces only
+/// a step's wall-clock limit, so a solution meant to exceed a limit may
+/// finish on it, and one meant to finish may run out of wall time on a busy
+/// machine.
+fn unreliable() -> Vec<String> {
+    match SandboxBackend::from_env() {
+        SandboxBackend::Isolate => Vec::new(),
+        _ => vec!["TimeLimitExceeded".into(), "MemoryLimitExceeded".into()],
+    }
+}
+
+async fn run(scenario: &str, plugins: &[&str], limits: Limits) -> Summary {
+    let app = E2eTestApp::start(
+        stack_with(plugins)
+            .workers(vec![E2eTestApp::platform_tools_dir(); WORKERS])
+            .db_pool(64),
+    )
+    .await;
+    let token = app
+        .create_user_with_role("contest_day_admin", "contest-day-password", "admin")
+        .await;
+    let summary = execute(WorkloadArgs {
+        url: app.base_url.clone(),
+        admin: AdminCreds {
+            admin_token: Some(token),
+            admin_username: None,
+            admin_password: None,
+        },
+        scenario: scenario_dir(scenario),
+        time_scale: 0.0,
+        seed: None,
+        concurrency: 16,
+        per_job_timeout: 300,
+        keep_fixtures: false,
+        out: None,
+        limits,
+    })
+    .await
+    .expect("the workload runs");
+    app.judging_idle().await;
+    assert!(
+        summary.mismatched + summary.errors == 0,
+        "{} mismatched, {} errors:\n{}",
+        summary.mismatched,
+        summary.errors,
+        summary.failures.join("\n")
+    );
+    summary
+}
+
+/// A cut of the day on any sandbox: a few contestants per contest and a few
+/// hundred of the arrivals, tolerating the verdicts the sandbox does not
+/// give reliably.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cut_of_the_day_gets_every_expected_verdict() {
+    let summary = run(
+        "contest-day",
+        DAY_PLUGINS,
+        Limits {
+            max_contestants: Some(20),
+            max_arrivals: Some(300),
+            unreliable: unreliable(),
+        },
+    )
+    .await;
+    assert!(summary.submitted > 0 && summary.submitted <= 300);
+}
+
+/// The same cut of the batch day.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cut_of_the_batch_day_gets_every_expected_verdict() {
+    let summary = run(
+        "contest-day-batch",
+        BATCH_PLUGINS,
+        Limits {
+            max_contestants: Some(20),
+            max_arrivals: Some(300),
+            unreliable: unreliable(),
+        },
+    )
+    .await;
+    assert!(summary.submitted > 0 && summary.submitted <= 300);
+}
+
+/// The whole smoke day.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_smoke_day_gets_every_expected_verdict() {
+    let summary = run(
+        "smoke",
+        BATCH_PLUGINS,
+        Limits {
+            max_contestants: None,
+            max_arrivals: None,
+            unreliable: unreliable(),
+        },
+    )
+    .await;
+    assert!(summary.submitted > 0);
+}
+
+/// The same cut with every solution, time limits included, on isolate.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "judges on isolate; the sandbox CI job runs it"]
+async fn a_cut_of_the_day_gets_every_expected_verdict_on_isolate() {
+    require_real_sandbox();
+    let summary = run(
+        "contest-day",
+        DAY_PLUGINS,
+        Limits {
+            max_contestants: Some(20),
+            max_arrivals: Some(300),
+            unreliable: Vec::new(),
+        },
+    )
+    .await;
+    assert!(summary.submitted > 0 && summary.submitted <= 300);
+}

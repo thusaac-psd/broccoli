@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Lists the plugins' end-to-end test crates: the root workspace members under
-# `plugins/<plugin>/e2e`, read from `cargo metadata`, so a new plugin's crate is
+# `plugins/<plugin>/e2e` and `plugins/e2e-support`, whose tests run the
+# shipped plugins together, read from `cargo metadata`, so a new plugin's crate is
 # listed without editing anything. CI's plugin e2e shards run them and the
 # Rust job's workspace test excludes them, both from this one list, so no crate
 # is left out of either.
@@ -20,7 +21,8 @@ cd "${ROOT_DIR}"
 names="$(cargo metadata --no-deps --format-version 1 --locked |
   jq -r --arg root "${ROOT_DIR}/plugins/" '
     .packages[]
-    | select(.manifest_path | startswith($root) and endswith("/e2e/Cargo.toml"))
+    | select(.manifest_path | startswith($root)
+        and (endswith("/e2e/Cargo.toml") or endswith("/e2e-support/Cargo.toml")))
     | .name' | sort)"
 
 if [[ -z "${names}" ]]; then
