@@ -439,6 +439,47 @@ pub fn participant_window(
     }
 }
 
+/// Whether everything `contest`'s type times follows the contest clock, so
+/// a pause moves it: true for a contest with no type, and otherwise what the
+/// type's plugin declared (`ContestTypeHandlers::follows_contest_clock`). A
+/// type that keeps wall-clock deadlines of its own would let a pause decide
+/// its outcomes. A type no plugin has registered here (its plugin is down or
+/// not loaded) may be one of those, so it is refused too.
+pub async fn follows_contest_clock(
+    state: &crate::state::AppState,
+    contest: &contest::Model,
+) -> bool {
+    let Some(contest_type) = contest.contest_type.as_deref() else {
+        return true;
+    };
+    state
+        .registries
+        .contest_type_registry
+        .read()
+        .await
+        .get(contest_type)
+        .is_some_and(|handlers| handlers.follows_contest_clock)
+}
+
+/// Moves `contest_id`'s `updated_at` to `now`, inside the caller's
+/// transaction, so every view cached from the contest's state digest turns
+/// over.
+pub async fn touch_contest<C: sea_orm::ConnectionTrait>(
+    db: &C,
+    contest_id: i32,
+    now: DateTime<Utc>,
+) -> Result<(), AppError> {
+    contest::Entity::update_many()
+        .col_expr(
+            contest::Column::UpdatedAt,
+            sea_orm::prelude::Expr::value(now),
+        )
+        .filter(contest::Column::Id.eq(contest_id))
+        .exec(db)
+        .await?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use chrono::{Duration, TimeZone};

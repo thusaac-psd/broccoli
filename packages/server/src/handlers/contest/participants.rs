@@ -669,14 +669,7 @@ pub async fn set_start_offset(
         let cu = active.update(&txn).await?;
         // The contest's state digest reads `updated_at`, so every view
         // cached from the contest turns over with the offset.
-        crate::entity::contest::Entity::update_many()
-            .col_expr(
-                crate::entity::contest::Column::UpdatedAt,
-                Expr::value(state.clock.now()),
-            )
-            .filter(crate::entity::contest::Column::Id.eq(contest_id))
-            .exec(&txn)
-            .await?;
+        crate::utils::contest::touch_contest(&txn, contest_id, state.clock.now()).await?;
         cu
     };
     txn.commit().await?;
