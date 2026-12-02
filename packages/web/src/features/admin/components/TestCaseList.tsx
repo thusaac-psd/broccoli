@@ -15,7 +15,7 @@ import {
   useQueryClient,
 } from '@tanstack/react-query';
 import { Pencil, Plus, Search, Trash2, Upload } from 'lucide-react';
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { toast } from 'sonner';
 
 import { TestCaseBulkUploadDialog } from '@/features/admin/components/TestCaseBulkUploadDialog';
@@ -43,9 +43,16 @@ export function TestCaseList({ problemId }: { problemId: number }) {
   const [bulkUploadOpen, setBulkUploadOpen] = useState(false);
   const [editingId, setEditingId] = useState<number | undefined>();
 
-  const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
   const query = useDebouncedValue(search.trim(), 300);
+  // The page belongs to the search it was chosen in: a new search starts on
+  // the first page.
+  const [paging, setPaging] = useState({ query, page: 1 });
+  const page = paging.query === query ? paging.page : 1;
+  const setPage = useCallback(
+    (next: number) => setPaging({ query, page: next }),
+    [query],
+  );
 
   const testCasesQuery = useQuery({
     queryKey: [...testCasesQueryKey(problemId), { page, query }],
@@ -98,10 +105,7 @@ export function TestCaseList({ problemId }: { problemId: number }) {
           <Input
             type="search"
             value={search}
-            onChange={(event) => {
-              setSearch(event.target.value);
-              setPage(1);
-            }}
+            onChange={(event) => setSearch(event.target.value)}
             placeholder={t('admin.testCases.search')}
             aria-label={t('admin.testCases.search')}
             className="h-8 pl-8 text-sm"
@@ -131,7 +135,7 @@ export function TestCaseList({ problemId }: { problemId: number }) {
             </div>
           }
           failure={t('admin.testCases.loadFailed')}
-          isEmpty={(result) => result.data.length === 0}
+          isEmpty={(result) => result.pagination.total === 0}
           empty={
             <div className="rounded-md border py-8 text-center text-sm text-muted-foreground">
               {query

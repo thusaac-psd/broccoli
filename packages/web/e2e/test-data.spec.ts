@@ -249,3 +249,57 @@ test('a problem with many test cases pages and searches them on the server', asy
     .fill('zzz');
   await expect(page.getByText('No test case matches “zzz”.')).toBeVisible();
 });
+
+// Deleting the only test case on the last page moves to the page before,
+// which still lists the rest.
+test('deleting the last test case on the last page goes back a page', async ({
+  page,
+}) => {
+  await mockApi(page, 'admin');
+  let all = Array.from({ length: 41 }, (_, i) => ({
+    ...TEST_CASE,
+    id: 100 + i,
+    label: `case-${i + 1}`,
+    position: i,
+  }));
+  await page.route('**/api/v1/problems/1/test-cases?**', (route) => {
+    const url = new URL(route.request().url());
+    const pageNo = Number(url.searchParams.get('page'));
+    const perPage = Number(url.searchParams.get('per_page'));
+    return route.fulfill({
+      json: {
+        data: all.slice((pageNo - 1) * perPage, pageNo * perPage),
+        pagination: {
+          page: pageNo,
+          per_page: perPage,
+          total: all.length,
+          total_pages: Math.ceil(all.length / perPage),
+        },
+      },
+    });
+  });
+  await page.route('**/api/v1/problems/1/test-cases/140?**', (route) => {
+    all = all.filter((tc) => tc.id !== 140);
+    return route.fulfill({ status: 204 });
+  });
+  await page.route('**/api/v1/problems/1/config/issues', (route) =>
+    route.fulfill({ json: [] }),
+  );
+  await page.goto('/problems/1');
+  await page.getByRole('button', { name: 'Edit' }).click();
+
+  const pager = page.getByRole('navigation', { name: 'Pagination' });
+  await pager.getByRole('button', { name: 'Next' }).click();
+  await pager.getByRole('button', { name: 'Next' }).click();
+  await expect(pager).toContainText('41–41 of 41');
+  await page.getByRole('button', { name: 'Delete' }).last().click();
+  await page
+    .getByRole('dialog')
+    .getByRole('button', { name: 'Delete' })
+    .click();
+
+  await expect(
+    page.getByRole('cell', { name: 'case-40', exact: true }),
+  ).toBeVisible();
+  await expect(pager).toContainText('21–40 of 40');
+});
