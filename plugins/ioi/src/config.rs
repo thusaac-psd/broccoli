@@ -341,4 +341,36 @@ mod tests {
             .unwrap();
         assert!(empty.subtasks.is_empty());
     }
+
+    #[test]
+    fn a_problem_s_subtasks_hold_in_a_contest_that_sets_none_of_its_own() {
+        let host = Host::mock();
+        host.config.seed(
+            "problem",
+            "7",
+            "task",
+            json!({"subtasks": [{"name": "From problem", "test_cases": ["a"]}]}),
+        );
+        let task: TaskConfig = host
+            .config
+            .get_effective("task", 7, Some(3))
+            .unwrap()
+            .parse_config()
+            .unwrap();
+        assert_eq!(task.subtasks[0].name, "From problem");
+
+        host.config.seed(
+            "contest_problem",
+            "3:7",
+            "task",
+            json!({"subtasks": [{"name": "From contest", "test_cases": ["a"]}]}),
+        );
+        let task: TaskConfig = host
+            .config
+            .get_effective("task", 7, Some(3))
+            .unwrap()
+            .parse_config()
+            .unwrap();
+        assert_eq!(task.subtasks[0].name, "From contest");
+    }
 }
