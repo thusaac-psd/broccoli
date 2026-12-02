@@ -1,7 +1,7 @@
 //! Judging an administrator holds: for every problem, or for one problem.
 //!
 //! A hold stops the claim from taking the work it covers
-//! ([`held_judgement`], [`held_code_run`], read inline by the claim
+//! (`held_judgement`, `held_code_run`, read inline by the claim
 //! statement), so that work stays `Queued`, accepted and visibly waiting, and
 //! what is already in flight finishes. Releasing a hold wakes the claim fibers
 //! of every server in the same transaction, so held work is claimed at once,
