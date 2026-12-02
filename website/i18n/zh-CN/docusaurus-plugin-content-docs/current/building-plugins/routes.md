@@ -98,6 +98,8 @@ fn handle_submission_status(
 
 `RouteContest` 包含 `id`、`contest_type`、`is_public`、`participant`（调用者是否已报名）和 `phase`。`phase` 是服务器的 `ContestPhase`：`Unactivated`、`Upcoming`、`Running`、`Ended` 或 `Deactivated`。直接与其比较，或使用 `has_started()`、`has_ended()` 以及供排行榜使用的 `stage()`（`"before"`、`"during"`、`"after"`）。不要在自己的 SQL 中根据 `start_time` 和 `end_time` 计算阶段。
 
+`phase` 是整场比赛的阶段。它会保持 `Running`，直到最晚开始的选手结束，因此按时开始的选手可能已过了自己的结束时间，而阶段仍在进行中。选手为自己执行的操作（使用令牌、领取某样东西）还要按他自己的时间窗口把关：`contest::participant_clock(host, contest_id, user_id)?.within_window()`。
+
 在未声明 `contest` 的路由上调用 `req.contest()` 属于插件缺陷，请求会以内部错误失败。
 
 其他路径参数（例如对局 ID 或提交 ID）由插件自行通过 `req.param::<T>("name")` 读取。缺失或无法解析的值返回 `400 INVALID_PATH_PARAMETER`。
@@ -198,6 +200,7 @@ PluginHttpResponse::refuse(413, Refusal::TooManyPages, "too long")
 - `contest::participant_elapsed_ms_sql("c", "cu.start_offset_seconds", "s.created_at")` 是同一时间在选手自己计时上的值：组织者可以让选手延后开始，其时间从他自己的开始时间算起，只扣除他开始之后的暂停。
 - `contest::end_ms_sql("c", "NOW()")` 是比赛结束时刻（纪元毫秒）的 SQL 表达式，已顺延至今为止的每次暂停。凡是在比赛结束时关闭的东西，都与它比较。
 - `contest::participant_clock(host, contest_id, user_id)` 是某位选手从自己开始时间起的时钟；`clock.with_offset(ms)` 把比赛时钟换成延后 `ms` 毫秒开始的选手的时钟。
+- `time.settled_elapsed_ms()` 是此刻所有选手自己的计时都已经过的比赛时间，即当前比赛时间减去最大的延后开始时间。按比赛时间排名、而更晚开始的选手仍可能超过的结果（首杀），要等到它不晚于这个时间才显示。
 - `contest::closes_ms_sql("c", "NOW()")` 是比赛对最晚开始的选手结束的时刻，即 `end_ms_sql` 再加上最大的延后开始时间。凡是在还有人比赛时保持开放的东西，都与它比较。
 
 凡是放在选手时间上的东西（罚时、解题时间、比较先后、封榜划分），都放在选手自己的时钟上。延后开始的选手从自己的开始时间算起，只扣除他开始之后的暂停。

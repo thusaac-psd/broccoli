@@ -253,7 +253,7 @@
 'ioi.apiError.NOT_YOUR_SUBMISSION' = '该提交属于其他选手。'
 'ioi.apiError.SUBMISSION_NOT_IN_CONTEST' = '该提交属于其他比赛。'
 'ioi.apiError.SUBMISSION_NOT_JUDGED' = '只能对已评测的提交使用令牌。'
-'ioi.apiError.CONTEST_NOT_RUNNING' = '只能在比赛进行中使用令牌。'
+'ioi.apiError.CONTEST_NOT_RUNNING' = '只能在你的比赛时间内使用令牌。'
 'ioi.apiError.TOKENS_DISABLED' = '本场比赛没有令牌。'
 'ioi.apiError.NO_TOKENS_AVAILABLE' = '你已没有剩余的令牌。'
 'ioi.apiError.ALREADY_TOKENED' = '你已在该提交上使用过令牌。'

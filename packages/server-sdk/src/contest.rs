@@ -212,6 +212,9 @@ pub struct ContestTime {
     pub clock: crate::types::ContestClock,
     /// The database clock's now, in epoch milliseconds.
     pub now_ms: i64,
+    /// The largest start offset in the contest, in milliseconds: how much
+    /// later than the contest's start its latest contestant started.
+    pub latest_start_offset_ms: i64,
 }
 
 impl ContestTime {
@@ -225,6 +228,23 @@ impl ContestTime {
     pub fn wall_ms(&self, elapsed_ms: i64) -> i64 {
         self.clock.wall_ms(elapsed_ms, self.now_ms)
     }
+
+    /// The contest time every contestant's own clock has passed now, however
+    /// late they started: the contest time now less the largest start offset.
+    /// A result ranked on contest time (a first solve) that no later starter
+    /// can still beat is one at or before it. Read it from [`clock`], whose
+    /// clock is the contest's own.
+    pub fn settled_elapsed_ms(&self) -> i64 {
+        self.now_elapsed_ms() - self.latest_start_offset_ms
+    }
+
+    /// Whether now is inside the clock's window: from its start up to its
+    /// end as moved by the pauses so far. On a [`participant_clock`] this is
+    /// the contestant's own window, which can close while the contest's
+    /// phase still runs for a later starter.
+    pub fn within_window(&self) -> bool {
+        self.clock.start_ms <= self.now_ms && self.now_ms < self.clock.end_at_ms(self.now_ms)
+    }
 }
 
 /// The SQL that reads [`ContestTime`] of the contest with id `$1` (bound by
@@ -232,7 +252,8 @@ impl ContestTime {
 pub fn contest_time_sql(contest_id_placeholder: &str) -> String {
     format!(
         "SELECT {start}::bigint AS start_ms, {end}::bigint AS end_ms, \
-                {now}::bigint AS now_ms, pauses \
+                {now}::bigint AS now_ms, pauses, \
+                max_start_offset_seconds::bigint AS latest_start_offset_seconds \
          FROM contest WHERE id = {contest_id_placeholder}",
         start = epoch_ms_sql("start_time"),
         end = epoch_ms_sql("end_time"),
@@ -252,6 +273,8 @@ pub fn clock(host: &crate::sdk::Host, contest_id: i32) -> Result<ContestTime, Sd
         end_ms: i64,
         now_ms: i64,
         pauses: crate::types::ContestPauses,
+        #[serde(default)]
+        latest_start_offset_seconds: i64,
     }
     let mut p = crate::db::Params::new();
     let sql = contest_time_sql(&p.bind(contest_id));
@@ -262,6 +285,7 @@ pub fn clock(host: &crate::sdk::Host, contest_id: i32) -> Result<ContestTime, Sd
     Ok(ContestTime {
         clock: crate::types::ContestClock::new(row.start_ms, row.end_ms, row.pauses.0),
         now_ms: row.now_ms,
+        latest_start_offset_ms: row.latest_start_offset_seconds * 1000,
     })
 }
 
@@ -272,6 +296,7 @@ pub fn participant_time_sql(contest_id_placeholder: &str, user_id_placeholder: &
     format!(
         "SELECT {start}::bigint AS start_ms, {end}::bigint AS end_ms, \
                 {now}::bigint AS now_ms, pauses, \
+                max_start_offset_seconds::bigint AS latest_start_offset_seconds, \
                 COALESCE((SELECT cu.start_offset_seconds FROM contest_user cu \
                   WHERE cu.contest_id = contest.id AND cu.user_id = {user_id_placeholder}), 0) \
                   AS start_offset_seconds \
@@ -299,6 +324,8 @@ pub fn participant_clock(
         end_ms: i64,
         now_ms: i64,
         pauses: crate::types::ContestPauses,
+        #[serde(default)]
+        latest_start_offset_seconds: i64,
         start_offset_seconds: i32,
     }
     let mut p = crate::db::Params::new();
@@ -313,5 +340,6 @@ pub fn participant_clock(
         clock: crate::types::ContestClock::new(row.start_ms, row.end_ms, row.pauses.0)
             .with_offset(i64::from(row.start_offset_seconds) * 1000),
         now_ms: row.now_ms,
+        latest_start_offset_ms: row.latest_start_offset_seconds * 1000,
     })
 }

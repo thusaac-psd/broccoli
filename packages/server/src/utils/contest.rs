@@ -395,9 +395,7 @@ pub fn participant_window(
     let clock = participant_clock(contest, start_offset_seconds);
     let now_ms = now.timestamp_millis();
     if now_ms < clock.start_ms {
-        Err(AppError::Validation(
-            "Your contest time has not started yet".into(),
-        ))
+        Err(AppError::ContestTimeNotStarted)
     } else if now_ms >= clock.end_at_ms(now_ms) {
         Err(AppError::Validation("Contest has already ended".into()))
     } else {

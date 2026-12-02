@@ -25,8 +25,8 @@ fn parse(v: &serde_json::Value) -> DateTime<Utc> {
 const MIN: i64 = 60_000;
 
 /// A public contest with one problem and two registered contestants, one on
-/// time and one who will start late, scheduled `[start_ms, end_ms)` once
-/// both registered.
+/// time and one who will start late, running for an hour either side of now
+/// so offsets can be set; [`schedule`] then moves it where a test needs it.
 struct Setup {
     admin: String,
     on_time: String,
@@ -36,7 +36,7 @@ struct Setup {
     problem_id: i32,
 }
 
-async fn setup(app: &TestApp, start_ms: i64, end_ms: i64) -> Setup {
+async fn setup(app: &TestApp) -> Setup {
     let admin = app
         .create_user_with_role("admin1", "pass1234", "admin")
         .await;
@@ -69,6 +69,18 @@ async fn setup(app: &TestApp, start_ms: i64, end_ms: i64) -> Setup {
         .get_with_token(&format!("{}/{contest_id}/me", routes::CONTESTS), &late)
         .await;
     let late_id = me.body["user_id"].as_i64().expect("user id") as i32;
+    Setup {
+        admin,
+        on_time,
+        late,
+        late_id,
+        contest_id,
+        problem_id,
+    }
+}
+
+/// Schedules the contest `[start_ms, end_ms)`.
+async fn schedule(app: &TestApp, contest_id: i32, start_ms: i64, end_ms: i64) {
     let mut row: contest::ActiveModel = contest::Entity::find_by_id(contest_id)
         .one(&app.db)
         .await
@@ -78,14 +90,6 @@ async fn setup(app: &TestApp, start_ms: i64, end_ms: i64) -> Setup {
     row.start_time = Set(at_ms(start_ms));
     row.end_time = Set(at_ms(end_ms));
     row.update(&app.db).await.unwrap();
-    Setup {
-        admin,
-        on_time,
-        late,
-        late_id,
-        contest_id,
-        problem_id,
-    }
 }
 
 fn offset_path(contest_id: i32, user_id: i32) -> String {
@@ -122,8 +126,7 @@ async fn record_pause(app: &TestApp, contest_id: i32, from_ms: i64, until_ms: Op
 #[tokio::test]
 async fn contestant_cannot_read_the_roster_or_set_an_offset() {
     let app = TestApp::spawn().await;
-    let now = app.clock().now_ms().await;
-    let s = setup(&app, now - 60 * MIN, now + 60 * MIN).await;
+    let s = setup(&app).await;
     let res = app
         .put_with_token(
             &offset_path(s.contest_id, s.late_id),
@@ -144,8 +147,7 @@ async fn contestant_cannot_read_the_roster_or_set_an_offset() {
 #[tokio::test]
 async fn an_offset_is_between_zero_and_a_day_and_only_for_a_participant() {
     let app = TestApp::spawn().await;
-    let now = app.clock().now_ms().await;
-    let s = setup(&app, now - 60 * MIN, now + 60 * MIN).await;
+    let s = setup(&app).await;
     for seconds in [-1, 86_401] {
         let res = set_offset(&app, &s, seconds).await;
         assert_eq!(res.status, 400, "{seconds}: {}", res.text);
@@ -166,21 +168,19 @@ async fn an_offset_is_between_zero_and_a_day_and_only_for_a_participant() {
 async fn a_late_contestant_submits_in_their_own_window() {
     let app = TestApp::spawn().await;
     let now = app.clock().now_ms().await;
-    // Ran an hour, ended a minute ago. The late contestant starts 30
-    // minutes late, so they have 29 minutes left.
-    let start_ms = now - 61 * MIN;
-    let end_ms = now - MIN;
-    let s = setup(&app, start_ms, end_ms).await;
-    let submit = routes::contest_problem_submissions(s.contest_id, s.problem_id);
-    let read_path = format!("{}/{}", routes::CONTESTS, s.contest_id);
-    let me_path = format!("{read_path}/me");
-
-    let read = app.get_with_token(&read_path, &s.on_time).await;
-    assert_eq!(read.body["phase"], "ended", "{}", read.text);
-
+    let s = setup(&app).await;
     let res = set_offset(&app, &s, 30 * 60).await;
     assert_eq!(res.status, 200, "{}", res.text);
     assert_eq!(res.body["start_offset_seconds"], 1800, "{}", res.text);
+
+    // Ran an hour, ended a minute ago. The late contestant started 30
+    // minutes late, so they have 29 minutes left.
+    let start_ms = now - 61 * MIN;
+    let end_ms = now - MIN;
+    schedule(&app, s.contest_id, start_ms, end_ms).await;
+    let submit = routes::contest_problem_submissions(s.contest_id, s.problem_id);
+    let read_path = format!("{}/{}", routes::CONTESTS, s.contest_id);
+    let me_path = format!("{read_path}/me");
 
     // The contest runs on until its latest contestant is done.
     let read = app.get_with_token(&read_path, &s.on_time).await;
@@ -223,16 +223,17 @@ async fn a_late_contestant_submits_in_their_own_window() {
         assert_eq!(res.status, 201, "{}", res.text);
     }
 
-    // At the edges of their window: 70 seconds late leaves them 10 seconds,
-    // 50 seconds late ended their window 10 seconds ago.
-    let res = set_offset(&app, &s, 70).await;
-    assert_eq!(res.status, 200, "{}", res.text);
+    // At the edges of their window: 10 seconds left, then ended 10 seconds
+    // ago.
+    let late_end = |ms: i64| (ms - 30 * MIN - 60 * MIN, ms - 30 * MIN);
+    let (start, end) = late_end(now + 10_000);
+    schedule(&app, s.contest_id, start, end).await;
     let res = app
         .post_with_token(&submit, &submission_body(), &s.late)
         .await;
     assert_eq!(res.status, 201, "{}", res.text);
-    let res = set_offset(&app, &s, 50).await;
-    assert_eq!(res.status, 200, "{}", res.text);
+    let (start, end) = late_end(now - 10_000);
+    schedule(&app, s.contest_id, start, end).await;
     let res = app
         .post_with_token(&submit, &submission_body(), &s.late)
         .await;
@@ -243,27 +244,56 @@ async fn a_late_contestant_submits_in_their_own_window() {
         res.text
     );
 
-    // Before the late contestant's own start, they wait.
-    let res = set_offset(&app, &s, 62 * 60).await;
-    assert_eq!(res.status, 200, "{}", res.text);
+    // Before the late contestant's own start, they wait: the contest started
+    // 20 minutes ago, so theirs starts in 10.
+    schedule(&app, s.contest_id, now - 20 * MIN, now + 40 * MIN).await;
     let res = app
         .post_with_token(&submit, &submission_body(), &s.late)
         .await;
     assert_eq!(res.status, 400, "{}", res.text);
-    assert!(
-        res.body["message"]
-            .as_str()
-            .unwrap()
-            .contains("not started"),
-        "{}",
-        res.text
-    );
+    assert_eq!(res.body["code"], "CONTEST_TIME_NOT_STARTED", "{}", res.text);
 
     // Organizers submit whatever the window.
     let res = app
         .post_with_token(&submit, &submission_body(), &s.admin)
         .await;
     assert_eq!(res.status, 201, "{}", res.text);
+}
+
+#[tokio::test]
+async fn an_offset_does_not_change_once_the_participant_has_submitted() {
+    let app = TestApp::spawn().await;
+    let s = setup(&app).await;
+    let submit = routes::contest_problem_submissions(s.contest_id, s.problem_id);
+    let res = app
+        .post_with_token(&submit, &submission_body(), &s.late)
+        .await;
+    assert_eq!(res.status, 201, "{}", res.text);
+    let res = set_offset(&app, &s, 600).await;
+    assert_eq!(res.status, 409, "{}", res.text);
+    assert_eq!(
+        res.body["code"], "START_OFFSET_AFTER_ACTIVITY",
+        "{}",
+        res.text
+    );
+    // Setting the offset it already has changes nothing and passes.
+    let res = set_offset(&app, &s, 0).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+}
+
+#[tokio::test]
+async fn an_offset_does_not_change_once_the_contest_has_ended() {
+    let app = TestApp::spawn().await;
+    let now = app.clock().now_ms().await;
+    let s = setup(&app).await;
+    schedule(&app, s.contest_id, now - 61 * MIN, now - MIN).await;
+    let res = set_offset(&app, &s, 30 * 60).await;
+    assert_eq!(res.status, 409, "{}", res.text);
+    assert_eq!(res.body["code"], "START_OFFSET_AFTER_END", "{}", res.text);
+    let read = app
+        .get_with_token(&format!("{}/{}", routes::CONTESTS, s.contest_id), &s.admin)
+        .await;
+    assert_eq!(read.body["phase"], "ended", "{}", read.text);
 }
 
 #[tokio::test]
@@ -274,9 +304,10 @@ async fn only_the_pauses_after_a_late_start_move_its_end() {
     // at now - 30, so their window is [now - 30, now + 30).
     let start_ms = now - 120 * MIN;
     let end_ms = now - 60 * MIN;
-    let s = setup(&app, start_ms, end_ms).await;
+    let s = setup(&app).await;
     let res = set_offset(&app, &s, 90 * 60).await;
     assert_eq!(res.status, 200, "{}", res.text);
+    schedule(&app, s.contest_id, start_ms, end_ms).await;
     let me_path = format!("{}/{}/me", routes::CONTESTS, s.contest_id);
     let read_path = format!("{}/{}", routes::CONTESTS, s.contest_id);
 
@@ -315,9 +346,10 @@ async fn only_the_pauses_after_a_late_start_move_its_end() {
 async fn the_roster_pages_searches_and_sorts_and_removing_the_latest_shortens_the_contest() {
     let app = TestApp::spawn().await;
     let now = app.clock().now_ms().await;
-    let s = setup(&app, now - 61 * MIN, now - MIN).await;
+    let s = setup(&app).await;
     let res = set_offset(&app, &s, 600).await;
     assert_eq!(res.status, 200, "{}", res.text);
+    schedule(&app, s.contest_id, now - 61 * MIN, now - MIN).await;
     let roster = format!("{}/{}/participants/roster", routes::CONTESTS, s.contest_id);
 
     let page = app

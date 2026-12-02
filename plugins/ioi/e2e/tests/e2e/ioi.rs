@@ -26,6 +26,92 @@ async fn seed_accepted_ioi_submission(
     .await
 }
 
+/// Tokens are spent only in the contestant's own contest time. A late
+/// starter keeps the contest's phase running past everyone else's end, and
+/// an on-time contestant cannot spend a token then to change their score.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_on_time_contestant_cannot_spend_a_token_after_their_own_end() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let admin = app
+        .create_user_with_role("ioi_window_admin", "password", "admin")
+        .await;
+    let on_time = app
+        .create_authenticated_user("ioi_window_on_time", "password")
+        .await;
+    let late = app
+        .create_authenticated_user("ioi_window_late", "password")
+        .await;
+    let problem_id = app.create_problem(&admin, "IOI Window").await;
+    let contest_id = app
+        .create_typed_contest(&admin, "IOI Window", "ioi", true, true)
+        .await;
+    app.add_problem_to_contest(contest_id, problem_id, &admin)
+        .await;
+    app.register_for_contest(contest_id, &on_time).await;
+    app.register_for_contest(contest_id, &late).await;
+    let res = app
+        .put_with_token(
+            &format!("/api/v1/contests/{contest_id}/config/ioi/contest"),
+            &json!({
+                "config": { "tokens": { "mode": "fixed_budget", "initial": 2 } },
+                "enabled": true
+            }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let sub_id =
+        seed_accepted_ioi_submission(&app, "ioi_window_on_time", problem_id, contest_id, 40.0)
+            .await;
+    let late_id = user::Entity::find()
+        .filter(user::Column::Username.eq("ioi_window_late"))
+        .one(&app.db)
+        .await
+        .expect("query contestant")
+        .expect("contestant exists")
+        .id;
+    let res = app
+        .put_with_token(
+            &format!("/api/v1/contests/{contest_id}/participants/{late_id}/start-offset"),
+            &json!({ "start_offset_seconds": 30 * 60 }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+
+    // A 60-minute contest that started 70 minutes ago: the on-time
+    // contestant ended 10 minutes ago, the late one runs 20 minutes more.
+    let start = Utc::now() - Duration::minutes(70);
+    let mut row: server::entity::contest::ActiveModel =
+        server::entity::contest::Entity::find_by_id(contest_id)
+            .one(&app.db)
+            .await
+            .expect("query contest")
+            .expect("contest exists")
+            .into();
+    row.start_time = Set(start);
+    row.end_time = Set(start + Duration::minutes(60));
+    row.activate_time = Set(Some(start - Duration::minutes(1)));
+    row.deactivate_time = Set(None);
+    row.update(&app.db).await.expect("schedule the contest");
+    let contest = app
+        .get_with_token(&format!("/api/v1/contests/{contest_id}"), &admin)
+        .await;
+    assert_eq!(contest.body["phase"], "running", "{}", contest.text);
+
+    let res = app
+        .post_with_token(
+            &format!(
+                "/api/v1/p/ioi/api/plugins/ioi/contests/{contest_id}/submissions/{sub_id}/token"
+            ),
+            &json!({}),
+            &on_time,
+        )
+        .await;
+    assert_eq!(res.status, 403, "{}", res.text);
+    assert_eq!(res.body["code"], "ioi.CONTEST_NOT_RUNNING", "{}", res.text);
+}
+
 /// A submission whose current judgement is finalized as `verdict` and
 /// `score`, while the submission itself shows `status`.
 async fn seed_ioi_submission(

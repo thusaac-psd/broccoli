@@ -145,6 +145,12 @@ it, or use `has_started()`, `has_ended()` and `stage()` (`"before"`, `"during"`,
 `"after"`) for a scoreboard. Do not compute a phase from `start_time` and
 `end_time` in your own SQL.
 
+`phase` is the contest's. It stays `Running` until the contestant who
+started latest is done, so a contestant on time can be past their own end
+while it runs. Gate an action a contestant takes for themselves (spending a
+token, claiming something) on their own window too:
+`contest::participant_clock(host, contest_id, user_id)?.within_window()`.
+
 Calling `req.contest()` on a route that does not declare `contest` is a bug in
 the plugin and fails the request as an internal error.
 
@@ -342,6 +348,10 @@ elapsed time move later by the time it stood paused. Never subtract
 - `contest::participant_clock(host, contest_id, user_id)` is the clock for
   one contestant, from their own start, and `clock.with_offset(ms)` moves a
   contest's clock to a contestant who starts `ms` late.
+- `time.settled_elapsed_ms()` is the contest time every contestant's own
+  clock has passed now: the contest time now less the largest start offset.
+  Hold a result ranked on contest time that a later starter could still beat
+  (a first solve) until it is at or before this.
 - `contest::closes_ms_sql("c", "NOW()")` is when the contest stops running
   for its latest contestant: `end_ms_sql` moved by the largest start offset.
   Compare against it wherever something stays open while anyone still

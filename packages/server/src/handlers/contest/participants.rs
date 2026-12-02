@@ -36,7 +36,7 @@ use tracing::instrument;
 // `hidden_participant_list_denies_non_manager_participant` and
 // `hidden_participant_list_still_readable_by_contest_manager`
 // (tests/integration/contest.rs).
-use crate::entity::{contest_user, user};
+use crate::entity::{code_run, contest_user, submission, user};
 use crate::error::{AppError, ErrorBody};
 use crate::extractors::auth::AuthUser;
 use crate::extractors::json::AppJson;
@@ -586,7 +586,7 @@ pub async fn list_roster(
     tag = "Contest Participants",
     operation_id = "setParticipantStartOffset",
     summary = "Set how late a participant starts",
-    description = "Sets the participant's start offset, in seconds from 0 to 86400. A participant who starts late gets the contest's full length from their own start: their submit window, their contest times and their penalty count from it, and only the pauses after their start move their end. The contest runs until its latest participant is done. Requires `contest:manage`.",
+    description = "Sets the participant's start offset, in seconds from 0 to 86400. A participant who starts late gets the contest's full length from their own start: their submit window, their contest times and their penalty count from it, and only the pauses after their start move their end. The contest runs until its latest participant is done. An offset changes only before the participant has submitted or run code in the contest, and only until the contest ends. Requires `contest:manage`.",
     params(
         ("id" = i32, Path, description = "Contest ID"),
         ("user_id" = i32, Path, description = "User ID"),
@@ -598,6 +598,7 @@ pub async fn list_roster(
         (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
         (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
         (status = 404, description = "Contest or participant not found (NOT_FOUND)", body = ErrorBody),
+        (status = 409, description = "The participant has already submitted or run code in the contest (START_OFFSET_AFTER_ACTIVITY), or the contest has ended (START_OFFSET_AFTER_END)", body = ErrorBody),
     ),
     security(("jwt" = [])),
 )]
@@ -620,7 +621,7 @@ pub async fn set_start_offset(
     // the trigger keeps `contest.max_start_offset_seconds` in this
     // transaction.
     let txn = state.db.begin().await?;
-    find_contest_for_update(&txn, contest_id).await?;
+    let contest = find_contest_for_update(&txn, contest_id).await?;
     let (cu, usr) = contest_user::Entity::find_by_id((contest_id, user_id))
         .find_also_related(user::Entity)
         .one(&txn)
@@ -630,6 +631,33 @@ pub async fn set_start_offset(
     let cu = if before == offset {
         cu
     } else {
+        // An offset places every result of the participant on their clock,
+        // so it changes only before they have any: a submission or a code
+        // run made before a new start would count at a negative time, and
+        // one near the end would fall past it. After the contest ended, a
+        // new offset would reopen it.
+        if matches!(
+            crate::utils::contest::contest_phase(&contest, state.clock.now()),
+            ContestPhase::Ended | ContestPhase::Deactivated
+        ) {
+            return Err(AppError::StartOffsetAfterEnd);
+        }
+        let submitted = submission::Entity::find()
+            .filter(submission::Column::ContestId.eq(contest_id))
+            .filter(submission::Column::UserId.eq(user_id))
+            .one(&txn)
+            .await?
+            .is_some();
+        let ran = submitted
+            || code_run::Entity::find()
+                .filter(code_run::Column::ContestId.eq(contest_id))
+                .filter(code_run::Column::UserId.eq(user_id))
+                .one(&txn)
+                .await?
+                .is_some();
+        if ran {
+            return Err(AppError::StartOffsetAfterActivity);
+        }
         let mut active: contest_user::ActiveModel = cu.into();
         active.start_offset_seconds = Set(offset);
         let cu = active.update(&txn).await?;

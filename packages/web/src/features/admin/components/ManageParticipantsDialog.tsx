@@ -17,6 +17,7 @@ import {
 import {
   Badge,
   Button,
+  type ConfirmOptions,
   DataTable,
   type DataTableColumn,
   Dialog,
@@ -124,44 +125,52 @@ async function fetchRoster(
 
 /**
  * A participant's start offset, edited in place: the minutes they start
- * late, saved on Enter or when the field loses focus, dropped on Escape.
+ * late, set on Enter or when the field loses focus after a confirmation,
+ * dropped on Escape. The server refuses a change once the participant has
+ * submitted or run code, or once the contest has ended.
  */
 function StartOffsetCell({
   contestId,
   participant,
+  confirm,
   onSaved,
 }: {
   contestId: number;
   participant: RosterItem;
+  confirm: (options: ConfirmOptions) => void;
   onSaved: () => void;
 }) {
   const { t } = useTranslation();
   const apiClient = useApiClient();
-  const errorMessage = useErrorMessage();
   const minutes = Math.round((participant.start_offset_seconds ?? 0) / 60);
   const [draft, setDraft] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
 
-  async function save(value: string) {
+  function save(value: string) {
     setDraft(null);
-    const next = Number(value);
-    if (!Number.isFinite(next) || next < 0 || Math.round(next) === minutes) {
+    const next = Math.round(Number(value));
+    if (!Number.isFinite(next) || next < 0 || next === minutes) {
       return;
     }
-    setSaving(true);
-    const { error } = await apiClient.PUT(
-      '/contests/{id}/participants/{user_id}/start-offset',
-      {
-        params: { path: { id: contestId, user_id: participant.user_id } },
-        body: { start_offset_seconds: Math.round(next) * 60 },
+    confirm({
+      title: t('admin.participants.startOffsetConfirm', {
+        username: participant.username,
+        minutes: String(next),
+      }),
+      description: t('admin.participants.startOffsetConfirmHint'),
+      confirmLabel: t('admin.participants.startOffsetSave'),
+      failureMessage: t('toast.participant.startOffsetError'),
+      onConfirm: async () => {
+        const { error } = await apiClient.PUT(
+          '/contests/{id}/participants/{user_id}/start-offset',
+          {
+            params: { path: { id: contestId, user_id: participant.user_id } },
+            body: { start_offset_seconds: next * 60 },
+          },
+        );
+        if (error) throw error;
+        onSaved();
       },
-    );
-    setSaving(false);
-    if (error) {
-      toast.error(errorMessage(error, t('toast.participant.startOffsetError')));
-      return;
-    }
-    onSaved();
+    });
   }
 
   const label = t('admin.participants.startOffsetEdit', {
@@ -179,9 +188,9 @@ function StartOffsetCell({
         step={1}
         value={draft}
         onChange={(e) => setDraft(e.target.value)}
-        onBlur={() => void save(draft)}
+        onBlur={() => save(draft)}
         onKeyDown={(e) => {
-          if (e.key === 'Enter') void save(draft);
+          if (e.key === 'Enter') save(draft);
           if (e.key === 'Escape') setDraft(null);
         }}
         className="h-7 w-20 text-sm tabular-nums"
@@ -192,7 +201,6 @@ function StartOffsetCell({
     <button
       type="button"
       aria-label={label}
-      disabled={saving}
       onClick={() => setDraft(String(minutes))}
       className="rounded px-1.5 py-0.5 tabular-nums text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
     >
@@ -269,6 +277,7 @@ function EnrolledTab({ contest }: { contest: ContestSummary }) {
         <StartOffsetCell
           contestId={contest.id}
           participant={row.original}
+          confirm={confirm}
           onSaved={refresh}
         />
       ),

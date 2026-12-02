@@ -936,7 +936,7 @@ export interface paths {
     get?: never;
     /**
      * Set how late a participant starts
-     * @description Sets the participant's start offset, in seconds from 0 to 86400. A participant who starts late gets the contest's full length from their own start: their submit window, their contest times and their penalty count from it, and only the pauses after their start move their end. The contest runs until its latest participant is done. Requires `contest:manage`.
+     * @description Sets the participant's start offset, in seconds from 0 to 86400. A participant who starts late gets the contest's full length from their own start: their submit window, their contest times and their penalty count from it, and only the pauses after their start move their end. The contest runs until its latest participant is done. An offset changes only before the participant has submitted or run code in the contest, and only until the contest ends. Requires `contest:manage`.
      */
     put: operations['setParticipantStartOffset'];
     post?: never;
@@ -8850,6 +8850,15 @@ export interface operations {
       };
       /** @description Contest or participant not found (NOT_FOUND) */
       404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description The participant has already submitted or run code in the contest (START_OFFSET_AFTER_ACTIVITY), or the contest has ended (START_OFFSET_AFTER_END) */
+      409: {
         headers: {
           [name: string]: unknown;
         };

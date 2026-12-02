@@ -12,8 +12,12 @@ They then get the contest's full length from their own start.
 
 Open the contest, choose Manage participants, and find the contestant on the
 Enrolled tab. Click the value in the Start offset column, type the minutes
-they start late, and press Enter. Escape leaves it unchanged. Set it back to
-0 to remove the offset. An offset is at most a day.
+they start late, press Enter, and confirm. Escape leaves it unchanged. Set it
+back to 0 to remove the offset. An offset is at most a day.
+
+Set the offset before the contestant submits or runs code. Once they have,
+or once the contest has ended, the server refuses to change it: their
+results already count from their start, and a new offset would move them.
 
 For a contestant who starts 30 minutes late
 
@@ -26,6 +30,17 @@ For a contestant who starts 30 minutes late
 - the contest keeps running until they are done, so it ends for everyone
   else's pages at the same time as before but its phase stays running until
   30 minutes after the end
+
+An offset is for a contestant who arrives late, not a sealed later sitting.
+Problems are visible to every contestant from the contest's start.
+
+The scoreboard freezes for everyone at the same time, the freeze time on the
+contest's clock. For a contestant who starts late, that is earlier in their
+own contest time. Their submissions after everyone else's end stay frozen
+on the board until the reveal, which waits until they are done. On an ICPC
+board, a first solve shows only once every contestant's clock has passed
+its time, since a contestant who started later could still solve the
+problem sooner on their own clock.
 
 A pause still stops every contestant's clock at once. A pause before a late
 contestant's start moves the contest's end, but not theirs; a pause after

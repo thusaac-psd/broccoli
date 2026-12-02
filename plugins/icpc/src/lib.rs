@@ -1288,10 +1288,11 @@ fn handle_standings(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
     let current_submissions: Vec<CurrentSubmission> =
         host.db.query_with_args(&sql, &p.into_args())?;
     // One read of the contest's clock places every submission on it.
-    let clock = match &time {
-        Some(time) => time.clock.clone(),
-        None => contest::clock(host, contest_id)?.clock,
+    let time = match time {
+        Some(time) => time,
+        None => contest::clock(host, contest_id)?,
     };
+    let clock = &time.clock;
     let standings_submissions: Vec<StandingsSubmission> = current_submissions
         .into_iter()
         .map(|row| StandingsSubmission {
@@ -1329,9 +1330,12 @@ fn handle_standings(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
             .partition(|s| counts_as_live(s, freeze_start_ms));
     let all_states = compute_problem_states(&pre_freeze, config.count_compile_error);
     let pending_map = compute_pending(&during_freeze, &all_states);
+    // A late starter can still beat a solve their own clock has not reached,
+    // so a first solve stands only once every contestant's clock passed it.
     let first_solvers = compute_first_solvers(
         &pre_freeze,
         freeze_start_ms,
+        time.settled_elapsed_ms(),
         config.count_compile_error,
         restricted_user_id.is_some(),
     );
@@ -1465,7 +1469,7 @@ fn handle_standings(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
             // On an organizer's live board while contestants read a frozen
             // one: when (epoch milliseconds) their board froze.
             // On the contest's clock: a pause before the freeze moves it.
-            "contestants_frozen_since_ms": time.filter(|_| fview.live_over_freeze).map(|time| {
+            "contestants_frozen_since_ms": fview.live_over_freeze.then(|| {
                 time.wall_ms(freeze_window_start_ms(config.freeze_minutes, duration_ms))
             }),
             "penalty_minutes": config.penalty_minutes,
