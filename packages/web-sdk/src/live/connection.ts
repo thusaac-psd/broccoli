@@ -122,6 +122,11 @@ export class LiveConnection {
   private controller: AbortController | null = null;
   /** Whether the current connection reached `ready`. */
   private heardReady = false;
+  /**
+   * Whether the current connection resumes an earlier one (it named the
+   * last event heard): only then can views have missed something.
+   */
+  private resuming = false;
   private stopWatchingVisibility: (() => void) | null = null;
   private readonly random: () => number;
   private readonly silence: (ms: number, signal: AbortSignal) => Promise<void>;
@@ -261,6 +266,7 @@ export class LiveConnection {
   > {
     const headers: Record<string, string> = { Accept: 'text/event-stream' };
     if (this.lastEventId) headers['Last-Event-ID'] = this.lastEventId;
+    this.resuming = this.lastEventId !== null;
     let response: Response;
     try {
       response = await this.deps.fetch(this.url, {
@@ -332,7 +338,11 @@ export class LiveConnection {
         if (frame.id) this.lastEventId = frame.id;
         this.heardReady = true;
         this.setState('live');
-        if (parseJson(frame.data)?.reset === true) this.notifyAll();
+        // A first stream opens as its views load: they have what it would
+        // tell them, and the slow poll catches the moment in between.
+        if (this.resuming && parseJson(frame.data)?.reset === true) {
+          this.notifyAll();
+        }
         return null;
       }
       case 'change': {

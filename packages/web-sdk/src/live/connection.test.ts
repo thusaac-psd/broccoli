@@ -317,3 +317,26 @@ test('a page hidden when it subscribes opens nothing until shown', async () => {
   await settle();
   assert.equal(h.opened.length, 1);
 });
+
+test('a first stream does not make views read again what they just loaded, a resumed one does', async () => {
+  const h = harness();
+  const first = streamResponse();
+  const second = streamResponse();
+  h.answers.push(
+    () => first.response,
+    () => second.response,
+  );
+  const heard: (number | undefined)[] = [];
+  h.connection.subscribe('contest', (s) => heard.push(s));
+  await settle();
+  first.send('ready', { reset: true }, '1-0');
+  await settle();
+  assert.deepEqual(heard, []);
+  first.end();
+  await settle();
+  h.wake();
+  await settle();
+  second.send('ready', { reset: true }, '9-0');
+  await settle();
+  assert.deepEqual(heard, [undefined]);
+});
