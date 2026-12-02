@@ -81,7 +81,7 @@ pub fn partition_checker_sources(
     if sources.is_empty() {
         return Err(format!(
             "checker_source has no compilable .c/.cpp file (got: {}). \
-             Upload the checker's .cpp; bundle testlib.h alongside it as a header.",
+             Upload the checker's .cpp; testlib.h is provided.",
             others.join(", ")
         ));
     }
@@ -122,6 +122,42 @@ pub fn extend_cache_inputs_with_bundle(
             }
         }
     }
+}
+
+/// The testlib.h this plugin provides (github.com/MikeMirzayanov/testlib,
+/// unmodified, MIT): checkers include it without uploading it, as on
+/// Codeforces/Polygon.
+pub(crate) const BUNDLED_TESTLIB_H: &str = include_str!("../../vendor/testlib.h");
+
+const TESTLIB_HEADER: &str = "testlib.h";
+
+/// True when `content` has an `#include` line that names testlib.h, in quotes
+/// or angle brackets.
+fn includes_testlib(content: &str) -> bool {
+    content.lines().any(|line| {
+        line.trim_start()
+            .strip_prefix('#')
+            .map(str::trim_start)
+            .and_then(|rest| rest.strip_prefix("include"))
+            .map(str::trim_start)
+            .is_some_and(|target| {
+                target.starts_with("\"testlib.h\"") || target.starts_with("<testlib.h>")
+            })
+    })
+}
+
+/// The checker bundle with the bundled testlib.h appended when one of its files
+/// includes testlib.h and the setter did not upload one. A setter's own
+/// testlib.h always wins.
+pub(crate) fn with_bundled_testlib(mut files: Vec<SourceFile>) -> Vec<SourceFile> {
+    let uploaded = files.iter().any(|f| f.filename == TESTLIB_HEADER);
+    if !uploaded && files.iter().any(|f| includes_testlib(&f.content)) {
+        files.push(SourceFile {
+            filename: TESTLIB_HEADER.to_string(),
+            content: BUNDLED_TESTLIB_H.to_string(),
+        });
+    }
+    files
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -455,5 +491,62 @@ mod tests {
         };
         extend_cache_inputs_with_bundle(&mut resolved, &["testlib.h".to_string()]);
         assert!(resolved.compile.is_none());
+    }
+
+    fn file(filename: &str, content: &str) -> SourceFile {
+        SourceFile {
+            filename: filename.to_string(),
+            content: content.to_string(),
+        }
+    }
+
+    #[test]
+    fn a_checker_that_includes_testlib_gets_the_bundled_header() {
+        let files = with_bundled_testlib(vec![file(
+            "checker.cpp",
+            "#include \"testlib.h\"\nint main(int c, char* v[]) { registerTestlibCmd(c, v); }\n",
+        )]);
+        let names: Vec<&str> = files.iter().map(|f| f.filename.as_str()).collect();
+        assert_eq!(names, ["checker.cpp", "testlib.h"]);
+        assert_eq!(files[1].content, BUNDLED_TESTLIB_H);
+        assert!(BUNDLED_TESTLIB_H.contains("registerTestlibCmd"));
+    }
+
+    #[test]
+    fn spaced_and_angle_bracket_includes_count_as_including_testlib() {
+        for line in ["#  include \"testlib.h\"", "  #include<testlib.h>"] {
+            let files = with_bundled_testlib(vec![file("checker.cpp", line)]);
+            assert_eq!(files.len(), 2, "{line}");
+        }
+    }
+
+    #[test]
+    fn the_setters_own_testlib_wins_over_the_bundled_one() {
+        let own = file("testlib.h", "// patched testlib\n");
+        let files = with_bundled_testlib(vec![
+            file("checker.cpp", "#include \"testlib.h\"\n"),
+            own.clone(),
+        ]);
+        assert_eq!(files.len(), 2);
+        assert_eq!(files[1].content, own.content);
+    }
+
+    #[test]
+    fn a_checker_that_does_not_include_testlib_is_left_as_uploaded() {
+        let files = with_bundled_testlib(vec![file(
+            "checker.cpp",
+            "// uses testlib.h style exit codes\n#include <cstdio>\nint main() {}\n",
+        )]);
+        assert_eq!(files.len(), 1);
+    }
+
+    #[test]
+    fn a_helper_header_that_includes_testlib_gets_the_bundled_header() {
+        let files = with_bundled_testlib(vec![
+            file("checker.cpp", "#include \"helpers.h\"\n"),
+            file("helpers.h", "#include \"testlib.h\"\n"),
+        ]);
+        assert_eq!(files.len(), 3);
+        assert_eq!(files[2].filename, "testlib.h");
     }
 }
