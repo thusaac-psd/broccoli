@@ -36,9 +36,16 @@ done
 grep -qx '!release/image/cn-mirrors.sh' "$root/.dockerignore" \
   || fail ".dockerignore keeps cn-mirrors.sh out of the build context"
 
-# --- behaviour, in a scratch root: CN rewrites, upstream leaves alone. ---
-run() { # run USE_CN_MIRRORS SCRIPT: source the library in sh with a fake root
-  USE_CN_MIRRORS="$1" CARGO_HOME="$T/cargo" sh -c ". '$lib'; $2"
+# --- behaviour, in a scratch root: CN rewrites, upstream leaves alone. A build
+#     host or CI box may already export mirror settings of its own; the checks
+#     below run under such a one, so they see what the library sets and nothing
+#     it inherited. ---
+export RUSTUP_DIST_SERVER=https://inherited.invalid RUSTUP_UPDATE_ROOT=https://inherited.invalid/rustup
+export npm_config_registry=https://inherited.invalid/npm COREPACK_NPM_REGISTRY=https://inherited.invalid/npm
+run() { # run USE_CN_MIRRORS SCRIPT: source the library in sh with a fake root,
+  # without the mirror settings this shell inherited
+  env -u RUSTUP_DIST_SERVER -u RUSTUP_UPDATE_ROOT -u npm_config_registry -u COREPACK_NPM_REGISTRY \
+    USE_CN_MIRRORS="$1" CARGO_HOME="$T/cargo" sh -c ". '$lib'; $2"
 }
 printf 'URIs: http://deb.debian.org/debian\nURIs: http://security.debian.org/debian-security\n' > "$T/debian.sources"
 printf 'deb http://archive.ubuntu.com/ubuntu focal main\ndeb http://security.ubuntu.com/ubuntu focal-security main\n' > "$T/sources.list"
@@ -67,6 +74,41 @@ printf 0 > "$T/count"
 run true "sleep() { :; }; n=0; flaky() { n=\$((n + 1)); [ \"\$n\" -ge 3 ]; }; retry 5 flaky && echo \$n > '$T/count'"
 [ "$(cat "$T/count")" = 3 ] || fail "retry did not run until the third try succeeded"
 run true "sleep() { :; }; retry 3 false" 2>/dev/null && fail "retry did not give up"
+
+# fetch: every download in an image step goes through fetch, which gives up on
+# a connection that stalls so its retry runs, instead of hanging the build.
+for df in "$root"/Dockerfile.server "$root"/Dockerfile.worker; do
+  if grep -nE "(^|[^-[:alnum:]_])(curl|wget) +(-|\"|'|\\\$|https?:)" "$df"; then
+    fail "$(basename "$df") downloads with curl or wget itself; fetch through release/image/cn-mirrors.sh"
+  fi
+  if grep -nE 'git clone' "$df" | grep -v 'fetch_git'; then
+    fail "$(basename "$df") clones with git itself; clone through fetch_git in release/image/cn-mirrors.sh"
+  fi
+done
+fetch_curl="$(grep -E '^[[:space:]]*curl ' "$lib")"
+[[ $fetch_curl == *--speed-limit* ]] || fail "fetch in cn-mirrors.sh does not give up on a stalled transfer"
+[[ $fetch_curl == *--connect-timeout* ]] || fail "fetch in cn-mirrors.sh does not bound its connect"
+fetch_clone="$(grep -E 'git .*clone' "$lib")"
+[[ $fetch_clone == *http.lowSpeedLimit* ]] || fail "fetch_git in cn-mirrors.sh does not give up on a stalled clone"
+# A server that accepts the connection and then sends nothing: fetch gives up
+# within its speed window (curl's "operation too slow", exit 28).
+if command -v python3 >/dev/null 2>&1 && command -v curl >/dev/null 2>&1; then
+  python3 -c '
+import socket, time
+s = socket.socket(); s.bind(("127.0.0.1", 0)); s.listen(1)
+print(s.getsockname()[1], flush=True)
+c, _ = s.accept(); time.sleep(30)
+' > "$T/port" &
+  silent=$!
+  for _ in $(seq 100); do [ -s "$T/port" ] && break; sleep 0.1; done
+  [ -s "$T/port" ] || fail "the stalled test server did not start"
+  started=$(date +%s)
+  status=0
+  FETCH_SPEED_TIME=2 run false "fetch 'http://127.0.0.1:$(cat "$T/port")/x' '$T/out'" 2>/dev/null || status=$?
+  kill "$silent" 2>/dev/null || true
+  [ "$status" = 28 ] || fail "fetch against a server that sends nothing ended with $status, not a stall abort (28)"
+  [ $(( $(date +%s) - started )) -lt 20 ] || fail "fetch waited on a stalled server instead of giving up"
+fi
 
 # apt: every image step installs through apt_install, and a list that did not
 # fetch fails apt_update although apt-get update itself exits 0.
