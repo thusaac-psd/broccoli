@@ -27,7 +27,8 @@ use crate::upload_limits::LARGE_UPLOAD_LIMIT_BYTES;
 use crate::utils::problem::find_problem;
 use crate::utils::soft_delete::find_active_child;
 use crate::utils::test_case_body::{
-    BodyRead, prepare_test_case_body, read_stored_body, test_case_body_preview, test_case_body_size,
+    BodyRead, new_test_case, prepare_test_case_body, read_stored_body, test_case_body_preview,
+    test_case_body_size,
 };
 use crate::visibility::{Action, ProblemScope, Subject, VisibilityKernel};
 
@@ -83,24 +84,17 @@ pub async fn create_test_case(
     let input_body = prepare_test_case_body(payload.input, state.blob_store.clone()).await?;
     let output_body =
         prepare_test_case_body(payload.expected_output, state.blob_store.clone()).await?;
-    let new_tc = test_case::ActiveModel {
-        input: Set(input_body.inline_text),
-        expected_output: Set(output_body.inline_text),
-        input_blob_hash: Set(input_body.blob_hash),
-        expected_output_blob_hash: Set(output_body.blob_hash),
-        input_size: Set(Some(input_body.size)),
-        expected_output_size: Set(Some(output_body.size)),
-        input_preview: Set(Some(input_body.preview)),
-        expected_output_preview: Set(Some(output_body.preview)),
-        score: Set(payload.score),
-        description: Set(payload.description.map(|d| d.trim().to_string())),
-        label: Set(label),
-        is_sample: Set(payload.is_sample),
-        position: Set(position),
-        problem_id: Set(problem_id),
-        created_at: Set(state.clock.now()),
-        ..Default::default()
-    };
+    let mut new_tc = new_test_case(
+        problem_id,
+        position,
+        label,
+        input_body,
+        output_body,
+        state.clock.now(),
+    );
+    new_tc.score = Set(payload.score);
+    new_tc.description = Set(payload.description.map(|d| d.trim().to_string()));
+    new_tc.is_sample = Set(payload.is_sample);
 
     let model = new_tc.insert(txn).await?;
     edit.commit(&ConfigChecker::of(&state), write.on_config_break())

@@ -460,6 +460,25 @@ impl PluginLifecycle {
         self.governs.read().ok()?.get(plugin_id).cloned()
     }
 
+    /// Where a problem of checker format `format` stores its checker source:
+    /// the plugin that provides the format fleet-wide and its
+    /// `checker_source` namespace, when that plugin's checker compiles one
+    /// for the format (`ConfigNamespace::compiles`).
+    pub fn checker_source_of(&self, format: &str) -> Option<(String, String)> {
+        let crate::providers::FleetProvider::Plugin(plugin_id) =
+            self.provider(Provided::CheckerFormat, format)
+        else {
+            return None;
+        };
+        let namespace = self
+            .governs(&plugin_id)?
+            .checker_languages
+            .into_iter()
+            .find(|language| language.format == format)?
+            .namespace;
+        Some((plugin_id, namespace))
+    }
+
     /// What keeps a submission with `needs`, in `status`, parked, if
     /// anything: one not yet finished that cannot run now
     /// ([`Self::closed_by`]) waits queued until a provider is enabled (see

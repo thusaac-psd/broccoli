@@ -87,6 +87,7 @@ pub(crate) fn metrics_test_lock() -> std::sync::MutexGuard<'static, ()> {
         (name = "Auth", description = "Authentication and user management"),
         (name = "Problems", description = "Problem CRUD operations"),
         (name = "Test Cases", description = "Test case management for problems"),
+        (name = "Problem Packages", description = "Import problems from the packages other judges and problem preparation systems export"),
         (name = "Contests", description = "Contest CRUD operations"),
         (name = "Contest Problems", description = "Managing problems within contests"),
         (name = "Contest Participants", description = "Managing contest participants"),
@@ -520,7 +521,7 @@ pub fn build_router(state: AppState) -> anyhow::Result<axum::Router> {
     // replica should take browsers; the gateways probe it), neither making a
     // dependency call; `/healthz` is the deep check for monitoring.
     let app = axum::Router::new()
-        .nest("/api", router)
+        .nest(routes::API_PATH, router)
         .route("/metrics", axum::routing::get(metrics_handler))
         .route("/healthz", axum::routing::get(handlers::health::healthz))
         .route("/livez", axum::routing::get(handlers::health::livez))

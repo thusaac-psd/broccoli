@@ -43,6 +43,7 @@ mod plugin_upload;
 mod plugin_writes;
 mod privilege_ceiling;
 mod problem;
+mod problem_package;
 mod queue_outage;
 mod readiness;
 mod registration;

@@ -65,12 +65,36 @@ pub async fn create_problem(
     AppJson(payload): AppJson<CreateProblemRequest>,
 ) -> Result<impl IntoResponse, AppError> {
     auth_user.require_permission(perm::PROBLEM_CREATE)?;
+    let mut new_problem = new_problem(&state, payload).await?;
+    let now = state.clock.now();
+    new_problem.created_at = Set(now);
+    new_problem.updated_at = Set(now);
+
+    let model = new_problem.insert(&state.db).await?;
+    // The checks of the plugins that provide its types reach it.
+    ConfigChange::of_problem(model.id)
+        .recheck(&state.db, &ConfigChecker::of(&state), Reads::Committed)
+        .await;
+
+    Ok((
+        StatusCode::CREATED,
+        Json(problem_response(&state, model).await?),
+    ))
+}
+
+/// A new problem as `payload` asks for it, checked as every write of a
+/// problem is: its fields, and every key it names known to the fleet. The
+/// caller sets its timestamps and inserts it.
+pub(crate) async fn new_problem(
+    state: &AppState,
+    payload: CreateProblemRequest,
+) -> Result<problem::ActiveModel, AppError> {
     validate_create_problem(&payload)?;
 
     let problem_type = payload.problem_type;
     let default_contest_type = payload.default_contest_type;
 
-    validate_key(&state, Provided::ProblemType, "problem_type", &problem_type).await?;
+    validate_key(state, Provided::ProblemType, "problem_type", &problem_type).await?;
     let checker_format = match payload.checker_format.clone() {
         Some(format) => format,
         None => default_checker_format(
@@ -85,7 +109,7 @@ pub async fn create_problem(
         })?,
     };
     validate_key(
-        &state,
+        state,
         Provided::CheckerFormat,
         "checker_format",
         &checker_format,
@@ -98,16 +122,15 @@ pub async fn create_problem(
         .map(|sf| parse_submission_format(sf, &known_languages))
         .transpose()?;
     crate::models::problem::validate_default_contest_type(
-        &state,
+        state,
         "default_contest_type",
         &default_contest_type,
     )
     .await?;
 
-    let now = state.clock.now();
     let submission_format_json =
         submission_format.map(|sf| serde_json::to_value(sf).unwrap_or(serde_json::Value::Null));
-    let new_problem = problem::ActiveModel {
+    Ok(problem::ActiveModel {
         title: Set(payload.title.trim().to_string()),
         content: Set(payload.content),
         time_limit: Set(payload.time_limit),
@@ -118,21 +141,8 @@ pub async fn create_problem(
         show_test_details: Set(payload.show_test_details.unwrap_or(false)),
         is_public: Set(payload.is_public.unwrap_or(false)),
         submission_format: Set(submission_format_json),
-        created_at: Set(now),
-        updated_at: Set(now),
         ..Default::default()
-    };
-
-    let model = new_problem.insert(&state.db).await?;
-    // The checks of the plugins that provide its types reach it.
-    ConfigChange::of_problem(model.id)
-        .recheck(&state.db, &ConfigChecker::of(&state), Reads::Committed)
-        .await;
-
-    Ok((
-        StatusCode::CREATED,
-        Json(problem_response(&state, model).await?),
-    ))
+    })
 }
 
 #[utoipa::path(

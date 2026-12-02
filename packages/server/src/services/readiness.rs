@@ -15,7 +15,7 @@ use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder}
 
 use crate::entity::{contest, contest_problem, problem, test_case};
 use crate::error::AppError;
-use crate::providers::{FleetProvider, Provided};
+use crate::providers::Provided;
 use crate::services::config_issues::{ConfigChecker, Subject, config_issues_and_undecided};
 use crate::services::plugin_config::{IncompatibleConfig, Reads};
 use crate::state::AppState;
@@ -159,19 +159,12 @@ async fn problem_issues(
 
     if let Some(format) = needs.checker_format
         && checker_language.is_none()
-        && let FleetProvider::Plugin(plugin_id) =
-            lifecycle.provider(Provided::CheckerFormat, format)
-        && let Some(compiled) = lifecycle.governs(&plugin_id).and_then(|governs| {
-            governs
-                .checker_languages
-                .into_iter()
-                .find(|language| language.format == format)
-        })
+        && let Some((plugin_id, namespace)) = lifecycle.checker_source_of(format)
     {
         issues.push(ReadinessIssue::NoCheckerSource {
             format: format.to_string(),
             plugin_id,
-            namespace: compiled.namespace,
+            namespace,
         });
     }
     Ok(issues)
