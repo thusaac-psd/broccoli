@@ -555,6 +555,7 @@ impl SandboxManager for IsolateSandboxManager {
         let effective_opts = adjusted_opts.as_ref().unwrap_or(run_options);
 
         const MAX_TRANSIENT_RETRIES: usize = 3;
+        let mut lasting_seen = false;
         for attempt in 0..=MAX_TRANSIENT_RETRIES {
             let result = self
                 .execute_once(box_id, argv.clone(), effective_opts, stop.clone())
@@ -581,26 +582,24 @@ impl SandboxManager for IsolateSandboxManager {
                 }
                 Err(e) => return Err(e),
                 Ok(mut exec) => {
-                    if let Some(failure) = failed_exec(&exec, &argv[0]) {
+                    let own_cpu = (exec.time_used - offset).max(0.0);
+                    if let Some(failure) = failed_exec(&exec, &argv[0], own_cpu) {
                         if failure == ExecFailure::Lasting {
-                            // The program never ran, so its exit status 127 is
-                            // the sandbox's, never a runtime error: an internal
-                            // error, which the evaluator judges again.
+                            // Every box holds its own copy of the program, so
+                            // the platform has no lasting reason to fail its
+                            // exec: run it once more, and an exec that fails
+                            // again is the program's own doing, its exit
+                            // status 127 a runtime error, never judged again.
+                            if lasting_seen {
+                                return Ok(exec);
+                            }
+                            lasting_seen = true;
                             tracing::warn!(
                                 box_id = %box_id,
                                 stderr_preview = %exec.stderr.chars().take(120).collect::<String>(),
-                                "isolate could not exec the step's program; tagging as internal sandbox error",
+                                "isolate could not exec the step's program; running it once more",
                             );
-                            exec.sandbox_status = SandboxStatus::InternalError;
-                            exec.status = "XX".to_string();
-                            exec.message = format!(
-                                "the sandbox could not exec the program: {}",
-                                exec.stderr
-                                    .lines()
-                                    .find(|l| l.starts_with("execve("))
-                                    .unwrap_or("")
-                            );
-                            return Ok(exec);
+                            continue;
                         }
                         if attempt < MAX_TRANSIENT_RETRIES {
                             let backoff_ms = 25u64 << attempt;
@@ -615,11 +614,16 @@ impl SandboxManager for IsolateSandboxManager {
                             tokio::time::sleep(std::time::Duration::from_millis(backoff_ms)).await;
                             continue;
                         }
+                        // A binary stays busy only while a forked child holds
+                        // the writer it inherited, a moment: busy on every
+                        // attempt is the program printing the line itself.
+                        if !exec.stderr.contains("Resource temporarily unavailable") {
+                            return Ok(exec);
+                        }
                         // Retries exhausted but the guest still cannot exec: the
                         // host is momentarily out of PID/thread headroom (execve
-                        // EAGAIN, exit 127), or the binary is still held open for
-                        // writing (ETXTBSY). That is the worker's fault, never
-                        // the contestant's program, so tag it as an internal
+                        // EAGAIN, exit 127). That is a worker-saturation fault,
+                        // never the contestant's program, so tag it as an internal
                         // sandbox error. The evaluator maps InternalError to a
                         // retryable SystemError (bounded by max_system_error_retries,
                         // self-healing) instead of a terminal RuntimeError that
@@ -631,14 +635,13 @@ impl SandboxManager for IsolateSandboxManager {
                             box_id = %box_id,
                             max_retries = MAX_TRANSIENT_RETRIES,
                             stderr_preview = %exec.stderr.chars().take(120).collect::<String>(),
-                            "Exec failure (EAGAIN or ETXTBSY) persisted past retries; tagging as \
-                             internal sandbox error for SystemError retry",
+                            "Exec failure (EAGAIN) persisted past retries; tagging as internal \
+                             sandbox error for SystemError retry",
                         );
-                        let eagain = exec.stderr.contains("Resource temporarily unavailable");
-                        let recurring = eagain
-                            .then(|| self.exec_eagain.lock().ok())
-                            .flatten()
-                            .and_then(|mut log| log.record(&box_key, std::time::Instant::now()));
+                        let recurring =
+                            self.exec_eagain.lock().ok().and_then(|mut log| {
+                                log.record(&box_key, std::time::Instant::now())
+                            });
                         if let Some(steps) = recurring {
                             tracing::warn!(
                                 box_id = %box_key,
@@ -654,10 +657,9 @@ impl SandboxManager for IsolateSandboxManager {
                         }
                         exec.sandbox_status = SandboxStatus::InternalError;
                         exec.status = "XX".to_string();
-                        let errno = if eagain { "EAGAIN" } else { "ETXTBSY" };
                         exec.message = format!(
-                            "guest exec failed with {errno} after {MAX_TRANSIENT_RETRIES} \
-                             retries (internal error)"
+                            "guest exec failed with EAGAIN after {MAX_TRANSIENT_RETRIES} retries \
+                             (worker saturated; internal error)"
                         );
                         return Ok(exec);
                     }
@@ -739,19 +741,36 @@ enum ExecFailure {
     /// own exec, so the kernel can find the binary busy for a moment after
     /// it is written.
     Transient,
-    /// Any other errno: the program cannot be run as staged.
+    /// Any other errno. Every box holds its own copy of the program, so the
+    /// platform has no lasting reason for it: the step runs the program once
+    /// more, and a repeat is the program's own exit.
     Lasting,
 }
 
 /// The errno texts of an exec that the next attempt can get past.
 const TRANSIENT_EXEC_ERRORS: &[&str] = &["Resource temporarily unavailable", "Text file busy"];
 
+/// The most a box spends before its exec, which a program that failed to
+/// exec cannot pass. A program can print isolate's line for a failed exec
+/// itself, naming its own argv[0], and exit 127; one that worked first (read
+/// its input, burned CPU, slept, allocated) is then past these, and its exit
+/// status stands.
+const FAILED_EXEC_MAX_CPU_SECS: f64 = 0.02;
+const FAILED_EXEC_MAX_WALL_SECS: f64 = 1.0;
+const FAILED_EXEC_MAX_RSS_KB: u32 = 16 * 1024;
+
 /// How the exec of `program` failed, when it did. isolate's box prints
 /// `execve("<program>"): <errno>` on the program's stderr and exits 127
-/// before the program runs, so neither is the program's own: the step's
-/// argv[0] names the program, and the line must be whole.
-fn failed_exec(result: &ExecutionResult, program: &str) -> Option<ExecFailure> {
-    if result.exit_code != Some(127) {
+/// before the program runs, with the CPU, wall time and memory of a box
+/// that has not run anything (`own_cpu` is this step's own CPU seconds).
+fn failed_exec(result: &ExecutionResult, program: &str, own_cpu: f64) -> Option<ExecFailure> {
+    if result.exit_code != Some(127)
+        || own_cpu > FAILED_EXEC_MAX_CPU_SECS
+        || result.wall_time_used > FAILED_EXEC_MAX_WALL_SECS
+        || result
+            .memory_used
+            .is_some_and(|kb| kb > FAILED_EXEC_MAX_RSS_KB)
+    {
         return None;
     }
     let prefix = format!("execve(\"{program}\"): ");
@@ -1386,6 +1405,8 @@ mod tests {
         ExecutionResult {
             exit_code: Some(127),
             stderr: stderr.to_string(),
+            wall_time_used: 0.004,
+            memory_used: Some(1200),
             ..Default::default()
         }
     }
@@ -1398,23 +1419,24 @@ mod tests {
         // Out of PID headroom, or a writer of the binary still open in a
         // process the worker forked meanwhile: the next attempt runs.
         assert_eq!(
-            failed_exec(&failed("Resource temporarily unavailable"), "./main"),
+            failed_exec(&failed("Resource temporarily unavailable"), "./main", 0.0),
             Some(ExecFailure::Transient)
         );
         assert_eq!(
-            failed_exec(&failed("Text file busy"), "./main"),
+            failed_exec(&failed("Text file busy"), "./main", 0.0),
             Some(ExecFailure::Transient)
         );
-        // Any other errno is lasting, and still the sandbox's failure.
+        // Any other errno is lasting.
         assert_eq!(
-            failed_exec(&failed("Permission denied"), "./main"),
+            failed_exec(&failed("Permission denied"), "./main", 0.0),
             Some(ExecFailure::Lasting)
         );
         // Among the keeper's own lines on an unredirected stderr.
         assert_eq!(
             failed_exec(
                 &exited_127("execve(\"./main\"): Text file busy\nExited with error status 127\n"),
-                "./main"
+                "./main",
+                0.0
             ),
             Some(ExecFailure::Transient)
         );
@@ -1424,27 +1446,41 @@ mod tests {
         assert_eq!(
             failed_exec(
                 &exited_127("bash: ./main: No such file or directory"),
-                "./main"
+                "./main",
+                0.0
             ),
             None
         );
-        assert_eq!(failed_exec(&failed("Text file busy"), "./other"), None);
+        assert_eq!(failed_exec(&failed("Text file busy"), "./other", 0.0), None);
         assert_eq!(
             failed_exec(
                 &exited_127("output: execve(\"./main\"): Text file busy"),
-                "./main"
+                "./main",
+                0.0
             ),
             None
         );
         let mut exit_1 = failed("Text file busy");
         exit_1.exit_code = Some(1);
-        assert_eq!(failed_exec(&exit_1, "./main"), None);
+        assert_eq!(failed_exec(&exit_1, "./main", 0.0), None);
+
+        // The program knows its own argv[0] and can print the line: one that
+        // ran first (CPU, wall time or memory past what a box spends before
+        // its exec) is the program's own exit.
+        assert_eq!(failed_exec(&failed("Text file busy"), "./main", 0.95), None);
+        let mut slept = failed("Text file busy");
+        slept.wall_time_used = 3.0;
+        assert_eq!(failed_exec(&slept, "./main", 0.0), None);
+        let mut allocated = failed("Text file busy");
+        allocated.memory_used = Some(200_000);
+        assert_eq!(failed_exec(&allocated, "./main", 0.0), None);
     }
 
-    /// An `isolate` stand-in whose `--run` fails to exec its program the way
-    /// isolate reports it, `failing` times with `errno`, then runs it. It
-    /// counts its runs in `<dir>/runs`.
-    fn exec_failing_isolate(dir: &Path, failing: u32, errno: &str) -> String {
+    /// An `isolate` stand-in whose `--run` reports a failed exec of its
+    /// program the way isolate does, `failing` times with `errno` after
+    /// `cpu` seconds of CPU, then runs it. It counts its runs in
+    /// `<dir>/runs`.
+    fn exec_failing_isolate(dir: &Path, failing: u32, errno: &str, cpu: &str) -> String {
         use std::os::unix::fs::PermissionsExt;
         let d = dir.display();
         let path = dir.join("isolate");
@@ -1461,7 +1497,7 @@ n=$(( $(cat {d}/runs 2>/dev/null || echo 0) + 1 ))
 echo $n > {d}/runs
 if [ $n -le {failing} ]; then
   echo 'execve("/bin/true"): {errno}' >&2
-  printf 'time:0.000\ntime-wall:0.001\nexitcode:127\nstatus:RE\nmessage:Exited with error status 127\n' > "$meta"
+  printf 'time:{cpu}\ntime-wall:{cpu}\nmax-rss:1200\nexitcode:127\nstatus:RE\nmessage:Exited with error status 127\n' > "$meta"
   echo 'Exited with error status 127' >&2
   exit 1
 fi
@@ -1502,27 +1538,71 @@ exit 0
     #[tokio::test]
     async fn a_program_the_kernel_finds_busy_is_run_again() {
         let dir = tempfile::tempdir().unwrap();
-        let isolate = exec_failing_isolate(dir.path(), 1, "Text file busy");
+        let isolate = exec_failing_isolate(dir.path(), 1, "Text file busy", "0.000");
         let (result, runs) = run_once(dir.path(), isolate).await;
         assert_eq!(runs, 2);
         assert_eq!(result.sandbox_status, SandboxStatus::Ok, "{result:?}");
     }
 
-    /// A program whose exec fails for good never ran: the sandbox failed,
-    /// and the step reports an internal error, which is judged again, never
-    /// the program's exit status 127, which is a runtime error.
+    /// An exec that fails once for another reason never ran the program:
+    /// the step runs it again rather than judge its exit status 127.
     #[tokio::test]
-    async fn a_program_that_cannot_be_executed_is_the_sandboxs_failure() {
+    async fn a_program_whose_exec_fails_once_is_run_again() {
         let dir = tempfile::tempdir().unwrap();
-        let isolate = exec_failing_isolate(dir.path(), u32::MAX, "Permission denied");
+        let isolate = exec_failing_isolate(dir.path(), 1, "Permission denied", "0.000");
         let (result, runs) = run_once(dir.path(), isolate).await;
-        assert_eq!(runs, 1, "a lasting failure is not retried");
+        assert_eq!(runs, 2);
+        assert_eq!(result.sandbox_status, SandboxStatus::Ok, "{result:?}");
+    }
+
+    /// Each box holds its own copy of the program, so an exec that fails the
+    /// same way again is the program's own doing: its exit status 127
+    /// stands, a runtime error, and it is not judged again and again.
+    #[tokio::test]
+    async fn an_exec_failure_that_repeats_is_the_programs_exit() {
+        let dir = tempfile::tempdir().unwrap();
+        let isolate = exec_failing_isolate(dir.path(), u32::MAX, "Permission denied", "0.000");
+        let (result, runs) = run_once(dir.path(), isolate).await;
+        assert_eq!(runs, 2);
         assert_eq!(
             result.sandbox_status,
-            SandboxStatus::InternalError,
+            SandboxStatus::NonZeroExit,
             "{result:?}"
         );
-        assert!(result.message.contains("Permission denied"), "{result:?}");
+    }
+
+    /// The kernel finds a binary busy only while a forked child still holds
+    /// the writer it inherited, a moment: one busy on every attempt is the
+    /// program printing the line itself, and its exit status stands.
+    #[tokio::test]
+    async fn a_program_busy_on_every_attempt_is_the_programs_exit() {
+        let dir = tempfile::tempdir().unwrap();
+        let isolate = exec_failing_isolate(dir.path(), u32::MAX, "Text file busy", "0.000");
+        let (result, runs) = run_once(dir.path(), isolate).await;
+        assert_eq!(runs, 4);
+        assert_eq!(
+            result.sandbox_status,
+            SandboxStatus::NonZeroExit,
+            "{result:?}"
+        );
+    }
+
+    /// A program can print the line isolate prints for a failed exec, its
+    /// own argv[0] in it, after doing work: its exit status 127 stands at
+    /// once, with no run again.
+    #[tokio::test]
+    async fn a_failed_exec_faked_after_running_is_the_programs_exit() {
+        for errno in ["Permission denied", "Text file busy"] {
+            let dir = tempfile::tempdir().unwrap();
+            let isolate = exec_failing_isolate(dir.path(), u32::MAX, errno, "0.950");
+            let (result, runs) = run_once(dir.path(), isolate).await;
+            assert_eq!(runs, 1, "{errno}");
+            assert_eq!(
+                result.sandbox_status,
+                SandboxStatus::NonZeroExit,
+                "{errno}: {result:?}"
+            );
+        }
     }
 
     #[test]
