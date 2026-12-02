@@ -75,3 +75,26 @@ start or end time or `freeze_minutes`, the board freezes again until you reveal
 it once more.
 
 :::
+
+## Presenting the results
+
+At an awards ceremony you can reveal the frozen board team by team instead of
+all at once. Open **Present results**, from the contest's admin actions or
+beside the reveal button on the standings page, once the contest has ended.
+The page checks that judging has finished, lets you set how many gold, silver
+and bronze medals there are and how many places at the top to reveal one
+press at a time, then opens the board full screen for the projector.
+
+Each press opens one pending result, starting from the team in last place:
+the cell is highlighted, the next press shows its verdict, and a team that
+solves it climbs to its new place. Once a team has nothing left pending its
+place is final, and medal winners, the champion and (if you choose) every
+team that solved a problem first get a card of their own to announce. A
+presentation clicker works, as do the arrow keys and the space bar; press
+**?** for every shortcut, including auto-play, jumping to a team and blacking
+out the screen. The presentation remembers where it was, so a reload resumes
+it.
+
+Presenting reveals nothing to contestants: their board stays frozen until you
+choose **Publish final standings** at the end, which is the same reveal as on
+the standings page.
