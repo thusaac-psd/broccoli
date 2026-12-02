@@ -1,6 +1,13 @@
 import { expect, test } from '@playwright/test';
 
-import { cursorPage, mockApi, NOW, problem, submission } from './api';
+import {
+  cursorPage,
+  mockApi,
+  NOW,
+  problem,
+  submission,
+  SYSTEM_ERROR_DETAIL,
+} from './api';
 
 test('a contest submission names its author by name and username, with no ids', async ({
   page,
@@ -294,4 +301,54 @@ test('staff see a system error once, its cause in their language and the server 
   await expect(
     page.getByText('sandbox: cgroup memory controller unavailable'),
   ).toBeVisible();
+});
+
+test('a compilation error shows its compiler output once, and no test cases', async ({
+  page,
+}) => {
+  await mockApi(page, 'admin');
+  const result = {
+    ...SYSTEM_ERROR_DETAIL.result,
+    verdict: 'CompilationError',
+    compile_output: './solution.c:1:10: fatal error: algorithm: No such file',
+    error_code: null,
+    error_message: null,
+    judgement_id: 9,
+    test_case_results: [1, 2, 3].map((n) => ({
+      id: n,
+      test_case_id: n,
+      verdict: 'Skipped',
+      score: 0,
+      time_used: null,
+      memory_used: null,
+    })),
+    test_case_pagination: { page: 1, per_page: 20, total: 3, total_pages: 1 },
+  };
+  await page.route(/\/api\/v1\/submissions\/9(\?|$)/, (route) =>
+    route.fulfill({
+      json: {
+        ...SYSTEM_ERROR_DETAIL,
+        id: 9,
+        status: 'CompilationError',
+        result,
+      },
+    }),
+  );
+  await page.route(/\/api\/v1\/submissions\/9\/judgements\/9/, (route) =>
+    route.fulfill({
+      json: {
+        test_case_results: result.test_case_results,
+        pagination: result.test_case_pagination,
+      },
+    }),
+  );
+  await page.route(/\/api\/v1\/submissions\/9\/judgements$/, (route) =>
+    route.fulfill({ json: [] }),
+  );
+  await page.goto('/submissions/9');
+  await expect(page.getByText(/fatal error: algorithm/)).toBeVisible();
+  await expect(page.getByText('Compile Output', { exact: true })).toHaveCount(
+    1,
+  );
+  await expect(page.getByText(/Test Case #/)).toHaveCount(0);
 });
