@@ -554,6 +554,12 @@ impl SandboxManager for IsolateSandboxManager {
         };
         let effective_opts = adjusted_opts.as_ref().unwrap_or(run_options);
 
+        // A transient exec failure gets three more runs, the waits doubling
+        // from 25 ms, about 175 ms in all. Each retry is a whole isolate run,
+        // and past them EAGAIN still has the probe and the SystemError retry.
+        // The mock retries a busy spawn longer, about 630 ms
+        // (`BUSY_SPAWN_RETRIES` in `mock.rs`), since its retry is one spawn
+        // and it has nothing after it.
         const MAX_TRANSIENT_RETRIES: usize = 3;
         let mut lasting_seen = false;
         for attempt in 0..=MAX_TRANSIENT_RETRIES {
