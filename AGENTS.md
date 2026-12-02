@@ -586,12 +586,12 @@ on host and guest and nothing notices. Rules:
   in a container the in-process workers refuse to start unless
   `BROCCOLI__WORKER__BOX_ID_LOCK_DIR` names a directory mounted into every
   container on the host that judges on isolate (`broccoli-isolate-suites`). A
-  submission reads `Judged` before its after-judging
-  hooks run, so an e2e test that counts or inspects what judging did, its hooks'
-  effects included, waits for `E2eTestApp::judging_idle`, which completes once
-  every judging session and contest submission call on the server has finalized
-  and run its hooks; `pause_worker` holds operations queued, and
-  `reconcile_plugins` applies a change another replica published.
+  submission reads `Judged` before its after-judging hooks run, so an e2e test
+  that counts or inspects what judging did, its hooks' effects included, waits
+  for `E2eTestApp::judging_idle`, which completes once every judging session and
+  contest submission call on the server has finalized and run its hooks;
+  `pause_worker` holds operations queued, and `reconcile_plugins` applies a
+  change another replica published.
 - Release shell tests (`release/test`, `release/*/test`) put `release/test/bin`
   first on `PATH`: its `docker` answers an image's `--node-id` question and
   passes everything else to the real engine.

@@ -103,14 +103,13 @@ Narrow to one test by appending its name after `--ignored`. Add `--cpus` and
 3. One such container per host at a time. Box uids (`first_uid + N`) are
    host-wide and `RLIMIT_NPROC` counts per uid across the kernel; for the same
    reason a `prlimit --nproc=1` probe as `nobody` fails while any `nobody`
-   process runs on the host.
-   The in-process e2e workers lock their box ids as a worker does: in a
-   container on isolate they refuse to start unless
+   process runs on the host. The in-process e2e workers lock their box ids as a
+   worker does: in a container on isolate they refuse to start unless
    `BROCCOLI__WORKER__BOX_ID_LOCK_DIR` names a mounted directory. Mount the same
    volume in every container on the host that judges on isolate, worker
-   containers included, so their box ids never overlap.
-   `E2E_SANDBOX_BACKEND` left unset selects isolate on Linux; set it to `mock`
-   for a run that must stay off isolate's boxes.
+   containers included, so their box ids never overlap. `E2E_SANDBOX_BACKEND`
+   left unset selects isolate on Linux; set it to `mock` for a run that must
+   stay off isolate's boxes.
 4. `--test-threads=1`: box ids are shared by every test.
 5. isolate deletes special files inside a box before every `--run`, so a FIFO
    that joins two steps is a declared channel outside the box, never a file in
