@@ -1,27 +1,5 @@
 import { useState } from 'react';
 
-/**
- * The first `visible` items, and how many stay hidden. A list that would
- * hide a single item shows it: a button costs a row as well.
- */
-export function capItems<T>(
-  items: readonly T[],
-  visible: number,
-): { shown: readonly T[]; hidden: number } {
-  if (items.length <= visible + 1) return { shown: items, hidden: 0 };
-  return { shown: items.slice(0, visible), hidden: items.length - visible };
-}
-
-/** How many items are visible after one more "show more" click. */
-export function nextVisible(
-  visible: number,
-  total: number,
-  step: number | undefined,
-): number {
-  if (step === undefined) return Infinity;
-  return Math.min(total, visible + Math.max(1, Math.floor(step)));
-}
-
 export interface ShowMoreOptions {
   /** Items each "show more" reveals; without it one click reveals all. */
   step?: number;
@@ -35,10 +13,36 @@ export interface ShowMoreState<T> {
   hidden: number;
   /** Items the next "show more" reveals. */
   next: number;
-  /** True once more than `limit` items are shown. */
+  /** True while more than `limit` items are shown and the list can collapse. */
   expanded: boolean;
   showMore: () => void;
   showFewer: () => void;
+}
+
+/**
+ * What a list shows with `visible` items open. A list that would hide a
+ * single item shows it: a button costs a row as well.
+ */
+export function showMoreView<T>(
+  items: readonly T[],
+  visible: number,
+  limit: number,
+  step: number | undefined,
+): Omit<ShowMoreState<T>, 'showMore' | 'showFewer'> {
+  if (step !== undefined && !(Number.isInteger(step) && step > 0)) {
+    throw new Error(`show-more step must be a positive integer, got ${step}`);
+  }
+  const all = items.length <= visible + 1;
+  const shown = all ? items : items.slice(0, visible);
+  const hidden = items.length - shown.length;
+  // A click that would leave one item hidden shows it as well.
+  const next = step === undefined || hidden - step <= 1 ? hidden : step;
+  return {
+    shown,
+    hidden,
+    next,
+    expanded: visible > limit && items.length > limit + 1,
+  };
 }
 
 /** A list that shows its first `limit` items and reveals the rest on demand. */
@@ -47,19 +51,23 @@ export function useShowMore<T>(
   limit: number,
   { step, resetKey }: ShowMoreOptions = {},
 ): ShowMoreState<T> {
-  const [state, setState] = useState({ key: resetKey, visible: limit });
-  const visible = Object.is(state.key, resetKey) ? state.visible : limit;
-  const { shown, hidden } = capItems(items, visible);
+  const [state, setState] = useState({ key: resetKey, limit, visible: limit });
+  let visible = state.visible;
+  if (!Object.is(state.key, resetKey) || state.limit !== limit) {
+    // Collapse now, and remember the new key so that going back to an earlier
+    // one does not bring its old expansion back.
+    visible = limit;
+    setState({ key: resetKey, limit, visible });
+  }
+  const view = showMoreView(items, visible, limit, step);
   return {
-    shown,
-    hidden,
-    next: Math.min(hidden, step ?? hidden),
-    expanded: shown.length > limit,
+    ...view,
     showMore: () =>
       setState({
         key: resetKey,
-        visible: nextVisible(visible, items.length, step),
+        limit,
+        visible: view.shown.length + view.next,
       }),
-    showFewer: () => setState({ key: resetKey, visible: limit }),
+    showFewer: () => setState({ key: resetKey, limit, visible: limit }),
   };
 }

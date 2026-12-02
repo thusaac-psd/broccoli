@@ -286,6 +286,7 @@ impl ServerRuntime {
                 metrics: Some(metrics.clone()),
                 redis_client: redis_client.clone(),
                 worker_slots: worker_slots.clone(),
+                stored_blobs: Default::default(),
                 plugin_config_cache: plugin_config_cache.clone(),
                 judging_sessions: judging_sessions.clone(),
             },
