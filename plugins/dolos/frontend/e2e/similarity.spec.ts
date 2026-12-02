@@ -84,7 +84,7 @@ test('groups link contestants who share a solution', async ({ page }) => {
   // A large group shows its first members, and the rest on request.
   await expect(page.getByRole('button', { name: 'Team 105' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Team 106' })).toHaveCount(0);
-  await page.getByRole('button', { name: '+14' }).click();
+  await page.getByRole('button', { name: 'Show 14 more' }).click();
   await expect(page.getByRole('button', { name: 'Team 119' })).toBeVisible();
 
   // Groups come a page at a time.

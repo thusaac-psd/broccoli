@@ -4,10 +4,11 @@ import {
   EmptyState,
   PaginatedList,
   QueryView,
+  ShowMoreButton,
+  useShowMore,
 } from '@broccoli/web-sdk/ui';
 import { useQuery } from '@tanstack/react-query';
 import { Network, Users } from 'lucide-react';
-import { useState } from 'react';
 
 import { keys, useSimilarityApi } from '../api';
 import { percent, personName } from '../lib/format';
@@ -116,15 +117,10 @@ function Members({
   onPick: (userId: number) => void;
 }) {
   const { t } = useTranslation();
-  const [expanded, setExpanded] = useState(false);
-  const hidden = cluster.members.length - MEMBERS_SHOWN;
-  const members =
-    expanded || hidden <= 0
-      ? cluster.members
-      : cluster.members.slice(0, MEMBERS_SHOWN);
+  const members = useShowMore(cluster.members, MEMBERS_SHOWN);
   return (
     <div className="flex min-w-0 grow basis-64 flex-wrap gap-1 max-h-40 overflow-y-auto">
-      {members.map((member) => (
+      {members.shown.map((member) => (
         <button
           type="button"
           key={member.user_id}
@@ -135,18 +131,7 @@ function Members({
           {personName(member.username, member.display_name)}
         </button>
       ))}
-      {hidden > 0 && (
-        <button
-          type="button"
-          onClick={() => setExpanded(!expanded)}
-          aria-expanded={expanded}
-          className="rounded-full px-2 py-px text-xs font-medium text-primary hover:underline"
-        >
-          {expanded
-            ? t('dolos.clusters.fewerMembers')
-            : t('dolos.clusters.moreMembers', { count: hidden })}
-        </button>
-      )}
+      <ShowMoreButton state={members} />
     </div>
   );
 }

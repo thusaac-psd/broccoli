@@ -110,8 +110,6 @@
 'dolos.clusters.stats' = 'Max {max}% · avg {mean}%'
 'dolos.clusters.memberPairs' = 'Show their pairs'
 'dolos.clusters.review' = 'View pairs'
-'dolos.clusters.moreMembers' = '+{count}'
-'dolos.clusters.fewerMembers' = 'Less'
 
 # Integrity review page
 'dolos.integrity.title' = 'Similar code'

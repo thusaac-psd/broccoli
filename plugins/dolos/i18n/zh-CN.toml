@@ -110,8 +110,6 @@
 'dolos.clusters.stats' = '最高 {max}% · 平均 {mean}%'
 'dolos.clusters.memberPairs' = '查看该选手的代码对'
 'dolos.clusters.review' = '查看'
-'dolos.clusters.moreMembers' = '+{count}'
-'dolos.clusters.fewerMembers' = '收起'
 
 # Integrity review page
 'dolos.integrity.title' = '代码查重'
