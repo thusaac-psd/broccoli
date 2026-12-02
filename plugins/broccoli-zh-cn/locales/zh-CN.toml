@@ -231,7 +231,7 @@
 'result.noResults' = "暂无测试结果"
 'result.accepted' = "通过"
 'result.wrongAnswer' = "答案错误"
-'result.timeLimit' = "超时"
+'result.timeLimit' = "时间超限"
 'result.runtimeError' = "运行错误"
 'result.queued' = "排队中"
 'result.pending' = "等待中"
