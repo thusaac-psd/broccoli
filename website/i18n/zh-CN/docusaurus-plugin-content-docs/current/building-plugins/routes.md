@@ -192,21 +192,47 @@ PluginHttpResponse::refuse(413, Refusal::TooManyPages, "too long")
 
 组织者可以暂停进行中的比赛。比赛暂停期间，比赛时钟停止走动，因此比赛的结束时间、封榜以及每个提交的已用时间都会顺延暂停的时长。不要自己减去 `start_time`，请通过 SDK 读取比赛时间：
 
-- `contest::elapsed_ms_sql("c", "s.created_at")` 是提交的比赛时间（毫秒）的 SQL 表达式，已扣除此前的暂停。凡是排名、比较先后或按封榜划分提交的地方，都在 `JOIN contest c ON c.id = s.contest_id` 下选取它。
+- `contest::clock(host, contest_id)` 用一条语句读取比赛时钟和数据库时钟的当前时间。其 `now_elapsed_ms()` 是当前的比赛时间，`clock.elapsed_ms(t)` 是时刻 `t` 的比赛时间，`clock.duration_ms()` 是比赛时长，`wall_ms(t)` 是比赛时间到达 `t` 的时刻（即封榜在挂钟上的开始时刻），`clock.end_at_ms(now)` 是比赛的结束时刻。
+- `contest::instant_ms_sql("s.created_at")` 是某个时刻的纪元毫秒数，取整方式与时钟相同。
+- `contest::elapsed_ms_sql("c", "s.created_at")` 是提交的比赛时间（毫秒）的 SQL 表达式，已扣除此前的暂停。
 - `contest::end_ms_sql("c", "NOW()")` 是比赛结束时刻（纪元毫秒）的 SQL 表达式，已顺延至今为止的每次暂停。凡是在比赛结束时关闭的东西，都与它比较。
-- `contest::clock(host, contest_id)` 用一条语句读取比赛时钟和数据库时钟的当前时间。其 `now_elapsed_ms()` 是当前的比赛时间，`clock.duration_ms()` 是比赛时长，`wall_ms(t)` 是比赛时间到达 `t` 的时刻（即封榜在挂钟上的开始时刻），`clock.end_at_ms(now)` 是比赛的结束时刻。
 
-它们都遵循同一条规则 `broccoli_server_sdk::types::ContestClock`，宿主自己的提交窗口也使用它，因此插件与宿主的结果精确到毫秒一致。插件若自己用某个时刻减去 `start_time`，或直接与 `end_time` 比较，仓库检查 `contest_clock` 会报错。
+排行榜会读取比赛的全部提交。在排行榜上，用 `instant_ms_sql` 选取时刻，只读取一次时钟，再在 Rust 中换算每一行。`elapsed_ms_sql` 在每一行上都要读取比赛的暂停记录，暂停之后排行榜的开销会成倍增加。比赛时间不会倒退，所以对时刻做聚合得到的结果相同：取 `MIN(created_ms)` 再换算，并按时刻而不是按已用时间排序。只涉及少量行的查询仍可使用 `elapsed_ms_sql`。
+
+它们都遵循同一条规则 `broccoli_server_sdk::types::ContestClock`，宿主自己的提交窗口也使用它，因此插件与宿主的结果精确到毫秒一致。插件若自己读取比赛原始的 `start_time` 或 `end_time`，仓库检查 `contest_clock` 会报错。
 
 ```rust
 let sql = format!(
-    "SELECT s.id, {elapsed} AS elapsed_ms FROM submission s \
-     JOIN contest c ON c.id = s.contest_id WHERE s.contest_id = {id}",
-    elapsed = contest::elapsed_ms_sql("c", "s.created_at"),
+    "SELECT s.user_id, {at} AS created_ms FROM submission s \
+     WHERE s.contest_id = {id} ORDER BY s.created_at, s.id",
+    at = contest::instant_ms_sql("s.created_at"),
     id = p.bind(contest_id),
 );
+let rows: Vec<Row> = host.db.query_with_args(&sql, &p.into_args())?;
 let time = contest::clock(host, contest_id)?;
+for row in &rows {
+    let elapsed_ms = time.clock.elapsed_ms(row.created_ms);
+    // 按 elapsed_ms 排名
+}
 let frozen_from_ms = time.clock.duration_ms() - freeze_minutes * 60_000;
 let frozen = time.now_elapsed_ms() >= frozen_from_ms;
 ```
+
+### 自行计时的比赛类型
+
+比赛类型自己的计时（对局截止时间、按计划开始的阶段）若不跟随比赛时钟，这种类型的比赛就不能暂停：暂停会停止提交，而它的计时仍在继续。宿主会以 `409 CONTEST_CLOCK_UNSUPPORTED` 拒绝暂停此类比赛。若你的类型所计的每个时间都来自 SDK，请声明它跟随比赛时钟：
+
+```rust
+host.registry.register_contest_type_with_options(
+    "my-type",
+    "my_submit",
+    "my_code_run",
+    ContestTypeOptions {
+        follows_contest_clock: true,
+        ..ContestTypeOptions::default()
+    },
+)?;
+```
+
+`register_contest_type` 不作此声明，用它注册的类型不能暂停。
 

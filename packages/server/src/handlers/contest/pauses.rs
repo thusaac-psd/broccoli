@@ -29,6 +29,27 @@ fn to_ms(at: DateTime<Utc>) -> DateTime<Utc> {
     at - chrono::Duration::nanoseconds(i64::from(at.timestamp_subsec_nanos() % 1_000_000))
 }
 
+/// Whether everything `contest`'s type times follows the contest clock, so
+/// a pause moves it: true for a contest with no type, or whose type no
+/// plugin has registered here, and otherwise what the type's plugin declared
+/// (`ContestTypeHandlers::follows_contest_clock`). A type that keeps
+/// wall-clock deadlines of its own would let a pause decide its outcomes.
+pub(crate) async fn follows_contest_clock(
+    state: &AppState,
+    contest: &crate::entity::contest::Model,
+) -> bool {
+    let Some(contest_type) = contest.contest_type.as_deref() else {
+        return true;
+    };
+    state
+        .registries
+        .contest_type_registry
+        .read()
+        .await
+        .get(contest_type)
+        .is_none_or(|handlers| handlers.follows_contest_clock)
+}
+
 fn pause_response(m: contest_pause::Model) -> ContestPauseResponse {
     ContestPauseResponse {
         id: m.id,
@@ -46,7 +67,7 @@ fn pause_response(m: contest_pause::Model) -> ContestPauseResponse {
     tag = "Contests",
     operation_id = "pauseContest",
     summary = "Pause a running contest",
-    description = "Pauses the contest on the platform clock. While it is paused nobody submits or runs code, and its clock stands still: when it resumes, its end, its scoreboard freeze and every elapsed time move later by the time it was paused. Requires `contest:manage`. The pause is kept with who paused it and the reason given.",
+    description = "Pauses the contest on the platform clock. While it is paused nobody submits or runs code, and its clock stands still: when it resumes, its end, its scoreboard freeze and every elapsed time move later by the time it was paused. A contest whose type's plugin did not declare that it follows the contest clock cannot be paused. Requires `contest:manage`. The pause is kept with who paused it and the reason given.",
     params(("id" = i32, Path, description = "Contest ID")),
     request_body = PauseContestRequest,
     responses(
@@ -55,7 +76,7 @@ fn pause_response(m: contest_pause::Model) -> ContestPauseResponse {
         (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
         (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
         (status = 404, description = "Contest not found (NOT_FOUND)", body = ErrorBody),
-        (status = 409, description = "The contest is not running (CONTEST_NOT_RUNNING) or already paused (CONTEST_ALREADY_PAUSED)", body = ErrorBody),
+        (status = 409, description = "The contest is not running (CONTEST_NOT_RUNNING), already paused (CONTEST_ALREADY_PAUSED), or of a type that keeps its own time (CONTEST_CLOCK_UNSUPPORTED)", body = ErrorBody),
     ),
     security(("jwt" = [])),
 )]
@@ -85,6 +106,9 @@ pub async fn pause_contest(
     let clock = clock(&contest);
     if clock.open_pause().is_some() {
         return Err(AppError::ContestAlreadyPaused);
+    }
+    if !follows_contest_clock(&state, &contest).await {
+        return Err(AppError::ContestClockUnsupported);
     }
     // Pauses never overlap: one starts no earlier than the last one ended,
     // even when this server's clock reads a moment behind the one that

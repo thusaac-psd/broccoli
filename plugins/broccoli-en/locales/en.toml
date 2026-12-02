@@ -1374,6 +1374,7 @@
 'apiError.CONTEST_PAUSED' = "The contest is paused."
 'apiError.CONTEST_ALREADY_PAUSED' = "The contest is already paused."
 'apiError.CONTEST_NOT_PAUSED' = "The contest is not paused."
+'apiError.CONTEST_CLOCK_UNSUPPORTED' = "This contest's type keeps its own time, so it can't be paused."
 'apiError.CONTEST_NOT_RUNNING' = "Only a running contest can be paused."
 'apiError.PLUGIN_EXISTS' = "The plugin {plugin} already exists. Upload it as a replacement instead."
 'apiError.LANGUAGE_PACK_TAKEN' = "The language pack {plugin} already provides {locale}. Disable it first."

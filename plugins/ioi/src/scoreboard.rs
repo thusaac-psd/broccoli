@@ -25,7 +25,7 @@ use crate::subtasks::score_all_subtasks;
 #[cfg(target_arch = "wasm32")]
 use crate::{load_effective_subtasks, load_task_config};
 #[cfg(target_arch = "wasm32")]
-use broccoli_server_sdk::contest::{elapsed_ms_sql, standing_result};
+use broccoli_server_sdk::contest::{instant_ms_sql, standing_result};
 
 // Used by `scoreboard_entries_tied` (wasm32+test) and the wasm32-only cell
 // loaders below; gate broadly enough to cover both.
@@ -127,6 +127,17 @@ pub(crate) fn competition_ranks(
     ranks
 }
 
+/// The contest time, in whole seconds and never negative, of a submission
+/// made at `created_ms` (epoch ms): the clock's elapsed milliseconds rounded
+/// half to even, as a `float8` to `bigint` cast in SQL rounds them.
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn elapsed_seconds(
+    clock: &broccoli_server_sdk::types::ContestClock,
+    created_ms: i64,
+) -> i64 {
+    ((clock.elapsed_ms(created_ms) as f64 / 1000.0).round_ties_even() as i64).max(0)
+}
+
 // Only constructed by the wasm32-gated `load_max_submission_scoreboard_cells`
 // below.
 #[cfg(target_arch = "wasm32")]
@@ -135,7 +146,7 @@ struct MaxSubmissionScoreboardRow {
     user_id: i32,
     problem_id: i32,
     score: f64,
-    score_time_seconds: i64,
+    score_created_ms: Option<i64>,
     max_score: Option<f64>,
 }
 
@@ -160,7 +171,7 @@ struct ScoreboardSubmissionRow {
     user_id: i32,
     problem_id: i32,
     score: f64,
-    elapsed_seconds: i64,
+    created_ms: i64,
     max_score: Option<f64>,
 }
 
@@ -172,7 +183,7 @@ struct ScoreboardRatiosRow {
     user_id: i32,
     problem_id: i32,
     ratios: CaseRatios,
-    elapsed_seconds: i64,
+    created_ms: i64,
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -194,11 +205,9 @@ fn load_max_submission_scoreboard_cells(
     let sql = format!(
         "WITH scored AS ( \
              SELECT s.user_id, s.problem_id, sj.score as score, \
-                    GREATEST(({elapsed} / 1000)::bigint, 0) \
-                      as elapsed_seconds, \
+                    {created} as created_ms, \
                     {JUDGED_MAX_SCORE} as max_score, s.id \
              FROM submission s \
-             JOIN contest c ON c.id = s.contest_id \
              JOIN submission_judgement sj \
                ON sj.submission_id = s.id \
               AND sj.is_current = TRUE \
@@ -215,10 +224,10 @@ fn load_max_submission_scoreboard_cells(
              GROUP BY user_id, problem_id \
          ) \
          SELECT m.user_id, m.problem_id, m.score, \
-                COALESCE(MIN(s.elapsed_seconds) FILTER \
-                    (WHERE m.score > 0.0 AND s.score >= m.score - {eps}), 0) \
-                    as score_time_seconds, \
-                (ARRAY_AGG(s.max_score ORDER BY s.elapsed_seconds, s.id) \
+                MIN(s.created_ms) FILTER \
+                    (WHERE m.score > 0.0 AND s.score >= m.score - {eps}) \
+                    as score_created_ms, \
+                (ARRAY_AGG(s.max_score ORDER BY s.created_ms, s.id) \
                     FILTER (WHERE s.score >= m.score - {eps}))[1] as max_score \
          FROM maxes m \
          JOIN scored s ON s.user_id = m.user_id AND s.problem_id = m.problem_id \
@@ -228,9 +237,10 @@ fn load_max_submission_scoreboard_cells(
         problem_placeholders.join(","),
         eps = score_epsilon_placeholder,
         standing = standing_result("s"),
-        elapsed = elapsed_ms_sql("c", "s.created_at"),
+        created = instant_ms_sql("s.created_at"),
     );
     let rows: Vec<MaxSubmissionScoreboardRow> = host.db.query_with_args(&sql, &p.into_args())?;
+    let clock = broccoli_server_sdk::contest::clock(host, contest_id)?.clock;
     Ok(rows
         .into_iter()
         .map(|r| {
@@ -238,7 +248,9 @@ fn load_max_submission_scoreboard_cells(
                 (r.user_id, r.problem_id),
                 ScoreboardCell {
                     score: r.score,
-                    score_time_seconds: r.score_time_seconds,
+                    score_time_seconds: r
+                        .score_created_ms
+                        .map_or(0, |ms| elapsed_seconds(&clock, ms)),
                     judged_max_score: r.max_score,
                 },
             )
@@ -289,11 +301,9 @@ fn load_best_tokened_or_last_scoreboard_cells(
         "SELECT DISTINCT ON (s.user_id, s.problem_id) \
                 s.user_id, s.problem_id, \
                 COALESCE(sj.score, 0.0) as score, \
-                GREATEST(({elapsed} / 1000)::bigint, 0) \
-                  as elapsed_seconds, \
+                {created} as created_ms, \
                 {JUDGED_MAX_SCORE} as max_score \
          FROM submission s \
-         JOIN contest c ON c.id = s.contest_id \
          JOIN submission_judgement sj \
            ON sj.submission_id = s.id \
           AND sj.is_current = TRUE \
@@ -308,7 +318,7 @@ fn load_best_tokened_or_last_scoreboard_cells(
         user_placeholders.join(","),
         problem_placeholders.join(","),
         standing = standing_result("s"),
-        elapsed = elapsed_ms_sql("c", "s.created_at"),
+        created = instant_ms_sql("s.created_at"),
     );
     let last_rows: Vec<ScoreboardSubmissionRow> = host.db.query_with_args(&sql, &p.into_args())?;
 
@@ -328,11 +338,9 @@ fn load_best_tokened_or_last_scoreboard_cells(
             // tokened submission's standing result counts toward its best.
             "SELECT s.user_id, s.problem_id, \
                     COALESCE(sj.score, 0.0) as score, \
-                    GREATEST(({elapsed} / 1000)::bigint, 0) \
-                      as elapsed_seconds, \
+                    {created} as created_ms, \
                     {JUDGED_MAX_SCORE} as max_score \
              FROM submission s \
-             JOIN contest c ON c.id = s.contest_id \
              JOIN submission_judgement sj \
                ON sj.submission_id = s.id \
               AND sj.is_current = TRUE \
@@ -348,12 +356,13 @@ fn load_best_tokened_or_last_scoreboard_cells(
             problem_placeholders.join(","),
             tokened_placeholders.join(","),
             standing = standing_result("s"),
-            elapsed = elapsed_ms_sql("c", "s.created_at"),
+            created = instant_ms_sql("s.created_at"),
         );
         host.db
             .query_with_args::<ScoreboardSubmissionRow>(&sql, &p.into_args())?
     };
 
+    let clock = broccoli_server_sdk::contest::clock(host, contest_id)?.clock;
     let mut last_by_cell: HashMap<(i32, i32), ScoreboardSubmissionRow> = HashMap::new();
     for row in last_rows {
         last_by_cell.insert((row.user_id, row.problem_id), row);
@@ -385,14 +394,14 @@ fn load_best_tokened_or_last_scoreboard_cells(
                 .flatten()
                 .chain(last_by_cell.get(&key))
                 .filter(|row| row.score >= score - SCORE_EPSILON)
-                .min_by_key(|row| row.elapsed_seconds);
+                .min_by_key(|row| row.created_ms);
             cells.insert(
                 key,
                 ScoreboardCell {
                     score,
                     score_time_seconds: holder
                         .filter(|_| score > 0.0)
-                        .map_or(0, |row| row.elapsed_seconds),
+                        .map_or(0, |row| elapsed_seconds(&clock, row.created_ms)),
                     judged_max_score: holder.and_then(|row| row.max_score),
                 },
             );
@@ -433,10 +442,8 @@ fn load_sum_best_subtask_scoreboard_cells(
     let problem_placeholders: Vec<String> = problem_ids.iter().map(|id| p.bind(*id)).collect();
     let sql = format!(
         "SELECT s.user_id, s.problem_id, cr.ratios, \
-                GREATEST(({elapsed} / 1000)::bigint, 0) \
-                  as elapsed_seconds \
+                {created} as created_ms \
          FROM submission s \
-         JOIN contest c ON c.id = s.contest_id \
          JOIN submission_judgement sj ON sj.submission_id = s.id \
          {JOIN_JUDGED_RATIOS} \
          WHERE s.contest_id = {} \
@@ -448,16 +455,17 @@ fn load_sum_best_subtask_scoreboard_cells(
         user_placeholders.join(","),
         problem_placeholders.join(","),
         standing = standing_result("s"),
-        elapsed = elapsed_ms_sql("c", "s.created_at"),
+        created = instant_ms_sql("s.created_at"),
     );
     let rows: Vec<ScoreboardRatiosRow> = host.db.query_with_args(&sql, &p.into_args())?;
+    let clock = broccoli_server_sdk::contest::clock(host, contest_id)?.clock;
 
     let mut submissions_by_cell: HashMap<(i32, i32), Vec<SubmissionScores>> = HashMap::new();
     for row in rows {
         submissions_by_cell
             .entry((row.user_id, row.problem_id))
             .or_default()
-            .push((row.elapsed_seconds, row.ratios));
+            .push((elapsed_seconds(&clock, row.created_ms), row.ratios));
     }
 
     let mut cells = HashMap::new();
@@ -572,6 +580,28 @@ pub(crate) fn load_scoreboard_cells(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn elapsed_seconds_leave_a_pause_out_and_round_half_to_even() {
+        use broccoli_server_sdk::types::{ContestClock, ContestPause};
+        let start = 1_700_000_000_000;
+        let clock = ContestClock::new(
+            start,
+            start + 3_600_000,
+            vec![ContestPause {
+                started_ms: start + 600_000,
+                ended_ms: Some(start + 1_800_000),
+            }],
+        );
+        // Twenty minutes after the start, ten of them paused.
+        assert_eq!(elapsed_seconds(&clock, start + 1_200_000), 600);
+        // 1.5 s and 2.5 s round to 2 s, as a float8 to bigint cast does.
+        assert_eq!(elapsed_seconds(&clock, start + 1_500), 2);
+        assert_eq!(elapsed_seconds(&clock, start + 2_500), 2);
+        assert_eq!(elapsed_seconds(&clock, start + 2_501), 3);
+        // Before the start, never negative.
+        assert_eq!(elapsed_seconds(&clock, start - 5_000), 0);
+    }
 
     #[test]
     fn admins_can_view_full_scoreboard_in_any_phase() {

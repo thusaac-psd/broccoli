@@ -8,6 +8,14 @@ fn request() -> PluginHttpRequest {
     request_at("running")
 }
 
+/// The contest's clock, as `contest::clock` reads it: an hour from epoch 0,
+/// never paused.
+fn queue_clock(host: &Host) {
+    host.db.queue_query_result(json!([
+        {"start_ms": 0, "end_ms": 3_600_000, "now_ms": 0, "pauses": []}
+    ]));
+}
+
 fn request_at(phase: &str) -> PluginHttpRequest {
     serde_json::from_value(json!({
         "method": "GET", "params": {"contest_id": "7"},
@@ -33,12 +41,13 @@ fn standings_show_global_slot_competition_and_unfinished_judgements() {
         {"user_id": 3, "username": "three", "display_name": null}
     ]));
     host.db.queue_query_result(json!([
-        {"submission_id": 1, "user_id": 1, "problem_id": 1, "submitted_at_us": 1000000, "status": "Judged", "verdict": "Accepted"},
-        {"submission_id": 2, "user_id": 2, "problem_id": 1, "submitted_at_us": 2000000, "status": "Judged", "verdict": "Accepted"},
-        {"submission_id": 3, "user_id": 3, "problem_id": 1, "submitted_at_us": 3000000, "status": "Judged", "verdict": "Accepted"},
-        {"submission_id": 4, "user_id": 1, "problem_id": 2, "submitted_at_us": 4000000, "status": "Judged", "verdict": "Accepted"},
-        {"submission_id": 5, "user_id": 3, "problem_id": 2, "submitted_at_us": 5000000, "status": "Running", "verdict": null}
+        {"submission_id": 1, "user_id": 1, "problem_id": 1, "created_ms": 1000, "status": "Judged", "verdict": "Accepted"},
+        {"submission_id": 2, "user_id": 2, "problem_id": 1, "created_ms": 2000, "status": "Judged", "verdict": "Accepted"},
+        {"submission_id": 3, "user_id": 3, "problem_id": 1, "created_ms": 3000, "status": "Judged", "verdict": "Accepted"},
+        {"submission_id": 4, "user_id": 1, "problem_id": 2, "created_ms": 4000, "status": "Judged", "verdict": "Accepted"},
+        {"submission_id": 5, "user_id": 3, "problem_id": 2, "created_ms": 5000, "status": "Running", "verdict": null}
     ]));
+    queue_clock(&host);
     let response = handle_standings(&host, &request()).unwrap();
     assert_eq!(response.status, 200);
     let body = response.body.unwrap();
@@ -83,11 +92,12 @@ fn standings_expose_only_pending_or_confirmed_verdicts_and_no_tentative_qualific
         {"user_id": 3, "username": "three"}
     ]));
     host.db.queue_query_result(json!([
-        {"submission_id": 1, "user_id": 1, "problem_id": 1, "submitted_at_us": 1000000, "status": "Running", "verdict": null},
-        {"submission_id": 2, "user_id": 2, "problem_id": 1, "submitted_at_us": 2000000, "status": "Judged", "verdict": "Accepted"},
-        {"submission_id": 3, "user_id": 3, "problem_id": 1, "submitted_at_us": 3000000, "status": "Judged", "verdict": "Accepted"},
-        {"submission_id": 4, "user_id": 3, "problem_id": 2, "submitted_at_us": 4000000, "status": "Judged", "verdict": "Accepted"}
+        {"submission_id": 1, "user_id": 1, "problem_id": 1, "created_ms": 1000, "status": "Running", "verdict": null},
+        {"submission_id": 2, "user_id": 2, "problem_id": 1, "created_ms": 2000, "status": "Judged", "verdict": "Accepted"},
+        {"submission_id": 3, "user_id": 3, "problem_id": 1, "created_ms": 3000, "status": "Judged", "verdict": "Accepted"},
+        {"submission_id": 4, "user_id": 3, "problem_id": 2, "created_ms": 4000, "status": "Judged", "verdict": "Accepted"}
     ]));
+    queue_clock(&host);
     let body = handle_standings(&host, &request()).unwrap().body.unwrap();
     assert_eq!(body["qualified_count"], 0);
     assert!(body.get("confirmed_qualified_count").is_none());
@@ -139,13 +149,14 @@ fn rules_and_standings_use_the_same_contest_config_and_actual_problem_count() {
                 .map(|id| {
                     json!({
                         "submission_id": id, "user_id": id, "problem_id": 1,
-                        "submitted_at_us": id * 1000000, "status": "Judged", "verdict": "Accepted"
+                        "created_ms": id * 1000, "status": "Judged", "verdict": "Accepted"
                     })
                 })
                 .collect::<Vec<_>>(),
         )
         .unwrap(),
     );
+    queue_clock(&host);
     let standings = handle_standings(&host, &request()).unwrap().body.unwrap();
     for field in [
         "expected_problem_count",
@@ -187,11 +198,12 @@ fn final_advancement_is_available_only_after_the_contest_and_all_judging_finish(
             {"user_id": 3, "username": "three"}, {"user_id": 4, "username": "four"}
         ]));
         host.db.queue_query_result(json!([
-            {"submission_id": 1, "user_id": 1, "problem_id": 1, "submitted_at_us": 1000000, "status": "Judged", "verdict": "Accepted"},
-            {"submission_id": 2, "user_id": 1, "problem_id": 2, "submitted_at_us": 2000000, "status": "Judged", "verdict": "Accepted"},
-            {"submission_id": 3, "user_id": 2, "problem_id": 2, "submitted_at_us": 3000000, "status": "Judged", "verdict": "Accepted"},
-            {"submission_id": 4, "user_id": 3, "problem_id": 1, "submitted_at_us": 4000000, "status": (if pending { "Running" } else { "Judged" }), "verdict": (if pending { None } else { Some("Accepted") })}
+            {"submission_id": 1, "user_id": 1, "problem_id": 1, "created_ms": 1000, "status": "Judged", "verdict": "Accepted"},
+            {"submission_id": 2, "user_id": 1, "problem_id": 2, "created_ms": 2000, "status": "Judged", "verdict": "Accepted"},
+            {"submission_id": 3, "user_id": 2, "problem_id": 2, "created_ms": 3000, "status": "Judged", "verdict": "Accepted"},
+            {"submission_id": 4, "user_id": 3, "problem_id": 1, "created_ms": 4000, "status": (if pending { "Running" } else { "Judged" }), "verdict": (if pending { None } else { Some("Accepted") })}
         ]));
+        queue_clock(&host);
         let body = handle_standings(&host, &request_at(phase))
             .unwrap()
             .body
@@ -257,9 +269,10 @@ fn standings_report_more_direct_qualifiers_than_places() {
         {"user_id": 1, "username": "one"}, {"user_id": 2, "username": "two"}
     ]));
     host.db.queue_query_result(json!([
-        {"submission_id": 1, "user_id": 1, "problem_id": 1, "submitted_at_us": 1000000, "status": "Judged", "verdict": "Accepted"},
-        {"submission_id": 2, "user_id": 2, "problem_id": 1, "submitted_at_us": 2000000, "status": "Judged", "verdict": "Accepted"}
+        {"submission_id": 1, "user_id": 1, "problem_id": 1, "created_ms": 1000, "status": "Judged", "verdict": "Accepted"},
+        {"submission_id": 2, "user_id": 2, "problem_id": 1, "created_ms": 2000, "status": "Judged", "verdict": "Accepted"}
     ]));
+    queue_clock(&host);
     let response = handle_standings(&host, &request_at("ended")).unwrap();
     assert_eq!(response.status, 200);
     assert_eq!(

@@ -917,7 +917,7 @@ export interface paths {
     put?: never;
     /**
      * Pause a running contest
-     * @description Pauses the contest on the platform clock. While it is paused nobody submits or runs code, and its clock stands still: when it resumes, its end, its scoreboard freeze and every elapsed time move later by the time it was paused. Requires `contest:manage`. The pause is kept with who paused it and the reason given.
+     * @description Pauses the contest on the platform clock. While it is paused nobody submits or runs code, and its clock stands still: when it resumes, its end, its scoreboard freeze and every elapsed time move later by the time it was paused. A contest whose type's plugin did not declare that it follows the contest clock cannot be paused. Requires `contest:manage`. The pause is kept with who paused it and the reason given.
      */
     post: operations['pauseContest'];
     delete?: never;
@@ -8687,7 +8687,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description The contest is not running (CONTEST_NOT_RUNNING) or already paused (CONTEST_ALREADY_PAUSED) */
+      /** @description The contest is not running (CONTEST_NOT_RUNNING), already paused (CONTEST_ALREADY_PAUSED), or of a type that keeps its own time (CONTEST_CLOCK_UNSUPPORTED) */
       409: {
         headers: {
           [name: string]: unknown;

@@ -1375,6 +1375,7 @@
 'apiError.CONTEST_PAUSED' = "比赛已暂停。"
 'apiError.CONTEST_ALREADY_PAUSED' = "比赛已处于暂停状态。"
 'apiError.CONTEST_NOT_PAUSED' = "比赛未暂停。"
+'apiError.CONTEST_CLOCK_UNSUPPORTED' = "此比赛类型自行计时，无法暂停。"
 'apiError.CONTEST_NOT_RUNNING' = "比赛未在进行中，无法暂停。"
 'apiError.PLUGIN_EXISTS' = "插件「{plugin}」已存在，请以替换方式上传。"
 'apiError.LANGUAGE_PACK_TAKEN' = "语言包「{plugin}」已提供 {locale}，请先禁用它。"

@@ -178,6 +178,9 @@ host_codes! {
     ContestNotPaused = "CONTEST_NOT_PAUSED";
     /// A pause was asked for while the contest is not running.
     ContestNotRunning = "CONTEST_NOT_RUNNING";
+    /// The contest's type does not follow the contest clock (its plugin did
+    /// not declare `follows_contest_clock`), so the contest cannot be paused.
+    ContestClockUnsupported = "CONTEST_CLOCK_UNSUPPORTED";
     NotFound = "NOT_FOUND", generic;
     /// The record exists, but the content the server keeps for it in
     /// storage (a file's bytes, a test case body) is missing there.

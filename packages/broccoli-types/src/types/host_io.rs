@@ -108,6 +108,11 @@ pub struct RegisterContestTypeInput {
     /// The plugin decides admission of each submission of the type.
     #[serde(default)]
     pub submission_admission: bool,
+    /// Everything the plugin times for the type follows the contest clock
+    /// (`broccoli_types::ContestClock`), so a pause moves it. The host
+    /// refuses to pause a contest of a type that does not declare it.
+    #[serde(default)]
+    pub follows_contest_clock: bool,
 }
 
 /// `register_evaluator` input.

@@ -224,6 +224,51 @@ async fn a_pause_blocks_submissions_moves_the_end_and_is_recorded() {
     assert_eq!(res.status, 201, "{}", res.text);
 }
 
+/// A contest type whose plugin keeps wall-clock deadlines of its own does
+/// not declare that it follows the contest clock: a pause would let those
+/// deadlines decide outcomes, so the host refuses it.
+#[tokio::test]
+async fn a_contest_of_a_type_that_keeps_its_own_time_does_not_pause() {
+    let app = TestApp::spawn().await;
+    let now = app.clock().now_ms().await;
+    let s = setup(&app, now - 60 * MIN, now + 60 * MIN).await;
+    app.state
+        .registries
+        .contest_type_registry
+        .write()
+        .await
+        .insert(
+            "own-time".into(),
+            server::registry::ContestTypeHandlers {
+                plugin_id: "stand-in".into(),
+                submission_fn: "noop".into(),
+                code_run_fn: "noop".into(),
+                submission_admission: false,
+                follows_contest_clock: false,
+            },
+        );
+    let mut row: contest::ActiveModel = contest::Entity::find_by_id(s.contest_id)
+        .one(&app.db)
+        .await
+        .unwrap()
+        .unwrap()
+        .into();
+    row.contest_type = Set(Some("own-time".into()));
+    row.update(&app.db).await.unwrap();
+    let res = app
+        .post_with_token(&pause_path(s.contest_id, "pause"), &json!({}), &s.admin)
+        .await;
+    assert_eq!(res.status, 409, "{}", res.text);
+    assert_eq!(res.body["code"], "CONTEST_CLOCK_UNSUPPORTED");
+    assert!(
+        contest_pause::Entity::find()
+            .all(&app.db)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+
 #[tokio::test]
 async fn only_a_running_contest_pauses() {
     let app = TestApp::spawn().await;

@@ -25,6 +25,7 @@ pub(crate) struct ContestTimes {
 pub(crate) fn contest_times(host: &Host, contest: i32) -> Result<ContestTimes, SdkError> {
     let mut p = Params::new();
     let sql = format!(
+        // raw-contest-time: the bracket keeps its own time, so its contests cannot pause.
         "SELECT EXTRACT(EPOCH FROM c.start_time) * 1000 AS start_ms, \
          {end} AS end_ms FROM contest c WHERE c.id = {}",
         p.bind(contest),
