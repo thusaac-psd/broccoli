@@ -174,7 +174,8 @@ export function TextFilesField({
                         nameOnEntry.current = null;
                         if (taken?.index !== i) return;
                         setTaken(null);
-                        if (entered === null || entered === file.filename) return;
+                        if (entered === null || entered === file.filename)
+                          return;
                         const restored = renamedTextFiles(files, i, entered);
                         if (restored) onChange(restored);
                       }}
