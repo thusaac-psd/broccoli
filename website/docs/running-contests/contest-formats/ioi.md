@@ -198,4 +198,4 @@ per problem times, and it defaults to `max_score_time`.
 Totals compare as the board shows them, rounded to two decimals. Contestants
 still tied share a rank and the next rank skips past them (1, 1, 3), and the
 board lists them by username. The IOI regulations rank equal scores equally,
-so pick `equal_rank` to run an IOI by its rules.
+which is what `equal_rank` does.
