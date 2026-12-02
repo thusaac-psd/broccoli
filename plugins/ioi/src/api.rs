@@ -23,8 +23,8 @@ use crate::score::load_current_judged_subtasks;
 use crate::scoreboard::{ScoreboardCells, load_scoreboard_cells};
 #[cfg(target_arch = "wasm32")]
 use crate::scoreboard::{
-    combined_score_time_seconds, compare_scoreboard_entries, full_scoreboard_visible_for_phase,
-    scoreboard_entries_tied,
+    combined_score_time_seconds, compare_scoreboard_entries, competition_ranks,
+    full_scoreboard_visible_for_phase,
 };
 #[cfg(target_arch = "wasm32")]
 use crate::subtasks::{member_ids_and_weights, problem_max_score, shown_members};
@@ -610,25 +610,18 @@ pub(crate) fn handle_scoreboard(
             )
         });
 
-        let mut ranks: Vec<Option<usize>> = Vec::with_capacity(scored.len());
-        for i in 0..scored.len() {
-            let rank = if !full_scoreboard_visible {
-                None
-            } else if i > 0
-                && scoreboard_entries_tied(
-                    scored[i].0.total_score,
-                    scored[i].0.total_time_seconds,
-                    scored[i - 1].0.total_score,
-                    scored[i - 1].0.total_time_seconds,
-                    contest_config.scoreboard_tiebreaker,
-                )
-            {
-                ranks[i - 1]
-            } else {
-                Some(i + 1)
-            };
-            ranks.push(rank);
-        }
+        let ranks: Vec<Option<usize>> = if full_scoreboard_visible {
+            let keys: Vec<(f64, i64)> = scored
+                .iter()
+                .map(|(score, _)| (score.total_score, score.total_time_seconds))
+                .collect();
+            competition_ranks(&keys, contest_config.scoreboard_tiebreaker)
+                .into_iter()
+                .map(Some)
+                .collect()
+        } else {
+            vec![None; scored.len()]
+        };
         // A contestant whose cells cannot be decided is listed after the
         // ranked rows, unranked and without a score.
         let undecided_rows = visible_participants
