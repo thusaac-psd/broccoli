@@ -582,7 +582,11 @@ on host and guest and nothing notices. Rules:
   and the worker's sandbox suites build the worker's platform tools
   (`broccoli-compare`) into `target/test-tools` themselves
   (`common::test_util::platform_tools_build_dir`), so `E2E_SANDBOX_BACKEND=mock`
-  is all a mock run needs. A submission reads `Judged` before its after-judging
+  is all a mock run needs. Left unset, it selects isolate on Linux; on isolate
+  in a container the in-process workers refuse to start unless
+  `BROCCOLI__WORKER__BOX_ID_LOCK_DIR` names a directory mounted into every
+  container on the host that judges on isolate (`broccoli-isolate-suites`). A
+  submission reads `Judged` before its after-judging
   hooks run, so an e2e test that counts or inspects what judging did, its hooks'
   effects included, waits for `E2eTestApp::judging_idle`, which completes once
   every judging session and contest submission call on the server has finalized

@@ -176,26 +176,38 @@ impl OperationTaskExecutor {
     }
 
     /// The host's box ids: locked in `[worker] box_id_lock_dir`, numbered
-    /// `0..num_boxes` from the isolate config with the isolate backend. A lock
-    /// dir that cannot hold locks, or that other worker containers on this
-    /// host cannot see (see [`box_lock_dir`]), or an isolate config that
-    /// cannot be read, stops the worker here rather than letting it share ids
-    /// it cannot lock.
+    /// `0..num_boxes` from the isolate config with the isolate backend (see
+    /// [`Self::host_box_ids`]).
     pub fn box_ids_from_config(config: &WorkerAppConfig) -> Result<Arc<BoxIds>> {
-        let mock = config.worker.sandbox_backend.eq_ignore_ascii_case("mock");
-        let dir = box_lock_dir(
+        Self::host_box_ids(
+            config.worker.sandbox_backend.eq_ignore_ascii_case("mock"),
             config.worker.box_id_lock_dir.as_deref().map(Path::new),
-            !mock,
-            running_in_container(),
-            || std::fs::read_to_string("/proc/self/mountinfo"),
-        )?;
+            &config.worker.isolate_config,
+        )
+    }
+
+    /// The host's box ids for a worker on the mock sandbox (`mock`) or on
+    /// isolate: locked in `lock_dir`, numbered `0..num_boxes` from the
+    /// isolate config at `isolate_config` with isolate. A lock dir that
+    /// cannot hold locks, or that other worker containers on this host cannot
+    /// see (see [`box_lock_dir`]), or an isolate config that cannot be read,
+    /// stops the worker here rather than letting it share ids it cannot lock.
+    pub fn host_box_ids(
+        mock: bool,
+        lock_dir: Option<&Path>,
+        isolate_config: &str,
+    ) -> Result<Arc<BoxIds>> {
+        let dir = box_lock_dir(lock_dir, !mock, running_in_container(), || {
+            std::fs::read_to_string("/proc/self/mountinfo")
+        })?;
         let count = if mock {
             DEFAULT_MOCK_BOX_IDS
         } else {
-            let path = &config.worker.isolate_config;
-            let text = std::fs::read_to_string(path)
-                .map_err(|e| anyhow::anyhow!("cannot read the isolate config {path}: {e}"))?;
-            isolate_num_boxes(&text).map_err(|e| anyhow::anyhow!("isolate config {path}: {e}"))?
+            let text = std::fs::read_to_string(isolate_config).map_err(|e| {
+                anyhow::anyhow!("cannot read the isolate config {isolate_config}: {e}")
+            })?;
+            isolate_num_boxes(&text)
+                .map_err(|e| anyhow::anyhow!("isolate config {isolate_config}: {e}"))?
         };
         let box_ids = BoxIds::open(&dir, count)?;
         info!(box_id_lock_dir = %dir.display(), box_ids = count, "Isolate box ids configured");
@@ -334,6 +346,14 @@ impl OperationTaskExecutor {
             .with_timed_runs(timed_runs),
             reported_missing: Default::default(),
         })
+    }
+
+    /// Take box ids from `box_ids` (see [`Self::host_box_ids`]) instead of
+    /// the process temp dir.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_box_ids(mut self, box_ids: Arc<BoxIds>) -> Self {
+        self.operation_executor = self.operation_executor.with_box_ids(box_ids);
+        self
     }
 
     fn sandbox_manager_from_config(
