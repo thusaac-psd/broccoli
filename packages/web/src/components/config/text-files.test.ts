@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { isTextFiles, textFiles, withTextFiles } from './text-files.ts';
+import {
+  isTextFiles,
+  newTextFileName,
+  renamedTextFiles,
+  textFiles,
+  withTextFiles,
+} from './text-files.ts';
 
 const file = (filename: string, content = 'x') => ({ filename, content });
 
@@ -37,4 +43,28 @@ test('an array of text-file items is edited as files', () => {
     false,
   );
   assert.equal(isTextFiles({ type: 'object', format: 'text-file' }), false);
+});
+
+test('a file is renamed unless another file has that name', () => {
+  const files = [
+    { filename: 'checker.cpp', content: 'a' },
+    { filename: 'testlib.h', content: 'b' },
+  ];
+  assert.deepEqual(renamedTextFiles(files, 0, 'main.cpp'), [
+    { filename: 'main.cpp', content: 'a' },
+    { filename: 'testlib.h', content: 'b' },
+  ]);
+  assert.equal(renamedTextFiles(files, 0, 'testlib.h'), null);
+  assert.deepEqual(renamedTextFiles(files, 1, 'testlib.h'), files);
+});
+
+test('a new file takes a name no listed file has', () => {
+  assert.equal(newTextFileName([]), 'untitled.txt');
+  assert.equal(
+    newTextFileName([
+      { filename: 'untitled.txt', content: '' },
+      { filename: 'untitled-2.txt', content: '' },
+    ]),
+    'untitled-3.txt',
+  );
 });

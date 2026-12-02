@@ -263,7 +263,8 @@ const SOURCE_SCHEMA = {
 
 // A plugin's file input, such as a checker's source, is a setting like any
 // other: the editor lists its files, and its form takes files dropped or
-// picked, one of a listed name replacing it, stored with the save.
+// picked, one of a listed name replacing it, opens each to edit over many
+// lines, and writes new ones, all stored with the save.
 test("a plugin's file input lists its files and takes new ones", async ({
   page,
 }) => {
@@ -347,6 +348,24 @@ test("a plugin's file input lists its files and takes new ones", async ({
     },
   ]);
   await expect(dialog.getByText('testlib.h')).toBeVisible();
+
+  // A file opens to be read and edited over many lines, in place.
+  await dialog.getByRole('button', { name: 'Open testlib.h' }).click();
+  const content = dialog.getByRole('textbox', { name: 'Content of testlib.h' });
+  await expect(content).toHaveValue('// testlib');
+  await content.fill('// testlib\n#pragma once\n');
+  // A file can be written from nothing, and renamed while open.
+  await dialog.getByRole('button', { name: 'New file' }).click();
+  const name = dialog.getByRole('textbox', { name: 'File name' });
+  await expect(name).toHaveValue('untitled.txt');
+  await name.fill('testlib.h');
+  await expect(
+    dialog.getByText('Another file already has this name.'),
+  ).toBeVisible();
+  await name.fill('notes.txt');
+  await dialog
+    .getByRole('textbox', { name: 'Content of notes.txt' })
+    .fill('line one\nline two');
   await dialog.getByRole('button', { name: 'Save', exact: true }).click();
   await expect
     .poll(() => saves)
@@ -355,7 +374,8 @@ test("a plugin's file input lists its files and takes new ones", async ({
         config: {
           files: [
             { filename: 'checker.cpp', content: '#include "testlib.h"' },
-            { filename: 'testlib.h', content: '// testlib' },
+            { filename: 'testlib.h', content: '// testlib\n#pragma once\n' },
+            { filename: 'notes.txt', content: 'line one\nline two' },
           ],
         },
         enabled: null,

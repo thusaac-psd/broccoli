@@ -43,3 +43,25 @@ export function withTextFiles(
   }
   return result;
 }
+
+/**
+ * `files` with the file at `index` named `name`; `null` when another file
+ * already has that name, as the schema keys the list by name.
+ */
+export function renamedTextFiles(
+  files: readonly TextFile[],
+  index: number,
+  name: string,
+): TextFile[] | null {
+  if (files.some((f, i) => i !== index && f.filename === name)) return null;
+  return files.map((f, i) => (i === index ? { ...f, filename: name } : f));
+}
+
+/** A name for a new file that no listed file has: `untitled.txt`, then `untitled-2.txt`. */
+export function newTextFileName(files: readonly TextFile[]): string {
+  const taken = new Set(files.map((f) => f.filename));
+  for (let n = 1; ; n++) {
+    const name = n === 1 ? 'untitled.txt' : `untitled-${n}.txt`;
+    if (!taken.has(name)) return name;
+  }
+}
