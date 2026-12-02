@@ -547,6 +547,18 @@ problems and thousands of submissions, not for the three rows of a demo.
   C and 37 more").
 - **Name records, never ids.** Show a problem by its title and label, a
   contest by its title, a user by their name, in filters and pickers too.
+- **Write as little UI text as a mature product would.** Labels over
+  sentences. No explanatory paragraphs, no hints that restate what a control
+  already shows, no "This page lets you…" intros; a page title, column
+  headings and button names carry most pages. Keep longer explanations in the
+  docs site. An empty state or an error says what happened and what to do in
+  one short line.
+- **Chinese reads as written by a native speaker, not translated.** Write
+  zh-CN for a Chinese competitive-programming audience in natural Simplified
+  Chinese, with the terms 洛谷, Codeforces 中文站 and OI use (题目, 测试点,
+  评测, 提交记录, 排行榜, 封榜, 选手, 子任务, 交互库, 特判/检查器), not a
+  word-for-word rendering of the English. Shorter is better; match the tone
+  of the English, not its sentence structure.
 - **Check it at size, in both languages, on a phone.** Before calling UI done,
   look at it with long data (hundreds of rows, long names), in English and
   Chinese, at phone width, and as each role that sees it.
