@@ -190,7 +190,7 @@ test("the contest's problems dialog shows what the contest still lacks", async (
   await expect(alert).toContainText('beta-rules › Subtasks for problem B');
   await expect(alert).toContainText('Subtask list:');
   await expect(alert).toContainText('Problem B: A + B');
-  await expect(alert).toContainText('It has no test cases');
+  await expect(alert).toContainText('No test cases');
 });
 
 // A contest with many problems still lacking things, and a config with many
