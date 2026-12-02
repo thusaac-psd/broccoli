@@ -22,7 +22,7 @@ import {
   ShieldCheck,
   X,
 } from 'lucide-react';
-import { useCallback, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useRef, useState } from 'react';
 import { Link, Navigate, useParams, useSearchParams } from 'react-router';
 
 import { PageLayout } from '@/components/PageLayout';
@@ -36,6 +36,7 @@ import {
   type ActivityUser,
   AddressChip,
   ClockTime,
+  ShowMore,
 } from '@/features/integrity/components/parts';
 import { flagKey, PERSON_TONES } from '@/features/integrity/display';
 import {
@@ -43,6 +44,7 @@ import {
   useCanReviewActivity,
   useContestantActivity,
 } from '@/features/integrity/hooks';
+import { useShowMore } from '@/features/integrity/show-more';
 import { timelineCsv } from '@/features/integrity/timeline-csv';
 import {
   commonAddresses,
@@ -282,17 +284,11 @@ export default function ContestantActivityPage() {
                         {t('integrity.compare.noAddresses')}
                       </p>
                     ) : (
-                      <div className="flex flex-wrap gap-1.5">
-                        {[...shared].map((addr) => (
-                          <AddressChip
-                            key={addr}
-                            address={addr}
-                            shared
-                            active={address === addr}
-                            onSelect={toggleAddress}
-                          />
-                        ))}
-                      </div>
+                      <AddressChips
+                        addresses={[...shared]}
+                        active={address}
+                        onSelect={toggleAddress}
+                      />
                     )}
                   </div>
                   <div className="space-y-2">
@@ -411,19 +407,21 @@ export default function ContestantActivityPage() {
                             {names[i]}
                           </p>
                         )}
-                        {p.flags.map((flag) => (
-                          <FlagLine
-                            key={flagKey(flag)}
-                            flag={flag}
-                            contestId={contestId}
-                            subjectId={p.user.id}
-                            people={lookup}
-                            onAddress={toggleAddress}
-                            activeAddress={address}
-                            onJump={jumpTo}
-                            compact={!!b}
-                          />
-                        ))}
+                        <PagedList items={p.flags} step={5}>
+                          {(flag) => (
+                            <FlagLine
+                              key={flagKey(flag)}
+                              flag={flag}
+                              contestId={contestId}
+                              subjectId={p.user.id}
+                              people={lookup}
+                              onAddress={toggleAddress}
+                              activeAddress={address}
+                              onJump={jumpTo}
+                              compact={!!b}
+                            />
+                          )}
+                        </PagedList>
                       </div>
                     ),
                   )}
@@ -511,6 +509,54 @@ function ScopeToggle({
           {option.label}
         </button>
       ))}
+    </div>
+  );
+}
+
+/** A list of rows shown `step` at a time. */
+function PagedList<T>({
+  items,
+  step,
+  children,
+}: {
+  items: readonly T[];
+  step: number;
+  children: (item: T) => ReactNode;
+}) {
+  const page = useShowMore(items, step);
+  return (
+    <>
+      {page.visible.map(children)}
+      <ShowMore state={page} />
+    </>
+  );
+}
+
+/** Addresses as chips, a dozen at a time. */
+function AddressChips({
+  addresses,
+  active,
+  onSelect,
+}: {
+  addresses: string[];
+  active: string | null;
+  onSelect: (address: string) => void;
+}) {
+  const page = useShowMore(addresses, 12);
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap gap-1.5">
+        {page.visible.map((addr) => (
+          <AddressChip
+            key={addr}
+            address={addr}
+            shared
+            active={active === addr}
+            onSelect={onSelect}
+          />
+        ))}
+      </div>
+      <ShowMore state={page} />
     </div>
   );
 }

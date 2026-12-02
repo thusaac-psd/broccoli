@@ -1549,3 +1549,7 @@
 'integrity.csv.client' = "客户端"
 'integrity.timeline.quoted' = "“{text}”"
 'integrity.compare.jump' = "在时间线上查看 {name} 的通过记录"
+'integrity.more.next' = "再显示 {count} 条"
+'integrity.more.all' = "显示全部 {count} 条"
+'integrity.more.fewer' = "收起"
+'integrity.leads.moreFlags' = "另有 {count} 条线索"

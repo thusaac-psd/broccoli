@@ -10,8 +10,15 @@ import { cn } from '@broccoli/web-sdk/utils';
 import { MonitorSmartphone } from 'lucide-react';
 
 import { clientText, deviceLabel, PERSON_TONES } from '../display';
+import { useShowMore } from '../show-more';
 import { type Device, summarizeClient } from '../timeline-model';
-import { AddressChip, ClientIcon, ClockTime, DeviceDot } from './parts';
+import {
+  AddressChip,
+  ClientIcon,
+  ClockTime,
+  DeviceDot,
+  ShowMore,
+} from './parts';
 
 /**
  * Every sign-in session the timeline covers, as the devices a reviewer
@@ -35,6 +42,7 @@ export function DeviceList({
   onJump: (at: number) => void;
 }) {
   const { t } = useTranslation();
+  const page = useShowMore(devices, 6);
   return (
     <Card>
       <CardHeader className="pb-3">
@@ -51,7 +59,7 @@ export function DeviceList({
           </p>
         ) : (
           <ul className="grid gap-2 md:grid-cols-2">
-            {devices.map((device) => {
+            {page.visible.map((device) => {
               const client = summarizeClient(device.userAgent);
               return (
                 <li
@@ -146,6 +154,7 @@ export function DeviceList({
             })}
           </ul>
         )}
+        <ShowMore state={page} className="mt-3" />
       </CardContent>
     </Card>
   );

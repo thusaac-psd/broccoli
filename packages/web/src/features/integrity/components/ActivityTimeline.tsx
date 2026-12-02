@@ -31,6 +31,7 @@ import { Link } from 'react-router';
 
 import { clientText, deviceLabel, PERSON_TONES } from '../display';
 import type { ActivityScope } from '../hooks';
+import { useShowMore } from '../show-more';
 import {
   addressOf,
   contestOffset,
@@ -41,7 +42,10 @@ import {
   type TimelineEntry,
   visibleEntries,
 } from '../timeline-model';
-import { AddressChip, ClockTime, DeviceDot } from './parts';
+import { AddressChip, ClockTime, DeviceDot, ShowMore } from './parts';
+
+/** Entries rendered at a time: a long history is up to 2,000. */
+const PAGE = 200;
 
 const ALL_FILTERS: EntryFilter[] = ['access', 'submissions', 'questions'];
 
@@ -83,6 +87,7 @@ export function ActivityTimeline({
     () => visibleEntries(entries, filters, address),
     [entries, filters, address],
   );
+  const page = useShowMore(shown, PAGE);
   const deviceOf = useMemo(() => {
     const map = new Map<string, Device>();
     for (const d of devices) map.set(`${d.person}:${d.sessionId}`, d);
@@ -100,16 +105,20 @@ export function ActivityTimeline({
     const target = shown.findIndex((e) => e.at >= focusAt);
     const index = target === -1 ? shown.length - 1 : target;
     if (index < 0) return;
+    page.reveal(index);
     setMarked(index);
-    const node = listRef.current?.querySelector<HTMLElement>(
-      `[data-index="${index}"]`,
-    );
-    node?.scrollIntoView({ behavior: 'smooth', block: 'center' });
     const timer = setTimeout(() => setMarked(null), 2500);
     return () => clearTimeout(timer);
     // Only a new focus request moves the view, not a filter change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusAt]);
+  // Scroll once the marked entry is rendered, which a reveal can delay.
+  useEffect(() => {
+    if (marked === null) return;
+    listRef.current
+      ?.querySelector<HTMLElement>(`[data-index="${marked}"]`)
+      ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, [marked, focusAt]);
 
   const toggle = (filter: EntryFilter) =>
     setFilters((current) => {
@@ -191,111 +200,123 @@ export function ActivityTimeline({
             {t('integrity.timeline.empty')}
           </p>
         ) : (
-          <ol ref={listRef} className="relative">
-            {shown.map((entry, index) => {
-              const day = new Date(entry.at).toDateString();
-              const newDay = day !== lastDay;
-              lastDay = day;
-              const device = deviceOf(entry);
-              const addr = addressOf(entry);
-              return (
-                <li key={entryKey(entry)} data-index={index}>
-                  {newDay && (
-                    <div className="sticky top-0 z-[1] -mx-2 bg-card/95 px-2 py-1 text-xs font-semibold text-muted-foreground backdrop-blur">
-                      <Timestamp value={entry.at} format="longDate" />
-                    </div>
-                  )}
-                  {entry.type === 'marker' ? (
-                    <div className="flex items-center gap-3 py-2">
-                      <div className="w-20 shrink-0 text-right text-xs sm:w-28">
-                        <ClockTime at={entry.at} />
+          <>
+            <ol
+              ref={listRef}
+              className="relative -mx-2 max-h-[75vh] overflow-y-auto px-2"
+            >
+              {page.visible.map((entry, index) => {
+                const day = new Date(entry.at).toDateString();
+                const newDay = day !== lastDay;
+                lastDay = day;
+                const device = deviceOf(entry);
+                const addr = addressOf(entry);
+                return (
+                  <li key={entryKey(entry)} data-index={index}>
+                    {newDay && (
+                      <div className="sticky top-0 z-[1] -mx-2 bg-card/95 px-2 py-1 text-xs font-semibold text-muted-foreground backdrop-blur">
+                        <Timestamp value={entry.at} format="longDate" />
                       </div>
-                      <div className="flex flex-1 items-center gap-2 text-xs font-semibold uppercase tracking-wide text-primary">
-                        <span className="h-px flex-1 bg-primary/30" />
-                        {entry.marker === 'start' ? (
-                          <Flag className="size-3.5" aria-hidden />
-                        ) : (
-                          <FlagTriangleRight className="size-3.5" aria-hidden />
-                        )}
-                        {entry.marker === 'start'
-                          ? t('integrity.timeline.contestStarted')
-                          : t('integrity.timeline.contestEnded')}
-                        <span className="h-px flex-1 bg-primary/30" />
-                      </div>
-                    </div>
-                  ) : (
-                    <div
-                      className={cn(
-                        'flex gap-3 rounded-md px-2 py-2 transition-colors',
-                        marked === index && 'bg-amber-500/15',
-                        names && PERSON_TONES[entry.person].bg,
-                        names && 'my-0.5',
-                      )}
-                    >
-                      <div className="w-20 shrink-0 text-right sm:w-28">
-                        <ClockTime at={entry.at} className="text-xs" />
-                        {contestStart !== null && (
-                          <div className="font-mono text-[10px] tabular-nums text-muted-foreground">
-                            {contestOffset(entry.at - contestStart)}
-                          </div>
-                        )}
-                      </div>
-                      <div className="flex shrink-0 flex-col items-center pt-0.5">
-                        <EntryIcon entry={entry} />
-                      </div>
-                      <div className="min-w-0 flex-1 text-sm">
-                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                          {names && (
-                            <span
-                              className={cn(
-                                'text-xs font-semibold',
-                                PERSON_TONES[entry.person].text,
-                              )}
-                            >
-                              {names[entry.person]}
-                            </span>
-                          )}
-                          <EntryText
-                            entry={entry}
-                            contestId={contestId}
-                            t={t}
-                            lookup={lookup}
-                          />
+                    )}
+                    {entry.type === 'marker' ? (
+                      <div className="flex items-center gap-3 py-2">
+                        <div className="w-20 shrink-0 text-right text-xs sm:w-28">
+                          <ClockTime at={entry.at} />
                         </div>
-                        {(addr || device) && (
-                          <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                            {addr && (
-                              <AddressChip
-                                address={addr}
-                                shared={sharedAddresses.has(addr)}
-                                active={address === addr}
-                                onSelect={onAddress}
-                              />
-                            )}
-                            {device && (
-                              <span className="inline-flex items-center gap-1">
-                                <DeviceDot device={device} className="size-2" />
-                                {deviceLabel(t, device)}
+                        <div className="flex flex-1 items-center gap-2 text-xs font-semibold uppercase tracking-wide text-primary">
+                          <span className="h-px flex-1 bg-primary/30" />
+                          {entry.marker === 'start' ? (
+                            <Flag className="size-3.5" aria-hidden />
+                          ) : (
+                            <FlagTriangleRight
+                              className="size-3.5"
+                              aria-hidden
+                            />
+                          )}
+                          {entry.marker === 'start'
+                            ? t('integrity.timeline.contestStarted')
+                            : t('integrity.timeline.contestEnded')}
+                          <span className="h-px flex-1 bg-primary/30" />
+                        </div>
+                      </div>
+                    ) : (
+                      <div
+                        className={cn(
+                          'flex gap-3 rounded-md px-2 py-2 transition-colors',
+                          marked === index && 'bg-amber-500/15',
+                          names && PERSON_TONES[entry.person].bg,
+                          names && 'my-0.5',
+                        )}
+                      >
+                        <div className="w-20 shrink-0 text-right sm:w-28">
+                          <ClockTime at={entry.at} className="text-xs" />
+                          {contestStart !== null && (
+                            <div className="font-mono text-[10px] tabular-nums text-muted-foreground">
+                              {contestOffset(entry.at - contestStart)}
+                            </div>
+                          )}
+                        </div>
+                        <div className="flex shrink-0 flex-col items-center pt-0.5">
+                          <EntryIcon entry={entry} />
+                        </div>
+                        <div className="min-w-0 flex-1 text-sm">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                            {names && (
+                              <span
+                                className={cn(
+                                  'text-xs font-semibold',
+                                  PERSON_TONES[entry.person].text,
+                                )}
+                              >
+                                {names[entry.person]}
                               </span>
                             )}
-                            {entry.type === 'event' &&
-                              entry.event.kind === 'signed_in' && (
-                                <span>
-                                  {clientText(
-                                    t,
-                                    summarizeClient(entry.event.user_agent),
-                                  )}
+                            <EntryText
+                              entry={entry}
+                              contestId={contestId}
+                              t={t}
+                              lookup={lookup}
+                            />
+                          </div>
+                          {(addr || device) && (
+                            <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                              {addr && (
+                                <AddressChip
+                                  address={addr}
+                                  shared={sharedAddresses.has(addr)}
+                                  active={address === addr}
+                                  onSelect={onAddress}
+                                />
+                              )}
+                              {device && (
+                                <span className="inline-flex items-center gap-1">
+                                  <DeviceDot
+                                    device={device}
+                                    className="size-2"
+                                  />
+                                  {deviceLabel(t, device)}
                                 </span>
                               )}
-                          </div>
-                        )}
+                              {entry.type === 'event' &&
+                                entry.event.kind === 'signed_in' && (
+                                  <span>
+                                    {clientText(
+                                      t,
+                                      summarizeClient(entry.event.user_agent),
+                                    )}
+                                  </span>
+                                )}
+                            </div>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  )}
-                </li>
-              );
-            })}
-          </ol>
+                    )}
+                  </li>
+                );
+              })}
+            </ol>
+            <ShowMore state={page} className="mt-3 border-t pt-3" />
+          </>
         )}
       </CardContent>
     </Card>

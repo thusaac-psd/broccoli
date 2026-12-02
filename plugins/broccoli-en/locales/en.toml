@@ -1548,3 +1548,7 @@
 'integrity.csv.client' = "Client"
 'integrity.timeline.quoted' = "“{text}”"
 'integrity.compare.jump' = "Show {name}'s solve on the timeline"
+'integrity.more.next' = "Show {count} more"
+'integrity.more.all' = "Show all {count}"
+'integrity.more.fewer' = "Show fewer"
+'integrity.leads.moreFlags' = "{count, plural, one {# more lead} other {# more leads}}"

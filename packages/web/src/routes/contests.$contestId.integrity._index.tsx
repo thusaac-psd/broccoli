@@ -1,3 +1,4 @@
+import type { ApiSchemas } from '@broccoli/web-sdk/api';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { Slot } from '@broccoli/web-sdk/slot';
 import {
@@ -24,6 +25,7 @@ import {
   type ActivityUser,
   AddressChip,
   PersonLink,
+  ShowMore,
 } from '@/features/integrity/components/parts';
 import {
   flagKey,
@@ -35,6 +37,7 @@ import {
   useActivityReview,
   useCanReviewActivity,
 } from '@/features/integrity/hooks';
+import { useShowMore } from '@/features/integrity/show-more';
 import { contestPageTitle, type RouteHandle } from '@/lib/route-title';
 
 export const handle: RouteHandle = contestPageTitle('integrity.title');
@@ -169,48 +172,12 @@ export default function IntegrityReviewPage() {
                       })}
                     </EmptyState>
                   ) : (
-                    <ul className="divide-y rounded-md border">
-                      {shown.map((p) => {
-                        const person = people.get(p.user_id);
-                        return (
-                          <li
-                            key={p.user_id}
-                            className="group flex flex-col gap-2 p-3 sm:flex-row sm:items-start"
-                          >
-                            <div className="min-w-0 sm:w-48 sm:shrink-0">
-                              <PersonLink
-                                contestId={contestId}
-                                person={person}
-                              />
-                              {person && (
-                                <p className="truncate text-xs text-muted-foreground">
-                                  @{person.username}
-                                </p>
-                              )}
-                            </div>
-                            <div className="min-w-0 flex-1 space-y-1.5">
-                              {p.flags.map((flag) => (
-                                <FlagLine
-                                  key={flagKey(flag)}
-                                  flag={flag}
-                                  contestId={contestId}
-                                  subjectId={p.user_id}
-                                  people={people}
-                                  compact
-                                />
-                              ))}
-                            </div>
-                            <Link
-                              to={`/contests/${contestId}/integrity/${p.user_id}`}
-                              className="inline-flex shrink-0 items-center gap-1 self-start text-xs font-medium text-primary hover:underline"
-                            >
-                              {t('integrity.leads.open')}
-                              <ChevronRight className="size-3" aria-hidden />
-                            </Link>
-                          </li>
-                        );
-                      })}
-                    </ul>
+                    <FlaggedList
+                      key={kind ?? 'all'}
+                      contestId={contestId}
+                      flagged={shown}
+                      people={people}
+                    />
                   )}
                 </CardContent>
               </Card>
@@ -241,16 +208,12 @@ export default function IntegrityReviewPage() {
                   ) : (
                     <>
                       {small.length > 0 && (
-                        <ul className="divide-y rounded-md border">
-                          {small.map((group) => (
-                            <AddressRow
-                              key={group.address}
-                              contestId={contestId}
-                              group={group}
-                              people={people}
-                            />
-                          ))}
-                        </ul>
+                        <AddressList
+                          contestId={contestId}
+                          groups={small}
+                          people={people}
+                          className="rounded-md border"
+                        />
                       )}
                       {networks.length > 0 && (
                         <details className="rounded-md border">
@@ -264,16 +227,12 @@ export default function IntegrityReviewPage() {
                               })}
                             </span>
                           </summary>
-                          <ul className="divide-y border-t">
-                            {networks.map((group) => (
-                              <AddressRow
-                                key={group.address}
-                                contestId={contestId}
-                                group={group}
-                                people={people}
-                              />
-                            ))}
-                          </ul>
+                          <AddressList
+                            contestId={contestId}
+                            groups={networks}
+                            people={people}
+                            className="max-h-96 overflow-y-auto border-t"
+                          />
                         </details>
                       )}
                     </>
@@ -289,6 +248,116 @@ export default function IntegrityReviewPage() {
     </PageLayout>
   );
 }
+
+/** Flags shown on one row of the leads list before "N more leads". */
+const ROW_FLAGS = 3;
+
+/**
+ * The participants with leads, a page at a time: a contest with thousands of
+ * participants can have hundreds, and the filter chips and the search above
+ * narrow it further.
+ */
+function FlaggedList({
+  contestId,
+  flagged,
+  people,
+}: {
+  contestId: number;
+  flagged: ApiSchemas['ContestActivityReview']['flagged'];
+  people: ReadonlyMap<number, ActivityUser>;
+}) {
+  const { t } = useTranslation();
+  const page = useShowMore(flagged, 25);
+  return (
+    <div className="space-y-2">
+      <ul className="divide-y rounded-md border">
+        {page.visible.map((p) => {
+          const person = people.get(p.user_id);
+          const extra = p.flags.length - ROW_FLAGS;
+          return (
+            <li
+              key={p.user_id}
+              className="group flex flex-col gap-2 p-3 sm:flex-row sm:items-start"
+            >
+              <div className="min-w-0 sm:w-48 sm:shrink-0">
+                <PersonLink contestId={contestId} person={person} />
+                {person && (
+                  <p className="truncate text-xs text-muted-foreground">
+                    @{person.username}
+                  </p>
+                )}
+              </div>
+              <div className="min-w-0 flex-1 space-y-1.5">
+                {p.flags.slice(0, ROW_FLAGS).map((flag) => (
+                  <FlagLine
+                    key={flagKey(flag)}
+                    flag={flag}
+                    contestId={contestId}
+                    subjectId={p.user_id}
+                    people={people}
+                    compact
+                  />
+                ))}
+                {extra > 0 && (
+                  <Link
+                    to={`/contests/${contestId}/integrity/${p.user_id}`}
+                    className="block text-xs text-muted-foreground hover:text-foreground hover:underline"
+                  >
+                    {t('integrity.leads.moreFlags', { count: extra })}
+                  </Link>
+                )}
+              </div>
+              <Link
+                to={`/contests/${contestId}/integrity/${p.user_id}`}
+                className="inline-flex shrink-0 items-center gap-1 self-start text-xs font-medium text-primary hover:underline"
+              >
+                {t('integrity.leads.open')}
+                <ChevronRight className="size-3" aria-hidden />
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+      <ShowMore state={page} />
+    </div>
+  );
+}
+
+type AddressGroup =
+  ApiSchemas['ContestActivityReview']['shared_addresses'][number];
+
+/** Shared addresses, ten at a time. */
+function AddressList({
+  contestId,
+  groups,
+  people,
+  className,
+}: {
+  contestId: number;
+  groups: AddressGroup[];
+  people: ReadonlyMap<number, ActivityUser>;
+  className?: string;
+}) {
+  const page = useShowMore(groups, 10);
+  return (
+    <div className={className}>
+      <ul className="divide-y">
+        {page.visible.map((group) => (
+          <AddressRow
+            key={group.address}
+            contestId={contestId}
+            group={group}
+            people={people}
+          />
+        ))}
+      </ul>
+      <ShowMore state={page} className="border-t px-3 py-2" />
+    </div>
+  );
+}
+
+/** Names an address row lists before "and N more". */
+const ROW_NAMES = 6;
 
 function FilterChip({
   active,
@@ -332,15 +401,14 @@ function AddressRow({
   people,
 }: {
   contestId: number;
-  group: {
-    address: string;
-    user_ids: number[];
-    user_count: number;
-  };
+  group: AddressGroup;
   people: ReadonlyMap<number, ActivityUser>;
 }) {
   const { t } = useTranslation();
   const [a, b] = group.user_ids;
+  const [open, setOpen] = useState(false);
+  const listed = open ? group.user_ids : group.user_ids.slice(0, ROW_NAMES);
+  const folded = group.user_ids.length - listed.length;
   const hidden = group.user_count - group.user_ids.length;
   return (
     <li className="flex flex-col gap-2 p-3 sm:flex-row sm:items-center">
@@ -351,17 +419,27 @@ function AddressRow({
         </span>
       </div>
       <div className="min-w-0 flex-1 text-sm leading-6">
-        {group.user_ids.map((id, i) => (
+        {listed.map((id, i) => (
           <span key={id}>
             {i > 0 && ', '}
             <PersonLink contestId={contestId} person={people.get(id)} />
           </span>
         ))}
-        {hidden > 0 && (
-          <span className="text-muted-foreground">
-            {' '}
-            {t('integrity.shared.more', { count: hidden })}
-          </span>
+        {folded > 0 ? (
+          <button
+            type="button"
+            className="ml-1 text-muted-foreground hover:text-foreground hover:underline"
+            onClick={() => setOpen(true)}
+          >
+            {t('integrity.shared.more', { count: folded + hidden })}
+          </button>
+        ) : (
+          hidden > 0 && (
+            <span className="text-muted-foreground">
+              {' '}
+              {t('integrity.shared.more', { count: hidden })}
+            </span>
+          )
         )}
       </div>
       {group.user_ids.length === 2 && (

@@ -6,6 +6,7 @@ import { useMemo } from 'react';
 import { Link } from 'react-router';
 
 import { deviceTone } from '../display';
+import type { ShowMoreState } from '../show-more';
 import { type Device, summarizeClient } from '../timeline-model';
 
 export type ActivityUser = {
@@ -168,5 +169,56 @@ export function ClockTime({
     >
       {format.format(date)}
     </time>
+  );
+}
+
+/**
+ * The controls under a list shown a page at a time: the next page, the whole
+ * list when more than a page is left, and back to the first page.
+ */
+export function ShowMore({
+  state,
+  className,
+}: {
+  state: ShowMoreState;
+  className?: string;
+}) {
+  const { t } = useTranslation();
+  if (state.hidden === 0 && !state.expanded) return null;
+  return (
+    <div
+      className={cn(
+        'flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-medium',
+        className,
+      )}
+    >
+      {state.hidden > 0 && (
+        <button
+          type="button"
+          className="text-primary hover:underline"
+          onClick={state.more}
+        >
+          {t('integrity.more.next', { count: state.next })}
+        </button>
+      )}
+      {state.hidden > state.next && (
+        <button
+          type="button"
+          className="text-muted-foreground hover:text-foreground hover:underline"
+          onClick={state.all}
+        >
+          {t('integrity.more.all', { count: state.hidden })}
+        </button>
+      )}
+      {state.expanded && (
+        <button
+          type="button"
+          className="text-muted-foreground hover:text-foreground hover:underline"
+          onClick={state.fewer}
+        >
+          {t('integrity.more.fewer')}
+        </button>
+      )}
+    </div>
   );
 }
