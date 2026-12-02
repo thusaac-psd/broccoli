@@ -537,6 +537,9 @@ mod grants {
     const HIDDEN: &[&str] = &[
         "auth_session",
         "blob_data",
+        // Pauses with who paused and why: plugins read the contest's own
+        // copy of the intervals (`contest.pauses`), not the audit record.
+        "contest_pause",
         "dead_letter_message",
         "device_authorization",
         "hook_event",
