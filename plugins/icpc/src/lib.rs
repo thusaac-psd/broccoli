@@ -88,7 +88,11 @@ fn current_submissions_sql(contest_id_placeholder: &str, user_filter: &str) -> S
           AND cp.problem_id = s.problem_id \
          WHERE s.contest_id = {contest_id_placeholder} \
            AND {standing}{user_filter}",
-        elapsed = broccoli_server_sdk::contest::elapsed_ms_sql("c", "s.created_at"),
+        elapsed = broccoli_server_sdk::contest::participant_elapsed_ms_sql(
+            "c",
+            "s.user_id",
+            "s.created_at"
+        ),
         standing = broccoli_server_sdk::contest::standing_result("s"),
     )
 }
@@ -792,17 +796,19 @@ struct SubmissionFreezeRow {
 }
 
 /// The columns of [`SubmissionFreezeRow`]: elapsed times on the contest's
-/// clock, so a pause moves them as it moves the board's.
+/// clock, so a pause moves them as it moves the board's. A submission's is
+/// on its contestant's own clock, as on the board, so a late starter's
+/// submissions freeze at the same contest time as everyone's.
 #[cfg(any(target_arch = "wasm32", test))]
 fn submission_freeze_columns() -> String {
-    use broccoli_server_sdk::contest::elapsed_ms_sql;
+    use broccoli_server_sdk::contest::{elapsed_ms_sql, participant_elapsed_ms_sql};
     format!(
         "EXTRACT(EPOCH FROM c.start_time) * 1000 AS start_epoch_ms, \
          EXTRACT(EPOCH FROM (c.end_time - c.start_time)) * 1000 AS duration_ms, \
          {} AS now_elapsed_ms, \
          {} AS submission_elapsed_ms",
         elapsed_ms_sql("c", "NOW()"),
-        elapsed_ms_sql("c", "s.created_at"),
+        participant_elapsed_ms_sql("c", "s.user_id", "s.created_at"),
     )
 }
 

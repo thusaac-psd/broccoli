@@ -886,6 +886,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/contests/{id}/participants/roster': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List a page of a contest's participants
+     * @description A page of the contest's participants with their start offsets, for organizers. Searches the username and the display name; sorts by `registered_at` (the default), `username` or `start_offset_seconds`. Requires `contest:manage`.
+     */
+    get: operations['listContestRoster'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/contests/{id}/participants/{user_id}': {
     parameters: {
       query?: never;
@@ -901,6 +921,26 @@ export interface paths {
      * @description Removes a participant from the contest (admin action). Requires `contest:manage` permission.
      */
     delete: operations['removeParticipant'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/contests/{id}/participants/{user_id}/start-offset': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * Set how late a participant starts
+     * @description Sets the participant's start offset, in seconds from 0 to 86400. A participant who starts late gets the contest's full length from their own start: their submit window, their contest times and their penalty count from it, and only the pauses after their start move their end. The contest runs until its latest participant is done. Requires `contest:manage`.
+     */
+    put: operations['setParticipantStartOffset'];
+    post?: never;
+    delete?: never;
     options?: never;
     head?: never;
     patch?: never;
@@ -3079,6 +3119,13 @@ export interface components {
       registered_at: string;
       /**
        * Format: int32
+       * @description How late this contestant starts, in seconds. Only organizers
+       *     (`contest:manage`) read it.
+       * @example 0
+       */
+      start_offset_seconds?: number | null;
+      /**
+       * Format: int32
        * @example 7
        */
       user_id: number;
@@ -3217,11 +3264,26 @@ export interface components {
        */
       updated_at: string;
     };
+    /** @description A page of a contest's participants, for organizers. */
+    ContestRosterResponse: {
+      data: components['schemas']['ContestParticipantResponse'][];
+      pagination: components['schemas']['Pagination'];
+    };
     /**
      * @description A contest's clock, with its pauses taken into account
      *     (`broccoli_types::ContestClock`).
      */
     ContestTimeline: {
+      /**
+       * Format: date-time
+       * @description When the contest stops running unless it is paused again: `ends_at`
+       *     moved by the latest contestant's start offset, so the contest runs
+       *     until every contestant has had its full length. Equal to `ends_at`
+       *     when nobody starts late. Each contestant's own window is in
+       *     `getContestMyInfo`.
+       * @example 2025-10-01T17:20:00Z
+       */
+      closes_at: string;
       /**
        * Format: date-time
        * @description When the contest ends unless it is paused again: `end_time` moved by
@@ -3278,9 +3340,30 @@ export interface components {
       registered_at?: string | null;
       /**
        * Format: int32
+       * @description How late this contestant starts, in seconds; 0 when they start with
+       *     everyone else.
+       * @example 0
+       */
+      start_offset_seconds: number;
+      /**
+       * Format: int32
        * @example 7
        */
       user_id: number;
+      window?: components['schemas']['ContestWindow'] | null;
+    };
+    /** @description One contestant's own submit window (`ContestUserContextResponse::window`). */
+    ContestWindow: {
+      /**
+       * Format: date-time
+       * @example 2025-10-01T17:20:00Z
+       */
+      ends_at: string;
+      /**
+       * Format: date-time
+       * @example 2025-10-01T12:20:00Z
+       */
+      starts_at: string;
     };
     CreateClarificationRequest: {
       /** @example question */
@@ -4776,7 +4859,10 @@ export interface components {
     RunningContestRef: {
       /** @example my-contest-type */
       contest_type: string;
-      /** Format: date-time */
+      /**
+       * Format: date-time
+       * @description When it ends: its scheduled end moved by every pause so far.
+       */
       end_time: string;
       /**
        * Format: int32
@@ -4871,6 +4957,15 @@ export interface components {
        */
       problem?: string | null;
       shared?: components['schemas']['SharedRead'] | null;
+    };
+    SetStartOffsetRequest: {
+      /**
+       * Format: int32
+       * @description How late the contestant starts, in seconds, from 0 to 86400. They get
+       *     the contest's full length from their own start.
+       * @example 900
+       */
+      start_offset_seconds: number;
     };
     /**
      * @description A `[server.routes.shared]` table: the host computes the route's answer
@@ -8573,6 +8668,82 @@ export interface operations {
       };
     };
   };
+  listContestRoster: {
+    parameters: {
+      query?: {
+        /** @example 1 */
+        page?: number;
+        /** @example 20 */
+        per_page?: number;
+        /**
+         * @description Matches the username or the display name.
+         * @example alice
+         */
+        search?: string;
+        /**
+         * @description `registered_at` (the default), `username` or `start_offset_seconds`.
+         * @example registered_at
+         */
+        sort_by?: string;
+        /** @example asc */
+        sort_order?: string;
+      };
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description A page of participants */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ContestRosterResponse'];
+        };
+      };
+      /** @description Validation error (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
   removeParticipant: {
     parameters: {
       query?: never;
@@ -8613,6 +8784,71 @@ export interface operations {
         };
       };
       /** @description Participant not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  setParticipantStartOffset: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+        /** @description User ID */
+        user_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['SetStartOffsetRequest'];
+      };
+    };
+    responses: {
+      /** @description The participant, with the new offset */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ContestParticipantResponse'];
+        };
+      };
+      /** @description The offset is out of range (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest or participant not found (NOT_FOUND) */
       404: {
         headers: {
           [name: string]: unknown;

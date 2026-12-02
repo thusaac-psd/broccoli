@@ -25,7 +25,7 @@ use crate::subtasks::score_all_subtasks;
 #[cfg(target_arch = "wasm32")]
 use crate::{load_effective_subtasks, load_task_config};
 #[cfg(target_arch = "wasm32")]
-use broccoli_server_sdk::contest::{elapsed_ms_sql, standing_result};
+use broccoli_server_sdk::contest::{participant_elapsed_ms_sql, standing_result};
 
 // Used by `scoreboard_entries_tied` (wasm32+test) and the wasm32-only cell
 // loaders below; gate broadly enough to cover both.
@@ -203,7 +203,7 @@ fn load_max_submission_scoreboard_cells(
         problem_placeholders.join(","),
         eps = score_epsilon_placeholder,
         standing = standing_result("s"),
-        elapsed = elapsed_ms_sql("c", "s.created_at"),
+        elapsed = participant_elapsed_ms_sql("c", "s.user_id", "s.created_at"),
     );
     let rows: Vec<MaxSubmissionScoreboardRow> = host.db.query_with_args(&sql, &p.into_args())?;
     Ok(rows
@@ -283,7 +283,7 @@ fn load_best_tokened_or_last_scoreboard_cells(
         user_placeholders.join(","),
         problem_placeholders.join(","),
         standing = standing_result("s"),
-        elapsed = elapsed_ms_sql("c", "s.created_at"),
+        elapsed = participant_elapsed_ms_sql("c", "s.user_id", "s.created_at"),
     );
     let last_rows: Vec<ScoreboardSubmissionRow> = host.db.query_with_args(&sql, &p.into_args())?;
 
@@ -323,7 +323,7 @@ fn load_best_tokened_or_last_scoreboard_cells(
             problem_placeholders.join(","),
             tokened_placeholders.join(","),
             standing = standing_result("s"),
-            elapsed = elapsed_ms_sql("c", "s.created_at"),
+            elapsed = participant_elapsed_ms_sql("c", "s.user_id", "s.created_at"),
         );
         host.db
             .query_with_args::<ScoreboardSubmissionRow>(&sql, &p.into_args())?
@@ -423,7 +423,7 @@ fn load_sum_best_subtask_scoreboard_cells(
         user_placeholders.join(","),
         problem_placeholders.join(","),
         standing = standing_result("s"),
-        elapsed = elapsed_ms_sql("c", "s.created_at"),
+        elapsed = participant_elapsed_ms_sql("c", "s.user_id", "s.created_at"),
     );
     let rows: Vec<ScoreboardRatiosRow> = host.db.query_with_args(&sql, &p.into_args())?;
 

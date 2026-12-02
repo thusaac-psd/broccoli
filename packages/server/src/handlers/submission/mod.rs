@@ -37,7 +37,7 @@ use crate::providers::Provided;
 use crate::services::judging;
 use crate::state::AppState;
 use crate::utils::contest::{
-    compile_output_public, find_contest, require_contest_participant, require_contest_running,
+    compile_output_public, find_contest, require_contest_running, require_participant_window,
     required_contest_type,
 };
 use crate::utils::diagnostics::Diagnostics;
@@ -726,7 +726,7 @@ pub async fn create_contest_submission(
     let contest_id = id;
     // No wrapping transaction: see `create_submission` for the full rationale.
     // Holding a pooled txn connection open across the subsequent `&state.db`
-    // acquisitions (`require_contest_participant`, `fetch_resource_enablements`)
+    // acquisitions (`require_participant_window`, `fetch_resource_enablements`)
     // and the slow WASM `before_submission` dispatch deadlocked the core pool
     // under sustained contest load (all connections parked `idle in
     // transaction`, each request then blocking to check out a second connection
@@ -740,10 +740,10 @@ pub async fn create_contest_submission(
     // window/access plus contest-problem membership, ported verbatim from
     // `is_problem_in_contest` (see `visibility::host_rules::decide_problem_or_sample`)
     // - must run, and does, before `require_contest_running`/
-    // `require_contest_participant` below and before the `before_submission`
+    // `require_participant_window` below and before the `before_submission`
     // hook dispatch further down. A denied decision fails closed and silent
     // (404); it must never grow a reason string. `require_contest_running`'s
-    // "not started yet" / "already ended" and `require_contest_participant`'s
+    // "not started yet" / "already ended" and `require_participant_window`'s
     // "forbidden" rejections are separate, later, loud business-rule checks -
     // this gate does not merge into them, and the submission cooldown and limit
     // plugins' own rejections are untouched by it either.
@@ -775,7 +775,7 @@ pub async fn create_contest_submission(
 
     let now = state.clock.now();
     require_contest_running(&auth_user, &contest_model, now)?;
-    require_contest_participant(&state.db, &auth_user, &contest_model).await?;
+    require_participant_window(&state.db, &auth_user, &contest_model, now).await?;
     let known_languages = state.known_languages().await;
     validate_submission_contract(
         &payload.files,

@@ -43,6 +43,7 @@ import { ContestRegisterGate } from '@/features/contest/components/ContestRegist
 import { SubmitClosureNotice } from '@/features/contest/components/PluginOutageNotice';
 import { useContestInfo } from '@/features/contest/hooks/use-contest-info';
 import { useContestProblems } from '@/features/contest/hooks/use-contest-problems';
+import { useMyContestWindow } from '@/features/contest/hooks/use-my-contest-window';
 import { useProblemLanguages } from '@/features/problem/hooks/use-supported-languages';
 import { submitInFlight } from '@/features/submission/hooks/submission-entries';
 import { useRestoreSubmissionScroll } from '@/features/submission/hooks/use-submission-navigation';
@@ -82,6 +83,7 @@ export default function ProblemView({
   // unavailable and submissions are refused, so the page says so in place
   // of both.
   const { contest } = useContestInfo(contestId ?? Number.NaN);
+  const myWindow = useMyContestWindow(contest);
   const allowed =
     presentation.allowedProblemIds === null ||
     presentation.allowedProblemIds.includes(problemId);
@@ -435,11 +437,11 @@ export default function ProblemView({
   const latestEntry = submissions.submissionEntries[0] ?? null;
   const latestSubmission = latestEntry?.submission ?? null;
   const isSubmitting = submissions.isAnySubmitting;
-  // The server refuses a contest submission after the contest's end unless
-  // the viewer manages the contest.
+  // The server refuses a contest submission after the contest's end, or
+  // the viewer's own when they start late, unless they manage the contest.
   const submitEndsAt =
     contest && !user?.permissions.includes(CONTEST_MANAGE)
-      ? submitClosesAt(contest)
+      ? submitClosesAt(contest, myWindow)
       : null;
   const canEdit = !!user && user.permissions.includes(PROBLEM_EDIT);
 

@@ -34,6 +34,18 @@ test('the phase changes next at the start, then at the end', () => {
   assert.equal(nextPhaseChange({ phase: 'unactivated', ...times }), null);
 });
 
+test('a contest someone starts late changes phase when it closes', () => {
+  const closes_at = '2026-01-02T05:30:00Z';
+  assert.equal(
+    nextPhaseChange({
+      phase: 'running',
+      ...times,
+      timeline: { ...times.timeline, closes_at },
+    }),
+    Date.parse(closes_at),
+  );
+});
+
 /** A seat at `phaseOffsetMs` that asks about a running contest every minute. */
 const seat = (phaseOffsetMs: number): SeatPace => ({
   phaseOffsetMs,

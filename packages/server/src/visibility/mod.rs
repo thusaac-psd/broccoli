@@ -648,6 +648,7 @@ mod tests {
             show_participants_list: true,
             contest_type: None,
             pauses: Default::default(),
+            max_start_offset_seconds: 0,
             created_at: now,
             updated_at: now,
             deleted_at: None,

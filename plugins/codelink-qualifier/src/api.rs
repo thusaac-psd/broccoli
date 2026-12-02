@@ -127,11 +127,13 @@ pub fn handle_standings(
 /// Each contest submission as the host shows it, for the contest bound as
 /// `$1`. The submission row projects its current judgement, so its status and
 /// verdict are the result to read (see `SubmissionRow`), whatever judgements
-/// it has. Its time is on the contest's clock, to the millisecond: a pause
-/// leaves it out, and a submission counts while the contest time is within
-/// the contest's length, however far a pause moved the end.
+/// it has. Its time is on its contestant's clock, to the millisecond: a
+/// pause leaves it out, a late start counts from the contestant's start, and
+/// a submission counts while that time is within the contest's length,
+/// however far a pause moved the end.
 fn submissions_sql() -> String {
-    let elapsed = broccoli_server_sdk::contest::elapsed_ms_sql("c", "s.created_at");
+    let elapsed =
+        broccoli_server_sdk::contest::participant_elapsed_ms_sql("c", "s.user_id", "s.created_at");
     format!(
         "SELECT s.id AS submission_id, s.user_id, s.problem_id, \
                 ({elapsed} * 1000)::bigint AS submitted_at_us, \

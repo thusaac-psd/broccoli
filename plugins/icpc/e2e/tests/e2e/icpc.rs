@@ -1590,6 +1590,78 @@ async fn icpc_penalty_leaves_out_the_time_the_contest_was_paused() {
     assert_eq!(row["penalty"], 59, "{}", res.text);
 }
 
+/// A contestant who starts late counts their time from their own start, and
+/// only the part of a pause after it stops their clock; everyone else's is
+/// the contest's.
+#[tokio::test(flavor = "multi_thread")]
+async fn icpc_penalty_counts_from_a_late_contestants_own_start() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let admin = app
+        .create_user_with_role("icpc_offset_admin", "password", "admin")
+        .await;
+    let on_time = app
+        .create_authenticated_user("icpc_offset_on_time", "password")
+        .await;
+    let late = app
+        .create_authenticated_user("icpc_offset_late", "password")
+        .await;
+    let problem_id = app.create_problem(&admin, "ICPC Offset Problem").await;
+    let contest_id = app
+        .create_typed_contest(&admin, "ICPC Offset Contest", "icpc", true, true)
+        .await;
+    app.add_problem_to_contest(contest_id, problem_id, &admin)
+        .await;
+    app.register_for_contest(contest_id, &on_time).await;
+    app.register_for_contest(contest_id, &late).await;
+    let on_time_id = user_id_by_username(&app, "icpc_offset_on_time").await;
+    let late_id = user_id_by_username(&app, "icpc_offset_late").await;
+
+    // The late contestant starts at wall minute 30; the contest is paused
+    // from minute 10 to 40, so 10 minutes of the pause are theirs.
+    let start = whole_second_now() - Duration::minutes(100);
+    schedule_with_pauses(&app, contest_id, start, 300, &[(10, Some(40))]).await;
+    let res = app
+        .put_with_token(
+            &format!("/api/v1/contests/{contest_id}/participants/{late_id}/start-offset"),
+            &json!({ "start_offset_seconds": 30 * 60 }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(res.body["start_offset_seconds"], 1800, "{}", res.text);
+
+    let at = |m: i64| start + Duration::minutes(m);
+    // Both solve at wall minute 70. On time: 70 - 30 = 40. Late: a wrong
+    // answer at wall minute 45, then 70 - 30 - 10 = 30.
+    for (user_id, verdict, minute) in [
+        (on_time_id, Verdict::Accepted, 70),
+        (late_id, Verdict::WrongAnswer, 45),
+        (late_id, Verdict::Accepted, 70),
+    ] {
+        seed_current_icpc_submission(
+            &app,
+            user_id,
+            problem_id,
+            contest_id,
+            verdict,
+            at(minute),
+            1,
+        )
+        .await;
+    }
+
+    let standings_path = format!("/api/v1/p/icpc/api/plugins/icpc/contests/{contest_id}/standings");
+    let res = app.get_with_token(&standings_path, &admin).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let row = standings_row(&res.body, "icpc_offset_on_time");
+    assert_eq!(row["problems"]["A"]["time"], 40, "{}", res.text);
+    assert_eq!(row["penalty"], 40, "{}", res.text);
+    let row = standings_row(&res.body, "icpc_offset_late");
+    assert_eq!(row["problems"]["A"]["time"], 30, "{}", res.text);
+    // 30 minutes plus one wrong answer at the default 20 minutes.
+    assert_eq!(row["penalty"], 50, "{}", res.text);
+}
+
 /// The freeze starts at a contest time, so a pause before it moves its wall
 /// start later, and one during it keeps the board frozen while the end moves.
 #[tokio::test(flavor = "multi_thread")]

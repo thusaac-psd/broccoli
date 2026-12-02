@@ -17,6 +17,8 @@ import {
 import {
   Badge,
   Button,
+  DataTable,
+  type DataTableColumn,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -99,29 +101,123 @@ async function fetchAllUsers(apiClient: ApiClient) {
 
 // -- Enrolled Participants Tab --
 
-function EnrolledTab({
-  contest,
-  participants,
+type RosterItem = ParticipantItem & { start_offset_seconds?: number | null };
+
+async function fetchRoster(
+  apiClient: ApiClient,
+  contestId: number,
+  params: {
+    page: number;
+    per_page: number;
+    search?: string;
+    sort_by?: string;
+    sort_order?: 'asc' | 'desc';
+  },
+) {
+  const { data, error } = await apiClient.GET(
+    '/contests/{id}/participants/roster',
+    { params: { path: { id: contestId }, query: params } },
+  );
+  if (error) throw error;
+  return data;
+}
+
+/**
+ * A participant's start offset, edited in place: the minutes they start
+ * late, saved on Enter or when the field loses focus, dropped on Escape.
+ */
+function StartOffsetCell({
+  contestId,
+  participant,
+  onSaved,
 }: {
-  contest: ContestSummary;
-  participants: ParticipantItem[];
+  contestId: number;
+  participant: RosterItem;
+  onSaved: () => void;
 }) {
   const { t } = useTranslation();
   const apiClient = useApiClient();
-  const queryClient = useQueryClient();
-  const [search, setSearch] = useState('');
-  const [confirm, confirmDialog] = useConfirmDialog();
+  const errorMessage = useErrorMessage();
+  const minutes = Math.round((participant.start_offset_seconds ?? 0) / 60);
+  const [draft, setDraft] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
 
-  const filtered = useMemo(() => {
-    if (!search) return participants;
-    const q = search.toLowerCase();
-    return participants.filter(
-      (p) =>
-        p.username.toLowerCase().includes(q) ||
-        p.display_name.toLowerCase().includes(q) ||
-        String(p.user_id).includes(q),
+  async function save(value: string) {
+    setDraft(null);
+    const next = Number(value);
+    if (!Number.isFinite(next) || next < 0 || Math.round(next) === minutes) {
+      return;
+    }
+    setSaving(true);
+    const { error } = await apiClient.PUT(
+      '/contests/{id}/participants/{user_id}/start-offset',
+      {
+        params: { path: { id: contestId, user_id: participant.user_id } },
+        body: { start_offset_seconds: Math.round(next) * 60 },
+      },
     );
-  }, [participants, search]);
+    setSaving(false);
+    if (error) {
+      toast.error(errorMessage(error, t('toast.participant.startOffsetError')));
+      return;
+    }
+    onSaved();
+  }
+
+  const label = t('admin.participants.startOffsetEdit', {
+    username: participant.username,
+  });
+  if (draft !== null) {
+    return (
+      <Input
+        autoFocus
+        aria-label={label}
+        type="number"
+        inputMode="numeric"
+        min={0}
+        max={1440}
+        step={1}
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={() => void save(draft)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') void save(draft);
+          if (e.key === 'Escape') setDraft(null);
+        }}
+        className="h-7 w-20 text-sm tabular-nums"
+      />
+    );
+  }
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      disabled={saving}
+      onClick={() => setDraft(String(minutes))}
+      className="rounded px-1.5 py-0.5 tabular-nums text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+    >
+      {minutes > 0
+        ? t('admin.participants.startOffsetMinutes', {
+            minutes: String(minutes),
+          })
+        : '—'}
+    </button>
+  );
+}
+
+function EnrolledTab({ contest }: { contest: ContestSummary }) {
+  const { t } = useTranslation();
+  const apiClient = useApiClient();
+  const queryClient = useQueryClient();
+  const [confirm, confirmDialog] = useConfirmDialog();
+  const rosterKey = ['contest-roster', String(contest.id)];
+
+  const refresh = () => {
+    void queryClient.invalidateQueries({ queryKey: rosterKey });
+    void queryClient.invalidateQueries({
+      queryKey: ['contest-participants', contest.id],
+    });
+  };
 
   function handleRemove(userId: number, username: string) {
     confirm({
@@ -136,106 +232,92 @@ function EnrolledTab({
         );
         if (error) throw error;
         toast.success(t('toast.participant.removed'));
-        queryClient.invalidateQueries({
-          queryKey: ['contest-participants', contest.id],
-        });
+        refresh();
       },
     });
   }
 
-  return (
-    <div className="space-y-3">
-      <div className="flex items-center gap-2">
-        <div className="relative flex-1">
-          <Search
-            className="pointer-events-none absolute top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground"
-            style={{ insetInlineStart: '0.625rem' }}
-          />
-          <Input
-            aria-label={t('admin.participants.searchEnrolled')}
-            placeholder={t('admin.participants.searchEnrolled')}
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="h-8 text-sm"
-            style={{ paddingInlineStart: '2rem' }}
-          />
-        </div>
-        <Badge variant="secondary" className="text-xs whitespace-nowrap">
-          {t('admin.participants.totalCount', {
-            count: String(participants.length),
-          })}
-        </Badge>
-      </div>
-
-      <div className="overflow-y-auto max-h-[420px] rounded-md border">
-        {filtered.length === 0 ? (
-          <div className="py-8 text-center text-sm text-muted-foreground">
-            {participants.length === 0
-              ? t('admin.participants.empty')
-              : t('admin.participants.noSearchResults')}
-          </div>
+  const columns: DataTableColumn<RosterItem>[] = [
+    { accessorKey: 'user_id', header: '#', size: 60 },
+    {
+      accessorKey: 'username',
+      header: t('auth.username'),
+      sortKey: 'username',
+      cell: ({ row }) =>
+        row.original.is_deleted ? (
+          <span className="text-muted-foreground italic">
+            {t('users.deletedUser')}
+          </span>
         ) : (
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b bg-muted/40">
-                <th className="px-3 py-2 text-left font-medium text-foreground/80 w-16">
-                  #
-                </th>
-                <th className="px-3 py-2 text-left font-medium text-foreground/80">
-                  {t('auth.username')}
-                </th>
-                <th className="px-3 py-2 text-left font-medium text-foreground/80">
-                  {t('auth.displayName')}
-                </th>
-                <th className="px-3 py-2 text-left font-medium text-foreground/80">
-                  {t('admin.participants.registeredAt')}
-                </th>
-                <th className="px-3 py-2 text-right font-medium text-foreground/80 w-20" />
-              </tr>
-            </thead>
-            <tbody>
-              {filtered.map((p) => (
-                <tr
-                  key={p.user_id}
-                  className="border-b last:border-0 hover:bg-muted/30"
-                >
-                  <td className="px-3 py-2 text-muted-foreground">
-                    {p.user_id}
-                  </td>
-                  <td className="px-3 py-2 font-medium">
-                    {p.is_deleted ? (
-                      <span className="text-muted-foreground italic">
-                        {t('users.deletedUser')}
-                      </span>
-                    ) : (
-                      p.username
-                    )}
-                  </td>
-                  <td className="px-3 py-2 text-muted-foreground">
-                    {p.is_deleted ? '—' : p.display_name}
-                  </td>
-                  <td className="px-3 py-2 text-muted-foreground">
-                    <Timestamp value={p.registered_at} />
-                  </td>
-                  <td className="px-3 py-2 text-right">
-                    <Button
-                      aria-label={t('admin.participants.remove')}
-                      variant="ghost"
-                      size="icon"
-                      className="h-7 w-7 text-destructive hover:text-destructive"
-                      onClick={() => handleRemove(p.user_id, p.username)}
-                    >
-                      <UserMinus className="h-3.5 w-3.5" />
-                    </Button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </div>
+          <span className="font-medium">{row.original.username}</span>
+        ),
+    },
+    {
+      accessorKey: 'display_name',
+      header: t('auth.displayName'),
+      cell: ({ row }) => (
+        <span className="text-muted-foreground">
+          {row.original.is_deleted ? '—' : row.original.display_name}
+        </span>
+      ),
+    },
+    {
+      accessorKey: 'start_offset_seconds',
+      header: t('admin.participants.startOffset'),
+      sortKey: 'start_offset_seconds',
+      cell: ({ row }) => (
+        <StartOffsetCell
+          contestId={contest.id}
+          participant={row.original}
+          onSaved={refresh}
+        />
+      ),
+    },
+    {
+      accessorKey: 'registered_at',
+      header: t('admin.participants.registeredAt'),
+      sortKey: 'registered_at',
+      cell: ({ row }) => (
+        <span className="text-muted-foreground">
+          <Timestamp value={row.original.registered_at} />
+        </span>
+      ),
+    },
+    {
+      id: 'actions',
+      header: '',
+      size: 48,
+      cell: ({ row }) => (
+        <Button
+          aria-label={t('admin.participants.remove')}
+          variant="ghost"
+          size="icon"
+          className="h-7 w-7 text-destructive hover:text-destructive"
+          onClick={() =>
+            handleRemove(row.original.user_id, row.original.username)
+          }
+        >
+          <UserMinus className="h-3.5 w-3.5" />
+        </Button>
+      ),
+    },
+  ];
+
+  return (
+    <>
+      <DataTable
+        columns={columns}
+        queryKey={rosterKey}
+        fetchFn={(api, params) => fetchRoster(api, contest.id, params)}
+        searchable
+        searchPlaceholder={t('admin.participants.searchEnrolled')}
+        defaultPerPage={20}
+        defaultSortBy="registered_at"
+        defaultSortOrder="asc"
+        emptyMessage={t('admin.participants.empty')}
+      />
       {confirmDialog}
-    </div>
+    </>
   );
 }
 
@@ -1305,7 +1387,7 @@ export function ManageParticipantsDialog({
               </TabsList>
 
               <TabsContent value="enrolled" className="flex-1 min-h-0 mt-4">
-                <EnrolledTab contest={contest} participants={participants} />
+                <EnrolledTab contest={contest} />
               </TabsContent>
 
               <TabsContent value="add" className="flex-1 min-h-0 mt-4">

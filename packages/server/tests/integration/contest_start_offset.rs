@@ -1,0 +1,386 @@
+//! Per-contestant start offsets: the admin API, each contestant's own
+//! submit window, how it composes with pauses, and how long the contest runs.
+
+use crate::common::{TestApp, routes};
+use chrono::{DateTime, Utc};
+use sea_orm::{ActiveModelTrait, EntityTrait, Set};
+use serde_json::json;
+use server::entity::{contest, contest_pause};
+
+fn submission_body() -> serde_json::Value {
+    json!({
+        "files": [{"filename": "main.cpp", "content": "int main() {}"}],
+        "language": "cpp",
+    })
+}
+
+fn at_ms(ms: i64) -> DateTime<Utc> {
+    DateTime::from_timestamp_millis(ms).expect("valid instant")
+}
+
+fn parse(v: &serde_json::Value) -> DateTime<Utc> {
+    v.as_str().expect("an instant").parse().expect("RFC 3339")
+}
+
+const MIN: i64 = 60_000;
+
+/// A public contest with one problem and two registered contestants, one on
+/// time and one who will start late, scheduled `[start_ms, end_ms)` once
+/// both registered.
+struct Setup {
+    admin: String,
+    on_time: String,
+    late: String,
+    late_id: i32,
+    contest_id: i32,
+    problem_id: i32,
+}
+
+async fn setup(app: &TestApp, start_ms: i64, end_ms: i64) -> Setup {
+    let admin = app
+        .create_user_with_role("admin1", "pass1234", "admin")
+        .await;
+    let on_time = app.create_authenticated_user("team1", "pass1234").await;
+    let late = app.create_authenticated_user("team2", "pass1234").await;
+    let problem_id = app.create_problem(&admin, "Offset Problem").await;
+    let now = app.clock().now_ms().await;
+    let created = app
+        .post_with_token(
+            routes::CONTESTS,
+            &json!({
+                "title": "Offsets",
+                "description": "A contest someone starts late.",
+                "activate_time": "2020-01-01T00:00:00Z",
+                "start_time": at_ms(now - 60 * MIN).to_rfc3339(),
+                "end_time": at_ms(now + 60 * MIN).to_rfc3339(),
+                "is_public": true,
+                "contest_type": "standard",
+            }),
+            &admin,
+        )
+        .await;
+    assert_eq!(created.status, 201, "{}", created.text);
+    let contest_id = created.id();
+    app.add_problem_to_contest(contest_id, problem_id, &admin)
+        .await;
+    app.register_for_contest(contest_id, &on_time).await;
+    app.register_for_contest(contest_id, &late).await;
+    let me = app
+        .get_with_token(&format!("{}/{contest_id}/me", routes::CONTESTS), &late)
+        .await;
+    let late_id = me.body["user_id"].as_i64().expect("user id") as i32;
+    let mut row: contest::ActiveModel = contest::Entity::find_by_id(contest_id)
+        .one(&app.db)
+        .await
+        .unwrap()
+        .unwrap()
+        .into();
+    row.start_time = Set(at_ms(start_ms));
+    row.end_time = Set(at_ms(end_ms));
+    row.update(&app.db).await.unwrap();
+    Setup {
+        admin,
+        on_time,
+        late,
+        late_id,
+        contest_id,
+        problem_id,
+    }
+}
+
+fn offset_path(contest_id: i32, user_id: i32) -> String {
+    format!(
+        "{}/{contest_id}/participants/{user_id}/start-offset",
+        routes::CONTESTS
+    )
+}
+
+async fn set_offset(app: &TestApp, s: &Setup, seconds: i64) -> test_support::TestResponse {
+    app.put_with_token(
+        &offset_path(s.contest_id, s.late_id),
+        &json!({ "start_offset_seconds": seconds }),
+        &s.admin,
+    )
+    .await
+}
+
+async fn record_pause(app: &TestApp, contest_id: i32, from_ms: i64, until_ms: Option<i64>) {
+    contest_pause::ActiveModel {
+        contest_id: Set(contest_id),
+        started_at: Set(at_ms(from_ms)),
+        ended_at: Set(until_ms.map(at_ms)),
+        paused_by: Set(None),
+        resumed_by: Set(None),
+        reason: Set(String::new()),
+        ..Default::default()
+    }
+    .insert(&app.db)
+    .await
+    .expect("record a pause");
+}
+
+#[tokio::test]
+async fn contestant_cannot_read_the_roster_or_set_an_offset() {
+    let app = TestApp::spawn().await;
+    let now = app.clock().now_ms().await;
+    let s = setup(&app, now - 60 * MIN, now + 60 * MIN).await;
+    let res = app
+        .put_with_token(
+            &offset_path(s.contest_id, s.late_id),
+            &json!({ "start_offset_seconds": 60 }),
+            &s.late,
+        )
+        .await;
+    assert_eq!(res.status, 403, "{}", res.text);
+    let res = app
+        .get_with_token(
+            &format!("{}/{}/participants/roster", routes::CONTESTS, s.contest_id),
+            &s.on_time,
+        )
+        .await;
+    assert_eq!(res.status, 403, "{}", res.text);
+}
+
+#[tokio::test]
+async fn an_offset_is_between_zero_and_a_day_and_only_for_a_participant() {
+    let app = TestApp::spawn().await;
+    let now = app.clock().now_ms().await;
+    let s = setup(&app, now - 60 * MIN, now + 60 * MIN).await;
+    for seconds in [-1, 86_401] {
+        let res = set_offset(&app, &s, seconds).await;
+        assert_eq!(res.status, 400, "{seconds}: {}", res.text);
+    }
+    let res = app
+        .put_with_token(
+            &offset_path(s.contest_id, s.late_id + 1000),
+            &json!({ "start_offset_seconds": 60 }),
+            &s.admin,
+        )
+        .await;
+    assert_eq!(res.status, 404, "{}", res.text);
+    let res = set_offset(&app, &s, 86_400).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+}
+
+#[tokio::test]
+async fn a_late_contestant_submits_in_their_own_window() {
+    let app = TestApp::spawn().await;
+    let now = app.clock().now_ms().await;
+    // Ran an hour, ended a minute ago. The late contestant starts 30
+    // minutes late, so they have 29 minutes left.
+    let start_ms = now - 61 * MIN;
+    let end_ms = now - MIN;
+    let s = setup(&app, start_ms, end_ms).await;
+    let submit = routes::contest_problem_submissions(s.contest_id, s.problem_id);
+    let read_path = format!("{}/{}", routes::CONTESTS, s.contest_id);
+    let me_path = format!("{read_path}/me");
+
+    let read = app.get_with_token(&read_path, &s.on_time).await;
+    assert_eq!(read.body["phase"], "ended", "{}", read.text);
+
+    let res = set_offset(&app, &s, 30 * 60).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(res.body["start_offset_seconds"], 1800, "{}", res.text);
+
+    // The contest runs on until its latest contestant is done.
+    let read = app.get_with_token(&read_path, &s.on_time).await;
+    assert_eq!(read.body["phase"], "running", "{}", read.text);
+    assert_eq!(parse(&read.body["timeline"]["ends_at"]), at_ms(end_ms));
+    assert_eq!(
+        parse(&read.body["timeline"]["closes_at"]),
+        at_ms(end_ms + 30 * MIN)
+    );
+
+    // Each contestant reads their own window.
+    let me = app.get_with_token(&me_path, &s.late).await;
+    assert_eq!(me.body["start_offset_seconds"], 1800, "{}", me.text);
+    assert_eq!(
+        parse(&me.body["window"]["starts_at"]),
+        at_ms(start_ms + 30 * MIN)
+    );
+    assert_eq!(
+        parse(&me.body["window"]["ends_at"]),
+        at_ms(end_ms + 30 * MIN)
+    );
+    let me = app.get_with_token(&me_path, &s.on_time).await;
+    assert_eq!(me.body["start_offset_seconds"], 0, "{}", me.text);
+    assert_eq!(parse(&me.body["window"]["ends_at"]), at_ms(end_ms));
+
+    // The contestant on time is done; the late one submits, and again.
+    let res = app
+        .post_with_token(&submit, &submission_body(), &s.on_time)
+        .await;
+    assert_eq!(res.status, 400, "{}", res.text);
+    assert!(
+        res.body["message"].as_str().unwrap().contains("ended"),
+        "{}",
+        res.text
+    );
+    for _ in 0..2 {
+        let res = app
+            .post_with_token(&submit, &submission_body(), &s.late)
+            .await;
+        assert_eq!(res.status, 201, "{}", res.text);
+    }
+
+    // At the edges of their window: 70 seconds late leaves them 10 seconds,
+    // 50 seconds late ended their window 10 seconds ago.
+    let res = set_offset(&app, &s, 70).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let res = app
+        .post_with_token(&submit, &submission_body(), &s.late)
+        .await;
+    assert_eq!(res.status, 201, "{}", res.text);
+    let res = set_offset(&app, &s, 50).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let res = app
+        .post_with_token(&submit, &submission_body(), &s.late)
+        .await;
+    assert_eq!(res.status, 400, "{}", res.text);
+    assert!(
+        res.body["message"].as_str().unwrap().contains("ended"),
+        "{}",
+        res.text
+    );
+
+    // Before the late contestant's own start, they wait.
+    let res = set_offset(&app, &s, 62 * 60).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let res = app
+        .post_with_token(&submit, &submission_body(), &s.late)
+        .await;
+    assert_eq!(res.status, 400, "{}", res.text);
+    assert!(
+        res.body["message"]
+            .as_str()
+            .unwrap()
+            .contains("not started"),
+        "{}",
+        res.text
+    );
+
+    // Organizers submit whatever the window.
+    let res = app
+        .post_with_token(&submit, &submission_body(), &s.admin)
+        .await;
+    assert_eq!(res.status, 201, "{}", res.text);
+}
+
+#[tokio::test]
+async fn only_the_pauses_after_a_late_start_move_its_end() {
+    let app = TestApp::spawn().await;
+    let now = app.clock().now_ms().await;
+    // Ran [now - 120, now - 60); the late contestant starts 90 minutes late,
+    // at now - 30, so their window is [now - 30, now + 30).
+    let start_ms = now - 120 * MIN;
+    let end_ms = now - 60 * MIN;
+    let s = setup(&app, start_ms, end_ms).await;
+    let res = set_offset(&app, &s, 90 * 60).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let me_path = format!("{}/{}/me", routes::CONTESTS, s.contest_id);
+    let read_path = format!("{}/{}", routes::CONTESTS, s.contest_id);
+
+    // A pause before their start moves the contest's end, not theirs.
+    record_pause(&app, s.contest_id, now - 100 * MIN, Some(now - 95 * MIN)).await;
+    let me = app.get_with_token(&me_path, &s.late).await;
+    assert_eq!(parse(&me.body["window"]["ends_at"]), at_ms(now + 30 * MIN));
+    let read = app.get_with_token(&read_path, &s.late).await;
+    assert_eq!(
+        parse(&read.body["timeline"]["ends_at"]),
+        at_ms(end_ms + 5 * MIN)
+    );
+
+    // One after it moves both.
+    record_pause(&app, s.contest_id, now - 20 * MIN, Some(now - 10 * MIN)).await;
+    let me = app.get_with_token(&me_path, &s.late).await;
+    assert_eq!(parse(&me.body["window"]["ends_at"]), at_ms(now + 40 * MIN));
+    let read = app.get_with_token(&read_path, &s.late).await;
+    assert_eq!(
+        parse(&read.body["timeline"]["ends_at"]),
+        at_ms(end_ms + 15 * MIN)
+    );
+    assert_eq!(read.body["phase"], "running", "{}", read.text);
+
+    // While paused, nobody submits, late or not.
+    record_pause(&app, s.contest_id, now - MIN, None).await;
+    let submit = routes::contest_problem_submissions(s.contest_id, s.problem_id);
+    let res = app
+        .post_with_token(&submit, &submission_body(), &s.late)
+        .await;
+    assert_eq!(res.status, 409, "{}", res.text);
+    assert_eq!(res.body["code"], "CONTEST_PAUSED");
+}
+
+#[tokio::test]
+async fn the_roster_pages_searches_and_sorts_and_removing_the_latest_shortens_the_contest() {
+    let app = TestApp::spawn().await;
+    let now = app.clock().now_ms().await;
+    let s = setup(&app, now - 61 * MIN, now - MIN).await;
+    let res = set_offset(&app, &s, 600).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let roster = format!("{}/{}/participants/roster", routes::CONTESTS, s.contest_id);
+
+    let page = app
+        .get_with_token(&format!("{roster}?per_page=1"), &s.admin)
+        .await;
+    assert_eq!(page.status, 200, "{}", page.text);
+    assert_eq!(page.body["pagination"]["total"], 2, "{}", page.text);
+    assert_eq!(page.body["data"].as_array().unwrap().len(), 1);
+    assert_eq!(page.body["data"][0]["username"], "team1", "{}", page.text);
+
+    let sorted = app
+        .get_with_token(
+            &format!("{roster}?sort_by=start_offset_seconds&sort_order=desc"),
+            &s.admin,
+        )
+        .await;
+    assert_eq!(
+        sorted.body["data"][0]["username"], "team2",
+        "{}",
+        sorted.text
+    );
+    assert_eq!(sorted.body["data"][0]["start_offset_seconds"], 600);
+
+    let found = app
+        .get_with_token(&format!("{roster}?search=TEAM2"), &s.admin)
+        .await;
+    assert_eq!(found.body["pagination"]["total"], 1, "{}", found.text);
+    let res = app
+        .get_with_token(&format!("{roster}?sort_by=password"), &s.admin)
+        .await;
+    assert_eq!(res.status, 400, "{}", res.text);
+
+    // The contestants' own list of who takes part shows no offsets.
+    let public = app
+        .get_with_token(
+            &format!("{}/{}/participants", routes::CONTESTS, s.contest_id),
+            &s.on_time,
+        )
+        .await;
+    assert_eq!(public.status, 200, "{}", public.text);
+    for row in public.body.as_array().unwrap() {
+        assert!(row.get("start_offset_seconds").is_none(), "{}", public.text);
+    }
+
+    let read_path = format!("{}/{}", routes::CONTESTS, s.contest_id);
+    let read = app.get_with_token(&read_path, &s.admin).await;
+    assert_eq!(read.body["phase"], "running", "{}", read.text);
+    let res = app
+        .delete_with_token(
+            &format!(
+                "{}/{}/participants/{}",
+                routes::CONTESTS,
+                s.contest_id,
+                s.late_id
+            ),
+            &s.admin,
+        )
+        .await;
+    assert_eq!(res.status, 204, "{}", res.text);
+    let read = app.get_with_token(&read_path, &s.admin).await;
+    assert_eq!(read.body["phase"], "ended", "{}", read.text);
+    assert_eq!(
+        read.body["timeline"]["closes_at"],
+        read.body["timeline"]["ends_at"]
+    );
+}

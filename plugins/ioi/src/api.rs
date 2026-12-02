@@ -121,8 +121,9 @@ pub(crate) fn handle_use_token(
         ));
     }
 
-    // Tokens regenerate on the contest's clock: a pause holds them back.
-    let time = contest::clock(host, contest_id)?;
+    // Tokens regenerate on the contestant's own clock: a pause holds them
+    // back, and a late start counts from the contestant's start.
+    let time = contest::participant_clock(host, contest_id, user_id)?;
     let elapsed_min = (time.now_elapsed_ms().max(0) / 60_000) as u64;
 
     let token_key = format!("tokens:{contest_id}:{user_id}");
@@ -355,8 +356,9 @@ pub(crate) fn handle_token_status(
         };
 
     // Query elapsed minutes for regenerating mode
-    // Tokens regenerate on the contest's clock: a pause holds them back.
-    let time = contest::clock(host, contest_id)?;
+    // Tokens regenerate on the contestant's own clock: a pause holds them
+    // back, and a late start counts from the contestant's start.
+    let time = contest::participant_clock(host, contest_id, user_id)?;
     let elapsed_min = (time.now_elapsed_ms().max(0) / 60_000) as u64;
 
     let avail = available_tokens(&contest_config.tokens, &token_state, elapsed_min);

@@ -88,6 +88,7 @@ mod user_deletion {
             contest_id: Set(contest_id),
             user_id: Set(victim_id),
             registered_at: Set(chrono::Utc::now()),
+            ..Default::default()
         }
         .insert(&app.db)
         .await

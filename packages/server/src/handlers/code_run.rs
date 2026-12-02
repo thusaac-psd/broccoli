@@ -26,7 +26,7 @@ use crate::extractors::path::AppPath;
 use crate::models::code_run::*;
 use crate::state::AppState;
 use crate::utils::contest::{
-    find_contest, is_problem_in_contest, require_contest_participant, require_contest_running,
+    find_contest, is_problem_in_contest, require_contest_running, require_participant_window,
     required_contest_type,
 };
 use crate::utils::diagnostics::{Diagnostics, is_system_error};
@@ -302,7 +302,7 @@ pub async fn run_contest_code(
     let contest_id = id;
     // No wrapping transaction: independent read validations + a single-row
     // INSERT. Holding a pooled txn connection open across the later
-    // `require_contest_participant(&state.db)` acquisition deadlocked the core
+    // `require_participant_window(&state.db)` acquisition deadlocked the core
     // pool under sustained load — see `submission::create_contest_submission`
     // for the full analysis. Each step runs on the pool directly.
     let contest_model = find_contest(&state.db, contest_id).await?;
@@ -315,7 +315,7 @@ pub async fn run_contest_code(
 
     let now = state.clock.now();
     require_contest_running(&auth_user, &contest_model, now)?;
-    require_contest_participant(&state.db, &auth_user, &contest_model).await?;
+    require_participant_window(&state.db, &auth_user, &contest_model, now).await?;
 
     let known_languages = state.known_languages().await;
     validate_run_language(&payload.language, &known_languages)?;

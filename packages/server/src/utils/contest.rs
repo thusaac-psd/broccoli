@@ -21,6 +21,7 @@ pub fn contest_phase(contest: &contest::Model, now: DateTime<Utc>) -> ContestPha
         contest.end_time,
         contest.deactivate_time,
         &contest.pauses,
+        contest.max_start_offset_seconds,
         now,
     )
 }
@@ -30,6 +31,13 @@ pub fn contest_phase(contest: &contest::Model, now: DateTime<Utc>) -> ContestPha
 /// (`broccoli_server_sdk::types::ContestClock`).
 pub fn clock(contest: &contest::Model) -> ContestClock {
     clock_of(contest.start_time, contest.end_time, &contest.pauses)
+}
+
+/// The clock of a contestant in `contest` who starts `start_offset_seconds`
+/// late: the full length from their own start, moved only by the pauses
+/// after it (`ContestClock::with_offset`).
+pub fn participant_clock(contest: &contest::Model, start_offset_seconds: i32) -> ContestClock {
+    clock(contest).with_offset(i64::from(start_offset_seconds) * 1000)
 }
 
 /// The clock of a contest with this schedule and these pauses.
@@ -56,16 +64,21 @@ fn pause_shift(start_time: DateTime<Utc>, pauses: &ContestPauses, now: DateTime<
 /// The phase at `now` of the contest with this timeline: the one definition
 /// of every phase boundary. Pauses move the end and the deactivation later by
 /// the time the contest stood paused, so a paused contest keeps running,
-/// past its scheduled end if need be, until it has run its full length.
+/// past its scheduled end if need be, until it has run its full length. The
+/// latest contestant's start offset moves them later too, so the contest
+/// runs until its last contestant has had the full length; each contestant's
+/// own window is [`require_participant_window`]'s.
 pub fn phase_at(
     activate_time: Option<DateTime<Utc>>,
     start_time: DateTime<Utc>,
     end_time: DateTime<Utc>,
     deactivate_time: Option<DateTime<Utc>>,
     pauses: &ContestPauses,
+    latest_offset_seconds: i32,
     now: DateTime<Utc>,
 ) -> ContestPhase {
-    let shift = pause_shift(start_time, pauses, now);
+    let shift =
+        pause_shift(start_time, pauses, now) + Duration::seconds(i64::from(latest_offset_seconds));
     if activate_time.is_none_or(|at| at > now) {
         ContestPhase::Unactivated
     } else if deactivate_time.is_some_and(|dt| dt + shift <= now) {
@@ -99,6 +112,13 @@ pub fn end_sql(row: &str, now: &str) -> String {
     format!("({row}.end_time + {})", pause_shift_sql(row, now))
 }
 
+/// The SQL expression, as an interval, of how far the `contest` row aliased
+/// `row` runs past its end for its latest contestant
+/// (`contest.max_start_offset_seconds`).
+fn latest_offset_sql(row: &str) -> String {
+    format!("make_interval(secs => {row}.max_start_offset_seconds)")
+}
+
 /// [`phase_at`] as a SQL expression over the `contest` row aliased `row` at
 /// the SQL instant `now` (`NOW()` in a query, the database clock every
 /// replica shares). It yields [`phase_sql_label`] of the phase, so a query
@@ -106,8 +126,9 @@ pub fn end_sql(row: &str, now: &str) -> String {
 /// boundaries as every other contest rule.
 pub fn phase_sql(row: &str, now: &str) -> String {
     use ContestPhase::*;
-    let shift = pause_shift_sql(row, now);
-    let end = end_sql(row, now);
+    let latest = latest_offset_sql(row);
+    let shift = format!("({} + {latest})", pause_shift_sql(row, now));
+    let end = format!("({} + {latest})", end_sql(row, now));
     format!(
         "(CASE WHEN {row}.activate_time IS NULL OR {row}.activate_time > {now} THEN '{unactivated}' \
                WHEN {row}.deactivate_time + {shift} <= {now} THEN '{deactivated}' \
@@ -143,6 +164,7 @@ pub fn start_has_passed(contest: &contest::Model, now: DateTime<Utc>) -> bool {
         contest.end_time,
         None,
         &contest.pauses,
+        contest.max_start_offset_seconds,
         now,
     )
     .has_started()
@@ -336,6 +358,53 @@ pub fn participant_gate(
     }
 }
 
+/// The submit window and the registration together, for a contestant about
+/// to act (submit, run code): one read of their registration, which carries
+/// their start offset, so the window costs no statement beyond the
+/// registration check it replaces. Call it after [`require_contest_running`].
+/// `contest:manage` always may.
+pub async fn require_participant_window<C: sea_orm::ConnectionTrait>(
+    db: &C,
+    auth_user: &AuthUser,
+    contest: &contest::Model,
+    now: DateTime<Utc>,
+) -> Result<(), AppError> {
+    if auth_user.has_permission(perm::CONTEST_MANAGE) {
+        return Ok(());
+    }
+    let registration = contest_user::Entity::find()
+        .filter(contest_user::Column::ContestId.eq(contest.id))
+        .filter(contest_user::Column::UserId.eq(auth_user.user_id))
+        .one(db)
+        .await?;
+    participant_gate(auth_user, contest, registration.is_some())?;
+    let offset = registration.map_or(0, |r| r.start_offset_seconds);
+    participant_window(contest, offset, now)
+}
+
+/// A contestant's own submit window: from their start, the contest's start
+/// moved later by their offset, until they have run the contest's full
+/// length, moved by the pauses after their start. A contestant without an
+/// offset has the contest's own window, which [`require_contest_running`]
+/// already checked.
+pub fn participant_window(
+    contest: &contest::Model,
+    start_offset_seconds: i32,
+    now: DateTime<Utc>,
+) -> Result<(), AppError> {
+    let clock = participant_clock(contest, start_offset_seconds);
+    let now_ms = now.timestamp_millis();
+    if now_ms < clock.start_ms {
+        Err(AppError::Validation(
+            "Your contest time has not started yet".into(),
+        ))
+    } else if now_ms >= clock.end_at_ms(now_ms) {
+        Err(AppError::Validation("Contest has already ended".into()))
+    } else {
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use chrono::{Duration, TimeZone};
@@ -363,6 +432,7 @@ mod tests {
             show_participants_list: true,
             contest_type: None,
             pauses: ContestPauses::default(),
+            max_start_offset_seconds: 0,
             created_at: at(0),
             updated_at: at(0),
             deleted_at: None,
@@ -421,6 +491,57 @@ mod tests {
     }
 
     #[test]
+    fn the_contest_runs_until_its_latest_contestant_is_done() {
+        // Runs [10, 20), deactivates at 30; one contestant starts 3 minutes
+        // late, and a pause from 21 to 22 stops their clock too.
+        let c = contest::Model {
+            max_start_offset_seconds: 180,
+            pauses: pauses(&[(21, Some(22))]),
+            ..timeline(Some(0), Some(30))
+        };
+        assert_eq!(contest_phase(&c, at(23)), ContestPhase::Running);
+        assert_eq!(contest_phase(&c, at(24)), ContestPhase::Ended);
+        assert_eq!(contest_phase(&c, at(33)), ContestPhase::Ended);
+        assert_eq!(contest_phase(&c, at(34)), ContestPhase::Deactivated);
+    }
+
+    #[test]
+    fn a_late_contestant_submits_in_their_own_window() {
+        // Runs [10, 20). Starting 3 minutes late, the window is [13, 23);
+        // paused from 21 to 22, it is [13, 24).
+        let c = contest::Model {
+            max_start_offset_seconds: 180,
+            ..timeline(Some(0), Some(30))
+        };
+        let second = Duration::seconds(1);
+        let refused = |r: Result<(), AppError>| r.is_err();
+        assert!(refused(participant_window(
+            &c,
+            180,
+            at(13) - Duration::milliseconds(1)
+        )));
+        assert!(participant_window(&c, 180, at(13)).is_ok());
+        assert!(participant_window(&c, 180, at(23) - second).is_ok());
+        assert!(refused(participant_window(&c, 180, at(23))));
+        // On time, the window is the contest's own.
+        assert!(participant_window(&c, 0, at(10)).is_ok());
+        assert!(refused(participant_window(&c, 0, at(20))));
+        let paused = contest::Model {
+            pauses: pauses(&[(21, Some(22))]),
+            ..c
+        };
+        assert!(participant_window(&paused, 180, at(24) - second).is_ok());
+        assert!(refused(participant_window(&paused, 180, at(24))));
+        // A pause before their start moves nothing of theirs.
+        let early = contest::Model {
+            pauses: pauses(&[(11, Some(12))]),
+            ..paused
+        };
+        assert!(refused(participant_window(&early, 180, at(23))));
+        assert!(participant_window(&early, 0, at(20)).is_ok());
+    }
+
+    #[test]
     fn phase_boundaries_are_half_open() {
         let c = timeline(Some(0), Some(30));
         let cases = [
@@ -472,8 +593,18 @@ mod tests {
         for activate in bounds {
             for deactivate in bounds {
                 for paused in &pause_sets {
-                    for minute in [-1, 0, 9, 10, 15, 19, 20, 22, 23, 29, 30, 31, 33, 40] {
-                        cases.push((activate.map(at), deactivate.map(at), paused, at(minute)));
+                    for latest in [0, 180] {
+                        for minute in [
+                            -1, 0, 9, 10, 15, 19, 20, 22, 23, 25, 26, 29, 30, 31, 33, 36, 40,
+                        ] {
+                            cases.push((
+                                activate.map(at),
+                                deactivate.map(at),
+                                paused,
+                                latest,
+                                at(minute),
+                            ));
+                        }
                     }
                 }
             }
@@ -481,9 +612,9 @@ mod tests {
         let rows: Vec<String> = cases
             .iter()
             .enumerate()
-            .map(|(i, (activate, deactivate, paused, now))| {
+            .map(|(i, (activate, deactivate, paused, latest, now))| {
                 format!(
-                    "({i}, {}, {}, {}, {}, '{}'::jsonb, {})",
+                    "({i}, {}, {}, {}, {}, '{}'::jsonb, {latest}, {})",
                     ts(*activate),
                     ts(Some(at(10))),
                     ts(Some(at(20))),
@@ -495,7 +626,7 @@ mod tests {
             .collect();
         let sql = format!(
             "SELECT t.i AS i, {} AS phase FROM (VALUES {}) \
-             AS t(i, activate_time, start_time, end_time, deactivate_time, pauses, now) \
+             AS t(i, activate_time, start_time, end_time, deactivate_time, pauses, max_start_offset_seconds, now) \
              ORDER BY t.i",
             phase_sql("t", "t.now"),
             rows.join(", "),
@@ -508,13 +639,21 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(got.len(), cases.len());
-        for (row, (activate, deactivate, paused, now)) in got.iter().zip(&cases) {
+        for (row, (activate, deactivate, paused, latest, now)) in got.iter().zip(&cases) {
             let phase: String = row.try_get("", "phase").unwrap();
-            let expected = phase_at(*activate, at(10), at(20), *deactivate, paused, *now);
+            let expected = phase_at(
+                *activate,
+                at(10),
+                at(20),
+                *deactivate,
+                paused,
+                *latest,
+                *now,
+            );
             assert_eq!(
                 phase,
                 phase_sql_label(expected),
-                "activate {activate:?}, deactivate {deactivate:?}, pauses {paused:?}, now {now}"
+                "activate {activate:?}, deactivate {deactivate:?}, pauses {paused:?}, latest offset {latest}, now {now}"
             );
         }
     }

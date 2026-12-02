@@ -193,8 +193,11 @@ PluginHttpResponse::refuse(413, Refusal::TooManyPages, "too long")
 组织者可以暂停进行中的比赛。比赛暂停期间，比赛时钟停止走动，因此比赛的结束时间、封榜以及每个提交的已用时间都会顺延暂停的时长。不要自己减去 `start_time`，请通过 SDK 读取比赛时间：
 
 - `contest::elapsed_ms_sql("c", "s.created_at")` 是提交的比赛时间（毫秒）的 SQL 表达式，已扣除此前的暂停。凡是排名、比较先后或按封榜划分提交的地方，都在 `JOIN contest c ON c.id = s.contest_id` 下选取它。
+- `contest::participant_elapsed_ms_sql("c", "s.user_id", "s.created_at")` 是同一时间在选手自己计时上的值：组织者可以让选手晚开始（开始时间偏移），其时间从他自己的开始时间算起，只扣除他开始之后的暂停。凡是放在选手时间上的东西（罚时、解题时间、比较先后、封榜划分）都用它。没有人晚开始时，它每行的开销与 `elapsed_ms_sql` 相同。
 - `contest::end_ms_sql("c", "NOW()")` 是比赛结束时刻（纪元毫秒）的 SQL 表达式，已顺延至今为止的每次暂停。凡是在比赛结束时关闭的东西，都与它比较。
 - `contest::clock(host, contest_id)` 用一条语句读取比赛时钟和数据库时钟的当前时间。其 `now_elapsed_ms()` 是当前的比赛时间，`clock.duration_ms()` 是比赛时长，`wall_ms(t)` 是比赛时间到达 `t` 的时刻（即封榜在挂钟上的开始时刻），`clock.end_at_ms(now)` 是比赛的结束时刻。
+- `contest::participant_clock(host, contest_id, user_id)` 是某位选手从自己开始时间起的同一时钟。
+- `contest::closes_ms_sql("c", "NOW()")` 是比赛对最晚开始的选手结束的时刻，即 `end_ms_sql` 再加上最大的开始时间偏移。凡是在还有人比赛时保持开放的东西，都与它比较。
 
 它们都遵循同一条规则 `broccoli_server_sdk::types::ContestClock`，宿主自己的提交窗口也使用它，因此插件与宿主的结果精确到毫秒一致。插件若自己用某个时刻减去 `start_time`，或直接与 `end_time` 比较，仓库检查 `contest_clock` 会报错。
 
@@ -202,7 +205,7 @@ PluginHttpResponse::refuse(413, Refusal::TooManyPages, "too long")
 let sql = format!(
     "SELECT s.id, {elapsed} AS elapsed_ms FROM submission s \
      JOIN contest c ON c.id = s.contest_id WHERE s.contest_id = {id}",
-    elapsed = contest::elapsed_ms_sql("c", "s.created_at"),
+    elapsed = contest::participant_elapsed_ms_sql("c", "s.user_id", "s.created_at"),
     id = p.bind(contest_id),
 );
 let time = contest::clock(host, contest_id)?;

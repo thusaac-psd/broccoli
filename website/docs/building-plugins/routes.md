@@ -325,6 +325,12 @@ elapsed time move later by the time it stood paused. Never subtract
   submission's contest time in milliseconds, with the pauses before it taken
   out. Select it with `JOIN contest c ON c.id = s.contest_id` wherever you
   rank, break ties or split at a freeze.
+- `contest::participant_elapsed_ms_sql("c", "s.user_id", "s.created_at")` is
+  the same on the contestant's own clock: an organizer can let a contestant
+  start late (a start offset), and their time counts from their own start
+  with only the pauses after it taken out. Use it for anything placed on a
+  contestant's time: a penalty, a solve time, a tie-break, a freeze cut. It
+  costs the same per row as `elapsed_ms_sql` while nobody starts late.
 - `contest::end_ms_sql("c", "NOW()")` is the SQL expression of the contest's
   end in epoch milliseconds, moved by every pause so far. Compare against it
   wherever something closes at the end.
@@ -333,6 +339,12 @@ elapsed time move later by the time it stood paused. Never subtract
   contest time now, `clock.duration_ms()` the contest's length, `wall_ms(t)`
   the instant contest time reaches `t` (where a freeze starts on the wall
   clock), and `clock.end_at_ms(now)` when the contest ends.
+- `contest::participant_clock(host, contest_id, user_id)` is that clock for
+  one contestant, from their own start.
+- `contest::closes_ms_sql("c", "NOW()")` is when the contest stops running
+  for its latest contestant: `end_ms_sql` moved by the largest start offset.
+  Compare against it wherever something stays open while anyone still
+  competes.
 
 They all follow one rule, `broccoli_server_sdk::types::ContestClock`, which
 the host uses for its own submit window, so a plugin and the host agree to
@@ -343,7 +355,7 @@ subtracts `start_time` from an instant or compares with `end_time` itself.
 let sql = format!(
     "SELECT s.id, {elapsed} AS elapsed_ms FROM submission s \
      JOIN contest c ON c.id = s.contest_id WHERE s.contest_id = {id}",
-    elapsed = contest::elapsed_ms_sql("c", "s.created_at"),
+    elapsed = contest::participant_elapsed_ms_sql("c", "s.user_id", "s.created_at"),
     id = p.bind(contest_id),
 );
 let time = contest::clock(host, contest_id)?;
