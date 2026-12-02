@@ -522,6 +522,35 @@ binaries warn about every key they do not read.
 - Preserve the existing Tailwind/Radix/component patterns already in
   `packages/web`.
 
+#### Layout for real data
+
+Every page and plugin page is designed for a contest of 500 contestants, 50
+problems and thousands of submissions, not for the three rows of a demo.
+
+- **Design from the user's flow, not as a stack of cards.** Decide what the
+  person on the page is trying to do (find one record, triage a queue, compare
+  rows, act on many at once) and pick the shape that serves it: a dense table,
+  list + detail, tabs, or compact rows that expand. A column of cards that each
+  take a screen's height is not a layout.
+- **At most one dynamic list per view.** A list that can grow (records,
+  findings, history, results) is the one long thing on its page, tab or pane.
+  A second one goes in its own tab, a list + detail pane, or its own page,
+  never stacked below the first.
+- **Every list and table that grows with the data pages on the server.** Use
+  `useServerTable` with `DataTable`, or `PaginatedList` with the response's
+  `pagination`, and a search or filter where people look for one record. Never
+  fetch everything and page it in the browser, and never cap a fetch.
+- **Short lists that are bounded but can still run long** (a record's
+  findings, a config's errors, a result's refused names) show their first
+  items with `ShowMoreList` / `useShowMore` from `@broccoli/web-sdk/ui`, or
+  sit in a capped-height scroll area. A line of names counts the rest ("A, B,
+  C and 37 more").
+- **Name records, never ids.** Show a problem by its title and label, a
+  contest by its title, a user by their name, in filters and pickers too.
+- **Check it at size, in both languages, on a phone.** Before calling UI done,
+  look at it with long data (hundreds of rows, long names), in English and
+  Chinese, at phone width, and as each role that sees it.
+
 ### SDK and API surface changes
 
 - If you change server request/response shapes, check whether
