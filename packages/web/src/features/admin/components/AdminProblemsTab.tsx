@@ -17,6 +17,7 @@ import { useIdentifierLabel, useTranslation } from '@broccoli/web-sdk/i18n';
 import type { ProblemSummary } from '@broccoli/web-sdk/problem';
 import {
   Badge,
+  BulkActionBar,
   Button,
   DataTable,
   type DataTableColumn,
@@ -31,12 +32,14 @@ import {
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
+  FilterDropdown,
   Timestamp,
   useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
 import { formatKibibytes } from '@broccoli/web-sdk/utils';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  Eye,
   FileCode,
   Image,
   List,
@@ -48,7 +51,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useState } from 'react';
-import { Link } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import { toast } from 'sonner';
 
 import { ResourceConfigDialog } from '@/components/config';
@@ -56,6 +59,10 @@ import { RecordLoader } from '@/components/RecordLoader';
 import { AdditionalFilesDialog } from '@/features/admin/components/AdditionalFilesDialog';
 import { AttachmentsDialog } from '@/features/admin/components/AttachmentsDialog';
 import { CheckerSourceDialog } from '@/features/admin/components/CheckerSourceDialog';
+import {
+  ContestProblemsBulkActions,
+  ProblemLibraryBulkActions,
+} from '@/features/admin/components/ProblemBulkActions';
 import { ProblemForm } from '@/features/admin/components/ProblemForm';
 import { TestCasesDialog } from '@/features/admin/components/TestCasesDialog';
 import {
@@ -79,6 +86,13 @@ import { toastUnsettled } from '@/lib/idempotency-feedback';
 
 /** Offered to the content editor until the attachments load. */
 const NO_ATTACHMENTS: Attachment[] = [];
+
+const VISIBILITIES = ['all', 'public', 'hidden'] as const;
+type Visibility = (typeof VISIBILITIES)[number];
+
+function visibilityOf(value: string | null): Visibility {
+  return VISIBILITIES.find((v) => v === value) ?? 'all';
+}
 
 // -- Problem Form Dialog --
 
@@ -603,9 +617,66 @@ export function AdminProblemsTab({ contestId }: { contestId?: number }) {
 
   // The cache key must include every input of the fetch: the global list and
   // each contest's list are different datasets and must never share an entry.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const visibility = visibilityOf(searchParams.get('visibility'));
+  const setVisibility = (next: Visibility) => {
+    const params = new URLSearchParams(searchParams);
+    params.delete('page');
+    if (next === 'all') params.delete('visibility');
+    else params.set('visibility', next);
+    setSearchParams(params, { replace: true });
+  };
   const problemsQueryKey = contestId
     ? ['admin-problems', 'contest', String(contestId)]
-    : ['admin-problems'];
+    : ['admin-problems', visibility];
+
+  // Picked problems, kept across pages until an action takes them.
+  const [selected, setSelected] = useState<ReadonlySet<number>>(
+    () => new Set(),
+  );
+  const dropFromSelection = (ids: number[]) =>
+    setSelected((prev) => {
+      const next = new Set(prev);
+      for (const id of ids) next.delete(id);
+      return next;
+    });
+  // A picked problem's name, from the list pages it was picked on.
+  const nameOf = (id: number) => {
+    for (const [, page] of queryClient.getQueriesData<{
+      data: {
+        id?: number;
+        problem_id?: number;
+        title?: string;
+        problem_title?: string | null;
+      }[];
+    }>({ queryKey: problemsQueryKey })) {
+      const row = page?.data.find((r) => (r.problem_id ?? r.id) === id);
+      const name = row?.title ?? row?.problem_title;
+      if (name) return name;
+    }
+    return `#${id}`;
+  };
+  const bulkBar =
+    selected.size > 0 ? (
+      <BulkActionBar
+        selectedCount={selected.size}
+        onClear={() => setSelected(new Set())}
+      >
+        {contestId ? (
+          <ContestProblemsBulkActions
+            contestId={contestId}
+            selected={selected}
+            onDone={dropFromSelection}
+          />
+        ) : (
+          <ProblemLibraryBulkActions
+            selected={selected}
+            nameOf={nameOf}
+            onDone={dropFromSelection}
+          />
+        )}
+      </BulkActionBar>
+    ) : null;
 
   function handleCreateProblem() {
     setEditingProblem(undefined);
@@ -751,7 +822,7 @@ export function AdminProblemsTab({ contestId }: { contestId?: number }) {
             fetchContestProblems(api, { ...params, contestId })
           }
           searchable
-          searchPlaceholder={t('problems.searchPlaceholder')}
+          searchPlaceholder={t('problems.searchContestPlaceholder')}
           defaultPerPage={20}
           emptyMessage={t('admin.noProblems')}
           state={table.state}
@@ -759,12 +830,25 @@ export function AdminProblemsTab({ contestId }: { contestId?: number }) {
           onSearchChange={table.setSearch}
           onSortChange={table.setSort}
           toolbar={createButton}
+          selection={{
+            getRowId: (row) => row.problem_id,
+            selected,
+            onSelectedChange: (next) => setSelected(next as Set<number>),
+          }}
+          rowLabel={(row) => contestProblemTitle(row, t)}
+          bulkBar={bulkBar}
         />
       ) : (
         <DataTable
           columns={columns}
           queryKey={problemsQueryKey}
-          fetchFn={fetchProblems}
+          fetchFn={(api, params) =>
+            fetchProblems(api, {
+              ...params,
+              isPublic:
+                visibility === 'all' ? undefined : visibility === 'public',
+            })
+          }
           searchable
           searchPlaceholder={t('problems.searchPlaceholder')}
           defaultPerPage={20}
@@ -775,7 +859,28 @@ export function AdminProblemsTab({ contestId }: { contestId?: number }) {
           onPageChange={table.setPage}
           onSearchChange={table.setSearch}
           onSortChange={table.setSort}
-          toolbar={createButton}
+          toolbar={
+            <>
+              <FilterDropdown
+                icon={<Eye className="h-4 w-4" />}
+                value={visibility}
+                options={VISIBILITIES.map((v) => ({
+                  value: v,
+                  label: t(`problems.visibility.${v}`),
+                }))}
+                onChange={(next) => setVisibility(visibilityOf(next))}
+                className="h-8 w-44"
+              />
+              <div className="ml-auto">{createButton}</div>
+            </>
+          }
+          selection={{
+            getRowId: (row) => row.id,
+            selected,
+            onSelectedChange: (next) => setSelected(next as Set<number>),
+          }}
+          rowLabel={(row) => row.title}
+          bulkBar={bulkBar}
         />
       )}
       <ProblemFormDialog
