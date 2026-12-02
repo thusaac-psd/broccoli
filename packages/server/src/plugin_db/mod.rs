@@ -649,7 +649,6 @@ impl PluginSqlPools {
                 // trim again once that release has finished.
                 if let Some(p) = Weak::upgrade(&late)
                     && keep
-                    && p.idle_budget()
                     && p.open() > p.budget
                 {
                     tokio::spawn(async move {
