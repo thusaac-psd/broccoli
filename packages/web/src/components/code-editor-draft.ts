@@ -23,6 +23,20 @@ function selectedLanguageKey(storageKey: string) {
   return `broccoli-editor-${storageKey}-selected-language`;
 }
 
+/**
+ * The language a user last chose on any problem, under the user part of the
+ * storage key (`u<id>:` in front of the problem part). A problem the user has
+ * not opened before starts in it, as Codeforces remembers the last language,
+ * so a C++ contestant does not submit to every new problem in the first
+ * language of the list.
+ */
+function lastLanguageKey(storageKey: string): string | null {
+  const separator = storageKey.indexOf(':');
+  return separator > 0
+    ? `broccoli-editor-${storageKey.slice(0, separator)}-last-language`
+    : null;
+}
+
 function getLanguageStorageKeys(storageKey: string, languageId: string) {
   const base = `broccoli-editor-${storageKey}-language-${languageId}`;
   return {
@@ -130,11 +144,16 @@ export function restoreEditorDraft(
   submissionFormat: SubmissionFormat,
   languageId?: string,
 ): EditorDraft {
-  const savedLanguage =
-    languageId ??
-    (storageKey ? storage?.getItem(selectedLanguageKey(storageKey)) : null);
+  const lastKey = storageKey ? lastLanguageKey(storageKey) : null;
+  const candidates = [
+    languageId,
+    storageKey ? storage?.getItem(selectedLanguageKey(storageKey)) : null,
+    lastKey ? storage?.getItem(lastKey) : null,
+  ];
   const language =
-    languages.find((item) => item.id === savedLanguage) ?? languages[0];
+    candidates
+      .map((id) => languages.find((item) => item.id === id))
+      .find((item) => item !== undefined) ?? languages[0];
 
   let saved: EditorFile[] = [];
   let activeFilename: string | null = null;
@@ -181,6 +200,25 @@ export function saveEditorDraft(
   );
   storage.setItem(keys.activeFile, draft.activeFilename);
   storage.setItem(selectedLanguageKey(draft.storageKey), draft.language.id);
+}
+
+/**
+ * Records `languageId` as the language its user last chose, for the problems
+ * they open next. Only a choice or a submit records it: restoring a problem's
+ * own language, or the fallback of a problem that lacks the user's, chooses
+ * nothing.
+ */
+export function rememberLastLanguage(
+  storage: Pick<Storage, 'setItem'>,
+  storageKey: string | undefined,
+  languageId: string,
+) {
+  const lastKey = storageKey ? lastLanguageKey(storageKey) : null;
+  try {
+    if (lastKey) storage.setItem(lastKey, languageId);
+  } catch {
+    // Full or blocked storage only loses the convenience, never the choice.
+  }
 }
 
 export async function readEditorUploads(

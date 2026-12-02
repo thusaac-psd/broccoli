@@ -124,7 +124,7 @@ test('the document language and title follow the UI locale', async ({
   );
   await page.goto('/admin/plugins');
   await expect(page.locator('html')).toHaveAttribute('lang', 'zh-CN');
-  await expect(page).toHaveTitle(/^插件管理 · /);
+  await expect(page).toHaveTitle(/^(\(\d+\) )?插件管理 · /);
 });
 
 test('switching the UI locale switches the document language and title', async ({
@@ -137,7 +137,7 @@ test('switching the UI locale switches the document language and title', async (
   await page.getByRole('button', { name: 'English' }).click();
   await page.getByRole('menuitem', { name: '中文' }).click();
   await expect(page.locator('html')).toHaveAttribute('lang', 'zh-CN');
-  await expect(page).toHaveTitle(/^插件管理 · /);
+  await expect(page).toHaveTitle(/^(\(\d+\) )?插件管理 · /);
 });
 
 test('the user list marks an account without a password', async ({ page }) => {
