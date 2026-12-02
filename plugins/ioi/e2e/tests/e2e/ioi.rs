@@ -675,7 +675,7 @@ async fn a_judgements_subtask_scores_are_the_ones_it_was_scored_with_after_the_c
     assert_eq!(
         scores.body["subtasks"],
         // The default subtask is stored nameless: each viewer's language names it.
-        json!([{ "name": "", "scoring_method": "sum", "score": 100.0, "max_score": 100.0 }]),
+        json!([{ "name": "", "scoring_method": "sum", "score": 100.0, "max_score": 100.0, "gated": false }]),
         "{}",
         scores.text
     );
@@ -2124,7 +2124,9 @@ async fn a_subtask_scores_nothing_when_a_subtask_it_depends_on_fails() {
         .create_authenticated_user("ioi_deps_user", "password")
         .await;
     let problem_id = app.create_problem(&admin, "IOI Deps").await;
-    for (label, expected) in [("pass1", "3"), ("fail", "4"), ("pass2", "3")] {
+    // The checker is byte-exact: an answer ends in the newline a correct
+    // solution prints.
+    for (label, expected) in [("pass1", "3\n"), ("fail", "4\n"), ("pass2", "3\n")] {
         let res = app
             .post_with_token(
                 &format!("/api/v1/problems/{problem_id}/test-cases"),
