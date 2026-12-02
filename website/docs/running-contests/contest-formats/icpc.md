@@ -49,9 +49,12 @@ cancelled run and every submission after the first accepted one cost
 nothing. A rejudge changes the board once its new judgement is final: until
 then the board keeps the earlier result.
 
-The team that solves a problem first is highlighted on the board. On a frozen
-board only solves before the freeze count for it, until the board is
-revealed.
+The team that solves a problem first is highlighted on the board. The
+highlight waits while another team's earlier submission on that problem is
+still being judged, since that one may turn out to be the first solve, as in
+DOMjudge. On a frozen board only solves before the freeze count for it, until
+the board is revealed. A submission still being judged is no attempt yet: it
+counts once it has a verdict.
 
 A contestant who sees only their own row, with `public_standings` off, sees
 no rank on it, since one row cannot be placed among the others.
@@ -61,6 +64,9 @@ no rank on it, since one row cannot be placed among the others.
 With `freeze_minutes` set, the standings a contestant sees stop updating that
 many minutes before the contest ends. A submission made during that window
 shows as pending rather than its real verdict, until the board is revealed.
+The pending count covers every such submission, judged or still being judged,
+except a compile error while `count_compile_error` is off: that costs nothing
+and stays off the board, as in DOMjudge.
 In the submission list another team's frozen submission shows only when it
 was submitted: it reads as running, with no verdict or compile result, and a
 list filtered or sorted by status leaves it out. A team always sees its own

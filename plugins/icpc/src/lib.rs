@@ -72,12 +72,15 @@ pub(crate) fn standings_restriction(
     }
 }
 
-/// Every contest submission whose result is final, read off the submission
+/// Every contest submission on a contest problem, read off the submission
 /// row: the host's projection of its current judgement, which keeps a
 /// result that may still change at a status that is not terminal (see
-/// `SubmissionLifecycle::result_may_change`).
+/// `SubmissionLifecycle::result_may_change`). Submissions still being judged
+/// are read too: they are no try yet, but a frozen board counts them as
+/// pending and a first solve waits for them
+/// (`StandingsSubmission::awaits_result`).
 #[cfg(any(target_arch = "wasm32", test))]
-fn current_submissions_sql(contest_id_placeholder: &str, user_filter: &str) -> String {
+fn board_submissions_sql(contest_id_placeholder: &str, user_filter: &str) -> String {
     format!(
         "SELECT s.id AS submission_id, s.user_id, s.problem_id, \
                 s.status::text AS status, s.verdict::text AS verdict, \
@@ -86,9 +89,7 @@ fn current_submissions_sql(contest_id_placeholder: &str, user_filter: &str) -> S
          JOIN contest c ON c.id = s.contest_id \
          JOIN contest_problem cp ON cp.contest_id = s.contest_id \
           AND cp.problem_id = s.problem_id \
-         WHERE s.contest_id = {contest_id_placeholder} \
-           AND {standing}{user_filter}",
-        standing = broccoli_server_sdk::contest::standing_result("s"),
+         WHERE s.contest_id = {contest_id_placeholder}{user_filter}",
     )
 }
 
@@ -705,8 +706,8 @@ mod sql_tests {
     use super::*;
 
     #[test]
-    fn current_submission_query_can_be_restricted_to_visible_user_and_contest_problems() {
-        let sql = current_submissions_sql("$1", " AND s.user_id = $2");
+    fn board_submission_query_can_be_restricted_to_visible_user_and_contest_problems() {
+        let sql = board_submissions_sql("$1", " AND s.user_id = $2");
 
         assert!(
             sql.contains("JOIN contest_problem cp"),
@@ -716,6 +717,19 @@ mod sql_tests {
             sql.contains("AND s.user_id = $2"),
             "query should be restrictable to the visible contestant row: {sql}"
         );
+    }
+
+    /// The board reads submissions still being judged as well as those with
+    /// a result: a frozen board counts them as pending, and a first solve
+    /// waits for them.
+    #[test]
+    fn the_board_query_reads_submissions_still_being_judged() {
+        let sql = board_submissions_sql("$1", "");
+        assert!(
+            !sql.contains(&broccoli_server_sdk::contest::standing_result("s")),
+            "the board must not read only standing results: {sql}"
+        );
+        assert!(sql.contains("s.status::text AS status"), "{sql}");
     }
 }
 
@@ -1287,7 +1301,7 @@ fn handle_standings(
         submission_id: i32,
         user_id: i32,
         problem_id: i32,
-        status: String,
+        status: SubmissionLifecycle,
         verdict: Option<Verdict>,
         elapsed_ms: Option<f64>,
     }
@@ -1298,7 +1312,7 @@ fn handle_standings(
     } else {
         String::new()
     };
-    let sql = current_submissions_sql(&contest_id_placeholder, &submission_user_filter);
+    let sql = board_submissions_sql(&contest_id_placeholder, &submission_user_filter);
     let current_submissions: Vec<CurrentSubmission> =
         host.db.query_with_args(&sql, &p.into_args())?;
     let standings_submissions: Vec<StandingsSubmission> = current_submissions
@@ -1308,7 +1322,7 @@ fn handle_standings(
             user_id: row.user_id,
             problem_id: row.problem_id,
             verdict: row.verdict,
-            status: row.status,
+            status: row.status.as_str().to_owned(),
             elapsed_ms: row.elapsed_ms.unwrap_or(0.0).max(0.0) as i64,
         })
         .collect();
@@ -1336,7 +1350,7 @@ fn handle_standings(
             .into_iter()
             .partition(|s| counts_as_live(s, freeze_start_ms, own_uid));
     let all_states = compute_problem_states(&pre_freeze, config.count_compile_error);
-    let pending_map = compute_pending(&during_freeze, &all_states);
+    let pending_map = compute_pending(&during_freeze, &all_states, config.count_compile_error);
     let first_solvers = compute_first_solvers(
         &pre_freeze,
         freeze_start_ms,
