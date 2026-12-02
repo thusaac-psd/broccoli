@@ -167,7 +167,7 @@ impl Problem {
 
     fn resolve(&self, file: &str) -> PathBuf {
         if file == "testlib.h" {
-            repo_root().join("plugins/standard-checkers/e2e/tests/e2e/fixtures/testlib.h")
+            repo_root().join("plugins/standard-checkers/vendor/testlib.h")
         } else {
             self.dir.join(file)
         }
