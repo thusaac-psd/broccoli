@@ -264,41 +264,6 @@ test("the contest's readiness stays short however much it lacks", async ({
   await expect(alert).toContainText('Subtask list › Item 9');
 });
 
-// A problem with many test cases lists them a page at a time.
-test('a problem with many test cases lists them a page at a time', async ({
-  page,
-}) => {
-  await mockApi(page, 'admin');
-  await page.route('**/api/v1/problems/1/test-cases', (route) =>
-    route.fulfill({
-      json: Array.from({ length: 45 }, (_, i) => ({
-        ...TEST_CASE,
-        id: 100 + i,
-        label: `case-${i + 1}`,
-        position: i,
-      })),
-    }),
-  );
-  await page.route('**/api/v1/problems/1/config/issues', (route) =>
-    route.fulfill({ json: [] }),
-  );
-  await page.goto('/problems/1');
-  await page.getByRole('button', { name: 'Edit' }).click();
-
-  await expect(
-    page.getByRole('cell', { name: 'case-20', exact: true }),
-  ).toBeVisible();
-  await expect(
-    page.getByRole('cell', { name: 'case-21', exact: true }),
-  ).toHaveCount(0);
-  const pager = page.getByRole('navigation', { name: 'Pagination' });
-  await expect(pager).toContainText('1–20 of 45');
-  await pager.getByRole('button', { name: 'Next' }).click();
-  await expect(
-    page.getByRole('cell', { name: 'case-21', exact: true }),
-  ).toBeVisible();
-});
-
 // A problem's test cases come a page at a time from the server, which also
 // does the search.
 test('a problem with many test cases pages and searches them on the server', async ({
