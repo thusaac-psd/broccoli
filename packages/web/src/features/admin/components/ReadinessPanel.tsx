@@ -1,11 +1,14 @@
 import type { ApiSchemas } from '@broccoli/web-sdk/api';
 import { useQueryState } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { QueryErrorState } from '@broccoli/web-sdk/ui';
+import { QueryErrorState, ShowMoreList } from '@broccoli/web-sdk/ui';
 import { AlertTriangle, CheckCircle2, Loader2 } from 'lucide-react';
 import type { ReactNode } from 'react';
 
-import { ConfigIssueList } from '@/features/admin/components/ConfigIssueList';
+import {
+  ConfigIssueList,
+  SHOW_MORE,
+} from '@/features/admin/components/ConfigIssueList';
 import {
   useContestReadiness,
   useProblemReadiness,
@@ -48,11 +51,17 @@ function IssueList({ issues }: { issues: readonly ReadinessIssue[] }) {
   const i18n = useTranslation();
   if (issues.length === 0) return null;
   return (
-    <ul className="list-disc space-y-1 pl-5">
-      {issues.map((issue) => (
-        <li key={JSON.stringify(issue)}>{readinessIssueText(issue, i18n)}</li>
-      ))}
-    </ul>
+    <ShowMoreList items={issues} buttonClassName={SHOW_MORE}>
+      {(shown) => (
+        <ul className="list-disc space-y-1 pl-5">
+          {shown.map((issue) => (
+            <li key={JSON.stringify(issue)}>
+              {readinessIssueText(issue, i18n)}
+            </li>
+          ))}
+        </ul>
+      )}
+    </ShowMoreList>
   );
 }
 
@@ -146,17 +155,26 @@ export function ContestReadinessPanel({
       {readiness.config_issues.length > 0 && (
         <ConfigIssueList issues={readiness.config_issues} of="contest" />
       )}
-      {lacking.map((problem) => (
-        <div key={problem.problem_id}>
-          <p className="font-medium">
-            {t('admin.readiness.problemHeading', {
-              label: problem.label ?? String(problem.problem_id),
-              title: problem.title,
-            })}
-          </p>
-          <ProblemFindings readiness={problem} of="contest" />
-        </div>
-      ))}
+      <ShowMoreList
+        items={lacking}
+        step={10}
+        resetKey={contestId}
+        buttonClassName={SHOW_MORE}
+      >
+        {(shown) =>
+          shown.map((problem) => (
+            <div key={problem.problem_id}>
+              <p className="font-medium">
+                {t('admin.readiness.problemHeading', {
+                  label: problem.label ?? String(problem.problem_id),
+                  title: problem.title,
+                })}
+              </p>
+              <ProblemFindings readiness={problem} of="contest" />
+            </div>
+          ))
+        }
+      </ShowMoreList>
     </NotReady>
   );
 }

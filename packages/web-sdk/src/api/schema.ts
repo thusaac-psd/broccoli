@@ -3804,6 +3804,12 @@ export interface components {
        */
       contest_id?: number | null;
       /**
+       * @description The title of the contest the config belongs to, at the contest and
+       *     contest problem scopes.
+       * @example Spring Cup
+       */
+      contest_title?: string | null;
+      /**
        * @description What the plugin finds: what its schema or its namespace's validate
        *     function refuses in the config itself, then what the target's data
        *     does not meet yet. A namespace the plugin no longer declares at this

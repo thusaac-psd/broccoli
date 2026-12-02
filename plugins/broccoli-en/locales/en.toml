@@ -786,7 +786,7 @@
 'admin.configIssues.onProblem' = "{config} on this problem"
 'admin.configIssues.onContest' = "{config} on this contest"
 'admin.configIssues.forProblem' = "{config} for problem {problem}"
-'admin.configIssues.inContest' = "{config} in contest {contestId}"
+'admin.configIssues.inContest' = "{config} in {contest}"
 'admin.configIssues.breakTitle' = "Save this change anyway?"
 'admin.configIssues.breakDescription' = "These settings would no longer match the problem's test cases, and submissions would be scored with them until they are fixed."
 'admin.configIssues.breakConfirm' = "Save anyway"
