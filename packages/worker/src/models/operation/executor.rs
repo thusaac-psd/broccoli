@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -17,7 +17,7 @@ use super::task_cache::NoopTaskCacheStore;
 use super::task_cache::{MemoizedTaskCacheStore, RedisTaskCacheStore, TaskCacheStore};
 use crate::config::WorkerAppConfig;
 use crate::models::operation::handler::{
-    BoxIds, CompileCache, OperationHandler, isolate_num_boxes,
+    BoxIds, CompileCache, OperationHandler, box_lock_dir, isolate_num_boxes,
 };
 use crate::toolchain_fingerprint;
 use anyhow::{Context, Result};
@@ -177,25 +177,19 @@ impl OperationTaskExecutor {
 
     /// The host's box ids: locked in `[worker] box_id_lock_dir`, numbered
     /// `0..num_boxes` from the isolate config with the isolate backend. A lock
-    /// dir that cannot hold locks, or an isolate config that cannot be read,
-    /// stops the worker here rather than letting it share ids it cannot lock.
+    /// dir that cannot hold locks, or that other worker containers on this
+    /// host cannot see (see [`box_lock_dir`]), or an isolate config that
+    /// cannot be read, stops the worker here rather than letting it share ids
+    /// it cannot lock.
     pub fn box_ids_from_config(config: &WorkerAppConfig) -> Result<Arc<BoxIds>> {
-        let dir = match &config.worker.box_id_lock_dir {
-            Some(dir) => PathBuf::from(dir),
-            None => {
-                if running_in_container() {
-                    warn!(
-                        "worker is running in a container with no [worker] box_id_lock_dir set: \
-                         it locks its isolate box ids in its PRIVATE temp dir. If more than one \
-                         worker container runs on this host they will initialise each other's \
-                         boxes under running programs. Point every worker on the host at one \
-                         shared directory via BROCCOLI__WORKER__BOX_ID_LOCK_DIR."
-                    );
-                }
-                std::env::temp_dir().join("broccoli-box-ids")
-            }
-        };
-        let count = if config.worker.sandbox_backend.eq_ignore_ascii_case("mock") {
+        let mock = config.worker.sandbox_backend.eq_ignore_ascii_case("mock");
+        let dir = box_lock_dir(
+            config.worker.box_id_lock_dir.as_deref().map(Path::new),
+            !mock,
+            running_in_container(),
+            || std::fs::read_to_string("/proc/self/mountinfo"),
+        )?;
+        let count = if mock {
             DEFAULT_MOCK_BOX_IDS
         } else {
             let path = &config.worker.isolate_config;
@@ -593,7 +587,8 @@ fn report_tools_dir(tools_dir: Option<&std::path::Path>) {
 }
 
 /// Best-effort container detection (Docker's `/.dockerenv`, Podman's
-/// `/run/.containerenv`). Only used to decide whether to warn.
+/// `/run/.containerenv`): a worker in one must lock its box ids in a
+/// directory every worker container on the host shares.
 fn running_in_container() -> bool {
     std::path::Path::new("/.dockerenv").exists()
         || std::path::Path::new("/run/.containerenv").exists()
