@@ -7,7 +7,7 @@ import { useAsyncSubmit } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { Button } from '@broccoli/web-sdk/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
 import { RecordLoader } from '@/components/RecordLoader';
@@ -30,6 +30,11 @@ import {
   attachmentsQueryKey,
   fetchAttachments,
 } from '@/features/problem/api/attachments';
+import {
+  type EditorSection as EditorSectionId,
+  editorSectionElementId,
+} from '@/features/problem/editor-sections';
+import { useEditorSectionTitles } from '@/features/problem/hooks/use-editor-section-titles';
 import { changedFields } from '@/lib/changed-fields';
 
 /** Offered to the content editor until the attachments load. */
@@ -48,7 +53,17 @@ async function fetchProblem(apiClient: ApiClient, id: number) {
  * still lacks, then its statement, attachments, test data, judging files and
  * plugin settings, in the order a setter fills them in.
  */
-export function ProblemEditForm({ problemId }: { problemId: number }) {
+export function ProblemEditForm({
+  problemId,
+  onFix,
+  onReady,
+}: {
+  problemId: number;
+  /** Bring a section into view, for a readiness issue fixed there. */
+  onFix: (section: EditorSectionId) => void;
+  /** The sections have rendered. */
+  onReady: () => void;
+}) {
   const apiClient = useApiClient();
   return (
     <RecordLoader
@@ -61,63 +76,33 @@ export function ProblemEditForm({ problemId }: { problemId: number }) {
           problemId={problemId}
           title={problem.title}
           initial={problemFormValues(problem)}
+          onFix={onFix}
+          onReady={onReady}
         />
       )}
     </RecordLoader>
   );
 }
 
-type SectionId = 'statement' | 'attachments' | 'tests' | 'judging' | 'settings';
-
-const SECTIONS: SectionId[] = [
-  'statement',
-  'attachments',
-  'tests',
-  'judging',
-  'settings',
-];
-
 function ProblemEditor({
   problemId,
   title,
   initial,
+  onFix,
+  onReady,
 }: {
   problemId: number;
   title: string;
   initial: ProblemFormData;
+  onFix: (section: EditorSectionId) => void;
+  onReady: () => void;
 }) {
   const { t } = useTranslation();
-  const sectionTitle: Record<SectionId, string> = {
-    statement: t('admin.editor.statement'),
-    attachments: t('admin.attachments.title'),
-    tests: t('admin.testCases.title'),
-    judging: t('admin.editor.judging'),
-    settings: t('admin.editor.settings'),
-  };
+  const sectionTitle = useEditorSectionTitles();
+  useEffect(onReady, [onReady]);
   return (
-    <div className="space-y-8">
-      <nav
-        aria-label={t('admin.editor.sections')}
-        className="flex flex-wrap gap-1 border-b pb-2"
-      >
-        {SECTIONS.map((id) => (
-          <Button
-            key={id}
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={() =>
-              document
-                .getElementById(`problem-${id}`)
-                ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-            }
-          >
-            {sectionTitle[id]}
-          </Button>
-        ))}
-      </nav>
-
-      <ProblemReadinessPanel problemId={problemId} />
+    <div className="space-y-10">
+      <ProblemReadinessPanel problemId={problemId} onFix={onFix} />
 
       <EditorSection id="statement" title={sectionTitle.statement}>
         <StatementForm problemId={problemId} initial={initial} />
@@ -164,17 +149,18 @@ function EditorSection({
   description,
   children,
 }: {
-  id: SectionId;
+  id: EditorSectionId;
   title: string;
   description?: string;
   children: ReactNode;
 }) {
-  const headingId = `problem-${id}-heading`;
+  const elementId = editorSectionElementId(id);
+  const headingId = `${elementId}-heading`;
   return (
     <section
-      id={`problem-${id}`}
+      id={elementId}
       aria-labelledby={headingId}
-      className="scroll-mt-4 space-y-4"
+      className="scroll-mt-16 space-y-4 border-t pt-8 first-of-type:border-t-0 first-of-type:pt-0"
     >
       <div className="space-y-1">
         <h2 id={headingId} className="text-lg font-semibold">

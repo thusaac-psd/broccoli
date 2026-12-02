@@ -98,7 +98,7 @@ test("a problem's actions open its one-page editor", async ({ page }) => {
 
   await expect(page).toHaveURL(/\/problems\/1\?tab=edit$/);
   const sections = page.getByRole('navigation', { name: 'Problem sections' });
-  await expect(sections.getByRole('button')).toHaveText([
+  await expect(sections.getByRole('link')).toHaveText([
     'Statement and limits',
     'Attachments',
     'Test Cases',
@@ -117,6 +117,64 @@ test("a problem's actions open its one-page editor", async ({ page }) => {
   await expect(
     page.getByRole('heading', { name: 'Grader and header files' }),
   ).toBeVisible();
+});
+
+test("the editor's sections sit in its header, follow the scroll and say what needs work", async ({
+  page,
+}) => {
+  await mockApi(page, 'admin');
+  await mockSettings(page);
+  await page.route('**/api/v1/problems/1/readiness', (route) =>
+    route.fulfill({
+      json: {
+        problem_id: 1,
+        title: 'Sum of Two Integers',
+        label: null,
+        ready: false,
+        issues: [{ code: 'no_test_cases' }],
+        config_issues: [],
+      },
+    }),
+  );
+  await page.goto('/problems/1?tab=edit');
+
+  // The nav is part of the editor's own header, beside the way back, so it
+  // stays put while the sections scroll under it.
+  const header = page.getByRole('region', { name: 'Edit problem' });
+  await expect(
+    header.getByRole('button', { name: 'Description' }),
+  ).toBeVisible();
+  const sections = header.getByRole('navigation', {
+    name: 'Problem sections',
+  });
+  await expect(sections.getByRole('link')).toHaveText([
+    'Statement and limits',
+    'Attachments',
+    'Test Cases, needs attention',
+    'Judging files',
+    'Plugin settings',
+  ]);
+  const current = sections.locator('[aria-current="location"]');
+  await expect(current).toHaveText('Statement and limits');
+
+  await sections.getByRole('link', { name: /Test Cases/ }).click();
+  await expect(page).toHaveURL(/tab=edit#tests$/);
+  await expect(current).toHaveText('Test Cases, needs attention');
+  await expect(header).toBeInViewport();
+  await expect(
+    page.getByRole('region', { name: 'Test Cases' }),
+  ).toBeInViewport();
+
+  // Each thing the problem lacks leads to where it is fixed.
+  await page.getByRole('link', { name: 'Fix in Test Cases' }).click();
+  await expect(current).toHaveText('Test Cases, needs attention');
+
+  // A link to a section opens the editor there.
+  await page.goto('/problems/1?tab=edit#settings');
+  await expect(current).toHaveText('Plugin settings');
+  await expect(
+    page.getByRole('region', { name: 'Plugin settings' }),
+  ).toBeInViewport();
 });
 
 test('the editor shows each setting judging reads and where it comes from', async ({
