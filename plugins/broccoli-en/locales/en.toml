@@ -398,6 +398,9 @@
 # Ranking
 'ranking.title' = "Ranking"
 'ranking.exportCsv' = "Export CSV"
+'ranking.find' = "Find a contestant"
+'ranking.noMatch' = "No contestant matches “{query}”."
+'ranking.yourRow' = "Your row"
 'ranking.user' = "User"
 'ranking.solved' = "Solved"
 'ranking.score' = "Score"

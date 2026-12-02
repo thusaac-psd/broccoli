@@ -1,5 +1,9 @@
 import { serverNow } from '@broccoli/web-sdk/api';
-import { liveBoardPace, useScoreboardExport } from '@broccoli/web-sdk/contest';
+import {
+  liveBoardPace,
+  ScoreboardPager,
+  useScoreboardExport,
+} from '@broccoli/web-sdk/contest';
 import { pollInterval, unsettledMessageKey } from '@broccoli/web-sdk/hooks';
 import {
   formatDateTime,
@@ -376,59 +380,81 @@ function Standings({
                 : t('icpc.scoreboard.empty.after')}
         </div>
       ) : (
-        <div
-          className="overflow-x-auto rounded-lg border border-border"
-          // Scrolls sideways on a narrow screen: reachable by keyboard.
-          tabIndex={0}
-          role="region"
-          aria-label={t('icpc.scoreboard.table')}
+        <ScoreboardPager
+          rows={rows}
+          userId={(entry) => entry.user_id}
+          names={(entry) => [entry.username, entry.display_name]}
         >
-          <table className="w-full border-collapse min-w-[500px]">
-            <thead>
-              <tr>
-                <th
-                  className="py-2 px-3 text-center font-semibold text-xs uppercase tracking-wide text-muted-foreground border-b-2 border-border bg-muted whitespace-nowrap"
-                  style={{ width: 50 }}
-                >
-                  {t('icpc.scoreboard.header.rank')}
-                </th>
-                <th className="py-2 px-3 text-left font-semibold text-xs uppercase tracking-wide text-muted-foreground border-b-2 border-border bg-muted whitespace-nowrap">
-                  {t('icpc.scoreboard.header.team')}
-                </th>
-                <th
-                  className="py-2 px-3 text-center font-semibold text-xs uppercase tracking-wide text-muted-foreground border-b-2 border-border bg-muted whitespace-nowrap"
-                  style={{ width: 60 }}
-                >
-                  {t('icpc.scoreboard.header.solved')}
-                </th>
-                <th
-                  className="py-2 px-3 text-center font-semibold text-xs uppercase tracking-wide text-muted-foreground border-b-2 border-border bg-muted whitespace-nowrap"
-                  style={{ width: 70 }}
-                >
-                  {t('icpc.scoreboard.header.penalty')}
-                </th>
-                {problem_labels.map((label) => (
-                  <th
-                    key={label}
-                    className="py-2 px-2 text-center font-semibold text-xs uppercase tracking-wide text-muted-foreground border-b-2 border-border bg-muted whitespace-nowrap"
-                    style={{ width: 65 }}
-                  >
-                    {label}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((entry) => (
-                <RankRow
-                  key={entry.user_id}
-                  entry={entry}
-                  problemLabels={problem_labels}
-                />
-              ))}
-            </tbody>
-          </table>
-        </div>
+          {(page) => (
+            <div
+              className="overflow-x-auto rounded-lg border border-border"
+              // Scrolls sideways on a narrow screen: reachable by keyboard.
+              tabIndex={0}
+              role="region"
+              aria-label={t('icpc.scoreboard.table')}
+            >
+              <table className="w-full border-collapse min-w-[500px]">
+                <thead>
+                  <tr>
+                    <th
+                      className="py-2 px-3 text-center font-semibold text-xs uppercase tracking-wide text-muted-foreground border-b-2 border-border bg-muted whitespace-nowrap"
+                      style={{ width: 50 }}
+                    >
+                      {t('icpc.scoreboard.header.rank')}
+                    </th>
+                    <th className="py-2 px-3 text-left font-semibold text-xs uppercase tracking-wide text-muted-foreground border-b-2 border-border bg-muted whitespace-nowrap">
+                      {t('icpc.scoreboard.header.team')}
+                    </th>
+                    <th
+                      className="py-2 px-3 text-center font-semibold text-xs uppercase tracking-wide text-muted-foreground border-b-2 border-border bg-muted whitespace-nowrap"
+                      style={{ width: 60 }}
+                    >
+                      {t('icpc.scoreboard.header.solved')}
+                    </th>
+                    <th
+                      className="py-2 px-3 text-center font-semibold text-xs uppercase tracking-wide text-muted-foreground border-b-2 border-border bg-muted whitespace-nowrap"
+                      style={{ width: 70 }}
+                    >
+                      {t('icpc.scoreboard.header.penalty')}
+                    </th>
+                    {problem_labels.map((label) => (
+                      <th
+                        key={label}
+                        className="py-2 px-2 text-center font-semibold text-xs uppercase tracking-wide text-muted-foreground border-b-2 border-border bg-muted whitespace-nowrap"
+                        style={{ width: 65 }}
+                      >
+                        {label}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {page.pinned && (
+                    <RankRow
+                      key={`pinned-${page.pinned.user_id}`}
+                      entry={page.pinned}
+                      problemLabels={problem_labels}
+                      viewer={page.viewerDescriptionId}
+                      pinned
+                    />
+                  )}
+                  {page.rows.map((entry) => (
+                    <RankRow
+                      key={entry.user_id}
+                      entry={entry}
+                      problemLabels={problem_labels}
+                      viewer={
+                        page.isViewer(entry)
+                          ? page.viewerDescriptionId
+                          : undefined
+                      }
+                    />
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </ScoreboardPager>
       )}
     </div>
   );
@@ -437,12 +463,23 @@ function Standings({
 function RankRow({
   entry,
   problemLabels,
+  viewer,
+  pinned = false,
 }: {
   entry: StandingsEntry;
   problemLabels: string[];
+  /** The id of the "Your row" text, on the viewer's own row. */
+  viewer?: string;
+  /** Drawn above a page it is not on. */
+  pinned?: boolean;
 }) {
   return (
-    <tr className="transition-colors duration-150 hover:bg-muted/50">
+    <tr
+      aria-describedby={viewer}
+      className={`transition-colors duration-150 hover:bg-muted/50 ${
+        viewer ? 'bg-primary/5' : ''
+      } ${pinned ? 'border-b-2 border-primary/30' : ''}`}
+    >
       <td
         className="py-1.5 px-3 border-b border-border text-center"
         style={{ width: 50 }}

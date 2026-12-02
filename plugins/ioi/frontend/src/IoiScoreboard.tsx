@@ -1,5 +1,9 @@
 import { serverNow } from '@broccoli/web-sdk/api';
-import { liveBoardPace, useScoreboardExport } from '@broccoli/web-sdk/contest';
+import {
+  liveBoardPace,
+  ScoreboardPager,
+  useScoreboardExport,
+} from '@broccoli/web-sdk/contest';
 import { pollInterval } from '@broccoli/web-sdk/hooks';
 import { formatRelativeSeconds, useTranslation } from '@broccoli/web-sdk/i18n';
 import { useContestSlotContext } from '@broccoli/web-sdk/slot';
@@ -356,66 +360,90 @@ function Rankings({
                 : t('ioi.scoreboard.empty.after')}
         </div>
       ) : (
-        <div
-          className="overflow-x-auto rounded-lg border border-border"
-          // Scrolls sideways on a narrow screen: reachable by keyboard.
-          tabIndex={0}
-          role="region"
-          aria-label={t('ioi.scoreboard.table')}
+        <ScoreboardPager
+          rows={rankings}
+          userId={(entry) => entry.user_id}
+          names={(entry) => [entry.username, entry.display_name]}
         >
-          <table className="w-full border-collapse min-w-[500px]">
-            <thead>
-              <tr>
-                <th
-                  className="py-2 px-3 text-center font-semibold text-xs uppercase tracking-wide text-muted-foreground border-b-2 border-border bg-muted whitespace-nowrap sticky z-[1]"
-                  style={{ left: 0, width: 50 }}
-                >
-                  {t('ioi.scoreboard.header.rank')}
-                </th>
-                <th
-                  className="py-2 px-3 text-left font-semibold text-xs uppercase tracking-wide text-muted-foreground border-b-2 border-border bg-muted whitespace-nowrap sticky z-[1]"
-                  style={{ left: 50 }}
-                >
-                  {t('ioi.scoreboard.header.user')}
-                </th>
-                {columns.map(({ problem_id, label }) => (
-                  <th
-                    key={problem_id}
-                    className="py-2 px-3 text-center font-semibold text-xs uppercase tracking-wide text-muted-foreground border-b-2 border-border bg-muted whitespace-nowrap"
-                    style={{ width: 80 }}
-                  >
-                    {label}
-                  </th>
-                ))}
-                {showTimeTiebreaker && (
-                  <th
-                    className="py-2 px-3 text-center font-semibold text-xs uppercase tracking-wide text-muted-foreground border-b-2 border-border bg-muted whitespace-nowrap"
-                    style={{ width: 90 }}
-                  >
-                    {t('ioi.scoreboard.header.time')}
-                  </th>
-                )}
-                <th
-                  className="py-2 px-3 text-center font-semibold text-xs uppercase tracking-wide text-muted-foreground border-b-2 border-border bg-muted whitespace-nowrap"
-                  style={{ width: 90 }}
-                >
-                  {t('ioi.scoreboard.header.total')}
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {rankings.map((entry: ScoreboardEntry) => (
-                <RankRow
-                  key={entry.user_id}
-                  entry={entry}
-                  problemIds={problemIds}
-                  currentMaxTotal={currentMaxTotal}
-                  showTimeTiebreaker={showTimeTiebreaker}
-                />
-              ))}
-            </tbody>
-          </table>
-        </div>
+          {(page) => (
+            <div
+              className="overflow-x-auto rounded-lg border border-border"
+              // Scrolls sideways on a narrow screen: reachable by keyboard.
+              tabIndex={0}
+              role="region"
+              aria-label={t('ioi.scoreboard.table')}
+            >
+              <table className="w-full border-collapse min-w-[500px]">
+                <thead>
+                  <tr>
+                    <th
+                      className="py-2 px-3 text-center font-semibold text-xs uppercase tracking-wide text-muted-foreground border-b-2 border-border bg-muted whitespace-nowrap sticky z-[1]"
+                      style={{ left: 0, width: 50 }}
+                    >
+                      {t('ioi.scoreboard.header.rank')}
+                    </th>
+                    <th
+                      className="py-2 px-3 text-left font-semibold text-xs uppercase tracking-wide text-muted-foreground border-b-2 border-border bg-muted whitespace-nowrap sticky z-[1]"
+                      style={{ left: 50 }}
+                    >
+                      {t('ioi.scoreboard.header.user')}
+                    </th>
+                    {columns.map(({ problem_id, label }) => (
+                      <th
+                        key={problem_id}
+                        className="py-2 px-3 text-center font-semibold text-xs uppercase tracking-wide text-muted-foreground border-b-2 border-border bg-muted whitespace-nowrap"
+                        style={{ width: 80 }}
+                      >
+                        {label}
+                      </th>
+                    ))}
+                    {showTimeTiebreaker && (
+                      <th
+                        className="py-2 px-3 text-center font-semibold text-xs uppercase tracking-wide text-muted-foreground border-b-2 border-border bg-muted whitespace-nowrap"
+                        style={{ width: 90 }}
+                      >
+                        {t('ioi.scoreboard.header.time')}
+                      </th>
+                    )}
+                    <th
+                      className="py-2 px-3 text-center font-semibold text-xs uppercase tracking-wide text-muted-foreground border-b-2 border-border bg-muted whitespace-nowrap"
+                      style={{ width: 90 }}
+                    >
+                      {t('ioi.scoreboard.header.total')}
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {page.pinned && (
+                    <RankRow
+                      key={`pinned-${page.pinned.user_id}`}
+                      entry={page.pinned}
+                      problemIds={problemIds}
+                      currentMaxTotal={currentMaxTotal}
+                      showTimeTiebreaker={showTimeTiebreaker}
+                      viewer={page.viewerDescriptionId}
+                      pinned
+                    />
+                  )}
+                  {page.rows.map((entry) => (
+                    <RankRow
+                      key={entry.user_id}
+                      entry={entry}
+                      problemIds={problemIds}
+                      currentMaxTotal={currentMaxTotal}
+                      showTimeTiebreaker={showTimeTiebreaker}
+                      viewer={
+                        page.isViewer(entry)
+                          ? page.viewerDescriptionId
+                          : undefined
+                      }
+                    />
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </ScoreboardPager>
       )}
     </div>
   );
@@ -426,11 +454,17 @@ function RankRow({
   problemIds,
   currentMaxTotal,
   showTimeTiebreaker,
+  viewer,
+  pinned = false,
 }: {
   entry: ScoreboardEntry;
   problemIds: number[];
   currentMaxTotal: number;
   showTimeTiebreaker: boolean;
+  /** The id of the "Your row" text, on the viewer's own row. */
+  viewer?: string;
+  /** Drawn above a page it is not on. */
+  pinned?: boolean;
 }) {
   // Each cell comes with the maximum its score was judged against, so a
   // result judged before the problem's subtasks changed keeps its colour.
@@ -443,7 +477,12 @@ function RankRow({
       : currentMaxTotal) || 1;
 
   return (
-    <tr className="transition-colors duration-150">
+    <tr
+      aria-describedby={viewer}
+      className={`transition-colors duration-150 ${viewer ? 'bg-primary/5' : ''} ${
+        pinned ? 'border-b-2 border-primary/30' : ''
+      }`}
+    >
       <td
         className="py-1.5 px-3 border-b border-border text-[13px] text-center sticky z-[1] bg-inherit"
         style={{ left: 0, width: 50 }}
