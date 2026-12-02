@@ -334,14 +334,14 @@ after `off` it asks again in ten minutes; a token refused again after its
 renewal backs off like any failure. `--announce-every <SECS>` posts an
 announcement to every contest at that pace through the replay, registering each
 before its POST goes out. The summary's `live` counts the streams opened,
-refused, dropped and silent, the opens that failed on the client (no connection,
-no file descriptor, no local port) apart from those the server answered, the
-`reauth`, `reset` and `off` events, the reopens that lost their place, the
-announcements whose POST failed, and, per stream, each announcement's send to
-`change` event next to the POST's own answer time and the client's own lag (how
-late a 100 ms tick fires). The questions are all posted before the replay, so
-during it a contest's clarification changes are its announcements. The page
-polls keep their pace while a stream is open.
+refused, dropped and silent, the opens that failed on the client (no file
+descriptor or local port) apart from connections the server refused, reset or
+let time out, the `reauth`, `reset` and `off` events, the reopens that lost
+their place, the announcements whose POST failed, and, per stream, each
+announcement's send to `change` event next to the POST's own answer time and the
+client's own lag (how late a 100 ms tick fires). The questions are all posted
+before the replay, so during it a contest's clarification changes are its
+announcements. The page polls keep their pace while a stream is open.
 
 Each viewer holds a connection per poll and one for its stream: the workload
 raises its open-file limit to the hard limit and warns when that is below what

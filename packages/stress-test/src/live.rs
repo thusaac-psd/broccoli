@@ -151,10 +151,13 @@ pub struct LiveCounts {
     pub unauthorized: u64,
     /// Opens the server answered with another status.
     pub failed_opens: u64,
-    /// Opens that never reached the server: no connection, no file
-    /// descriptor, no local port. A statement about the client, not the
-    /// server.
+    /// Opens that never left the client: it had no file descriptor
+    /// (`EMFILE`, `ENFILE`) or no local port (`EADDRNOTAVAIL`). A statement
+    /// about the client, not the server.
     pub client_errors: u64,
+    /// Opens whose connection failed otherwise: refused, reset, timed out
+    /// (a full accept backlog), TLS. Server symptoms.
+    pub connect_errors: u64,
     /// Streams that ended without `reauth` or `off`, silent ones included.
     pub drops: u64,
     /// Of the drops, streams silent for [`Pacing::idle`].
@@ -380,12 +383,17 @@ pub async fn keep_listening(
             .await
         {
             Ok(opened) => opened,
-            Err(e) => {
-                if matches!(e, StressError::Network(_)) {
+            Err(StressError::Network(e)) => {
+                if is_client_side(&e) {
                     live.count(|c| c.client_errors += 1);
                 } else {
-                    live.count(|c| c.failed_opens += 1);
+                    live.count(|c| c.connect_errors += 1);
                 }
+                failures.failed(None);
+                continue;
+            }
+            Err(_) => {
+                live.count(|c| c.failed_opens += 1);
                 failures.failed(None);
                 continue;
             }
@@ -554,6 +562,24 @@ impl Stream {
         }
         None
     }
+}
+
+/// Whether a failed open failed on the client: somewhere in its chain of
+/// causes the OS refused a file descriptor or a local port. Every other
+/// connection failure is the server's symptom.
+fn is_client_side(error: &(dyn std::error::Error + 'static)) -> bool {
+    let mut cause = Some(error);
+    while let Some(e) = cause {
+        if let Some(code) = e
+            .downcast_ref::<std::io::Error>()
+            .and_then(std::io::Error::raw_os_error)
+            && matches!(code, libc::EMFILE | libc::ENFILE | libc::EADDRNOTAVAIL)
+        {
+            return true;
+        }
+        cause = e.source();
+    }
+    false
 }
 
 /// Raises this process's open-file limit to its hard limit, and returns
@@ -930,6 +956,37 @@ mod tests {
         let counts = live.counts();
         assert!(counts.silent >= 1, "{counts:?}");
         assert_eq!(counts.drops, counts.silent);
+    }
+
+    /// A cause wrapping another, as a connect error wraps the OS's.
+    #[derive(Debug)]
+    struct Wrapped(std::io::Error);
+
+    impl std::fmt::Display for Wrapped {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            write!(f, "connect failed")
+        }
+    }
+
+    impl std::error::Error for Wrapped {
+        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+            Some(&self.0)
+        }
+    }
+
+    /// Out of descriptors or local ports is the client's failure, however
+    /// deep in the causes; refused, reset, timed out or anything else is the
+    /// server's.
+    #[test]
+    fn only_running_out_of_descriptors_or_ports_is_the_clients_failure() {
+        let os = |code| Wrapped(std::io::Error::from_raw_os_error(code));
+        for code in [libc::EMFILE, libc::ENFILE, libc::EADDRNOTAVAIL] {
+            assert!(is_client_side(&os(code)), "{code}");
+        }
+        for code in [libc::ECONNREFUSED, libc::ECONNRESET, libc::ETIMEDOUT] {
+            assert!(!is_client_side(&os(code)), "{code}");
+        }
+        assert!(!is_client_side(&Wrapped(std::io::Error::other("tls"))));
     }
 
     #[test]

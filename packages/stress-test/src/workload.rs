@@ -530,14 +530,15 @@ fn print_summary(summary: &Summary) {
         let c = &live.counts;
         println!(
             "  live: {} streams; {} opened, {} refused, {} unauthorized, {} failed opens, \
-             {} client errors, {} drops ({} silent), {} reauths, {} resets, {} lost place, \
-             {} changes, {} off",
+             {} client errors, {} connect errors, {} drops ({} silent), {} reauths, {} resets, \
+             {} lost place, {} changes, {} off",
             live.streams,
             c.opened,
             c.refused,
             c.unauthorized,
             c.failed_opens,
             c.client_errors,
+            c.connect_errors,
             c.drops,
             c.silent,
             c.reauths,
