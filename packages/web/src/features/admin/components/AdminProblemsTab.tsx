@@ -57,7 +57,9 @@ import { AdditionalFilesDialog } from '@/features/admin/components/AdditionalFil
 import { AttachmentsDialog } from '@/features/admin/components/AttachmentsDialog';
 import { CheckerSourceDialog } from '@/features/admin/components/CheckerSourceDialog';
 import { ProblemForm } from '@/features/admin/components/ProblemForm';
+import { ProblemReadinessPanel } from '@/features/admin/components/ReadinessPanel';
 import { TestCasesDialog } from '@/features/admin/components/TestCasesDialog';
+import { invalidateReadiness } from '@/features/admin/hooks/use-readiness';
 import {
   NEW_PROBLEM,
   type ProblemFormData,
@@ -132,12 +134,15 @@ export function ProblemFormDialog({
             queryFn={() => fetchProblem(apiClient, problem.id)}
           >
             {(record) => (
-              <ProblemDialogForm
-                problemId={problem.id}
-                contestId={contestId}
-                initial={problemFormValues(record)}
-                dialog={dialog}
-              />
+              <>
+                <ProblemReadinessPanel problemId={problem.id} />
+                <ProblemDialogForm
+                  problemId={problem.id}
+                  contestId={contestId}
+                  initial={problemFormValues(record)}
+                  dialog={dialog}
+                />
+              </>
             )}
           </RecordLoader>
         ) : (
@@ -234,6 +239,7 @@ function ProblemDialogForm({
 
     const refetchProblems = () => {
       queryClient.invalidateQueries({ queryKey: ['admin-problems'] });
+      invalidateReadiness(queryClient);
       if (isEdit) {
         queryClient.invalidateQueries({ queryKey: ['problem', problemId] });
       }

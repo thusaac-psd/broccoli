@@ -5,7 +5,7 @@ import {
 } from '@broccoli/web-sdk/i18n';
 import type { PluginDetail } from '@broccoli/web-sdk/plugin';
 import { Slot } from '@broccoli/web-sdk/slot';
-import { Button, SheetFooter } from '@broccoli/web-sdk/ui';
+import { Button, SheetFooter, ShowMoreList } from '@broccoli/web-sdk/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { RotateCcw, Trash2 } from 'lucide-react';
 import { useCallback, useMemo, useState } from 'react';
@@ -364,17 +364,24 @@ function ConfigFormFields({
           >
             {message.text}
             {message.fields && message.fields.length > 0 && (
-              <ul className="mt-1 list-disc pl-5">
-                {message.fields.map(([path, problem]) => (
-                  <li key={path}>
-                    {path ? (
-                      <span className="font-medium">{fieldName(path)}</span>
-                    ) : null}
-                    {path ? ': ' : null}
-                    {problemText(problem)}
-                  </li>
-                ))}
-              </ul>
+              <ShowMoreList
+                items={message.fields}
+                buttonClassName="mt-1 h-7 px-2 text-xs"
+              >
+                {(fields) => (
+                  <ul className="mt-1 list-disc pl-5">
+                    {fields.map(([path, problem]) => (
+                      <li key={path}>
+                        {path ? (
+                          <span className="font-medium">{fieldName(path)}</span>
+                        ) : null}
+                        {path ? ': ' : null}
+                        {problemText(problem)}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </ShowMoreList>
             )}
           </div>
         )}

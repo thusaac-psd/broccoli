@@ -1,0 +1,180 @@
+import type { ApiSchemas } from '@broccoli/web-sdk/api';
+import { useQueryState } from '@broccoli/web-sdk/hooks';
+import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { QueryErrorState, ShowMoreList } from '@broccoli/web-sdk/ui';
+import { AlertTriangle, CheckCircle2, Loader2 } from 'lucide-react';
+import type { ReactNode } from 'react';
+
+import {
+  ConfigIssueList,
+  SHOW_MORE,
+} from '@/features/admin/components/ConfigIssueList';
+import {
+  useContestReadiness,
+  useProblemReadiness,
+} from '@/features/admin/hooks/use-readiness';
+import {
+  type ReadinessIssue,
+  readinessIssueText,
+} from '@/features/admin/readiness-text';
+
+type ProblemReadiness = ApiSchemas['ProblemReadiness'];
+
+function ReadyNotice({ text }: { text: string }) {
+  return (
+    <p
+      role="status"
+      className="mb-4 flex items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm font-medium text-emerald-800 dark:text-emerald-300"
+    >
+      <CheckCircle2 className="h-4 w-4 shrink-0" />
+      {text}
+    </p>
+  );
+}
+
+function NotReady({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <div
+      role="alert"
+      className="mb-4 rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-800 dark:text-amber-300"
+    >
+      <p className="flex items-center gap-2 font-medium">
+        <AlertTriangle className="h-4 w-4 shrink-0" />
+        {title}
+      </p>
+      <div className="mt-2 space-y-2">{children}</div>
+    </div>
+  );
+}
+
+function IssueList({ issues }: { issues: readonly ReadinessIssue[] }) {
+  const i18n = useTranslation();
+  if (issues.length === 0) return null;
+  return (
+    <ShowMoreList items={issues} buttonClassName={SHOW_MORE}>
+      {(shown) => (
+        <ul className="list-disc space-y-1 pl-5">
+          {shown.map((issue) => (
+            <li key={JSON.stringify(issue)}>
+              {readinessIssueText(issue, i18n)}
+            </li>
+          ))}
+        </ul>
+      )}
+    </ShowMoreList>
+  );
+}
+
+function ProblemFindings({
+  readiness,
+  of,
+}: {
+  readiness: ProblemReadiness;
+  of: 'problem' | 'contest';
+}) {
+  return (
+    <>
+      <IssueList issues={readiness.issues} />
+      {readiness.config_issues.length > 0 && (
+        <ConfigIssueList issues={readiness.config_issues} of={of} />
+      )}
+    </>
+  );
+}
+
+function Checking() {
+  const { t } = useTranslation();
+  return (
+    <p className="mb-4 flex items-center gap-2 text-sm text-muted-foreground">
+      <Loader2 className="h-4 w-4 animate-spin" />
+      {t('admin.readiness.checking')}
+    </p>
+  );
+}
+
+/**
+ * Whether the problem can be judged as set up, and if not, everything it
+ * still lacks: test cases, a plugin for each of its types, a checker source
+ * its checker compiles, and settings its plugins find wrong.
+ */
+export function ProblemReadinessPanel({
+  problemId,
+  enabled = true,
+}: {
+  problemId: number;
+  enabled?: boolean;
+}) {
+  const { t } = useTranslation();
+  const query = useProblemReadiness(problemId, { enabled });
+  const state = useQueryState(query);
+  if (state.status === 'error') {
+    return (
+      <QueryErrorState state={state} failure={t('admin.readiness.failed')} />
+    );
+  }
+  const readiness = query.data;
+  if (!readiness) return <Checking />;
+  if (readiness.ready) {
+    return <ReadyNotice text={t('admin.readiness.problemReady')} />;
+  }
+  return (
+    <NotReady title={t('admin.readiness.problemNotReady')}>
+      <ProblemFindings readiness={readiness} of="problem" />
+    </NotReady>
+  );
+}
+
+/**
+ * Whether the contest can run as set up, and if not, what it and each of its
+ * problems still lack, problem by problem in contest order.
+ */
+export function ContestReadinessPanel({
+  contestId,
+  enabled = true,
+}: {
+  contestId: number;
+  enabled?: boolean;
+}) {
+  const { t } = useTranslation();
+  const query = useContestReadiness(contestId, { enabled });
+  const state = useQueryState(query);
+  if (state.status === 'error') {
+    return (
+      <QueryErrorState state={state} failure={t('admin.readiness.failed')} />
+    );
+  }
+  const readiness = query.data;
+  if (!readiness) return <Checking />;
+  if (readiness.ready) {
+    return <ReadyNotice text={t('admin.readiness.contestReady')} />;
+  }
+  const lacking = readiness.problems.filter((problem) => !problem.ready);
+  return (
+    <NotReady title={t('admin.readiness.contestNotReady')}>
+      <IssueList issues={readiness.issues} />
+      {readiness.config_issues.length > 0 && (
+        <ConfigIssueList issues={readiness.config_issues} of="contest" />
+      )}
+      <ShowMoreList
+        items={lacking}
+        step={10}
+        resetKey={contestId}
+        buttonClassName={SHOW_MORE}
+      >
+        {(shown) =>
+          shown.map((problem) => (
+            <div key={problem.problem_id}>
+              <p className="font-medium">
+                {t('admin.readiness.problemHeading', {
+                  label: problem.label ?? String(problem.problem_id),
+                  title: problem.title,
+                })}
+              </p>
+              <ProblemFindings readiness={problem} of="contest" />
+            </div>
+          ))
+        }
+      </ShowMoreList>
+    </NotReady>
+  );
+}

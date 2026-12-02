@@ -144,3 +144,42 @@ test('a guest gets announcements only', () => {
     ['announcement'],
   );
 });
+
+test('an answer published to everyone is a notice for contestants, not for staff', () => {
+  const published = clarification(8, {
+    author_id: 9,
+    clarification_type: 'question',
+    is_public: true,
+    replies: [{ ...reply(80, 1), is_public: true }, reply(81, 1)],
+  });
+  assert.deepEqual(
+    noticesFor([published], VIEWER).map((n) => [n.kind, n.key]),
+    [['publicAnswer', 'public:80']],
+  );
+  assert.deepEqual(noticesFor([published], VIEWER, true), []);
+});
+
+test('one answer sent to several questions notifies each asker once, not again as a published answer', () => {
+  // The judges answered the viewer's question and another's with one
+  // answer, published under the other's (the earliest) question.
+  const answer = {
+    content: 'Yes, n can be 1.',
+    created_at: '2026-06-01T10:05:00Z',
+  };
+  const earliest = clarification(8, {
+    author_id: 9,
+    clarification_type: 'question',
+    is_public: true,
+    replies: [{ ...reply(80, 1), ...answer, is_public: true }],
+  });
+  const mine = clarification(9, {
+    author_id: VIEWER,
+    clarification_type: 'question',
+    is_public: false,
+    replies: [{ ...reply(90, 1), ...answer }],
+  });
+  assert.deepEqual(
+    noticesFor([earliest, mine], VIEWER).map((n) => n.key),
+    ['reply:90'],
+  );
+});
