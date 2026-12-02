@@ -1,6 +1,7 @@
 import { usePluginApi } from '@broccoli/web-sdk/api';
 import { useMemo } from 'react';
 
+import type { ResolverResponse } from '../results/board';
 import type { IcpcContestInfoResponse, StandingsResponse } from '../types';
 
 const ROUTES = '/api/plugins/icpc';
@@ -22,6 +23,9 @@ export function useIcpcApi() {
         api.get<StandingsResponse>(
           `${ROUTES}/contests/${contestId}/standings/own`,
         ),
+
+      getResolver: (contestId: number) =>
+        api.get<ResolverResponse>(`${ROUTES}/contests/${contestId}/resolver`),
 
       reveal: (contestId: number) =>
         api.post<{ revealed: boolean }>(
