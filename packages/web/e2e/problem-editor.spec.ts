@@ -36,7 +36,6 @@ async function mockSettings(page: Page, { enabled = true } = {}) {
           config: {},
           config_withheld: false,
           unavailable: null,
-          enabled: null,
           position: 0,
           updated_at: null,
           json_schema: LIMITS_SCHEMA,
@@ -47,7 +46,6 @@ async function mockSettings(page: Page, { enabled = true } = {}) {
           config: null,
           config_withheld: true,
           unavailable: 'PLUGIN_NOT_LOADED_HERE',
-          enabled: null,
           position: 0,
           updated_at: null,
         },
@@ -212,6 +210,57 @@ test('a plugin switched off for the problem says so', async ({ page }) => {
   ).toBeVisible();
 });
 
+// Whether a plugin runs for the problem is one switch of its own, apart from
+// its settings: picking it takes effect at once, for all of them, and the
+// editor reads it back.
+test("a plugin's status is switched on its own, at once", async ({ page }) => {
+  await mockApi(page, 'admin');
+  await mockSettings(page);
+  const switches: unknown[] = [];
+  let enabled: boolean | null = null;
+  await page.route('**/api/v1/problems/1/enablement/compiler', (route) => {
+    if (route.request().method() === 'PUT') {
+      const body = route.request().postDataJSON() as {
+        enabled: boolean | null;
+      };
+      switches.push(body);
+      enabled = body.enabled;
+    }
+    return route.fulfill({ json: { plugin_id: 'compiler', enabled } });
+  });
+  let cascadeReads = 0;
+  page.on('request', (request) => {
+    if (request.url().endsWith('/problems/1/config/cascade')) cascadeReads++;
+  });
+  await page.goto('/problems/1?tab=edit');
+  await page
+    .getByRole('region', { name: 'compiler › Limits' })
+    .getByRole('button', { name: 'Edit compiler › Limits' })
+    .click();
+
+  const status = page
+    .getByRole('dialog')
+    .getByRole('radiogroup', { name: 'Plugin status' });
+  await expect(status.getByRole('radio', { checked: true })).toHaveText(
+    'Inherit',
+  );
+  const before = cascadeReads;
+  await status.getByRole('radio', { name: 'Disabled' }).click();
+  await expect.poll(() => switches).toEqual([{ enabled: false }]);
+  await expect(status.getByRole('radio', { checked: true })).toHaveText(
+    'Disabled',
+  );
+  await expect(status).toHaveAccessibleDescription(
+    'Off here. Its settings are kept.',
+  );
+  await expect.poll(() => cascadeReads).toBeGreaterThan(before);
+
+  await status.getByRole('radio', { name: 'Inherit' }).click();
+  await expect
+    .poll(() => switches)
+    .toEqual([{ enabled: false }, { enabled: null }]);
+});
+
 test('saving stays on the editor and the next save sends only what changed since', async ({
   page,
 }) => {
@@ -276,7 +325,6 @@ test("a plugin's file input lists its files and takes new ones", async ({
     config: { files: stored },
     config_withheld: false,
     unavailable: null,
-    enabled: null,
     position: 0,
     updated_at: '2026-01-01T00:00:00Z',
     json_schema: SOURCE_SCHEMA,
@@ -378,7 +426,6 @@ test("a plugin's file input lists its files and takes new ones", async ({
             { filename: 'notes.txt', content: 'line one\nline two' },
           ],
         },
-        enabled: null,
       },
     ]);
 });

@@ -27,7 +27,6 @@ function entry(
     config: {},
     config_withheld: false,
     unavailable,
-    enabled: null,
     position: 0,
     updated_at: null,
     json_schema,
