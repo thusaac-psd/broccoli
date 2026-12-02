@@ -97,10 +97,16 @@ pub fn problems(host: &crate::sdk::Host, contest_id: i32) -> Result<Vec<ContestP
     host.db.query_with_args(&sql, &p.into_args())
 }
 
-/// The SQL expression of epoch milliseconds of the SQL instant `at`, whole,
-/// as the host stores every contest instant.
+/// The SQL expression of epoch milliseconds of the SQL instant `at`, whole
+/// (floored), as the host stores every contest instant, as a `bigint`.
+///
+/// `date_part` reads the instant as `float8` seconds, which holds its
+/// microseconds to within a quarter of one, so rounding to whole microseconds
+/// is exact and integer division floors to the millisecond. It is as cheap
+/// per row as subtracting two timestamps, where `EXTRACT`'s exact `numeric`
+/// is several times dearer on a board's rows.
 fn epoch_ms_sql(at: &str) -> String {
-    format!("FLOOR(EXTRACT(EPOCH FROM {at}) * 1000)")
+    format!("((date_part('epoch', {at}) * 1000000)::bigint / 1000)")
 }
 
 /// The contest time, in whole milliseconds (`float8`), of the SQL instant
@@ -112,14 +118,37 @@ fn epoch_ms_sql(at: &str) -> String {
 /// reads it as `{elapsed_ms_sql("c", "s.created_at")} AS elapsed_ms` with
 /// `JOIN contest c ON c.id = s.contest_id`, and the clock's own instants
 /// through [`clock`].
+///
+/// A contest that never paused reads no pauses: the expression is the plain
+/// difference, so the boards' per-row cost is unchanged until a pause.
 pub fn elapsed_ms_sql(contest: &str, at: &str) -> String {
     let at_ms = epoch_ms_sql(at);
     let start_ms = epoch_ms_sql(&format!("{contest}.start_time"));
     format!(
-        "({at_ms} - {start_ms} - COALESCE((SELECT SUM(GREATEST(0, \
-             LEAST(COALESCE((p->>'ended_ms')::float8, 'Infinity'::float8), {at_ms}) \
-             - GREATEST((p->>'started_ms')::float8, {start_ms}))) \
-           FROM jsonb_array_elements({contest}.pauses) p), 0))"
+        "(({at_ms} - {start_ms} - CASE WHEN {contest}.pauses = '[]'::jsonb THEN 0 \
+           ELSE COALESCE((SELECT SUM(GREATEST(0, \
+             LEAST(COALESCE((p->>'ended_ms')::bigint, {at_ms}), {at_ms}) \
+             - GREATEST((p->>'started_ms')::bigint, {start_ms}))) \
+           FROM jsonb_array_elements({contest}.pauses) p)::bigint, 0) END)::float8)"
+    )
+}
+
+/// The end, in whole epoch milliseconds (`float8`), of the contest whose row
+/// is aliased `contest`, as of the SQL instant `now`: its scheduled end moved
+/// by every pause after its start, one still going counted until `now`,
+/// exactly as [`ContestClock::end_at_ms`](crate::types::ContestClock::end_at_ms)
+/// computes it. A plugin that closes something at the contest's end compares
+/// against this, never against `end_time`.
+pub fn end_ms_sql(contest: &str, now: &str) -> String {
+    let now_ms = epoch_ms_sql(now);
+    let start_ms = epoch_ms_sql(&format!("{contest}.start_time"));
+    let end_ms = epoch_ms_sql(&format!("{contest}.end_time"));
+    format!(
+        "(({end_ms} + CASE WHEN {contest}.pauses = '[]'::jsonb THEN 0 \
+           ELSE COALESCE((SELECT SUM(GREATEST(0, \
+             COALESCE((p->>'ended_ms')::bigint, {now_ms}) \
+             - GREATEST((p->>'started_ms')::bigint, {start_ms}))) \
+           FROM jsonb_array_elements({contest}.pauses) p)::bigint, 0) END)::float8)"
     )
 }
 

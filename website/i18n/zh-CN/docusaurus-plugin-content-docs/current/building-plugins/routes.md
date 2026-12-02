@@ -193,9 +193,10 @@ PluginHttpResponse::refuse(413, Refusal::TooManyPages, "too long")
 组织者可以暂停进行中的比赛。比赛暂停期间，比赛时钟停止走动，因此比赛的结束时间、封榜以及每个提交的已用时间都会顺延暂停的时长。不要自己减去 `start_time`，请通过 SDK 读取比赛时间：
 
 - `contest::elapsed_ms_sql("c", "s.created_at")` 是提交的比赛时间（毫秒）的 SQL 表达式，已扣除此前的暂停。凡是排名、比较先后或按封榜划分提交的地方，都在 `JOIN contest c ON c.id = s.contest_id` 下选取它。
+- `contest::end_ms_sql("c", "NOW()")` 是比赛结束时刻（纪元毫秒）的 SQL 表达式，已顺延至今为止的每次暂停。凡是在比赛结束时关闭的东西，都与它比较。
 - `contest::clock(host, contest_id)` 用一条语句读取比赛时钟和数据库时钟的当前时间。其 `now_elapsed_ms()` 是当前的比赛时间，`clock.duration_ms()` 是比赛时长，`wall_ms(t)` 是比赛时间到达 `t` 的时刻（即封榜在挂钟上的开始时刻），`clock.end_at_ms(now)` 是比赛的结束时刻。
 
-两者遵循同一条规则 `broccoli_server_sdk::types::ContestClock`，宿主自己的提交窗口也使用它，因此插件与宿主的结果精确到毫秒一致。
+它们都遵循同一条规则 `broccoli_server_sdk::types::ContestClock`，宿主自己的提交窗口也使用它，因此插件与宿主的结果精确到毫秒一致。插件若自己用某个时刻减去 `start_time`，或直接与 `end_time` 比较，仓库检查 `contest_clock` 会报错。
 
 ```rust
 let sql = format!(

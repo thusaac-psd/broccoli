@@ -4,6 +4,7 @@ import {
   useServerTimeReached,
 } from '@broccoli/web-sdk/api';
 import { useAuth, useAuthReady, viewerCacheKey } from '@broccoli/web-sdk/auth';
+import { submitClosesAt } from '@broccoli/web-sdk/contest';
 import {
   loadedData,
   PLUGIN_OUTAGE_POLL_MS,
@@ -434,15 +435,11 @@ export default function ProblemView({
   const latestEntry = submissions.submissionEntries[0] ?? null;
   const latestSubmission = latestEntry?.submission ?? null;
   const isSubmitting = submissions.isAnySubmitting;
-  // The server refuses a contest submission after the contest's end, or
-  // while it is paused, unless the viewer manages the contest.
-  const gatedByContest =
-    !!contest && !user?.permissions.includes(CONTEST_MANAGE);
-  const submitPaused = gatedByContest && !!contest?.timeline.paused_since;
-  // A pause moves the end with it, so it ends only once resumed.
+  // The server refuses a contest submission after the contest's end unless
+  // the viewer manages the contest.
   const submitEndsAt =
-    gatedByContest && contest && !submitPaused
-      ? Date.parse(contest.timeline.ends_at)
+    contest && !user?.permissions.includes(CONTEST_MANAGE)
+      ? submitClosesAt(contest)
       : null;
   const canEdit = !!user && user.permissions.includes(PROBLEM_EDIT);
 
@@ -516,7 +513,6 @@ export default function ProblemView({
     <SubmitGatingProvider>
       <ProblemLoadedGate loaded={!!problem} />
       <ContestEndedGate endsAt={submitEndsAt} />
-      <ContestPausedGate paused={submitPaused} />
       <SubmitInFlightGate
         inFlight={submitInFlight(submissions.submissionEntries)}
       />
@@ -618,17 +614,6 @@ function ContestEndedGate({ endsAt }: { endsAt: number | null }) {
     'contest-ended',
     ended,
     ended ? t('problem.contestEnded') : undefined,
-  );
-  return null;
-}
-
-/** Closes Submit while the contest is paused, saying why. */
-function ContestPausedGate({ paused }: { paused: boolean }) {
-  const { t } = useTranslation();
-  useSubmitGate(
-    'contest-paused',
-    paused,
-    paused ? t('problem.contestPaused') : undefined,
   );
   return null;
 }

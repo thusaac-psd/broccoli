@@ -325,15 +325,19 @@ elapsed time move later by the time it stood paused. Never subtract
   submission's contest time in milliseconds, with the pauses before it taken
   out. Select it with `JOIN contest c ON c.id = s.contest_id` wherever you
   rank, break ties or split at a freeze.
+- `contest::end_ms_sql("c", "NOW()")` is the SQL expression of the contest's
+  end in epoch milliseconds, moved by every pause so far. Compare against it
+  wherever something closes at the end.
 - `contest::clock(host, contest_id)` reads the contest's clock and the
   database clock's now in one statement. Its `now_elapsed_ms()` is the
   contest time now, `clock.duration_ms()` the contest's length, `wall_ms(t)`
   the instant contest time reaches `t` (where a freeze starts on the wall
   clock), and `clock.end_at_ms(now)` when the contest ends.
 
-Both follow one rule, `broccoli_server_sdk::types::ContestClock`, which the
-host uses for its own submit window, so a plugin and the host agree to the
-millisecond.
+They all follow one rule, `broccoli_server_sdk::types::ContestClock`, which
+the host uses for its own submit window, so a plugin and the host agree to
+the millisecond. The `contest_clock` repository guard fails a plugin that
+subtracts `start_time` from an instant or compares with `end_time` itself.
 
 ```rust
 let sql = format!(

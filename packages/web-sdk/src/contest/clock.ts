@@ -54,3 +54,16 @@ export function contestCountdown(
       return contest.phase satisfies never;
   }
 }
+
+/**
+ * When a contestant's Submit closes, in epoch milliseconds: the contest's
+ * end with every pause so far. `null` while it is paused, since the pause
+ * moves the end with it; Submit stays open and the server's refusal during
+ * the pause says why, so a resume reopens it without waiting for the page
+ * to hear of it.
+ */
+export function submitClosesAt(contest: ContestClockInputs): number | null {
+  return contest.timeline.paused_since
+    ? null
+    : Date.parse(contest.timeline.ends_at);
+}

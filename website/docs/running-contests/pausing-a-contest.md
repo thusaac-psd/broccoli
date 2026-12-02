@@ -17,6 +17,9 @@ While the contest is paused
 - every page of the contest shows a Contest paused line
 - the countdown stops where it was
 
+Contestants' pages hear of a pause, and of the resume, within about ten
+seconds, or at once when they try to submit.
+
 Press Resume contest when contestants can work again. The contest then runs
 for the time it had left, so its end moves later by exactly the time it was
 paused. A pause that starts close to the end keeps the contest running past

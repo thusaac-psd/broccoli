@@ -109,9 +109,7 @@ pub fn handle_standings(
     );
     let participants: Vec<Participant> = host.db.query_with_args(&sql, &p.into_args())?;
 
-    let rows: Vec<SubmissionRow> = host
-        .db
-        .query_with_args(include_str!("submissions.sql"), &[contest_id])?;
+    let rows: Vec<SubmissionRow> = host.db.query_with_args(&submissions_sql(), &[contest_id])?;
     let submissions: Vec<Submission> = rows.into_iter().map(Submission::from).collect();
     let standings = calculate(participants, problems, submissions, &config)?;
     let advancement = standings.advancement(info.phase.has_ended());
@@ -124,4 +122,27 @@ pub fn handle_standings(
         body: Some(body),
         per_viewer: false,
     })
+}
+
+/// Each contest submission as the host shows it, for the contest bound as
+/// `$1`. The submission row projects its current judgement, so its status and
+/// verdict are the result to read (see `SubmissionRow`), whatever judgements
+/// it has. Its time is on the contest's clock, to the millisecond: a pause
+/// leaves it out, and a submission counts while the contest time is within
+/// the contest's length, however far a pause moved the end.
+fn submissions_sql() -> String {
+    let elapsed = broccoli_server_sdk::contest::elapsed_ms_sql("c", "s.created_at");
+    format!(
+        "SELECT s.id AS submission_id, s.user_id, s.problem_id, \
+                ({elapsed} * 1000)::bigint AS submitted_at_us, \
+                s.status, s.verdict \
+         FROM submission s \
+         JOIN contest c ON c.id = s.contest_id \
+         JOIN contest_user cu ON cu.contest_id = c.id AND cu.user_id = s.user_id \
+         JOIN contest_problem cp ON cp.contest_id = c.id AND cp.problem_id = s.problem_id \
+         WHERE s.contest_id = $1 AND s.contest_type = 'codelink-qualifier' \
+           AND {elapsed} >= 0 \
+           AND {elapsed} <= EXTRACT(EPOCH FROM (c.end_time - c.start_time)) * 1000 \
+         ORDER BY s.created_at, s.id"
+    )
 }

@@ -16,6 +16,7 @@ pub struct RunningContestRef {
     pub title: String,
     #[schema(example = "my-contest-type")]
     pub contest_type: String,
+    /// When it ends: its scheduled end moved by every pause so far.
     pub end_time: chrono::DateTime<chrono::Utc>,
 }
 

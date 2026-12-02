@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { contestCountdown } from './clock.ts';
+import { contestCountdown, submitClosesAt } from './clock.ts';
 
 const MIN = 60_000;
 const start = Date.parse('2026-01-02T00:00:00Z');
@@ -57,4 +57,11 @@ test('a pause stops the countdown where it began, past the scheduled end too', (
       progress: 290 / 300,
     });
   }
+});
+
+test('a pause never closes Submit, and a resume reopens it until the moved end', () => {
+  // Paused at minute 100: Submit is not closed by the page.
+  assert.equal(submitClosesAt(contest('running', 0, 100)), null);
+  // Resumed after 30 minutes: open until minute 330, with no wait.
+  assert.equal(submitClosesAt(contest('running', 30)), start + 330 * MIN);
 });

@@ -174,7 +174,6 @@
 'problem.sampleLoadFailed' = "Could not load this sample."
 'problem.notAvailableNow' = "This problem is not available right now."
 'problem.contestEnded' = "This contest has ended."
-'problem.contestPaused' = "The contest is paused."
 'problem.loadError' = "Failed to load problem."
 'problem.copy' = "Copy"
 'problem.copied' = "Copied {file}"

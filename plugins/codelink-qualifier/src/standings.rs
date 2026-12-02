@@ -19,14 +19,15 @@ pub struct Submission {
     pub submission_id: i32,
     pub user_id: i32,
     pub problem_id: i32,
-    /// Microseconds from contest start to submission, independent of judge time.
+    /// Microseconds of contest time from the start to the submission, to the
+    /// millisecond, independent of judge time; a pause is left out.
     pub submitted_at_us: i64,
     pub accepted: bool,
     /// Whether its result may still change, so the standings may too.
     pub pending: bool,
 }
 
-/// A contest submission as `submissions.sql` reads it: the submission row,
+/// A contest submission as `api::submissions_sql` reads it: the submission row,
 /// the host's projection of its current judgement.
 #[derive(Debug, Clone, Deserialize)]
 pub struct SubmissionRow {
@@ -309,7 +310,7 @@ pub fn calculate(
         .map(|(i, p)| (p.problem_id, i))
         .collect();
 
-    // Preserve microsecond precision. Submission id breaks exact timestamp ties
+    // Contest time to the millisecond. Submission id breaks exact timestamp ties
     // deterministically, independent of SQL row order or worker delivery order.
     submissions.sort_by_key(|s| (s.submitted_at_us, s.submission_id));
     let mut confirmation = Confirmation::new(rows.len(), &problems);

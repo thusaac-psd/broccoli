@@ -80,14 +80,23 @@ pub fn phase_at(
 }
 
 /// The SQL expression of [`pause_shift`] for the `contest` row aliased `row`
-/// at the SQL instant `now`, as an interval.
+/// at the SQL instant `now`, as an interval. A contest that never paused
+/// reads no pauses.
 fn pause_shift_sql(row: &str, now: &str) -> String {
     format!(
-        "make_interval(secs => COALESCE((SELECT SUM(GREATEST(0, \
+        "(CASE WHEN {row}.pauses = '[]'::jsonb THEN interval '0' \
+           ELSE make_interval(secs => COALESCE((SELECT SUM(GREATEST(0, \
              COALESCE((p->>'ended_ms')::float8, FLOOR(EXTRACT(EPOCH FROM {now}) * 1000)) \
              - GREATEST((p->>'started_ms')::float8, FLOOR(EXTRACT(EPOCH FROM {row}.start_time) * 1000)))) \
-           FROM jsonb_array_elements({row}.pauses) p), 0) / 1000)"
+           FROM jsonb_array_elements({row}.pauses) p), 0) / 1000) END)"
     )
+}
+
+/// The SQL expression of the end of the `contest` row aliased `row` as of
+/// the SQL instant `now`: its scheduled end moved by every pause so far
+/// ([`clock`]'s `end_at_ms`).
+pub fn end_sql(row: &str, now: &str) -> String {
+    format!("({row}.end_time + {})", pause_shift_sql(row, now))
 }
 
 /// [`phase_at`] as a SQL expression over the `contest` row aliased `row` at
@@ -98,11 +107,12 @@ fn pause_shift_sql(row: &str, now: &str) -> String {
 pub fn phase_sql(row: &str, now: &str) -> String {
     use ContestPhase::*;
     let shift = pause_shift_sql(row, now);
+    let end = end_sql(row, now);
     format!(
         "(CASE WHEN {row}.activate_time IS NULL OR {row}.activate_time > {now} THEN '{unactivated}' \
                WHEN {row}.deactivate_time + {shift} <= {now} THEN '{deactivated}' \
                WHEN {now} < {row}.start_time THEN '{upcoming}' \
-               WHEN {now} < {row}.end_time + {shift} THEN '{running}' \
+               WHEN {now} < {end} THEN '{running}' \
                ELSE '{ended}' END)",
         unactivated = phase_sql_label(Unactivated),
         deactivated = phase_sql_label(Deactivated),
@@ -534,17 +544,21 @@ mod tests {
             .enumerate()
             .map(|(i, (paused, instant))| {
                 format!(
-                    "({i}, '{}'::timestamptz, '{}'::jsonb, '{}'::timestamptz)",
+                    "({i}, '{}'::timestamptz, '{}'::timestamptz, '{}'::jsonb, '{}'::timestamptz)",
                     at(10).to_rfc3339(),
+                    at(20).to_rfc3339(),
                     serde_json::to_string(paused).unwrap(),
                     instant.to_rfc3339(),
                 )
             })
             .collect();
         let sql = format!(
-            "SELECT t.i AS i, ({})::bigint AS elapsed FROM (VALUES {}) \
-             AS t(i, start_time, pauses, instant) ORDER BY t.i",
+            "SELECT t.i AS i, ({})::bigint AS elapsed, ({})::bigint AS end_ms, \
+                    ({})::timestamptz AS host_end \
+             FROM (VALUES {}) AS t(i, start_time, end_time, pauses, instant) ORDER BY t.i",
             broccoli_server_sdk::contest::elapsed_ms_sql("t", "t.instant"),
+            broccoli_server_sdk::contest::end_ms_sql("t", "t.instant"),
+            end_sql("t", "t.instant"),
             rows.join(", "),
         );
         let got = db
@@ -557,9 +571,47 @@ mod tests {
         assert_eq!(got.len(), cases.len());
         for (row, (paused, instant)) in got.iter().zip(&cases) {
             let elapsed: i64 = row.try_get("", "elapsed").unwrap();
-            let expected = clock_of(at(10), at(20), paused).elapsed_ms(instant.timestamp_millis());
+            let clock = clock_of(at(10), at(20), paused);
+            let expected = clock.elapsed_ms(instant.timestamp_millis());
             assert_eq!(elapsed, expected, "pauses {paused:?}, at {instant}");
+            let end_ms: i64 = row.try_get("", "end_ms").unwrap();
+            let expected_end = clock.end_at_ms(instant.timestamp_millis());
+            assert_eq!(end_ms, expected_end, "end, pauses {paused:?}, at {instant}");
+            let host_end: DateTime<Utc> = row.try_get("", "host_end").unwrap();
+            assert_eq!(
+                host_end.timestamp_millis(),
+                expected_end,
+                "host end, pauses {paused:?}, at {instant}"
+            );
         }
+    }
+
+    #[tokio::test]
+    async fn the_sql_contest_time_floors_every_microsecond_instant_exactly() {
+        use sea_orm::ConnectionTrait;
+        let (_pg, db) = crate::test_support::postgres().await;
+        // Millions of instants over twenty years, at microsecond steps that
+        // land on every residue of a millisecond, against the exact floor.
+        let sql = format!(
+            "SELECT COUNT(*) AS wrong FROM ( \
+               SELECT instant, '1970-01-01T00:00:00Z'::timestamptz AS start_time, \
+                      '[]'::jsonb AS pauses \
+               FROM generate_series('2020-01-01T00:00:00Z'::timestamptz, \
+                                    '2040-01-01T00:00:00Z'::timestamptz, \
+                                    interval '211 seconds 777 microseconds') instant) t \
+             WHERE ({})::bigint <> FLOOR(EXTRACT(EPOCH FROM t.instant) * 1000)",
+            broccoli_server_sdk::contest::elapsed_ms_sql("t", "t.instant"),
+        );
+        let row = db
+            .query_one_raw(sea_orm::Statement::from_string(
+                sea_orm::DbBackend::Postgres,
+                sql,
+            ))
+            .await
+            .unwrap()
+            .unwrap();
+        let wrong: i64 = row.try_get("", "wrong").unwrap();
+        assert_eq!(wrong, 0);
     }
 
     #[test]

@@ -7,6 +7,7 @@ import {
   LIVE_BOARD_POLL_MS,
   liveBoardPace,
   nextPhaseChange,
+  PAUSED_CONTEST_POLL_MS,
   PHASE_DUE_POLL_MS,
   PHASE_DUE_SPREAD_MS,
   RUNNING_CONTEST_POLL_MS,
@@ -38,6 +39,7 @@ const seat = (phaseOffsetMs: number): SeatPace => ({
   phaseOffsetMs,
   runningPollMs: 60_000,
   liveBoardPollMs: LIVE_BOARD_POLL_MS,
+  pausedPollMs: PAUSED_CONTEST_POLL_MS,
 });
 
 const start = Date.parse(times.start_time);
@@ -111,6 +113,7 @@ test('seats spread their asks about a running contest around the stated pace', (
       phaseOffsetMs: 0,
       runningPollMs: RUNNING_CONTEST_POLL_MS * 0.75,
       liveBoardPollMs: LIVE_BOARD_POLL_MS * 0.75,
+      pausedPollMs: PAUSED_CONTEST_POLL_MS * 0.75,
     },
   );
   assert.deepEqual(
@@ -119,6 +122,7 @@ test('seats spread their asks about a running contest around the stated pace', (
       phaseOffsetMs: PHASE_DUE_SPREAD_MS,
       runningPollMs: RUNNING_CONTEST_POLL_MS * 1.25,
       liveBoardPollMs: LIVE_BOARD_POLL_MS * 1.25,
+      pausedPollMs: PAUSED_CONTEST_POLL_MS * 1.25,
     },
   );
 });
@@ -153,9 +157,14 @@ test('a pause moves the end, and a paused contest has no end due', () => {
     timeline: { ...resumed.timeline, paused_since: '2026-01-02T04:50:00Z' },
   } as const;
   assert.equal(nextPhaseChange(paused), null);
-  // Still asked about at the running pace, so the resume shows.
+  // Asked about at the paused pace, so a resume shows within seconds.
   assert.equal(
     contestPollPace(paused, Date.parse('2026-01-02T05:30:00Z'), seat(0)),
+    PAUSED_CONTEST_POLL_MS,
+  );
+  // Once resumed, back to the running pace and the moved end.
+  assert.equal(
+    contestPollPace(resumed, Date.parse('2026-01-02T04:00:00Z'), seat(0)),
     60_000,
   );
 });

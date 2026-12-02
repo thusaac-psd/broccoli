@@ -170,6 +170,19 @@ mod plugin_management {
             ids.push(res.id());
         }
 
+        // The running contest stood paused for a day: it ends a day later.
+        sea_orm::ConnectionTrait::execute_raw(
+            &app.db,
+            sea_orm::Statement::from_sql_and_values(
+                sea_orm::DbBackend::Postgres,
+                "INSERT INTO contest_pause (contest_id, started_at, ended_at, reason) \
+                 VALUES ($1, '2025-01-01T00:00:00Z', '2025-01-02T00:00:00Z', '')",
+                [ids[0].into()],
+            ),
+        )
+        .await
+        .unwrap();
+
         let res = app
             .get_with_token(&routes::admin_plugin_dependents("fmt-plugin"), &admin)
             .await;
@@ -179,6 +192,14 @@ mod plugin_management {
         assert_eq!(running[0]["id"], ids[0]);
         assert_eq!(running[0]["title"], "running");
         assert_eq!(running[0]["contest_type"], "fmt-x");
+        let end: chrono::DateTime<chrono::Utc> =
+            running[0]["end_time"].as_str().unwrap().parse().unwrap();
+        assert_eq!(
+            end,
+            "2099-01-02T00:00:00Z"
+                .parse::<chrono::DateTime<chrono::Utc>>()
+                .unwrap()
+        );
 
         let res = app
             .get_with_token(&routes::admin_plugin_dependents("unrelated"), &admin)
