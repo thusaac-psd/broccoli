@@ -17,7 +17,7 @@
 //!   by refresh-token reuse are one insert each ([`record`]);
 //! - a submission carries its address and session in its own row.
 //!
-//! Reads ([`timeline`], [`review`]) are for staff holding
+//! Reads ([`timeline_page`], [`review`]) are for staff holding
 //! `contest:review_activity` and are scoped to one contest's participants.
 //! Addresses are personal data: no plugin can read `account_event`, and the
 //! submission columns holding them are not granted to plugins (migration
