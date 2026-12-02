@@ -214,7 +214,8 @@ made it out of date. Such an answer carries an `x-broccoli-stale` header that
 gives its age in seconds. It never crosses a config change: a board made
 private stops being served at once. A handler that fails for any other reason
 (an error, a malformed answer, a plugin that is not loaded or is shutting down)
-still answers its error, to every viewer waiting on that computation. A refusal
+answers its error to the request that ran it; every viewer waiting on that
+computation gets `503 PLUGIN_UNAVAILABLE` and retries. A refusal
 or a per-viewer answer is never served stale.
 
 The header marks only this fallback. An answer that is past `max_age_ms` but
