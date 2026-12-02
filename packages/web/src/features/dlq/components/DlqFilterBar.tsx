@@ -1,7 +1,8 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { Button, FilterDropdown, Input, Label } from '@broccoli/web-sdk/ui';
-import { AlertOctagon, ListFilter, X } from 'lucide-react';
+import { FilterBar, FilterDropdown, Input, Label } from '@broccoli/web-sdk/ui';
+import { AlertOctagon, ListFilter } from 'lucide-react';
 
+import { ContestPicker, ProblemPicker } from '@/components/RecordPickers';
 import type { DlqFilterState } from '@/features/dlq/filter';
 import type { DlqResolvedFilter } from '@/features/dlq/types';
 import { messageTypeMeta } from '@/features/dlq/utils/messageType';
@@ -15,6 +16,10 @@ const MESSAGE_TYPES = [
   'hook_event',
 ];
 const ALL = 'all';
+
+function idOf(text: string): number | null {
+  return /^\d+$/.test(text) ? Number(text) : null;
+}
 
 /**
  * The DLQ list's filters: open or resolved, the kind of message, its error
@@ -49,7 +54,20 @@ export function DlqFilterBar({
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center gap-2">
+      <FilterBar
+        active={Boolean(filtered)}
+        onClear={() =>
+          onChange({
+            type: '',
+            resolved: 'unresolved',
+            errorCode: '',
+            contestId: '',
+            problemId: '',
+            since: '',
+            until: '',
+          })
+        }
+      >
         <div className="flex gap-1 rounded-md border bg-muted/30 p-0.5 text-xs">
           {RESOLVED_OPTIONS.map((opt) => (
             <button
@@ -87,53 +105,25 @@ export function DlqFilterBar({
           ]}
           onChange={(next) => set({ errorCode: next === ALL ? '' : next })}
         />
-        {filtered && (
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-9"
-            onClick={() =>
-              onChange({
-                type: '',
-                resolved: 'unresolved',
-                errorCode: '',
-                contestId: '',
-                problemId: '',
-                since: '',
-                until: '',
-              })
-            }
-          >
-            <X className="mr-1 h-4 w-4" />
-            {t('dlq.filter.clear')}
-          </Button>
-        )}
-      </div>
-      <div className="grid gap-2 sm:grid-cols-4">
-        <div className="space-y-1">
-          <Label htmlFor="dlq-contest" className="text-xs">
-            {t('dlq.filter.contestId')}
-          </Label>
-          <Input
-            id="dlq-contest"
-            inputMode="numeric"
-            className="h-9"
-            value={value.contestId}
-            onChange={(e) => set({ contestId: e.target.value.trim() })}
-          />
-        </div>
-        <div className="space-y-1">
-          <Label htmlFor="dlq-problem" className="text-xs">
-            {t('dlq.filter.problemId')}
-          </Label>
-          <Input
-            id="dlq-problem"
-            inputMode="numeric"
-            className="h-9"
-            value={value.problemId}
-            onChange={(e) => set({ problemId: e.target.value.trim() })}
-          />
-        </div>
+        <ContestPicker
+          value={idOf(value.contestId)}
+          onChange={(id) =>
+            set({
+              contestId: id === null ? '' : String(id),
+              // A problem picked by its label in one contest means nothing in another.
+              problemId: id === idOf(value.contestId) ? value.problemId : '',
+            })
+          }
+          className="w-full sm:w-60"
+        />
+        <ProblemPicker
+          value={idOf(value.problemId)}
+          contestId={idOf(value.contestId)}
+          onChange={(id) => set({ problemId: id === null ? '' : String(id) })}
+          className="w-full sm:w-60"
+        />
+      </FilterBar>
+      <div className="grid max-w-xl gap-2 sm:grid-cols-2">
         <div className="space-y-1">
           <Label htmlFor="dlq-since" className="text-xs">
             {t('dlq.filter.since')}

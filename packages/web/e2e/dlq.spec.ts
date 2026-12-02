@@ -23,7 +23,7 @@ function message(id: number) {
 // The DLQ list filters by what an operator triages by, and a bulk action
 // takes the messages picked, or every message the filters match, as one
 // request the server selects by with the same filter.
-test('the DLQ filters by error code and contest, and retries every match at once', async ({
+test('the DLQ filters by error code, contest and problem by name, and retries every match at once', async ({
   page,
 }) => {
   await mockApi(page, 'admin');
@@ -62,10 +62,33 @@ test('the DLQ filters by error code and contest, and retries every match at once
   await page.goto('/admin/dlq');
   await page.getByRole('button', { name: 'All error codes' }).click();
   await page.getByRole('menuitem', { name: 'PLUGIN_TRAP' }).click();
-  await page.getByLabel('Contest ID').fill('4');
+  // A contest is picked by its title, and a problem in it by its label.
+  await page.getByRole('button', { name: 'Contest' }).click();
+  await page
+    .getByRole('combobox', { name: 'Search contests by title or ID' })
+    .fill('spring');
+  await page
+    .getByRole('option', { name: /Spring Training Contest 2026/ })
+    .click();
+  await expect(
+    page.getByRole('button', { name: 'Contest: Spring Training Contest 2026' }),
+  ).toBeVisible();
+  await page.getByRole('button', { name: 'Problem' }).click();
+  await page
+    .getByRole('combobox', { name: 'Search by label, title or ID' })
+    .fill('B');
+  await expect(page.getByRole('option')).toHaveCount(1);
+  await page.keyboard.press('Enter');
+  await expect(
+    page.getByRole('button', {
+      name: 'Problem: Shortest Path on a Very Long Named Grid Problem',
+    }),
+  ).toBeVisible();
   await expect(page).toHaveURL(/error=PLUGIN_TRAP/);
-  await expect(page).toHaveURL(/contest=4/);
-  await expect.poll(() => listed.at(-1)?.get('contest_id')).toBe('4');
+  await expect(page).toHaveURL(/contest=1/);
+  await expect(page).toHaveURL(/problem=2/);
+  await expect.poll(() => listed.at(-1)?.get('problem_id')).toBe('2');
+  expect(listed.at(-1)?.get('contest_id')).toBe('1');
   expect(listed.at(-1)?.get('error_code')).toBe('PLUGIN_TRAP');
   expect(listed.at(-1)?.get('resolved')).toBe('false');
 
@@ -85,7 +108,12 @@ test('the DLQ filters by error code and contest, and retries every match at once
   await expect(page.getByText('Retried 30, skipped 0.')).toBeVisible();
   expect(retried).toEqual([
     {
-      filter: { resolved: false, error_code: 'PLUGIN_TRAP', contest_id: 4 },
+      filter: {
+        resolved: false,
+        error_code: 'PLUGIN_TRAP',
+        contest_id: 1,
+        problem_id: 2,
+      },
     },
   ]);
 });
