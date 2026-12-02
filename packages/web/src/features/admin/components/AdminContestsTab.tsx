@@ -66,10 +66,10 @@ import { ResourceConfigDialog } from '@/components/config';
 import { Markdown } from '@/components/Markdown';
 import { MarkdownEditor } from '@/components/MarkdownEditor';
 import { RecordLoader } from '@/components/RecordLoader';
-import { ContestConfigIssues } from '@/features/admin/components/ContestConfigIssues';
 import { ManageParticipantsDialog } from '@/features/admin/components/ManageParticipantsDialog';
+import { ContestReadinessPanel } from '@/features/admin/components/ReadinessPanel';
 import { SwitchField } from '@/features/admin/components/SwitchField';
-import { contestConfigIssuesQueryKey } from '@/features/admin/hooks/use-contest-config-issues';
+import { invalidateReadiness } from '@/features/admin/hooks/use-readiness';
 import { ContestSlotProvider } from '@/features/contest/components/ContestSlotProvider';
 import { nextProblemLabel } from '@/features/contest/utils/problem-label';
 import { getContestStatus } from '@/features/contest/utils/status';
@@ -373,6 +373,8 @@ function ContestForm({
       isEdit ? t('toast.contest.updated') : t('toast.contest.created'),
     );
     refetch();
+    // A new contest type changes what the contest needs to run.
+    invalidateReadiness(queryClient);
   }
 
   function handleSubmit(e: React.FormEvent) {
@@ -605,9 +607,7 @@ export function ContestProblemsDialog({
   // what the contest's configs are checked against.
   const refetchContestProblems = () => {
     queryClient.invalidateQueries({ queryKey: contestProblemsKey });
-    queryClient.invalidateQueries({
-      queryKey: contestConfigIssuesQueryKey(contest.id),
-    });
+    invalidateReadiness(queryClient);
   };
 
   useEffect(() => {
@@ -713,7 +713,7 @@ export function ContestProblemsDialog({
           <DialogDescription>{contest.title}</DialogDescription>
         </DialogHeader>
 
-        <ContestConfigIssues contestId={contest.id} enabled={open} />
+        <ContestReadinessPanel contestId={contest.id} enabled={open} />
 
         {!isLoading && contestProblems.length > 0 && (
           <div className="rounded-md border overflow-y-auto max-h-60">
@@ -1195,9 +1195,7 @@ export function AdminContestsTab() {
           onOpenChange={(next) => {
             setConfigDialogOpen(next);
             if (!next) {
-              queryClient.invalidateQueries({
-                queryKey: contestConfigIssuesQueryKey(configContest.id),
-              });
+              invalidateReadiness(queryClient);
             }
           }}
         />

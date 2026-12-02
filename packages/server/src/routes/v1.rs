@@ -169,6 +169,7 @@ fn problem_routes(submission_max_size: usize) -> OpenApiRouter<AppState> {
             handlers::problem::update_problem,
             handlers::problem::delete_problem,
         ))
+        .routes(routes!(handlers::readiness::get_problem_readiness))
         .nest("/{id}/test-cases", test_case_routes())
         .nest("/{id}/attachments", attachment_routes())
         .nest("/{id}/additional-files", additional_file_routes())
@@ -269,6 +270,7 @@ fn contest_routes(submission_max_size: usize) -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::contest::pause_contest))
         .routes(routes!(handlers::contest::resume_contest))
         .routes(routes!(handlers::contest::list_contest_pauses))
+        .routes(routes!(handlers::readiness::get_contest_readiness))
         .routes(routes!(
             handlers::warm::prewarm_contest,
             handlers::warm::prewarm_status,

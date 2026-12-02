@@ -1391,6 +1391,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/contests/{id}/readiness': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * What a contest and its problems still lack before they can be judged
+     * @description Lists what keeps the contest from being judged as set up: no problems, its contest type unprovided or closed, the configs of the contest and its contest problems the plugins find something wrong with, and each problem's readiness as the contest judges it, in contest order. `ready` when nothing is listed anywhere.
+     */
+    get: operations['getContestReadiness'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/contests/{id}/register': {
     parameters: {
       query?: never;
@@ -2002,6 +2022,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/problems/{id}/readiness': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * What a problem still lacks before it can be judged
+     * @description Lists what keeps the problem from being judged as set up, judged under its default contest type: no test cases, a key no plugin provides, a plugin that provides one disabled or loaded on no live server, a checker that compiles a checker source with no file it compiles, and every config the plugins find something wrong with (as `GET /problems/{id}/config/issues` lists them; those in contests too when the caller may manage contests). `ready` when nothing is listed.
+     */
+    get: operations['getProblemReadiness'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/problems/{id}/submissions': {
     parameters: {
       query?: never;
@@ -2031,7 +2071,7 @@ export interface paths {
     };
     /**
      * List test cases for a problem
-     * @description Returns all test cases for a problem, ordered by position. Requires `problem:create` or `problem:edit` permission. Input and output are truncated to 100-character previews.
+     * @description Returns one page of a problem's test cases, ordered by position, optionally only those whose label or description contains `search` (case-insensitive). Requires `problem:create` or `problem:edit` permission. Input and output are truncated to 100-character previews.
      */
     get: operations['listTestCases'];
     put?: never;
@@ -3455,6 +3495,20 @@ export interface components {
       problem_title?: string | null;
       withheld?: components['schemas']['Withheld'] | null;
     };
+    /**
+     * @description What a contest still lacks: its own issues, the configs of the contest
+     *     and its contest problems that have issues, and each problem's readiness
+     *     as it is judged in the contest, in contest order. `ready` when nothing is
+     *     listed anywhere.
+     */
+    ContestReadiness: {
+      config_issues: components['schemas']['IncompatibleConfig'][];
+      /** Format: int32 */
+      contest_id: number;
+      issues: components['schemas']['ReadinessIssue'][];
+      problems: components['schemas']['ProblemReadiness'][];
+      ready: boolean;
+    };
     ContestResponse: {
       /**
        * Format: date-time
@@ -4200,6 +4254,12 @@ export interface components {
        *     problem scopes.
        */
       contest_id?: number | null;
+      /**
+       * @description The title of the contest the config belongs to, at the contest and
+       *     contest problem scopes.
+       * @example Spring Cup
+       */
+      contest_title?: string | null;
       /**
        * @description What the plugin finds: what its schema or its namespace's validate
        *     function refuses in the config itself, then what the target's data
@@ -4947,6 +5007,21 @@ export interface components {
       data: components['schemas']['ProblemListItem'][];
       pagination: components['schemas']['Pagination'];
     };
+    /**
+     * @description What a problem still lacks (`issues`), and what the plugins find wrong
+     *     with its configs (`config_issues`, as `GET /problems/{id}/config/issues`
+     *     lists them). `ready` when both are empty.
+     */
+    ProblemReadiness: {
+      config_issues: components['schemas']['IncompatibleConfig'][];
+      issues: components['schemas']['ReadinessIssue'][];
+      /** @description Its label in the contest, in a contest's readiness. */
+      label?: string | null;
+      /** Format: int32 */
+      problem_id: number;
+      ready: boolean;
+      title: string;
+    };
     ProblemResponse: {
       /** @example lines */
       checker_format: string;
@@ -5069,6 +5144,39 @@ export interface components {
     QueuesResponse: {
       queues: components['schemas']['QueueInfo'][];
     };
+    /** @description One thing that keeps a problem or contest from being judged as set up. */
+    ReadinessIssue:
+      | {
+          /** @enum {string} */
+          code: 'no_test_cases';
+        }
+      | {
+          /** @enum {string} */
+          code: 'no_provider';
+          key: string;
+          provides: components['schemas']['Provided'];
+        }
+      | {
+          closed_by: components['schemas']['ClosedBy'];
+          /** @enum {string} */
+          code: 'plugin_closed';
+        }
+      | {
+          /** @enum {string} */
+          code: 'no_checker_source';
+          format: string;
+          namespace: string;
+          plugin_id: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'configs_unchecked';
+          plugin_id: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'no_problems';
+        };
     RecentClientEvent: {
       kind: components['schemas']['ClientIssueKind'];
       /**
@@ -5862,6 +5970,11 @@ export interface components {
        * @example 10
        */
       score: number;
+    };
+    /** @description One page of a problem's test cases, in position order. */
+    TestCaseListResponse: {
+      data: components['schemas']['TestCaseListItem'][];
+      pagination: components['schemas']['Pagination'];
     };
     TestCaseResponse: {
       /**
@@ -10939,6 +11052,56 @@ export interface operations {
       };
     };
   };
+  getContestReadiness: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The contest's readiness */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ContestReadiness'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
   registerForContest: {
     parameters: {
       query?: never;
@@ -13966,6 +14129,56 @@ export interface operations {
       };
     };
   };
+  getProblemReadiness: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Problem ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The problem's readiness */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ProblemReadiness'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Problem not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
   createSubmission: {
     parameters: {
       query?: never;
@@ -14058,7 +14271,14 @@ export interface operations {
   };
   listTestCases: {
     parameters: {
-      query?: never;
+      query?: {
+        /** @example 1 */
+        page?: number;
+        /** @example 20 */
+        per_page?: number;
+        /** @example large */
+        search?: string;
+      };
       header?: never;
       path: {
         /** @description Problem ID */
@@ -14068,13 +14288,13 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description List of test cases */
+      /** @description One page of test cases */
       200: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          'application/json': components['schemas']['TestCaseListItem'][];
+          'application/json': components['schemas']['TestCaseListResponse'];
         };
       };
       /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
