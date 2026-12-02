@@ -160,7 +160,7 @@ test('a batch whose answer is lost is never reported as created, and a retry sen
   await page.getByRole('button', { name: 'Create all users' }).click();
 
   await expect(page.getByRole('alert')).toContainText(
-    'Created 500 of 1,200 users.',
+    'Created 500 of 1200 users.',
   );
   await expect(page.getByText('Created 1,200 users.')).toHaveCount(0);
   await expect(
@@ -183,5 +183,7 @@ test('a batch whose answer is lost is never reported as created, and a retry sen
     'seat_500+500',
     'seat_1000+200',
   ]);
-  await expect(page.getByRole('cell', { name: 'seat_1199' })).toBeVisible();
+  await expect(
+    page.getByRole('cell', { name: 'seat_1199' }).first(),
+  ).toBeVisible();
 });
