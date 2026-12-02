@@ -1,0 +1,78 @@
+# A communication problem of the evaluator's own corpus, by path: its manager
+# is uploaded as a config blob and the config names it by its upload
+# (`{{upload.manager}}`).
+
+id = "ping"
+title = "Ping"
+problem_type = "communication"
+time_limit_ms = 1000
+generate = { count = 4, input = ["python3", "../../../../communication-evaluator/tests/ping/gen.py", "{index}"] }
+upload = [{ name = "manager", path = "../../../../communication-evaluator/tests/ping/manager.cpp" }]
+
+[[config]]
+plugin = "communication-evaluator"
+namespace = "communication"
+value = { num_processes = 1, communication_mode = "redirect", manager_language = "cpp", manager_sources = ["{{upload.manager}}"], manager_protocol = "cms" }
+
+[[solution]]
+id = "ping-ac-cpp"
+language = "cpp"
+files = [{ name = "ok.cpp", path = "../../../../communication-evaluator/tests/ping/solutions/ok.cpp" }]
+expected_status = "Judged"
+expected_verdict = "Accepted"
+weight = 25
+
+[[solution]]
+id = "ping-ac-py"
+language = "python3"
+files = [{ name = "ok.py", path = "../../../../communication-evaluator/tests/ping/solutions/ok.py" }]
+expected_status = "Judged"
+expected_verdict = "Accepted"
+weight = 15
+
+[[solution]]
+id = "ping-ac-java"
+language = "java"
+files = [{ name = "Main.java", path = "../../../../communication-evaluator/tests/ping/solutions/Ok.java" }]
+expected_status = "Judged"
+expected_verdict = "Accepted"
+weight = 10
+
+[[solution]]
+id = "ping-wa-ignores"
+language = "cpp"
+files = [{ name = "ignores.cpp", path = "../../../../communication-evaluator/tests/ping/solutions/ignores.cpp" }]
+expected_status = "Judged"
+expected_verdict = "WrongAnswer"
+weight = 10
+
+[[solution]]
+id = "ping-wa-flood"
+language = "cpp"
+files = [{ name = "flood.cpp", path = "../../../../communication-evaluator/tests/ping/solutions/flood.cpp" }]
+expected_status = "Judged"
+expected_verdict = "WrongAnswer"
+weight = 10
+
+[[solution]]
+id = "ping-tle"
+language = "python3"
+files = [{ name = "never-answers.py", path = "../../../../communication-evaluator/tests/ping/solutions/never-answers.py" }]
+expected_status = "Judged"
+expected_verdict = "TimeLimitExceeded"
+weight = 10
+
+[[solution]]
+id = "ping-re"
+language = "cpp"
+files = [{ name = "aborts.cpp", path = "../../../../communication-evaluator/tests/ping/solutions/aborts.cpp" }]
+expected_status = "Judged"
+expected_verdict = "RuntimeError"
+weight = 10
+
+[[solution]]
+id = "ping-ce"
+language = "cpp"
+files = [{ name = "compile-error.cpp", path = "../../../../communication-evaluator/tests/ping/solutions/compile-error.cpp" }]
+expected_status = "CompilationError"
+weight = 10

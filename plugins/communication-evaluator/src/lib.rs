@@ -30,18 +30,66 @@ pub fn init() -> FnResult<String> {
     Ok("ok".to_string())
 }
 
-/// The `communication` namespace's validate function (see
-/// [`config::CommConfig::violations`]).
+/// The `communication` namespace's validate function: it refuses what is
+/// wrong whatever the data ([`config::CommConfig::violations`]) and lists as
+/// the problem's config issues what keeps it from being judged until the
+/// setter fixes it, by the same rules judging reads, so the setter sees each
+/// before a contestant does.
 #[cfg(target_arch = "wasm32")]
 #[plugin_fn]
 pub fn validate_communication_config(input: String) -> FnResult<String> {
+    let host = Host::new();
     let req: ConfigValidateInput = serde_json::from_str(&input)?;
-    let config: config::CommConfig = req.parse()?;
-    let errors = config.violations();
-    Ok(serde_json::to_string(&ConfigValidateOutput {
-        errors,
-        ..Default::default()
-    })?)
+    let output = config::validate(&req, |config| {
+        resolve_manager(&host, config, req.problem_id, req.contest_id).map(|_| ())
+    });
+    Ok(serde_json::to_string(&output)?)
+}
+
+/// How the problem's manager compiles and runs, or why it cannot.
+#[cfg(target_arch = "wasm32")]
+fn resolve_manager(
+    host: &Host,
+    config: &config::CommConfig,
+    problem_id: Option<i32>,
+    contest_id: Option<i32>,
+) -> Result<broccoli_server_sdk::types::ResolveLanguageOutput, String> {
+    host.language
+        .resolve(&ResolveLanguageInput {
+            language_id: config.manager_language.clone(),
+            submitted_files: config
+                .manager_sources
+                .iter()
+                .map(|s| s.filename.clone())
+                .collect(),
+            additional_files: vec![],
+            problem_id,
+            contest_id,
+            overrides: None,
+        })
+        .map_err(|e| {
+            format!(
+                "the manager's language '{}' does not resolve: {e}",
+                config.manager_language
+            )
+        })
+}
+
+/// A case of a problem that cannot be judged until its setter fixes it:
+/// the problem's failure, which stands, never a retry.
+#[cfg(target_arch = "wasm32")]
+fn problem_failure(test_case_id: i32, failure: String) -> TestCaseVerdict {
+    TestCaseVerdict {
+        test_case_id,
+        verdict: Verdict::SystemError,
+        score: 0.0,
+        time_used_ms: None,
+        memory_used_kb: None,
+        message: Some(failure.clone()),
+        stdout: None,
+        stderr: None,
+        problem_failure: Some(failure),
+    }
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -78,30 +126,19 @@ pub fn evaluate_communication(input: String) -> FnResult<String> {
         })
         .map_err(|e| extism_pdk::Error::msg(e.to_string()))?;
 
-    if comm_config.manager_sources.is_empty() {
-        return Err(extism_pdk::Error::msg(
-            "Communication config has no manager_sources. \
-             Upload manager source files and set them in the problem's communication config.",
-        )
-        .into());
+    // What validation lists as the problem's config issues fails judging as
+    // the problem's own fault.
+    if let Some(issue) = comm_config.unjudgeable() {
+        return Ok(serde_json::to_string(&problem_failure(
+            tc_id,
+            issue.message,
+        ))?);
     }
-
-    let mgr_files: Vec<String> = comm_config
-        .manager_sources
-        .iter()
-        .map(|s| s.filename.clone())
-        .collect();
-    let manager_lang = host
-        .language
-        .resolve(&ResolveLanguageInput {
-            language_id: comm_config.manager_language.clone(),
-            submitted_files: mgr_files,
-            additional_files: vec![],
-            problem_id: Some(problem_id),
-            contest_id: req.contest_id,
-            overrides: None,
-        })
-        .map_err(|e| extism_pdk::Error::msg(format!("Manager language resolve: {e}")))?;
+    let manager_lang = match resolve_manager(&host, &comm_config, Some(problem_id), req.contest_id)
+    {
+        Ok(lang) => lang,
+        Err(why) => return Ok(serde_json::to_string(&problem_failure(tc_id, why))?),
+    };
 
     let operations = operation::build_operation(
         &req,
@@ -140,7 +177,13 @@ pub fn evaluate_communication(input: String) -> FnResult<String> {
     }
     let result = results.remove(0);
 
-    let verdict = interpret::interpret_result(tc_id, &result, comm_config.num_processes as usize);
+    let verdict = interpret::interpret_result(
+        tc_id,
+        &result,
+        comm_config.num_processes as usize,
+        comm_config.manager_protocol,
+        req.time_limit_ms,
+    );
 
     Ok(serde_json::to_string(&verdict)?)
 }

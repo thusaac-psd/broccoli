@@ -429,3 +429,68 @@ test("a plugin's file input lists its files and takes new ones", async ({
       },
     ]);
 });
+
+// A plugin with many settings, and a problem many plugins configure, still
+// read at a glance: each config shows its first fields, and a filter finds a
+// config by its name.
+test('many settings stay short and findable', async ({ page }) => {
+  await mockApi(page, 'admin');
+  const fields = Object.fromEntries(
+    Array.from({ length: 14 }, (_, i) => [
+      `f${i + 1}`,
+      { type: 'integer', title: `Field ${i + 1}`, default: i },
+    ]),
+  );
+  const namespaces = Array.from({ length: 8 }, (_, i) => ({
+    plugin_id: `tool-${i + 1}`,
+    namespace: 'opts',
+    schema: { type: 'object', title: `Options ${i + 1}`, properties: fields },
+  }));
+  await page.route('**/api/v1/problems/1/config', (route) =>
+    route.fulfill({
+      json: namespaces.map((ns) => ({
+        plugin_id: ns.plugin_id,
+        namespace: ns.namespace,
+        config: {},
+        config_withheld: false,
+        unavailable: null,
+        enabled: null,
+        position: 0,
+        updated_at: null,
+        json_schema: ns.schema,
+      })),
+    }),
+  );
+  await page.route('**/api/v1/problems/1/config/cascade', (route) =>
+    route.fulfill({
+      json: namespaces.map((ns) => ({
+        plugin_id: ns.plugin_id,
+        namespace: ns.namespace,
+        unavailable: null,
+        effective: {
+          ...VIEW,
+          config: {},
+          source: 'default',
+          is_enabled: true,
+          fields: Object.fromEntries(
+            Object.keys(fields).map((key) => [key, 'default']),
+          ),
+        },
+        inherited: null,
+      })),
+    }),
+  );
+  await page.goto('/problems/1?tab=edit');
+
+  const first = page.getByRole('region', { name: 'tool-1 › Options 1' });
+  // The header row and the first eight fields.
+  await expect(first.getByRole('row')).toHaveCount(9);
+  await first.getByRole('button', { name: 'Show 6 more' }).click();
+  await expect(first.getByRole('row')).toHaveCount(15);
+
+  await page.getByRole('searchbox', { name: 'Filter settings' }).fill('tool-7');
+  await expect(page.getByRole('region', { name: /› Options/ })).toHaveCount(1);
+  await expect(
+    page.getByRole('region', { name: 'tool-7 › Options 7' }),
+  ).toBeVisible();
+});

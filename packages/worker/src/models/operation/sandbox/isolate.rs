@@ -2,7 +2,7 @@ use super::capture::{INLINE_OUTPUT_PREVIEW_BYTES, read_text_preview, text_previe
 use super::error::SandboxError;
 use super::{
     DirectoryOptions, DirectoryRule, EnvRule, ExecutionResult, ResourceLimits, RunOptions,
-    SandboxManager, SandboxStatus,
+    SandboxManager, SandboxStatus, Stop,
 };
 use async_trait::async_trait;
 use common::metrics::Metrics;
@@ -35,6 +35,9 @@ pub struct IsolateSandboxManager {
     /// the step's own delta. Reset on `create_sandbox`, dropped on
     /// `remove_sandbox`.
     box_cpu_secs: Arc<Mutex<HashMap<String, f64>>>,
+    /// Steps per box whose exec failed with EAGAIN past every retry, for the
+    /// warning that one box keeps failing (see [`ExecEagainLog`]).
+    exec_eagain: Arc<Mutex<ExecEagainLog>>,
 }
 
 impl std::fmt::Debug for IsolateSandboxManager {
@@ -62,6 +65,7 @@ impl IsolateSandboxManager {
             sandboxes: Arc::new(RwLock::new(HashMap::new())),
             metrics,
             box_cpu_secs: Arc::new(Mutex::new(HashMap::new())),
+            exec_eagain: Arc::new(Mutex::new(ExecEagainLog::default())),
         }
     }
 
@@ -320,6 +324,7 @@ async fn parse_meta_file(meta_path: &Path) -> Result<ExecutionResult, SandboxErr
             .unwrap_or(0.0)
     };
 
+    let message = raw.get("message").map(String::as_str).unwrap_or("");
     // isolate omits the status line on a clean exit-0 run; treat that as "OK".
     let status = raw
         .get("status")
@@ -346,11 +351,14 @@ async fn parse_meta_file(meta_path: &Path) -> Result<ExecutionResult, SandboxErr
         memory_used: parse_u32("max-rss").or(parse_u32("cg-mem")),
         cg_oom_killed: parse_i32("cg-oom-killed").map(|v| v != 0).unwrap_or(false),
         killed: parse_i32("killed").map(|v| v != 0).unwrap_or(false),
-        sandbox_status: SandboxStatus::from_isolate(&status),
+        sandbox_status: SandboxStatus::from_isolate(&status, message),
         status,
-        message: raw.get("message").cloned().unwrap_or_default(),
+        message: message.to_string(),
         stdout: String::new(),
         stderr: String::new(),
+        stopped: false,
+        reader_finished: false,
+        start_failure: None,
     })
 }
 
@@ -493,7 +501,7 @@ impl SandboxManager for IsolateSandboxManager {
 
     #[tracing::instrument(
         name = "isolate_execute",
-        skip(self, argv, run_options),
+        skip(self, argv, run_options, stop),
         fields(
             box_id = %box_id,
             argv_len = argv.len(),
@@ -503,16 +511,21 @@ impl SandboxManager for IsolateSandboxManager {
             enable_cgroups = self.enable_cgroups
         )
     )]
-    async fn execute(
+    async fn execute_until(
         &self,
         box_id: &str,
         argv: Vec<String>,
         run_options: &RunOptions,
+        stop: Stop,
     ) -> Result<ExecutionResult, SandboxError> {
         if argv.is_empty() {
             return Err(SandboxError::Execution(
                 "isolate --run requires at least one program argument".to_string(),
             ));
+        }
+        // The arbiter ended before this step started: it never runs.
+        if stop.is_requested() {
+            return Ok(super::stopped_before_it_ran());
         }
 
         // Per-box cumulative-CPU offset (see `box_cpu_secs`). With `--cg`,
@@ -544,7 +557,7 @@ impl SandboxManager for IsolateSandboxManager {
         const MAX_TRANSIENT_RETRIES: usize = 3;
         for attempt in 0..=MAX_TRANSIENT_RETRIES {
             let result = self
-                .execute_once(box_id, argv.clone(), effective_opts)
+                .execute_once(box_id, argv.clone(), effective_opts, stop.clone())
                 .await;
             match result {
                 // Retryable isolate setup error: under concurrent judging a
@@ -600,6 +613,23 @@ impl SandboxManager for IsolateSandboxManager {
                             "Exec failure (EAGAIN) persisted past retries; tagging as internal \
                              sandbox error for SystemError retry",
                         );
+                        let recurring =
+                            self.exec_eagain.lock().ok().and_then(|mut log| {
+                                log.record(&box_key, std::time::Instant::now())
+                            });
+                        if let Some(steps) = recurring {
+                            tracing::warn!(
+                                box_id = %box_key,
+                                steps,
+                                window_secs = EXEC_EAGAIN_WINDOW.as_secs(),
+                                "isolate box {box_key} keeps failing to exec with EAGAIN: its \
+                                 uid (first_uid + {box_key}) likely runs processes outside this \
+                                 worker, from another worker container or an isolate test on \
+                                 this host using the same box ids. Point every worker container \
+                                 on the host at one shared box_id_lock_dir \
+                                 (BROCCOLI__WORKER__BOX_ID_LOCK_DIR)",
+                            );
+                        }
                         exec.sandbox_status = SandboxStatus::InternalError;
                         exec.status = "XX".to_string();
                         exec.message = format!(
@@ -629,6 +659,53 @@ impl SandboxManager for IsolateSandboxManager {
     }
 }
 
+/// How long a box's EAGAIN exec failures count towards the warning, and the
+/// least time between two warnings for one box.
+const EXEC_EAGAIN_WINDOW: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+
+/// Steps on one box within [`EXEC_EAGAIN_WINDOW`] whose exec failed with
+/// EAGAIN past every retry that make the worker warn. Saturation spreads
+/// over every box a worker uses; failures that keep landing on one box point
+/// at its uid running processes outside this worker.
+const EXEC_EAGAIN_WARN_AT: usize = 2;
+
+/// Recent steps per box whose exec failed with EAGAIN past every retry.
+#[derive(Debug, Default)]
+struct ExecEagainLog {
+    boxes: HashMap<String, BoxExecEagain>,
+}
+
+#[derive(Debug, Default)]
+struct BoxExecEagain {
+    recent: std::collections::VecDeque<std::time::Instant>,
+    warned_at: Option<std::time::Instant>,
+}
+
+impl ExecEagainLog {
+    /// Records such a step on `box_id` at `now`. Returns the steps on that
+    /// box within the window when they reach [`EXEC_EAGAIN_WARN_AT`] and the
+    /// box was not warned about within the window.
+    fn record(&mut self, box_id: &str, now: std::time::Instant) -> Option<usize> {
+        let entry = self.boxes.entry(box_id.to_owned()).or_default();
+        while entry
+            .recent
+            .front()
+            .is_some_and(|t| now.duration_since(*t) > EXEC_EAGAIN_WINDOW)
+        {
+            entry.recent.pop_front();
+        }
+        entry.recent.push_back(now);
+        let warned_recently = entry
+            .warned_at
+            .is_some_and(|t| now.duration_since(t) <= EXEC_EAGAIN_WINDOW);
+        if entry.recent.len() < EXEC_EAGAIN_WARN_AT || warned_recently {
+            return None;
+        }
+        entry.warned_at = Some(now);
+        Some(entry.recent.len())
+    }
+}
+
 fn is_transient_exec_failure(result: &ExecutionResult) -> bool {
     result.exit_code == Some(127)
         && result.stderr.contains("execve(")
@@ -644,6 +721,31 @@ fn is_transient_exec_failure(result: &ExecutionResult) -> bool {
 /// the OS errno rather than the message keeps it locale-independent.
 fn is_fork_eagain(err: &std::io::Error) -> bool {
     err.raw_os_error() == Some(libc::EAGAIN)
+}
+
+/// The message isolate's keeper records when an interrupt (SIGTERM) ended
+/// its program.
+const ISOLATE_INTERRUPTED: &str = "Interrupted";
+
+/// The message of a step stopped because its operation's arbiter ended.
+const STOPPED_MESSAGE: &str = "stopped: the operation's arbiter had ended";
+
+/// How long a keeper has, after the interrupt, to report the program it
+/// stopped. Its report comes within moments; one that has not come by then
+/// will not, and the arbiter has decided without it.
+const STOP_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// What a step the stop killed reports when its keeper gave no report.
+fn stopped_without_a_report() -> ExecutionResult {
+    ExecutionResult {
+        killed: true,
+        stopped: true,
+        signal: Some(libc::SIGTERM),
+        sandbox_status: SandboxStatus::Signaled,
+        status: "SG".to_string(),
+        message: STOPPED_MESSAGE.to_string(),
+        ..Default::default()
+    }
 }
 
 /// Worker-side hard-timeout backstop for a single `isolate --run`.
@@ -683,6 +785,23 @@ fn cpu_time_offset(enable_cgroups: bool, prior_cpu: f64) -> f64 {
 }
 
 impl IsolateSandboxManager {
+    /// Kill an `isolate --run` that will not report, and clean its box: the
+    /// keeper's box processes survive its death by reparenting and would
+    /// keep holding the step's channels.
+    async fn kill_and_clean(&self, box_id: &str, child: &mut tokio::process::Child, when: &str) {
+        let _ = child.start_kill();
+        let _ = child.wait().await;
+        let mut cleanup = Command::new(&self.isolate_bin);
+        cleanup.arg(format!("--box-id={box_id}"));
+        if self.enable_cgroups {
+            cleanup.arg("--cg");
+        }
+        cleanup.arg("--cleanup");
+        if let Err(err) = cleanup.output().await {
+            tracing::warn!(box_id = %box_id, error = %err, "isolate --cleanup {when} failed");
+        }
+    }
+
     /// Run `isolate --box-id=<id> [--cg] <action>` (`--init` or `--cleanup`).
     async fn isolate_box(
         &self,
@@ -703,7 +822,7 @@ impl IsolateSandboxManager {
 
     #[tracing::instrument(
         name = "isolate_execute_once",
-        skip(self, argv, run_options),
+        skip(self, argv, run_options, stop),
         fields(
             box_id = %box_id,
             argv_len = argv.len(),
@@ -718,6 +837,7 @@ impl IsolateSandboxManager {
         box_id: &str,
         argv: Vec<String>,
         run_options: &RunOptions,
+        mut stop: Stop,
     ) -> Result<ExecutionResult, SandboxError> {
         let box_id = parse_box_id(Some(box_id))?;
         let meta_path = std::env::temp_dir().join(format!(
@@ -896,7 +1016,48 @@ impl IsolateSandboxManager {
         // retryable SystemError (self-heals via the bounded stuck/system-error
         // retry) rather than a terminal misverdict.
         let hard_timeout = worker_hard_timeout(&run_options.resource_limits);
-        let status = match tokio::time::timeout(hard_timeout, child.wait()).await {
+        let deadline = tokio::time::Instant::now() + hard_timeout;
+        // `biased`: a keeper that has already exited is reported as its
+        // program ended, never as stopped.
+        let mut stop_requested = false;
+        let waited = tokio::select! {
+            biased;
+            waited = tokio::time::timeout_at(deadline, child.wait()) => waited,
+            _ = stop.requested() => {
+                // The operation's arbiter ended while this step still ran.
+                // SIGTERM is isolate's interrupt: its keeper kills everything
+                // in the box, records the CPU time and memory the program used
+                // up to here in its meta file, releases the box and exits.
+                // A keeper already past its program's end finishes reporting
+                // that end instead.
+                tracing::debug!(box_id = %box_id, "Stopping a step its operation's arbiter outlived");
+                stop_requested = true;
+                if let Some(pid) = child.id().and_then(|pid| i32::try_from(pid).ok()) {
+                    // SAFETY: `kill` only sends a signal to our own child.
+                    unsafe {
+                        libc::kill(pid, libc::SIGTERM);
+                    }
+                }
+                let grace = tokio::time::Instant::now() + STOP_GRACE;
+                tokio::time::timeout_at(grace.min(deadline), child.wait()).await
+            }
+        };
+        // Under a stop, only isolate's own report of the program (exit status
+        // 0 or 1) stands. A keeper the interrupt reached before it set up its
+        // handling dies of it, one still starting the box exits with its own
+        // failure (status 2), and one that has not reported within the grace
+        // will not: kill and clean what it may have left, and report the step
+        // stopped, since the arbiter has decided.
+        if stop_requested
+            && !matches!(&waited, Ok(Ok(status)) if matches!(status.code(), Some(0 | 1)))
+        {
+            self.kill_and_clean(&box_id, &mut child, "stopping a step")
+                .await;
+            stdout_task.abort();
+            stderr_task.abort();
+            return Ok(stopped_without_a_report());
+        }
+        let status = match waited {
             Ok(wait_res) => wait_res.map_err(|err| {
                 SandboxError::Execution(format!("failed to wait for isolate --run: {err}"))
             })?,
@@ -906,21 +1067,8 @@ impl IsolateSandboxManager {
                     timeout_secs = hard_timeout.as_secs_f64(),
                     "isolate --run exceeded the worker hard timeout; killing and cleaning the box"
                 );
-                let _ = child.start_kill();
-                let _ = child.wait().await;
-                let mut cleanup = Command::new(&self.isolate_bin);
-                cleanup.arg(format!("--box-id={box_id}"));
-                if self.enable_cgroups {
-                    cleanup.arg("--cg");
-                }
-                cleanup.arg("--cleanup");
-                if let Err(err) = cleanup.output().await {
-                    tracing::warn!(
-                        box_id = %box_id,
-                        error = %err,
-                        "isolate --cleanup after hard-timeout failed"
-                    );
-                }
+                self.kill_and_clean(&box_id, &mut child, "after hard-timeout")
+                    .await;
                 stdout_task.abort();
                 stderr_task.abort();
                 return Ok(ExecutionResult {
@@ -998,6 +1146,12 @@ impl IsolateSandboxManager {
                                 .to_string();
                     }
                 }
+                // Stopped only when the stop is what ended it: a keeper that
+                // reported its program's own end first reports that.
+                if stop_requested && result.message == ISOLATE_INTERRUPTED {
+                    result.stopped = true;
+                    result.message = STOPPED_MESSAGE.to_string();
+                }
                 Ok(result)
             }
             _ => Err(SandboxError::Unknown(format!(
@@ -1011,6 +1165,123 @@ impl IsolateSandboxManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recurring_exec_eagain_on_one_box_warns_once_per_window() {
+        let start = std::time::Instant::now();
+        let at = |secs: u64| start + std::time::Duration::from_secs(secs);
+        let mut log = ExecEagainLog::default();
+        assert_eq!(log.record("0", at(0)), None, "one failure is saturation");
+        assert_eq!(log.record("0", at(5)), Some(2));
+        assert_eq!(log.record("0", at(60)), None, "warned within the window");
+        let later = EXEC_EAGAIN_WINDOW.as_secs() + 10;
+        assert_eq!(
+            log.record("0", at(later)),
+            Some(2),
+            "a new window warns again"
+        );
+    }
+
+    #[test]
+    fn exec_eagain_on_different_boxes_or_far_apart_does_not_warn() {
+        let start = std::time::Instant::now();
+        let at = |secs: u64| start + std::time::Duration::from_secs(secs);
+        let mut log = ExecEagainLog::default();
+        assert_eq!(log.record("0", at(0)), None);
+        assert_eq!(log.record("1", at(1)), None, "another box adds nothing");
+        let past = EXEC_EAGAIN_WINDOW.as_secs() + 1;
+        assert_eq!(
+            log.record("0", at(past)),
+            None,
+            "the first has left the window"
+        );
+    }
+
+    /// An `isolate` stand-in: `--cleanup` succeeds, and `--run` runs `run`
+    /// as a shell script.
+    fn fake_isolate(dir: &Path, run: &str) -> String {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.join("isolate");
+        std::fs::write(
+            &path,
+            format!("#!/bin/sh\ncase \"$*\" in *--cleanup*) exit 0;; esac\n{run}\n"),
+        )
+        .unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path.to_string_lossy().into_owned()
+    }
+
+    fn stop_after(delay: std::time::Duration) -> Stop {
+        let (ended, watch) = tokio::sync::watch::channel(false);
+        tokio::spawn(async move {
+            tokio::time::sleep(delay).await;
+            let _ = ended.send(true);
+            // Keep the sender alive, so the stop never reads as dropped.
+            std::future::pending::<()>().await;
+        });
+        Stop::when(watch)
+    }
+
+    async fn run_until(isolate: String, stop: Stop) -> ExecutionResult {
+        // A one-second wall limit puts the worker's own backstop at about
+        // half a minute.
+        let mut options = RunOptions::default();
+        options.resource_limits.wall_time_limit = Some(1.0);
+        IsolateSandboxManager::new(isolate, false)
+            .execute_until("901", vec!["/bin/true".into()], &options, stop)
+            .await
+            .expect("a stopped step reports, never errs")
+    }
+
+    /// The arbiter can end before a step it stops has started: the step is
+    /// reported stopped and never runs.
+    #[tokio::test]
+    async fn a_step_the_stop_reaches_before_it_starts_never_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let ran = dir.path().join("ran");
+        let isolate = fake_isolate(
+            dir.path(),
+            &format!("trap '' TERM\ntouch {}", ran.display()),
+        );
+        let (ended, watch) = tokio::sync::watch::channel(true);
+        let result = run_until(isolate, Stop::when(watch)).await;
+        drop(ended);
+        assert!(result.stopped, "{result:?}");
+        // Nothing was started, so nothing was killed.
+        assert!(!result.killed, "{result:?}");
+        assert!(!ran.exists(), "the step ran");
+    }
+
+    /// An interrupt that reaches isolate while it still starts the box makes
+    /// it exit with status 2, its own failure: the step is still stopped.
+    #[tokio::test]
+    async fn a_stop_landing_while_isolate_starts_is_still_a_stop() {
+        let dir = tempfile::tempdir().unwrap();
+        let isolate = fake_isolate(
+            dir.path(),
+            "trap 'exit 2' TERM\nwhile :; do sleep 0.05; done",
+        );
+        let result = run_until(isolate, stop_after(std::time::Duration::from_millis(300))).await;
+        assert!(result.stopped, "{result:?}");
+        assert_ne!(result.sandbox_status, SandboxStatus::InternalError);
+    }
+
+    /// A keeper that does not answer the interrupt is killed after a short
+    /// grace, and the step is stopped: the arbiter has decided.
+    #[tokio::test]
+    async fn a_keeper_deaf_to_the_stop_is_killed_after_a_short_grace() {
+        let dir = tempfile::tempdir().unwrap();
+        let isolate = fake_isolate(dir.path(), "trap '' TERM\nexec sleep 600");
+        let started = std::time::Instant::now();
+        let result = run_until(isolate, stop_after(std::time::Duration::from_millis(300))).await;
+        assert!(result.stopped, "{result:?}");
+        assert_ne!(result.sandbox_status, SandboxStatus::InternalError);
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(20),
+            "waited {:?}",
+            started.elapsed()
+        );
+    }
 
     #[test]
     fn box_relative_redirect_is_box_local() {

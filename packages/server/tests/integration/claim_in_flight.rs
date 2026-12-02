@@ -128,8 +128,9 @@ async fn a_claimed_judgement_keeps_its_lease_before_its_dispatch_starts() {
 
     // One dispatcher permit, held for the whole test: the claimed judgement's
     // dispatch waits for it and never starts.
-    let mut state = app.state.clone();
-    state.dispatcher_permits = DispatcherSemaphore::new(true, 1, 8);
+    let mut inner = (*app.state).clone();
+    inner.dispatcher_permits = DispatcherSemaphore::new(true, 1, 8);
+    let state = server::state::AppState::from(inner);
     state
         .dispatcher_permits
         .reserve()

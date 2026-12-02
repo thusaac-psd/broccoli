@@ -46,9 +46,13 @@ jobs:
       matrix:
         include:
           # The server's runtime stage builds its Rust, web and plugin stages.
+          # This job checks that the Dockerfile builds and ships nothing, so it
+          # stages the plugins without building them; release.yml builds them
+          # first and never sets this.
           - name: server
             file: Dockerfile.server
             target: runtime
+            build-args: BROCCOLI_STAGE_UNBUILT_PLUGINS=true
           # runtime-full is built on runtime-icpc, built on runtime-base, so
           # one build covers every worker target the release matrix ships.
           - name: worker
@@ -65,6 +69,7 @@ jobs:
           context: .
           file: ${{ matrix.file }}
           target: ${{ matrix.target }}
+          build-args: ${{ matrix.build-args }}
           platforms: linux/amd64
           push: false
           cache-from: type=gha,scope=images-${{ matrix.name }}

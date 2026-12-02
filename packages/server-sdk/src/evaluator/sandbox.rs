@@ -53,9 +53,11 @@ impl SandboxConfig {
     }
 
     /// The limits a compile of `compile` runs under: the language's own when
-    /// it sets them, else the namespace's.
+    /// it sets them, else the namespace's, with the process cap raised to the
+    /// floor the toolchain needs to run (the `go` command and its compiler,
+    /// a JVM-based compiler).
     pub fn compile_limits(&self, compile: &CompileSpec) -> ResourceLimits {
-        compile
+        let limits = compile
             .resource_limits
             .clone()
             .unwrap_or_else(|| ResourceLimits {
@@ -69,7 +71,14 @@ impl SandboxConfig {
                 process_limit: Some(self.compile_process_limit),
                 open_files_limit: Some(self.compile_open_files_limit),
                 file_size_limit: Some(self.compile_file_size_limit_kb),
-            })
+            });
+        match (limits.process_limit, compile.min_process_limit) {
+            (Some(cap), Some(floor)) => ResourceLimits {
+                process_limit: Some(cap.max(floor)),
+                ..limits
+            },
+            _ => limits,
+        }
     }
 
     /// The limits a run of `run` gets for a test with these time and memory
@@ -134,6 +143,8 @@ impl SandboxConfig {
                 key_inputs: compile.cache_inputs.clone(),
                 outputs,
             }),
+            start_failure: (!compile.start_failure.is_empty())
+                .then(|| compile.start_failure.clone()),
         }
     }
 
@@ -209,6 +220,15 @@ mod tests {
             cache_inputs: vec!["main.cpp".into()],
             outputs: vec![OutputSpec::File("solution".into())],
             resource_limits,
+            min_process_limit: None,
+            start_failure: Default::default(),
+        }
+    }
+
+    fn compile_needing(min_process_limit: u32) -> CompileSpec {
+        CompileSpec {
+            min_process_limit: Some(min_process_limit),
+            ..compile(None)
         }
     }
 
@@ -269,6 +289,27 @@ mod tests {
     }
 
     #[test]
+    fn a_compile_gets_the_process_floor_its_toolchain_needs() {
+        assert_eq!(
+            config().compile_limits(&compile_needing(128)).process_limit,
+            Some(128)
+        );
+        assert_eq!(
+            config().compile_limits(&compile_needing(16)).process_limit,
+            Some(64)
+        );
+        let own = ResourceLimits {
+            process_limit: Some(8),
+            ..Default::default()
+        };
+        let compile = CompileSpec {
+            resource_limits: Some(own),
+            ..compile_needing(128)
+        };
+        assert_eq!(config().compile_limits(&compile).process_limit, Some(128));
+    }
+
+    #[test]
     fn a_compile_step_reports_diagnostics_and_caches_its_outputs() {
         let step = config().compile_step("compile", "sandbox", &compile(None));
         assert_eq!(step.kind, StepKind::Compile);
@@ -283,6 +324,36 @@ mod tests {
         let cache = step.cache.expect("compiles are cached");
         assert_eq!(cache.key_inputs, ["main.cpp"]);
         assert_eq!(cache.outputs, [OutputSpec::file("solution")]);
+    }
+
+    /// A compile's signs of a failure to start go on its step, for the worker
+    /// to read a failed compile's output against and confirm with the probe.
+    #[test]
+    fn a_compile_step_carries_its_toolchains_signs_to_the_worker() {
+        assert_eq!(
+            config()
+                .compile_step("compile", "sandbox", &compile(None))
+                .start_failure,
+            None
+        );
+        let signs = crate::types::StartFailureSigns {
+            signs: vec!["g++: fatal error: cannot fork".into()],
+            probe: Some(crate::types::StartProbe {
+                files: vec![],
+                command: vec!["g++".into(), "probe.cpp".into()],
+            }),
+            ..Default::default()
+        };
+        let compile = CompileSpec {
+            start_failure: signs.clone(),
+            ..compile(None)
+        };
+        assert_eq!(
+            config()
+                .compile_step("compile", "sandbox", &compile)
+                .start_failure,
+            Some(signs)
+        );
     }
 
     /// One output of each kind. The match names every variant, so a new kind

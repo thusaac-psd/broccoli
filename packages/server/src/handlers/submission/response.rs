@@ -836,6 +836,7 @@ mod judgement_history_tests {
             error_stands,
             inputs_version: 0,
             judged_on_earlier_inputs: false,
+            apply_when_final: false,
             plugin_epochs: serde_json::json!({}),
             contended_handbacks: 0,
             lost_handbacks: 0,

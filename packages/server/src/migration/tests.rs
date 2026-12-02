@@ -14,15 +14,13 @@ use common::StatusPhase;
 use common::db::{DatabaseConnection, PgPoolSpec, PgSession};
 use sea_orm::{ConnectionTrait, DbBackend, Schema, Statement, TransactionTrait};
 use testcontainers::ContainerAsync;
-use testcontainers::ImageExt;
 use testcontainers::runners::AsyncRunner;
 use testcontainers_modules::postgres::Postgres;
 
 use crate::database::BootSession;
 
 async fn postgres() -> (ContainerAsync<Postgres>, u16) {
-    let container = Postgres::default()
-        .with_tag("17-alpine")
+    let container = common::test_util::postgres_image()
         .start()
         .await
         .expect("start postgres container");

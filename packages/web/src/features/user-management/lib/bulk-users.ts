@@ -36,6 +36,11 @@ export function bulkUsersProblem(error: unknown): BulkUsersProblem {
     : 'admin.bulkParticipantsInvalidJson';
 }
 
+/** Whether `username` is one an account can have. */
+function isValidUsername(username: string): boolean {
+  return username.length <= 32 && /^[A-Za-z0-9_]+$/.test(username);
+}
+
 export function normalizeBulkUsers(input: unknown): ParsedBulkUser[] {
   if (!Array.isArray(input)) {
     throw new BulkUsersError('admin.bulkParticipantsInvalidJson');
@@ -72,7 +77,7 @@ export function normalizeBulkUsers(input: unknown): ParsedBulkUser[] {
       throw new BulkUsersError('admin.bulkParticipantsInvalidUsername');
     }
 
-    if (username.length > 32 || !/^[A-Za-z0-9_]+$/.test(username)) {
+    if (!isValidUsername(username)) {
       throw new BulkUsersError('admin.bulkParticipantsInvalidUsername');
     }
 
@@ -159,23 +164,40 @@ function csvRecords(text: string): string[][] {
 }
 
 /**
- * A CSV roster as the records `normalizeBulkUsers` reads. A first row whose
- * first field is `username` is a header naming the columns, in any order
- * and case, from `username`, `display_name` and `password`; without one the
- * columns are those three in that order. An empty field is left out.
+ * A CSV roster's columns and data records, each with its spreadsheet row
+ * number. A first row whose first field is `username` is a header naming the
+ * columns, in any order and case, from `username`, `display_name` and
+ * `password`; without one the columns are those three in that order.
  */
-function csvUsers(text: string): unknown[] {
+function csvRoster(text: string): {
+  columns: readonly string[];
+  rows: { row: number; fields: string[] }[];
+} {
   const records = csvRecords(text);
   let columns: readonly string[] = CSV_COLUMNS;
+  let first = 1;
   if (records[0]?.[0]?.trim().toLowerCase() === 'username') {
     columns = records.shift()!.map((name) => name.trim().toLowerCase());
+    first = 2;
     if (
       columns.some((name) => !(CSV_COLUMNS as readonly string[]).includes(name))
     ) {
       throw new BulkUsersError('users.create.csvUnknownColumn');
     }
   }
-  return records.map((fields) => {
+  return {
+    columns,
+    rows: records.map((fields, index) => ({ row: first + index, fields })),
+  };
+}
+
+/**
+ * A CSV roster as the records `normalizeBulkUsers` reads (see `csvRoster`
+ * for its columns). An empty field is left out.
+ */
+function csvUsers(text: string): unknown[] {
+  const { columns, rows } = csvRoster(text);
+  return rows.map(({ fields }) => {
     if (fields.length > columns.length) {
       throw new BulkUsersError('users.create.csvTooManyFields');
     }
@@ -209,4 +231,70 @@ export function importBatches<T>(users: readonly T[]): T[][] {
     batches.push(users.slice(start, start + IMPORT_BATCH_SIZE));
   }
   return batches;
+}
+
+/** A roster row to enrol: its spreadsheet row number and username. */
+export interface RosterEntry {
+  row: number;
+  username: string;
+}
+
+/** A roster row left out of an enrolment, and why. */
+export interface SkippedRosterRow extends RosterEntry {
+  reason: 'invalid' | 'duplicate';
+}
+
+/** A CSV roster read for enrolment. */
+export interface EnrollmentRoster {
+  entries: RosterEntry[];
+  skipped: SkippedRosterRow[];
+}
+
+/**
+ * The usernames of a CSV roster, the one the user import reads, to enrol
+ * in a contest. Only the `username` column is read: display names and
+ * passwords belong to the accounts, which already exist. A row whose
+ * username no account can have, or that repeats an earlier row's, is
+ * skipped and named rather than refusing the roster. At most
+ * `IMPORT_MAX_USERS` rows.
+ */
+export function parseEnrollmentRoster(text: string): EnrollmentRoster {
+  const { columns, rows } = csvRoster(text);
+  if (rows.length > IMPORT_MAX_USERS) {
+    throw new BulkUsersError('users.create.tooMany');
+  }
+  if (rows.length === 0) {
+    throw new BulkUsersError('admin.bulkParticipantsEmpty');
+  }
+  const column = columns.indexOf('username');
+  const entries: RosterEntry[] = [];
+  const skipped: SkippedRosterRow[] = [];
+  const seen = new Set<string>();
+  for (const { row, fields } of rows) {
+    const username = (fields[column] ?? '').trim();
+    const key = username.toLowerCase();
+    if (!username || !isValidUsername(username)) {
+      skipped.push({ row, username, reason: 'invalid' });
+    } else if (seen.has(key)) {
+      skipped.push({ row, username, reason: 'duplicate' });
+    } else {
+      seen.add(key);
+      entries.push({ row, username });
+    }
+  }
+  return { entries, skipped };
+}
+
+/**
+ * The roster rows of the usernames an enrolment found no account for, in
+ * roster order. Usernames match without regard to case, as accounts do.
+ */
+export function notFoundRows(
+  roster: EnrollmentRoster,
+  notFound: readonly string[],
+): RosterEntry[] {
+  const missing = new Set(notFound.map((name) => name.toLowerCase()));
+  return roster.entries.filter((entry) =>
+    missing.has(entry.username.toLowerCase()),
+  );
 }

@@ -97,6 +97,7 @@ pub fn build_operation(
         depends_on: exec_depends,
         cache: None,
         mounts: vec![],
+        start_failure: None,
     };
     steps.push(exec_step);
 
@@ -116,6 +117,7 @@ pub fn build_operation(
         target_worker_id: req.target_worker_id.clone(),
         evaluate_batch_id: None,
         test_case_id: None,
+        arbiter: None,
     };
 
     Ok(vec![op])
@@ -252,6 +254,8 @@ mod tests {
                 cache_inputs: vec!["main.cpp".to_string(), "solution.cpp".to_string()],
                 outputs: vec![OutputSpec::File("solution".to_string())],
                 resource_limits: None,
+                min_process_limit: None,
+                start_failure: Default::default(),
             }),
             run: RunSpec {
                 command: vec!["./solution".to_string()],
@@ -583,6 +587,7 @@ mod tests {
                 depends_on: vec![],
                 cache: None,
                 mounts: vec![],
+                start_failure: None,
             }],
             output_mode: OutputMode::Stream {
                 channel: "sol_out".to_string(),
@@ -635,6 +640,7 @@ mod tests {
                         file: "output.txt".to_string(),
                     },
                 }],
+                start_failure: None,
             }],
             output_mode: OutputMode::File {
                 name: "output.txt".to_string(),
@@ -732,6 +738,7 @@ mod tests {
             depends_on: vec![],
             cache: None,
             mounts: vec![],
+            start_failure: None,
         }
     }
 

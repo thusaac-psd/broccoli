@@ -1,7 +1,7 @@
 use broccoli_server_sdk::types::host_io::{ConfigGetInput, ConfigSetInput};
 use common::db::DatabaseConnection;
 use extism::{Function, UserData, Val, ValType};
-use plugin_core::registry::PluginRegistry;
+use plugin_core::registry::RegistryRef;
 use std::sync::Arc;
 
 use super::context::ManagerRef;
@@ -15,12 +15,7 @@ use crate::services::plugin_config::{
 use crate::services::plugin_config_cache::PluginConfigCache;
 use plugin_core::config_schema;
 
-type ConfigGetUserData = (
-    String,
-    DatabaseConnection,
-    PluginRegistry,
-    PluginConfigCache,
-);
+type ConfigGetUserData = (String, DatabaseConnection, RegistryRef, PluginConfigCache);
 type ConfigSetUserData = (
     String,
     DatabaseConnection,
@@ -97,7 +92,7 @@ pub fn extract_plugin_id(composite: &str) -> &str {
 pub fn create_config_get_function(
     plugin_id: String,
     db: DatabaseConnection,
-    registry: PluginRegistry,
+    registry: RegistryRef,
     cache: PluginConfigCache,
 ) -> Function {
     super::host_function(
@@ -160,6 +155,9 @@ fn config_get_fn(
 
     // The plugin reads its config with every default its schema declares
     // filled in, so it never needs defaults of its own.
+    let registry = registry
+        .get()
+        .ok_or_else(|| extism::Error::msg("the plugin manager has shut down"))?;
     let ns = registry.read().ok().and_then(|reg| {
         reg.get(plugin_id)
             .and_then(|entry| entry.manifest.config.get(&raw_namespace))

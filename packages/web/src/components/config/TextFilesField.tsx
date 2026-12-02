@@ -86,7 +86,7 @@ export function TextFilesField({
         <p className="text-xs text-muted-foreground">{description}</p>
       )}
       {files.length > 0 && (
-        <ul className="divide-y rounded-md border">
+        <ul className="max-h-96 divide-y overflow-y-auto rounded-md border">
           {files.map((file, i) => (
             // Keyed by place: a file being renamed stays the same row.
             // eslint-disable-next-line react-x/no-array-index-key

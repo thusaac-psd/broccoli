@@ -10,7 +10,7 @@ object-storage = ["dep:reqwest", "dep:bytes", "dep:hmac", "dep:httpdate", "dep:t
 # `storage::object_storage::testing`: a SeaweedFS testcontainer for other
 # crates' tests.
 testing = ["object-storage", "dep:testcontainers"]
-# A real Redis for tests (`common::test_util`).
+# A real Redis and Postgres for tests (`common::test_util`).
 test-util = ["dep:testcontainers", "dep:testcontainers-modules"]
 # Clock hooks only tests call (`PlatformClock::sync`, a clock with no
 # database). Never enabled by a release build.
@@ -57,7 +57,7 @@ uuid.workspace = true
 redis.workspace = true
 hostname = "0.4"
 testcontainers = { workspace = true, optional = true }
-testcontainers-modules = { workspace = true, features = ["redis"], optional = true }
+testcontainers-modules = { workspace = true, features = ["postgres", "redis"], optional = true }
 
 [dev-dependencies]
 tempfile = "3"

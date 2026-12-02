@@ -913,7 +913,7 @@ export interface paths {
     put?: never;
     /**
      * Bulk-add participants to a contest
-     * @description Enrolls multiple users in a contest. Existing users are looked up by username; new users can be created with auto-generated or custom passwords. Requires `contest:manage` permission. Partial success model: missing usernames are reported in `not_found`, already-enrolled users in `already_enrolled`.
+     * @description Enrolls multiple users in a contest. Existing users are looked up by username, up to 10,000 per request (a whole roster); up to 1,000 new users can be created with auto-generated or custom passwords. Requires `contest:manage` permission. Partial success model: missing usernames are reported in `not_found`, in request order, and already-enrolled users in `already_enrolled`.
      */
     post: operations['bulkAddParticipants'];
     delete?: never;
@@ -2636,9 +2636,11 @@ export interface components {
     };
     BulkRejudgeRequest: {
       /**
-       * @description When true (default), the new judgement becomes current immediately
-       *     and the submission cache is reset to Pending. When false, the new
-       *     judgement runs as a non-current candidate until explicitly applied.
+       * @description When true (default), the new judgement replaces the submission's
+       *     result by itself: once it is final when the submission shows a
+       *     result, which every board reads until then, or at once when the
+       *     submission is still being judged. When false, the new judgement runs
+       *     as a non-current candidate until explicitly applied.
        * @default true
        */
       apply_immediately: boolean;
@@ -3834,6 +3836,12 @@ export interface components {
        */
       contest_id?: number | null;
       /**
+       * @description The title of the contest the config belongs to, at the contest and
+       *     contest problem scopes.
+       * @example Spring Cup
+       */
+      contest_title?: string | null;
+      /**
        * @description What the plugin finds: what its schema or its namespace's validate
        *     function refuses in the config itself, then what the target's data
        *     does not meet yet. A namespace the plugin no longer declares at this
@@ -4713,9 +4721,11 @@ export interface components {
     };
     RejudgeRequest: {
       /**
-       * @description When true (default), the new judgement becomes current immediately
-       *     and the submission cache is reset to Pending. When false, the new
-       *     judgement runs as a non-current candidate until explicitly applied.
+       * @description When true (default), the new judgement replaces the submission's
+       *     result by itself: once it is final when the submission shows a
+       *     result, which every board reads until then, or at once when the
+       *     submission is still being judged. When false, the new judgement runs
+       *     as a non-current candidate until explicitly applied.
        * @default true
        */
       apply_immediately: boolean;
@@ -14529,7 +14539,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description The judgement was judged against inputs the problem has changed since (its test data, limits, checker or other files), which `force=true` applies anyway, marking it `judged_on_earlier_inputs` (JUDGED_ON_OTHER_INPUTS) */
+      /** @description The judgement is already the current one (CONFLICT), or was judged against inputs the problem has changed since (its test data, limits, checker or other files), which `force=true` applies anyway, marking it `judged_on_earlier_inputs` (JUDGED_ON_OTHER_INPUTS) */
       409: {
         headers: {
           [name: string]: unknown;

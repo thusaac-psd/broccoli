@@ -1,0 +1,66 @@
+id = "palindrome"
+title = "Palindromic prefixes"
+generate = { count = 60, input = ["python3", "gen.py", "{index}"], answer = ["python3", "answer.py"] }
+
+[[solution]]
+id = "palindrome-ac-cpp"
+language = "cpp"
+files = [{ name = "solution.cpp", path = "ac.cpp" }]
+expected_status = "Judged"
+expected_verdict = "Accepted"
+weight = 25
+
+[[solution]]
+id = "palindrome-ac-py"
+language = "python3"
+files = [{ name = "solution.py", path = "ac.py" }]
+expected_status = "Judged"
+expected_verdict = "Accepted"
+weight = 15
+
+[[solution]]
+id = "palindrome-ac-java"
+language = "java"
+files = [{ name = "Main.java", path = "Main.java" }]
+expected_status = "Judged"
+expected_verdict = "Accepted"
+weight = 10
+
+[[solution]]
+id = "palindrome-wa"
+language = "cpp"
+files = [{ name = "solution.cpp", path = "ends.cpp" }]
+expected_status = "Judged"
+expected_verdict = "WrongAnswer"
+weight = 20
+
+[[solution]]
+id = "palindrome-tle"
+language = "cpp"
+files = [{ name = "solution.cpp", path = "naive.cpp" }]
+expected_status = "Judged"
+expected_verdict = "TimeLimitExceeded"
+weight = 10
+
+[[solution]]
+id = "palindrome-re-cpp"
+language = "cpp"
+files = [{ name = "solution.cpp", path = "../common/crash.cpp" }]
+expected_status = "Judged"
+expected_verdict = "RuntimeError"
+weight = 5
+
+[[solution]]
+id = "palindrome-re-py"
+language = "python3"
+files = [{ name = "solution.py", path = "../common/crash.py" }]
+expected_status = "Judged"
+expected_verdict = "RuntimeError"
+weight = 5
+
+[[solution]]
+id = "palindrome-ce"
+language = "cpp"
+files = [{ name = "solution.cpp", path = "../common/syntax.cpp" }]
+expected_status = "CompilationError"
+weight = 10

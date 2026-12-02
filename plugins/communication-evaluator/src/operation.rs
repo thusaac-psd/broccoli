@@ -4,7 +4,9 @@ use broccoli_server_sdk::types::{
     ResolveLanguageOutput, RunOptions, SessionFile, Step, StepKind,
 };
 
-use crate::config::{CommConfig, CommunicationMode, ManagerSourceEntry, manager_limits};
+use crate::config::{
+    CommConfig, CommunicationMode, ManagerProtocol, ManagerSourceEntry, manager_limits,
+};
 
 /// Build the communication operation for one test case.
 pub fn build_operation(
@@ -26,7 +28,6 @@ pub fn build_operation(
     let memory_limit_kb = u32::try_from(req.memory_limit_kb)
         .map_err(|_| format!("Invalid memory_limit_kb: {}", req.memory_limit_kb))?;
 
-    let buffer_size = crate::config::FIFO_BUFFER_SIZE;
     let mut channels = Vec::new();
     for i in 0..n {
         // Declare each channel's producer/consumer STEP ids. The manager opens
@@ -35,19 +36,16 @@ pub fn build_operation(
         // `IOTarget::Pipe` on stdio, so the worker's keep-alive scan cannot see
         // them. Without these hints the argv-opened channels get no keep-alive and
         // a peer that fails to open its end (an early exit, or an EAGAIN-failed
-        // exec under burst) strands the other side until its wall-time (the
-        // manager's is `manager_time_limit_s * exec_wall_time_multiplier`, 150s by
-        // default). The ids match the steps pushed below and hold in both modes;
+        // exec under burst) strands the other side until its wall-time
+        // (`config::manager_limits` for the manager's). The ids match the steps pushed below and hold in both modes;
         // in `redirect` they simply agree with the stdio-pipe detection.
         channels.push(Channel {
             name: format!("c{i}_to_m"),
-            buffer_size: Some(buffer_size),
             producer_step: Some(format!("run_contestant_{i}")),
             consumer_step: Some("run_manager".to_string()),
         });
         channels.push(Channel {
             name: format!("m_to_c{i}"),
-            buffer_size: Some(buffer_size),
             producer_step: Some("run_manager".to_string()),
             consumer_step: Some(format!("run_contestant_{i}")),
         });
@@ -144,28 +142,60 @@ pub fn build_operation(
         manager_argv.push(read_pipe);
     }
 
+    // A testlib interactor reads the test from the file it is given and talks
+    // to its one contestant on its own stdin and stdout.
+    let (manager_argv, manager_io) = match comm_config.manager_protocol {
+        ManagerProtocol::Cms => (
+            manager_argv,
+            IOConfig {
+                stdin: IOTarget::File {
+                    path: "input.txt".to_string(),
+                },
+                stdout: IOTarget::Inherit,
+                stderr: IOTarget::Inherit,
+            },
+        ),
+        ManagerProtocol::Testlib => {
+            let mut argv = manager_lang.run.command.clone();
+            argv.push("input.txt".to_string());
+            argv.push("tout.txt".to_string());
+            let io = IOConfig {
+                stdin: IOTarget::Pipe {
+                    name: "c0_to_m".to_string(),
+                },
+                stdout: IOTarget::Pipe {
+                    name: "m_to_c0".to_string(),
+                },
+                stderr: IOTarget::Inherit,
+            };
+            (argv, io)
+        }
+    };
+
+    let contestant_limits =
+        sandbox_config.run_limits(&contestant_lang.run, time_limit_s, memory_limit_kb);
     steps.push(Step {
         id: "run_manager".to_string(),
         kind: StepKind::Testcase,
         env_ref: "manager_env".to_string(),
         argv: manager_argv,
         conf: RunOptions {
-            resource_limits: manager_limits(sandbox_config, &manager_lang.run, comm_config),
+            resource_limits: manager_limits(
+                sandbox_config,
+                &manager_lang.run,
+                comm_config,
+                &contestant_limits,
+            ),
             wait: true,
             env_rules: vec![],
             ..Default::default()
         },
-        io: IOConfig {
-            stdin: IOTarget::File {
-                path: "input.txt".to_string(),
-            },
-            stdout: IOTarget::Inherit,
-            stderr: IOTarget::Inherit,
-        },
+        io: manager_io,
         collect: vec![],
         depends_on: all_compile_deps.clone(),
         mounts: Vec::new(),
         cache: None,
+        start_failure: None,
     });
 
     for i in 0..n {
@@ -204,11 +234,7 @@ pub fn build_operation(
             env_ref: format!("contestant_{i}"),
             argv,
             conf: RunOptions {
-                resource_limits: sandbox_config.run_limits(
-                    &contestant_lang.run,
-                    time_limit_s,
-                    memory_limit_kb,
-                ),
+                resource_limits: contestant_limits.clone(),
                 wait: true,
                 env_rules: vec![],
                 ..Default::default()
@@ -218,6 +244,7 @@ pub fn build_operation(
             depends_on: all_compile_deps.clone(),
             mounts: Vec::new(),
             cache: None,
+            start_failure: None,
         });
     }
 
@@ -232,6 +259,9 @@ pub fn build_operation(
         // resolve_inputs; `test_case_id` comes from the per-case request.
         evaluate_batch_id: req.evaluate_batch_id.clone(),
         test_case_id: Some(req.test_case_id),
+        // The manager decides the case: once it ends, the contestants still
+        // running are stopped rather than left to their wall time.
+        arbiter: Some("run_manager".to_string()),
     }])
 }
 
@@ -274,6 +304,8 @@ mod tests {
                 cache_inputs: vec!["main.cpp".to_string()],
                 outputs: vec![OutputSpec::File("solution".to_string())],
                 resource_limits: None,
+                min_process_limit: None,
+                start_failure: Default::default(),
             }),
             run: RunSpec {
                 command: vec!["./solution".to_string()],
@@ -296,6 +328,8 @@ mod tests {
                 cache_inputs: vec!["manager.cpp".to_string()],
                 outputs: vec![OutputSpec::File("manager".to_string())],
                 resource_limits: None,
+                min_process_limit: None,
+                start_failure: Default::default(),
             }),
             run: RunSpec {
                 command: vec!["./manager".to_string()],
@@ -374,6 +408,37 @@ mod tests {
                 .unwrap();
             assert_eq!(run.conf.resource_limits.process_limit, Some(64));
         }
+    }
+
+    /// A testlib interactor gets the test file and its output file as
+    /// arguments and the contestant's pipes as its own stdin and stdout.
+    #[test]
+    fn a_testlib_interactor_talks_to_its_contestant_on_stdio() {
+        let ops = build(
+            &make_req(),
+            &CommConfig {
+                manager_protocol: ManagerProtocol::Testlib,
+                ..default_comm()
+            },
+        );
+        let manager = ops[0].tasks.iter().find(|s| s.id == "run_manager").unwrap();
+        assert_eq!(manager.argv, ["./manager", "input.txt", "tout.txt"]);
+        assert!(matches!(&manager.io.stdin, IOTarget::Pipe { name } if name == "c0_to_m"));
+        assert!(matches!(&manager.io.stdout, IOTarget::Pipe { name } if name == "m_to_c0"));
+        let contestant = ops[0]
+            .tasks
+            .iter()
+            .find(|s| s.id == "run_contestant_0")
+            .unwrap();
+        assert!(matches!(&contestant.io.stdin, IOTarget::Pipe { name } if name == "m_to_c0"));
+        assert!(matches!(&contestant.io.stdout, IOTarget::Pipe { name } if name == "c0_to_m"));
+    }
+
+    #[test]
+    fn the_manager_is_the_operations_arbiter() {
+        let ops = build(&make_req(), &default_comm());
+        assert_eq!(ops[0].arbiter.as_deref(), Some("run_manager"));
+        assert!(ops[0].tasks.iter().any(|s| s.id == "run_manager"));
     }
 
     #[test]

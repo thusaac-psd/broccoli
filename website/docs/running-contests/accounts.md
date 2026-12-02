@@ -20,6 +20,18 @@ A username names one account whatever its case. `Alice` and `alice` are the
 same account, so the second cannot be created, and either spelling signs in.
 The account keeps the case it was created with for display.
 
+## Enrolling contestants in a contest
+
+To enrol existing accounts in a contest, open the contest's **Manage
+Participants** dialog and use the **CSV Roster** tab with the same CSV the
+user import read. Only its `username` column is used, so the passwords in it
+are ignored. A whole roster, up to 10,000 rows, is enrolled in one request.
+Rows that cannot be enrolled are listed by their row in the file, and the
+other rows are still enrolled: an invalid or repeated username is left out at
+preview, and a username no account has is reported once the rest are
+enrolled. The **Bulk Import** tab still takes a JSON list, which can also
+create the accounts it names.
+
 ## Self-registration
 
 Self-registration is closed on a fresh install. While it is closed, the sign-up

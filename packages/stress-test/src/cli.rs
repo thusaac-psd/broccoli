@@ -55,6 +55,9 @@ pub enum Command {
     Fault(FaultArgs),
     /// Judging throughput and per-stage latency (see website/docs/internals/performance.md).
     Perf(crate::perf::PerfArgs),
+    /// A whole contest day from a scenario's data: its problems, contests,
+    /// contestants, solution mix and arrivals, every verdict checked.
+    Workload(crate::workload::WorkloadArgs),
 }
 
 #[derive(Parser, Debug, Clone)]

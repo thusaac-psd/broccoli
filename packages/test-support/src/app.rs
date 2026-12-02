@@ -988,11 +988,12 @@ impl TestApp {
         let clock = server::clock::PlatformClock::connect(&db_url)
             .await
             .expect("read the database clock");
-        let state = AppState {
+        let state = AppState::from(server::state::AppStateInner {
             plugins,
             db: db.clone(),
             clock: clock.clone(),
             plugin_config_cache,
+            visibility_answers: Default::default(),
             config: app_config,
             mq,
             redis_client,
@@ -1017,7 +1018,7 @@ impl TestApp {
             plugin_sql,
             last_workers: Default::default(),
             shared_reads: Default::default(),
-        };
+        });
         if !options.no_workers {
             state
                 .worker_slots

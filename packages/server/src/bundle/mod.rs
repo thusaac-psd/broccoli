@@ -403,7 +403,7 @@ fn resource_settings(s: &Scope) -> Option<String> {
 /// lives now ([`restore_moved`]), and restores the rest of the row.
 ///
 /// - `plugin_config.enabled`: whether the config's plugin runs at its scope,
-///   now one `plugin_enablement` record per plugin and scope (m0027).
+///   now one `plugin_enablement` record per plugin and scope (m0028).
 const MOVED: &[(&str, &str, &str)] = &[("plugin_config", "enabled", "boolean")];
 
 /// The tables of settings a problem or contest names by id in text, with no
