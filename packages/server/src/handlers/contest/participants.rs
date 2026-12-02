@@ -525,6 +525,7 @@ pub async fn set_participant_seat(
     auth_user.require_permission(perm::CONTEST_MANAGE)?;
     let room = normalize_seat_field(payload.room.as_deref(), "room")?;
     let seat = normalize_seat_field(payload.seat.as_deref(), "seat")?;
+    find_contest(&state.db, contest_id).await?;
 
     let (cu, usr) = contest_user::Entity::find_by_id((contest_id, user_id))
         .find_also_related(user::Entity)

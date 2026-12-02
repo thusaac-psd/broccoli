@@ -10,6 +10,7 @@ import {
   parseEnrollmentRoster,
   parseSeatPlan,
   parseUserList,
+  seatsToAssign,
 } from './bulk-users.ts';
 
 test('normalizes usernames while preserving supplied passwords exactly', () => {
@@ -244,8 +245,23 @@ test('a seat plan reads username, room and seat, with or without a header', () =
     { row: 2, username: 'bob', room: 'Hall A', seat: 'A2' },
   ]);
   assert.deepEqual(parseSeatPlan('username,seat\nalice,7\n').entries, [
-    { row: 2, username: 'alice', room: null, seat: '7' },
+    { row: 2, username: 'alice', seat: '7' },
   ]);
+});
+
+test('a column the plan leaves out keeps what each contestant has', () => {
+  const plan = parseSeatPlan('username,seat\nAlice,7\nbob,\ncara,9\n');
+  assert.deepEqual(
+    seatsToAssign(plan.entries, [
+      { username: 'alice', room: 'Hall A', seat: 'A1' },
+      { username: 'bob', room: 'Hall B', seat: 'B2' },
+    ]),
+    [
+      { username: 'Alice', room: 'Hall A', seat: '7' },
+      { username: 'bob', room: 'Hall B', seat: null },
+      { username: 'cara', room: null, seat: '9' },
+    ],
+  );
 });
 
 test('the user import still refuses seat columns: a seat belongs to a contest', () => {

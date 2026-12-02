@@ -253,6 +253,7 @@ export function importBatches<T>(users: readonly T[]): T[][] {
 export interface RosterEntry {
   row: number;
   username: string;
+  /** Blank as null; left out (undefined) when the roster has no such column. */
   room?: string | null;
   seat?: string | null;
 }
@@ -308,7 +309,7 @@ function readRoster(
   const seatColumn = columns.indexOf('seat');
   const hasSeats = roomColumn >= 0 || seatColumn >= 0;
   const cell = (fields: string[], index: number) =>
-    index < 0 ? null : (fields[index] ?? '').trim() || null;
+    (fields[index] ?? '').trim() || null;
   const entries: RosterEntry[] = [];
   const skipped: SkippedRosterRow[] = [];
   const seen = new Set<string>();
@@ -326,14 +327,38 @@ function readRoster(
           ? {
               row,
               username,
-              room: cell(fields, roomColumn),
-              seat: cell(fields, seatColumn),
+              ...(roomColumn >= 0 && { room: cell(fields, roomColumn) }),
+              ...(seatColumn >= 0 && { seat: cell(fields, seatColumn) }),
             }
           : { row, username },
       );
     }
   }
   return { entries, skipped, hasSeats };
+}
+
+/**
+ * The seats to send for `entries`: a room or seat the roster has no column
+ * for keeps what the contestant has in `current` (none for one not yet
+ * enrolled), so a plan of only seats leaves the rooms alone.
+ */
+export function seatsToAssign(
+  entries: readonly RosterEntry[],
+  current: readonly {
+    username: string;
+    room?: string | null;
+    seat?: string | null;
+  }[],
+): { username: string; room: string | null; seat: string | null }[] {
+  const now = new Map(current.map((p) => [p.username.toLowerCase(), p]));
+  return entries.map((entry) => {
+    const had = now.get(entry.username.toLowerCase());
+    return {
+      username: entry.username,
+      room: entry.room === undefined ? (had?.room ?? null) : entry.room,
+      seat: entry.seat === undefined ? (had?.seat ?? null) : entry.seat,
+    };
+  });
 }
 
 /**

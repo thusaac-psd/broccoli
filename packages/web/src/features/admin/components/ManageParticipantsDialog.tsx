@@ -62,9 +62,11 @@ import {
   parseEnrollmentRoster,
   parseSeatPlan,
   type RosterEntry,
+  seatsToAssign,
 } from '@/features/user-management/lib/bulk-users';
 import { downloadUserCredentials } from '@/features/user-management/lib/user-credentials';
 import type { ManagedUserRow } from '@/features/user-management/types';
+import { downloadCsv } from '@/lib/csv';
 import { toastUnsettled, unsettledMessage } from '@/lib/idempotency-feedback';
 
 // -- Types --
@@ -1266,7 +1268,12 @@ function CsvEnrollTab({
         (e) => !missing.has(e.username.toLowerCase()),
       );
       if (preview.roster.hasSeats && toSeat.length > 0) {
-        const seats = await assignSeats(apiClient, contest.id, toSeat);
+        const seats = await assignSeats(
+          apiClient,
+          contest.id,
+          toSeat,
+          participants,
+        );
         if (seats.error || !seats.data) {
           toast.error(errorMessage(seats.error, t('admin.seats.error')));
         } else {
@@ -1405,16 +1412,11 @@ async function assignSeats(
   apiClient: ApiClient,
   contestId: number,
   entries: RosterEntry[],
+  participants: readonly ParticipantItem[],
 ) {
   return apiClient.PUT('/contests/{id}/participants/seats', {
     params: { path: { id: contestId } },
-    body: {
-      seats: entries.map((entry) => ({
-        username: entry.username,
-        room: entry.room ?? null,
-        seat: entry.seat ?? null,
-      })),
-    },
+    body: { seats: seatsToAssign(entries, participants) },
   });
 }
 
@@ -1492,6 +1494,7 @@ function SeatsTab({
       apiClient,
       contest.id,
       preview.toSeat,
+      participants,
     );
     setSubmitting(false);
     if (error || !data) {
@@ -1516,22 +1519,15 @@ function SeatsTab({
   }
 
   function downloadTemplate() {
-    const header = 'username,room,seat\n';
-    const rows = participants
-      .filter((p) => !p.is_deleted)
-      .map((p) =>
-        [p.username, p.room ?? '', p.seat ?? '']
-          .map((v) => (/[",\n]/.test(v) ? `"${v.replaceAll('"', '""')}"` : v))
-          .join(','),
-      )
-      .join('\n');
-    const blob = new Blob([header + rows + '\n'], { type: 'text/csv' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `seats-contest-${contest.id}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadCsv(
+      {
+        columns: ['username', 'room', 'seat'],
+        rows: participants
+          .filter((p) => !p.is_deleted)
+          .map((p) => [p.username, p.room ?? '', p.seat ?? '']),
+      },
+      `seats-contest-${contest.id}.csv`,
+    );
   }
 
   const reasonNote = {

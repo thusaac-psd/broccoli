@@ -3344,5 +3344,49 @@ mod participant_seats {
         let row = &list.body.as_array().unwrap()[0];
         assert!(row["seat"].is_null(), "seat leaked: {row}");
         assert!(row["room"].is_null(), "room leaked: {row}");
+
+        let res = app
+            .put_with_token(
+                &seats_route(contest_id),
+                &json!({"seats": [{"username": "seat_peek", "room": "Hall A", "seat": "A3"}]}),
+                &user,
+            )
+            .await;
+        assert_eq!(res.status, 403, "{}", res.text);
+    }
+
+    /// Seats are contest children: once the contest is soft-deleted neither
+    /// a single seat nor a seat plan can be written.
+    #[tokio::test]
+    async fn deleted_contest_rejects_seat_writes() {
+        let app = TestApp::spawn().await;
+        let admin = app
+            .create_user_with_role("seat_admin6", "pass1234", "admin")
+            .await;
+        let contest_id = create_contest_as_admin(&app, &admin, "Seats 6", true).await;
+        let uid = enroll(&app, &admin, contest_id, "seat_gone").await;
+
+        let del = app
+            .delete_with_token(&routes::contest(contest_id), &admin)
+            .await;
+        assert!(del.status < 300, "delete contest: {}", del.text);
+
+        let res = app
+            .put_with_token(
+                &seat_route(contest_id, uid),
+                &json!({"room": "Hall A", "seat": "A1"}),
+                &admin,
+            )
+            .await;
+        assert_eq!(res.status, 404, "seated in a deleted contest: {}", res.text);
+
+        let res = app
+            .put_with_token(
+                &seats_route(contest_id),
+                &json!({"seats": [{"username": "seat_gone", "room": "Hall A", "seat": "A1"}]}),
+                &admin,
+            )
+            .await;
+        assert_eq!(res.status, 404, "{}", res.text);
     }
 }

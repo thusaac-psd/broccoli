@@ -624,7 +624,7 @@
 'admin.participants.cancelSeat' = "Cancel"
 'admin.participants.seatSaveError' = "Could not save the seat."
 'admin.seats.label' = "Seat plan"
-'admin.seats.description' = "A CSV of username, room and seat, the sheet the venue gives you. Runners and printouts read these, so a contestant's balloons and prints go straight to their desk. A blank room or seat clears it; contestants the plan does not name keep theirs."
+'admin.seats.description' = "A CSV of username, room and seat from the venue's seat plan. A blank cell clears it; a column the file leaves out, and contestants it does not name, stay as they are."
 'admin.seats.placeholder' = "username,room,seat\nteam001,Hall A,A1\nteam002,Hall A,A2"
 'admin.seats.template' = "Download current seats"
 'admin.seats.coverage' = "{seated} of {total} seated"
