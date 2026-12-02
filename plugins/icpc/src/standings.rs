@@ -412,11 +412,12 @@ mod tests {
             // Team 11: two solved, penalty 40 (last at 30).
             accepted(4, 11, 100, 10),
             accepted(5, 11, 101, 30),
-            // Team 12: two solved, penalty 40 (last at 25, after a wrong try).
+            // Team 12: two solved, penalty 40: A at 15 after a wrong try
+            // (35), B at 5 after a compile error, which costs nothing.
             judged(6, 12, 100, 60_000, Verdict::TimeLimitExceeded),
             accepted(7, 12, 100, 15),
             judged(8, 12, 101, 2 * 60_000, Verdict::CompileError),
-            accepted(9, 12, 101, 25),
+            accepted(9, 12, 101, 5),
             // Team 13: two solved, penalty 40, last at 30, before it 10:
             // equal to team 11 in every respect.
             accepted(10, 13, 101, 10),
