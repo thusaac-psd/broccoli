@@ -105,6 +105,7 @@ export function scoreboardChecks({
           rankings: [],
           pagination: none,
           pinned: null,
+          list_version: 'empty',
         },
       });
     });

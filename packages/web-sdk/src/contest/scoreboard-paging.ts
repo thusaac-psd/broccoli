@@ -19,6 +19,8 @@ export interface ScoreboardPageBody<T> {
     total_pages: number;
   };
   pinned: T | null;
+  /** Names the board this page was cut from; it changes with the board. */
+  list_version: string;
 }
 
 /** The page and search a viewer asks a scoreboard for. */
@@ -38,16 +40,18 @@ export interface ScoreboardPaging {
 }
 
 /**
- * The page and search of a server-paged scoreboard. A new search starts at
- * the first page.
+ * The page and search of a server-paged scoreboard.
  */
 export function useScoreboardPaging(
   pageSize = SCOREBOARD_PAGE_SIZE,
 ): ScoreboardPaging {
   const { user } = useAuth();
-  const [page, setPage] = useState(1);
-  const [search, setSearchText] = useState('');
+  const [search, setSearch] = useState('');
   const query = useDebouncedValue(search.trim(), 300);
+  // The page belongs to the search it was chosen in: a new search starts on
+  // the first page once it is sent.
+  const [paging, setPaging] = useState({ query, page: 1 });
+  const page = paging.query === query ? paging.page : 1;
   const params = new URLSearchParams({
     page: String(page),
     per_page: String(pageSize),
@@ -56,34 +60,10 @@ export function useScoreboardPaging(
   if (user) params.set('pin', String(user.id));
   return {
     page,
-    setPage,
+    setPage: (next) => setPaging({ query, page: next }),
     search,
-    setSearch: (next) => {
-      setSearchText(next);
-      setPage(1);
-    },
+    setSearch,
     query,
     params: params.toString(),
   };
-}
-
-/**
- * Every row of a server-paged scoreboard, fetched a page at a time, in
- * board order, with the last page's body: for an export of the whole board.
- */
-export async function allScoreboardRows<
-  B extends Pick<ScoreboardPageBody<unknown>, 'pagination'>,
-  T,
->(
-  fetchPage: (params: string) => Promise<B>,
-  rowsOf: (body: B) => readonly T[],
-): Promise<{ body: B; rows: T[] }> {
-  const rows: T[] = [];
-  for (let page = 1; ; page++) {
-    const body = await fetchPage(
-      new URLSearchParams({ page: String(page), per_page: '200' }).toString(),
-    );
-    rows.push(...rowsOf(body));
-    if (page >= body.pagination.total_pages) return { body, rows };
-  }
 }

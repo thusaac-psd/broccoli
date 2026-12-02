@@ -226,7 +226,10 @@ reads four query parameters, which never reach the handler:
 
 The answer is the handler's object with `field` holding the page, plus
 `pagination` (`page`, `per_page`, `total` rows matching the search,
-`total_pages`) and `pinned` (the pinned row, or `null`). The rows keep the
+`total_pages`), `pinned` (the pinned row, or `null`) and `list_version`, which
+changes whenever the whole list does: a client that reads every page, such as
+a CSV export, checks that each page has the same `list_version`, and reads
+again from the first page when one differs. The rows keep the
 fields the handler gave them, so a rank the handler computed over the whole
 list stays right on every page and in every search. A `shared` route may not
 also declare these parameters in its `query`.

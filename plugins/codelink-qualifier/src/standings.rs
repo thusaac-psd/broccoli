@@ -138,6 +138,14 @@ impl Ranking {
             Some(_) => None,
         }
     }
+
+    /// The name a request gives it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Points => "points",
+            Self::Accepted => "accepted",
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]

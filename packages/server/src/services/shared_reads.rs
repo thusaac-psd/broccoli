@@ -91,12 +91,10 @@ pub enum Answer {
     },
     /// The answer of a listed route ([`plugin_core::manifest::RouteList`]),
     /// every viewer of the class shares, kept as JSON so each request is
-    /// served its own page of it: its status, its body, and the body's size
-    /// as JSON text.
+    /// served its own page of it.
     Listed {
         status: u16,
-        body: Arc<serde_json::Value>,
-        size: usize,
+        listed: Arc<crate::services::listed_rows::Listed>,
     },
     /// The answer depends on who asks: call the handler with the caller's
     /// full request.
@@ -125,12 +123,11 @@ impl Answer {
         }
     }
 
-    /// The listed answer of `status` and `body`.
-    pub fn listed(status: u16, body: serde_json::Value, size: usize) -> Self {
+    /// The listed answer of `status` and `listed`.
+    pub fn listed(status: u16, listed: crate::services::listed_rows::Listed) -> Self {
         Self::Listed {
             status,
-            body: Arc::new(body),
-            size,
+            listed: Arc::new(listed),
         }
     }
 
@@ -140,7 +137,7 @@ impl Answer {
             + match self {
                 Answer::Shared { body, gzip, .. } => body.len() + gzip.len(),
                 // Parsed JSON takes a few times its text's size.
-                Answer::Listed { size, .. } => size * 4,
+                Answer::Listed { listed, .. } => listed.size() * 4,
                 Answer::PerViewer => 0,
                 Answer::Refused { body, .. } => body.as_ref().map_or(0, |b| b.to_string().len()),
             }

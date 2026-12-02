@@ -20,7 +20,7 @@ use axum::{
 use plugin_core::http::{PluginHttpAuth, PluginHttpRequest, PluginHttpResponse};
 use plugin_core::manifest::RouteList;
 
-use crate::services::listed_rows::ListRequest;
+use crate::services::listed_rows::{ListRequest, Listed};
 
 use crate::services::shared_reads::{self, Answer, Unserved};
 use tracing::{info, instrument, warn};
@@ -236,8 +236,16 @@ async fn handle_plugin_request_impl(
                     }
                     if list.is_some() {
                         let (status, body) = plugin_json(&plugin_id, &handler_name, response)?;
-                        let size = body.to_string().len();
-                        return Ok(Answer::listed(status.as_u16(), body, size));
+                        // Hashing a large board is CPU work.
+                        return tokio::task::spawn_blocking(move || Listed::new(body))
+                            .await
+                            .map_err(|e| {
+                                AppError::Internal(format!("Failed to keep a listed answer: {e}"))
+                            })?
+                            .map(|listed| Answer::listed(status.as_u16(), listed))
+                            .map_err(|e| {
+                                AppError::Internal(format!("Failed to keep a listed answer: {e}"))
+                            });
                     }
                     let (status, body) = plugin_body(&plugin_id, &handler_name, response)?;
                     // Compressing and hashing a large board is CPU work.
@@ -258,14 +266,24 @@ async fn handle_plugin_request_impl(
             return Err(PluginRefusal::from_route_body(&plugin_id, status, body).into());
         }
         let answer = match (answer, &list) {
-            (Answer::Listed { status, body, .. }, Some((route_list, request))) => {
+            (Answer::Listed { status, listed }, Some((route_list, request))) => {
                 let (route_list, request) = (route_list.clone(), request.clone());
-                let page = listed_page(&plugin_id, &handler_name, &route_list, &request, &body)?;
-                tokio::task::spawn_blocking(move || Answer::shared(status, page))
-                    .await
-                    .map_err(|e| {
-                        AppError::Internal(format!("Failed to encode a shared answer: {e}"))
-                    })?
+                let (plugin, handler) = (plugin_id.clone(), handler_name.clone());
+                // Cutting, compressing and hashing a page of a large board is
+                // CPU work.
+                tokio::task::spawn_blocking(move || {
+                    listed_page(&plugin, &handler, &route_list, &request, &listed)
+                        .map(|page| Answer::shared(status, page))
+                })
+                .await
+                .map_err(|e| {
+                    AppError::Internal(format!("Failed to encode a shared answer: {e}"))
+                })??
+            }
+            // An answer kept from before the route declared or dropped its
+            // list, which lives until it is `max_age_ms` old.
+            (Answer::Listed { .. }, None) | (Answer::Shared { .. }, Some(_)) => {
+                return Err(AppError::PluginUnavailable);
             }
             (answer, _) => answer,
         };
@@ -305,7 +323,16 @@ async fn handle_plugin_request_impl(
     }
     if let Some((route_list, request)) = &list {
         let (status, body) = plugin_json(&plugin_id, &handler_name, response)?;
-        let page = listed_page(&plugin_id, &handler_name, route_list, request, &body)?;
+        let (route_list, request) = (route_list.clone(), request.clone());
+        let (plugin, handler) = (plugin_id.clone(), handler_name.clone());
+        let page = tokio::task::spawn_blocking(move || {
+            let listed = Listed::new(body).map_err(|e| {
+                AppError::Internal(format!("Failed to serialize plugin response body: {e}"))
+            })?;
+            listed_page(&plugin, &handler, &route_list, &request, &listed)
+        })
+        .await
+        .map_err(|e| AppError::Internal(format!("Failed to page a listed answer: {e}")))??;
         return Response::builder()
             .status(status)
             .header(CONTENT_TYPE, "application/json")
@@ -322,9 +349,9 @@ fn listed_page(
     handler_name: &str,
     list: &RouteList,
     request: &ListRequest,
-    body: &serde_json::Value,
+    listed: &Listed,
 ) -> Result<Vec<u8>, AppError> {
-    let page = request.page(list, body).map_err(|why| {
+    let page = request.page(list, listed).map_err(|why| {
         AppError::PluginFailed(PluginFailure::new(
             plugin_id,
             "A listed plugin route answered no list",

@@ -56,6 +56,8 @@ export interface StandingsResponse
   qualified_count: number;
   pending_submissions: number;
   problems: ProblemSlots[];
+  /** The ranking the rows are in. */
+  ranking: 'points' | 'accepted';
   /** The page's rows, in the order of the ranking asked for. */
   rows: Standing[];
   /** Available after the contest ends and all official judging finishes. */

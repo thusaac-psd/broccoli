@@ -128,6 +128,7 @@ pub fn handle_standings(
     let mut body = serde_json::to_value(standings)?;
     body["phase"] = serde_json::json!(info.phase.stage());
     body["advancement"] = serde_json::to_value(advancement)?;
+    body["ranking"] = serde_json::json!(ranking.name());
 
     Ok(PluginHttpResponse {
         status: 200,

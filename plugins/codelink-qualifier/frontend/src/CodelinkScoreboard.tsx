@@ -22,7 +22,7 @@ import type { ProblemCell, Standing, StandingsResponse } from './types';
 import { codelinkPath, useCodelinkQuery } from './useCodelinkQuery';
 
 /** How the board may be ranked: the server ranks it (`?ranking=`). */
-type RankingMode = 'points' | 'accepted';
+type RankingMode = StandingsResponse['ranking'];
 
 /** Ranking modes offered by the toggle, in display order. */
 const RANKING_MODES: readonly RankingMode[] = ['points', 'accepted'];
@@ -192,7 +192,8 @@ export function CodelinkScoreboard({ contestId, children }: Props) {
 
   const reserveIds = new Set(data.advancement?.reserve_user_ids ?? []);
   const directIds = new Set(data.advancement?.direct_user_ids ?? []);
-  const acceptedView = rankingMode === 'accepted';
+  // The columns follow the rows shown, which lag a new ranking until it loads.
+  const acceptedView = data.ranking === 'accepted';
   const statusFor = qualificationStatus(data);
 
   return (
@@ -381,149 +382,147 @@ export function CodelinkScoreboard({ contestId, children }: Props) {
           </p>
         }
       >
-          {(page) => (
-            <div className="overflow-x-auto rounded-lg border border-border">
-              <table className="w-full text-sm">
-                <caption className="sr-only">
-                  {t(
-                    acceptedView
-                      ? 'codelink-qualifier.ranking.acceptedCaption'
-                      : 'codelink-qualifier.table.caption',
-                  )}
-                </caption>
-                <thead className="bg-muted/50">
-                  <tr>
-                    {acceptedView && (
-                      <th scope="col" className="px-3 py-3 text-center">
-                        {t('codelink-qualifier.table.rank')}
-                      </th>
-                    )}
-                    <th scope="col" className="px-3 py-3 text-left">
-                      {t('codelink-qualifier.table.contestant')}
-                    </th>
-                    {!acceptedView && (
-                      <th scope="col" className="px-3 py-3 text-center">
-                        {t('codelink-qualifier.table.status')}
-                      </th>
-                    )}
+        {(page) => (
+          <div className="overflow-x-auto rounded-lg border border-border">
+            <table className="w-full text-sm">
+              <caption className="sr-only">
+                {t(
+                  acceptedView
+                    ? 'codelink-qualifier.ranking.acceptedCaption'
+                    : 'codelink-qualifier.table.caption',
+                )}
+              </caption>
+              <thead className="bg-muted/50">
+                <tr>
+                  {acceptedView && (
                     <th scope="col" className="px-3 py-3 text-center">
-                      {t(
-                        acceptedView
-                          ? 'codelink-qualifier.table.accepted'
-                          : 'codelink-qualifier.table.score',
+                      {t('codelink-qualifier.table.rank')}
+                    </th>
+                  )}
+                  <th scope="col" className="px-3 py-3 text-left">
+                    {t('codelink-qualifier.table.contestant')}
+                  </th>
+                  {!acceptedView && (
+                    <th scope="col" className="px-3 py-3 text-center">
+                      {t('codelink-qualifier.table.status')}
+                    </th>
+                  )}
+                  <th scope="col" className="px-3 py-3 text-center">
+                    {t(
+                      acceptedView
+                        ? 'codelink-qualifier.table.accepted'
+                        : 'codelink-qualifier.table.score',
+                    )}
+                  </th>
+                  {!acceptedView && (
+                    <th scope="col" className="px-3 py-3 text-center">
+                      {t('codelink-qualifier.table.time')}
+                    </th>
+                  )}
+                  {data.problems.map((p) => (
+                    <th
+                      key={p.problem_id}
+                      scope="col"
+                      className="px-3 py-3 text-center"
+                    >
+                      <div>{p.label}</div>
+                      {!acceptedView && (
+                        <div className="mt-1 text-xs font-normal text-muted-foreground">
+                          {t('codelink-qualifier.points', {
+                            points: p.points,
+                          })}
+                        </div>
                       )}
                     </th>
-                    {!acceptedView && (
-                      <th scope="col" className="px-3 py-3 text-center">
-                        {t('codelink-qualifier.table.time')}
-                      </th>
-                    )}
-                    {data.problems.map((p) => (
-                      <th
-                        key={p.problem_id}
-                        scope="col"
-                        className="px-3 py-3 text-center"
-                      >
-                        <div>{p.label}</div>
-                        {!acceptedView && (
-                          <div className="mt-1 text-xs font-normal text-muted-foreground">
-                            {t('codelink-qualifier.points', {
-                              points: p.points,
-                            })}
-                          </div>
-                        )}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {[
-                    ...(page.pinned ? [{ row: page.pinned, pinned: true }] : []),
-                    ...page.rows.map((row) => ({ row, pinned: false })),
-                  ].map(({ row, pinned }) => (
-                    <tr
-                      key={pinned ? `pinned-${row.user_id}` : row.user_id}
-                      aria-describedby={
-                        page.isViewer(row)
-                          ? page.viewerDescriptionId
-                          : undefined
-                      }
-                      className={`${
-                        page.isViewer(row) ? 'bg-primary/5' : ''
-                      } ${pinned ? 'border-b-2 border-primary/30' : ''}`}
-                    >
-                      {acceptedView && (
-                        <td className="border-b border-border px-3 py-3 text-center font-mono">
-                          {row.rank}
-                        </td>
-                      )}
-                      <th
-                        scope="row"
-                        title={row.username}
-                        className="whitespace-nowrap border-b border-border px-3 py-3 text-left font-medium"
-                      >
-                        {getUserDisplayName(row)}
-                      </th>
-                      {!acceptedView && (
-                        <td className="whitespace-nowrap border-b border-border px-3 py-3 text-center">
-                          {statusFor(row) ? (
-                            <Badge
-                              variant={
-                                statusFor(row) === 'qualified'
-                                  ? 'default'
-                                  : 'outline'
-                              }
-                            >
-                              {t(`codelink-qualifier.status.${statusFor(row)}`)}
-                            </Badge>
-                          ) : (
-                            <span
-                              aria-label={t(
-                                'codelink-qualifier.status.noVerdict',
-                              )}
-                              className="text-muted-foreground"
-                            >
-                              —
-                            </span>
-                          )}
-                        </td>
-                      )}
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {[
+                  ...(page.pinned ? [{ row: page.pinned, pinned: true }] : []),
+                  ...page.rows.map((row) => ({ row, pinned: false })),
+                ].map(({ row, pinned }) => (
+                  <tr
+                    key={pinned ? `pinned-${row.user_id}` : row.user_id}
+                    aria-describedby={
+                      page.isViewer(row) ? page.viewerDescriptionId : undefined
+                    }
+                    className={`${
+                      page.isViewer(row) ? 'bg-primary/5' : ''
+                    } ${pinned ? 'border-b-2 border-primary/30' : ''}`}
+                  >
+                    {acceptedView && (
                       <td className="border-b border-border px-3 py-3 text-center font-mono">
-                        <div className="font-semibold">
-                          {acceptedView
-                            ? row.accepted
-                            : t('codelink-qualifier.points', {
-                                points: row.score,
-                              })}
-                        </div>
-                        {!acceptedView && (
-                          <div className="mt-1 whitespace-nowrap text-xs text-muted-foreground">
-                            {t('codelink-qualifier.creditedProblems', {
-                              count: row.credited,
-                            })}
-                          </div>
+                        {row.rank}
+                      </td>
+                    )}
+                    <th
+                      scope="row"
+                      title={row.username}
+                      className="whitespace-nowrap border-b border-border px-3 py-3 text-left font-medium"
+                    >
+                      {getUserDisplayName(row)}
+                    </th>
+                    {!acceptedView && (
+                      <td className="whitespace-nowrap border-b border-border px-3 py-3 text-center">
+                        {statusFor(row) ? (
+                          <Badge
+                            variant={
+                              statusFor(row) === 'qualified'
+                                ? 'default'
+                                : 'outline'
+                            }
+                          >
+                            {t(`codelink-qualifier.status.${statusFor(row)}`)}
+                          </Badge>
+                        ) : (
+                          <span
+                            aria-label={t(
+                              'codelink-qualifier.status.noVerdict',
+                            )}
+                            className="text-muted-foreground"
+                          >
+                            —
+                          </span>
                         )}
                       </td>
+                    )}
+                    <td className="border-b border-border px-3 py-3 text-center font-mono">
+                      <div className="font-semibold">
+                        {acceptedView
+                          ? row.accepted
+                          : t('codelink-qualifier.points', {
+                              points: row.score,
+                            })}
+                      </div>
                       {!acceptedView && (
-                        <td className="border-b border-border px-3 py-3 text-center font-mono">
-                          {row.qualified_at_seconds === null
-                            ? '—'
-                            : formatTime(row.qualified_at_seconds)}
-                        </td>
+                        <div className="mt-1 whitespace-nowrap text-xs text-muted-foreground">
+                          {t('codelink-qualifier.creditedProblems', {
+                            count: row.credited,
+                          })}
+                        </div>
                       )}
-                      {data.problems.map((p) => (
-                        <Cell
-                          key={p.problem_id}
-                          cell={row.problems[String(p.problem_id)]}
-                          acceptedView={acceptedView}
-                        />
-                      ))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
+                    </td>
+                    {!acceptedView && (
+                      <td className="border-b border-border px-3 py-3 text-center font-mono">
+                        {row.qualified_at_seconds === null
+                          ? '—'
+                          : formatTime(row.qualified_at_seconds)}
+                      </td>
+                    )}
+                    {data.problems.map((p) => (
+                      <Cell
+                        key={p.problem_id}
+                        cell={row.problems[String(p.problem_id)]}
+                        acceptedView={acceptedView}
+                      />
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </ScoreboardPager>
     </div>
   );

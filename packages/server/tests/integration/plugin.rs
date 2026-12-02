@@ -1063,7 +1063,10 @@ mod listed_rows {
         assert_eq!(found.body["pagination"]["total"], 2);
         for res in [&first, &last, &found] {
             assert_eq!(res.body["calls"], 1, "one computation: {}", res.text);
+            // Every page names the one board it was cut from.
+            assert_eq!(res.body["list_version"], first.body["list_version"]);
         }
+        assert!(first.body["list_version"].is_string(), "{}", first.text);
         assert_ne!(first.headers["etag"], last.headers["etag"]);
         let etag = last.headers["etag"].to_str().unwrap().to_owned();
         let unchanged = app

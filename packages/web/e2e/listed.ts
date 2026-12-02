@@ -35,5 +35,7 @@ export function listedPage(
       total_pages: Math.ceil(matching.length / perPage),
     },
     pinned: rows.find((row) => String(row.user_id) === pin) ?? null,
+    // The host names the board's content; a mock's board is its rows.
+    list_version: String(rows.length),
   };
 }
