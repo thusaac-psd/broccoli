@@ -240,6 +240,20 @@ pub enum AppError {
 }
 
 impl AppError {
+    /// Whether it says only that the server is busy right now (a plugin call
+    /// that missed its deadline, a database that is busy or not answering,
+    /// a server shedding load), never anything about the request: the same
+    /// request may well be answered in a moment.
+    pub fn is_busy(&self) -> bool {
+        matches!(
+            self,
+            AppError::PluginUnavailable
+                | AppError::DatabaseBusy
+                | AppError::DatabaseUnavailable
+                | AppError::Overloaded { .. }
+        )
+    }
+
     fn status_and_body(self) -> (StatusCode, ErrorBody) {
         let simple = |code: HostCode, message: String| ErrorBody {
             code: code.as_str().into(),

@@ -32,7 +32,9 @@
 //! older config generation or plugin write epoch is never served: requests
 //! wait for the new one, at most [`WAIT_CAP`]. When the computation they wait
 //! for fails, every one of them is answered "busy, retry" at once rather
-//! than computing again in turn. A plugin's refusal (a client error) is not a
+//! than computing again in turn; the proxy then serves the key's last good
+//! answer in its place, marked stale, while it is within [`AGED_GRACE`] past
+//! its age ([`SharedReads::last_good`]). A plugin's refusal (a client error) is not a
 //! failure: it is the class's answer, kept and shared like any other. The answer is compressed once too, when it
 //! is computed, and served compressed to every client that accepts gzip, so
 //! a burst of thousands of viewers reloading a large board costs no
@@ -150,6 +152,8 @@ pub enum Unserved<E> {
 
 struct Cached {
     answer: Answer,
+    /// When it was computed.
+    computed: Instant,
     /// When it stops being served fresh.
     until: Instant,
     /// The plugin config cache generation it was computed in.
@@ -367,6 +371,40 @@ impl SharedReads {
         Ok(answer)
     }
 
+    /// The last shared answer of `handler` of `plugin` to `request` computed
+    /// in config generation `generation`, and its age, while it is within
+    /// [`AGED_GRACE`] past its `max_age`, whatever writes came since: what a
+    /// request whose computation failed or ran out of time is served, marked
+    /// stale, in place of "busy, retry". The key is the viewer's class, so
+    /// it is what that class was shown, only older; an answer of another
+    /// config generation (a board made private) is never served so.
+    pub fn last_good(
+        &self,
+        plugin: &str,
+        handler: &str,
+        request: &PluginHttpRequest,
+        generation: Option<u64>,
+    ) -> Option<(Answer, Duration)> {
+        let generation = generation?;
+        let slot = self
+            .lock()
+            .slots
+            .get(&key(plugin, handler, request))
+            .cloned()?;
+        let now = Instant::now();
+        let held = slot
+            .answer
+            .lock()
+            .expect("a shared read slot is never poisoned");
+        held.as_ref()
+            .filter(|c| {
+                c.generation == generation
+                    && !c.expired(now)
+                    && matches!(c.answer, Answer::Shared { .. })
+            })
+            .map(|c| (c.answer.clone(), now.saturating_duration_since(c.computed)))
+    }
+
     /// Forget `plugin`'s answers: a route of it accepted a write, or a timer
     /// of it ran, which may change what they show. A computation already running when it is
     /// forgotten is not served afterwards either.
@@ -472,6 +510,7 @@ impl SharedReads {
             .lock()
             .expect("a shared read slot is never poisoned") = Some(Cached {
             answer: answer.clone(),
+            computed: Instant::now(),
             until: Instant::now() + max_age,
             generation,
             epoch,

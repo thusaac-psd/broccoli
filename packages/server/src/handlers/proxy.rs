@@ -204,41 +204,36 @@ async fn handle_plugin_request_impl(
 
     if let Some(shared) = shared {
         let shared_request = shared_reads::shared_request(&request, &shared.query);
-        let answer = state
-            .shared_reads
-            .get_or_compute(
-                &plugin_id,
-                &handler_name,
-                &shared_request,
-                Duration::from_millis(shared.max_age_ms),
-                state.plugin_config_cache.generation(),
-                async || {
-                    let response = call(shared_request.clone()).await?;
-                    if response.per_viewer {
-                        return Ok(Answer::PerViewer);
-                    }
-                    // A refusal is the class's answer too: shared with the
-                    // requests waiting for it and kept like any answer.
-                    if StatusCode::from_u16(response.status).is_ok_and(|s| s.is_client_error()) {
-                        return Ok(Answer::Refused {
-                            status: response.status,
-                            body: response.body.map(std::sync::Arc::new),
-                        });
-                    }
-                    let (status, body) = plugin_body(&plugin_id, &handler_name, response)?;
-                    // Compressing and hashing a large board is CPU work.
-                    tokio::task::spawn_blocking(move || Answer::shared(status.as_u16(), body))
-                        .await
-                        .map_err(|e| {
-                            AppError::Internal(format!("Failed to encode a shared answer: {e}"))
-                        })
-                },
-            )
-            .await
-            .map_err(|unserved| match unserved {
-                Unserved::Failed(e) => e,
-                Unserved::LeaderFailed | Unserved::Waited => AppError::PluginUnavailable,
-            })?;
+        let (answer, stale) = shared_answer(
+            &state.shared_reads,
+            &plugin_id,
+            &handler_name,
+            &shared_request,
+            Duration::from_millis(shared.max_age_ms),
+            state.plugin_config_cache.generation(),
+            async || {
+                let response = call(shared_request.clone()).await?;
+                if response.per_viewer {
+                    return Ok(Answer::PerViewer);
+                }
+                // A refusal is the class's answer too: shared with the
+                // requests waiting for it and kept like any answer.
+                if StatusCode::from_u16(response.status).is_ok_and(|s| s.is_client_error()) {
+                    return Ok(Answer::Refused {
+                        status: response.status,
+                        body: response.body.map(std::sync::Arc::new),
+                    });
+                }
+                let (status, body) = plugin_body(&plugin_id, &handler_name, response)?;
+                // Compressing and hashing a large board is CPU work.
+                tokio::task::spawn_blocking(move || Answer::shared(status.as_u16(), body))
+                    .await
+                    .map_err(|e| {
+                        AppError::Internal(format!("Failed to encode a shared answer: {e}"))
+                    })
+            },
+        )
+        .await?;
         if let Answer::Refused { status, body } = answer {
             let body = body.map(|body| (*body).clone());
             return Err(PluginRefusal::from_route_body(&plugin_id, status, body).into());
@@ -260,7 +255,7 @@ async fn handle_plugin_request_impl(
             } else {
                 (body, etag.to_string(), false)
             };
-            return shared_response(status, bytes, encoded, &etag, header(IF_NONE_MATCH));
+            return shared_response(status, bytes, encoded, &etag, header(IF_NONE_MATCH), stale);
         }
     }
 
@@ -280,25 +275,90 @@ async fn handle_plugin_request_impl(
     plugin_answer(&plugin_id, &handler_name, response)
 }
 
+/// The header that marks a shared read's answer as stale: its computation
+/// failed or ran out of time, and the last good answer is served in its
+/// place. Its value is the answer's age in whole seconds.
+pub const STALE_HEADER: &str = "x-broccoli-stale";
+
+/// The shared answer of `handler_name` of `plugin_id` to `request`, and its
+/// age when it is stale: as [`shared_reads::SharedReads::get_or_compute`]
+/// answers, unless no answer could be had because the server is busy (the
+/// computation, this request's or the one it waited for, failed or missed
+/// its deadline). Then the last good answer of the key is served while it
+/// is within [`shared_reads::AGED_GRACE`], else the busy error. A
+/// computation that failed for any other reason answers its error.
+async fn shared_answer<F>(
+    reads: &shared_reads::SharedReads,
+    plugin_id: &str,
+    handler_name: &str,
+    request: &PluginHttpRequest,
+    max_age: Duration,
+    generation: Option<u64>,
+    compute: F,
+) -> Result<(Answer, Option<Duration>), AppError>
+where
+    F: AsyncFnOnce() -> Result<Answer, AppError>,
+{
+    let busy = match reads
+        .get_or_compute(
+            plugin_id,
+            handler_name,
+            request,
+            max_age,
+            generation,
+            compute,
+        )
+        .await
+    {
+        Ok(answer) => return Ok((answer, None)),
+        Err(Unserved::Failed(e)) if e.is_busy() => {
+            if let Some((answer, age)) =
+                reads.last_good(plugin_id, handler_name, request, generation)
+            {
+                warn!(
+                    plugin_id,
+                    handler_name,
+                    age_ms = age.as_millis() as u64,
+                    error = ?e,
+                    "A shared read could not be computed; serving its last good answer, marked stale"
+                );
+                return Ok((answer, Some(age)));
+            }
+            e
+        }
+        Err(Unserved::Failed(e)) => return Err(e),
+        Err(Unserved::LeaderFailed | Unserved::Waited) => AppError::PluginUnavailable,
+    };
+    match reads.last_good(plugin_id, handler_name, request, generation) {
+        Some((answer, age)) => Ok((answer, Some(age))),
+        None => Err(busy),
+    }
+}
+
 /// A shared read's answer: `bytes` (the body, or its gzip encoding when
 /// `gzipped`) with the entity tag of that encoding, or a bodiless 304 when
 /// the client already holds it (`if_none_match` names the tag). Every client
 /// revalidates before it reuses the answer (`no-cache`), and no cache
 /// between the server and the client keeps it (`private`): it was computed
 /// for the caller's class of viewers. An encoded answer carries its
-/// `Content-Encoding`, so the compression layer sends it as it is.
+/// `Content-Encoding`, so the compression layer sends it as it is. A stale
+/// answer (`stale` is its age) carries [`STALE_HEADER`].
 fn shared_response(
     status: u16,
     bytes: std::sync::Arc<[u8]>,
     gzipped: bool,
     etag: &str,
     if_none_match: Option<&str>,
+    stale: Option<Duration>,
 ) -> Result<Response<Body>, AppError> {
     let fresh = shared_reads::matches(if_none_match, etag);
-    let builder = Response::builder()
+    let mut builder = Response::builder()
         .header(ETAG, etag)
         .header(CACHE_CONTROL, "private, no-cache")
         .header(VARY, "Accept-Encoding");
+    if let Some(age) = stale {
+        builder = builder.header(STALE_HEADER, age.as_secs());
+    }
     let built = if fresh {
         builder.status(StatusCode::NOT_MODIFIED).body(Body::empty())
     } else {
@@ -586,6 +646,171 @@ proxy_handler!(
 #[cfg(test)]
 mod tests {
     use super::is_forwardable_header;
+
+    /// A board whose computation misses its deadline is answered with its
+    /// last good answer, marked stale, while that answer is within
+    /// `AGED_GRACE` past its age, even though writes made it out of date
+    /// for normal reads; past the grace the request is answered busy (503).
+    /// A computation that succeeds is always preferred to it.
+    #[tokio::test(start_paused = true)]
+    async fn a_board_whose_computation_misses_its_deadline_is_served_stale_within_grace_and_busy_past_it()
+     {
+        use super::{STALE_HEADER, shared_answer, shared_response};
+        use crate::error::AppError;
+        use crate::services::shared_reads::{AGED_GRACE, Answer, SharedReads, shared_request};
+        use axum::http::StatusCode;
+        use axum::response::IntoResponse;
+        use plugin_core::http::PluginHttpRequest;
+        use std::time::Duration;
+
+        let reads = SharedReads::default();
+        let request = shared_request(
+            &PluginHttpRequest {
+                method: "GET".into(),
+                path: "/contests/7/standings".into(),
+                params: Default::default(),
+                query: Default::default(),
+                headers: Default::default(),
+                body: None,
+                auth: None,
+                contest: None,
+                problem_id: None,
+                viewer: None,
+            },
+            &[],
+        );
+        let max_age = Duration::from_secs(2);
+        let read = |board: Result<&'static str, AppError>| {
+            let (reads, request) = (&reads, &request);
+            async move {
+                shared_answer(
+                    reads,
+                    "p",
+                    "standings",
+                    request,
+                    max_age,
+                    Some(0),
+                    async || board.map(|body| Answer::shared(200, body.as_bytes().to_vec())),
+                )
+                .await
+            }
+        };
+        // What a route call that missed its deadline answers.
+        let missed = || Err(AppError::PluginUnavailable);
+        let response = |served: Result<(Answer, Option<Duration>), AppError>| match served {
+            Ok((
+                Answer::Shared {
+                    status, body, etag, ..
+                },
+                stale,
+            )) => shared_response(status, body, false, &etag, None, stale).unwrap(),
+            Ok((other, _)) => panic!("not a shared answer: {other:?}"),
+            Err(e) => e.into_response(),
+        };
+
+        let good = read(Ok("good")).await;
+        assert_eq!(good.as_ref().unwrap().1, None);
+        // A judged submission makes the board out of date for normal reads.
+        reads.forget_plugin("p");
+        tokio::time::advance(Duration::from_secs(5)).await;
+
+        let stale = response(read(missed()).await);
+        assert_eq!(stale.status(), StatusCode::OK);
+        assert_eq!(stale.headers()[STALE_HEADER], "5");
+        let body = axum::body::to_bytes(stale.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert_eq!(&body[..], b"good");
+
+        // A computation that succeeds is served fresh, with no mark.
+        let fresh = response(read(Ok("fresh")).await);
+        assert_eq!(fresh.status(), StatusCode::OK);
+        assert!(fresh.headers().get(STALE_HEADER).is_none());
+
+        tokio::time::advance(max_age + AGED_GRACE).await;
+        let busy = response(read(missed()).await);
+        assert_eq!(busy.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert!(busy.headers().get(STALE_HEADER).is_none());
+    }
+
+    /// A request that waits on another's computation of its board, past the
+    /// wait's cap, is served the last good answer marked stale; one of
+    /// another config generation (a board made private) never is.
+    #[tokio::test(start_paused = true)]
+    async fn a_request_waiting_on_a_stuck_computation_is_served_stale_but_never_across_a_config_change()
+     {
+        use super::{STALE_HEADER, shared_answer, shared_response};
+        use crate::services::shared_reads::{Answer, SharedReads, WAIT_CAP, shared_request};
+        use axum::http::StatusCode;
+        use axum::response::IntoResponse;
+        use plugin_core::http::PluginHttpRequest;
+        use std::time::Duration;
+
+        let reads = SharedReads::default();
+        let request = shared_request(
+            &PluginHttpRequest {
+                method: "GET".into(),
+                path: "/contests/7/standings".into(),
+                params: Default::default(),
+                query: Default::default(),
+                headers: Default::default(),
+                body: None,
+                auth: None,
+                contest: None,
+                problem_id: None,
+                viewer: None,
+            },
+            &[],
+        );
+        let max_age = Duration::from_secs(2);
+        let read = |generation: u64, stuck: bool| {
+            let (reads, request) = (reads.clone(), request.clone());
+            tokio::spawn(async move {
+                shared_answer(
+                    &reads,
+                    "p",
+                    "standings",
+                    &request,
+                    max_age,
+                    Some(generation),
+                    async move || {
+                        if stuck {
+                            std::future::pending::<()>().await;
+                        }
+                        Ok(Answer::shared(200, b"good".to_vec()))
+                    },
+                )
+                .await
+            })
+        };
+        read(0, false).await.unwrap().unwrap();
+        reads.forget_plugin("p");
+
+        let _leader = read(0, true);
+        tokio::task::yield_now().await;
+        let waited = read(0, false).await.unwrap();
+        let (answer, stale) = waited.expect("served stale");
+        let Answer::Shared {
+            status, body, etag, ..
+        } = answer
+        else {
+            panic!("not a shared answer");
+        };
+        let response = shared_response(status, body, false, &etag, None, stale).unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response.headers()[STALE_HEADER],
+            WAIT_CAP.as_secs().to_string()
+        );
+
+        let _other_leader = read(1, true);
+        tokio::task::yield_now().await;
+        let refused = read(1, false).await.unwrap();
+        match refused {
+            Err(e) => assert_eq!(e.into_response().status(), StatusCode::SERVICE_UNAVAILABLE),
+            Ok(_) => panic!("an answer of another config generation was served"),
+        }
+    }
 
     /// A route's server error answers the host's internal error, and its
     /// body, the plugin's text, goes only to a host line about the plugin.

@@ -205,6 +205,15 @@ show. A write one of your routes accepts, such as an organizer revealing a
 frozen board, makes the server that took it compute your shared answers again
 at once; other servers catch up within `max_age_ms`.
 
+When the server is too busy to compute a shared answer in time (your handler
+misses its deadline, or the database is busy), it serves the last answer it
+computed for that class of viewers instead of `503 PLUGIN_UNAVAILABLE`, as long
+as that answer is at most `max_age_ms` plus 30 seconds old, even if a write has
+since made it out of date. Such an answer carries an `x-broccoli-stale` header
+that gives its age in seconds. It never crosses a config change: a board made
+private stops being served at once. A handler that fails for any other reason
+still answers its error.
+
 ## Errors
 
 A handler returns `Result<PluginHttpResponse, ApiError>`, and an `ApiError` is
