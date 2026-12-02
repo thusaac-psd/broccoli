@@ -75,25 +75,24 @@ pub(crate) fn standings_restriction(
 /// Every contest submission whose result is final, read off the submission
 /// row: the host's projection of its current judgement, which keeps a
 /// result that may still change at a status that is not terminal (see
-/// `SubmissionLifecycle::result_may_change`).
+/// `SubmissionLifecycle::result_may_change`). Each submission's instant is
+/// read raw, in epoch ms, with its contestant's start offset, and placed on
+/// that contestant's clock in Rust (`ContestClock::with_offset`), so the query
+/// costs the same however often the contest paused.
 #[cfg(any(target_arch = "wasm32", test))]
 fn current_submissions_sql(contest_id_placeholder: &str, user_filter: &str) -> String {
     format!(
         "SELECT s.id AS submission_id, s.user_id, s.problem_id, \
                 s.status::text AS status, s.verdict::text AS verdict, \
-                {elapsed} AS elapsed_ms \
+                {created} AS created_ms, \
+                COALESCE(cu.start_offset_seconds, 0) AS start_offset_seconds \
          FROM submission s \
-         JOIN contest c ON c.id = s.contest_id \
          LEFT JOIN contest_user cu ON cu.contest_id = s.contest_id AND cu.user_id = s.user_id \
          JOIN contest_problem cp ON cp.contest_id = s.contest_id \
           AND cp.problem_id = s.problem_id \
          WHERE s.contest_id = {contest_id_placeholder} \
            AND {standing}{user_filter}",
-        elapsed = broccoli_server_sdk::contest::participant_elapsed_ms_sql(
-            "c",
-            "cu.start_offset_seconds",
-            "s.created_at"
-        ),
+        created = broccoli_server_sdk::contest::instant_ms_sql("s.created_at"),
         standing = broccoli_server_sdk::contest::standing_result("s"),
     )
 }
@@ -723,6 +722,16 @@ mod sql_tests {
             "query should be restrictable to the visible contestant row: {sql}"
         );
     }
+
+    #[test]
+    fn the_board_query_reads_raw_instants_and_no_pauses() {
+        // The board places each instant on the contest's clock in Rust, so
+        // the query costs the same after a pause as before one.
+        let sql = current_submissions_sql("$1", "");
+        assert!(sql.contains("AS created_ms"), "{sql}");
+        assert!(!sql.contains("pauses"), "{sql}");
+        assert!(!sql.contains("JOIN contest c"), "{sql}");
+    }
 }
 
 #[cfg(any(target_arch = "wasm32", test))]
@@ -761,10 +770,15 @@ use crate::standings::{
 #[plugin_fn]
 pub fn init() -> FnResult<String> {
     let host = Host::new();
-    host.registry.register_contest_type(
+    // Penalty, the freeze and the reveal are all on the contest clock.
+    host.registry.register_contest_type_with_options(
         "icpc",
         "handle_icpc_submission",
         "handle_icpc_code_run",
+        broccoli_server_sdk::ContestTypeOptions {
+            follows_contest_clock: true,
+            ..Default::default()
+        },
     )?;
     host.log.info("ICPC contest plugin registered")?;
     Ok("ok".into())
@@ -804,6 +818,7 @@ struct SubmissionFreezeRow {
 fn submission_freeze_columns() -> String {
     use broccoli_server_sdk::contest::{elapsed_ms_sql, participant_elapsed_ms_sql};
     format!(
+        // raw-contest-time: the freeze window's fixed key in the reveal record, which a pause must not move; the cut itself reads the clock.
         "EXTRACT(EPOCH FROM c.start_time) * 1000 AS start_epoch_ms, \
          EXTRACT(EPOCH FROM (c.end_time - c.start_time)) * 1000 AS duration_ms, \
          {} AS now_elapsed_ms, \
@@ -1259,7 +1274,8 @@ fn handle_standings(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
         problem_id: i32,
         status: String,
         verdict: Option<Verdict>,
-        elapsed_ms: Option<f64>,
+        created_ms: i64,
+        start_offset_seconds: i64,
     }
     let mut p = Params::new();
     let contest_id_placeholder = p.bind(contest_id);
@@ -1271,6 +1287,11 @@ fn handle_standings(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
     let sql = current_submissions_sql(&contest_id_placeholder, &submission_user_filter);
     let current_submissions: Vec<CurrentSubmission> =
         host.db.query_with_args(&sql, &p.into_args())?;
+    // One read of the contest's clock places every submission on it.
+    let clock = match &time {
+        Some(time) => time.clock.clone(),
+        None => contest::clock(host, contest_id)?.clock,
+    };
     let standings_submissions: Vec<StandingsSubmission> = current_submissions
         .into_iter()
         .map(|row| StandingsSubmission {
@@ -1279,7 +1300,10 @@ fn handle_standings(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
             problem_id: row.problem_id,
             verdict: row.verdict,
             status: row.status,
-            elapsed_ms: row.elapsed_ms.unwrap_or(0.0).max(0.0) as i64,
+            elapsed_ms: clock
+                .with_offset(row.start_offset_seconds * 1000)
+                .elapsed_ms(row.created_ms)
+                .max(0),
         })
         .collect();
     // Freeze split: rank, solved and penalty come from the submissions made

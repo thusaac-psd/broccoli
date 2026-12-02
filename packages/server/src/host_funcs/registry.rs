@@ -129,6 +129,7 @@ fn register_contest_type_fn(
                 submission_fn: input.submission_handler.clone(),
                 code_run_fn: input.code_run_handler.clone(),
                 submission_admission: input.submission_admission,
+                follows_contest_clock: input.follows_contest_clock,
             },
         );
         tracing::info!(

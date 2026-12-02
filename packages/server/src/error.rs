@@ -110,6 +110,9 @@ pub enum AppError {
     ContestNotPaused,
     /// A pause asked for while the contest is not running.
     ContestNotRunning,
+    /// A pause asked for in a contest whose type keeps its own time and does
+    /// not follow the contest clock.
+    ContestClockUnsupported,
     NotFound(String),
     /// The record exists, but storage holds none of the content it names
     /// (`StorageError::NotFound`): the data is lost, not the record.
@@ -347,6 +350,13 @@ impl AppError {
                 simple(
                     HostCode::ContestAlreadyPaused,
                     "The contest is already paused".into(),
+                ),
+            ),
+            AppError::ContestClockUnsupported => (
+                StatusCode::CONFLICT,
+                simple(
+                    HostCode::ContestClockUnsupported,
+                    "This contest's type keeps its own time, so it cannot be paused".into(),
                 ),
             ),
             AppError::ContestNotPaused => (

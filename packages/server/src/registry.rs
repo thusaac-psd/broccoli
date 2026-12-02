@@ -50,6 +50,9 @@ pub struct ContestTypeHandlers {
     pub submission_fn: String,
     pub code_run_fn: String,
     pub submission_admission: bool,
+    /// The plugin times everything of the type on the contest clock, so the
+    /// contest may pause (`RegisterContestTypeInput::follows_contest_clock`).
+    pub follows_contest_clock: bool,
 }
 
 pub type ContestTypeRegistry = Arc<RwLock<Providers<ContestTypeHandlers>>>;
@@ -388,6 +391,7 @@ mod tests {
             submission_fn: "submit".to_string(),
             code_run_fn: "run".to_string(),
             submission_admission: false,
+            follows_contest_clock: false,
         }
     }
 

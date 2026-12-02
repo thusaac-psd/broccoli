@@ -39,5 +39,7 @@ A submission made before the pause keeps its time. A pause during the
 scoreboard freeze keeps the board frozen and moves only the end.
 
 Only a running contest can be paused, and a paused contest cannot be paused
-again. The admin API lists every pause of a contest with who paused and
+again. A contest whose type keeps its own time, such as a bracket whose games
+have their own deadlines, cannot be paused at all: the server answers that
+its type keeps its own time. The admin API lists every pause of a contest with who paused and
 resumed it and why, at `GET /api/v1/contests/{id}/pauses`.

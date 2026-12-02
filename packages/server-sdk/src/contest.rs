@@ -109,6 +109,19 @@ fn epoch_ms_sql(at: &str) -> String {
     format!("((date_part('epoch', {at}) * 1000000)::bigint / 1000)")
 }
 
+/// The SQL expression of the instant `at` in whole epoch milliseconds
+/// (`bigint`), floored as the host keeps every contest instant. A board that
+/// places many submissions on the contest's clock selects each one's
+/// `instant_ms_sql("s.created_at")`, reads [`clock`] once, and maps each with
+/// [`ContestClock::elapsed_ms`](crate::types::ContestClock::elapsed_ms): the
+/// query then costs the same however often the contest paused. Contest time
+/// never decreases as wall time passes, so an aggregate or an order over the
+/// instants (a first solve, a latest submission) is the same over the contest
+/// times: `elapsed(MIN(created_at))` is `MIN(elapsed(created_at))`.
+pub fn instant_ms_sql(at: &str) -> String {
+    epoch_ms_sql(at)
+}
+
 /// The contest time, in whole milliseconds (`float8`), of the SQL instant
 /// `at` in the contest whose row is aliased `contest`: the time since its
 /// start with its pauses taken out, exactly as

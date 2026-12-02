@@ -20,7 +20,7 @@ pub use eval::Eval;
 pub use language::Language;
 pub use logger::Logger;
 pub use operations::Operations;
-pub use registry::Registry;
+pub use registry::{ContestTypeOptions, Registry};
 pub use storage::Storage;
 pub use submissions::Submissions;
 pub use timer::Timer;
