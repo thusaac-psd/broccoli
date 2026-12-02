@@ -292,6 +292,34 @@ fn file_name(contests: &[Contest], now: chrono::DateTime<chrono::Utc>) -> String
     }
 }
 
+/// The part of `README.txt` that is the same in every archive.
+const README_LAYOUT: &str = r#"
+contests/<contest>/
+  contest.json            settings, configs and problems
+  participants.csv        the roster
+  problems.csv            label, title and folder of each problem
+  submissions.csv         every submission, as last judged
+  clarifications.jsonl    questions and announcements, with replies
+  data/*.jsonl            full records: submissions, judgements (rejudges),
+                          test results, custom runs
+  sources/<user>/<id>-<problem>/   each submission's files
+  plugins/<plugin>/       what each plugin keeps (standings, ...)
+problems/<problem>/
+  problem.json, statement.md, tests/, checker/, attachments/,
+  additional-files/, config-files/
+manifest.json             every file's size and SHA-256
+SHA256SUMS                check with: sha256sum -c SHA256SUMS
+
+.jsonl files hold one JSON record per line. Times are UTC.
+Passwords and secret plugin settings are not included.
+
+contests/<比赛>/ 下是比赛设置、选手名单、提交记录（submissions.csv）、提问与公告、
+完整评测数据（data/，含重测记录与每个测试点的结果）、选手源代码（sources/）
+以及各插件的数据（plugins/，如排行榜）。problems/<题目>/ 下是题面、测试数据、
+检查器和附件。manifest.json 与 SHA256SUMS 记录每个文件的 SHA-256，可用
+sha256sum -c SHA256SUMS 校验。时间均为 UTC。归档不含密码和插件的密钥设置。
+"#;
+
 fn readme(contests: &[Contest]) -> String {
     let mut text = String::from(
         "Broccoli contest archive / Broccoli 比赛归档\n\
@@ -306,33 +334,7 @@ fn readme(contests: &[Contest]) -> String {
             contest.row["end_time"].as_str().unwrap_or("?"),
         ));
     }
-    text.push_str(
-        "\n\
-contests/<contest>/\n\
-  contest.json            settings, configs and problems\n\
-  participants.csv        the roster\n\
-  problems.csv            label, title and folder of each problem\n\
-  submissions.csv         every submission, as last judged\n\
-  clarifications.jsonl    questions and announcements, with replies\n\
-  data/*.jsonl            full records: submissions, judgements (rejudges),\n\
-                          test results, custom runs\n\
-  sources/<user>/<id>-<problem>/   each submission's files\n\
-  plugins/<plugin>/       what each plugin keeps (standings, ...)\n\
-problems/<problem>/\n\
-  problem.json, statement.md, tests/, checker/, attachments/,\n\
-  additional-files/, config-files/\n\
-manifest.json             every file's size and SHA-256\n\
-SHA256SUMS                check with: sha256sum -c SHA256SUMS\n\
-\n\
-.jsonl files hold one JSON record per line. Times are UTC.\n\
-Passwords and secret plugin settings are not included.\n\
-\n\
-contests/<比赛>/ 下是比赛设置、选手名单、提交记录（submissions.csv）、提问与公告、\n\
-完整评测数据（data/，含重测记录与每个测试点的结果）、选手源代码（sources/）\n\
-以及各插件的数据（plugins/，如排行榜）。problems/<题目>/ 下是题面、测试数据、\n\
-检查器和附件。manifest.json 与 SHA256SUMS 记录每个文件的 SHA-256，可用\n\
-sha256sum -c SHA256SUMS 校验。时间均为 UTC。归档不含密码和插件的密钥设置。\n",
-    );
+    text.push_str(README_LAYOUT);
     text
 }
 
