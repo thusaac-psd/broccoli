@@ -236,7 +236,8 @@ export function DataTable<TData>({
         view.refreshError != null && (
           <RefreshFailedNotice retry={view.retry} className="m-3" />
         )}
-      <div className="overflow-x-auto">
+      {/* Focusable, so a keyboard can scroll a table wider than the screen. */}
+      <div className="overflow-x-auto" tabIndex={0}>
         <table className="w-full text-sm">
           <thead>
             {table.getHeaderGroups().map((headerGroup) => (

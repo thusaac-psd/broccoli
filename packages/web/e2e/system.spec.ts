@@ -49,6 +49,8 @@ for (const [locale, text] of [
       }),
     );
     await page.goto('/admin/system');
+    await page.getByRole('tab', { name: /Servers|服务器/ }).click();
     await expect(page.getByText(text)).toBeVisible();
+    await expect(page).toHaveURL(/view=servers/);
   });
 }

@@ -37,7 +37,7 @@ import {
 import { useMemo, useState } from 'react';
 import { toast } from 'sonner';
 
-import { useSystemOverview } from '@/features/system/hooks/useSystemOverview';
+import { WorkerPicker } from '@/features/system/components/WorkerPicker';
 
 import { SubmissionTestCases } from './SubmissionTestCases';
 import { testCaseDiffStatus } from './testCaseDiff';
@@ -45,8 +45,6 @@ import { testCaseDiffStatus } from './testCaseDiff';
 const NO_JUDGEMENTS: SubmissionJudgement[] = [];
 
 const PRESERVE_TARGET_WORKER = '__preserve__';
-/** The note, never a choice, that the live workers could not load. */
-const WORKERS_FAILED = '__workers-failed__';
 
 interface Props {
   submissionId: number;
@@ -69,12 +67,6 @@ export function SubmissionJudgementHistory({ submissionId }: Props) {
   const [expandedJudgementIds, setExpandedJudgementIds] = useState<Set<number>>(
     () => new Set(),
   );
-
-  // Worker list only feeds the admin worker-pin dropdown below, so only fetch
-  // (and poll) it for system admins. Without this gate the admin-only overview
-  // endpoint 403-loops for every contestant viewing a submission.
-  const overview = useSystemOverview({ enabled: canPinWorker });
-  const liveWorkers = overview.data?.workers;
 
   const judgementsQuery = useQuery({
     queryKey: submissionViewKeys.judgements(submissionId),
@@ -218,29 +210,34 @@ export function SubmissionJudgementHistory({ submissionId }: Props) {
         {canRejudge && (
           <>
             {canPinWorker && (
-              <select
-                aria-label={t('submissionDetail.workerTarget')}
-                value={targetWorkerId}
-                onChange={(event) => setTargetWorkerId(event.target.value)}
-                className="ml-auto h-8 rounded-md border bg-background px-2 text-xs"
-              >
-                <option value={PRESERVE_TARGET_WORKER}>
-                  {t('submissionDetail.workerPreserveRouting')}
-                </option>
-                <option value="">
-                  {t('submissionDetail.workerSharedPool')}
-                </option>
-                {liveWorkers?.map((worker) => (
-                  <option key={worker.id} value={worker.id}>
-                    {worker.id}
-                  </option>
-                ))}
-                {overview.isError && (
-                  <option value={WORKERS_FAILED} disabled>
-                    {t('submissionDetail.workersUnavailable')}
-                  </option>
-                )}
-              </select>
+              <WorkerPicker
+                choices={[
+                  {
+                    value: PRESERVE_TARGET_WORKER,
+                    label: t('submissionDetail.workerPreserveRouting'),
+                  },
+                  { value: '', label: t('submissionDetail.workerSharedPool') },
+                ]}
+                onPick={setTargetWorkerId}
+                trigger={
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    aria-label={t('submissionDetail.workerTarget')}
+                    className="ml-auto max-w-56 justify-between gap-1 font-normal"
+                  >
+                    <span className="truncate">
+                      {targetWorkerId === PRESERVE_TARGET_WORKER
+                        ? t('submissionDetail.workerPreserveRouting')
+                        : targetWorkerId === ''
+                          ? t('submissionDetail.workerSharedPool')
+                          : targetWorkerId}
+                    </span>
+                    <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+                  </Button>
+                }
+              />
             )}
             <Button
               size="sm"

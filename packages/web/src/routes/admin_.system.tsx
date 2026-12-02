@@ -4,20 +4,22 @@ import { SYSTEM_VIEW } from '@broccoli/web-sdk/permissions';
 import {
   Card,
   CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
   ShowMoreList,
   Skeleton,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
 } from '@broccoli/web-sdk/ui';
-import { AlertCircle, Inbox, Network, Server } from 'lucide-react';
+import { AlertCircle, Server } from 'lucide-react';
+import { useSearchParams } from 'react-router';
 
 import { PageLayout } from '@/components/PageLayout';
 import { Unauthorized } from '@/components/Unauthorized';
-import { QueueDepthList } from '@/features/system/components/QueueDepthList';
+import { QueuesTable } from '@/features/system/components/QueuesTable';
 import { ServerReadinessList } from '@/features/system/components/ServerReadinessList';
 import { SystemHealthSummary } from '@/features/system/components/SystemHealthSummary';
-import { WorkersGrid } from '@/features/system/components/WorkersGrid';
+import { WorkersTable } from '@/features/system/components/WorkersTable';
 import { useSystemOverview } from '@/features/system/hooks/useSystemOverview';
 import { pageTitle, type RouteHandle } from '@/lib/route-title';
 
@@ -29,6 +31,8 @@ const STAT_SKELETONS = [
   'parked',
   'dlq',
 ];
+
+const VIEWS = ['workers', 'queues', 'servers'] as const;
 
 export const handle: RouteHandle = pageTitle('system.title');
 
@@ -42,15 +46,21 @@ export default function AdminSystemPage() {
   const { data, isLoading, error } = useSystemOverview({
     enabled: canViewSystem,
   });
+  const [searchParams, setSearchParams] = useSearchParams();
+  const view = VIEWS.find((v) => v === searchParams.get('view')) ?? 'workers';
+  const setView = (next: string) =>
+    setSearchParams(
+      (previous) => {
+        const params = new URLSearchParams(previous);
+        params.set('view', next);
+        return params;
+      },
+      { replace: true },
+    );
 
   if (!canViewSystem) {
     return <Unauthorized />;
   }
-
-  const totalInFlight = data?.workers.reduce((s, w) => s + w.in_flight, 0) ?? 0;
-  // A worker that lacks a platform tool is live but no capacity.
-  const acceptingWorkers =
-    data?.workers.filter((w) => w.accepting_work).length ?? 0;
 
   return (
     <PageLayout
@@ -119,100 +129,81 @@ export default function AdminSystemPage() {
       {data && (
         <>
           <SystemHealthSummary
-            workersAccepting={acceptingWorkers}
-            totalInFlight={totalInFlight}
+            workersAccepting={data.workers_accepting}
+            totalInFlight={data.in_flight}
             submissionsInProgress={data.submissions_in_progress}
             submissionsQueued={data.submissions_queued}
             submissionsParked={data.submissions_parked}
             dlqUnresolved={data.dlq_unresolved_count}
           />
 
-          <div className="mt-6 grid gap-6 lg:grid-cols-3">
-            <Card className="lg:col-span-2">
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2 text-base">
-                  <Server className="h-4 w-4" />
-                  {t('system.workers.title')}
-                </CardTitle>
-                <CardDescription>
-                  {data.workers_stale
-                    ? t('system.workers.stale')
-                    : t('system.workers.description')}
-                </CardDescription>
-              </CardHeader>
-              <CardContent>
-                {data.incompatible_workers.length > 0 && (
-                  <div
-                    role="alert"
-                    className="mb-4 rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm"
-                  >
-                    <p className="flex items-center gap-2 font-medium text-destructive">
-                      <AlertCircle className="h-4 w-4" />
-                      {t('system.workers.incompatible.title')}
-                    </p>
-                    <p className="mt-1 text-muted-foreground">
-                      {t('system.workers.incompatible.hint')}
-                    </p>
-                    <ShowMoreList items={data.incompatible_workers}>
-                      {(shown) => (
-                        <ul className="mt-2 space-y-1">
-                          {shown.map((worker) => (
-                            <li key={worker.id} className="font-mono text-xs">
-                              {worker.id}:{' '}
-                              {worker.version
-                                ? t('system.workers.incompatible.version', {
-                                    version: worker.version,
-                                  })
-                                : t(
-                                    'system.workers.incompatible.unknownVersion',
-                                  )}
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-                    </ShowMoreList>
-                  </div>
+          {data.incompatible_workers.length > 0 && (
+            <div
+              role="alert"
+              className="mt-6 rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm"
+            >
+              <p className="flex items-center gap-2 font-medium text-destructive">
+                <AlertCircle className="h-4 w-4" />
+                {t('system.workers.incompatible.title')}
+              </p>
+              <p className="mt-1 text-muted-foreground">
+                {t('system.workers.incompatible.hint')}
+              </p>
+              <ShowMoreList items={data.incompatible_workers}>
+                {(shown) => (
+                  <ul className="mt-2 space-y-1">
+                    {shown.map((worker) => (
+                      <li key={worker.id} className="font-mono text-xs">
+                        {worker.id}:{' '}
+                        {worker.version
+                          ? t('system.workers.incompatible.version', {
+                              version: worker.version,
+                            })
+                          : t('system.workers.incompatible.unknownVersion')}
+                      </li>
+                    ))}
+                  </ul>
                 )}
-                <WorkersGrid
-                  workers={data.workers}
-                  stale={data.workers_stale}
-                />
-              </CardContent>
-            </Card>
+              </ShowMoreList>
+            </div>
+          )}
 
-            <Card>
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2 text-base">
-                  <Inbox className="h-4 w-4" />
-                  {t('system.queues.title')}
-                </CardTitle>
-                <CardDescription>
-                  {t('system.queues.description')}
-                </CardDescription>
-              </CardHeader>
-              <CardContent>
-                <QueueDepthList queues={data.queues} />
-              </CardContent>
-            </Card>
-
-            <Card className="lg:col-span-3">
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2 text-base">
-                  <Network className="h-4 w-4" />
-                  {t('system.servers.title')}
-                </CardTitle>
-                <CardDescription>
-                  {t('system.servers.description')}
-                </CardDescription>
-              </CardHeader>
-              <CardContent>
-                <ServerReadinessList
-                  servers={data.servers}
-                  mixed={data.servers_mixed}
-                />
-              </CardContent>
-            </Card>
-          </div>
+          <Tabs value={view} onValueChange={setView} className="mt-6">
+            <TabsList>
+              <TabsTrigger value="workers">
+                {t('system.workers.title')}
+                <span className="ml-1.5 tabular-nums text-muted-foreground">
+                  {data.workers_live}
+                </span>
+              </TabsTrigger>
+              <TabsTrigger value="queues">
+                {t('system.queues.title')}
+              </TabsTrigger>
+              <TabsTrigger value="servers">
+                {t('system.servers.title')}
+                <span className="ml-1.5 tabular-nums text-muted-foreground">
+                  {data.servers.length}
+                </span>
+              </TabsTrigger>
+            </TabsList>
+            <TabsContent value="workers" className="mt-4 space-y-2">
+              {data.workers_stale && (
+                <p className="text-sm text-amber-600">
+                  {t('system.workers.stale')}
+                </p>
+              )}
+              <WorkersTable stale={data.workers_stale} />
+            </TabsContent>
+            <TabsContent value="queues" className="mt-4">
+              <QueuesTable />
+            </TabsContent>
+            <TabsContent value="servers" className="mt-4">
+              <ServerReadinessList
+                servers={data.servers}
+                mixed={data.servers_mixed}
+              />
+            </TabsContent>
+          </Tabs>
         </>
       )}
     </PageLayout>
