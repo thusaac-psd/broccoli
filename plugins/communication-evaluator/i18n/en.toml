@@ -4,3 +4,6 @@
 
 # Communication config refusals (validate)
 'communication-evaluator.config.managerFilenameTaken' = 'Another manager source is already named “{filename}”.'
+'communication-evaluator.config.noManager' = 'The problem has no manager yet: upload the manager source in its communication settings.'
+'communication-evaluator.config.managerLanguageUnresolved' = 'The manager cannot be compiled as “{language}”: pick a language the judges offer for its source files.'
+'communication-evaluator.config.testlibOneProcess' = 'A testlib interactor talks to exactly one contestant: set the number of contestant processes to 1.'

@@ -1,0 +1,66 @@
+title = "Ping (manager killed)"
+mode = "redirect"
+processes = 1
+protocol = "cms"
+time_limit_ms = 1000
+memory_limit_kb = 262144
+manager = ["../ping/manager.cpp"]
+
+[tests]
+count = 4
+generator = "../ping/gen.py"
+args = ["kill"]
+
+[[solution]]
+file = "../ping/solutions/ok.c"
+language = "c"
+verdict = "SystemError"
+why = "correct; the manager is killed from outside in round 3: judged again, then a system error"
+
+[[solution]]
+file = "../ping/solutions/ok.cpp"
+language = "cpp"
+verdict = "SystemError"
+why = "correct; the manager is killed from outside in round 3: judged again, then a system error"
+
+[[solution]]
+file = "../ping/solutions/ok.py"
+language = "python3"
+verdict = "SystemError"
+why = "correct; the manager is killed from outside in round 3: judged again, then a system error"
+
+[[solution]]
+file = "../ping/solutions/Ok.java"
+language = "java"
+verdict = "SystemError"
+why = "correct; the manager is killed from outside in round 3: judged again, then a system error"
+
+[[solution]]
+file = "../ping/solutions/ok.kt"
+language = "kotlin"
+verdict = "SystemError"
+why = "correct; the manager is killed from outside in round 3: judged again, then a system error"
+
+[[solution]]
+file = "../ping/solutions/ok.rs"
+language = "rust"
+verdict = "SystemError"
+why = "correct; the manager is killed from outside in round 3: judged again, then a system error"
+
+[[solution]]
+file = "../ping/solutions/ok.go"
+language = "go"
+verdict = "SystemError"
+why = "correct; the manager is killed from outside in round 3: judged again, then a system error"
+
+[[solution]]
+file = "../ping/solutions/ok.js"
+language = "javascript"
+verdict = "SystemError"
+why = "correct; the manager is killed from outside in round 3: judged again, then a system error"
+
+[[solution]]
+file = "../ping/solutions/ok.pas"
+language = "pascal"
+verdict = "SystemError"
+why = "correct; the manager is killed from outside in round 3: judged again, then a system error"

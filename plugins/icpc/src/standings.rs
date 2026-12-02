@@ -81,18 +81,15 @@ pub fn compute_pending(
     pending
 }
 
-/// Whether a submission counts toward the LIVE (pre-freeze) standings - i.e. is
-/// NOT frozen. True if it was made before the freeze window, OR it belongs to the
-/// viewer themselves. A contestant always sees their own submissions un-frozen
-/// (their own row shows real verdicts); only other teams' during-freeze
-/// submissions are hidden as pending. `own_user_id` is None for anonymous /
-/// organizer views (no self-exception, though organizers aren't frozen anyway).
-pub fn counts_as_live(
-    sub: &StandingsSubmission,
-    freeze_start_ms: i64,
-    own_user_id: Option<i32>,
-) -> bool {
-    sub.elapsed_ms < freeze_start_ms || Some(sub.user_id) == own_user_id
+/// Whether a submission counts toward a board's results, rather than showing
+/// as pending: it was made before the freeze window (`freeze_start_ms`,
+/// `i64::MAX` when the board is not frozen). The viewer's own submissions are
+/// no exception, as on DOMjudge's team scoreboard: a row's results and its
+/// rank come from the same submissions, so a team with a solve inside the
+/// window never shows tied with teams on none. A team reads its own
+/// frozen-window verdicts in its submission list.
+pub fn counts_as_live(sub: &StandingsSubmission, freeze_start_ms: i64) -> bool {
+    sub.elapsed_ms < freeze_start_ms
 }
 
 /// Each team's rank on the board every viewer of it may see, keyed by user
@@ -381,28 +378,26 @@ mod tests {
     }
 
     #[test]
-    fn own_submissions_are_never_frozen() {
+    fn a_frozen_window_freezes_the_viewers_own_submissions_too() {
         let freeze_start = 240 * 60_000;
-        let during = |uid: i32| StandingsSubmission {
-            submission_id: uid,
-            user_id: uid,
+        let during = StandingsSubmission {
+            submission_id: 7,
+            user_id: 7,
             problem_id: 1,
             verdict: Some(Verdict::Accepted),
             status: "Judged".into(),
             elapsed_ms: 250 * 60_000, // inside the freeze window
         };
-        // Viewer = user 7: their own during-freeze submission stays live...
-        assert!(counts_as_live(&during(7), freeze_start, Some(7)));
-        // ...but another team's during-freeze submission is frozen.
-        assert!(!counts_as_live(&during(8), freeze_start, Some(7)));
-        // A pre-freeze submission is live for everyone.
+        // Whoever views the board, a submission inside the window is pending.
+        assert!(!counts_as_live(&during, freeze_start));
+        // A submission before the window counts.
         let pre = StandingsSubmission {
             elapsed_ms: 100 * 60_000,
-            ..during(8)
+            ..during.clone()
         };
-        assert!(counts_as_live(&pre, freeze_start, Some(7)));
-        // Anonymous / organizer viewer: no self-exception.
-        assert!(!counts_as_live(&during(7), freeze_start, None));
+        assert!(counts_as_live(&pre, freeze_start));
+        // An unfrozen board counts everything.
+        assert!(counts_as_live(&during, i64::MAX));
     }
 
     #[test]

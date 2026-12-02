@@ -5,20 +5,24 @@
 //! submission's, which stands, or the platform's, which is judged again)
 //! follows one rule whatever the evaluator.
 
-use crate::types::{ExecutionResult, SandboxStatus, TaskExecutionResult};
+use crate::types::{ExecutionResult, SandboxStatus, StartFailureFinding, TaskExecutionResult};
 
 /// How a compile step ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CompileOutcome {
     /// It compiled, or its outputs came from the cache.
     Compiled,
-    /// The compiler rejected the source and said why. The submission is at
-    /// fault: a compile error.
+    /// The compiler rejected the source and said why, or spent its whole CPU
+    /// time limit on it: the source asks more of the compiler than a compile
+    /// may take, on every attempt alike. The submission is at fault: a
+    /// compile error.
     Rejected { diagnostics: String },
     /// The compile did not get to judge the source: the sandbox failed, the
-    /// compiler was killed or timed out, it could not start (its output says
-    /// it could not create a thread or fork), or it exited non-zero without a
-    /// word. The platform is at fault and judges it again.
+    /// compiler was killed, ran out of wall-clock time while still under its
+    /// CPU limit (it waited for a CPU the host did not give it), could not
+    /// start (its output reads so by its language's signs, and the worker's
+    /// probe compile with the same toolchain failed too), or exited non-zero
+    /// without a word. The platform is at fault and judges it again.
     Fault { reason: String },
 }
 
@@ -40,8 +44,39 @@ impl CompileOutcome {
                     .to_string(),
             };
         }
+        // The compiler is the process the memory limit kills: the source asks
+        // more memory of it than a compile may take, on every attempt alike.
+        if sandbox.cg_oom_killed {
+            return Self::Rejected {
+                diagnostics: "Compilation exceeded its memory limit".to_string(),
+            };
+        }
+        match sandbox.sandbox_status {
+            SandboxStatus::TimedOut => {
+                return Self::Rejected {
+                    diagnostics: "Compilation exceeded its CPU time limit".to_string(),
+                };
+            }
+            SandboxStatus::WallTimedOut => {
+                return Self::Fault {
+                    reason: "compilation ran out of wall-clock time while under its CPU \
+                             time limit: the host did not give it a CPU"
+                        .to_string(),
+                };
+            }
+            _ => {}
+        }
         match sandbox.exit_code {
             Some(0) => Self::Compiled,
+            // The shell's "not found" and "cannot execute": the compile
+            // command never reached a compiler, so the host lacks its
+            // toolchain.
+            Some(code @ (126 | 127)) => Self::Fault {
+                reason: format!(
+                    "the compiler could not be run (exit status {code}): {}",
+                    nonempty(&sandbox.stderr).unwrap_or("no output")
+                ),
+            },
             Some(code) => {
                 // A compiler that rejects source always says why; one that
                 // ran into the machine says so in words only a failure to
@@ -52,11 +87,24 @@ impl CompileOutcome {
                             "compilation exited with status {code} without diagnostics"
                         ),
                     },
-                    Some(output) if compile_output_is_infra_fault(output) => Self::Fault {
-                        reason: format!("compilation could not run: {output}"),
-                    },
-                    Some(output) => Self::Rejected {
-                        diagnostics: output.to_string(),
+                    // Output its toolchain's signs read as a failure to
+                    // start counts only when the worker's probe, a trivial
+                    // compile with the same toolchain and limits, failed
+                    // too: otherwise the failure depends on the source.
+                    Some(output) => match &sandbox.start_failure {
+                        Some(StartFailureFinding::ProbeFailed) => Self::Fault {
+                            reason: format!("compilation could not run: {output}"),
+                        },
+                        Some(StartFailureFinding::Unchecked { reason }) => Self::Fault {
+                            reason: format!(
+                                "compilation may not have run, and the worker could not \
+                                 check ({reason}): {output}"
+                            ),
+                        },
+                        Some(StartFailureFinding::ProbeCompiled | StartFailureFinding::NoProbe)
+                        | None => Self::Rejected {
+                            diagnostics: output.to_string(),
+                        },
                     },
                 }
             }
@@ -75,6 +123,12 @@ impl CompileOutcome {
     }
 }
 
+/// POSIX signal number for SIGPIPE.
+const SIGPIPE: i32 = 13;
+
+/// POSIX signal number for SIGKILL.
+const SIGKILL: i32 = 9;
+
 /// How a run of a program ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RunOutcome {
@@ -89,6 +143,21 @@ pub enum RunOutcome {
     MemoryLimitExceeded,
     /// It exceeded its CPU or wall-time limit.
     TimedOut,
+    /// The worker stopped it because its operation's arbiter had ended
+    /// (`OperationTask::arbiter`): the arbiter's outcome decides, whatever
+    /// the program would have done next.
+    Stopped,
+    /// SIGPIPE terminated it after a channel it wrote lost its reader, which
+    /// had read what it needed ([`ExecutionResult::reader_finished`]). What decides is that reader,
+    /// not the incidental signal. A SIGPIPE of a step that writes no channel
+    /// is its own failure, [`RunOutcome::Signaled`].
+    ReaderGone,
+    /// SIGKILL with none of its limits reached and not stopped by the
+    /// worker: for a trusted program (a manager, a checker), something
+    /// outside the sandbox killed it, so what it would have done is unknown
+    /// and the platform judges it again. A submission's own program is
+    /// classified with [`RunOutcome::of_contestant`], which never gives this.
+    KilledOutside,
     /// A signal terminated it.
     Signaled(Option<i32>),
     /// It exited with this non-zero code.
@@ -101,8 +170,17 @@ impl RunOutcome {
         let sandbox = &step.sandbox_result;
         match sandbox.sandbox_status {
             SandboxStatus::InternalError => Self::SandboxFault,
+            // An OOM kill is the program's own ending, even when the stop
+            // reached it in the same pass of the keeper.
             _ if sandbox.cg_oom_killed => Self::MemoryLimitExceeded,
-            SandboxStatus::TimedOut => Self::TimedOut,
+            _ if sandbox.stopped => Self::Stopped,
+            SandboxStatus::TimedOut | SandboxStatus::WallTimedOut => Self::TimedOut,
+            SandboxStatus::Signaled
+                if sandbox.signal == Some(SIGPIPE) && sandbox.reader_finished =>
+            {
+                Self::ReaderGone
+            }
+            SandboxStatus::Signaled if sandbox.signal == Some(SIGKILL) => Self::KilledOutside,
             SandboxStatus::Signaled => Self::Signaled(sandbox.signal),
             SandboxStatus::NonZeroExit => Self::NonZeroExit(sandbox.exit_code.unwrap_or(-1)),
             SandboxStatus::Ok => Self::Exited,
@@ -112,61 +190,23 @@ impl RunOutcome {
     }
 }
 
-fn nonempty(s: &str) -> Option<&str> {
-    (!s.trim().is_empty()).then_some(s)
+impl RunOutcome {
+    /// Classify a run step of the submission's own program. Nothing outside
+    /// the sandbox kills it except the OOM killer, which reports as
+    /// `cg_oom_killed`, so a SIGKILL with none of its limits reached is the
+    /// program's own (`raise(SIGKILL)`, `kill -9 $$`): a runtime error, the
+    /// same on every attempt. [`RunOutcome::KilledOutside`] stays for the
+    /// trusted programs beside it, such as a manager or a checker.
+    pub fn of_contestant(step: &TaskExecutionResult) -> Self {
+        match Self::of(step) {
+            Self::KilledOutside => Self::Signaled(Some(SIGKILL)),
+            outcome => outcome,
+        }
+    }
 }
 
-/// Whether a **failed compile step's** captured output is the signature of an
-/// infrastructure fault rather than a genuine, diagnosable source error.
-///
-/// A real source rejection from any supported compiler (gcc/g++/javac/py_compile)
-/// names the offending construct: `error: expected ';'`, a `SyntaxError`
-/// traceback, and so on. It never reports that the toolchain itself could not
-/// start. When a compile step fails under host pressure the driver instead emits
-/// an OS/runtime fault. Observed under a Java burst: the `javac` JVM cannot spawn
-/// its helper threads and prints
-///
-/// ```text
-/// [0.028s][warning][os,thread] Failed to start thread "Unknown thread" -
-///     pthread_create failed (EAGAIN) for attributes: stacksize: 1024k ...
-/// Error occurred during initialization of VM
-/// java.lang.OutOfMemoryError: unable to create native thread: possibly out of
-///     memory or process/resource limits reached
-/// ```
-///
-/// then exits non-zero -- indistinguishable from a source `CompileError` by exit
-/// code alone, but it is transient infrastructure (per-uid `RLIMIT_NPROC` /
-/// thread exhaustion), not the contestant's fault. The C/C++ drivers show the
-/// same class of fault when they cannot fork their backend (`cannot execute
-/// 'cc1'`, `Resource temporarily unavailable`, `Cannot allocate memory`).
-///
-/// Classifying these as a terminal `CompileError` pins a permanent wrong verdict
-/// on valid code; classifying them as a retryable `SystemError` lets the server's
-/// SystemError-retry reaper requeue the judgement so it self-heals once pressure
-/// clears. Every marker below only appears when the *compiler process itself*
-/// failed to run -- none is producible by a compiler diagnosing submitted source
-/// -- so this is safe against demoting a real `CompileError` to infra on the
-/// compile path. Match is case-insensitive.
-fn compile_output_is_infra_fault(output: &str) -> bool {
-    const MARKERS: &[&str] = &[
-        // A JVM (javac is itself a Java program) that cannot create its native
-        // threads or otherwise initialize under thread/memory pressure.
-        "unable to create native thread",
-        "failed to start thread",
-        "failed to start the native thread",
-        "pthread_create failed",
-        "error occurred during initialization of vm",
-        "cannot create gc thread",
-        "insufficient memory for the java runtime environment",
-        // Native allocation / fork-exec failures shared by the C/C++ drivers and
-        // the interpreters (strerror(ENOMEM)/strerror(EAGAIN) text, driver fork).
-        "cannot allocate memory",
-        "resource temporarily unavailable",
-        "cannot fork",
-        "out of system resources",
-    ];
-    let haystack = output.to_ascii_lowercase();
-    MARKERS.iter().any(|marker| haystack.contains(marker))
+fn nonempty(s: &str) -> Option<&str> {
+    (!s.trim().is_empty()).then_some(s)
 }
 
 #[cfg(test)]
@@ -219,31 +259,62 @@ mod tests {
     #[test]
     fn a_compile_the_platform_broke_is_a_fault() {
         let silent = exited(1, "");
-        let jvm = exited(
-            1,
-            "Error occurred during initialization of VM\njava.lang.OutOfMemoryError: unable to create native thread",
-        );
-        let fork = exited(
-            1,
-            "g++: fatal error: cannot execute 'cc1': Resource temporarily unavailable",
-        );
         let internal = ExecutionResult {
             sandbox_status: SandboxStatus::InternalError,
             ..exited(1, "error: x.cpp vanished")
         };
-        let killed = ExecutionResult {
+        let starved = ExecutionResult {
             exit_code: None,
             status: "TO".into(),
-            sandbox_status: SandboxStatus::TimedOut,
+            sandbox_status: SandboxStatus::WallTimedOut,
             ..Default::default()
         };
-        for sandbox in [silent, jvm, fork, internal, killed] {
+        for sandbox in [silent, internal, starved] {
             assert!(
                 matches!(
                     CompileOutcome::of(&step(false, sandbox.clone())),
                     CompileOutcome::Fault { .. }
                 ),
                 "{sandbox:?}"
+            );
+        }
+    }
+
+    /// A compiler that spends its whole CPU time limit on a source does so on
+    /// every attempt: the source is at fault, never the platform.
+    #[test]
+    fn a_compile_out_of_cpu_time_is_the_sources_fault() {
+        let out_of_cpu = ExecutionResult {
+            exit_code: None,
+            status: "TO".into(),
+            sandbox_status: SandboxStatus::TimedOut,
+            message: "Time limit exceeded".into(),
+            ..Default::default()
+        };
+        assert!(
+            matches!(
+                CompileOutcome::of(&step(false, out_of_cpu)),
+                CompileOutcome::Rejected { .. }
+            ),
+            "a compile out of CPU time is rejected"
+        );
+    }
+
+    /// A compile command the box cannot find or run (the shell's 127 and
+    /// 126) never reached a compiler: the toolchain is missing on the host,
+    /// whatever the source.
+    #[test]
+    fn a_compiler_the_box_cannot_run_is_the_platforms_fault() {
+        for (code, stderr) in [
+            (127, "env: '/usr/bin/go': No such file or directory"),
+            (126, "env: '/usr/bin/go': Permission denied"),
+        ] {
+            assert!(
+                matches!(
+                    CompileOutcome::of(&step(false, exited(code, stderr))),
+                    CompileOutcome::Fault { .. }
+                ),
+                "exit {code}"
             );
         }
     }
@@ -258,18 +329,6 @@ mod tests {
             CompileOutcome::of(&step(true, exited(0, "warning: x"))),
             CompileOutcome::Compiled
         );
-    }
-
-    #[test]
-    fn real_diagnostics_never_read_as_a_platform_fault() {
-        for diagnostics in [
-            "main.cpp:3:5: error: 'foo' was not declared in this scope",
-            "Main.java:1: error: class, interface, enum, or record expected",
-            "  File \"main.py\", line 1\nSyntaxError: invalid syntax",
-            "main.cpp: In function 'int main()': error: cannot convert 'std::string'",
-        ] {
-            assert!(!compile_output_is_infra_fault(diagnostics), "{diagnostics}");
-        }
     }
 
     #[test]
@@ -322,5 +381,148 @@ mod tests {
             RunOutcome::of(&step(false, ExecutionResult::default())),
             RunOutcome::NotRun
         );
+        // Stopped by the worker, a run is neither its signal nor a failure.
+        let stopped = ExecutionResult {
+            stopped: true,
+            signal: Some(9),
+            ..signaled_like_sigkill()
+        };
+        assert_eq!(RunOutcome::of(&step(false, stopped)), RunOutcome::Stopped);
+        let sigpipe = ExecutionResult {
+            signal: Some(13),
+            reader_finished: true,
+            ..signaled_like_sigkill()
+        };
+        assert_eq!(
+            RunOutcome::of(&step(false, sigpipe)),
+            RunOutcome::ReaderGone
+        );
+    }
+
+    #[test]
+    fn a_sigpipe_of_a_step_whose_channel_never_lost_its_reader_is_its_own_failure() {
+        // A batch solution writes a file; a SIGPIPE comes from a pipe of its
+        // own and judges it, never a reader it has not got.
+        let sigpipe = ExecutionResult {
+            signal: Some(13),
+            ..signaled_like_sigkill()
+        };
+        assert_eq!(
+            RunOutcome::of(&step(false, sigpipe)),
+            RunOutcome::Signaled(Some(13))
+        );
+    }
+
+    #[test]
+    fn a_sigkill_no_limit_explains_was_from_outside() {
+        assert_eq!(
+            RunOutcome::of(&step(false, signaled_like_sigkill())),
+            RunOutcome::KilledOutside
+        );
+        let oom = ExecutionResult {
+            cg_oom_killed: true,
+            ..signaled_like_sigkill()
+        };
+        assert_eq!(
+            RunOutcome::of(&step(false, oom)),
+            RunOutcome::MemoryLimitExceeded
+        );
+    }
+
+    #[test]
+    fn a_contestants_sigkill_with_no_limit_reached_is_its_own() {
+        assert_eq!(
+            RunOutcome::of_contestant(&step(false, signaled_like_sigkill())),
+            RunOutcome::Signaled(Some(9))
+        );
+        let oom = ExecutionResult {
+            cg_oom_killed: true,
+            ..signaled_like_sigkill()
+        };
+        assert_eq!(
+            RunOutcome::of_contestant(&step(false, oom)),
+            RunOutcome::MemoryLimitExceeded
+        );
+    }
+
+    /// An OOM kill and the stop can land in the same pass of the keeper: the
+    /// program's own ending decides.
+    #[test]
+    fn an_oom_kill_outranks_the_stop() {
+        let both = ExecutionResult {
+            cg_oom_killed: true,
+            stopped: true,
+            ..signaled_like_sigkill()
+        };
+        assert_eq!(
+            RunOutcome::of(&step(false, both)),
+            RunOutcome::MemoryLimitExceeded
+        );
+    }
+
+    fn failed_with(found: Option<StartFailureFinding>) -> CompileOutcome {
+        let sandbox = ExecutionResult {
+            start_failure: found,
+            ..exited(1, "toolchain: cannot start")
+        };
+        CompileOutcome::of(&step(false, sandbox))
+    }
+
+    /// Output that reads as the toolchain failing to start is the platform's
+    /// fault only when the worker's probe failed too, or the worker could not
+    /// check: a probe that compiled shows the failure depends on the source.
+    #[test]
+    fn a_failure_to_start_counts_only_when_the_worker_confirmed_it() {
+        for found in [
+            StartFailureFinding::ProbeFailed,
+            StartFailureFinding::Unchecked {
+                reason: "the probe could not be run".into(),
+            },
+        ] {
+            assert!(
+                matches!(
+                    failed_with(Some(found.clone())),
+                    CompileOutcome::Fault { .. }
+                ),
+                "{found:?}"
+            );
+        }
+        for found in [
+            Some(StartFailureFinding::ProbeCompiled),
+            Some(StartFailureFinding::NoProbe),
+            None,
+        ] {
+            assert_eq!(
+                failed_with(found.clone()),
+                CompileOutcome::Rejected {
+                    diagnostics: "toolchain: cannot start".into()
+                },
+                "{found:?}"
+            );
+        }
+    }
+
+    /// The compiler (rustc, fpc, a Python byte-compile) is the process the
+    /// memory limit kills, so a source that makes it blow its memory asks
+    /// more than a compile may take, on every attempt alike.
+    #[test]
+    fn a_compile_killed_for_memory_is_rejected() {
+        let oom = ExecutionResult {
+            cg_oom_killed: true,
+            ..signaled_like_sigkill()
+        };
+        assert!(matches!(
+            CompileOutcome::of(&step(false, oom)),
+            CompileOutcome::Rejected { .. }
+        ));
+    }
+
+    fn signaled_like_sigkill() -> ExecutionResult {
+        ExecutionResult {
+            signal: Some(9),
+            status: "SG".into(),
+            sandbox_status: SandboxStatus::Signaled,
+            ..Default::default()
+        }
     }
 }

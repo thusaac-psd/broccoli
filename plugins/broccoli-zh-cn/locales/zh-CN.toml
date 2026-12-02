@@ -11,6 +11,8 @@
 'list.range' = "第 {start}–{end} 项，共 {total} 项"
 'list.previous' = "上一页"
 'list.next' = "下一页"
+'list.showMore' = "再显示 {count} 项"
+'list.showFewer' = "收起"
 
 # App
 'app.name' = "Broccoli OJ"
@@ -398,6 +400,7 @@
 
 # Ranking
 'ranking.title' = "排名"
+'ranking.exportCsv' = "导出 CSV"
 'ranking.user' = "用户"
 'ranking.solved' = "解题数"
 'ranking.score' = "分数"
@@ -603,6 +606,18 @@
 'admin.participants.tabEnrolled' = "已报名"
 'admin.participants.tabAdd' = "添加"
 'admin.participants.tabBulk' = "批量导入"
+'admin.participants.tabCsv' = "CSV 名单"
+'admin.csvEnroll.label' = "CSV 名单"
+'admin.csvEnroll.description' = "即用户导入所用的名单。只读取 username 列，账号须已存在。无法报名的行会按行号列出。"
+'admin.csvEnroll.placeholder' = "username,display_name,password\nteam001,第一队,\nteam002,第二队,"
+'admin.csvEnroll.row' = "行号"
+'admin.csvEnroll.note' = "说明"
+'admin.csvEnroll.skipped' = "跳过的行"
+'admin.csvEnroll.skippedList' = "未纳入的行"
+'admin.csvEnroll.invalid' = "用户名无效"
+'admin.csvEnroll.duplicate' = "与前面的行重复"
+'admin.csvEnroll.notFoundList' = "没有对应账号的行"
+'admin.csvEnroll.noAccount' = "没有使用此用户名的账号"
 'admin.participants.searchEnrolled' = "搜索已报名参赛者…"
 'admin.participants.searchUsers' = "搜索用户以添加…"
 'admin.participants.totalCount' = "{count} 名参赛者"
@@ -1418,6 +1433,7 @@
 'apiError.MAX_RETRIES_EXCEEDED' = "某个操作在所有重试中均失败。"
 'apiError.REDELIVERY_EXHAUSTED' = "领取该任务的每台评测机都在完成前停止了。"
 'apiError.DESERIALIZATION_ERROR' = "无法读取一条排队的消息。"
+'apiError.REJUDGE_FAILED' = "重新评测因系统错误失败，因此该提交保留原有结果。请排除原因后再次重新评测。"
 'apiError.PLUGIN_NOT_READY' = "插件尚未就绪，请稍后重试。"
 'apiError.PLUGIN_LOAD_FAILED' = "无法加载该插件。请检查插件包后重试。"
 'apiError.PLUGIN_REJECTED' = "插件拒绝了此请求。"

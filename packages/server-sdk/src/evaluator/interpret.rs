@@ -247,8 +247,10 @@ pub(crate) fn precheck_verdict(
         });
     };
     let sandbox = &exec.sandbox_result;
-    let (verdict, message) = match RunOutcome::of(exec) {
-        RunOutcome::Exited => return None,
+    let (verdict, message) = match RunOutcome::of_contestant(exec) {
+        // The checker stopped reading and has its verdict. A batch operation
+        // names no arbiter, so nothing stops its solution.
+        RunOutcome::Exited | RunOutcome::ReaderGone | RunOutcome::Stopped => return None,
         RunOutcome::NotRun => {
             return Some(TestCaseVerdict {
                 message: Some("Execution step was skipped".into()),
@@ -277,7 +279,11 @@ pub(crate) fn precheck_verdict(
                 extract_time_used(result).map_or("?".into(), |t| t.to_string())
             ),
         ),
-        RunOutcome::Signaled(_) => (Verdict::RuntimeError, sandbox.message.clone()),
+        // `of_contestant` gives no `KilledOutside`: a solution's SIGKILL with
+        // no limit reached is its own signal.
+        RunOutcome::Signaled(_) | RunOutcome::KilledOutside => {
+            (Verdict::RuntimeError, sandbox.message.clone())
+        }
         RunOutcome::NonZeroExit(code) => (Verdict::RuntimeError, format!("Exit code: {code}")),
     };
     Some(TestCaseVerdict {
@@ -404,6 +410,42 @@ mod tests {
 
     // ----- precheck_verdict: shared outcome precedence -----
 
+    /// A solution killed by SIGPIPE wrote on after its checker stopped
+    /// reading: the checker has its verdict, and it decides.
+    #[test]
+    fn precheck_leaves_a_solution_whose_reader_finished_to_the_checker() {
+        let exec = task(
+            false,
+            ExecutionResult {
+                signal: Some(13),
+                status: "SG".into(),
+                sandbox_status: SandboxStatus::Signaled,
+                reader_finished: true,
+                ..Default::default()
+            },
+        );
+        let result = op(vec![("compile", compile_ok()), ("exec", exec)]);
+        assert!(precheck_verdict(1, &result).is_none());
+    }
+
+    /// A solution writing a file has no reader to lose: SIGPIPE from a pipe
+    /// of its own is its runtime error, never a partial output judged.
+    #[test]
+    fn precheck_judges_a_sigpipe_of_a_solution_that_writes_no_channel() {
+        let exec = task(
+            false,
+            ExecutionResult {
+                signal: Some(13),
+                status: "SG".into(),
+                sandbox_status: SandboxStatus::Signaled,
+                ..Default::default()
+            },
+        );
+        let result = op(vec![("compile", compile_ok()), ("exec", exec)]);
+        let verdict = precheck_verdict(1, &result).expect("a verdict before the checker");
+        assert_eq!(verdict.verdict, Verdict::RuntimeError);
+    }
+
     #[test]
     fn precheck_passes_through_clean_exec() {
         let result = op(vec![("compile", compile_ok()), ("exec", exec_ok())]);
@@ -497,12 +539,8 @@ mod tests {
 
     #[test]
     fn precheck_compile_jvm_thread_eagain_is_system_error() {
-        // Verbatim javac output captured under an N=96/CONC=48 Java burst: the
-        // compile JVM cannot spawn its helper threads under transient per-uid
-        // RLIMIT_NPROC pressure and exits 1 WITH output -- a VM-init fault, not a
-        // source diagnostic. It must reclassify to a retryable SystemError, not the
-        // terminal CompileError that pinned ~10% of valid submissions before the
-        // signature check. This is the case the empty-diagnostics gate missed.
+        // javac's own report of a compile JVM refused its threads, which the
+        // worker's probe compile confirmed: the platform's fault, judged again.
         let compile = task(
             false,
             ExecutionResult {
@@ -515,6 +553,7 @@ mod tests {
                          java.lang.OutOfMemoryError: unable to create native thread: possibly out \
                          of memory or process/resource limits reached"
                     .into(),
+                start_failure: Some(StartFailureFinding::ProbeFailed),
                 ..Default::default()
             },
         );
@@ -524,8 +563,8 @@ mod tests {
 
     #[test]
     fn precheck_compile_gcc_fork_failure_is_system_error() {
-        // The C/C++ drivers show the same infra class when they cannot fork their
-        // backend under pressure. Must also reclassify to SystemError.
+        // A C/C++ driver that could not start its backend, confirmed by the
+        // worker's probe compile.
         let compile = task(
             false,
             ExecutionResult {
@@ -535,11 +574,33 @@ mod tests {
                 stderr: "gcc: fatal error: cannot execute 'cc1': posix_spawn: \
                          Resource temporarily unavailable\ncompilation terminated."
                     .into(),
+                start_failure: Some(StartFailureFinding::ProbeFailed),
                 ..Default::default()
             },
         );
         let v = precheck_verdict(1, &op(vec![("compile", compile)])).unwrap();
         assert_eq!(v.verdict, Verdict::SystemError);
+    }
+
+    #[test]
+    fn precheck_compile_whose_probe_compiled_is_a_compile_error() {
+        // The same report, but the worker's probe compile with the same
+        // toolchain compiled: the failure depends on the source.
+        let compile = task(
+            false,
+            ExecutionResult {
+                exit_code: Some(1),
+                status: "RE".into(),
+                sandbox_status: SandboxStatus::NonZeroExit,
+                stderr: "gcc: fatal error: cannot execute 'cc1': posix_spawn: \
+                         Resource temporarily unavailable\ncompilation terminated."
+                    .into(),
+                start_failure: Some(StartFailureFinding::ProbeCompiled),
+                ..Default::default()
+            },
+        );
+        let v = precheck_verdict(1, &op(vec![("compile", compile)])).unwrap();
+        assert_eq!(v.verdict, Verdict::CompileError);
     }
 
     #[test]
@@ -583,6 +644,26 @@ mod tests {
                 status: "SG".into(),
                 sandbox_status: SandboxStatus::Signaled,
                 message: "Caught fatal signal 11".into(),
+                ..Default::default()
+            },
+        );
+        let v = precheck_verdict(1, &op(vec![("exec", exec)])).unwrap();
+        assert_eq!(v.verdict, Verdict::RuntimeError);
+    }
+
+    /// A solution that SIGKILLs itself reached none of its limits, and only
+    /// an OOM kill reaches it from outside (as `cg_oom_killed`): the kill is
+    /// its own, and judging it again would only repeat it.
+    #[test]
+    fn precheck_a_solution_that_kills_itself_is_a_runtime_error() {
+        let exec = task(
+            false,
+            ExecutionResult {
+                exit_code: None,
+                signal: Some(9),
+                status: "SG".into(),
+                sandbox_status: SandboxStatus::Signaled,
+                message: "Caught fatal signal 9".into(),
                 ..Default::default()
             },
         );

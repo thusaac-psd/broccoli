@@ -29,6 +29,7 @@ use super::{Scenario, ScenarioContext, ScenarioOutcome};
 use crate::client::{AuthCreds, Client};
 use crate::dto::{CreateSubmissionRequest, SubmissionFileDto};
 use crate::fault::transcript::{EventKind, Severity, Transcript};
+use crate::scenarios::ScenarioSet;
 
 pub struct KillServerRecovery {
     pub server_url: String,
@@ -224,12 +225,17 @@ impl Scenario for KillServerRecovery {
         );
 
         // ---- Inject phase 1: post submissions. ----------------------------
+        // The built-in scenario's echo, printing a line: any program the
+        // server judges serves, as the verdicts are not checked.
+        let echo = ScenarioSet::builtin()
+            .echo
+            .expect("the built-in scenario declares an [echo]");
         let request = CreateSubmissionRequest {
             files: vec![SubmissionFileDto {
-                filename: "main.py".into(),
-                content: "print('hi')\n".into(),
+                filename: echo.filename.into(),
+                content: echo.source("hi\n"),
             }],
-            language: "python3".into(),
+            language: echo.language.into(),
             contest_type: None,
         };
 

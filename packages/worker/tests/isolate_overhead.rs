@@ -113,6 +113,7 @@ fn step(id: &str, env_ref: &str, argv: Vec<String>) -> Step {
         depends_on: vec![],
         cache: None,
         mounts: vec![],
+        start_failure: None,
     }
 }
 
@@ -128,6 +129,7 @@ fn operation(
         target_worker_id: None,
         evaluate_batch_id: None,
         test_case_id: None,
+        arbiter: None,
     }
 }
 
@@ -330,7 +332,6 @@ async fn fused_test_case() {
                     vec![program, checker],
                     vec![Channel {
                         name: "sol_out".into(),
-                        buffer_size: Some(8192),
                         ..Channel::default()
                     }],
                 ))

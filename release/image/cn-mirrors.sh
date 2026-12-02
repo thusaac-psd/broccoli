@@ -12,6 +12,8 @@
 #   cn_npm                        # npm, pnpm and corepack -> npmmirror
 #   cn_choose UPSTREAM MIRROR     # MIRROR when it is set and CN is on
 #   apt_install PACKAGE...        # apt-get update + install, retried
+#   fetch URL FILE                # download, failing on a stalled transfer
+#   fetch_git ARGS...             # git clone, failing on a stalled transfer
 
 # rustup reads both: the channel manifests and toolchain archives from the dist
 # server, rustup itself from the update root. rsproxy carries dated nightlies
@@ -114,6 +116,21 @@ cn_choose() {
   else
     printf '%s\n' "$1"
   fi
+}
+
+# fetch URL FILE: download URL to FILE, failing when the connection takes over
+# 30 seconds or the transfer moves under 1 KiB/s for FETCH_SPEED_TIME seconds
+# (60 by default), so the retry around it runs instead of the build hanging on
+# a route that connects and then stalls.
+fetch() {
+  curl -fsSL --connect-timeout 30 --speed-limit 1024 --speed-time "${FETCH_SPEED_TIME:-60}" \
+    -o "$2" "$1"
+}
+
+# fetch_git ARGS...: `git clone ARGS...`, failing like fetch on a stalled
+# transfer.
+fetch_git() {
+  git -c http.lowSpeedLimit=1024 -c http.lowSpeedTime="${FETCH_SPEED_TIME:-60}" clone "$@"
 }
 
 # apt_update: refresh the package lists, failing when any list did not fetch.

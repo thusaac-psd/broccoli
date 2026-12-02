@@ -305,7 +305,7 @@ pub async fn unregister_from_contest(
     tag = "Contest Participants",
     operation_id = "bulkAddParticipants",
     summary = "Bulk-add participants to a contest",
-    description = "Enrolls multiple users in a contest. Existing users are looked up by username; new users can be created with auto-generated or custom passwords. Requires `contest:manage` permission. Partial success model: missing usernames are reported in `not_found`, already-enrolled users in `already_enrolled`.",
+    description = "Enrolls multiple users in a contest. Existing users are looked up by username, up to 10,000 per request (a whole roster); up to 1,000 new users can be created with auto-generated or custom passwords. Requires `contest:manage` permission. Partial success model: missing usernames are reported in `not_found`, in request order, and already-enrolled users in `already_enrolled`.",
     params(("id" = i32, Path, description = "Contest ID")),
     request_body = BulkAddParticipantsRequest,
     responses(
@@ -421,73 +421,45 @@ pub async fn bulk_add_participants(
         }
     }
 
-    // A user can be referenced more than once (the same username listed twice,
-    // or a freshly-created user also named in `usernames`). Dedupe by user id
-    // so each user is enrolled at most once: a second insert of the same
-    // (contest_id, user_id) would raise a unique violation which, caught inside
-    // this transaction, would abort the whole batch (see the enrol loop below).
+    // A user can be referenced more than once (a freshly-created user also
+    // named in `usernames`). Dedupe by user id so each user is reported once:
+    // the statement below enrols a repeated id once, so a second mention
+    // would read as already enrolled.
     let mut seen_enroll_uids = std::collections::HashSet::new();
     users_to_enroll.retain(|user| seen_enroll_uids.insert(user.user_id));
 
-    let user_ids_to_check: Vec<i32> = users_to_enroll.iter().map(|user| user.user_id).collect();
-    let already_enrolled_ids: std::collections::HashSet<i32> = if !user_ids_to_check.is_empty() {
-        contest_user::Entity::find()
-            .filter(contest_user::Column::ContestId.eq(contest_id))
-            .filter(contest_user::Column::UserId.is_in(user_ids_to_check))
-            .select_only()
-            .column(contest_user::Column::UserId)
-            .into_tuple::<i32>()
-            .all(&txn)
-            .await?
-            .into_iter()
-            .collect()
-    } else {
-        std::collections::HashSet::new()
-    };
-
+    // Every user is enrolled in one statement, so a roster of thousands is
+    // one round trip under the contest lock. A user the statement does not
+    // return was enrolled already (before this request, or concurrently).
     let now = state.clock.now();
     let created_user_ids: std::collections::HashSet<i32> =
         created_response.iter().map(|c| c.user_id).collect();
+    let user_ids: Vec<i32> = users_to_enroll.iter().map(|user| user.user_id).collect();
+    let inserted: std::collections::HashSet<i32> = if user_ids.is_empty() {
+        std::collections::HashSet::new()
+    } else {
+        txn.query_all_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO contest_user (contest_id, user_id, registered_at) \
+             SELECT $1, u, $2 FROM unnest($3::int[]) AS u \
+             ON CONFLICT (contest_id, user_id) DO NOTHING \
+             RETURNING user_id",
+            [contest_id.into(), now.into(), user_ids.into()],
+        ))
+        .await?
+        .iter()
+        .map(|row| row.try_get::<i32>("", "user_id"))
+        .collect::<Result<_, _>>()?
+    };
 
     for user in users_to_enroll {
-        let uid = user.user_id;
-        if already_enrolled_ids.contains(&uid) {
-            if !created_user_ids.contains(&uid) {
-                already_enrolled.push(user);
-            }
+        if created_user_ids.contains(&user.user_id) {
             continue;
         }
-
-        let new_cu = contest_user::ActiveModel {
-            contest_id: Set(contest_id),
-            user_id: Set(uid),
-            registered_at: Set(now),
-        };
-        // ON CONFLICT DO NOTHING instead of catching a UniqueConstraintViolation:
-        // a caught constraint error aborts the surrounding transaction (Postgres
-        // has no implicit savepoint), so one already-enrolled user would roll the
-        // whole batch back and enrol nobody. A conflict here instead reports 0
-        // rows affected, which we classify as "already enrolled" (a user enrolled
-        // concurrently, despite the pre-check under the contest lock).
-        let inserted = contest_user::Entity::insert(new_cu)
-            .on_conflict(
-                sea_orm::sea_query::OnConflict::columns([
-                    contest_user::Column::ContestId,
-                    contest_user::Column::UserId,
-                ])
-                .do_nothing()
-                .to_owned(),
-            )
-            .exec_without_returning(&txn)
-            .await?;
-
-        if created_user_ids.contains(&uid) {
-            continue;
-        }
-        if inserted == 0 {
-            already_enrolled.push(user);
-        } else {
+        if inserted.contains(&user.user_id) {
             added.push(user);
+        } else {
+            already_enrolled.push(user);
         }
     }
 

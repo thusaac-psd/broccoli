@@ -244,11 +244,13 @@ mod tests {
                 depends_on: vec![],
                 cache: None,
                 mounts: vec![],
+                start_failure: None,
             }],
             channels: vec![],
             target_worker_id: None,
             evaluate_batch_id: None,
             test_case_id: None,
+            arbiter: None,
         }
     }
 

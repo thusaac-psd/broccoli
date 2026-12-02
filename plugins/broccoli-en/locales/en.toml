@@ -10,6 +10,8 @@
 'list.range' = "{start}–{end} of {total}"
 'list.previous' = "Previous"
 'list.next' = "Next"
+'list.showMore' = "Show {count} more"
+'list.showFewer' = "Show fewer"
 
 # App
 'app.name' = "Broccoli OJ"
@@ -397,6 +399,7 @@
 
 # Ranking
 'ranking.title' = "Ranking"
+'ranking.exportCsv' = "Export CSV"
 'ranking.user' = "User"
 'ranking.solved' = "Solved"
 'ranking.score' = "Score"
@@ -602,6 +605,18 @@
 'admin.participants.tabEnrolled' = "Enrolled"
 'admin.participants.tabAdd' = "Add"
 'admin.participants.tabBulk' = "Bulk Import"
+'admin.participants.tabCsv' = "CSV Roster"
+'admin.csvEnroll.label' = "CSV roster"
+'admin.csvEnroll.description' = "The roster the user import reads. Only the username column is used: the accounts must exist already. Rows that cannot be enrolled are listed by row."
+'admin.csvEnroll.placeholder' = "username,display_name,password\nteam001,Team One,\nteam002,Team Two,"
+'admin.csvEnroll.row' = "Row"
+'admin.csvEnroll.note' = "Note"
+'admin.csvEnroll.skipped' = "Skipped Rows"
+'admin.csvEnroll.skippedList' = "Rows Left Out"
+'admin.csvEnroll.invalid' = "Not a valid username"
+'admin.csvEnroll.duplicate' = "Repeats an earlier row"
+'admin.csvEnroll.notFoundList' = "Rows Without an Account"
+'admin.csvEnroll.noAccount' = "No account has this username"
 'admin.participants.searchEnrolled' = "Search enrolled participants..."
 'admin.participants.searchUsers' = "Search users to add..."
 'admin.participants.totalCount' = "{count, plural, one {# participant} other {# participants}}"
@@ -1417,6 +1432,7 @@
 'apiError.MAX_RETRIES_EXCEEDED' = "An operation failed on every retry it was given."
 'apiError.REDELIVERY_EXHAUSTED' = "Every worker that took this task stopped before finishing it."
 'apiError.DESERIALIZATION_ERROR' = "A queued message could not be read."
+'apiError.REJUDGE_FAILED' = "The rejudge failed with a system error, so the submission keeps its previous result. Fix the cause, then rejudge again."
 'apiError.PLUGIN_NOT_READY' = "The plugin is not ready yet. Try again in a moment."
 'apiError.PLUGIN_LOAD_FAILED' = "The plugin could not be loaded. Check its archive and try again."
 'apiError.PLUGIN_REJECTED' = "A plugin refused this request."

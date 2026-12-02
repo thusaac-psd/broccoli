@@ -3,6 +3,7 @@ use super::super::file_cacher::FileCacher;
 use super::super::models::*;
 use super::super::sandbox::{
     DirectoryOptions, DirectoryRule, ExecutionResult, RunOptions, SandboxManager, SandboxStatus,
+    Stop,
 };
 use super::super::task_cache::TaskCacheStore;
 use super::box_id::{BoxIds, next_channel_seq};
@@ -11,6 +12,7 @@ use super::paths::{
     create_fifo, platform_tool_directory_rule, resolve_step_output_src, stage_step_output_file,
     validate_outputs, validate_pipe_name,
 };
+use super::start_probe;
 use super::teardown::Leftovers;
 use super::{EnvironmentList, OperationHandler, StepMetricRecord};
 use anyhow::{Context, Result, anyhow};
@@ -260,6 +262,14 @@ impl OperationHandler {
         let mut task_results = HashMap::new();
         let mut global_success = true;
 
+        // The arbiter's end stops every step still running beside it.
+        if let Some(arbiter) = &operation.arbiter
+            && !operation.tasks.iter().any(|t| &t.id == arbiter)
+        {
+            return Err(anyhow!("the operation's arbiter '{arbiter}' names no step"));
+        }
+        let (arbiter_ended, arbiter_watch) = tokio::sync::watch::channel(false);
+
         // Channel keep-alive write fds. Each channel is a named FIFO the
         // producer step writes and the consumer step reads via a concurrent
         // `open(O_RDONLY)`, which blocks in the kernel until some writer opens
@@ -270,7 +280,9 @@ impl OperationHandler {
         // `release_channel_keepalive` when the producer resolves, which
         // delivers EOF once the consumer can receive it. The per-consumer
         // `ConsumerDone` ends the release as soon as that consumer finishes.
-        let mut channel_keepalives: HashMap<String, Vec<KeepAlive>> = HashMap::new();
+        // Each keep-alive is stored with its channel's consumer step, if known.
+        let mut channel_keepalives: HashMap<String, Vec<(KeepAlive, Option<String>)>> =
+            HashMap::new();
         let mut consumer_flags: HashMap<String, Arc<ConsumerDone>> = HashMap::new();
         if let Some(ref dir) = shared_channels_dir {
             let (producer_of, consumer_of) =
@@ -292,11 +304,14 @@ impl OperationHandler {
                     channel_keepalives
                         .entry(producer_id.clone())
                         .or_default()
-                        .push(KeepAlive {
-                            fifo_path: dir.join(&channel.name),
-                            file,
-                            consumer_done,
-                        });
+                        .push((
+                            KeepAlive {
+                                fifo_path: dir.join(&channel.name),
+                                file,
+                                consumer_done,
+                            },
+                            consumer_of.get(&channel.name).cloned(),
+                        ));
                 }
             }
         }
@@ -331,6 +346,19 @@ impl OperationHandler {
                 // producer's release routine can stop promptly.
                 let produced_keepalives = channel_keepalives.remove(task_id);
                 let own_done = consumer_flags.get(task_id).cloned();
+                let is_arbiter = operation.arbiter.as_ref() == Some(task_id);
+                // Only the steps running beside the arbiter stop when it ends:
+                // a step in a later layer starts after it and runs to its own
+                // end.
+                let beside_arbiter = operation
+                    .arbiter
+                    .as_ref()
+                    .is_some_and(|arbiter| layer.contains(arbiter));
+                let stop = if beside_arbiter && !is_arbiter {
+                    Stop::when(arbiter_watch.clone())
+                } else {
+                    Stop::never()
+                };
                 let step_future = self.execute_step_with_deps(
                     task,
                     environments,
@@ -338,15 +366,69 @@ impl OperationHandler {
                     deps_ok,
                     shared_channels_dir.as_deref(),
                     &channel_names,
+                    stop,
                 );
+                // The arbiter's end never reaches a step it stops through a
+                // channel: such a step must not read an EOF or write into an
+                // EPIPE the arbiter's exit caused, and act on it before its
+                // stop lands. So a channel from such a step to the arbiter is
+                // never cut, and a channel from the arbiter to such a step
+                // keeps its writer until that step has ended. A step that ends
+                // on its own still reaches the arbiter as usual.
+                let arbiter = operation.arbiter.as_deref();
+                let stopped_by_arbiter = |step: &str| {
+                    beside_arbiter && arbiter != Some(step) && layer.iter().any(|s| s == step)
+                };
+                let mut keepalives = Vec::new();
+                let mut never_cut = Vec::new();
+                let mut held_for_consumer = Vec::new();
+                for (keepalive, consumer) in produced_keepalives.unwrap_or_default() {
+                    match consumer.as_deref() {
+                        Some(consumer)
+                            if stopped_by_arbiter(task_id) && arbiter == Some(consumer) =>
+                        {
+                            never_cut.push(keepalive)
+                        }
+                        Some(consumer) if is_arbiter && stopped_by_arbiter(consumer) => {
+                            held_for_consumer.push(keepalive)
+                        }
+                        _ => keepalives.push(keepalive),
+                    }
+                }
+                let arbiter_ended = &arbiter_ended;
                 futures.push(async move {
-                    let result = step_future.await;
+                    // A channel whose consumer finishes while this step still
+                    // runs is cut (see `cut_channel`): this step's writes
+                    // there fail with EPIPE, as on any pipe whose reader has
+                    // gone, instead of blocking on a full pipe until its wall
+                    // time.
+                    let mut cut_any = false;
+                    tokio::pin!(step_future);
+                    let mut result = loop {
+                        tokio::select! {
+                            result = &mut step_future => break result,
+                            finished = finished_consumer(&keepalives) => {
+                                cut_channel(keepalives.swap_remove(finished));
+                                cut_any = true;
+                            }
+                            finished = finished_consumer(&held_for_consumer) => {
+                                cut_channel(held_for_consumer.swap_remove(finished));
+                                cut_any = true;
+                            }
+                        }
+                    };
+                    result.sandbox_result.reader_finished = cut_any;
+                    if is_arbiter {
+                        arbiter_ended.send_replace(true);
+                    }
                     if let Some(flag) = &own_done {
                         flag.set();
                     }
-                    if let Some(keepalives) = produced_keepalives {
-                        release_channel_keepalives(keepalives).await;
-                    }
+                    keepalives.extend(never_cut);
+                    tokio::join!(
+                        release_channel_keepalives(keepalives),
+                        join_all(held_for_consumer.into_iter().map(hold_until_consumer_ends)),
+                    );
                     result
                 });
             }
@@ -435,6 +517,7 @@ impl OperationHandler {
         Ok(layers)
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn execute_step_with_deps(
         &self,
         step: &Step,
@@ -443,6 +526,7 @@ impl OperationHandler {
         deps_ok: bool,
         shared_channels_dir: Option<&Path>,
         channel_names: &HashSet<String>,
+        stop: Stop,
     ) -> TaskExecutionResult {
         let start = std::time::Instant::now();
 
@@ -549,6 +633,7 @@ impl OperationHandler {
                 step_working_dirs,
                 shared_channels_dir,
                 channel_names,
+                stop,
             )
             .instrument(tracing::info_span!(
                 "operation_step",
@@ -616,6 +701,7 @@ impl OperationHandler {
     }
 
     #[instrument(skip(self, step, environments, shared_channels_dir, channel_names))]
+    #[allow(clippy::too_many_arguments)]
     async fn execute_step(
         &self,
         step: &Step,
@@ -623,6 +709,7 @@ impl OperationHandler {
         step_working_dirs: &HashMap<String, PathBuf>,
         shared_channels_dir: Option<&Path>,
         channel_names: &HashSet<String>,
+        stop: Stop,
     ) -> Result<TaskExecutionResult> {
         debug!(step_id = %step.id, "Executing step");
 
@@ -704,10 +791,15 @@ impl OperationHandler {
         let timed = self.timed_runs.timed();
         let executed = self
             .sandbox_manager
-            .execute(env.box_id.as_str(), step.argv.clone(), &run_opts)
+            .execute_until(
+                env.box_id.as_str(),
+                step.argv.clone(),
+                &run_opts,
+                stop.clone(),
+            )
             .await;
         drop(timed);
-        let exec_result = match executed {
+        let mut exec_result = match executed {
             Ok(result) => result,
             Err(e) => {
                 // The sandbox failed to run the step AT ALL (fork/spawn EAGAIN,
@@ -773,6 +865,20 @@ impl OperationHandler {
                 });
             }
         };
+
+        // Output that reads as the toolchain failing to start is only a
+        // candidate: the probe, compiled after the step's outputs are
+        // collected, says whether the toolchain starts at all.
+        exec_result.start_failure = start_probe::find(
+            &*self.sandbox_manager,
+            env.box_id.as_str(),
+            &env.working_dir,
+            step,
+            &exec_result,
+            &run_opts,
+            stop,
+        )
+        .await;
 
         Ok(TaskExecutionResult {
             task_id: step.id.clone(),
@@ -1066,6 +1172,64 @@ async fn release_channel_keepalive(keepalive: KeepAlive) {
     }
 }
 
+/// The index of a keep-alive in `keepalives` whose consumer has finished;
+/// pending while none has.
+async fn finished_consumer(keepalives: &[KeepAlive]) -> usize {
+    let waits: Vec<_> = keepalives
+        .iter()
+        .enumerate()
+        .filter_map(|(index, keepalive)| {
+            let done = keepalive.consumer_done.clone()?;
+            Some(Box::pin(async move {
+                while !done.wait(Duration::from_secs(3600)).await {}
+                index
+            }))
+        })
+        .collect();
+    if waits.is_empty() {
+        return std::future::pending().await;
+    }
+    futures::future::select_all(waits).await.0
+}
+
+/// Holds a channel's writer until its consumer has ended, then closes it: the
+/// consumer never reads an end of input while it runs.
+async fn hold_until_consumer_ends(keepalive: KeepAlive) {
+    if let Some(done) = keepalive.consumer_done.as_ref() {
+        while !done.wait(Duration::from_secs(3600)).await {}
+    }
+    drop(keepalive.file);
+}
+
+/// Cuts a channel whose consumer has finished while its producer still runs,
+/// so the producer sees what any pipe's writer sees once its reader has gone:
+/// the channel's path becomes `/dev/null`, so a producer that opens it only
+/// now writes to nothing instead of waiting for a reader forever, and the
+/// keep-alive (a reader too) closes, so a producer that already holds it
+/// open gets EPIPE (SIGPIPE, unless it ignores it) instead of blocking on a
+/// full pipe until its wall time.
+fn cut_channel(keepalive: KeepAlive) {
+    let fifo_path = keepalive.fifo_path;
+    let null = fifo_path.with_file_name(format!(
+        ".{}.cut",
+        fifo_path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    ));
+    let replaced = std::os::unix::fs::symlink("/dev/null", &null)
+        .and_then(|()| std::fs::rename(&null, &fifo_path));
+    if let Err(e) = replaced {
+        let _ = std::fs::remove_file(&null);
+        warn!(
+            path = %fifo_path.display(),
+            error = %e,
+            "Failed to point a cut channel at /dev/null; a producer that opens it late waits for its wall time"
+        );
+    }
+    drop(keepalive.file);
+}
+
 /// Open a keep-alive fd on a channel FIFO. `O_RDWR` is deliberate: unlike
 /// `O_RDONLY`/`O_WRONLY`, opening a FIFO read-write never blocks on the
 /// open-rendezvous, so holding this fd guarantees a concurrent consumer's
@@ -1136,6 +1300,7 @@ mod channel_keepalive_tests {
             depends_on: vec![],
             cache: None,
             mounts: vec![],
+            start_failure: None,
         }
     }
 
@@ -1298,14 +1463,12 @@ mod channel_keepalive_tests {
             // NOT override the authoritative scan result.
             Channel {
                 name: "piped".to_string(),
-                buffer_size: Some(8192),
                 producer_step: Some("someone_else".to_string()),
                 consumer_step: Some("someone_else".to_string()),
             },
             // `argv` is resolvable ONLY through the explicit declaration.
             Channel {
                 name: "argv".to_string(),
-                buffer_size: Some(8192),
                 producer_step: Some("mgr".to_string()),
                 consumer_step: Some("cons".to_string()),
             },
@@ -1720,6 +1883,7 @@ mod step_execution_tests {
             depends_on: vec![],
             cache: None,
             mounts: vec![],
+            start_failure: None,
         }
     }
 
@@ -1780,7 +1944,14 @@ mod step_execution_tests {
         );
 
         let result = handler
-            .execute_step(&step, &environments, &HashMap::new(), None, &HashSet::new())
+            .execute_step(
+                &step,
+                &environments,
+                &HashMap::new(),
+                None,
+                &HashSet::new(),
+                Stop::never(),
+            )
             .await
             .expect(
                 "a post-run collect/upload infra failure must NOT propagate as Err \

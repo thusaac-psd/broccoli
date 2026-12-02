@@ -28,16 +28,9 @@ contest_type = "icpc"
 handler = "api_standings"
 # Every viewer of one class shares one board, computed at most every two
 # seconds; a private board's contestant gets their own (the handler answers
-# `per_viewer`). On a frozen board a participant's own frozen-window results
-# come from their own row, below.
+# `per_viewer`). A frozen board freezes every row, the viewer's own too, so
+# a participant's board names no viewer.
 shared = { max_age_ms = 2000 }
-
-[[server.routes]]
-method = "GET"
-path = "/api/plugins/icpc/contests/{contest_id}/standings/own"
-contest = "{contest_id}"
-contest_type = "icpc"
-handler = "api_standings_own"
 
 [[server.routes]]
 method = "GET"

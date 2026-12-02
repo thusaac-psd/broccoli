@@ -28,11 +28,28 @@ pub fn standing_result(alias: &str) -> String {
     )
 }
 
+/// The SQL condition that the result of some submission in `scope` may
+/// still change, `scope` being a condition on submission row `s`: one does
+/// not hold its standing result yet, or a rejudge of one is running, whose
+/// judgement replaces the standing result once it is final
+/// (`submission_judgement.apply_when_final`). The rejudges are found from
+/// the waiting ones, which the host indexes, not probed per submission.
+pub fn results_may_change_in(scope: &str) -> String {
+    format!(
+        "(EXISTS (SELECT 1 FROM submission s WHERE {scope} AND NOT ({standing})) \
+          OR EXISTS (SELECT 1 FROM submission_judgement rj \
+                     JOIN submission s ON s.id = rj.submission_id \
+                     WHERE rj.apply_when_final AND {scope}))",
+        standing = standing_result("s"),
+    )
+}
+
 /// Whether a view computed from the contest's results, such as its board, may
-/// still change: the contest has not ended, or one of its submissions is
-/// still being judged (its status is not terminal), as a submission made in
-/// the last minute is after the end. A board polls while this holds; it reads
-/// the database only once the contest has ended.
+/// still change: the contest has not ended, or the result of one of its
+/// submissions may still change ([`results_may_change_in`]), as that of a
+/// submission made in the last minute, or of one rejudged, does after the end.
+/// A board polls while this holds; it reads the database only once the
+/// contest has ended.
 #[cfg(feature = "guest")]
 pub fn results_may_change(
     host: &crate::sdk::Host,
@@ -48,10 +65,8 @@ pub fn results_may_change(
     }
     let mut p = crate::db::Params::new();
     let sql = format!(
-        "SELECT EXISTS (SELECT 1 FROM submission s \
-           WHERE s.contest_id = {} AND NOT ({})) AS pending",
-        p.bind(contest_id),
-        standing_result("s"),
+        "SELECT {} AS pending",
+        results_may_change_in(&format!("s.contest_id = {}", p.bind(contest_id))),
     );
     Ok(host
         .db

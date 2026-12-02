@@ -1,0 +1,43 @@
+title = "Two Halves"
+mode = "redirect"
+processes = 2
+protocol = "cms"
+time_limit_ms = 2000
+memory_limit_kb = 262144
+manager = ["manager.cpp"]
+
+[tests]
+count = 12
+
+[[solution]]
+file = "solutions/halves.cpp"
+language = "cpp"
+verdict = "Accepted"
+score = 100.0
+why = "exchanges maxima, then counts"
+
+[[solution]]
+file = "solutions/halves.py"
+language = "python3"
+verdict = "Accepted"
+score = 100.0
+why = "exchanges maxima, then counts"
+
+[[solution]]
+file = "solutions/Halves.java"
+language = "java"
+verdict = "Accepted"
+score = 100.0
+why = "exchanges maxima, then counts"
+
+[[solution]]
+file = "solutions/second-crashes.cpp"
+language = "cpp"
+verdict = "RuntimeError"
+why = "machine 1 aborts"
+
+[[solution]]
+file = "solutions/own-maximum.cpp"
+language = "cpp"
+verdict = "WrongAnswer"
+why = "counts its own maximum instead of the larger one"

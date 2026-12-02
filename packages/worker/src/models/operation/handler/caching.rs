@@ -350,11 +350,13 @@ mod tests {
                     outputs: vec![OutputSpec::file("out.bin")],
                 }),
                 mounts: vec![],
+                start_failure: None,
             }],
             channels: vec![],
             target_worker_id: None,
             evaluate_batch_id: None,
             test_case_id: None,
+            arbiter: None,
         }
     }
 
@@ -575,11 +577,12 @@ mod tests {
             self.boxes.remove_sandbox(id).await
         }
 
-        async fn execute(
+        async fn execute_until(
             &self,
             _box_id: &str,
             _argv: Vec<String>,
             _run_options: &crate::models::operation::sandbox::RunOptions,
+            _stop: crate::models::operation::sandbox::Stop,
         ) -> Result<ExecutionResult, crate::models::operation::sandbox::error::SandboxError>
         {
             self.gate

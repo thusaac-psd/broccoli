@@ -392,6 +392,15 @@ that comes and goes does not page.
 For worker sandbox failures, first confirm the worker service is privileged and
 that the worker host uses cgroup v2.
 
+A worker container that exits at startup naming `box_id_lock_dir` needs the
+shared box-id volume: every worker container on one host mounts the same host
+directory or named volume and sets `BROCCOLI__WORKER__BOX_ID_LOCK_DIR` to where
+it is mounted (the shipped templates use the `worker_box_ids` volume at
+`/var/lib/broccoli/box-ids`). A WARN that an isolate box keeps failing to exec
+with EAGAIN, followed by SystemErrors that rejudge correctly, means something
+else on the host runs programs in the same isolate boxes: another worker
+container with its own lock directory, or an isolate test run on a worker host.
+
 ## Storage Checks
 
 The recommended (and default) backend is `object_storage`. The `database`
