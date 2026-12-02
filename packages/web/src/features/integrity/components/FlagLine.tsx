@@ -1,5 +1,5 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { Button } from '@broccoli/web-sdk/ui';
+import { Button, ShowMoreList } from '@broccoli/web-sdk/ui';
 import {
   GitCompareArrows,
   KeyRound,
@@ -13,6 +13,9 @@ import { Link } from 'react-router';
 import { type FlagKind, flagTone } from '../display';
 import type { ActivityFlag } from '../timeline-model';
 import { type ActivityUser, AddressChip, ClockTime, PersonLink } from './parts';
+
+/** IPs a concurrent-IPs flag lists before "Show N more". */
+const ROW_ADDRESSES = 4;
 
 const ICONS: Record<FlagKind, typeof Users> = {
   concurrent_addresses: MonitorSmartphone,
@@ -67,16 +70,25 @@ export function FlagLine({
             {' – '}
             <ClockTime at={new Date(flag.to).getTime()} />
           </span>
-          <span className="inline-flex flex-wrap gap-1 align-middle">
-            {flag.addresses.map((address) => (
-              <AddressChip
-                key={address}
-                address={address}
-                onSelect={onAddress}
-                active={activeAddress === address}
-              />
-            ))}
-          </span>
+          <ShowMoreList
+            items={flag.addresses}
+            limit={ROW_ADDRESSES}
+            step={40}
+            buttonClassName="h-6 px-1.5 text-xs text-muted-foreground"
+          >
+            {(shown) => (
+              <span className="inline-flex flex-wrap gap-1 align-middle">
+                {shown.map((address) => (
+                  <AddressChip
+                    key={address}
+                    address={address}
+                    onSelect={onAddress}
+                    active={activeAddress === address}
+                  />
+                ))}
+              </span>
+            )}
+          </ShowMoreList>
         </>
       );
       break;

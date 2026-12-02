@@ -48,7 +48,7 @@ and the time from the contest's start. **All history** widens the login record
 to everything kept for the account. The chips above the timeline hide logins,
 submissions or clarifications.
 
-Beside the timeline (below it on a phone), **Flagged** lists the contestant's
+Beside the timeline (above it on a phone), **Flags** lists the contestant's
 flags and **Devices** lists each session as a device, with its browser or CLI,
 how it logged in and every IP it used. A device's colour marks its entries in
 the timeline. Click an IP anywhere on the page to show only what happened

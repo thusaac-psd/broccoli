@@ -350,7 +350,7 @@ export default function ContestantActivityPage() {
                 )}
 
                 {people.some((p) => p.flags.length > 0) && (
-                  <Section title={t('integrity.leads.title')}>
+                  <Section title={t('integrity.contestant.flags')}>
                     <div className="space-y-3">
                       {people.map((p, i) =>
                         p.flags.length === 0 ? null : (

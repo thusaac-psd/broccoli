@@ -1480,6 +1480,7 @@
 'integrity.contestant.notFound' = "账号不存在"
 'integrity.contestant.notParticipant' = "非参赛选手"
 'integrity.contestant.deleted' = "已注销"
+'integrity.contestant.flags' = "标记"
 'integrity.scope.label' = "时间范围"
 'integrity.scope.contest' = "比赛前后 1 小时"
 'integrity.scope.all' = "全部记录"

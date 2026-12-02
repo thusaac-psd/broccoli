@@ -1479,6 +1479,7 @@
 'integrity.contestant.notFound' = "Account not found"
 'integrity.contestant.notParticipant' = "Not a participant"
 'integrity.contestant.deleted' = "Deleted"
+'integrity.contestant.flags' = "Flags"
 'integrity.scope.label' = "Range"
 'integrity.scope.contest' = "Contest ±1 h"
 'integrity.scope.all' = "All history"
