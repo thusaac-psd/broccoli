@@ -270,3 +270,14 @@ fn standings_report_more_direct_qualifiers_than_places() {
         })
     );
 }
+
+#[test]
+fn standings_in_an_unknown_ranking_are_refused() {
+    let host = Host::mock();
+    let mut req = request();
+    req.query.insert("ranking".into(), "time".into());
+    let refused = handle_standings(&host, &req).unwrap_err();
+    let response = refused.into_response();
+    assert_eq!(response.status, 400);
+    assert_eq!(response.body.unwrap()["code"], "UNKNOWN_RANKING");
+}

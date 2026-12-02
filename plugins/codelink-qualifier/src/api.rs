@@ -2,7 +2,8 @@ use broccoli_server_sdk::prelude::*;
 use serde::Deserialize;
 
 use crate::config::{ContestConfig, ProblemConfig};
-use crate::standings::{Participant, Problem, Submission, SubmissionRow, calculate};
+use crate::refusal::Refusal;
+use crate::standings::{Participant, Problem, Ranking, Submission, SubmissionRow, calculate};
 
 pub fn handle_contest_info(
     host: &Host,
@@ -97,6 +98,14 @@ pub fn handle_standings(
     req: &PluginHttpRequest,
 ) -> Result<PluginHttpResponse, ApiError> {
     let (contest_id, info, config) = load_context(host, req)?;
+    let Some(ranking) = Ranking::named(req.query.get("ranking").map(String::as_str)) else {
+        return Err(PluginHttpResponse::refuse(
+            400,
+            Refusal::UnknownRanking,
+            "The ranking must be `points` or `accepted`",
+        )
+        .into());
+    };
 
     let problems = load_problems(host, contest_id)?;
 
@@ -113,7 +122,8 @@ pub fn handle_standings(
         .db
         .query_with_args(include_str!("submissions.sql"), &[contest_id])?;
     let submissions: Vec<Submission> = rows.into_iter().map(Submission::from).collect();
-    let standings = calculate(participants, problems, submissions, &config)?;
+    let mut standings = calculate(participants, problems, submissions, &config)?;
+    standings.rank_by(ranking);
     let advancement = standings.advancement(info.phase.has_ended());
     let mut body = serde_json::to_value(standings)?;
     body["phase"] = serde_json::json!(info.phase.stage());
