@@ -1107,6 +1107,7 @@ impl E2eTestApp {
                 metrics: None,
                 redis_client: None,
                 worker_slots: worker_slots.clone(),
+                stored_blobs: Default::default(),
                 plugin_config_cache: plugin_config_cache.clone(),
                 judging_sessions: judging_sessions.clone(),
                 live: live.clone(),

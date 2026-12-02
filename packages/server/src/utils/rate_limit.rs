@@ -45,3 +45,26 @@ pub async fn admit_clarification(mq: &mq::Mq, user_id: i32) -> Result<(), AppErr
     )
     .await
 }
+
+/// Issues one user's browser may send per minute, repeats that only fold
+/// included, so no loop in a page drives unbounded writes.
+pub const CLIENT_ISSUES_PER_MINUTE: u64 = 60;
+
+/// Technical problems one user may report per minute. Reports have their own
+/// window, so a page that floods crashes never spends a user's report.
+pub const REPORTS_PER_MINUTE: u64 = 5;
+
+/// Admit one issue `user_id`'s browser sends (`report` if the user reported
+/// it themselves), or refuse it with `RATE_LIMITED` past
+/// [`CLIENT_ISSUES_PER_MINUTE`] or [`REPORTS_PER_MINUTE`].
+pub async fn admit_client_issue(mq: &mq::Mq, user_id: i32, report: bool) -> Result<(), AppError> {
+    let (key, limit) = if report {
+        (format!("client-report:user:{user_id}"), REPORTS_PER_MINUTE)
+    } else {
+        (
+            format!("client-issue:user:{user_id}"),
+            CLIENT_ISSUES_PER_MINUTE,
+        )
+    };
+    window_quota::admit(mq, &key, limit, WINDOW).await
+}

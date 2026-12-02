@@ -36,6 +36,9 @@ pub struct HostFunctionSystemDeps {
     pub redis_client: Option<Arc<redis::Client>>,
     /// Task slots of the live workers; sizes the judging fan-out.
     pub worker_slots: crate::dispatcher::fanout::WorkerSlots,
+    /// The blobs this server has stored, shared by every operation it
+    /// publishes.
+    pub stored_blobs: crate::services::operation_batch::StoredBlobs,
     pub plugin_config_cache: crate::services::plugin_config_cache::PluginConfigCache,
     /// The detached judging sessions running on this server.
     pub judging_sessions: crate::services::judging_sessions::JudgingSessions,
@@ -96,6 +99,8 @@ pub struct OperationHostDeps {
     /// The live workers: an operation is published only while one takes
     /// work.
     pub worker_slots: crate::dispatcher::fanout::WorkerSlots,
+    /// Large inline files already uploaded, so each is uploaded once.
+    pub stored_blobs: crate::services::operation_batch::StoredBlobs,
 }
 
 impl OperationHostDeps {
@@ -196,6 +201,7 @@ impl HostFunctionSystemDeps {
             judgement: None,
             dispatch: None,
             worker_slots: self.worker_slots.clone(),
+            stored_blobs: self.stored_blobs.clone(),
         }
     }
 }
