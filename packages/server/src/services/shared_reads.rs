@@ -32,7 +32,9 @@
 //! older config generation or plugin write epoch is never served: requests
 //! wait for the new one, at most [`WAIT_CAP`]. When the computation they wait
 //! for fails, every one of them is answered "busy, retry" at once rather
-//! than computing again in turn. A plugin's refusal (a client error) is not a
+//! than computing again in turn; the proxy then serves the key's last good
+//! answer in its place, marked stale, while it is within [`AGED_GRACE`] past
+//! its age ([`SharedReads::last_good`]). A plugin's refusal (a client error) is not a
 //! failure: it is the class's answer, kept and shared like any other. The answer is compressed once too, when it
 //! is computed, and served compressed to every client that accepts gzip, so
 //! a burst of thousands of viewers reloading a large board costs no
@@ -160,13 +162,27 @@ pub enum Unserved<E> {
     Failed(E),
     /// The computation this request waited for failed: it is answered the
     /// same "busy, retry" instead of computing again behind the others.
-    LeaderFailed,
+    /// `busy` tells whether that computation failed only because the server
+    /// was busy ([`Failure::busy`]).
+    LeaderFailed { busy: bool },
     /// The computation this request waited for ran past [`WAIT_CAP`].
     Waited,
 }
 
+/// What a failed computation says about the server's load.
+pub trait Failure {
+    /// Whether the computation failed only because the server was busy (it
+    /// missed its deadline, or the database was busy or unreachable), never
+    /// because of the work it was asked to do.
+    fn busy(&self) -> bool;
+}
+
 struct Cached {
     answer: Answer,
+    /// When its computation began: it shows the plugin's data as of then.
+    computed: Instant,
+    /// How long it is served fresh after it was stored.
+    max_age: Duration,
     /// When it stops being served fresh.
     until: Instant,
     /// The plugin config cache generation it was computed in.
@@ -194,8 +210,9 @@ impl Cached {
 struct SlotState {
     answer: std::sync::Mutex<Option<Cached>>,
     computing: tokio::sync::Mutex<()>,
-    /// Computations finished, and whether the last of them failed.
-    outcome: std::sync::Mutex<(u64, bool)>,
+    /// Computations finished, and whether the last of them failed
+    /// (`Some`), only because the server was busy (`Some(true)`).
+    outcome: std::sync::Mutex<(u64, Option<bool>)>,
     /// When it was last asked for, on the cache's clock of requests.
     last_used: AtomicU64,
 }
@@ -241,7 +258,9 @@ impl SlotState {
             .0
     }
 
-    fn finish(&self, failed: bool) {
+    /// Count a finished computation: `failed` is `None` when it succeeded,
+    /// else whether it failed only because the server was busy.
+    fn finish(&self, failed: Option<bool>) {
         let mut outcome = self
             .outcome
             .lock()
@@ -249,14 +268,14 @@ impl SlotState {
         *outcome = (outcome.0 + 1, failed);
     }
 
-    /// Whether a computation finished after `seen` of them had, and the last
-    /// one failed.
-    fn failed_since(&self, seen: u64) -> bool {
+    /// When a computation finished after `seen` of them had and the last one
+    /// failed: whether it failed only because the server was busy.
+    fn failed_since(&self, seen: u64) -> Option<bool> {
         let (finished, failed) = *self
             .outcome
             .lock()
             .expect("a shared read slot is never poisoned");
-        finished > seen && failed
+        failed.filter(|_| finished > seen)
     }
 }
 
@@ -333,7 +352,7 @@ impl SharedReads {
     /// each of them is answered [`Unserved::LeaderFailed`] instead of
     /// computing again in turn. A server that hears of no config changes
     /// (`generation` is `None`) caches nothing.
-    pub async fn get_or_compute<E, F>(
+    pub async fn get_or_compute<E: Failure, F>(
         &self,
         plugin: &str,
         handler: &str,
@@ -366,8 +385,8 @@ impl SharedReads {
                 let computing = tokio::time::timeout(WAIT_CAP, slot.computing.lock())
                     .await
                     .map_err(|_| Unserved::Waited)?;
-                if slot.failed_since(seen) {
-                    return Err(Unserved::LeaderFailed);
+                if let Some(busy) = slot.failed_since(seen) {
+                    return Err(Unserved::LeaderFailed { busy });
                 }
                 computing
             }
@@ -376,12 +395,59 @@ impl SharedReads {
         if let Some(fresh) = slot.held(generation, epoch, false) {
             return Ok(fresh);
         }
+        let started = Instant::now();
         let outcome = compute().await;
-        slot.finish(outcome.is_err());
+        slot.finish(outcome.as_ref().err().map(Failure::busy));
         let answer = outcome.map_err(Unserved::Failed)?;
-        self.store(&key, &slot, &answer, max_age, generation, epoch);
+        self.store(
+            &key,
+            &slot,
+            Cached {
+                answer: answer.clone(),
+                computed: started,
+                max_age,
+                until: Instant::now() + max_age,
+                generation,
+                epoch,
+            },
+        );
         drop(computing);
         Ok(answer)
+    }
+
+    /// The last shared answer of `handler` of `plugin` to `request` computed
+    /// in config generation `generation`, and its age (from when its
+    /// computation began), while that age is within [`AGED_GRACE`] past its
+    /// `max_age`, whatever writes came since: what a
+    /// request whose computation failed or ran out of time is served, marked
+    /// stale, in place of "busy, retry". The key is the viewer's class, so
+    /// it is what that class was shown, only older; an answer of another
+    /// config generation (a board made private) is never served so.
+    pub fn last_good(
+        &self,
+        plugin: &str,
+        handler: &str,
+        request: &PluginHttpRequest,
+        generation: Option<u64>,
+    ) -> Option<(Answer, Duration)> {
+        let generation = generation?;
+        let slot = self
+            .lock()
+            .slots
+            .get(&key(plugin, handler, request))
+            .cloned()?;
+        let now = Instant::now();
+        let held = slot
+            .answer
+            .lock()
+            .expect("a shared read slot is never poisoned");
+        held.as_ref()
+            .filter(|c| {
+                c.generation == generation
+                    && now.saturating_duration_since(c.computed) < c.max_age + AGED_GRACE
+                    && matches!(c.answer, Answer::Shared { .. })
+            })
+            .map(|c| (c.answer.clone(), now.saturating_duration_since(c.computed)))
     }
 
     /// Forget `plugin`'s answers: a route of it accepted a write, or a timer
@@ -462,19 +528,11 @@ impl SharedReads {
         slot
     }
 
-    /// Keep `answer` in `slot` (the slot of `key`), then drop the least
+    /// Keep `entry` in `slot` (the slot of `key`), then drop the least
     /// recently used answers while the cache holds more than its bytes. A
     /// slot dropped while it was computed keeps nothing: its answer went to
     /// the requests that waited for it.
-    fn store(
-        &self,
-        key: &[u8; 32],
-        slot: &Slot,
-        answer: &Answer,
-        max_age: Duration,
-        generation: u64,
-        epoch: u64,
-    ) {
+    fn store(&self, key: &[u8; 32], slot: &Slot, entry: Cached) {
         let mut slots = self.lock();
         if !slots
             .slots
@@ -484,16 +542,12 @@ impl SharedReads {
             return;
         }
         let before = slot.bytes();
+        let bytes = entry.answer.bytes();
         *slot
             .answer
             .lock()
-            .expect("a shared read slot is never poisoned") = Some(Cached {
-            answer: answer.clone(),
-            until: Instant::now() + max_age,
-            generation,
-            epoch,
-        });
-        slots.bytes = slots.bytes - before + answer.bytes();
+            .expect("a shared read slot is never poisoned") = Some(entry);
+        slots.bytes = slots.bytes - before + bytes;
         while slots.bytes > self.limits.bytes {
             let Some(old) = slots.least_recently_used(Some(key)) else {
                 break;
@@ -506,7 +560,7 @@ impl SharedReads {
                 .answer
                 .lock()
                 .expect("a shared read slot is never poisoned") = None;
-            slots.bytes -= answer.bytes();
+            slots.bytes -= bytes;
         }
     }
 }
@@ -587,6 +641,22 @@ pub fn matches(if_none_match: Option<&str>, etag: &str) -> bool {
             .map(|tag| tag.trim().trim_start_matches("W/"))
             .any(|tag| tag == etag || tag == "*")
     })
+}
+
+#[cfg(test)]
+impl Failure for () {
+    fn busy(&self) -> bool {
+        false
+    }
+}
+
+/// A test computation's failure: `"busy"` is the server's load, any other
+/// text a failure of the work.
+#[cfg(test)]
+impl Failure for &str {
+    fn busy(&self) -> bool {
+        *self == "busy"
+    }
 }
 
 #[cfg(test)]
@@ -1025,7 +1095,7 @@ mod tests {
         assert!(
             outcomes[1..]
                 .iter()
-                .all(|o| *o == Err(Unserved::LeaderFailed))
+                .all(|o| *o == Err(Unserved::LeaderFailed { busy: true }))
         );
         assert!(started.elapsed() < Duration::from_secs(2));
     }

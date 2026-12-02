@@ -12,7 +12,7 @@ use crate::dto::{
     ContestProblemResponse, ContestResponse, CreateContestRequest, CreateProblemRequest,
     CreateSubmissionRequest, CreateTestCaseRequest, ErrorBody, LoginRequest, LoginResponse,
     ProblemResponse, RegistriesResponse, RunCodeRequest, SubmissionResponse, TestCaseListItem,
-    TestCaseResponse,
+    TestCaseListResponse, TestCaseResponse,
 };
 use crate::dto::{ClarificationResponse, CreateClarificationRequest, SubmissionStatus, Withheld};
 use crate::error::{StressError, StressResult};
@@ -479,13 +479,23 @@ impl Client {
         .await
     }
 
+    /// Every test case of the problem, a page at a time.
     pub async fn list_test_cases(&self, problem_id: i32) -> StressResult<Vec<TestCaseListItem>> {
-        self.send_json_with_retry::<(), _>(
-            reqwest::Method::GET,
-            &format!("/api/v1/problems/{}/test-cases", problem_id),
-            None,
-        )
-        .await
+        let mut all = Vec::new();
+        for page in 1.. {
+            let res: TestCaseListResponse = self
+                .send_json_with_retry::<(), _>(
+                    reqwest::Method::GET,
+                    &format!("/api/v1/problems/{problem_id}/test-cases?page={page}&per_page=100"),
+                    None,
+                )
+                .await?;
+            all.extend(res.data);
+            if page >= res.pagination.total_pages {
+                break;
+            }
+        }
+        Ok(all)
     }
 
     pub async fn get_test_case(
