@@ -10,6 +10,8 @@
 'list.range' = "{start}–{end} of {total}"
 'list.previous' = "Previous"
 'list.next' = "Next"
+'list.showMore' = "Show {count} more"
+'list.showFewer' = "Show fewer"
 
 # App
 'app.name' = "Broccoli OJ"
@@ -426,7 +428,8 @@
 'auth.haveAccount' = "Already have an account?"
 'auth.logout' = "Log out"
 'auth.invalidCredentials' = "Invalid username or password."
-'auth.signInRetrying' = "Many people are signing in right now. Trying again…"
+'auth.signInRetrying' = "Too many sign-ins right now. Retrying…"
+'auth.signInUnavailableRetrying' = "Service unavailable. Retrying…"
 'auth.passwordMismatch' = "Passwords do not match."
 'auth.validationError' = "Please check your input and try again."
 'auth.registrationClosedTitle' = "Registration closed"

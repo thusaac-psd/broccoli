@@ -887,6 +887,7 @@ impl TestApp {
                 metrics: Some(test_metrics.clone()),
                 redis_client: None,
                 worker_slots: Default::default(),
+                stored_blobs: Default::default(),
                 plugin_config_cache: plugin_config_cache.clone(),
                 judging_sessions: judging_sessions.clone(),
             },

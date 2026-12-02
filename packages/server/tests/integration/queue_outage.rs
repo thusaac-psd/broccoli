@@ -256,6 +256,7 @@ async fn operation_deps(slots: &WorkerSlots, faults: &DispatchFaults) -> Operati
             faults.clone(),
         )),
         worker_slots: slots.clone(),
+        stored_blobs: Default::default(),
     }
 }
 
