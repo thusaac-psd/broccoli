@@ -335,6 +335,10 @@ fn fake_compile(stderr: &str, probe: Option<&str>) -> OperationTask {
         &format!("printf '%s\\n' '{stderr}' >&2; exit 1"),
     );
     step.kind = StepKind::Compile;
+    // A compile's diagnostics go to a file, as every evaluator's compile
+    // step sends them: isolate adds its own status line to a program's
+    // standard error it captures itself.
+    step.io.stderr = file("compile.err");
     step.start_failure = Some(StartFailureSigns {
         signs: vec![FAKE_SIGN.to_string()],
         probe: probe.map(|command| StartProbe {
@@ -354,6 +358,11 @@ async fn start_failure_found<B: Backend>(operation: OperationTask) -> Option<Sta
     let compile = operation_result.task_results.get("compile").unwrap();
     assert!(!compile.success);
     assert_eq!(compile.sandbox_result.exit_code, Some(1));
+    assert!(
+        !compile.sandbox_result.stderr.trim().is_empty(),
+        "{:?}",
+        compile.sandbox_result
+    );
     compile.sandbox_result.start_failure.clone()
 }
 
