@@ -285,7 +285,10 @@ mod tests {
             config.scoreboard_visibility,
             ScoreboardVisibility::AdminsOnly
         );
-        assert_eq!(config.scoreboard_tiebreaker, ScoreboardTiebreaker::EqualRank);
+        assert_eq!(
+            config.scoreboard_tiebreaker,
+            ScoreboardTiebreaker::EqualRank
+        );
         assert_eq!(config.tokens.mode, TokenMode::FixedBudget);
         assert_eq!(
             (
@@ -305,7 +308,10 @@ mod tests {
     fn a_contest_that_stores_no_config_runs_by_the_ioi_rules() {
         let config = ContestConfig::schema_defaults();
         assert_eq!(config.scoring_mode, ScoringMode::SumBestSubtask);
-        assert_eq!(config.scoreboard_tiebreaker, ScoreboardTiebreaker::EqualRank);
+        assert_eq!(
+            config.scoreboard_tiebreaker,
+            ScoreboardTiebreaker::EqualRank
+        );
         assert_eq!(
             config.scoreboard_visibility,
             ScoreboardVisibility::AdminsOnly
