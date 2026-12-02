@@ -17,7 +17,11 @@ import { Link, useMatch, useSearchParams } from 'react-router';
 import { keys, useSimilarityApi } from './api';
 import { ClustersPanel } from './components/ClustersPanel';
 import { PairsTable } from './components/PairsTable';
-import { ProblemsPanel } from './components/ProblemsPanel';
+import {
+  CheckBar,
+  ProblemsList,
+  useStartRuns,
+} from './components/ProblemsPanel';
 import { SIMILARITY_ROUTE } from './lib/links';
 import type { Overview, PairFilters } from './types';
 
@@ -80,10 +84,7 @@ function SimilarityContent({ contestId }: { contestId: number }) {
           <h1 className="text-2xl font-bold tracking-tight text-foreground">
             {t('dolos.page.title')}
           </h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            {t('dolos.page.description')}
-          </p>
-          <p className="mt-2 inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+          <p className="mt-1 inline-flex items-center gap-1.5 text-xs text-muted-foreground">
             <ShieldCheck className="h-3.5 w-3.5" />
             {t('dolos.page.flagsOnly')}
           </p>
@@ -109,7 +110,13 @@ function Loaded({
     const id = Number(searchParams.get(name));
     return Number.isInteger(id) && id > 0 ? id : undefined;
   };
-  const [tab, setTab] = useState('pairs');
+  const runs = useStartRuns(contestId);
+  // Nothing to review before the first check: open where checks start.
+  const [tab, setTab] = useState(() =>
+    overview.problems.some((p) => p.run_status === 'done')
+      ? 'pairs'
+      : 'problems',
+  );
   const [filters, setFilters] = useState<PairFilters>(() => {
     const problemId = idParam('problem');
     const userId = idParam('user');
@@ -124,17 +131,13 @@ function Loaded({
   });
 
   return (
-    <div className="space-y-4">
-      <ProblemsPanel
-        contestId={contestId}
-        overview={overview}
-        activeProblem={filters.problemId}
-        onPickProblem={(problemId) => setFilters({ ...filters, problemId })}
-      />
+    <div className="space-y-3">
+      <CheckBar overview={overview} runs={runs} />
       <Tabs value={tab} onValueChange={setTab} className="space-y-3">
         <TabsList>
           <TabsTrigger value="pairs">{t('dolos.tab.pairs')}</TabsTrigger>
           <TabsTrigger value="clusters">{t('dolos.tab.clusters')}</TabsTrigger>
+          <TabsTrigger value="problems">{t('dolos.tab.problems')}</TabsTrigger>
         </TabsList>
         <TabsContent value="pairs">
           <PairsTable
@@ -155,6 +158,16 @@ function Loaded({
                 userId,
                 minSimilarity: overview.flag_threshold,
               });
+              setTab('pairs');
+            }}
+          />
+        </TabsContent>
+        <TabsContent value="problems">
+          <ProblemsList
+            overview={overview}
+            runs={runs}
+            onPickProblem={(problemId) => {
+              setFilters({ ...filters, problemId });
               setTab('pairs');
             }}
           />

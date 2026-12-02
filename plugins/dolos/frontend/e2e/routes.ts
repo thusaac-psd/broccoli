@@ -244,7 +244,7 @@ export const ROUTES: MockRoute[] = [
         },
         // A large group and many small ones, so both collapse.
         group(2, 'B', 'Shortest path', 100, 20),
-        ...Array.from({ length: 13 }, (_, i) =>
+        ...Array.from({ length: 14 }, (_, i) =>
           group(2, 'B', 'Shortest path', 200 + i * 2, 2),
         ),
       ],

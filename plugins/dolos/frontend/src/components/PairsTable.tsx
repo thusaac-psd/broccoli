@@ -178,7 +178,7 @@ export function PairsTable({
             <span className="inline-flex h-6 min-w-6 items-center justify-center rounded-md border border-border bg-muted px-1.5 font-mono text-xs font-semibold">
               {row.original.label ?? '?'}
             </span>
-            <span className="hidden max-w-48 truncate text-xs text-muted-foreground xl:inline">
+            <span className="max-w-48 truncate text-xs text-muted-foreground max-xl:hidden">
               {row.original.title}
             </span>
           </span>

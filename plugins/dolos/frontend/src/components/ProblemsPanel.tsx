@@ -1,7 +1,6 @@
 import { useErrorMessage } from '@broccoli/web-sdk/api';
 import { useFormat, useTranslation } from '@broccoli/web-sdk/i18n';
-import { Button, toast } from '@broccoli/web-sdk/ui';
-import { cn } from '@broccoli/web-sdk/utils';
+import { Button, PaginatedList, toast } from '@broccoli/web-sdk/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
@@ -17,18 +16,11 @@ import { keys, useSimilarityApi } from '../api';
 import { settled } from '../lib/settle';
 import type { Overview, ProblemStatus } from '../types';
 
-/** Every problem's check, with a button to check one or all of them. */
-export function ProblemsPanel({
-  contestId,
-  overview,
-  activeProblem,
-  onPickProblem,
-}: {
-  contestId: number;
-  overview: Overview;
-  activeProblem?: number;
-  onPickProblem: (problemId: number | undefined) => void;
-}) {
+/** Problems one page shows; contests rarely have more. */
+const PROBLEMS_PER_PAGE = 20;
+
+/** Starting checks, with which one is starting, shared by the bar and list. */
+export function useStartRuns(contestId: number) {
   const { t } = useTranslation();
   const errorMessage = useErrorMessage();
   const api = useSimilarityApi(contestId);
@@ -52,76 +44,100 @@ export function ProblemsPanel({
       });
     }
   };
+  return { start, starting };
+}
 
+export type StartRuns = ReturnType<typeof useStartRuns>;
+
+/** How checking works for this contest, and the button to check everything. */
+export function CheckBar({
+  overview,
+  runs,
+}: {
+  overview: Overview;
+  runs: StartRuns;
+}) {
+  const { t } = useTranslation();
   const anyChecked = overview.problems.some((p) => p.run_status === 'done');
   const anyPending = overview.problems.some((p) => p.pending);
-
+  const toReview = overview.problems.reduce(
+    (n, p) => n + p.flagged_unreviewed,
+    0,
+  );
   return (
-    <section className="rounded-lg border">
-      <header className="flex flex-wrap items-center gap-3 border-b px-4 py-3">
-        <div className="min-w-0 flex-1">
-          <h2 className="text-sm font-semibold">{t('dolos.problems.title')}</h2>
-          <p className="text-xs text-muted-foreground">
-            {overview.auto_check
-              ? overview.contest_ended
-                ? t('dolos.problems.autoDone')
-                : t('dolos.problems.autoPending')
-              : t('dolos.problems.autoOff')}
-          </p>
-        </div>
-        <Button
-          size="sm"
-          className="gap-1.5"
-          disabled={starting !== null || anyPending}
-          onClick={() => start()}
-        >
-          {starting === 'all' || anyPending ? (
-            <Loader2 className="h-4 w-4 animate-spin" />
-          ) : anyChecked ? (
-            <RotateCcw className="h-4 w-4" />
-          ) : (
-            <Play className="h-4 w-4" />
-          )}
-          {anyPending
-            ? t('dolos.run.checking')
-            : anyChecked
-              ? t('dolos.run.recheckAll')
-              : t('dolos.run.checkAll')}
-        </Button>
-      </header>
-      <ul className="max-h-[26rem] divide-y overflow-y-auto">
-        {overview.problems.map((problem) => (
-          <ProblemRow
-            key={problem.problem_id}
-            problem={problem}
-            active={activeProblem === problem.problem_id}
-            starting={starting === problem.problem_id}
-            disabled={starting !== null}
-            onStart={() => start(problem.problem_id)}
-            onPick={() =>
-              onPickProblem(
-                activeProblem === problem.problem_id
-                  ? undefined
-                  : problem.problem_id,
-              )
-            }
-          />
-        ))}
-      </ul>
-    </section>
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border px-4 py-2.5">
+      <p className="min-w-0 flex-1 basis-80 text-xs text-muted-foreground">
+        {overview.auto_check
+          ? t('dolos.problems.autoOn')
+          : t('dolos.problems.autoOff')}
+      </p>
+      {toReview > 0 && (
+        <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-xs font-medium text-amber-800 dark:text-amber-300">
+          <AlertTriangle className="h-3 w-3" />
+          {t('dolos.problems.toReview', { count: toReview })}
+        </span>
+      )}
+      <Button
+        size="sm"
+        className="gap-1.5"
+        disabled={runs.starting !== null || anyPending}
+        onClick={() => runs.start()}
+      >
+        {runs.starting === 'all' || anyPending ? (
+          <Loader2 className="h-4 w-4 animate-spin" />
+        ) : anyChecked ? (
+          <RotateCcw className="h-4 w-4" />
+        ) : (
+          <Play className="h-4 w-4" />
+        )}
+        {anyPending
+          ? t('dolos.run.checking')
+          : anyChecked
+            ? t('dolos.run.recheckAll')
+            : t('dolos.run.checkAll')}
+      </Button>
+    </div>
+  );
+}
+
+/** Every problem's check, a page at a time, each with its own button. */
+export function ProblemsList({
+  overview,
+  runs,
+  onPickProblem,
+}: {
+  overview: Overview;
+  runs: StartRuns;
+  onPickProblem: (problemId: number) => void;
+}) {
+  return (
+    <PaginatedList items={overview.problems} pageSize={PROBLEMS_PER_PAGE}>
+      {(problems) => (
+        <ul className="divide-y rounded-lg border">
+          {problems.map((problem) => (
+            <ProblemRow
+              key={problem.problem_id}
+              problem={problem}
+              starting={runs.starting === problem.problem_id}
+              disabled={runs.starting !== null}
+              onStart={() => runs.start(problem.problem_id)}
+              onPick={() => onPickProblem(problem.problem_id)}
+            />
+          ))}
+        </ul>
+      )}
+    </PaginatedList>
   );
 }
 
 function ProblemRow({
   problem,
-  active,
   starting,
   disabled,
   onStart,
   onPick,
 }: {
   problem: ProblemStatus;
-  active: boolean;
   starting: boolean;
   disabled: boolean;
   onStart: () => void;
@@ -130,27 +146,19 @@ function ProblemRow({
   const { t } = useTranslation();
   const checked = problem.run_status === 'done';
   return (
-    <li
-      className={cn(
-        'flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-2.5',
-        active && 'bg-primary/5',
-      )}
-    >
+    <li className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-1.5">
       <button
         type="button"
         onClick={onPick}
         disabled={!checked}
-        aria-pressed={active}
         title={checked ? t('dolos.problems.filterTo') : undefined}
         className="flex min-w-0 flex-1 items-center gap-3 text-left disabled:cursor-default"
       >
-        <span className="inline-flex h-7 min-w-7 items-center justify-center rounded-md border border-border bg-muted px-1.5 font-mono text-xs font-semibold">
+        <span className="inline-flex h-6 min-w-6 items-center justify-center rounded-md border border-border bg-muted px-1.5 font-mono text-xs font-semibold">
           {problem.label}
         </span>
-        <span className="min-w-0">
-          <span className="block truncate text-sm font-medium">
-            {problem.title}
-          </span>
+        <span className="flex min-w-0 flex-wrap items-baseline gap-x-3">
+          <span className="truncate text-sm font-medium">{problem.title}</span>
           <RunLine problem={problem} />
         </span>
       </button>

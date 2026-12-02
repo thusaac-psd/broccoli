@@ -152,7 +152,7 @@ function CompareBody({
 
   return (
     <>
-      <DialogHeader className="space-y-2 text-left">
+      <DialogHeader className="space-y-1 text-left">
         <div className="flex flex-wrap items-center gap-2 pr-8">
           {pair.label && (
             <span className="inline-flex h-6 min-w-6 items-center justify-center rounded-md border border-border bg-muted px-1.5 font-mono text-xs font-semibold">
@@ -212,13 +212,16 @@ function CompareBody({
 
       <ReviewControls contestId={contestId} detail={detail} />
 
-      <div className="flex min-h-0 flex-1 flex-col gap-3 lg:flex-row">
+      {/* max-lg: rather than flex-col plus lg:flex-row: the host emits
+          flex-col in a higher cascade layer, which would beat a plugin's
+          lg:flex-row. */}
+      <div className="flex min-h-0 flex-1 gap-3 max-lg:flex-col">
         <FragmentList
           fragments={fragments}
           selected={selected}
           onSelect={select}
         />
-        <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 md:grid-cols-2">
+        <div className="grid min-h-0 flex-1 gap-3 md:grid-cols-2">
           <CodePane
             paneRef={leftPane}
             title={leftName}
@@ -284,7 +287,7 @@ function ReviewControls({
 
   const current = detail.pair.review;
   return (
-    <div className="flex flex-col gap-2 rounded-lg border bg-muted/30 p-2 sm:flex-row sm:items-center">
+    <div className="flex flex-wrap items-center gap-2">
       <Textarea
         aria-label={t('dolos.review.note')}
         placeholder={t('dolos.review.notePlaceholder')}
@@ -292,7 +295,7 @@ function ReviewControls({
         onChange={(e) => setNote(e.target.value)}
         maxLength={2000}
         rows={1}
-        className="min-h-9 flex-1 resize-y text-sm"
+        className="min-h-8 min-w-48 flex-1 basis-64 resize-y py-1.5 text-sm"
       />
       <div className="flex flex-wrap gap-2">
         <Button
@@ -352,7 +355,7 @@ function FragmentList({
           {t('dolos.compare.noFragments')}
         </p>
       ) : (
-        <ul className="flex max-h-28 gap-1 overflow-auto p-1 lg:max-h-none lg:flex-1 lg:flex-col">
+        <ul className="flex gap-1 overflow-auto p-1 max-lg:max-h-28 lg:flex-1 lg:flex-col">
           {fragments.map((fragment, index) => (
             <li key={`${fragment.left[0]}-${fragment.right[0]}-${index}`}>
               <button

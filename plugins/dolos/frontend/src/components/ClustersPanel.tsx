@@ -1,5 +1,10 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { Button, EmptyState, QueryView } from '@broccoli/web-sdk/ui';
+import {
+  Button,
+  EmptyState,
+  PaginatedList,
+  QueryView,
+} from '@broccoli/web-sdk/ui';
 import { useQuery } from '@tanstack/react-query';
 import { Network, Users } from 'lucide-react';
 import { useState } from 'react';
@@ -8,10 +13,10 @@ import { keys, useSimilarityApi } from '../api';
 import { percent, personName } from '../lib/format';
 import type { Cluster, Overview } from '../types';
 
-/** Groups shown at first, and how many more each "show more" adds. */
-const GROUPS_STEP = 12;
+/** Groups on one page. */
+const GROUPS_PER_PAGE = 15;
 /** Members shown on a group's card before it is expanded. */
-const MEMBERS_SHOWN = 12;
+const MEMBERS_SHOWN = 6;
 
 /**
  * Groups of contestants linked by flagged pairs: three people sharing one
@@ -31,7 +36,6 @@ export function ClustersPanel({
 }) {
   const { t } = useTranslation();
   const api = useSimilarityApi(contestId);
-  const [shown, setShown] = useState(GROUPS_STEP);
   const query = useQuery({
     queryKey: keys.clusters(contestId, problemId),
     queryFn: () => api.clusters(problemId),
@@ -51,67 +55,52 @@ export function ClustersPanel({
     >
       {(clusters) => (
         <div className="space-y-3">
-          <p className="text-xs text-muted-foreground">
-            {t('dolos.clusters.explain', { percent: overview.flag_threshold })}
-          </p>
-          <ul className="grid gap-3 md:grid-cols-2">
-            {clusters.slice(0, shown).map((cluster) => (
-              <li
-                key={`${cluster.problem_id}-${cluster.members[0]?.user_id}`}
-                className="space-y-3 rounded-lg border p-4"
-              >
-                <div className="flex items-center gap-2">
-                  <span className="inline-flex h-6 min-w-6 items-center justify-center rounded-md border border-border bg-muted px-1.5 font-mono text-xs font-semibold">
-                    {cluster.label ?? '?'}
-                  </span>
-                  <span className="truncate text-sm font-medium">
-                    {cluster.title}
-                  </span>
-                  <span className="ml-auto inline-flex items-center gap-1 text-xs text-muted-foreground">
-                    <Users className="h-3.5 w-3.5" />
-                    {t('dolos.clusters.size', {
-                      count: cluster.members.length,
-                    })}
-                  </span>
-                </div>
-                <Members
-                  cluster={cluster}
-                  onPick={(userId) => onReview(cluster, userId)}
-                />
-                <div className="flex items-center gap-3 text-xs text-muted-foreground">
-                  <span>
-                    {t('dolos.clusters.stats', {
-                      max: percent(cluster.max_similarity),
-                      mean: percent(cluster.mean_similarity),
-                      pairs: cluster.pair_ids.length,
-                    })}
-                  </span>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="ml-auto h-7 text-xs"
-                    onClick={() => onReview(cluster)}
+          <PaginatedList items={clusters} pageSize={GROUPS_PER_PAGE}>
+            {(page) => (
+              <ul className="divide-y rounded-lg border">
+                {page.map((cluster) => (
+                  <li
+                    key={`${cluster.problem_id}-${cluster.members[0]?.user_id}`}
+                    className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2.5"
                   >
-                    {t('dolos.clusters.review')}
-                  </Button>
-                </div>
-              </li>
-            ))}
-          </ul>
-          {clusters.length > shown && (
-            <div className="flex justify-center">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setShown(shown + GROUPS_STEP)}
-              >
-                {t('dolos.clusters.moreGroups', {
-                  count: Math.min(GROUPS_STEP, clusters.length - shown),
-                  total: clusters.length,
-                })}
-              </Button>
-            </div>
-          )}
+                    <span className="flex w-40 shrink-0 items-center gap-2">
+                      <span className="inline-flex h-6 min-w-6 items-center justify-center rounded-md border border-border bg-muted px-1.5 font-mono text-xs font-semibold">
+                        {cluster.label ?? '?'}
+                      </span>
+                      <span className="truncate text-sm font-medium">
+                        {cluster.title}
+                      </span>
+                    </span>
+                    <span className="inline-flex w-28 shrink-0 items-center gap-1 text-xs text-muted-foreground">
+                      <Users className="h-3.5 w-3.5" />
+                      {t('dolos.clusters.size', {
+                        count: cluster.members.length,
+                      })}
+                    </span>
+                    <Members
+                      cluster={cluster}
+                      onPick={(userId) => onReview(cluster, userId)}
+                    />
+                    <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+                      {t('dolos.clusters.stats', {
+                        max: percent(cluster.max_similarity),
+                        mean: percent(cluster.mean_similarity),
+                        pairs: cluster.pair_ids.length,
+                      })}
+                    </span>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="h-7 shrink-0 text-xs"
+                      onClick={() => onReview(cluster)}
+                    >
+                      {t('dolos.clusters.review')}
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </PaginatedList>
         </div>
       )}
     </QueryView>
@@ -134,13 +123,13 @@ function Members({
       ? cluster.members
       : cluster.members.slice(0, MEMBERS_SHOWN);
   return (
-    <div className="flex max-h-60 flex-wrap gap-1.5 overflow-y-auto">
+    <div className="flex min-w-0 flex-1 basis-64 flex-wrap gap-1 max-h-40 overflow-y-auto">
       {members.map((member) => (
         <button
           type="button"
           key={member.user_id}
           onClick={() => onPick(member.user_id)}
-          className="rounded-full border bg-muted/50 px-2.5 py-0.5 text-xs hover:border-primary hover:text-primary"
+          className="rounded-full border bg-muted/50 px-2 py-px text-xs hover:border-primary hover:text-primary"
           title={t('dolos.clusters.memberPairs')}
         >
           {personName(member.username, member.display_name)}
@@ -151,7 +140,7 @@ function Members({
           type="button"
           onClick={() => setExpanded(!expanded)}
           aria-expanded={expanded}
-          className="rounded-full px-2.5 py-0.5 text-xs font-medium text-primary hover:underline"
+          className="rounded-full px-2 py-px text-xs font-medium text-primary hover:underline"
         >
           {expanded
             ? t('dolos.clusters.fewerMembers')

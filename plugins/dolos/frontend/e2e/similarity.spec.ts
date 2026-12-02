@@ -24,7 +24,7 @@ test('a flagged pair opens side by side with its matches, and reviews in bulk', 
   await expect(
     page.getByRole('heading', { name: 'Similarity check' }),
   ).toBeVisible();
-  await expect(page.getByText('2 pairs to review')).toBeVisible();
+  await expect(page.getByText('2 to review')).toBeVisible();
 
   await page
     .getByRole('button', { name: 'Compare', exact: true })
@@ -41,22 +41,20 @@ test('a flagged pair opens side by side with its matches, and reviews in bulk', 
   // Long unmatched code is folded until asked for.
   const bob = dialog.getByRole('region', { name: 'Bob Li' });
   await expect(bob).not.toContainText('helper29');
-  await bob.getByRole('button', { name: /Show 28 unmatched lines/ }).click();
+  await bob.getByRole('button', { name: /Show 28 lines/ }).click();
   await expect(bob).toContainText('helper29');
   await page.keyboard.press('Escape');
 
-  await page
-    .getByRole('checkbox', { name: 'Select every pair on this page' })
-    .check();
+  await page.getByRole('checkbox', { name: 'Select page' }).check();
   const bar = page.getByRole('region', { name: 'Selected pairs' });
   await expect(bar).toContainText('4 selected');
   const reviewed = page.waitForRequest(
     (r) => r.method() === 'POST' && r.url().endsWith('/contests/1/reviews'),
   );
-  await bar.getByRole('button', { name: 'Dismiss' }).click();
+  await bar.getByRole('button', { name: 'Mark not copied' }).click();
   await page
     .getByRole('dialog')
-    .getByRole('button', { name: 'Dismiss' })
+    .getByRole('button', { name: 'Mark not copied' })
     .click();
   const body = (await reviewed).postDataJSON() as {
     pair_ids: number[];
@@ -75,13 +73,13 @@ test('groups link contestants who share a solution', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Carol Chen' })).toBeVisible();
 
   // A large group shows its first members, and the rest on request.
-  await expect(page.getByRole('button', { name: 'Team 111' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Team 112' })).toHaveCount(0);
-  await page.getByRole('button', { name: '8 more' }).click();
+  await expect(page.getByRole('button', { name: 'Team 105' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Team 106' })).toHaveCount(0);
+  await page.getByRole('button', { name: '+14' }).click();
   await expect(page.getByRole('button', { name: 'Team 119' })).toBeVisible();
 
-  // Past the first dozen groups, the rest come on request.
-  await expect(page.getByRole('button', { name: 'Team 224' })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Show 3 more of 15 groups' }).click();
-  await expect(page.getByRole('button', { name: 'Team 224' })).toBeVisible();
+  // Groups come a page at a time.
+  await expect(page.getByRole('button', { name: 'Team 226' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Next' }).click();
+  await expect(page.getByRole('button', { name: 'Team 226' })).toBeVisible();
 });

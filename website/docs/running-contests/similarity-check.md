@@ -21,8 +21,8 @@ or the scoreboard.
 Open the contest, then choose **Similarity check** under **Actions**. The same
 entry is in the contest's menu on the admin **Contests** page.
 
-The page lists every problem of the contest. Choose **Check all problems**, or
-**Check** on one problem. A check runs in the background and the page fills in
+Choose **Check all**, or open the **Problems** tab and choose **Check** on one
+problem. A check runs in the background and the page fills in
 when it finishes, usually within a minute.
 
 By default every problem is checked once the contest ends, so the results are
@@ -51,10 +51,10 @@ Choose **Compare** to see both programs side by side. Each matching stretch has
 its own colour, and the list on the left jumps to it in both programs. Then
 record what you decided.
 
-1. **Confirm copying** when the pair was copied.
-2. **Not copied** when the code is similar for an innocent reason, such as a
-   short problem with one obvious solution.
-3. **Mark unreviewed** to undo either.
+1. **Mark copied** when the pair was copied.
+2. **Mark not copied** when the code is similar for an innocent reason, such as
+   a short problem with one obvious solution.
+3. **Unreview** to undo either.
 
 You can add a note for other organizers. To review many pairs at once, tick them
 and use the bar that appears above the list.
@@ -76,10 +76,10 @@ set them for the whole server or for one contest, as described in
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| Check automatically after the contest | on | checks every problem once the contest ends |
-| Flag threshold | 75% | pairs at least this similar are flagged for review |
+| Check after the contest ends | on | checks every problem once the contest ends |
+| Flag at | 75% | pairs at least this similar are flagged for review |
 | Keep pairs from | 30% | pairs less similar than this are not kept at all |
-| Ignore code shared by more than | 50% | code that more than this share of submissions contain, such as a template or a fast input routine, is ignored once a language has 10 submissions |
+| Ignore shared code above | 50% | code that more than this share of submissions contain, such as a template or a fast input routine, is ignored once a language has 10 submissions |
 
 Automatic checks cover contests that ended in the last 48 hours, so turning the
 plugin on does not check every past contest.
