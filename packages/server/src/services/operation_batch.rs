@@ -87,16 +87,26 @@ impl StoredBlobs {
             return Ok(hash);
         }
         let upload = self.0.uploading.entry(hash).or_default().clone();
-        let result = {
-            let _turn = upload.lock().await;
-            if self.is_stored(&hash) {
-                Ok(())
-            } else {
-                store.put(data).await.map(|stored| self.remember(stored))
-            }
-        };
-        self.0.uploading.remove(&hash);
-        result.map(|()| hash)
+        // Removes the in-flight entry however this ends: stored, failed, or
+        // cancelled with its publish.
+        let _in_flight = InFlight { blobs: self, hash };
+        let _turn = upload.lock().await;
+        if !self.is_stored(&hash) {
+            let stored = store.put(data).await?;
+            self.remember(stored);
+        }
+        Ok(hash)
+    }
+}
+
+struct InFlight<'a> {
+    blobs: &'a StoredBlobs,
+    hash: ContentHash,
+}
+
+impl Drop for InFlight<'_> {
+    fn drop(&mut self) {
+        self.blobs.0.uploading.remove(&self.hash);
     }
 }
 
@@ -841,6 +851,10 @@ mod tests {
     struct UploadCountingStore {
         blobs: std::sync::Mutex<std::collections::HashMap<common::storage::ContentHash, Vec<u8>>>,
         uploads: std::sync::atomic::AtomicUsize,
+        /// The next upload fails.
+        fail_next: std::sync::atomic::AtomicBool,
+        /// Uploads never finish, as one stuck on the network does.
+        hang: std::sync::atomic::AtomicBool,
     }
 
     #[async_trait]
@@ -854,6 +868,17 @@ mod tests {
             reader.read_to_end(&mut data).await?;
             // Yields, as a network upload does, so concurrent puts overlap.
             tokio::task::yield_now().await;
+            if self.hang.load(std::sync::atomic::Ordering::SeqCst) {
+                std::future::pending::<()>().await;
+            }
+            if self
+                .fail_next
+                .swap(false, std::sync::atomic::Ordering::SeqCst)
+            {
+                return Err(common::storage::StorageError::Backend(
+                    "upload failed".into(),
+                ));
+            }
             self.uploads
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             let hash = common::storage::ContentHash::compute(&data);
@@ -931,6 +956,48 @@ mod tests {
                 .await
                 .unwrap()
         );
+    }
+
+    /// A failed upload is not remembered as stored: the next put of the
+    /// same file uploads it again.
+    #[tokio::test]
+    async fn a_failed_upload_is_not_remembered_and_the_next_put_uploads_again() {
+        let store = UploadCountingStore::default();
+        let stored_blobs = StoredBlobs::default();
+        let header = "/* testlib */\n".repeat(220_000 / 14);
+
+        store
+            .fail_next
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        assert!(stored_blobs.put(&store, header.as_bytes()).await.is_err());
+        assert_eq!(store.uploads.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+        stored_blobs.put(&store, header.as_bytes()).await.unwrap();
+        stored_blobs.put(&store, header.as_bytes()).await.unwrap();
+        assert_eq!(store.uploads.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert!(stored_blobs.0.uploading.is_empty());
+    }
+
+    /// An upload cancelled midway (its publish dropped) leaves no in-flight
+    /// entry behind, and the file is not remembered as stored.
+    #[tokio::test]
+    async fn a_cancelled_upload_leaves_no_in_flight_entry() {
+        let store = UploadCountingStore::default();
+        let stored_blobs = StoredBlobs::default();
+        let header = "/* testlib */\n".repeat(220_000 / 14);
+
+        store.hang.store(true, std::sync::atomic::Ordering::SeqCst);
+        let cancelled = tokio::time::timeout(
+            Duration::from_millis(50),
+            stored_blobs.put(&store, header.as_bytes()),
+        )
+        .await;
+        assert!(cancelled.is_err(), "the upload should still be pending");
+        assert!(stored_blobs.0.uploading.is_empty());
+
+        store.hang.store(false, std::sync::atomic::Ordering::SeqCst);
+        stored_blobs.put(&store, header.as_bytes()).await.unwrap();
+        assert_eq!(store.uploads.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 
     fn deps(
