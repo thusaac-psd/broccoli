@@ -124,6 +124,7 @@ const ADMIN_PERMISSIONS = [
   'contest:create',
   'contest:delete',
   'contest:manage',
+  'contest:review_activity',
   'dlq:manage',
   'plugin:manage',
   'problem:create',
@@ -343,6 +344,110 @@ type Handler = (
 /** One mocked API call: its method, its path pattern (after `/api/v1`), its answer. */
 export type MockRoute = [string, RegExp, Handler];
 
+// The contest's activity review: two contestants who shared an address, one
+// of them also signed in from two places at once.
+const ACTIVITY_PEOPLE = [
+  {
+    id: 2,
+    username: 'alice',
+    display_name: 'Alice',
+    is_deleted: false,
+    is_participant: true,
+  },
+  {
+    id: 3,
+    username: 'bob',
+    display_name: 'Bob',
+    is_deleted: false,
+    is_participant: true,
+  },
+];
+
+const ACTIVITY_FLAGS = [
+  {
+    kind: 'concurrent_addresses',
+    addresses: ['10.0.0.5', '198.51.100.7'],
+    from: at(-50),
+    to: at(-40),
+  },
+  { kind: 'shared_address', address: '10.0.0.5', others: [3] },
+];
+
+const ACTIVITY_ROUTES: MockRoute[] = [
+  [
+    'GET',
+    /^\/contests\/1\/activity$/,
+    () => ({
+      contest_id: 1,
+      window_from: at(-180),
+      window_to: at(180),
+      participant_count: 2,
+      flagged: [{ user_id: 2, flags: ACTIVITY_FLAGS }],
+      shared_addresses: [
+        {
+          address: '10.0.0.5',
+          user_ids: [2, 3],
+          user_count: 2,
+          shared_network: false,
+        },
+      ],
+      people: ACTIVITY_PEOPLE,
+      small_group_max: 4,
+    }),
+  ],
+  ['GET', /^\/contests\/1\/activity\/search$/, () => ACTIVITY_PEOPLE],
+  [
+    'GET',
+    /^\/contests\/1\/activity\/2$/,
+    () => ({
+      contest_id: 1,
+      user: ACTIVITY_PEOPLE[0],
+      window_from: at(-180),
+      window_to: at(180),
+      events: [
+        {
+          id: 1,
+          kind: 'signed_in',
+          session_id: 1,
+          via: 'password',
+          client_addr: '10.0.0.5',
+          user_agent:
+            'Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0',
+          at: at(-70),
+        },
+        {
+          id: 2,
+          kind: 'signed_in',
+          session_id: 2,
+          via: 'device',
+          client_addr: '198.51.100.7',
+          user_agent: 'broccoli-cli/0.1.0',
+          at: at(-50),
+        },
+      ],
+      submissions: [
+        {
+          id: 1,
+          problem_id: 1,
+          problem_label: 'A',
+          problem_title: 'Apples',
+          language: 'cpp',
+          status: 'Judged',
+          verdict: 'Accepted',
+          score: null,
+          client_addr: '198.51.100.7',
+          session_id: 2,
+          at: at(-45),
+        },
+      ],
+      questions: [{ id: 1, excerpt: 'Is n at least 1?', at: at(-30) }],
+      truncated: false,
+      flags: ACTIVITY_FLAGS,
+      people: [ACTIVITY_PEOPLE[1]],
+    }),
+  ],
+];
+
 /**
  * The mock routes plugin `id` answers its own API calls with, from its
  * `frontend/e2e/routes.ts` (`export const ROUTES: MockRoute[]`), if it has
@@ -516,6 +621,7 @@ const ROUTES: [string, RegExp, Handler][] = [
   ],
   ['GET', /^\/contests\/1\/submissions$/, () => cursorPage(SUBMISSIONS)],
   ['GET', /^\/contests\/\d+\/clarifications$/, () => ({ data: [] })],
+  ...ACTIVITY_ROUTES,
   ['GET', /^\/problems$/, () => numberedPage([3, 2, 1].map(problem))],
   ['GET', /^\/problems\/(\d+)$/, (url) => problem(trailingId(url))],
   ['GET', /^\/submissions$/, () => cursorPage(SUBMISSIONS)],
