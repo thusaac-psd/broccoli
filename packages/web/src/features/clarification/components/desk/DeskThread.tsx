@@ -26,7 +26,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
-import { foldReplies, needsAnswer } from '../../queue';
+import { foldReplies, isAskerReply, needsAnswer } from '../../queue';
 import { type ProblemChoice, ProblemTag } from '../problem-tags';
 import type { AnswerDraft } from './answer-draft';
 import { AnswerComposer } from './AnswerComposer';
@@ -97,7 +97,7 @@ export function DeskThread({
     <ReplyItem
       key={r.id}
       reply={r}
-      fromAsker={r.author_id === c.author_id}
+      fromAsker={isAskerReply(c, r)}
       onTogglePublic={() => onTogglePublic(r.id)}
     />
   );
@@ -133,7 +133,9 @@ export function DeskThread({
           </Badge>
         ) : null}
         <ProblemTag problem={problem} />
-        <span className="truncate font-medium">{c.author_name}</span>
+        <span className="truncate font-medium">
+          {c.author_name ?? t('clarification.contestant.askedByOther')}
+        </span>
         <span className="text-xs text-muted-foreground">
           <Timestamp value={c.created_at} format="time" />
         </span>
@@ -298,7 +300,14 @@ function ReplyItem({
       )}
     >
       <div className="mb-1 flex items-center gap-2 text-xs">
-        <span className="font-medium text-foreground">{reply.author_name}</span>
+        <span className="font-medium text-foreground">
+          {reply.author_name ??
+            t(
+              fromAsker
+                ? 'clarification.contestant.askedByOther'
+                : 'clarification.contestant.judge',
+            )}
+        </span>
         <span className="text-muted-foreground">
           {fromAsker
             ? t('clarification.desk.fromAsker')
