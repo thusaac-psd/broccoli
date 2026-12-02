@@ -766,7 +766,7 @@ fn submit_clarification(app: &mut AppData, client: &Arc<Client>, refresh_now: &A
         app.flash = Some("Nothing to ask — clarification cancelled.".to_string());
         return;
     }
-    match client.create_clarification(app.contest_id, &content) {
+    match client.create_clarification(app.contest_id, &content, None) {
         Ok(cl) => {
             app.flash = Some(format!("✓ Clarification #{} submitted", cl.id));
             refresh_now.store(true, Ordering::Relaxed);
@@ -1790,6 +1790,10 @@ mod tests {
             resolved_at: None,
             resolved_by: None,
             resolved_by_name: None,
+            problem_id: None,
+            claimed_by: None,
+            claimed_by_name: None,
+            claimed_at: None,
             created_at: ts("2026-06-25T10:00:00Z"),
             updated_at: ts("2026-06-25T10:00:00Z"),
         }

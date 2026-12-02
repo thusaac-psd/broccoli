@@ -3,8 +3,12 @@ import * as React from 'react';
 const MOBILE_BREAKPOINT = 768;
 
 export function useIsMobile() {
-  const [isMobile, setIsMobile] = React.useState<boolean | undefined>(
-    undefined,
+  // Read on the first render, not after it: a layout that differs on a
+  // phone must not render the desktop one for a frame first.
+  const [isMobile, setIsMobile] = React.useState<boolean | undefined>(() =>
+    typeof window === 'undefined'
+      ? undefined
+      : window.innerWidth < MOBILE_BREAKPOINT,
   );
 
   React.useEffect(() => {

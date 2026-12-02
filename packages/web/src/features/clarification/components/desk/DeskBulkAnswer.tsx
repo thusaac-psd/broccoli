@@ -1,0 +1,97 @@
+import type { Clarification } from '@broccoli/web-sdk/clarification';
+import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { Button } from '@broccoli/web-sdk/ui';
+import { ArrowLeft, X } from 'lucide-react';
+
+import { type ProblemChoice, ProblemTag } from '../problem-tags';
+import type { AnswerDraft } from './answer-draft';
+import { AnswerComposer } from './AnswerComposer';
+
+/**
+ * One answer to several ticked questions, typically the same question asked
+ * by many contestants. Published, it shows once to everyone, under the
+ * earliest of them; every asker also gets it under their own question.
+ */
+export function DeskBulkAnswer({
+  contestId,
+  questions,
+  problems,
+  draft,
+  onDraftChange,
+  onSend,
+  sending,
+  onUncheck,
+  onCancel,
+}: {
+  contestId: number;
+  questions: readonly Clarification[];
+  problems: ReadonlyMap<number, ProblemChoice>;
+  draft: AnswerDraft;
+  onDraftChange: (draft: AnswerDraft) => void;
+  onSend: () => void;
+  sending: boolean;
+  onUncheck: (id: number) => void;
+  onCancel: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="flex shrink-0 items-center gap-2 border-b px-4 py-3">
+        <Button
+          variant="ghost"
+          size="sm"
+          className="-ml-2 h-8 gap-1"
+          onClick={onCancel}
+        >
+          <ArrowLeft className="h-4 w-4" />
+          {t('clarification.desk.back')}
+        </Button>
+        <h2 className="font-semibold">
+          {t('clarification.desk.bulkTitle', { count: questions.length })}
+        </h2>
+      </div>
+      <ul className="min-h-0 flex-1 divide-y overflow-y-auto">
+        {questions.map((c) => (
+          <li key={c.id} className="flex items-start gap-2 px-4 py-2.5">
+            <ProblemTag
+              problem={
+                c.problem_id != null ? problems.get(c.problem_id) : undefined
+              }
+              className="mt-0.5"
+            />
+            <div className="min-w-0 flex-1">
+              <span className="text-sm font-medium">{c.author_name}</span>
+              <p className="line-clamp-2 text-sm text-muted-foreground">
+                {c.content}
+              </p>
+            </div>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 w-7 shrink-0 p-0"
+              aria-label={t('clarification.desk.removeFromBulk', {
+                name: c.author_name,
+              })}
+              onClick={() => onUncheck(c.id)}
+            >
+              <X className="h-4 w-4" />
+            </Button>
+          </li>
+        ))}
+      </ul>
+      <div className="shrink-0 border-t bg-muted/10 px-4 py-4">
+        <AnswerComposer
+          contestId={contestId}
+          draft={draft}
+          onChange={onDraftChange}
+          onSend={onSend}
+          sending={sending}
+          publishHint={t('clarification.desk.publishBulkHint')}
+          sendLabel={t('clarification.desk.sendToAll', {
+            count: questions.length,
+          })}
+        />
+      </div>
+    </div>
+  );
+}
