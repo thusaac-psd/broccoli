@@ -29,9 +29,21 @@ export const POLL_BACKOFF_MAX_MS = 30_000;
  */
 export const UNLOADED_POLL_MS = 1_000;
 
+/**
+ * How far either way a succeeding poll's wait strays from its pace, as a
+ * share of it: seats that loaded a page together drift apart instead of
+ * asking the server at the same instant every time.
+ */
+export const POLL_SPREAD = 0.1;
+
 export interface PollOptions {
-  /** Spreads the waits of seats that failed together (default `Math.random`). */
+  /** Spreads the waits of seats that polled together (default `Math.random`). */
   random?: () => number;
+}
+
+export interface PollIntervalOptions extends PollOptions {
+  /** How far a succeeding poll's wait strays from its pace (`POLL_SPREAD`). */
+  spread?: number;
 }
 
 export interface PollDelayOptions extends PollOptions {
@@ -65,6 +77,12 @@ const drawnWait = new WeakMap<
   { errorUpdateCount: number; pace: number; wait: number }
 >();
 
+/** Per query: the wait drawn for its latest success, at the pace it had. */
+const drawnPace = new WeakMap<
+  object,
+  { dataUpdateCount: number; pace: number; wait: number }
+>();
+
 /**
  * The wait before the next poll at `pace` after `failures` failed polls in a
  * row: the pace while polls succeed; while they fail, a doubling backoff up
@@ -94,6 +112,9 @@ export function nextPollDelay(
  * the pace for the data at hand (`false` stops: a final verdict, an ended
  * contest).
  *
+ * - While polls succeed, each wait strays up to `spread` of the pace either
+ *   way, drawn once per answer: seats that opened a page together do not
+ *   keep polling in step.
  * - While polls fail, the last good data stays on screen (show the
  *   `refreshError` of `useQueryState`) and each failure doubles the wait, up to
  *   `POLL_BACKOFF_MAX_MS` and spread by jitter: a server in trouble is not
@@ -109,7 +130,7 @@ export function nextPollDelay(
  */
 export function pollInterval<T>(
   every: number | ((data: T | undefined) => number | false),
-  { random = Math.random }: PollOptions = {},
+  { random = Math.random, spread = POLL_SPREAD }: PollIntervalOptions = {},
 ): (query: object) => number | false {
   // Takes any object, so TanStack infers none of the query's types from it;
   // what TanStack passes is a `Query`, which has what `PolledQuery` reads.
@@ -118,7 +139,25 @@ export function pollInterval<T>(
     const { state } = query;
     const pace = typeof every === 'number' ? every : every(state.data);
     const failures = failuresInARow(query);
-    if (state.error == null) return pace;
+    if (state.error == null) {
+      if (pace === false || spread === 0) return pace;
+      // Drawn once per answer: TanStack asks on every render and restarts
+      // its timer whenever the answer changes.
+      const drawn = drawnPace.get(query);
+      if (
+        drawn?.dataUpdateCount === state.dataUpdateCount &&
+        drawn.pace === pace
+      ) {
+        return drawn.wait;
+      }
+      const wait = Math.round(pace * (1 - spread + 2 * spread * random()));
+      drawnPace.set(query, {
+        dataUpdateCount: state.dataUpdateCount,
+        pace,
+        wait,
+      });
+      return wait;
+    }
     const kind = errorKind(state.error);
     if (kind === 'forbidden' || kind === 'notFound') return false;
     // With nothing on screen, a pace of `false` ("no data yet") never stops.
