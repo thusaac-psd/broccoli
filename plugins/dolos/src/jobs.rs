@@ -1,0 +1,459 @@
+//! The check queue. A run is one contest problem; the timer runs the oldest
+//! queued run per delivery and reschedules itself while more wait, so each
+//! guest call analyses one problem within the background call timeout. A
+//! periodic sweep fails runs a lost call left running and queues the
+//! automatic check of contests that just ended.
+
+use broccoli_server_sdk::Host;
+use broccoli_server_sdk::db::Params;
+use broccoli_server_sdk::error::SdkError;
+use broccoli_server_sdk::types::SourceFile;
+use serde::{Deserialize, Serialize};
+
+use crate::config;
+use crate::engine::{self, Document, Grammar};
+
+/// The timer key that runs queued checks.
+pub const WORK_KEY: &str = "work";
+/// The timer key of the periodic sweep.
+pub const SWEEP_KEY: &str = "sweep";
+/// How often the sweep runs.
+pub const SWEEP_INTERVAL_MS: i64 = 5 * 60 * 1000;
+/// A run still `running` this long after it started lost its call.
+pub const STALE_RUN_MINUTES: i64 = 15;
+/// Contests that ended longer ago than this are not checked automatically,
+/// so installing the plugin does not check a deployment's whole history.
+pub const AUTO_CHECK_WINDOW_HOURS: i64 = 48;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Trigger {
+    Manual,
+    Auto,
+}
+
+impl Trigger {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Manual => "manual",
+            Self::Auto => "auto",
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct NowRow {
+    ms: i64,
+}
+
+/// The database clock, epoch ms: the one clock every replica agrees on.
+pub fn now_ms(host: &Host) -> Result<i64, SdkError> {
+    let row: Option<NowRow> = host
+        .db
+        .query_one("SELECT (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::bigint AS ms")?;
+    row.map(|r| r.ms)
+        .ok_or_else(|| SdkError::Other("now() returned no row".into()))
+}
+
+/// Queue a run for each of `problem_ids` in the contest that has none queued
+/// or running already, and wake the worker. Returns how many were queued.
+pub fn queue_runs(
+    host: &Host,
+    contest_id: i32,
+    problem_ids: &[i32],
+    trigger: Trigger,
+    requested_by: Option<i32>,
+) -> Result<u64, SdkError> {
+    if problem_ids.is_empty() {
+        return Ok(0);
+    }
+    let mut p = Params::new();
+    let sql = format!(
+        "INSERT INTO dolos_run (contest_id, problem_id, trigger, requested_by) \
+         SELECT {c}, x.pid, {t}, {r}::int \
+         FROM (SELECT DISTINCT jsonb_array_elements_text({ids}::jsonb)::int AS pid) x \
+         WHERE NOT EXISTS (SELECT 1 FROM dolos_run q WHERE q.contest_id = {c2} \
+                           AND q.problem_id = x.pid AND q.status IN ('queued', 'running')) \
+         ON CONFLICT (contest_id, problem_id) WHERE status IN ('queued', 'running') DO NOTHING",
+        c = p.bind(contest_id),
+        t = p.bind(trigger.as_str()),
+        r = p.bind(requested_by),
+        ids = p.bind(serde_json::json!(problem_ids)),
+        c2 = p.bind(contest_id),
+    );
+    let queued = host.db.execute_with_args(&sql, &p.into_args())?;
+    wake(host)?;
+    Ok(queued)
+}
+
+/// Run the queue as soon as the timer can deliver.
+pub fn wake(host: &Host) -> Result<(), SdkError> {
+    host.timer.schedule(now_ms(host)?, WORK_KEY, "")
+}
+
+/// Schedule the next sweep.
+pub fn schedule_sweep(host: &Host, at_ms: i64) -> Result<(), SdkError> {
+    host.timer.schedule(at_ms, SWEEP_KEY, "")
+}
+
+/// A timer delivery.
+pub fn on_timer(host: &Host, key: &str) -> Result<(), SdkError> {
+    match key {
+        WORK_KEY => {
+            if run_next(host)? {
+                wake(host)?;
+            }
+            Ok(())
+        }
+        SWEEP_KEY => {
+            let now = now_ms(host)?;
+            // The next sweep is booked first, so a failing sweep still comes
+            // back.
+            schedule_sweep(host, now + SWEEP_INTERVAL_MS)?;
+            sweep(host)
+        }
+        other => {
+            host.log
+                .info(&format!("dolos: ignoring unknown timer {other}"))?;
+            Ok(())
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct ClaimedRun {
+    id: i64,
+    contest_id: i32,
+    problem_id: i32,
+}
+
+#[derive(Debug, Deserialize)]
+struct SubmissionRow {
+    id: i32,
+    user_id: i32,
+    language: String,
+    files: serde_json::Value,
+}
+
+/// Claim and run the oldest queued run. Returns whether more remain queued.
+pub fn run_next(host: &Host) -> Result<bool, SdkError> {
+    // The host wraps a query in a SELECT, so a claim can't use RETURNING:
+    // lock the oldest queued run and mark it in one transaction instead.
+    let tx = host.db.begin()?;
+    let claimed: Option<ClaimedRun> = tx.query_one(
+        "SELECT id, contest_id, problem_id FROM dolos_run WHERE status = 'queued' \
+         ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED",
+    )?;
+    let Some(run) = claimed else {
+        tx.rollback()?;
+        return Ok(false);
+    };
+    let mut p = Params::new();
+    let mark = format!(
+        "UPDATE dolos_run SET status = 'running', started_at = NOW() WHERE id = {}",
+        p.bind(run.id)
+    );
+    tx.execute_with_args(&mark, &p.into_args())?;
+    tx.commit()?;
+    // A failure is recorded on the run and the queue moves on: the
+    // delivery itself succeeds, so the dispatcher does not redeliver a
+    // check that would fail the same way again.
+    if let Err(error) = analyse_run(host, &run) {
+        let mut p = Params::new();
+        let sql = format!(
+            "UPDATE dolos_run SET status = 'failed', error = {}, finished_at = NOW() \
+             WHERE id = {} AND status = 'running'",
+            p.bind(error.to_string()),
+            p.bind(run.id),
+        );
+        host.db.execute_with_args(&sql, &p.into_args())?;
+        host.log
+            .info(&format!("dolos: run {} failed: {error}", run.id))?;
+    }
+    #[derive(Deserialize)]
+    struct Remaining {
+        remaining: bool,
+    }
+    let remaining: Option<Remaining> = host.db.query_one(
+        "SELECT EXISTS (SELECT 1 FROM dolos_run WHERE status = 'queued') AS remaining",
+    )?;
+    Ok(remaining.is_some_and(|r| r.remaining))
+}
+
+/// The submission each contestant is judged on for plagiarism: their latest
+/// accepted submission to the problem, or their latest one when none is
+/// accepted.
+fn load_submissions(
+    host: &Host,
+    contest_id: i32,
+    problem_id: i32,
+) -> Result<Vec<SubmissionRow>, SdkError> {
+    let mut p = Params::new();
+    let sql = format!(
+        "SELECT DISTINCT ON (s.user_id) s.id, s.user_id, s.language, s.files \
+         FROM submission s \
+         WHERE s.contest_id = {} AND s.problem_id = {} \
+         ORDER BY s.user_id, (s.verdict = 'Accepted') DESC NULLS LAST, s.created_at DESC, s.id DESC",
+        p.bind(contest_id),
+        p.bind(problem_id),
+    );
+    host.db.query_with_args(&sql, &p.into_args())
+}
+
+/// A submission's files as one text, in the order they were submitted. The
+/// pair view shows the same text, so fragment lines line up.
+pub fn joined_source(files: &serde_json::Value) -> Result<String, SdkError> {
+    let files: Vec<SourceFile> = serde_json::from_value(files.clone())?;
+    Ok(files
+        .iter()
+        .map(|f| f.content.as_str())
+        .collect::<Vec<_>>()
+        .join("\n"))
+}
+
+#[derive(Debug, Serialize)]
+struct PairInsert {
+    grammar: &'static str,
+    left_submission: i32,
+    right_submission: i32,
+    left_user: i32,
+    right_user: i32,
+    similarity: f64,
+    longest: u32,
+    overlap: u32,
+    left_total: u32,
+    right_total: u32,
+    fragments: Vec<engine::Fragment>,
+}
+
+/// Orient a pair so its lower user id is on the left, the key its review is
+/// stored under.
+fn oriented(pair: &engine::PairResult, subs: &[SubmissionRow], grammar: Grammar) -> PairInsert {
+    let (l, r) = (&subs[pair.left], &subs[pair.right]);
+    if l.user_id <= r.user_id {
+        PairInsert {
+            grammar: grammar.as_str(),
+            left_submission: l.id,
+            right_submission: r.id,
+            left_user: l.user_id,
+            right_user: r.user_id,
+            similarity: pair.similarity,
+            longest: pair.longest,
+            overlap: pair.overlap,
+            left_total: pair.left_total,
+            right_total: pair.right_total,
+            fragments: pair.fragments.clone(),
+        }
+    } else {
+        PairInsert {
+            grammar: grammar.as_str(),
+            left_submission: r.id,
+            right_submission: l.id,
+            left_user: r.user_id,
+            right_user: l.user_id,
+            similarity: pair.similarity,
+            longest: pair.longest,
+            overlap: pair.overlap,
+            left_total: pair.right_total,
+            right_total: pair.left_total,
+            fragments: pair
+                .fragments
+                .iter()
+                .map(|f| engine::Fragment {
+                    left: f.right,
+                    right: f.left,
+                    length: f.length,
+                })
+                .collect(),
+        }
+    }
+}
+
+fn analyse_run(host: &Host, run: &ClaimedRun) -> Result<(), SdkError> {
+    let cfg = config::load(host, run.contest_id)?;
+    let subs = load_submissions(host, run.contest_id, run.problem_id)?;
+    let mut documents = Vec::with_capacity(subs.len());
+    for sub in &subs {
+        let grammar = Grammar::for_language(&sub.language);
+        let source = joined_source(&sub.files)?;
+        documents.push(Document {
+            grammar,
+            tokens: engine::tokenize(grammar, &source),
+        });
+    }
+    let pairs = engine::analyze(&documents, &cfg.engine_options());
+    let rows: Vec<PairInsert> = pairs
+        .iter()
+        .map(|pair| oriented(pair, &subs, documents[pair.left].grammar))
+        .collect();
+
+    let tx = host.db.begin()?;
+    let mut p = Params::new();
+    let insert = format!(
+        "INSERT INTO dolos_pair (run_id, contest_id, problem_id, grammar, left_submission, \
+           right_submission, left_user, right_user, similarity, longest, overlap, left_total, \
+           right_total, fragments) \
+         SELECT {run}, {contest}, {problem}, x.grammar, x.left_submission, x.right_submission, \
+           x.left_user, x.right_user, x.similarity, x.longest, x.overlap, x.left_total, \
+           x.right_total, x.fragments \
+         FROM jsonb_to_recordset({rows}::jsonb) AS x(grammar text, left_submission int, \
+           right_submission int, left_user int, right_user int, similarity double precision, \
+           longest int, overlap int, left_total int, right_total int, fragments jsonb)",
+        run = p.bind(run.id),
+        contest = p.bind(run.contest_id),
+        problem = p.bind(run.problem_id),
+        rows = p.bind(serde_json::to_value(&rows)?),
+    );
+    tx.execute_with_args(&insert, &p.into_args())?;
+    let mut p = Params::new();
+    let finish = format!(
+        "UPDATE dolos_run SET status = 'done', finished_at = NOW(), submissions = {}, pairs = {} \
+         WHERE id = {}",
+        p.bind(subs.len() as i64),
+        p.bind(rows.len() as i64),
+        p.bind(run.id),
+    );
+    tx.execute_with_args(&finish, &p.into_args())?;
+    // Older finished runs of the problem are superseded; their pairs go with
+    // them. Reviews are keyed by contestants, so they stay.
+    let mut p = Params::new();
+    let prune = format!(
+        "DELETE FROM dolos_run WHERE contest_id = {} AND problem_id = {} AND id < {} \
+         AND status IN ('done', 'failed')",
+        p.bind(run.contest_id),
+        p.bind(run.problem_id),
+        p.bind(run.id),
+    );
+    tx.execute_with_args(&prune, &p.into_args())?;
+    tx.commit()
+}
+
+#[derive(Debug, Deserialize)]
+struct EndedContest {
+    id: i32,
+}
+
+#[derive(Debug, Deserialize)]
+struct ProblemRow {
+    problem_id: i32,
+}
+
+/// The problems of a contest, in its order.
+pub fn contest_problem_ids(host: &Host, contest_id: i32) -> Result<Vec<i32>, SdkError> {
+    let mut p = Params::new();
+    let sql = format!(
+        "SELECT problem_id FROM contest_problem WHERE contest_id = {} ORDER BY position, problem_id",
+        p.bind(contest_id)
+    );
+    let rows: Vec<ProblemRow> = host.db.query_with_args(&sql, &p.into_args())?;
+    Ok(rows.into_iter().map(|r| r.problem_id).collect())
+}
+
+/// Fail runs a lost call left running, queue the automatic check of every
+/// contest that ended within the window and asks for one, and wake the queue
+/// when runs wait in it.
+pub fn sweep(host: &Host) -> Result<(), SdkError> {
+    let mut p = Params::new();
+    let stale = format!(
+        "UPDATE dolos_run SET status = 'failed', finished_at = NOW(), \
+           error = 'The check did not finish in time.' \
+         WHERE status = 'running' AND started_at < NOW() - make_interval(mins => {}::int)",
+        p.bind(STALE_RUN_MINUTES)
+    );
+    host.db.execute_with_args(&stale, &p.into_args())?;
+
+    // Each contest's end on its clock: a pause moves it later.
+    let mut p = Params::new();
+    let ended = format!(
+        "SELECT c.id FROM contest c \
+         WHERE c.deleted_at IS NULL AND {end} <= {now} \
+           AND {end} > {now} - {hours}::int * 3600000 \
+           AND NOT EXISTS (SELECT 1 FROM dolos_auto a WHERE a.contest_id = c.id) \
+         ORDER BY {end}",
+        end = broccoli_server_sdk::contest::end_ms_sql("c", "NOW()"),
+        now = broccoli_server_sdk::contest::instant_ms_sql("NOW()"),
+        hours = p.bind(AUTO_CHECK_WINDOW_HOURS),
+    );
+    let contests: Vec<EndedContest> = host.db.query_with_args(&ended, &p.into_args())?;
+    for contest in contests {
+        if !config::load(host, contest.id)?.auto_check {
+            continue;
+        }
+        let problems = contest_problem_ids(host, contest.id)?;
+        let mut p = Params::new();
+        let mark = format!(
+            "INSERT INTO dolos_auto (contest_id) VALUES ({}) ON CONFLICT DO NOTHING",
+            p.bind(contest.id)
+        );
+        // Only the replica that marks the contest queues its check.
+        if host.db.execute_with_args(&mark, &p.into_args())? == 1 {
+            queue_runs(host, contest.id, &problems, Trigger::Auto, None)?;
+        }
+    }
+
+    // Queued runs whose work timer is gone (the plugin was disabled, or the
+    // timer spent its deliveries) start again here.
+    #[derive(Deserialize)]
+    struct Queued {
+        queued: bool,
+    }
+    let queued: Option<Queued> = host
+        .db
+        .query_one("SELECT EXISTS (SELECT 1 FROM dolos_run WHERE status = 'queued') AS queued")?;
+    if queued.is_some_and(|q| q.queued) {
+        wake(host)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn files_join_in_submitted_order() {
+        let files = serde_json::json!([
+            { "filename": "a.cpp", "content": "int a;" },
+            { "filename": "b.cpp", "content": "int b;" }
+        ]);
+        assert_eq!(joined_source(&files).unwrap(), "int a;\nint b;");
+    }
+
+    #[test]
+    fn a_pair_is_stored_with_the_lower_user_on_the_left() {
+        let subs = vec![
+            SubmissionRow {
+                id: 10,
+                user_id: 9,
+                language: "cpp".into(),
+                files: serde_json::json!([]),
+            },
+            SubmissionRow {
+                id: 11,
+                user_id: 3,
+                language: "cpp".into(),
+                files: serde_json::json!([]),
+            },
+        ];
+        let pair = engine::PairResult {
+            left: 0,
+            right: 1,
+            similarity: 0.9,
+            longest: 4,
+            overlap: 7,
+            left_total: 20,
+            right_total: 30,
+            fragments: vec![engine::Fragment {
+                left: [1, 2],
+                right: [5, 6],
+                length: 4,
+            }],
+        };
+        let row = oriented(&pair, &subs, Grammar::Cpp);
+        assert_eq!((row.left_user, row.right_user), (3, 9));
+        assert_eq!((row.left_submission, row.right_submission), (11, 10));
+        assert_eq!((row.left_total, row.right_total), (30, 20));
+        assert_eq!(row.fragments[0].left, [5, 6]);
+        assert_eq!(row.fragments[0].right, [1, 2]);
+    }
+}

@@ -34,14 +34,14 @@ pub struct Model {
     pub contest_type: Option<String>,
 
     /// Every pause of the contest, oldest first: the contest row's copy of
-    /// `contest_pause`, rewritten by its trigger (migration m0030), so whoever
+    /// `contest_pause`, rewritten by its trigger (migration m0032), so whoever
     /// reads the contest has its clock (`utils::contest::clock`).
     #[sea_orm(column_type = "JsonBinary")]
     pub pauses: broccoli_server_sdk::types::ContestPauses,
 
     /// The largest start offset of any contestant, in seconds: the contest
     /// row's copy of `MAX(contest_user.start_offset_seconds)`, rewritten by
-    /// its triggers (migration m0031). The contest runs until its latest
+    /// its triggers (migration m0033). The contest runs until its latest
     /// contestant is done.
     pub max_start_offset_seconds: i32,
 

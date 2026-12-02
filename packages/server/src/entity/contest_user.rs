@@ -15,7 +15,7 @@ pub struct Model {
     pub user: HasOne<super::user::Entity>,
 
     pub registered_at: DateTimeUtc,
-    /// How late this contestant starts, in seconds (m0031): they get the
+    /// How late this contestant starts, in seconds (m0033): they get the
     /// contest's full length from their own start.
     pub start_offset_seconds: i32,
 }

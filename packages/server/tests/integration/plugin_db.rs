@@ -536,6 +536,7 @@ mod grants {
     /// roles, other plugins' host-held state, and host machinery.
     const HIDDEN: &[&str] = &[
         "auth_session",
+        "clarification_template",
         "blob_data",
         "client_issue",
         // Pauses with who paused and why: plugins read the contest's own
