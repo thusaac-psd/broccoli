@@ -221,9 +221,11 @@ pub fn shared_board_ranks(
 ///
 /// A problem's first solve is held while it is later than `settled_ms`, the
 /// contest time every contestant's own clock has passed: a contestant who
-/// started late could still solve it at an earlier time of theirs, and a
-/// first solve shown is never taken back. With nobody late, `settled_ms` is
-/// the contest time now, which every solve is at or before.
+/// started late could still solve it at an earlier time of theirs. With
+/// nobody late, `settled_ms` is the contest time now, which every solve is at
+/// or before. A larger offset set mid-contest lowers `settled_ms`, so a first
+/// solve already shown can be held again until the new late starter's clock
+/// passes it; organizers set offsets early for that reason.
 ///
 /// The balloon is decided only from what every viewer of the board may see. A
 /// contestant's own submissions during the freeze stay live on their row, but

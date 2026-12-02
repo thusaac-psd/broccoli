@@ -382,6 +382,31 @@ pub async fn require_participant_window<C: sea_orm::ConnectionTrait>(
     participant_window(contest, offset, now)
 }
 
+/// [`participant_window`] again inside the transaction that writes the
+/// contestant's submission or code run, as of `at`, the instant the handler
+/// checked the window open: the offset read `FOR SHARE`, so a start offset change
+/// (`set_start_offset`, which locks the row `FOR UPDATE` and refuses once a
+/// submission or code run exists) either commits before this read and is
+/// seen, or waits until this write commits and then sees it. A submission is
+/// never recorded before its contestant's start. `contest:manage` always may.
+pub async fn lock_participant_window<C: sea_orm::ConnectionTrait>(
+    txn: &C,
+    auth_user: &AuthUser,
+    contest: &contest::Model,
+    at: DateTime<Utc>,
+) -> Result<(), AppError> {
+    use sea_orm::QuerySelect;
+    if auth_user.has_permission(perm::CONTEST_MANAGE) {
+        return Ok(());
+    }
+    let offset = contest_user::Entity::find_by_id((contest.id, auth_user.user_id))
+        .lock_shared()
+        .one(txn)
+        .await?
+        .map_or(0, |r| r.start_offset_seconds);
+    participant_window(contest, offset, at)
+}
+
 /// A contestant's own submit window: from their start, the contest's start
 /// moved later by their offset, until they have run the contest's full
 /// length, moved by the pauses after their start. A contestant without an

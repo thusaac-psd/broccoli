@@ -34,13 +34,19 @@ For a contestant who starts 30 minutes late
 An offset is for a contestant who arrives late, not a sealed later sitting.
 Problems are visible to every contestant from the contest's start.
 
-The scoreboard freezes for everyone at the same time, the freeze time on the
-contest's clock. For a contestant who starts late, that is earlier in their
-own contest time. Their submissions after everyone else's end stay frozen
-on the board until the reveal, which waits until they are done. On an ICPC
-board, a first solve shows only once every contestant's clock has passed
-its time, since a contestant who started later could still solve the
-problem sooner on their own clock.
+The scoreboard freezes at the same minute of each contestant's own time. A
+contestant who starts 30 minutes late has their submissions frozen from 30
+minutes after everyone else's, so every team's last stretch is hidden alike.
+Their submissions stay frozen on the board until the reveal, which waits
+until they are done.
+
+On an ICPC board, a first solve shows only once every contestant's clock
+has passed its time, since a contestant who started later could still solve
+the problem sooner on their own clock. Setting a larger offset during the
+contest can hide a first solve that was already shown, until the new late
+starter's clock passes it. Set offsets before the start, or as soon as the
+contestant arrives, and hold first-solve balloons for solves that could
+still be beaten.
 
 A pause still stops every contestant's clock at once. A pause before a late
 contestant's start moves the contest's end, but not theirs; a pause after

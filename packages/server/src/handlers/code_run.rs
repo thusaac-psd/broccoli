@@ -26,7 +26,8 @@ use crate::extractors::path::AppPath;
 use crate::models::code_run::*;
 use crate::state::AppState;
 use crate::utils::contest::{
-    find_contest, is_problem_in_contest, require_contest_running, require_participant_window,
+    find_contest, is_problem_in_contest, lock_participant_window, require_contest_running,
+    require_participant_window,
     required_contest_type,
 };
 use crate::utils::diagnostics::{Diagnostics, is_system_error};
@@ -350,7 +351,12 @@ pub async fn run_contest_code(
         ..Default::default()
     };
 
-    let model = new_code_run.insert(&state.db).await?;
+    // The window again, under the participant's row lock, so a start offset
+    // change cannot slip in between the check above and this write.
+    let txn = state.db.begin().await?;
+    lock_participant_window(&txn, &auth_user, &contest_model, now).await?;
+    let model = new_code_run.insert(&txn).await?;
+    txn.commit().await?;
 
     let response =
         build_code_run_response(&state.db, model, Diagnostics::for_viewer(&auth_user)).await?;

@@ -37,8 +37,8 @@ use crate::providers::Provided;
 use crate::services::judging;
 use crate::state::AppState;
 use crate::utils::contest::{
-    compile_output_public, find_contest, require_contest_running, require_participant_window,
-    required_contest_type,
+    compile_output_public, find_contest, lock_participant_window, require_contest_running,
+    require_participant_window, required_contest_type,
 };
 use crate::utils::diagnostics::Diagnostics;
 use crate::utils::judging::{files_to_json, validate_code_payload, validate_submission_contract};
@@ -852,6 +852,11 @@ pub async fn create_contest_submission(
                     new_submission,
                     &admission,
                     &handler.plugin_id,
+                    Some(crate::services::submission_feedback::ParticipantWindow {
+                        auth_user: &auth_user,
+                        contest: &contest_model,
+                        checked_at: now,
+                    }),
                 )
                 .await?
             }
@@ -863,6 +868,7 @@ pub async fn create_contest_submission(
             Some(_) => return Err(AppError::Internal("Unexpected submission admission".into())),
             None => {
                 let txn = state.db.begin().await?;
+                lock_participant_window(&txn, &auth_user, &contest_model, now).await?;
                 let (model, _judgement) = judging::create_submission(&txn, new_submission).await?;
                 txn.commit().await?;
                 model

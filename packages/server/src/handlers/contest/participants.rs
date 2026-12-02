@@ -622,11 +622,16 @@ pub async fn set_start_offset(
     // transaction.
     let txn = state.db.begin().await?;
     let contest = find_contest_for_update(&txn, contest_id).await?;
-    let (cu, usr) = contest_user::Entity::find_by_id((contest_id, user_id))
-        .find_also_related(user::Entity)
+    // The participant's row, locked: a submission or code run in flight
+    // reads it `FOR SHARE` before it writes (`lock_participant_window`), so
+    // either it commits first and the activity check below sees it, or it
+    // waits for this change and checks its window against the new offset.
+    let cu = contest_user::Entity::find_by_id((contest_id, user_id))
+        .lock_exclusive()
         .one(&txn)
         .await?
         .ok_or_else(|| AppError::NotFound("Participant not found".into()))?;
+    let usr = user::Entity::find_by_id(user_id).one(&txn).await?;
     let before = cu.start_offset_seconds;
     let cu = if before == offset {
         cu

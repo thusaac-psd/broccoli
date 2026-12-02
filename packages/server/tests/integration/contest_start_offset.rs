@@ -416,3 +416,142 @@ async fn the_roster_pages_searches_and_sorts_and_removing_the_latest_shortens_th
         read.body["timeline"]["ends_at"]
     );
 }
+
+mod offset_vs_submission {
+    use super::*;
+    use sea_orm::{ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement, TransactionTrait};
+    use std::time::Duration;
+
+    /// Resolves once some backend waits on a row lock.
+    async fn a_backend_waits_on_a_lock(db: &DatabaseConnection) {
+        loop {
+            let n: i64 = db
+                .query_one_raw(Statement::from_string(
+                    DbBackend::Postgres,
+                    "SELECT count(*) AS n FROM pg_stat_activity \
+                     WHERE wait_event_type = 'Lock' AND datname = current_database()",
+                ))
+                .await
+                .unwrap()
+                .unwrap()
+                .try_get("", "n")
+                .unwrap();
+            if n >= 1 {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    /// A submission in flight while an organizer moves the contestant's
+    /// start later waits for the change, then is refused on the new start: it
+    /// is never recorded before it.
+    #[tokio::test]
+    async fn a_submission_in_flight_waits_for_an_offset_change_and_checks_the_new_start() {
+        let app = TestApp::spawn().await;
+        let s = setup(&app).await;
+        let other = Database::connect(&app.state.config.database.url)
+            .await
+            .unwrap();
+        // An offset change in progress: the participant's row locked, as
+        // `set_start_offset` locks it.
+        let change = other.begin().await.unwrap();
+        change
+            .execute_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT 1 FROM contest_user WHERE contest_id = $1 AND user_id = $2 FOR UPDATE",
+                [s.contest_id.into(), s.late_id.into()],
+            ))
+            .await
+            .unwrap();
+
+        let submit = routes::contest_problem_submissions(s.contest_id, s.problem_id);
+        let body = submission_body();
+        let submission = app.post_with_token(&submit, &body, &s.late);
+        tokio::pin!(submission);
+        tokio::select! {
+            res = &mut submission => panic!("the submission did not wait for the change: {}", res.text),
+            r = tokio::time::timeout(Duration::from_secs(15), a_backend_waits_on_a_lock(&other)) => {
+                r.expect("the submission should queue behind the participant's row lock");
+            }
+        }
+        // The contest started an hour ago; 90 minutes late starts in 30.
+        change
+            .execute_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "UPDATE contest_user SET start_offset_seconds = 5400 \
+                 WHERE contest_id = $1 AND user_id = $2",
+                [s.contest_id.into(), s.late_id.into()],
+            ))
+            .await
+            .unwrap();
+        change.commit().await.unwrap();
+
+        let res = submission.await;
+        assert_eq!(res.status, 400, "{}", res.text);
+        assert_eq!(res.body["code"], "CONTEST_TIME_NOT_STARTED", "{}", res.text);
+        let recorded: i64 = other
+            .query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT count(*) AS n FROM submission WHERE contest_id = $1 AND user_id = $2",
+                [s.contest_id.into(), s.late_id.into()],
+            ))
+            .await
+            .unwrap()
+            .unwrap()
+            .try_get("", "n")
+            .unwrap();
+        assert_eq!(recorded, 0);
+    }
+
+    /// An offset change while a submission is being written waits for it,
+    /// then sees it and refuses.
+    #[tokio::test]
+    async fn an_offset_change_waits_for_a_submission_being_written_and_refuses() {
+        let app = TestApp::spawn().await;
+        let s = setup(&app).await;
+        let other = Database::connect(&app.state.config.database.url)
+            .await
+            .unwrap();
+        // A submission being written: the participant's row read FOR SHARE,
+        // as the submit path reads it, and the row inserted, not committed.
+        let write = other.begin().await.unwrap();
+        write
+            .execute_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT 1 FROM contest_user WHERE contest_id = $1 AND user_id = $2 FOR SHARE",
+                [s.contest_id.into(), s.late_id.into()],
+            ))
+            .await
+            .unwrap();
+        server::entity::submission::ActiveModel {
+            files: Set(submission_body()["files"].clone()),
+            language: Set("cpp".into()),
+            user_id: Set(s.late_id),
+            problem_id: Set(s.problem_id),
+            contest_id: Set(Some(s.contest_id)),
+            contest_type: Set("standard".into()),
+            status: Set(common::SubmissionStatus::Queued),
+            judge_epoch: Set(0),
+            created_at: Set(chrono::Utc::now()),
+            ..Default::default()
+        }
+        .insert(&write)
+        .await
+        .expect("insert submission");
+
+        let change = set_offset(&app, &s, 600);
+        tokio::pin!(change);
+        tokio::select! {
+            res = &mut change => panic!("the change did not wait for the submission: {}", res.text),
+            r = tokio::time::timeout(Duration::from_secs(15), a_backend_waits_on_a_lock(&other)) => {
+                r.expect("the change should queue behind the submission's row lock");
+            }
+        }
+        write.commit().await.unwrap();
+
+        let res = change.await;
+        assert_eq!(res.status, 409, "{}", res.text);
+        assert_eq!(res.body["code"], "START_OFFSET_AFTER_ACTIVITY", "{}", res.text);
+    }
+}
