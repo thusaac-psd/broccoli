@@ -1,0 +1,366 @@
+import type { Clarification } from '@broccoli/web-sdk/clarification';
+import { useIsMobile } from '@broccoli/web-sdk/hooks';
+import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { cn } from '@broccoli/web-sdk/utils';
+import { MessageSquare } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router';
+
+import {
+  useAnswerClarifications,
+  useClaimClarification,
+  useReplyClarification,
+  useResolveClarification,
+  useToggleReplyPublic,
+} from '../../hooks/use-clarifications';
+import { useLockBodyScroll } from '../../hooks/use-lock-body-scroll';
+import { useProblemChoices } from '../../hooks/use-problem-choices';
+import {
+  ANSWER_MANY_MAX,
+  deskList,
+  type DeskView,
+  nextAfter,
+  parseDeskView,
+  parseProblemFilter,
+  type ProblemFilter,
+  problemFilterParam,
+  viewCounts,
+} from '../../queue';
+import { ProblemFilterSelect } from '../problem-tags';
+import { type AnswerDraft, EMPTY_DRAFT } from './answer-draft';
+import { DeskBulkAnswer } from './DeskBulkAnswer';
+import { DeskQueue, DeskViewTabs } from './DeskQueue';
+import { DeskThread } from './DeskThread';
+
+/** Whether a key press came from somewhere the judge is typing. */
+function isTyping(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  return (
+    target.isContentEditable ||
+    ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) ||
+    target.closest('[role="dialog"],[role="menu"],[role="listbox"]') !== null
+  );
+}
+
+/**
+ * The judges' side of a contest's Q&A: the questions waiting on a judge,
+ * longest wait first, beside the thread being answered. Which view, problem
+ * and thread are open lives in the URL, so a judge can share or reload it.
+ */
+export function JudgeDesk({
+  contestId,
+  clarifications,
+  viewerId,
+}: {
+  contestId: number;
+  clarifications: readonly Clarification[];
+  viewerId: number;
+}) {
+  const { t } = useTranslation();
+  const isMobile = useIsMobile();
+  const [params, setParams] = useSearchParams();
+  const view = parseDeskView(params.get('view'));
+  const problem = parseProblemFilter(params.get('problem'));
+  const requestedId = Number(params.get('id')) || null;
+  const [search, setSearch] = useState('');
+  const [checked, setChecked] = useState<ReadonlySet<number>>(() => new Set());
+  // Answering several at once is a step of its own in the history, so the
+  // back button on a phone returns to the list.
+  const bulkParam = params.get('bulk') === '1';
+  const bulk = bulkParam && checked.size > 0;
+  const [drafts, setDrafts] = useState<Record<number, AnswerDraft>>({});
+  const [bulkDraft, setBulkDraft] = useState<AnswerDraft>(EMPTY_DRAFT);
+
+  const { choices, byId } = useProblemChoices(contestId);
+  const items = useMemo(
+    () => deskList(clarifications, view, problem, search),
+    [clarifications, view, problem, search],
+  );
+  const counts = useMemo(
+    () => viewCounts(clarifications, problem),
+    [clarifications, problem],
+  );
+
+  // On a wide screen the first thread opens with the list; on a phone the
+  // list shows until the judge picks one.
+  const selectedId = requestedId ?? (isMobile ? null : (items[0]?.id ?? null));
+  const selected = clarifications.find((c) => c.id === selectedId) ?? null;
+  const walkedTo = useRef<number | null>(null);
+  useEffect(() => {
+    if (walkedTo.current === selectedId) walkedTo.current = null;
+  }, [selectedId]);
+
+  const setBulk = (on: boolean) => {
+    if (on === bulkParam) return;
+    const next = new URLSearchParams(params);
+    if (on) next.set('bulk', '1');
+    else next.delete('bulk');
+    setParams(next);
+  };
+
+  const update = useCallback(
+    (change: (next: URLSearchParams) => void, replace = false) => {
+      const next = new URLSearchParams(params);
+      change(next);
+      setParams(next, { replace });
+    },
+    [params, setParams],
+  );
+  const select = useCallback(
+    (id: number | null) =>
+      update((next) => {
+        next.delete('bulk');
+        if (id === null) next.delete('id');
+        else next.set('id', String(id));
+      }),
+    [update],
+  );
+  const setView = (v: DeskView) =>
+    update((next) => {
+      if (v === 'open') next.delete('view');
+      else next.set('view', v);
+      next.delete('id');
+    });
+  const setProblem = (p: ProblemFilter) =>
+    update((next) => {
+      const value = problemFilterParam(p);
+      if (value === null) next.delete('problem');
+      else next.set('problem', value);
+      next.delete('id');
+    });
+
+  // Ticks only make sense on questions still listed.
+  useEffect(() => {
+    const listed = new Set(clarifications.map((c) => c.id));
+    if ([...checked].some((id) => !listed.has(id))) {
+      setChecked(new Set([...checked].filter((id) => listed.has(id))));
+    }
+  }, [clarifications, checked]);
+
+  const reply = useReplyClarification(contestId);
+  const answerMany = useAnswerClarifications(contestId);
+  const claim = useClaimClarification(contestId);
+  const claimInFlight = useRef<Promise<unknown>>(Promise.resolve());
+  const resolve = useResolveClarification(contestId);
+  const togglePublic = useToggleReplyPublic(contestId);
+
+  const draftFor = (id: number) => drafts[id] ?? EMPTY_DRAFT;
+  const setDraft = (id: number, draft: AnswerDraft) =>
+    setDrafts((all) => ({ ...all, [id]: draft }));
+
+  const sendReply = async (c: Clarification) => {
+    const draft = draftFor(c.id);
+    const before = items;
+    // Any judge's reply takes a question off the queue, resolved or not.
+    const leavesView = view === 'open';
+    // A claim sent on the first keystroke lands before the reply that
+    // releases it, never after.
+    await claimInFlight.current;
+    try {
+      await reply.mutateAsync({
+        clarificationId: c.id,
+        content: draft.content,
+        isPublic: draft.publish,
+        resolve: c.clarification_type === 'question' && draft.resolve,
+      });
+    } catch {
+      return;
+    }
+    setDrafts((all) => {
+      const rest = { ...all };
+      delete rest[c.id];
+      return rest;
+    });
+    // Answered, the question leaves the queue: go straight to the next one.
+    if (leavesView) select(nextAfter(before, c.id));
+  };
+
+  // Earliest first: the order the server answers them in, and the first is
+  // the one a published answer goes under.
+  const checkedQuestions = clarifications
+    .filter((c) => checked.has(c.id) && c.clarification_type === 'question')
+    .sort(
+      (a, b) =>
+        Date.parse(a.created_at) - Date.parse(b.created_at) || a.id - b.id,
+    );
+  const sendBulk = async () => {
+    const ids = checkedQuestions.map((c) => c.id);
+    try {
+      await answerMany.mutateAsync({
+        clarification_ids: ids,
+        content: bulkDraft.content,
+        publish: bulkDraft.publish,
+        resolve: bulkDraft.resolve,
+      });
+    } catch {
+      return;
+    }
+    setBulkDraft(EMPTY_DRAFT);
+    setChecked(new Set());
+    setBulk(false);
+    const remaining = items.filter((c) => !ids.includes(c.id));
+    select(remaining[0]?.id ?? null);
+  };
+
+  const toggleCheck = (id: number) => {
+    const next = new Set(checked);
+    if (next.has(id)) next.delete(id);
+    else if (next.size >= ANSWER_MANY_MAX) return;
+    else next.add(id);
+    setChecked(next);
+    if (next.size === 0) setBulk(false);
+  };
+
+  // J and K walk the list, X ticks the open thread, and Enter (or R) jumps
+  // to its answer box, so a judge can work the queue from the keyboard.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.altKey || e.ctrlKey || e.metaKey || isTyping(e.target)) return;
+      // A held J moves faster than the URL catches up: walk from where the
+      // last press went, not from what is rendered yet.
+      const from = walkedTo.current ?? selectedId;
+      const at = items.findIndex((c) => c.id === from);
+      if (e.key === 'j' || e.key === 'k') {
+        const to = items[at + (e.key === 'j' ? 1 : -1)] ?? null;
+        if (to) {
+          e.preventDefault();
+          walkedTo.current = to.id;
+          select(to.id);
+        }
+      } else if (e.key === 'x' && selected?.clarification_type === 'question') {
+        e.preventDefault();
+        toggleCheck(selected.id);
+      } else if (
+        // Enter only from no control in particular: on a focused button it
+        // is that button's own action.
+        (e.key === 'r' || (e.key === 'Enter' && e.target === document.body)) &&
+        selected
+      ) {
+        const box = document.querySelector<HTMLTextAreaElement>(
+          '[data-desk-thread] textarea',
+        );
+        if (box) {
+          e.preventDefault();
+          box.focus();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+
+  const showPane = bulk || selected !== null;
+  useLockBodyScroll(isMobile && showPane);
+
+  return (
+    <div className="flex flex-col gap-3">
+      <DeskViewTabs view={view} counts={counts} onChange={setView} />
+      <div className="grid overflow-hidden rounded-lg border bg-card md:h-[calc(100dvh-14rem)] md:min-h-[480px] md:grid-cols-[minmax(300px,380px)_1fr]">
+        <section
+          aria-label={t('clarification.desk.listLabel')}
+          className={cn('min-h-0 md:border-r', showPane && 'hidden md:block')}
+        >
+          <DeskQueue
+            view={view}
+            items={items}
+            selectedId={bulk ? null : selectedId}
+            onSelect={(id) => {
+              setBulk(false);
+              select(id);
+            }}
+            checked={checked}
+            onToggleCheck={toggleCheck}
+            onCheckAll={() => {
+              // One answer goes to at most ANSWER_MANY_MAX questions, so
+              // "select all" on a long list takes the first that many.
+              const questions = items
+                .filter((c) => c.clarification_type === 'question')
+                .slice(0, ANSWER_MANY_MAX);
+              const all = questions.every((c) => checked.has(c.id));
+              setChecked(all ? new Set() : new Set(questions.map((c) => c.id)));
+              if (all) setBulk(false);
+            }}
+            onClearChecks={() => {
+              setChecked(new Set());
+              setBulk(false);
+            }}
+            onAnswerChecked={() => setBulk(true)}
+            problems={byId}
+            viewerId={viewerId}
+            search={search}
+            onSearchChange={setSearch}
+            listKey={`${view}|${String(problem)}|${search}`}
+            filters={
+              <ProblemFilterSelect
+                choices={choices}
+                value={problem}
+                onChange={setProblem}
+              />
+            }
+          />
+        </section>
+        <section
+          data-desk-thread
+          aria-label={t('clarification.desk.threadLabel')}
+          // On a phone an open thread takes the whole screen, like a chat:
+          // the conversation scrolls and the answer box stays at the bottom.
+          className={cn(
+            'md:static md:z-auto md:min-h-0 md:bg-transparent',
+            showPane ? 'fixed inset-0 z-40 bg-background' : 'hidden md:block',
+          )}
+        >
+          {bulk && checkedQuestions.length > 0 ? (
+            <DeskBulkAnswer
+              contestId={contestId}
+              questions={checkedQuestions}
+              problems={byId}
+              draft={bulkDraft}
+              onDraftChange={setBulkDraft}
+              onSend={sendBulk}
+              sending={answerMany.isPending}
+              onUncheck={toggleCheck}
+              onCancel={() => setBulk(false)}
+            />
+          ) : selected ? (
+            <DeskThread
+              key={selected.id}
+              contestId={contestId}
+              clarification={selected}
+              problem={
+                selected.problem_id != null
+                  ? byId.get(selected.problem_id)
+                  : undefined
+              }
+              viewerId={viewerId}
+              draft={draftFor(selected.id)}
+              onDraftChange={(d) => setDraft(selected.id, d)}
+              onSend={() => void sendReply(selected)}
+              sending={reply.isPending}
+              onClaim={(claimed) => {
+                claimInFlight.current = claim
+                  .mutateAsync({ clarificationId: selected.id, claimed })
+                  .catch(() => undefined);
+              }}
+              onResolve={(resolved) =>
+                resolve.mutate({ clarificationId: selected.id, resolved })
+              }
+              onTogglePublic={(replyId) =>
+                togglePublic.mutate({ clarificationId: selected.id, replyId })
+              }
+              onBack={() => select(null)}
+            />
+          ) : (
+            <div className="flex h-full flex-col items-center justify-center gap-2 p-8 text-center text-sm text-muted-foreground">
+              <MessageSquare className="h-10 w-10 opacity-20" />
+              <p>
+                {counts.open > 0
+                  ? t('clarification.desk.pickOne')
+                  : t('clarification.desk.allCaughtUp')}
+              </p>
+            </div>
+          )}
+        </section>
+      </div>
+    </div>
+  );
+}
