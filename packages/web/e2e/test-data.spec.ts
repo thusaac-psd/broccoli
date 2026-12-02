@@ -9,6 +9,7 @@ const ISSUE = {
   contest_id: 1,
   problem_id: 1,
   label: 'B',
+  contest_title: 'Spring Training Contest 2026',
   namespace: 'task',
   json_schema: {
     type: 'object',
@@ -98,7 +99,7 @@ test('deleting a test case a config names lists the configs it breaks and delete
   await expect(prompt).toBeVisible();
   // The config reads as its plugin and its tab, each field by its title.
   await expect(
-    prompt.getByText('beta-rules › Subtasks in contest 1'),
+    prompt.getByText('beta-rules › Subtasks in Spring Training Contest 2026'),
   ).toBeVisible();
   await expect(
     prompt.getByText('Subtask list › Item 2 › Test cases › Item 1'),
@@ -145,6 +146,7 @@ test("the contest's problems dialog shows what the contest still lacks", async (
             contest_id: 1,
             problem_id: null,
             label: null,
+            contest_title: 'Spring Training Contest 2026',
             namespace: 'contest',
             json_schema: null,
             errors: [
@@ -188,5 +190,103 @@ test("the contest's problems dialog shows what the contest still lacks", async (
   await expect(alert).toContainText('beta-rules › Subtasks for problem B');
   await expect(alert).toContainText('Subtask list:');
   await expect(alert).toContainText('Problem B: A + B');
-  await expect(alert).toContainText('It has no test cases');
+  await expect(alert).toContainText('No test cases');
+});
+
+// A contest with many problems still lacking things, and a config with many
+// errors, show their first few with a way to see the rest.
+test("the contest's readiness stays short however much it lacks", async ({
+  page,
+}) => {
+  await mockApi(page, 'admin');
+  const problems = Array.from({ length: 12 }, (_, i) => ({
+    problem_id: i + 1,
+    title: `Problem ${i + 1}`,
+    label: String.fromCharCode(65 + i),
+    ready: false,
+    issues: [{ code: 'no_test_cases' }],
+    config_issues: [],
+  }));
+  await page.route('**/api/v1/contests/1/problems', (route) =>
+    route.fulfill({
+      json: problems.map((p, position) => ({
+        contest_id: 1,
+        problem_id: p.problem_id,
+        label: p.label,
+        position,
+        problem_title: p.title,
+      })),
+    }),
+  );
+  await page.route('**/api/v1/contests/1/readiness', (route) =>
+    route.fulfill({
+      json: {
+        contest_id: 1,
+        ready: false,
+        issues: [],
+        config_issues: [
+          {
+            ...ISSUE,
+            errors: Array.from({ length: 9 }, (_, i) => ({
+              ...ISSUE.errors[0],
+              path: `subtasks[${i}].test_cases[0]`,
+            })),
+          },
+        ],
+        problems,
+      },
+    }),
+  );
+  await page.goto('/contests');
+  await page
+    .getByRole('row', { name: /Spring Training Contest 2026/ })
+    .getByRole('button', { name: 'Actions' })
+    .click();
+  await page.getByRole('menuitem', { name: 'Contest Problems' }).click();
+
+  const alert = page.getByRole('dialog').getByRole('alert');
+  await expect(alert).toContainText('Problem E: Problem 5');
+  await expect(alert).not.toContainText('Problem F: Problem 6');
+  await alert.getByRole('button', { name: 'Show 7 more' }).click();
+  await expect(alert).toContainText('Problem L: Problem 12');
+
+  await expect(alert).toContainText('Item 3');
+  await expect(alert).not.toContainText('Item 4 ›');
+  await alert.getByRole('button', { name: 'Show 6 more' }).click();
+  await expect(alert).toContainText('Subtask list › Item 9');
+});
+
+// A problem with many test cases lists them a page at a time.
+test('a problem with many test cases lists them a page at a time', async ({
+  page,
+}) => {
+  await mockApi(page, 'admin');
+  await page.route('**/api/v1/problems/1/test-cases', (route) =>
+    route.fulfill({
+      json: Array.from({ length: 45 }, (_, i) => ({
+        ...TEST_CASE,
+        id: 100 + i,
+        label: `case-${i + 1}`,
+        position: i,
+      })),
+    }),
+  );
+  await page.route('**/api/v1/problems/1/config/issues', (route) =>
+    route.fulfill({ json: [] }),
+  );
+  await page.goto('/problems/1');
+  await page.getByRole('button', { name: 'Edit' }).click();
+
+  await expect(
+    page.getByRole('cell', { name: 'case-20', exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole('cell', { name: 'case-21', exact: true }),
+  ).toHaveCount(0);
+  const pager = page.getByRole('navigation', { name: 'Pagination' });
+  await expect(pager).toContainText('1–20 of 45');
+  await pager.getByRole('button', { name: 'Next' }).click();
+  await expect(
+    page.getByRole('cell', { name: 'case-21', exact: true }),
+  ).toBeVisible();
 });

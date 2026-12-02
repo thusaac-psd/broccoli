@@ -270,6 +270,7 @@ fn empty_operation() -> OperationTask {
         target_worker_id: None,
         evaluate_batch_id: None,
         test_case_id: None,
+        arbiter: None,
     }
 }
 

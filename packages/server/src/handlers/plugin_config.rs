@@ -1125,3 +1125,13 @@ pub async fn delete_contest_config(
         .await;
     Ok(StatusCode::NO_CONTENT)
 }
+
+/// The largest config body a config route takes. A config holds text files
+/// (a checker's sources, a grader) as well as settings, and is read whole
+/// before it is validated: room for a score of 1 MiB files with their JSON
+/// escaping, not the streamed-upload limit.
+const CONFIG_BODY_LIMIT_BYTES: usize = 32 * 1024 * 1024;
+
+pub fn config_body_limit() -> usize {
+    CONFIG_BODY_LIMIT_BYTES
+}

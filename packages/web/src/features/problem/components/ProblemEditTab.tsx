@@ -23,6 +23,8 @@ interface ProblemEditTabProps {
 
 /** How far below the header a section counts as reached. */
 const REACHED_PX = 96;
+/** How long the scroll rests before a jump counts as over. */
+const SETTLE_MS = 150;
 
 /**
  * The problem editor: a header that holds the way back and a link to each
@@ -42,10 +44,13 @@ export function ProblemEditTab({ problemId, onBack }: ProblemEditTabProps) {
   const readiness = useProblemReadiness(problemId);
   const needsWork = sectionsNeedingWork(readiness.data);
 
+  // Whether the current jump has landed a second time already.
+  const relanded = useRef(false);
   const goTo = useCallback((section: EditorSection) => {
     const target = document.getElementById(editorSectionElementId(section));
     if (!target) return;
     jumping.current = section;
+    relanded.current = false;
     setCurrent(section);
     window.history.replaceState(
       window.history.state,
@@ -87,8 +92,37 @@ export function ProblemEditTab({ problemId, onBack }: ProblemEditTabProps) {
       }
       if (inView) setCurrent(inView);
     };
+    // A jump also ends once the scroll settles, wherever it landed: content
+    // still loading above may have moved its section, and the scroll is
+    // followed again from there.
+    let settle: ReturnType<typeof setTimeout> | undefined;
+    const settled = () => {
+      const target = jumping.current;
+      jumping.current = null;
+      update();
+      if (target && !relanded.current) {
+        // Land once more on a section that moved while the page scrolled.
+        relanded.current = true;
+        const element = document.getElementById(editorSectionElementId(target));
+        const bar = header.current;
+        if (
+          element &&
+          bar &&
+          Math.abs(
+            element.getBoundingClientRect().top -
+              bar.getBoundingClientRect().bottom,
+          ) > REACHED_PX
+        ) {
+          jumping.current = target;
+          setCurrent(target);
+          element.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+      }
+    };
     const onScroll = () => {
       if (!frame) frame = requestAnimationFrame(update);
+      clearTimeout(settle);
+      if (jumping.current) settle = setTimeout(settled, SETTLE_MS);
     };
     // A wheel, touch or key by the reader ends a jump early.
     const endJump = () => {
@@ -105,6 +139,7 @@ export function ProblemEditTab({ problemId, onBack }: ProblemEditTabProps) {
       window.removeEventListener('touchmove', endJump);
       window.removeEventListener('keydown', endJump);
       if (frame) cancelAnimationFrame(frame);
+      clearTimeout(settle);
     };
   }, []);
 

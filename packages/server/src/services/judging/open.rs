@@ -1,11 +1,11 @@
 //! Transitions that create judgements or move "current" between them.
 
-use common::SubmissionStatus;
-use common::db::DatabaseTransaction;
+use common::db::{DatabaseConnection, DatabaseTransaction};
+use common::{DlqErrorCode, SubmissionStatus};
 use sea_orm::sea_query::Expr;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, ExprTrait,
-    NotSet, QueryFilter, QueryOrder, QuerySelect, Set, Statement, UpdateMany,
+    NotSet, QueryFilter, QueryOrder, QuerySelect, Set, Statement, TransactionTrait, UpdateMany,
 };
 
 use super::unit::mirror_current;
@@ -110,9 +110,13 @@ fn new_judgement(
 
 /// Why `open_judgement` opens a new judgement row.
 pub(crate) enum OpenJudgement {
-    /// Admin rejudge or DLQ retry that becomes current at once. The previous
-    /// current judgement is superseded and the submission's system-error
-    /// retry budget starts over.
+    /// Admin rejudge or DLQ retry that takes over the submission's result.
+    /// While the submission shows a result, that result stays current, for
+    /// every board and plugin, until the new judgement is final, which then
+    /// replaces it in one transaction ([`apply_when_final`]); otherwise the
+    /// new judgement becomes current at once, superseding the one in flight.
+    /// Either way the submission's system-error retry budget starts over and
+    /// an earlier replacement still waiting is superseded.
     Rejudge {
         triggered_by_user_id: i32,
         /// `Some` overrides the submission's worker pin (`Some(None)`
@@ -153,8 +157,16 @@ pub(crate) async fn open_judgement(
             triggered_by_user_id,
             target_worker_id,
         } => {
-            supersede_current_judgement(txn, submission_id).await?;
+            supersede_waiting_replacements(txn, submission_id).await?;
             let target = target_worker_id.unwrap_or_else(|| sub.target_worker_id.clone());
+            if shows_result(txn, &sub).await? {
+                let mut judgement =
+                    new_judgement(&sub, version, false, Some(triggered_by_user_id), target);
+                judgement.apply_when_final = Set(true);
+                let judgement = judgement.insert(txn).await?;
+                return Ok(Some((sub, judgement)));
+            }
+            supersede_current_judgement(txn, submission_id).await?;
             let judgement = new_judgement(&sub, version, true, Some(triggered_by_user_id), target)
                 .insert(txn)
                 .await?;
@@ -172,6 +184,51 @@ pub(crate) async fn open_judgement(
             Ok(Some((sub, judgement)))
         }
     }
+}
+
+/// Whether the locked submission `sub` shows a result: its current judgement
+/// is final and the submission shows it at a terminal status, the result
+/// every board reads (`broccoli_server_sdk::contest::standing_result`).
+async fn shows_result<C: ConnectionTrait>(txn: &C, sub: &submission::Model) -> Result<bool, DbErr> {
+    if !sub.status.is_terminal() {
+        return Ok(false);
+    }
+    let current: Option<(bool, i32)> = submission_judgement::Entity::find()
+        .select_only()
+        .column(submission_judgement::Column::IsFinalized)
+        .column(submission_judgement::Column::JudgeEpoch)
+        .filter(submission_judgement::Column::SubmissionId.eq(sub.id))
+        .filter(submission_judgement::Column::IsCurrent.eq(true))
+        .into_tuple()
+        .one(txn)
+        .await?;
+    Ok(current.is_some_and(|(finalized, epoch)| finalized && epoch == sub.judge_epoch))
+}
+
+/// Withdraws the replacements of the submission's result that a later
+/// rejudge or an applied judgement takes over: each no longer applies when
+/// it is final, and one
+/// still running is finalized as `Superseded`, as a current judgement in
+/// flight is when a rejudge replaces it.
+async fn supersede_waiting_replacements<C: ConnectionTrait>(
+    txn: &C,
+    submission_id: i32,
+) -> Result<(), DbErr> {
+    txn.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        r#"UPDATE submission_judgement SET
+               apply_when_final = FALSE,
+               status = CASE WHEN is_finalized THEN status ELSE $1 END,
+               finalized_at = CASE WHEN is_finalized THEN finalized_at ELSE NOW() END,
+               is_finalized = TRUE
+           WHERE submission_id = $2 AND apply_when_final"#,
+        [
+            SubmissionStatus::Superseded.to_string().into(),
+            submission_id.into(),
+        ],
+    ))
+    .await?;
+    Ok(())
 }
 
 async fn next_version<C: ConnectionTrait>(txn: &C, submission_id: i32) -> Result<i32, DbErr> {
@@ -225,6 +282,9 @@ pub(crate) enum ApplyJudgement {
     SubmissionNotFound,
     JudgementNotFound,
     NotFinalized,
+    /// It is the submission's current judgement already: there is nothing
+    /// to apply, and no second after-judging event for its result.
+    AlreadyCurrent,
     /// It was superseded before it got a verdict: there is no result to show.
     Superseded,
     /// It was judged against inputs the problem has changed since (its
@@ -234,10 +294,13 @@ pub(crate) enum ApplyJudgement {
 }
 
 /// Makes a finalized judgement the submission's current one, in the
-/// caller's transaction. A superseded judgement never had a result and is
+/// caller's transaction. The current judgement is refused, as there is
+/// nothing to apply; a superseded judgement never had a result and is
 /// refused, and so, unless `force`, is one judged against inputs the problem
 /// has changed since (`judging::inputs`); a forced one is marked
-/// `judged_on_earlier_inputs`.
+/// `judged_on_earlier_inputs`. The applied judgement is the submission's
+/// result from then on: a replacement still waiting to replace it is
+/// withdrawn, and the applied one no longer waits.
 ///
 /// The judgement keeps its own epoch: the epoch names the attempt its
 /// results belong to, so every result row keyed by (judgement, epoch), the
@@ -248,7 +311,8 @@ pub(crate) enum ApplyJudgement {
 /// because they are only ever allocated from `max_judge_epoch`. The apply
 /// still allocates from it: the bump locks the submission row against a
 /// rejudge or discard, and the value it takes names this apply's
-/// after-judging event (a re-applied judgement's hooks fire again).
+/// after-judging event (a judgement applied back after another replaced it
+/// fires its hooks again).
 pub(crate) async fn apply_judgement(
     txn: &DatabaseTransaction,
     submission_id: i32,
@@ -274,6 +338,9 @@ pub(crate) async fn apply_judgement(
     else {
         return Ok(ApplyJudgement::JudgementNotFound);
     };
+    if judgement.is_current {
+        return Ok(ApplyJudgement::AlreadyCurrent);
+    }
     if !judgement.is_finalized {
         return Ok(ApplyJudgement::NotFinalized);
     }
@@ -307,6 +374,7 @@ pub(crate) async fn apply_judgement(
         return Ok(ApplyJudgement::OtherInputs);
     }
 
+    supersede_waiting_replacements(txn, submission_id).await?;
     supersede_current_judgement(txn, submission_id).await?;
     submission_judgement::Entity::update_many()
         .col_expr(submission_judgement::Column::IsCurrent, Expr::value(true))
@@ -323,6 +391,127 @@ pub(crate) async fn apply_judgement(
         submission: Box::new(sub),
         generation,
     })
+}
+
+/// Makes judgement `judgement_id` its submission's current one if it is a
+/// replacement of the submission's result (`apply_when_final`) that is final
+/// now, in one transaction: until then every board and plugin reads the
+/// result it replaces. A system error the system-error retry may still take
+/// back is not final yet. Returns the submission and the generation of its
+/// after-judging event when it applied the judgement, which the caller fires.
+///
+/// Every replica's scan and the end of the judgement's dispatch may apply
+/// the same replacement at once. The submission lock serializes them, and
+/// the replacement is claimed by a write that reads it as it is once the
+/// lock is held: one applier claims it, and any other, or one that a later
+/// rejudge withdrew it from while it waited, finds nothing to apply.
+///
+/// A replacement judged against inputs the problem has changed since is
+/// judged again on the current ones, still replacing the result once it is
+/// final. One whose system error stands is no result: it is withdrawn, the
+/// result it would have replaced stays current, and it is dead-lettered so an
+/// admin sees that the rejudge failed for the submission. A superseded one no longer waits: the result it would replace
+/// stays.
+pub(crate) async fn apply_when_final(
+    db: &DatabaseConnection,
+    judgement_id: i32,
+) -> Result<Option<(i32, i32)>, DbErr> {
+    let txn = db.begin().await?;
+    // The submission row is locked before the judgement, as in every
+    // judgement transition, in a statement of its own: the claim below then
+    // reads the judgement as the transaction that held the lock left it.
+    if txn
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT s.id FROM submission s \
+             WHERE s.id = (SELECT submission_id FROM submission_judgement WHERE id = $1) \
+             FOR NO KEY UPDATE",
+            [judgement_id.into()],
+        ))
+        .await?
+        .is_none()
+    {
+        return Ok(None);
+    }
+    let Some(row) = txn
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            format!(
+                "UPDATE submission_judgement j SET apply_when_final = FALSE \
+                 FROM submission s \
+                 WHERE j.id = $1 AND s.id = j.submission_id \
+                   AND j.apply_when_final AND j.is_finalized AND NOT j.is_current \
+                   AND NOT {undecided} \
+                 RETURNING j.submission_id, {system_error} AS failed, \
+                           j.error_code, j.error_message",
+                undecided = super::unit::awaits_retry_decision("j", "s"),
+                system_error = super::unit::system_error("j"),
+            ),
+            [judgement_id.into()],
+        ))
+        .await?
+    else {
+        return Ok(None);
+    };
+    let submission_id: i32 = row.try_get("", "submission_id")?;
+    if row.try_get::<bool>("", "failed")? {
+        let error_code: Option<String> = row.try_get("", "error_code")?;
+        let error_message: Option<String> = row.try_get("", "error_message")?;
+        DlqService::new(&txn)
+            .dead_letter(
+                DlqSubject::Judgement(judgement_id),
+                Some(submission_id),
+                serde_json::json!({
+                    "unit": "submission_judgement",
+                    "id": judgement_id,
+                    "submission_id": submission_id,
+                    "error_code": error_code,
+                    "error_message": error_message,
+                }),
+                DlqErrorCode::RejudgeFailed,
+                "The rejudge ended in a system error; the submission keeps its result",
+            )
+            .await?;
+        txn.commit().await?;
+        return Ok(None);
+    }
+    let applied = match apply_judgement(&txn, submission_id, judgement_id, false).await? {
+        ApplyJudgement::Applied { generation, .. } => Some((submission_id, generation)),
+        ApplyJudgement::OtherInputs => {
+            super::unit::judge_replacement_again(&txn, judgement_id).await?;
+            None
+        }
+        _ => None,
+    };
+    txn.commit().await?;
+    Ok(applied)
+}
+
+/// Applies up to `limit` replacements of a submission's result that are
+/// final ([`apply_when_final`]), whichever path finalized them, and returns
+/// each applied one's submission and after-judging generation.
+pub(crate) async fn apply_final_replacements(
+    db: &DatabaseConnection,
+    limit: u32,
+) -> Result<Vec<(i32, i32)>, DbErr> {
+    let ids: Vec<i32> = db
+        .query_all_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            format!(
+                "SELECT j.id FROM submission_judgement j                  JOIN submission s ON s.id = j.submission_id                  WHERE j.apply_when_final AND j.is_finalized AND NOT j.is_current                    AND NOT {undecided}                  ORDER BY j.finalized_at LIMIT $1",
+                undecided = super::unit::awaits_retry_decision("j", "s"),
+            ),
+            [i64::from(limit).into()],
+        ))
+        .await?
+        .iter()
+        .map(|row| row.try_get("", "id"))
+        .collect::<Result<_, _>>()?;
+    let mut applied = Vec::new();
+    for id in ids {
+        applied.extend(apply_when_final(db, id).await?);
+    }
+    Ok(applied)
 }
 
 /// Outcome of `discard_judgement`.

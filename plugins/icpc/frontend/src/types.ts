@@ -35,14 +35,14 @@ export interface StandingsResponse {
   revealed?: boolean;
   /** True for organizers while a freeze is in effect / pending reveal. */
   can_reveal?: boolean;
+  /**
+   * On an organizer's live board while contestants read a frozen one: when
+   * their board froze (epoch milliseconds). `null` otherwise.
+   */
+  contestants_frozen_since_ms?: number | null;
   penalty_minutes: number;
   problem_labels: string[];
   /** False when `rows` holds only the viewer's own row, or nothing. */
   full_board: boolean;
-  /**
-   * True when the viewer's own frozen-window results are left off this
-   * board, which every viewer shares: read their row from `standings/own`.
-   */
-  own_row_separate?: boolean;
   rows: StandingsEntry[];
 }

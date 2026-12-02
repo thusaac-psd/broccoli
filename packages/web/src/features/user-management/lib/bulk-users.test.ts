@@ -6,6 +6,8 @@ import {
   IMPORT_BATCH_SIZE,
   importBatches,
   normalizeBulkUsers,
+  notFoundRows,
+  parseEnrollmentRoster,
   parseUserList,
 } from './bulk-users.ts';
 
@@ -154,4 +156,71 @@ test('a roster of a 5,000-seat round is one import, sent in batches the server t
       ),
     (error) => bulkUsersProblem(error) === 'users.create.tooMany',
   );
+});
+
+test('enrolment reads only the username column of the user-import CSV, by spreadsheet row', () => {
+  const csv =
+    '\uFEFFusername,display_name,password\r\n' +
+    'alice,"Smith, Alice",secret_pass1\r\n' +
+    'bob,Bob,\r\n';
+  assert.deepEqual(parseEnrollmentRoster(csv), {
+    entries: [
+      { row: 2, username: 'alice' },
+      { row: 3, username: 'bob' },
+    ],
+    skipped: [],
+  });
+  assert.deepEqual(parseEnrollmentRoster('alice,Alice\nbob\n').entries, [
+    { row: 1, username: 'alice' },
+    { row: 2, username: 'bob' },
+  ]);
+});
+
+test('enrolment skips a bad or repeated row and names it, keeping the rest', () => {
+  const roster = parseEnrollmentRoster(
+    'username\nalice\nnot valid!\n,No name\nALICE\nbob\n',
+  );
+  assert.deepEqual(roster.entries, [
+    { row: 2, username: 'alice' },
+    { row: 6, username: 'bob' },
+  ]);
+  assert.deepEqual(roster.skipped, [
+    { row: 3, username: 'not valid!', reason: 'invalid' },
+    { row: 4, username: '', reason: 'invalid' },
+    { row: 5, username: 'ALICE', reason: 'duplicate' },
+  ]);
+});
+
+test('enrolment of a 5,000-row roster names each unknown username by its row', () => {
+  const csv =
+    'username,display_name,password\n' +
+    Array.from(
+      { length: 5000 },
+      (_, i) => `seat_${i + 1},Seat ${i + 1},pass_${i + 1}_xyz`,
+    ).join('\n');
+  const roster = parseEnrollmentRoster(csv);
+  assert.equal(roster.entries.length, 5000);
+  assert.deepEqual(roster.skipped, []);
+  assert.deepEqual(notFoundRows(roster, ['SEAT_500', 'seat_5000']), [
+    { row: 501, username: 'seat_500' },
+    { row: 5001, username: 'seat_5000' },
+  ]);
+});
+
+test('an enrolment roster that cannot be read says why', () => {
+  for (const [csv, key] of [
+    ['username,email\nalice,a@example.com\n', 'users.create.csvUnknownColumn'],
+    ['alice,"Alice\n', 'users.create.csvUnclosedQuote'],
+    ['username\n', 'admin.bulkParticipantsEmpty'],
+    [
+      Array.from({ length: 10_001 }, (_, i) => `u${i}`).join('\n'),
+      'users.create.tooMany',
+    ],
+  ] as const) {
+    assert.throws(
+      () => parseEnrollmentRoster(csv),
+      (error) => bulkUsersProblem(error) === key,
+      csv.slice(0, 40),
+    );
+  }
 });

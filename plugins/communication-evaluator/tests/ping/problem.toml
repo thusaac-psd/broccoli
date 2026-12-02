@@ -1,0 +1,211 @@
+title = "Ping"
+mode = "redirect"
+processes = 1
+protocol = "cms"
+time_limit_ms = 3000
+memory_limit_kb = 262144
+manager = ["manager.cpp"]
+
+[tests]
+count = 4
+
+[[solution]]
+file = "solutions/ok.c"
+language = "c"
+verdict = "Accepted"
+score = 100.0
+why = "answers every number"
+
+[[solution]]
+file = "solutions/ok.cpp"
+language = "cpp"
+verdict = "Accepted"
+score = 100.0
+why = "answers every number"
+
+[[solution]]
+file = "solutions/ok.py"
+language = "python3"
+verdict = "Accepted"
+score = 100.0
+why = "answers every number"
+
+[[solution]]
+file = "solutions/Ok.java"
+language = "java"
+verdict = "Accepted"
+score = 100.0
+why = "answers every number"
+
+[[solution]]
+file = "solutions/ok.kt"
+language = "kotlin"
+verdict = "Accepted"
+score = 100.0
+why = "answers every number"
+
+[[solution]]
+file = "solutions/ok.rs"
+language = "rust"
+verdict = "Accepted"
+score = 100.0
+why = "answers every number"
+
+[[solution]]
+file = "solutions/ok.go"
+language = "go"
+verdict = "Accepted"
+score = 100.0
+why = "answers every number"
+
+[[solution]]
+file = "solutions/ok.js"
+language = "javascript"
+verdict = "Accepted"
+score = 100.0
+why = "answers every number"
+
+[[solution]]
+file = "solutions/ok.pas"
+language = "pascal"
+verdict = "Accepted"
+score = 100.0
+why = "answers every number"
+
+[[solution]]
+file = "solutions/ignores.c"
+language = "c"
+verdict = "WrongAnswer"
+why = "answers wrongly, then ignores -1 and keeps answering"
+
+[[solution]]
+file = "solutions/ignores.cpp"
+language = "cpp"
+verdict = "WrongAnswer"
+why = "answers wrongly, then ignores -1 and keeps answering"
+
+[[solution]]
+file = "solutions/ignores.py"
+language = "python3"
+verdict = "WrongAnswer"
+why = "answers wrongly, then ignores -1 and keeps answering"
+
+[[solution]]
+file = "solutions/Ignores.java"
+language = "java"
+verdict = "WrongAnswer"
+why = "answers wrongly, then ignores -1 and keeps answering"
+
+[[solution]]
+file = "solutions/ignores.kt"
+language = "kotlin"
+verdict = "WrongAnswer"
+why = "answers wrongly, then ignores -1 and keeps answering"
+
+[[solution]]
+file = "solutions/ignores.rs"
+language = "rust"
+verdict = "WrongAnswer"
+why = "answers wrongly, then ignores -1 and keeps answering"
+
+[[solution]]
+file = "solutions/ignores.go"
+language = "go"
+verdict = "WrongAnswer"
+why = "answers wrongly, then ignores -1 and keeps answering"
+
+[[solution]]
+file = "solutions/ignores.js"
+language = "javascript"
+verdict = "WrongAnswer"
+why = "answers wrongly, then ignores -1 and keeps answering"
+
+[[solution]]
+file = "solutions/ignores.pas"
+language = "pascal"
+verdict = "WrongAnswer"
+why = "answers wrongly, then ignores -1 and keeps answering"
+
+[[solution]]
+file = "solutions/flood.c"
+language = "c"
+verdict = "WrongAnswer"
+why = "floods answers without reading: the manager decides at the first one"
+
+[[solution]]
+file = "solutions/flood.cpp"
+language = "cpp"
+verdict = "WrongAnswer"
+why = "floods answers without reading: the manager decides at the first one"
+
+[[solution]]
+file = "solutions/flood.py"
+language = "python3"
+verdict = "WrongAnswer"
+why = "floods answers without reading: the manager decides at the first one"
+
+[[solution]]
+file = "solutions/Flood.java"
+language = "java"
+verdict = "WrongAnswer"
+why = "floods answers without reading: the manager decides at the first one"
+
+[[solution]]
+file = "solutions/flood.kt"
+language = "kotlin"
+verdict = "WrongAnswer"
+why = "floods answers without reading: the manager decides at the first one"
+
+[[solution]]
+file = "solutions/flood.rs"
+language = "rust"
+verdict = "WrongAnswer"
+why = "floods answers without reading: the manager decides at the first one"
+
+[[solution]]
+file = "solutions/flood.go"
+language = "go"
+verdict = "WrongAnswer"
+why = "floods answers without reading: the manager decides at the first one"
+
+[[solution]]
+file = "solutions/flood.js"
+language = "javascript"
+verdict = "WrongAnswer"
+why = "floods answers without reading: the manager decides at the first one"
+
+[[solution]]
+file = "solutions/flood.pas"
+language = "pascal"
+verdict = "WrongAnswer"
+why = "floods answers without reading: the manager decides at the first one"
+
+[[solution]]
+file = "solutions/exits-early.cpp"
+language = "cpp"
+verdict = "WrongAnswer"
+why = "answers half the numbers, then exits"
+
+[[solution]]
+file = "solutions/never-answers.py"
+language = "python3"
+verdict = "TimeLimitExceeded"
+why = "waits for a number that never comes"
+
+[[solution]]
+file = "solutions/aborts.cpp"
+language = "cpp"
+verdict = "RuntimeError"
+why = "aborts before its first answer"
+
+[[solution]]
+file = "solutions/kills-itself.cpp"
+language = "cpp"
+verdict = "RuntimeError"
+why = "sends itself SIGKILL before its first answer, with none of its limits reached"
+
+[[solution]]
+file = "solutions/compile-error.cpp"
+language = "cpp"
+verdict = "CompileError"
+why = "does not compile"

@@ -1,9 +1,10 @@
 import { useApiClient } from '@broccoli/web-sdk/api';
 import { useAuth, useAuthReady } from '@broccoli/web-sdk/auth';
+import { loadedData, useQueryState } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { CONTEST_MANAGE } from '@broccoli/web-sdk/permissions';
 import { Slot } from '@broccoli/web-sdk/slot';
-import { Button } from '@broccoli/web-sdk/ui';
+import { Button, QueryErrorState } from '@broccoli/web-sdk/ui';
 import { useQuery } from '@tanstack/react-query';
 import {
   AlertTriangle,
@@ -150,7 +151,12 @@ function ContestReadinessLine({
   onOpen: () => void;
 }) {
   const { t } = useTranslation();
-  const { data: readiness } = useContestReadiness(contestId);
+  const state = useQueryState(useContestReadiness(contestId));
+  // A check that failed says so: it is never read as nothing to fix.
+  if (state.status === 'error') {
+    return <QueryErrorState state={state} className="px-3 py-1" />;
+  }
+  const readiness = loadedData(state);
   if (!readiness) return null;
   if (readiness.ready) {
     return (

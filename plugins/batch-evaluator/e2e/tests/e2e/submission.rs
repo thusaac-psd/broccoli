@@ -138,14 +138,19 @@ async fn contest_submission_reaches_terminal_state() {
     );
 }
 
+/// A rejudge keeps showing the submission's result until its own judgement
+/// is final, then shows that judgement's.
 #[tokio::test(flavor = "multi_thread")]
-async fn rejudge_resets_to_pending_then_reaches_terminal() {
+async fn rejudge_keeps_the_result_then_shows_its_own() {
     let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app
         .create_user_with_role("rejudge_admin1", "pass1234", "admin")
         .await;
 
     let problem_id = app.create_problem(&admin, "Rejudge Test").await;
+    // A judged case, so each judgement ends in a verdict: a rejudge that
+    // ends in a system error replaces nothing.
+    app.create_test_case(problem_id, &admin).await;
 
     let sub_id = app
         .create_submission(problem_id, &admin, "cpp", CPP_SUM)
@@ -165,17 +170,19 @@ async fn rejudge_resets_to_pending_then_reaches_terminal() {
         "Rejudge should succeed: {}",
         rejudge_res.text
     );
-    let rejudge_epoch = rejudge_res.body["judge_epoch"].as_i64().unwrap();
-    assert!(
-        rejudge_epoch > original_epoch,
-        "judge_epoch should increment on rejudge (was {original_epoch}, got {rejudge_epoch})"
-    );
-
-    let second = app.wait_for_submission_terminal(sub_id, &admin, 60).await;
-    let final_epoch = second.body["judge_epoch"].as_i64().unwrap();
     assert_eq!(
-        final_epoch, rejudge_epoch,
-        "judge_epoch should remain at the rejudge value"
+        rejudge_res.body["judge_epoch"].as_i64(),
+        Some(original_epoch),
+        "the submission shows its result until the rejudge is final: {}",
+        rejudge_res.text
+    );
+    assert_eq!(rejudge_res.body["status"], first.body["status"]);
+
+    let second = app.wait_for_rejudge_applied(sub_id, &admin, 60).await;
+    let final_epoch = second.body["judge_epoch"].as_i64().unwrap();
+    assert!(
+        final_epoch > original_epoch,
+        "the rejudge's result is shown (epoch was {original_epoch}, got {final_epoch})"
     );
 }
 
@@ -187,6 +194,9 @@ async fn bulk_rejudge_resets_multiple_submissions() {
         .await;
 
     let problem_id = app.create_problem(&admin, "Bulk Rejudge").await;
+    // A judged case, so each judgement ends in a verdict: a rejudge that
+    // ends in a system error replaces nothing.
+    app.create_test_case(problem_id, &admin).await;
 
     let mut sub_ids = Vec::new();
     for _ in 0..3 {
@@ -226,7 +236,7 @@ async fn bulk_rejudge_resets_multiple_submissions() {
     );
 
     for &id in &sub_ids {
-        app.wait_for_submission_terminal(id, &admin, 60).await;
+        app.wait_for_rejudge_applied(id, &admin, 60).await;
     }
 
     for (i, &id) in sub_ids.iter().enumerate() {

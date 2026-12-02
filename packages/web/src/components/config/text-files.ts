@@ -65,3 +65,16 @@ export function newTextFileName(files: readonly TextFile[]): string {
     if (!taken.has(name)) return name;
   }
 }
+
+/**
+ * `bytes` as text, or `null` when they are not text: not valid UTF-8, or
+ * holding a NUL byte, as a compiled binary does.
+ */
+export function textOf(bytes: Uint8Array): string | null {
+  if (bytes.includes(0)) return null;
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    return null;
+  }
+}

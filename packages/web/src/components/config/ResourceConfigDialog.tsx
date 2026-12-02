@@ -389,14 +389,30 @@ export function ResourceConfigDialog({
     if (!open || pluginsWithSchemas.length === 0) return;
     const current = pluginsWithSchemas.find((e) => e.pluginId === activePlugin);
     if (!current) {
-      setActivePlugin(pluginsWithSchemas[0].pluginId);
-      setActiveNamespace(pluginsWithSchemas[0].schemas[0]?.namespace ?? '');
+      // The namespace the dialog was opened on, else the first one.
+      const focused = pluginsWithSchemas.find(
+        (e) => e.pluginId === focusPlugin,
+      );
+      const next = focused ?? pluginsWithSchemas[0];
+      setActivePlugin(next.pluginId);
+      setActiveNamespace(
+        focused?.schemas.some((s) => s.namespace === focusNamespace)
+          ? (focusNamespace ?? '')
+          : (next.schemas[0]?.namespace ?? ''),
+      );
       return;
     }
     if (!current.schemas.some((s) => s.namespace === activeNamespace)) {
       setActiveNamespace(current.schemas[0]?.namespace ?? '');
     }
-  }, [open, pluginsWithSchemas, activePlugin, activeNamespace]);
+  }, [
+    open,
+    pluginsWithSchemas,
+    activePlugin,
+    activeNamespace,
+    focusPlugin,
+    focusNamespace,
+  ]);
 
   // A save changes what every narrower scope inherits.
   const invalidateKeys = [

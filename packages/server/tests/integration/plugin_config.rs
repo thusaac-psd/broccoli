@@ -2294,3 +2294,81 @@ mod unknown_checks {
         assert_eq!(flags(&app, problem_id).await, "false/none");
     }
 }
+
+/// A config issue names where the config is set the way people know it: a
+/// contest by its title, a problem in it by its label there.
+mod issue_names {
+    use super::*;
+    use sea_orm::ConnectionTrait;
+
+    #[tokio::test]
+    async fn an_issue_in_a_contest_names_the_contest_by_title_and_the_problem_by_label() {
+        let app = TestApp::spawn_with_plugins().await;
+        let admin = app
+            .create_user_with_role("issue_names_admin", "password123", "admin")
+            .await;
+        let problem_id = app.insert_public_problem("P").await;
+        let contest_id = app.create_contest(&admin, "Spring Cup", true, true).await;
+        app.db
+            .execute_unprepared(&format!(
+                "INSERT INTO contest_problem (contest_id, problem_id, label, position) \
+                 VALUES ({contest_id}, {problem_id}, 'C', 0); \
+                 INSERT INTO plugin_config (scope, ref_id, namespace, config, position, updated_at) \
+                 VALUES ('contest_problem', '{contest_id}:{problem_id}', 'server-plugin:anywhere', \
+                 '{{\"level\": \"high\"}}', 0, now()), \
+                 ('contest', '{contest_id}', 'server-plugin:anywhere', \
+                 '{{\"level\": \"high\"}}', 0, now())"
+            ))
+            .await
+            .unwrap();
+
+        for path in [
+            format!("/api/v1/problems/{problem_id}/config/issues"),
+            format!("/api/v1/contests/{contest_id}/config/issues"),
+        ] {
+            let res = app.get_with_token(&path, &admin).await;
+            assert_eq!(res.status, 200, "{path}: {}", res.text);
+            let issues = res.body.as_array().expect("a list");
+            let in_contest = issues
+                .iter()
+                .find(|issue| issue["scope"] == "contest_problem")
+                .unwrap_or_else(|| panic!("{path} lists the contest problem's: {}", res.text));
+            assert_eq!(in_contest["label"], "C", "{path}: {in_contest}");
+            assert_eq!(
+                in_contest["contest_title"], "Spring Cup",
+                "{path}: {in_contest}"
+            );
+            if let Some(on_contest) = issues.iter().find(|issue| issue["scope"] == "contest") {
+                assert_eq!(
+                    on_contest["contest_title"], "Spring Cup",
+                    "{path}: {on_contest}"
+                );
+            }
+        }
+    }
+}
+
+mod body_limit {
+    use super::*;
+
+    /// A config is read whole before it is checked, and holds text files
+    /// as well as settings: a few megabytes of sources reach the checks
+    /// instead of being cut off as too large.
+    #[tokio::test]
+    async fn a_config_of_a_few_megabytes_reaches_its_checks() {
+        let app = TestApp::spawn().await;
+        let admin = app
+            .create_user_with_role("cfg_big_admin", "password123", "admin")
+            .await;
+        let problem_id = app.create_problem(&admin, "Big config").await;
+        let source = "x".repeat(3 * 1024 * 1024);
+        let res = app
+            .put_with_token(
+                &routes::problem_config_ns(problem_id, "no-such-plugin", "files"),
+                &json!({ "config": { "files": [{ "filename": "a.cpp", "content": source }] } }),
+                &admin,
+            )
+            .await;
+        assert_ne!(res.status, 413, "{}", res.text);
+    }
+}

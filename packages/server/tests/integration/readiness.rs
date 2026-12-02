@@ -270,3 +270,78 @@ async fn readiness_is_for_those_who_set_problems_and_run_contests() {
         .await;
     assert_eq!(res.status, 404, "{}", res.text);
 }
+
+/// A contest judges its problems under its own type: a plugin that only
+/// provides a problem's default type has nothing to check there, and a
+/// problem's checker source is read for every problem at once.
+#[tokio::test]
+async fn a_contest_judges_its_problems_under_its_own_type() {
+    let app = TestApp::spawn().await;
+    let admin = app
+        .create_user_with_role("ready_admin", "password123", "admin")
+        .await;
+    let contest_id = app.create_contest(&admin, "Typed", true, false).await;
+    let plain = app.create_problem(&admin, "Plain").await;
+    app.create_test_case(plain, &admin).await;
+    let compiled = app.create_problem(&admin, "Compiled").await;
+    app.create_test_case(compiled, &admin).await;
+    app.add_problem_to_contest(contest_id, plain, &admin).await;
+    exec(
+        &app,
+        &format!(
+            "INSERT INTO contest_problem (contest_id, problem_id, label, position) \
+             VALUES ({contest_id}, {compiled}, 'B', 1)"
+        ),
+    )
+    .await;
+    // `x-rules` provides the problems' default type and is loaded nowhere,
+    // so its checks cannot run; the contest's type is another.
+    exec(
+        &app,
+        &format!(
+            "INSERT INTO plugin (id, is_enabled, generation, updated_at, governs) VALUES \
+             ('x-rules', TRUE, 1, NOW(), '{}'), ('compiling-checker', TRUE, 1, NOW(), '{}')",
+            governs(json!({ "contest_types": ["rules-x"] })),
+            governs(json!({
+                "checker_formats": ["compiled"],
+                "checker_languages": [
+                    { "format": "compiled", "namespace": "source", "extension": "cpp", "language": "cpp" }
+                ],
+                "config_namespaces": [
+                    { "namespace": "source", "scopes": ["problem"], "checker_source": true }
+                ],
+            })),
+        ),
+    )
+    .await;
+    for sql in [
+        format!(
+            "UPDATE problem SET default_contest_type = 'rules-x' WHERE id IN ({plain}, {compiled})"
+        ),
+        format!("UPDATE problem SET checker_format = 'compiled' WHERE id = {compiled}"),
+        format!("UPDATE contest SET contest_type = 'rules-y' WHERE id = {contest_id}"),
+    ] {
+        exec(&app, &sql).await;
+    }
+    plugin_lifecycle::reconcile(&app.state).await.unwrap();
+
+    let res = app
+        .get_with_token(&routes::contest_readiness(contest_id), &admin)
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let body = &res.body;
+    assert!(
+        !body.to_string().contains("x-rules"),
+        "the problems' default type is not the contest's: {body}"
+    );
+    // The contest's type lacks a plugin; the checker plugin, loaded
+    // nowhere, cannot check its configs, which is said once.
+    assert_eq!(codes(body), ["no_provider", "configs_unchecked"], "{body}");
+    let problems = body["problems"].as_array().unwrap();
+    assert_eq!(codes(&problems[0]), Vec::<&str>::new(), "{body}");
+    assert_eq!(
+        codes(&problems[1]),
+        ["plugin_closed", "no_checker_source"],
+        "{body}"
+    );
+}

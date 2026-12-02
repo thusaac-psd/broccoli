@@ -1,0 +1,52 @@
+title = "Slow Reader"
+mode = "redirect"
+processes = 1
+protocol = "cms"
+time_limit_ms = 3000
+memory_limit_kb = 262144
+manager = ["manager.cpp"]
+
+[tests]
+count = 4
+
+[[solution]]
+file = "solutions/burst.cpp"
+language = "cpp"
+verdict = "Accepted"
+score = 100.0
+why = "writes every number at once and waits for the jury to read them"
+
+[[solution]]
+file = "solutions/burst.py"
+language = "python3"
+verdict = "Accepted"
+score = 100.0
+why = "writes every number at once and waits for the jury to read them"
+
+[[solution]]
+file = "solutions/burst.js"
+language = "javascript"
+verdict = "Accepted"
+score = 100.0
+why = "blocking reads and writes on its own descriptors: each waits for the jury, as in every other language"
+
+[[solution]]
+file = "solutions/burst-events.js"
+language = "javascript"
+verdict = "Accepted"
+score = 100.0
+why = "reads through process.stdin, then writes with blocking writes that wait for the jury"
+
+[[solution]]
+file = "solutions/burst-stream.js"
+language = "javascript"
+verdict = "Accepted"
+score = 100.0
+why = "reads through process.stdin and writes through process.stdout"
+
+[[solution]]
+file = "solutions/off-by-one.cpp"
+language = "cpp"
+verdict = "WrongAnswer"
+score = 0.0
+why = "writes 0 to n - 1"

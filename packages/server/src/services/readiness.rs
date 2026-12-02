@@ -10,12 +10,15 @@
 //! the config checks (`services::config_issues`). The host names no plugin
 //! here: every rule reads a manifest declaration as the fleet recorded it.
 
+use std::collections::{BTreeMap, HashMap};
+
 use broccoli_api_types::readiness::{ContestReadiness, ProblemReadiness, ReadinessIssue};
-use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder};
+use plugin_core::manifest::ConfigScope;
+use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect};
 
 use crate::entity::{contest, contest_problem, problem, test_case};
 use crate::error::AppError;
-use crate::providers::Provided;
+use crate::providers::{KnownKeys, Provided};
 use crate::services::config_issues::{ConfigChecker, Subject, config_issues_and_undecided};
 use crate::services::plugin_config::{IncompatibleConfig, Reads};
 use crate::state::AppState;
@@ -28,7 +31,21 @@ pub(crate) async fn problem_readiness(
     problem: &problem::Model,
     in_contests: bool,
 ) -> Result<ProblemReadiness, AppError> {
-    let mut issues = problem_issues(state, problem, &problem.default_contest_type).await?;
+    let test_cases = test_case::Entity::find()
+        .filter(test_case::Column::ProblemId.eq(problem.id))
+        .count(&state.db)
+        .await?;
+    let checker_language = crate::providers::checker_language_of(&state.db, problem.id).await?;
+    let mut keys = Keys::new(state);
+    let mut issues = problem_issues(
+        state,
+        &mut keys,
+        problem,
+        &problem.default_contest_type,
+        test_cases,
+        checker_language.as_deref(),
+    )
+    .await;
     let config_issues = checked_configs(
         state,
         Subject::Problem {
@@ -49,50 +66,103 @@ pub(crate) async fn problem_readiness(
 }
 
 /// The readiness of `contest` and of each of its problems as the contest
-/// judges them, in contest order.
+/// judges them, in contest order. Its reads are bounded whatever the number
+/// of problems: one for the problems, one for their test case counts, one
+/// for their checker languages and one config check of them all.
 pub(crate) async fn contest_readiness(
     state: &AppState,
     contest: &contest::Model,
 ) -> Result<ContestReadiness, AppError> {
-    let entries = contest_problem::Entity::find()
+    let entries: Vec<(contest_problem::Model, problem::Model)> = contest_problem::Entity::find()
         .filter(contest_problem::Column::ContestId.eq(contest.id))
         .order_by_asc(contest_problem::Column::Position)
         .order_by_asc(contest_problem::Column::ProblemId)
         .find_also_related(problem::Entity)
         .all(&state.db)
-        .await?;
+        .await?
+        .into_iter()
+        .filter_map(|(entry, problem)| {
+            problem
+                .filter(|p| p.deleted_at.is_none())
+                .map(|problem| (entry, problem))
+        })
+        .collect();
+    let ids: Vec<i32> = entries.iter().map(|(_, problem)| problem.id).collect();
+    let test_cases: HashMap<i32, i64> = test_case::Entity::find()
+        .select_only()
+        .column(test_case::Column::ProblemId)
+        .column_as(test_case::Column::Id.count(), "count")
+        .filter(test_case::Column::ProblemId.is_in(ids.clone()))
+        .group_by(test_case::Column::ProblemId)
+        .into_tuple::<(i32, i64)>()
+        .all(&state.db)
+        .await?
+        .into_iter()
+        .collect();
+    let checker_languages = crate::providers::checker_languages_of(&state.db, &ids).await?;
 
+    let mut keys = Keys::new(state);
     let mut issues = Vec::new();
     if let Some(contest_type) = &contest.contest_type {
-        issues.extend(key_issue(state, Provided::ContestType, contest_type).await);
+        issues.extend(keys.issue(Provided::ContestType, contest_type).await);
     }
     if entries.is_empty() {
         issues.push(ReadinessIssue::NoProblems);
     }
 
+    // Every config of the contest and of its problems as it judges them,
+    // checked at once: the problem-scope ones go to their problem, the rest
+    // to the contest, and a plugin that cannot check here is named once.
+    let (configs, undecided) = config_issues_and_undecided(
+        &state.db,
+        &ConfigChecker::of(state),
+        Subject::ContestReadiness(contest.id),
+        Reads::Committed,
+    )
+    .await?;
+    issues.extend(
+        undecided
+            .into_iter()
+            .map(|plugin_id| ReadinessIssue::ConfigsUnchecked { plugin_id }),
+    );
+    let mut contest_configs = Vec::new();
+    let mut problem_configs: BTreeMap<i32, Vec<IncompatibleConfig>> = BTreeMap::new();
+    for config in configs {
+        match (config.scope, config.problem_id) {
+            (ConfigScope::Problem, Some(problem_id)) => {
+                problem_configs.entry(problem_id).or_default().push(config)
+            }
+            _ => contest_configs.push(config),
+        }
+    }
+
     let mut problems = Vec::with_capacity(entries.len());
     for (entry, problem) in entries {
-        let Some(problem) = problem.filter(|p| p.deleted_at.is_none()) else {
-            continue;
-        };
         let contest_type = contest
             .contest_type
             .as_deref()
             .unwrap_or(&problem.default_contest_type);
-        let mut problem_issues = problem_issues(state, &problem, contest_type).await?;
+        let mut problem_issues = problem_issues(
+            state,
+            &mut keys,
+            &problem,
+            contest_type,
+            test_cases
+                .get(&problem.id)
+                .copied()
+                .unwrap_or(0)
+                .try_into()
+                .unwrap_or(u64::MAX),
+            checker_languages
+                .get(&problem.id)
+                .and_then(Option::as_deref),
+        )
+        .await;
         // The contest's own type is listed once, on the contest.
         if contest.contest_type.is_some() {
             problem_issues.retain(|issue| !is_about(issue, Provided::ContestType));
         }
-        let config_issues = checked_configs(
-            state,
-            Subject::Problem {
-                problem_id: problem.id,
-                in_contests: false,
-            },
-            &mut problem_issues,
-        )
-        .await?;
+        let config_issues = problem_configs.remove(&problem.id).unwrap_or_default();
         problems.push(ProblemReadiness {
             problem_id: problem.id,
             title: problem.title,
@@ -103,12 +173,11 @@ pub(crate) async fn contest_readiness(
         });
     }
 
-    let config_issues = checked_configs(state, Subject::Contest(contest.id), &mut issues).await?;
     Ok(ContestReadiness {
         contest_id: contest.id,
-        ready: issues.is_empty() && config_issues.is_empty() && problems.iter().all(|p| p.ready),
+        ready: issues.is_empty() && contest_configs.is_empty() && problems.iter().all(|p| p.ready),
         issues,
-        config_issues,
+        config_issues: contest_configs,
         problems,
     })
 }
@@ -135,26 +204,25 @@ async fn checked_configs(
     Ok(config_issues)
 }
 
-/// What keeps `problem` from being judged under `contest_type`.
+/// What keeps `problem`, with `test_cases` test cases and a checker source
+/// compiled as `checker_language`, from being judged under `contest_type`.
 async fn problem_issues(
     state: &AppState,
+    keys: &mut Keys<'_>,
     problem: &problem::Model,
     contest_type: &str,
-) -> Result<Vec<ReadinessIssue>, AppError> {
+    test_cases: u64,
+    checker_language: Option<&str>,
+) -> Vec<ReadinessIssue> {
     let mut issues = Vec::new();
-    let test_cases = test_case::Entity::find()
-        .filter(test_case::Column::ProblemId.eq(problem.id))
-        .count(&state.db)
-        .await?;
     if test_cases == 0 {
         issues.push(ReadinessIssue::NoTestCases);
     }
 
     let lifecycle = &state.plugin_lifecycle;
-    let checker_language = crate::providers::checker_language_of(&state.db, problem.id).await?;
-    let needs = lifecycle.needs_on(contest_type, problem, None, checker_language.as_deref());
+    let needs = lifecycle.needs_on(contest_type, problem, None, checker_language);
     for (kind, key) in needs.each() {
-        issues.extend(key_issue(state, kind, key).await);
+        issues.extend(keys.issue(kind, key).await);
     }
 
     if let Some(format) = needs.checker_format
@@ -167,19 +235,38 @@ async fn problem_issues(
             namespace,
         });
     }
-    Ok(issues)
+    issues
 }
 
-/// What keeps work needing `key` (a `kind` of key) from running: no plugin
-/// provides it, or every provider is disabled or loaded nowhere.
-async fn key_issue(state: &AppState, kind: Provided, key: &str) -> Option<ReadinessIssue> {
-    if let Some(closed_by) = state.plugin_lifecycle.key_closure(kind, key) {
-        return Some(ReadinessIssue::PluginClosed { closed_by });
+/// The fleet's keys of each kind, read once per kind for one answer.
+struct Keys<'a> {
+    state: &'a AppState,
+    known: HashMap<Provided, KnownKeys>,
+}
+
+impl<'a> Keys<'a> {
+    fn new(state: &'a AppState) -> Self {
+        Self {
+            state,
+            known: HashMap::new(),
+        }
     }
-    (!state.known_keys(kind).await.contains(key)).then(|| ReadinessIssue::NoProvider {
-        provides: kind,
-        key: key.to_string(),
-    })
+
+    /// What keeps work needing `key` (a `kind` of key) from running: no
+    /// plugin provides it, or every provider is disabled or loaded nowhere.
+    async fn issue(&mut self, kind: Provided, key: &str) -> Option<ReadinessIssue> {
+        if let Some(closed_by) = self.state.plugin_lifecycle.key_closure(kind, key) {
+            return Some(ReadinessIssue::PluginClosed { closed_by });
+        }
+        if !self.known.contains_key(&kind) {
+            let known = self.state.known_keys(kind).await;
+            self.known.insert(kind, known);
+        }
+        (!self.known[&kind].contains(key)).then(|| ReadinessIssue::NoProvider {
+            provides: kind,
+            key: key.to_string(),
+        })
+    }
 }
 
 fn is_about(issue: &ReadinessIssue, kind: Provided) -> bool {

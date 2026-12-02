@@ -11,6 +11,7 @@
 
 #![allow(dead_code)]
 
+use broccoli_types::types::{SourceFile, StartFailureFinding, StartFailureSigns, StartProbe};
 use common::storage::filesystem::FilesystemBlobStore;
 use common::worker::{Executor, Task, TaskResult};
 use std::os::unix::fs::PermissionsExt;
@@ -25,7 +26,7 @@ use worker::models::operation::models::{
     OperationTask, OutputSpec, SessionFile, Step, StepKind,
 };
 use worker::models::operation::sandbox::{
-    DirectoryOptions, DirectoryRule, RunOptions, SandboxManager,
+    DirectoryOptions, DirectoryRule, RunOptions, SandboxManager, SandboxStatus, Stop,
 };
 use worker::models::operation::task_cache::NoopTaskCacheStore;
 use worker::models::worker::Worker;
@@ -61,6 +62,10 @@ macro_rules! sandbox_suite {
             cpp_compile_error_skips_dependent_step,
             echo_succeeds,
             nonzero_exit_fails_the_step,
+            a_toolchain_that_compiles_its_probe_did_start,
+            a_toolchain_that_fails_its_probe_too_could_not_start,
+            a_compile_whose_output_is_no_failure_to_start_runs_no_probe,
+            a_failure_to_start_with_no_probe_is_unconfirmed,
             large_stdout_is_returned_as_capped_preview,
             a_collected_redirect_that_fits_inline_is_not_uploaded,
             a_collected_redirect_too_large_to_inline_is_uploaded,
@@ -79,6 +84,14 @@ macro_rules! sandbox_suite {
             step_output_mount_exposes_only_that_file_to_dependent_step,
             step_output_mount_without_declared_dependency_fails_the_step,
             stdin_fifo_consumer_observes_eof_when_writer_closes,
+            a_producer_whose_consumer_finished_is_never_blocked_writing,
+            the_arbiter_ending_stops_the_steps_still_running,
+            the_arbiters_end_reaches_no_step_through_a_channel,
+            a_step_ending_before_the_arbiter_keeps_its_ending,
+            a_stopped_step_reports_the_cpu_time_it_used,
+            a_step_the_stop_reaches_before_it_starts_never_runs,
+            a_step_after_the_arbiter_runs_to_its_end,
+            a_step_whose_own_pipe_kills_it_had_no_reader_finish,
             fused_builtin_stream_accepts_matching_output,
             fused_builtin_stream_rejects_mismatched_output,
             fused_solution_env_cannot_read_answer,
@@ -171,6 +184,7 @@ fn sh(id: &str, env_ref: &str, command: &str) -> Step {
         depends_on: vec![],
         cache: None,
         mounts: vec![],
+        start_failure: None,
     }
 }
 
@@ -186,6 +200,7 @@ fn operation(
         target_worker_id: None,
         evaluate_batch_id: None,
         test_case_id: None,
+        arbiter: None,
     }
 }
 
@@ -201,7 +216,6 @@ fn single_step(command: &str) -> OperationTask {
 fn channel(name: &str) -> Channel {
     Channel {
         name: name.to_string(),
-        buffer_size: Some(8192),
         ..Channel::default()
     }
 }
@@ -302,6 +316,92 @@ pub async fn nonzero_exit_fails_the_step<B: Backend>() {
     let step_result = operation_result.task_results.get("step-1").unwrap();
     assert!(!step_result.success);
     assert_eq!(step_result.sandbox_result.exit_code, Some(17));
+}
+
+// ---------------------------------------------------------------------------
+// A compile's toolchain failing to start
+// ---------------------------------------------------------------------------
+
+/// The line the fake toolchain prints when it cannot start.
+const FAKE_SIGN: &str = "faketool: fatal error: cannot fork: Resource temporarily unavailable";
+
+/// A compile with a fake toolchain that prints `stderr` and exits 1, whose
+/// signs read [`FAKE_SIGN`] as its failure to start and confirm it with
+/// `probe`, a shell command over the probe's one file.
+fn fake_compile(stderr: &str, probe: Option<&str>) -> OperationTask {
+    let mut step = sh(
+        "compile",
+        "env-1",
+        &format!("printf '%s\\n' '{stderr}' >&2; exit 1"),
+    );
+    step.kind = StepKind::Compile;
+    // A compile's diagnostics go to a file, as every evaluator's compile
+    // step sends them: isolate adds its own status line to a program's
+    // standard error it captures itself.
+    step.io.stderr = file("compile.err");
+    step.start_failure = Some(StartFailureSigns {
+        signs: vec![FAKE_SIGN.to_string()],
+        probe: probe.map(|command| StartProbe {
+            files: vec![SourceFile {
+                filename: "start_probe.fake".to_string(),
+                content: "trivial\n".to_string(),
+            }],
+            command: vec!["/bin/sh".to_string(), "-c".to_string(), command.to_string()],
+        }),
+        ..Default::default()
+    });
+    operation(vec![env("env-1")], vec![step], vec![])
+}
+
+async fn start_failure_found<B: Backend>(operation: OperationTask) -> Option<StartFailureFinding> {
+    let (_result, operation_result) = run_task::<B>("task-start-failure", operation).await;
+    let compile = operation_result.task_results.get("compile").unwrap();
+    assert!(!compile.success);
+    assert_eq!(compile.sandbox_result.exit_code, Some(1));
+    assert!(
+        !compile.sandbox_result.stderr.trim().is_empty(),
+        "{:?}",
+        compile.sandbox_result
+    );
+    compile.sandbox_result.start_failure.clone()
+}
+
+/// The probe, written into the box and compiled with the same toolchain,
+/// compiles: the toolchain starts, so the failure depends on the source.
+pub async fn a_toolchain_that_compiles_its_probe_did_start<B: Backend>() {
+    let found = start_failure_found::<B>(fake_compile(
+        FAKE_SIGN,
+        Some("test \"$(cat start_probe.fake)\" = trivial"),
+    ))
+    .await;
+    assert_eq!(found, Some(StartFailureFinding::ProbeCompiled));
+}
+
+/// The probe fails the same way: the toolchain cannot start on this host.
+pub async fn a_toolchain_that_fails_its_probe_too_could_not_start<B: Backend>() {
+    let found = start_failure_found::<B>(fake_compile(
+        FAKE_SIGN,
+        Some(&format!("echo '{FAKE_SIGN}' >&2; exit 1")),
+    ))
+    .await;
+    assert_eq!(found, Some(StartFailureFinding::ProbeFailed));
+}
+
+/// Output that does not read as a failure to start is the compiler's word on
+/// the source, and no probe runs: one would fail here.
+pub async fn a_compile_whose_output_is_no_failure_to_start_runs_no_probe<B: Backend>() {
+    let found = start_failure_found::<B>(fake_compile(
+        "main.fake:1:1: error: expected an expression",
+        Some("exit 1"),
+    ))
+    .await;
+    assert_eq!(found, None);
+}
+
+/// Signs with no probe leave the failure unconfirmed.
+pub async fn a_failure_to_start_with_no_probe_is_unconfirmed<B: Backend>() {
+    let found = start_failure_found::<B>(fake_compile(FAKE_SIGN, None)).await;
+    assert_eq!(found, Some(StartFailureFinding::NoProbe));
 }
 
 pub async fn large_stdout_is_returned_as_capped_preview<B: Backend>() {
@@ -867,8 +967,7 @@ pub async fn a_pipe_naming_no_channel_fails_the_step<B: Backend>() {
 pub async fn stdin_fifo_consumer_observes_eof_when_writer_closes<B: Backend>() {
     // Fail fast (kill -> success=false) instead of hanging the suite forever if
     // the consumer never sees EOF.
-    let guard = |step: Step| {
-        let mut step = step;
+    let guard = |mut step: Step| {
         step.conf.resource_limits.wall_time_limit = Some(15.0);
         step
     };
@@ -899,6 +998,238 @@ pub async fn stdin_fifo_consumer_observes_eof_when_writer_closes<B: Backend>() {
         "consumer should have read the streamed bytes; got: {:?}",
         consumer.sandbox_result.stdout
     );
+}
+
+// A consumer that stops reading early (a manager that has its verdict, a
+// checker that found a mismatch) leaves its producer writing to a channel
+// nobody reads. As on any pipe whose reader has gone, the producer's writes
+// fail (EPIPE, SIGPIPE by default) instead of blocking on a full pipe until its
+// wall time.
+pub async fn a_producer_whose_consumer_finished_is_never_blocked_writing<B: Backend>() {
+    let guard = |mut step: Step| {
+        step.conf.resource_limits.wall_time_limit = Some(20.0);
+        step
+    };
+    // A producer that writes without end ends only by its reader's end,
+    // however much a pipe holds on this host.
+    let mut producer = sh(
+        "producer",
+        "producer-env",
+        "cat /dev/zero; echo \"cat $?\" >&2",
+    );
+    producer.io.stdout = pipe("big");
+    let mut consumer = sh("consumer", "consumer-env", "head -c 10 > /dev/null");
+    consumer.io.stdin = pipe("big");
+
+    let operation = operation(
+        vec![env("producer-env"), env("consumer-env")],
+        vec![guard(producer), guard(consumer)],
+        vec![channel("big")],
+    );
+
+    let (_result, operation_result) = run_task::<B>("task-cut-producer", operation).await;
+
+    let consumer = operation_result.task_results.get("consumer").unwrap();
+    assert!(
+        consumer.success,
+        "the consumer reads its ten bytes: {consumer:?}"
+    );
+    let producer = &operation_result
+        .task_results
+        .get("producer")
+        .unwrap()
+        .sandbox_result;
+    assert_ne!(
+        producer.sandbox_status,
+        SandboxStatus::TimedOut,
+        "the producer is not left blocked: {producer:?}"
+    );
+    // `cat` dies of SIGPIPE (exit status 128 + 13) writing to the gone reader.
+    assert!(producer.stderr.contains("cat 141"), "{producer:?}");
+    assert!(producer.reader_finished, "{producer:?}");
+}
+
+// An operation's arbiter decides it: once the arbiter ends, a step still
+// running beside it is stopped at once, instead of holding the worker until
+// its wall time.
+pub async fn the_arbiter_ending_stops_the_steps_still_running<B: Backend>() {
+    let guard = |mut step: Step| {
+        step.conf.resource_limits.wall_time_limit = Some(60.0);
+        step
+    };
+    let mut op = operation(
+        vec![env("judge-env"), env("player-env")],
+        vec![
+            guard(sh("judge", "judge-env", "exit 0")),
+            guard(sh("player", "player-env", "sleep 100")),
+        ],
+        vec![],
+    );
+    op.arbiter = Some("judge".to_string());
+
+    let (_result, operation_result) = run_task::<B>("task-arbiter", op).await;
+
+    let judge = &operation_result.task_results["judge"].sandbox_result;
+    let player = &operation_result.task_results["player"].sandbox_result;
+    assert!(!judge.stopped, "the arbiter runs to its end: {judge:?}");
+    assert!(
+        player.stopped,
+        "the step it outlived is stopped: {player:?}"
+    );
+    assert_ne!(player.sandbox_status, SandboxStatus::TimedOut, "{player:?}");
+}
+
+// The arbiter's end never reaches a step it stops through a channel: a step
+// still reading the arbiter's channel reads no end of input and a step still
+// writing the arbiter's channel gets no EPIPE, so neither acts on the
+// arbiter's exit before its stop lands.
+pub async fn the_arbiters_end_reaches_no_step_through_a_channel<B: Backend>() {
+    let guard = |mut step: Step| {
+        step.conf.resource_limits.wall_time_limit = Some(60.0);
+        step
+    };
+    let mut judge = sh("judge", "judge-env", "head -c 1 > /dev/null; exit 0");
+    judge.io.stdout = pipe("to-reader");
+    judge.io.stdin = pipe("from-writer");
+    let mut writer = sh("writer", "writer-env", "while :; do echo a; done");
+    writer.io.stdout = pipe("from-writer");
+    let mut reader = sh("reader", "reader-env", "cat > /dev/null; exit 3");
+    reader.io.stdin = pipe("to-reader");
+    let mut op = operation(
+        vec![env("judge-env"), env("writer-env"), env("reader-env")],
+        vec![guard(judge), guard(writer), guard(reader)],
+        vec![channel("to-reader"), channel("from-writer")],
+    );
+    op.arbiter = Some("judge".to_string());
+
+    let (_result, operation_result) = run_task::<B>("task-arbiter-channels", op).await;
+
+    let writer = &operation_result.task_results["writer"].sandbox_result;
+    let reader = &operation_result.task_results["reader"].sandbox_result;
+    assert!(
+        writer.stopped,
+        "the writer is stopped, not piped: {writer:?}"
+    );
+    assert!(!writer.reader_finished, "{writer:?}");
+    assert!(
+        reader.stopped,
+        "the reader is stopped, not ended: {reader:?}"
+    );
+    assert_ne!(reader.exit_code, Some(3), "{reader:?}");
+}
+
+// A step that ends on its own just before the arbiter does keeps its own
+// ending: its end reaches the arbiter, and the arbiter's end stops nothing.
+pub async fn a_step_ending_before_the_arbiter_keeps_its_ending<B: Backend>() {
+    let guard = |mut step: Step| {
+        step.conf.resource_limits.wall_time_limit = Some(60.0);
+        step
+    };
+    let mut judge = sh("judge", "judge-env", "cat > /dev/null; exit 0");
+    judge.io.stdin = pipe("from-player");
+    let mut player = sh("player", "player-env", "echo a; kill -SEGV $$");
+    player.io.stdout = pipe("from-player");
+    let mut op = operation(
+        vec![env("judge-env"), env("player-env")],
+        vec![guard(judge), guard(player)],
+        vec![channel("from-player")],
+    );
+    op.arbiter = Some("judge".to_string());
+
+    let (_result, operation_result) = run_task::<B>("task-ends-first", op).await;
+
+    let judge = &operation_result.task_results["judge"];
+    let player = &operation_result.task_results["player"].sandbox_result;
+    assert!(judge.success, "the judge reads the player's end: {judge:?}");
+    assert!(!player.stopped, "{player:?}");
+    assert_eq!(player.signal, Some(libc::SIGSEGV), "{player:?}");
+}
+
+// A step stopped because its arbiter ended is charged the CPU time it used up
+// to then, so a step that had already overrun its limit is judged on it.
+// The arbiter can end before a step it stops has started: the backend
+// reports the step stopped without starting it.
+pub async fn a_step_the_stop_reaches_before_it_starts_never_runs<B: Backend>() {
+    let manager = B::manager();
+    let box_id = "61";
+    manager.create_sandbox(Some(box_id)).await.expect("a box");
+    let (_ended, watch) = tokio::sync::watch::channel(true);
+    let mut options = RunOptions::default();
+    options.resource_limits.process_limit = None;
+    let result = manager
+        .execute_until(
+            box_id,
+            vec!["/bin/sh".into(), "-c".into(), "echo ran".into()],
+            &options,
+            Stop::when(watch),
+        )
+        .await
+        .expect("a stopped step reports");
+    let _ = manager.remove_sandbox(box_id).await;
+    assert!(result.stopped, "{result:?}");
+    // Nothing was started, so nothing was killed.
+    assert!(!result.killed, "{result:?}");
+    assert!(!result.stdout.contains("ran"), "the step ran: {result:?}");
+}
+
+pub async fn a_stopped_step_reports_the_cpu_time_it_used<B: Backend>() {
+    let guard = |mut step: Step| {
+        step.conf.resource_limits.wall_time_limit = Some(60.0);
+        step
+    };
+    let mut op = operation(
+        vec![env("judge-env"), env("player-env")],
+        vec![
+            guard(sh("judge", "judge-env", "sleep 1")),
+            guard(sh("player", "player-env", "while :; do :; done")),
+        ],
+        vec![],
+    );
+    op.arbiter = Some("judge".to_string());
+
+    let (_result, operation_result) = run_task::<B>("task-stopped-cpu", op).await;
+
+    let player = &operation_result.task_results["player"].sandbox_result;
+    assert!(player.stopped, "{player:?}");
+    assert!(
+        player.time_used > 0.5,
+        "a second of spinning is charged: {player:?}"
+    );
+}
+
+// The arbiter stops only the steps running beside it: a step that depends on
+// the arbiter starts after it ended and runs to its own end.
+pub async fn a_step_after_the_arbiter_runs_to_its_end<B: Backend>() {
+    let mut after = sh("after", "after-env", "echo done");
+    after.depends_on = vec!["judge".to_string()];
+    let mut op = operation(
+        vec![env("judge-env"), env("after-env")],
+        vec![sh("judge", "judge-env", "exit 0"), after],
+        vec![],
+    );
+    op.arbiter = Some("judge".to_string());
+
+    let (_result, operation_result) = run_task::<B>("task-after-arbiter", op).await;
+
+    let after = &operation_result.task_results["after"];
+    assert!(!after.sandbox_result.stopped, "{after:?}");
+    assert!(after.success, "{after:?}");
+}
+
+// A SIGPIPE of a step's own making (a pipe inside it) is not a channel's
+// reader finishing: the step writes no channel.
+pub async fn a_step_whose_own_pipe_kills_it_had_no_reader_finish<B: Backend>() {
+    let op = operation(
+        vec![env("env")],
+        vec![sh("solo", "env", "kill -PIPE $$")],
+        vec![],
+    );
+
+    let (_result, operation_result) = run_task::<B>("task-own-sigpipe", op).await;
+
+    let solo = &operation_result.task_results["solo"].sandbox_result;
+    assert_eq!(solo.signal, Some(13), "{solo:?}");
+    assert!(!solo.reader_finished, "{solo:?}");
 }
 
 // ---------------------------------------------------------------------------
@@ -1046,6 +1377,7 @@ fn fused_stream_op<B: Backend>(
         depends_on: vec![],
         cache: None,
         mounts: vec![platform_tool("broccoli-compare")],
+        start_failure: None,
     };
 
     let mut checker_env = env("checker");

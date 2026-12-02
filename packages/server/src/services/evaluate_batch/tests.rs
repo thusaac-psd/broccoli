@@ -131,6 +131,7 @@ fn callback_path_tags_operation_tasks_with_evaluate_context() {
         target_worker_id: None,
         evaluate_batch_id: None,
         test_case_id: None,
+        arbiter: None,
     }];
 
     tag_operation_tasks_for_evaluate_batch(&mut ops, "eval-batch-1", 42);
