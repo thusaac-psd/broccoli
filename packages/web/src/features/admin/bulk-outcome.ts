@@ -25,15 +25,35 @@ export function keptRecords(
   }));
 }
 
+/** How many records a line names before it counts the rest. */
+export const NAMED_IN_LINE = 5;
+
 /**
- * `kept` as one line, each record worded by `item` and the records joined
- * by `list` as the viewer's language lists them: "Two Sum (in a contest)
- * and Paths (already gone)".
+ * `names` joined by `list` as the viewer's language lists them. Past
+ * [`NAMED_IN_LINE`] it names the first ones and counts the rest with `more`,
+ * so a line about hundreds of records stays readable.
+ */
+export function namesLine(
+  names: string[],
+  list: (items: string[]) => string,
+  more: (count: number) => string,
+): string {
+  if (names.length <= NAMED_IN_LINE + 1) return list(names);
+  return list([
+    ...names.slice(0, NAMED_IN_LINE),
+    more(names.length - NAMED_IN_LINE),
+  ]);
+}
+
+/**
+ * `kept` as one line, each record worded by `item`, named as [`namesLine`]
+ * names them: "Two Sum (in a contest) and Paths (already gone)".
  */
 export function keptLine(
   kept: KeptRecord[],
   item: (record: KeptRecord) => string,
   list: (items: string[]) => string,
+  more: (count: number) => string,
 ): string {
-  return list(kept.map(item));
+  return namesLine(kept.map(item), list, more);
 }

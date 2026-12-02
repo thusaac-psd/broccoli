@@ -24,6 +24,7 @@ import {
   FilterDropdown,
   Input,
   QueryErrorState,
+  ShowMoreList,
   Skeleton,
   Timestamp,
   useConfirmDialog,
@@ -45,7 +46,7 @@ import { toast } from 'sonner';
 
 import { PageLayout } from '@/components/PageLayout';
 import { Unauthorized } from '@/components/Unauthorized';
-import { keptLine } from '@/features/admin/bulk-outcome';
+import { keptLine, namesLine } from '@/features/admin/bulk-outcome';
 import { PluginCard } from '@/features/plugin/components/PluginCard';
 import { PluginDetailDialog } from '@/features/plugin/components/PluginDetailDialog';
 import { PluginUploadDialog } from '@/features/plugin/components/PluginUploadDialog';
@@ -203,16 +204,20 @@ export default function PluginsPage() {
             {t('plugins.disableConfirm.runningContests', {
               count: running.length,
             })}
-            <ul className="mt-2 list-disc pl-5">
-              {running.map((contest) => (
-                <li key={contest.id}>
-                  {contest.title}{' '}
-                  <span className="text-muted-foreground">
-                    (<Timestamp value={contest.end_time} />)
-                  </span>
-                </li>
-              ))}
-            </ul>
+            <ShowMoreList items={running}>
+              {(shown) => (
+                <ul className="mt-2 list-disc pl-5">
+                  {shown.map((contest) => (
+                    <li key={contest.id}>
+                      {contest.title}{' '}
+                      <span className="text-muted-foreground">
+                        (<Timestamp value={contest.end_time} />)
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </ShowMoreList>
           </>
         ),
         confirmLabel: t('plugins.disableConfirm.confirm'),
@@ -336,6 +341,7 @@ export default function PluginsPage() {
             failed.map((f, i) => ({ id: i, ...f })),
             (k) => t('admin.bulk.keptItem', { name: k.name, reason: k.reason }),
             format.list,
+            (count) => t('admin.bulk.keptMore', { count }),
           ),
         }),
       );
@@ -372,7 +378,11 @@ export default function PluginsPage() {
           ? t('plugins.bulk.noContests')
           : t('plugins.bulk.runningContests', {
               count: running.size,
-              contests: format.list([...running.values()].map((c) => c.title)),
+              contests: namesLine(
+                [...running.values()].map((c) => c.title),
+                format.list,
+                (count) => t('admin.bulk.keptMore', { count }),
+              ),
             }),
       confirmLabel: t('plugins.bulk.disableAction', { count: picked.length }),
       destructive: true,

@@ -20,7 +20,25 @@ test('each kept record is named and says why', () => {
       kept,
       (k) => `${k.name} (${k.reason})`,
       (items) => new Intl.ListFormat('en').format(items),
+      (count) => `${count} more`,
     ),
     'Two Sum (part of a contest) and #9 (already deleted)',
+  );
+});
+
+test('a long list of kept records names the first few and counts the rest', () => {
+  const kept = Array.from({ length: 40 }, (_, i) => ({
+    id: i,
+    name: `P${i + 1}`,
+    reason: 'gone',
+  }));
+  assert.equal(
+    keptLine(
+      kept,
+      (k) => k.name,
+      (items) => new Intl.ListFormat('en').format(items),
+      (count) => `${count} more`,
+    ),
+    'P1, P2, P3, P4, P5, and 35 more',
   );
 });

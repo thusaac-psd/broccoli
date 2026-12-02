@@ -1173,6 +1173,7 @@ function BulkDeleteContests({
                           reason: k.reason,
                         }),
                       format.list,
+                      (count) => t('admin.bulk.keptMore', { count }),
                     ),
                   }),
                 );

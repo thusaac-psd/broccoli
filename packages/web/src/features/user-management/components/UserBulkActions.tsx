@@ -66,6 +66,7 @@ export function UserBulkActions({
             keptRecords(outcome, nameOf, reasonOf),
             (k) => t('admin.bulk.keptItem', { name: k.name, reason: k.reason }),
             format.list,
+            (count) => t('admin.bulk.keptMore', { count }),
           ),
         }),
       );

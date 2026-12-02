@@ -596,6 +596,7 @@
 'admin.removeFromContest' = "Remove from contest"
 'admin.bulk.kept' = "{count, plural, one {Kept #: {names}} other {Kept #: {names}}}"
 'admin.bulk.keptItem' = "{name} ({reason})"
+'admin.bulk.keptMore' = "{count} more"
 'admin.bulk.reason.inContest' = "part of a contest"
 'admin.bulk.reason.alreadyInContest' = "already in this contest"
 'admin.bulk.reason.gone' = "no longer exists"
