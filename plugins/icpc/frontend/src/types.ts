@@ -44,10 +44,5 @@ export interface StandingsResponse {
   problem_labels: string[];
   /** False when `rows` holds only the viewer's own row, or nothing. */
   full_board: boolean;
-  /**
-   * True when the viewer's own frozen-window results are left off this
-   * board, which every viewer shares: read their row from `standings/own`.
-   */
-  own_row_separate?: boolean;
   rows: StandingsEntry[];
 }

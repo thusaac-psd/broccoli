@@ -5,11 +5,16 @@ registries only.
 
 ## Server Image
 
-Build the server image with BuildKit:
+Build the plugins first, then the server image with BuildKit:
 
 ```bash
+./scripts/build-plugins.sh
 DOCKER_BUILDKIT=1 docker build -f Dockerfile.server -t broccoli-server:dev .
 ```
+
+The plugins' wasm modules and web bundles are build output, so the image build
+copies them from the context. When a plugin it ships was never built, the build
+stops and names each missing file.
 
 The image contains:
 
@@ -99,7 +104,10 @@ source it in each step that fetches. When `USE_CN_MIRRORS=true`:
 - npm, pnpm and corepack's pnpm download use the npmmirror registry.
 
 Toolchain, crate, apt, pnpm and isolate downloads retry a few times, so a mirror
-that answers an error for a moment costs a retry, not the build.
+that answers an error for a moment costs a retry, not the build. The isolate
+clone and the Kotlin download also give up on a transfer slower than a kilobyte
+a second for a minute, so a route that connects and then hangs costs a retry
+too. rustup has no such setting: a toolchain download that stalls waits on it.
 `release/test/cn_mirrors_test.sh` checks that the rustup mirror carries the
 pinned toolchain.
 
