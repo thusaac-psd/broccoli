@@ -114,6 +114,9 @@ RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
 # [bundle] mode (release/lib/plugins.sh). Default plugins land in /plugins and
 # load at boot; optional ones wait in /plugins-available until enabled.
 FROM ${DEBIAN_IMAGE} AS plugin-stage
+# The build refuses plugins that scripts/build-plugins.sh has not built. Only a
+# build that checks this Dockerfile and ships nothing sets this to true.
+ARG BROCCOLI_STAGE_UNBUILT_PLUGINS=false
 COPY release/lib/plugins.sh /tmp/plugins.sh
 COPY plugins /src/plugins
 RUN bash -c '. /tmp/plugins.sh && stage_bundle_plugins /src/plugins /out'
