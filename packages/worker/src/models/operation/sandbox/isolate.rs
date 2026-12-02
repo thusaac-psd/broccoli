@@ -591,6 +591,16 @@ impl SandboxManager for IsolateSandboxManager {
                             // again is the program's own doing, its exit
                             // status 127 a runtime error, never judged again.
                             if lasting_seen {
+                                // Unless the box does not hold the program as a
+                                // runnable file: then the platform staged it
+                                // wrong, and the step is the sandbox's failure.
+                                if self.program_is_runnable(&box_key, &argv[0]).await {
+                                    return Ok(exec);
+                                }
+                                exec.sandbox_status = SandboxStatus::InternalError;
+                                exec.status = "XX".to_string();
+                                exec.message =
+                                    format!("the sandbox holds no runnable program at {}", argv[0]);
                                 return Ok(exec);
                             }
                             lasting_seen = true;
@@ -618,6 +628,14 @@ impl SandboxManager for IsolateSandboxManager {
                         // the writer it inherited, a moment: busy on every
                         // attempt is the program printing the line itself.
                         if !exec.stderr.contains("Resource temporarily unavailable") {
+                            return Ok(exec);
+                        }
+                        // A program can print the EAGAIN line within a
+                        // millisecond too. A trusted program run in the same
+                        // box, under the same limits, tells the two apart: if
+                        // it runs, the host has headroom and the line was the
+                        // program's own, so its exit status stands.
+                        if self.probe_runs(box_id, &box_key, effective_opts).await {
                             return Ok(exec);
                         }
                         // Retries exhausted but the guest still cannot exec: the
@@ -857,7 +875,67 @@ fn cpu_time_offset(enable_cgroups: bool, prior_cpu: f64) -> f64 {
     if enable_cgroups { prior_cpu } else { 0.0 }
 }
 
+/// The trusted program a box runs to tell the host's saturation from a
+/// program that prints isolate's EAGAIN line itself.
+const EXEC_PROBE: &str = "/bin/true";
+
+/// Whether `program`, as a step's argv[0], names a runnable file: a file
+/// with an execute bit that starts as an ELF binary or a `#!` script. A
+/// relative path or one under `/box` is the box's own file in `box_dir`;
+/// any other absolute path is the host's, which isolate binds into the box.
+fn is_runnable_program(box_dir: &Path, program: &str) -> bool {
+    use std::io::Read;
+    use std::os::unix::fs::PermissionsExt;
+    let path = match program.strip_prefix("/box/") {
+        Some(inside) => box_dir.join(inside),
+        None if program.starts_with('/') => PathBuf::from(program),
+        None => box_dir.join(program),
+    };
+    let Ok(meta) = std::fs::metadata(&path) else {
+        return false;
+    };
+    if !meta.is_file() || meta.permissions().mode() & 0o111 == 0 {
+        return false;
+    }
+    let mut head = [0u8; 4];
+    let read = std::fs::File::open(&path)
+        .and_then(|mut f| f.read(&mut head))
+        .unwrap_or(0);
+    head[..read].starts_with(b"\x7fELF") || head[..read].starts_with(b"#!")
+}
+
 impl IsolateSandboxManager {
+    /// Whether the box `box_key` holds `program` as a runnable file.
+    async fn program_is_runnable(&self, box_key: &str, program: &str) -> bool {
+        let Some(box_dir) = self.sandboxes.read().await.get(box_key).cloned() else {
+            return false;
+        };
+        is_runnable_program(&box_dir, program)
+    }
+
+    /// Whether [`EXEC_PROBE`] runs in the box under `options`' limits, with
+    /// no redirect, so a channel the step uses is left alone.
+    async fn probe_runs(&self, box_id: &str, box_key: &str, options: &RunOptions) -> bool {
+        let mut probe = options.clone();
+        probe.stdin = None;
+        probe.stdout = None;
+        probe.stderr = None;
+        let Ok(result) = self
+            .execute_once(box_id, vec![EXEC_PROBE.to_string()], &probe, Stop::never())
+            .await
+        else {
+            return false;
+        };
+        // The probe's CPU joins the box's cumulative; keep the prior current.
+        if self.enable_cgroups
+            && let Ok(mut m) = self.box_cpu_secs.lock()
+        {
+            let prior = m.get(box_key).copied().unwrap_or(0.0);
+            m.insert(box_key.to_string(), result.time_used.max(prior));
+        }
+        result.sandbox_status == SandboxStatus::Ok && result.exit_code.unwrap_or(0) == 0
+    }
+
     /// Kill an `isolate --run` that will not report, and clean its box: the
     /// keeper's box processes survive its death by reparenting and would
     /// keep holding the step's channels.
@@ -1580,6 +1658,129 @@ exit 0
         let isolate = exec_failing_isolate(dir.path(), u32::MAX, "Text file busy", "0.000");
         let (result, runs) = run_once(dir.path(), isolate).await;
         assert_eq!(runs, 4);
+        assert_eq!(
+            result.sandbox_status,
+            SandboxStatus::NonZeroExit,
+            "{result:?}"
+        );
+    }
+
+    /// An `isolate` stand-in whose program `./main` always reports a failed
+    /// exec with `errno` at once, and whose trusted probe `/bin/true` runs
+    /// when `probe_runs`, else fails to exec with EAGAIN too. It counts the
+    /// program's runs in `<dir>/runs` and the probe's in `<dir>/probes`.
+    fn probing_isolate(dir: &Path, errno: &str, probe_runs: bool) -> String {
+        use std::os::unix::fs::PermissionsExt;
+        let d = dir.display();
+        let path = dir.join("isolate");
+        let probe = if probe_runs {
+            "printf 'time:0.000\\ntime-wall:0.001\\nexitcode:0\\n' > \"$meta\"; exit 0".to_string()
+        } else {
+            "echo 'execve(\"/bin/true\"): Resource temporarily unavailable' >&2; printf 'time:0.000\\ntime-wall:0.001\\nexitcode:127\\nstatus:RE\\nmessage:Exited with error status 127\\n' > \"$meta\"; exit 1".to_string()
+        };
+        std::fs::write(
+            &path,
+            format!(
+                r#"#!/bin/sh
+for a in "$@"; do case "$a" in --meta=*) meta="${{a#--meta=}}";; esac; done
+case "$*" in
+  *--init*) mkdir -p {d}/box; echo {d}; exit 0;;
+  *--cleanup*) exit 0;;
+  *"-- /bin/true") echo x >> {d}/probes; {probe};;
+esac
+echo x >> {d}/runs
+echo 'execve("./main"): {errno}' >&2
+printf 'time:0.001\ntime-wall:0.001\nmax-rss:1200\nexitcode:127\nstatus:RE\nmessage:Exited with error status 127\n' > "$meta"
+exit 1
+"#
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path.to_string_lossy().into_owned()
+    }
+
+    async fn run_main(dir: &Path, isolate: String) -> (ExecutionResult, usize, usize) {
+        let manager = IsolateSandboxManager::new(isolate, false);
+        manager
+            .create_sandbox(Some("903"))
+            .await
+            .expect("the box is made");
+        let mut options = RunOptions::default();
+        options.resource_limits.wall_time_limit = Some(1.0);
+        let result = manager
+            .execute_until("903", vec!["./main".into()], &options, Stop::never())
+            .await
+            .expect("a run reports");
+        let count = |name: &str| {
+            std::fs::read_to_string(dir.join(name))
+                .map(|s| s.lines().count())
+                .unwrap_or(0)
+        };
+        (result, count("runs"), count("probes"))
+    }
+
+    /// A program can print the EAGAIN line within a millisecond. When every
+    /// attempt fails so, a trusted program run in the same box tells the
+    /// host's saturation from the program's own line: it runs, so the exit
+    /// status stands.
+    #[tokio::test]
+    async fn an_eagain_the_box_does_not_share_is_the_programs_exit() {
+        let dir = tempfile::tempdir().unwrap();
+        let isolate = probing_isolate(dir.path(), "Resource temporarily unavailable", true);
+        let (result, runs, probes) = run_main(dir.path(), isolate).await;
+        assert_eq!((runs, probes), (4, 1));
+        assert_eq!(
+            result.sandbox_status,
+            SandboxStatus::NonZeroExit,
+            "{result:?}"
+        );
+    }
+
+    /// The trusted program cannot exec either: the host is out of PID
+    /// headroom, and the step is the sandbox's failure, judged again.
+    #[tokio::test]
+    async fn an_eagain_the_box_shares_is_the_sandboxs_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let isolate = probing_isolate(dir.path(), "Resource temporarily unavailable", false);
+        let (result, runs, probes) = run_main(dir.path(), isolate).await;
+        assert_eq!((runs, probes), (4, 1));
+        assert_eq!(
+            result.sandbox_status,
+            SandboxStatus::InternalError,
+            "{result:?}"
+        );
+    }
+
+    /// A lasting exec failure that repeats on a program the box does not
+    /// hold, or holds as no runnable file, is the platform's staging, not
+    /// the program: an internal error.
+    #[tokio::test]
+    async fn a_repeated_exec_failure_of_a_program_missing_from_the_box_is_the_sandboxs() {
+        let dir = tempfile::tempdir().unwrap();
+        let isolate = probing_isolate(dir.path(), "No such file or directory", true);
+        let (result, runs, _) = run_main(dir.path(), isolate).await;
+        assert_eq!(runs, 2);
+        assert_eq!(
+            result.sandbox_status,
+            SandboxStatus::InternalError,
+            "{result:?}"
+        );
+    }
+
+    /// The same failure on a runnable program the box holds stands as the
+    /// program's own exit.
+    #[tokio::test]
+    async fn a_repeated_exec_failure_of_a_runnable_program_in_the_box_is_the_programs() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("box")).unwrap();
+        let main = dir.path().join("box/main");
+        std::fs::write(&main, b"\x7fELF\x02\x01\x01").unwrap();
+        std::fs::set_permissions(&main, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let isolate = probing_isolate(dir.path(), "Permission denied", true);
+        let (result, runs, _) = run_main(dir.path(), isolate).await;
+        assert_eq!(runs, 2);
         assert_eq!(
             result.sandbox_status,
             SandboxStatus::NonZeroExit,
