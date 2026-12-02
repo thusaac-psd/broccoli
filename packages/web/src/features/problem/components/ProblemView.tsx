@@ -437,8 +437,9 @@ export default function ProblemView({
   const latestEntry = submissions.submissionEntries[0] ?? null;
   const latestSubmission = latestEntry?.submission ?? null;
   const isSubmitting = submissions.isAnySubmitting;
-  // The server refuses a contest submission after the contest's end, or
-  // the viewer's own when they start late, unless they manage the contest.
+  // The server refuses a contest submission or test run after the
+  // contest's end, or the viewer's own when they start late, unless they
+  // manage the contest.
   const submitEndsAt =
     contest && !user?.permissions.includes(CONTEST_MANAGE)
       ? submitClosesAt(contest, myWindow)
@@ -613,9 +614,9 @@ export default function ProblemView({
 }
 
 /**
- * Closes Submit once the contest has ended by the server's clock, for a
- * viewer the server would refuse then (one who does not manage the contest),
- * saying why.
+ * Closes Submit and Run once the contest has ended by the server's clock,
+ * for a viewer the server would refuse then (one who does not manage the
+ * contest), saying why.
  */
 function ContestEndedGate({ endsAt }: { endsAt: number | null }) {
   const { t } = useTranslation();
@@ -624,6 +625,7 @@ function ContestEndedGate({ endsAt }: { endsAt: number | null }) {
     'contest-ended',
     ended,
     ended ? t('problem.contestEnded') : undefined,
+    { blocksRun: true },
   );
   return null;
 }
