@@ -249,6 +249,14 @@ KiB），注明省略了多少字节。失败调用的原因会出现在关于�
 `broccoli_plugin_instances_live` 和 `broccoli_plugin_calls_in_flight`
 是按插件的仪表；`broccoli_plugin_admission_queued_total` 和
 `broccoli_plugin_admission_wait_duration_seconds` 反映争用情况。
+`broccoli_server_resident_bytes` 是与预算比较的常驻内存，
+`broccoli_server_jemalloc_{allocated,active,resident,retained}_bytes`
+是分配器自身的计数（`memory_metrics.rs`）：常驻内存减去 jemalloc 的 `resident`
+大致就是各实例的线性内存。`broccoli_server_cache_bytes{cache}` 和
+`broccoli_server_cache_entries{cache}` 显示各有界缓存（`shared_reads`、
+`visibility_answers`）。
+
+请显式设置 `plugin.memory_budget`。未设置时，它是服务器容器内存上限的四分之三（没有上限时是机器内存的四分之一）；容器上限宽裕时预算永远不会触发，实例池会一直保留高峰时建出的全部实例。作为参考，一台服务器（12 个 CPU）在 5000 名观看者的比赛日负载测试中（ICPC 和 IOI 比赛，实时更新关闭）稳定在约 10 GB 常驻内存：约 4 GB 插件线性内存（约 100 个实例），约 5 GB 本地堆；开启实时更新、保持 5000 条流时稳定在约 19 GB。运维手册的“Sizing server memory”一节说明如何设置。
 
 ## 登录
 

@@ -32,6 +32,8 @@ pub struct ServerRuntime {
     state: AppState,
     /// Keeps this replica's ID claim / heartbeat alive; released in [`Self::serve`].
     node_heartbeat: Option<NodeHeartbeat>,
+    /// The memory gauges, which report while they are held.
+    _memory_gauges: crate::memory_metrics::MemoryGauges,
     _telemetry_guard: common::observability::TelemetryGuard,
 }
 
@@ -355,6 +357,16 @@ impl ServerRuntime {
         });
 
         crate::handlers::system::spawn_queue_depth_sampler(state.clone(), Duration::from_secs(5));
+        let memory_gauges = crate::memory_metrics::register(
+            &opentelemetry::global::meter_with_scope(
+                opentelemetry::InstrumentationScope::builder(
+                    app_config.observability.otlp.service_name.clone(),
+                )
+                .build(),
+            ),
+            state.shared_reads.clone(),
+            state.visibility_answers.clone(),
+        );
 
         {
             let detector_state = state.clone();
@@ -410,6 +422,7 @@ impl ServerRuntime {
             server_id,
             state: shutdown_state,
             node_heartbeat,
+            _memory_gauges: memory_gauges,
             _telemetry_guard: telemetry_guard,
         })
     }

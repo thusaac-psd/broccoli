@@ -231,13 +231,18 @@ impl PluginAnswers {
         }
     }
 
-    #[cfg(test)]
-    fn len(&self) -> usize {
+    /// How many answers are kept.
+    pub fn len(&self) -> usize {
         self.kept().answers.len()
     }
 
-    #[cfg(test)]
-    fn bytes(&self) -> usize {
+    /// Whether no answer is kept.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// The bytes the kept answers weigh: keys, decisions and masked paths.
+    pub fn bytes(&self) -> usize {
         self.kept().bytes
     }
 }

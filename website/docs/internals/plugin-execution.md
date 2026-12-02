@@ -409,6 +409,12 @@ returned ones, most recently used first. Memory is bounded globally by
 `broccoli_plugin_instances_live` and `broccoli_plugin_calls_in_flight` are
 per-plugin gauges; `broccoli_plugin_admission_queued_total` and
 `broccoli_plugin_admission_wait_duration_seconds` show contention.
+`broccoli_server_resident_bytes` is the resident set the budget is compared
+with, and `broccoli_server_jemalloc_{allocated,active,resident,retained}_bytes`
+are the allocator's own counters (`memory_metrics.rs`): the resident set minus
+jemalloc's `resident` is roughly the instances' linear memory.
+`broccoli_server_cache_bytes{cache}` and `broccoli_server_cache_entries{cache}`
+show the bounded caches (`shared_reads`, `visibility_answers`).
 
 ## Login
 

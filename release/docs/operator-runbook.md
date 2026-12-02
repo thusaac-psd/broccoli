@@ -570,6 +570,41 @@ which keeps its side open), cuts a statement by cancelling its backend instead
 (`pg_cancel_backend`, by the pid it read when it checked the connection out).
 The server logs which at info when it cancels.
 
+**Sizing server memory**
+
+A server's memory has two parts. Each server's `/metrics` shows both:
+
+- **Plugin instances.** Each plugin keeps the instances it built for reuse, and
+  an instance's linear memory never shrinks while it lives. Under load a pool
+  grows to the plugin's peak concurrent calls (up to two per core in all,
+  `plugin.max_concurrent_calls`) and keeps those instances. Idle instances are
+  dropped only when the process's resident set rises above
+  `plugin.memory_budget`. `broccoli_plugin_instances_live` counts them per
+  plugin.
+- **Native heap.** Request and response buffers, connections, open live-update
+  streams, and the server's bounded caches. `broccoli_server_cache_bytes{cache}`
+  shows each cache (256 MiB at most for `shared_reads`, 64 MiB for
+  `visibility_answers`). The allocator keeps freed memory for reuse:
+  `broccoli_server_jemalloc_allocated_bytes` is what is live,
+  `broccoli_server_jemalloc_resident_bytes` what the allocator holds resident.
+
+`broccoli_server_resident_bytes` is the whole process. It minus jemalloc's
+`resident` is roughly the plugins' linear memory.
+
+**Set `plugin.memory_budget` explicitly.** Unset, it is three quarters of the
+server container's memory limit, or a quarter of the machine's memory without
+one. With a generous container limit, the budget then never binds, and the
+instance pools keep everything they grew at the peak. Set it to what you want
+plugin instances plus the native heap to stay under, with headroom below the
+container limit.
+
+For reference, a server (12 CPUs) under a 5,000-viewer contest-day load test
+with ICPC and IOI contests and live updates off plateaued at about 10 GB
+resident: about 4 GB of plugin linear memory (about 100 live instances, most
+20 MB, the board-computing ones 100 to 300 MB) and about 5 GB of native heap.
+The same load with live updates on, 5,000 streams open, plateaued at about
+19 GB. Neither grew after its first minutes.
+
 **Sizing Redis memory**
 
 The tuned infra template defaults `--maxmemory 6gb`, sized for a 1000-submission
