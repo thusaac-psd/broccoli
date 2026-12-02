@@ -71,10 +71,13 @@ shows at the reveal. A submission still being judged also shows as pending,
 whenever it was made.
 In the submission list another team's frozen submission shows only when it
 was submitted: it reads as running, with no verdict or compile result, and a
-list filtered or sorted by status leaves it out. A team always sees its own
-results, and organizers always see the real board, frozen or not. Ranks on a
-frozen board come only from submissions made before the freeze, so a team's
-own results inside the window show on its row without moving its rank.
+list filtered or sorted by status leaves it out. A team always sees the
+verdicts of its own submissions in its submission list, and organizers always
+see the real board, frozen or not. On the frozen board a team's own row is
+frozen like every other, as on DOMjudge's team scoreboard: its submissions
+inside the window show as pending, and its solved count, penalty and rank all
+come from the submissions made before the freeze, so a row never shows a solve
+its rank does not count.
 
 While contestants read a frozen board, an organizer's standings page says
 since when, and its export button reads **Export live CSV**. That board and
