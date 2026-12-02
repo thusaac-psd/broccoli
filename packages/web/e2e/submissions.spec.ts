@@ -303,43 +303,30 @@ test('staff see a system error once, its cause in their language and the server 
   ).toBeVisible();
 });
 
-test('a judged submission whose per-test results are hidden says so in one line, with no empty test case rows', async ({
-  page,
-}) => {
-  await mockApi(page, 'contestant');
-  const rows = Array.from({ length: 20 }, (_, i) => ({
-    id: i + 1,
-    test_case_id: i + 1,
-    verdict: null,
-    score: null,
-    time_used: null,
-    memory_used: null,
-  }));
-  const pagination = { page: 1, per_page: 20, total: 120, total_pages: 6 };
-  const result = {
-    ...SYSTEM_ERROR_DETAIL.result,
-    verdict: 'WrongAnswer',
-    error_code: null,
-    error_message: null,
-    judgement_id: 9,
-    test_case_results: rows,
-    test_case_pagination: pagination,
-  };
-  await page.route(/\/api\/v1\/submissions\/9(\?|$)/, (route) =>
-    route.fulfill({
-      json: { ...SYSTEM_ERROR_DETAIL, id: 9, status: 'Judged', result },
-    }),
-  );
-  await page.route(/\/api\/v1\/submissions\/9\/judgements\/9/, (route) =>
-    route.fulfill({ json: { test_case_results: rows, pagination } }),
-  );
-  await page.route(/\/api\/v1\/submissions\/9\/judgements$/, (route) =>
-    route.fulfill({ json: [] }),
-  );
-  await page.goto('/submissions/9');
-  await expect(page.getByText('Per-test results hidden')).toBeVisible();
-  await expect(page.getByText(/Test Case #/)).toHaveCount(0);
-  await expect(
-    page.getByRole('navigation', { name: /pagination/i }),
-  ).toHaveCount(0);
-});
+for (const status of ['Running', 'Judged'] as const) {
+  test(`a ${status.toLowerCase()} submission whose test case rows are withheld says so in one line`, async ({
+    page,
+  }) => {
+    await mockApi(page, 'contestant');
+    const result = {
+      ...SYSTEM_ERROR_DETAIL.result,
+      verdict: status === 'Judged' ? 'WrongAnswer' : null,
+      error_code: null,
+      error_message: null,
+      judgement_id: 9,
+      test_case_results: [],
+      test_case_pagination: null,
+    };
+    await page.route(/\/api\/v1\/submissions\/9(\?|$)/, (route) =>
+      route.fulfill({
+        json: { ...SYSTEM_ERROR_DETAIL, id: 9, status, result },
+      }),
+    );
+    await page.route(/\/api\/v1\/submissions\/9\/judgements/, (route) =>
+      route.fulfill({ json: [] }),
+    );
+    await page.goto('/submissions/9');
+    await expect(page.getByText('Per-test results hidden')).toBeVisible();
+    await expect(page.getByText('No test results available')).toHaveCount(0);
+  });
+}

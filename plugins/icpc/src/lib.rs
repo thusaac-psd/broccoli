@@ -372,6 +372,14 @@ mod filter_tests {
                     let path = format!("result.test_case_results.*.{field}");
                     assert!(fields.contains(&path), "{path} missing from {fields:?}");
                 }
+                // ICPC stops at the first failure: how many rows have arrived
+                // would say which test failed, so the rows and their count go.
+                for path in ["result.test_case_results", "result.test_case_pagination"] {
+                    assert!(
+                        fields.iter().any(|f| f == path),
+                        "{path} missing from {fields:?}"
+                    );
+                }
                 assert!(
                     !fields
                         .iter()
@@ -807,7 +815,7 @@ use std::collections::HashMap;
 use broccoli_server_sdk::prelude::*;
 #[cfg(any(target_arch = "wasm32", test))]
 use broccoli_server_sdk::visibility::{
-    ContestSubmission, decide_contest_submissions, hide_test_details,
+    ContestSubmission, decide_contest_submissions, per_test_mask_fields,
 };
 #[cfg(target_arch = "wasm32")]
 use extism_pdk::{FnResult, plugin_fn};
@@ -871,6 +879,19 @@ struct SubmissionFreezeRow {
     duration_ms: Option<f64>,
     now_elapsed_ms: Option<f64>,
     submission_elapsed_ms: Option<f64>,
+}
+
+/// What a team does not see of its own submission while the contest runs
+/// without `show_test_details`: every per-test field, and the rows
+/// themselves with their count. Judging stops at the first failure and rows
+/// arrive one by one, so the number that has arrived would name the failed
+/// test. The overall verdict, time and memory stay.
+#[cfg(any(target_arch = "wasm32", test))]
+fn hide_test_details() -> WireDecision {
+    let mut fields = per_test_mask_fields();
+    fields.push("result.test_case_results".into());
+    fields.push("result.test_case_pagination".into());
+    WireDecision::Redact { fields }
 }
 
 #[cfg(target_arch = "wasm32")]
