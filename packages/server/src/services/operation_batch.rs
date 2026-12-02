@@ -15,7 +15,11 @@ use crate::registry::{EvaluateCaseRef, OperationBatches, OperationWaiter, Operat
 use crate::services::batch_table::{BatchSender, Removal};
 use crate::services::batch_wait::{BatchWait, WaitCtx, WaitPolicy};
 
-const INLINE_FILE_BLOB_THRESHOLD_BYTES: usize = 1_048_576;
+/// Inline files at least this large go to the queue as blob hashes. A plugin
+/// builds one operation per test case and may put the same bundled file
+/// (testlib.h, about 220 KB) in each: inline, it would cross Redis once per
+/// test. `put` is idempotent by hash, so each copy is stored once.
+const INLINE_FILE_BLOB_THRESHOLD_BYTES: usize = 64 * 1024;
 
 /// Operations of one batch being externalized and published at once. Each
 /// publish is one Redis round trip, so a window this size starts a
@@ -710,6 +714,46 @@ mod tests {
                 .unwrap()
         );
         assert!(!hash.is_empty());
+    }
+
+    /// A bundled header the size of testlib.h (about 220 KB), sent inline
+    /// by a plugin in every test's operation, goes to the queue as a hash:
+    /// the published operation stays a few hundred bytes instead of a
+    /// quarter of a megabyte per test. A small inline file stays inline.
+    #[tokio::test]
+    async fn an_inline_header_the_size_of_testlib_rides_as_a_blob() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = Arc::new(
+            FilesystemBlobStore::new(temp.path().to_path_buf(), 2_000_000)
+                .await
+                .unwrap(),
+        );
+        let header = "/* testlib */\n".repeat(220_000 / 14);
+
+        let op = externalize_large_inline_files(
+            operation_with_file(SessionFile::Content { content: header }),
+            store.clone(),
+        )
+        .await
+        .unwrap();
+        assert!(matches!(
+            op.environments[0].files_in[0].1,
+            SessionFile::Blob { .. }
+        ));
+        let size = serde_json::to_vec(&op).unwrap().len();
+        assert!(size < 1_024, "the operation is {size} bytes");
+
+        let small = "int main() {}\n".repeat(200);
+        let op = externalize_large_inline_files(
+            operation_with_file(SessionFile::Content { content: small }),
+            store,
+        )
+        .await
+        .unwrap();
+        assert!(matches!(
+            op.environments[0].files_in[0].1,
+            SessionFile::Content { .. }
+        ));
     }
 
     fn deps(
