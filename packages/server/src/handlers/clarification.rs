@@ -331,7 +331,7 @@ pub const PUBLIC_THREADS_MAX_AGE: Duration = Duration::from_secs(2);
 
 /// The public threads of one contest as a viewer party to none of them is
 /// shown them, newest first, each encoded once for every viewer it is
-/// served to ([`AppState::clarification_reads`]).
+/// served to ([`AppStateInner::clarification_reads`](crate::state::AppStateInner::clarification_reads)).
 #[derive(Clone)]
 pub struct PublicThreads(Arc<[PublicThread]>);
 
