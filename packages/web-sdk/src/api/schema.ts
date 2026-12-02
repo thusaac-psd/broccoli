@@ -758,7 +758,7 @@ export interface paths {
     put?: never;
     /**
      * Claim a question to answer it, or release it
-     * @description Requires `contest:manage` permission. A claim tells the other judges who is answering, so two do not answer the same question; claiming a question another judge holds takes it over. A judge's reply, or resolving the thread, releases the claim.
+     * @description Requires `contest:manage` permission. A claim tells the other judges who is answering, so two do not answer the same question; claiming a question another judge holds takes it over, and a release clears only the caller's own claim. Only an unresolved question can be claimed. A judge's reply, or resolving the thread, releases the claim.
      */
     post: operations['claimClarification'];
     delete?: never;
@@ -8111,6 +8111,15 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['ClarificationResponse'];
+        };
+      };
+      /** @description Only an unresolved question can be claimed (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
         };
       };
       /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
