@@ -13,7 +13,7 @@ import {
   useSelection,
 } from '@broccoli/web-sdk/hooks';
 import { useIdentifierLabel, useTranslation } from '@broccoli/web-sdk/i18n';
-import { PROBLEM_CREATE } from '@broccoli/web-sdk/permissions';
+import { CONTEST_MANAGE, PROBLEM_CREATE } from '@broccoli/web-sdk/permissions';
 import type { ProblemSummary } from '@broccoli/web-sdk/problem';
 import {
   Badge,
@@ -558,12 +558,15 @@ export function AdminProblemsTab({ contestId }: { contestId?: number }) {
   // one from another system's package. It shows only when a plugin reads
   // some package format and the user may create problems.
   const canCreate = !!user?.permissions.includes(PROBLEM_CREATE);
+  // Importing into a contest also adds each problem to it.
+  const canImport =
+    canCreate && (!contestId || !!user?.permissions.includes(CONTEST_MANAGE));
   const formats = loadedData(
-    useQueryState(usePackageFormats({ enabled: canCreate })),
+    useQueryState(usePackageFormats({ enabled: canImport })),
   );
   const createButton = (
     <div className="flex items-center gap-2">
-      {canCreate && formats && formats.length > 0 && (
+      {canImport && formats && formats.length > 0 && (
         <Button size="sm" variant="outline" asChild>
           <Link
             to={

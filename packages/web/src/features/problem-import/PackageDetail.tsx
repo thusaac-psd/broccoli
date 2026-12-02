@@ -14,7 +14,7 @@ import {
   TabsList,
   TabsTrigger,
 } from '@broccoli/web-sdk/ui';
-import { cn, formatKibibytes } from '@broccoli/web-sdk/utils';
+import { cn, formatBytes, formatKibibytes } from '@broccoli/web-sdk/utils';
 import {
   AlertCircle,
   AlertTriangle,
@@ -27,6 +27,7 @@ import {
 import { useState } from 'react';
 import { Link } from 'react-router';
 
+import { NEW_PROBLEM } from '@/features/admin/problem-form-values';
 import {
   formatName,
   type PackageFormatRef,
@@ -38,16 +39,11 @@ import {
   useLanguageName,
 } from '@/features/problem-import/format-text';
 import {
-  fileSize,
   groupNotes,
   packageTitle,
   readiness,
 } from '@/features/problem-import/package-import';
 import type { PackageEntry } from '@/features/problem-import/ProblemImportView';
-
-/** The host's limits when a package sets none. */
-const DEFAULT_TIME_LIMIT_MS = 1000;
-const DEFAULT_MEMORY_LIMIT_KB = 262144;
 
 function useNoteText(): (note: PackageNote) => string {
   const { lookup } = useTranslation();
@@ -180,13 +176,13 @@ function Facts({
     {
       term: t('packageImport.fact.time'),
       text: t('result.timeValue', {
-        value: preview.time_limit_ms ?? DEFAULT_TIME_LIMIT_MS,
+        value: preview.time_limit_ms ?? NEW_PROBLEM.timeLimit,
       }),
       muted: preview.time_limit_ms == null,
     },
     {
       term: t('packageImport.fact.memory'),
-      text: formatKibibytes(preview.memory_limit_kb ?? DEFAULT_MEMORY_LIMIT_KB),
+      text: formatKibibytes(preview.memory_limit_kb ?? NEW_PROBLEM.memoryLimit),
       muted: preview.memory_limit_kb == null,
     },
     {
@@ -405,6 +401,7 @@ export function StageBadge({ entry }: { entry: PackageEntry }) {
       );
     case 'unreadable':
     case 'importFailed':
+    case 'unsettled':
       return (
         <Badge variant="destructive">{t('packageImport.stage.failed')}</Badge>
       );
@@ -490,7 +487,7 @@ export function PackageDetail({
   const languageName = useLanguageName();
   const { preview, stage } = entry;
   const imported = stage.kind === 'imported';
-  const editable = !locked && !imported && stage.kind !== 'importing';
+  const editable = !locked && stage.kind === 'reviewing';
   const title = packageTitle(preview, language, entry.file.name);
   const languageId = `package-language-${entry.id}`;
   const formatId = `package-format-${entry.id}`;
@@ -506,7 +503,7 @@ export function PackageDetail({
           <StageBadge entry={entry} />
         </div>
         <p className="break-all text-xs text-muted-foreground">
-          {entry.file.name} · {fileSize(entry.file.size)}
+          {entry.file.name} · {formatBytes(entry.file.size)}
           {preview?.format && ` · ${formatTitle(preview.format)}`}
         </p>
       </header>
@@ -543,6 +540,15 @@ export function PackageDetail({
             {t('packageImport.retry')}
           </Button>
         </div>
+      )}
+      {stage.kind === 'unsettled' && (
+        <p
+          role="alert"
+          className="flex gap-2 text-sm text-amber-700 dark:text-amber-400"
+        >
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+          {stage.message}
+        </p>
       )}
       {stage.kind === 'uploading' && (
         <p className="flex items-center gap-2 text-sm text-muted-foreground">
