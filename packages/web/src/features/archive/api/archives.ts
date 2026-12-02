@@ -1,0 +1,36 @@
+import type { ApiClient, ApiSchemas } from '@broccoli/web-sdk/api';
+import type { ServerTableParams } from '@broccoli/web-sdk/hooks';
+
+export type Archive = ApiSchemas['ArchiveResponse'];
+
+export const ARCHIVES_QUERY_KEY = ['admin-archives'];
+
+export async function fetchArchives(
+  apiClient: ApiClient,
+  params: ServerTableParams,
+) {
+  const { data, error } = await apiClient.GET('/archives', {
+    params: { query: { page: params.page, per_page: params.per_page } },
+  });
+  if (error) throw error;
+  return { data: data.data, pagination: data.pagination };
+}
+
+/**
+ * Start the download of a finished archive. The server hands out a
+ * short-lived ticket, and the browser fetches the file with it, so a large
+ * archive streams to disk instead of through memory.
+ */
+export async function downloadArchive(
+  apiClient: ApiClient,
+  apiBasePath: string,
+  id: number,
+) {
+  const { data, error } = await apiClient.POST('/archives/{id}/download', {
+    params: { path: { id } },
+  });
+  if (error) throw error;
+  window.location.assign(
+    `${apiBasePath}/archives/${id}/file?ticket=${encodeURIComponent(data.ticket)}`,
+  );
+}

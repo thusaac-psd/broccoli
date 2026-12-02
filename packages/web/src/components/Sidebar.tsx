@@ -8,6 +8,7 @@ import {
 import { contestProblemTitle } from '@broccoli/web-sdk/contest';
 import { type I18nContextValue, useTranslation } from '@broccoli/web-sdk/i18n';
 import {
+  CONTEST_EXPORT,
   CONTEST_MANAGE,
   DLQ_MANAGE,
   PLUGIN_MANAGE,
@@ -43,6 +44,7 @@ import {
 import { useQuery } from '@tanstack/react-query';
 import {
   Activity,
+  Archive,
   BarChart3,
   ChevronUp,
   Code2,
@@ -114,6 +116,13 @@ const adminMenuItems: MenuItem[] = [
     url: '/contests',
     exact: false,
     requiredPermissions: [CONTEST_MANAGE],
+  },
+  {
+    key: 'sidebar.archives',
+    icon: Archive,
+    url: '/admin/archives',
+    exact: false,
+    requiredPermissions: [CONTEST_EXPORT],
   },
   {
     key: 'sidebar.plugins',
