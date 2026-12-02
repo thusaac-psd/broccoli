@@ -132,8 +132,11 @@ pub fn handle_standings(
 /// a submission counts while that time is within the contest's length,
 /// however far a pause moved the end.
 fn submissions_sql() -> String {
-    let elapsed =
-        broccoli_server_sdk::contest::participant_elapsed_ms_sql("c", "s.user_id", "s.created_at");
+    let elapsed = broccoli_server_sdk::contest::participant_elapsed_ms_sql(
+        "c",
+        "cu.start_offset_seconds",
+        "s.created_at",
+    );
     format!(
         "SELECT s.id AS submission_id, s.user_id, s.problem_id, \
                 ({elapsed} * 1000)::bigint AS submitted_at_us, \

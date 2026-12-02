@@ -84,13 +84,14 @@ fn current_submissions_sql(contest_id_placeholder: &str, user_filter: &str) -> S
                 {elapsed} AS elapsed_ms \
          FROM submission s \
          JOIN contest c ON c.id = s.contest_id \
+         LEFT JOIN contest_user cu ON cu.contest_id = s.contest_id AND cu.user_id = s.user_id \
          JOIN contest_problem cp ON cp.contest_id = s.contest_id \
           AND cp.problem_id = s.problem_id \
          WHERE s.contest_id = {contest_id_placeholder} \
            AND {standing}{user_filter}",
         elapsed = broccoli_server_sdk::contest::participant_elapsed_ms_sql(
             "c",
-            "s.user_id",
+            "cu.start_offset_seconds",
             "s.created_at"
         ),
         standing = broccoli_server_sdk::contest::standing_result("s"),
@@ -808,7 +809,14 @@ fn submission_freeze_columns() -> String {
          {} AS now_elapsed_ms, \
          {} AS submission_elapsed_ms",
         elapsed_ms_sql("c", "NOW()"),
-        participant_elapsed_ms_sql("c", "s.user_id", "s.created_at"),
+        // The host's batch query joins no registration, so the offset is
+        // read per row; the batch is one page of submissions.
+        participant_elapsed_ms_sql(
+            "c",
+            "(SELECT cu.start_offset_seconds FROM contest_user cu \
+              WHERE cu.contest_id = c.id AND cu.user_id = s.user_id)",
+            "s.created_at"
+        ),
     )
 }
 

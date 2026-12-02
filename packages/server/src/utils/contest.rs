@@ -672,18 +672,23 @@ mod tests {
         ];
         let mut cases = Vec::new();
         for paused in &pause_sets {
-            for second in (0..40 * 60).step_by(37) {
-                // Instants off the whole millisecond too.
-                let instant = at(0) + Duration::seconds(second) + Duration::microseconds(1_500);
-                cases.push((paused, instant));
+            // A contestant on time, and one who starts 150 seconds late in a
+            // contest whose latest contestant starts 300 seconds late.
+            for (offset, latest) in [(0, 0), (150, 300)] {
+                for second in (0..40 * 60).step_by(37) {
+                    // Instants off the whole millisecond too.
+                    let instant = at(0) + Duration::seconds(second) + Duration::microseconds(1_500);
+                    cases.push((paused, offset, latest, instant));
+                }
             }
         }
         let rows: Vec<String> = cases
             .iter()
             .enumerate()
-            .map(|(i, (paused, instant))| {
+            .map(|(i, (paused, offset, latest, instant))| {
                 format!(
-                    "({i}, '{}'::timestamptz, '{}'::timestamptz, '{}'::jsonb, '{}'::timestamptz)",
+                    "({i}, '{}'::timestamptz, '{}'::timestamptz, '{}'::jsonb, {offset}, {latest}, \
+                      '{}'::timestamptz)",
                     at(10).to_rfc3339(),
                     at(20).to_rfc3339(),
                     serde_json::to_string(paused).unwrap(),
@@ -693,11 +698,19 @@ mod tests {
             .collect();
         let sql = format!(
             "SELECT t.i AS i, ({})::bigint AS elapsed, ({})::bigint AS end_ms, \
-                    ({})::timestamptz AS host_end \
-             FROM (VALUES {}) AS t(i, start_time, end_time, pauses, instant) ORDER BY t.i",
+                    ({})::timestamptz AS host_end, ({})::bigint AS own_elapsed, \
+                    ({})::bigint AS closes_ms \
+             FROM (VALUES {}) AS t(i, start_time, end_time, pauses, offset_s, \
+                                   max_start_offset_seconds, instant) ORDER BY t.i",
             broccoli_server_sdk::contest::elapsed_ms_sql("t", "t.instant"),
             broccoli_server_sdk::contest::end_ms_sql("t", "t.instant"),
             end_sql("t", "t.instant"),
+            broccoli_server_sdk::contest::participant_elapsed_ms_sql(
+                "t",
+                "t.offset_s",
+                "t.instant"
+            ),
+            broccoli_server_sdk::contest::closes_ms_sql("t", "t.instant"),
             rows.join(", "),
         );
         let got = db
@@ -708,7 +721,21 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(got.len(), cases.len());
-        for (row, (paused, instant)) in got.iter().zip(&cases) {
+        for (row, (paused, offset, latest, instant)) in got.iter().zip(&cases) {
+            let own_elapsed: i64 = row.try_get("", "own_elapsed").unwrap();
+            let own = clock_of(at(10), at(20), paused).with_offset(i64::from(*offset) * 1000);
+            assert_eq!(
+                own_elapsed,
+                own.elapsed_ms(instant.timestamp_millis()),
+                "own time, offset {offset}, pauses {paused:?}, at {instant}"
+            );
+            let closes_ms: i64 = row.try_get("", "closes_ms").unwrap();
+            assert_eq!(
+                closes_ms,
+                clock_of(at(10), at(20), paused).end_at_ms(instant.timestamp_millis())
+                    + i64::from(*latest) * 1000,
+                "closes, latest {latest}, pauses {paused:?}, at {instant}"
+            );
             let elapsed: i64 = row.try_get("", "elapsed").unwrap();
             let clock = clock_of(at(10), at(20), paused);
             let expected = clock.elapsed_ms(instant.timestamp_millis());

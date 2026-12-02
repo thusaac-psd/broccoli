@@ -199,6 +199,7 @@ fn load_max_submission_scoreboard_cells(
                     {JUDGED_MAX_SCORE} as max_score, s.id \
              FROM submission s \
              JOIN contest c ON c.id = s.contest_id \
+             LEFT JOIN contest_user cu ON cu.contest_id = s.contest_id AND cu.user_id = s.user_id \
              JOIN submission_judgement sj \
                ON sj.submission_id = s.id \
               AND sj.is_current = TRUE \
@@ -228,7 +229,7 @@ fn load_max_submission_scoreboard_cells(
         problem_placeholders.join(","),
         eps = score_epsilon_placeholder,
         standing = standing_result("s"),
-        elapsed = participant_elapsed_ms_sql("c", "s.user_id", "s.created_at"),
+        elapsed = participant_elapsed_ms_sql("c", "cu.start_offset_seconds", "s.created_at"),
     );
     let rows: Vec<MaxSubmissionScoreboardRow> = host.db.query_with_args(&sql, &p.into_args())?;
     Ok(rows
@@ -294,6 +295,7 @@ fn load_best_tokened_or_last_scoreboard_cells(
                 {JUDGED_MAX_SCORE} as max_score \
          FROM submission s \
          JOIN contest c ON c.id = s.contest_id \
+         LEFT JOIN contest_user cu ON cu.contest_id = s.contest_id AND cu.user_id = s.user_id \
          JOIN submission_judgement sj \
            ON sj.submission_id = s.id \
           AND sj.is_current = TRUE \
@@ -308,7 +310,7 @@ fn load_best_tokened_or_last_scoreboard_cells(
         user_placeholders.join(","),
         problem_placeholders.join(","),
         standing = standing_result("s"),
-        elapsed = participant_elapsed_ms_sql("c", "s.user_id", "s.created_at"),
+        elapsed = participant_elapsed_ms_sql("c", "cu.start_offset_seconds", "s.created_at"),
     );
     let last_rows: Vec<ScoreboardSubmissionRow> = host.db.query_with_args(&sql, &p.into_args())?;
 
@@ -333,6 +335,7 @@ fn load_best_tokened_or_last_scoreboard_cells(
                     {JUDGED_MAX_SCORE} as max_score \
              FROM submission s \
              JOIN contest c ON c.id = s.contest_id \
+             LEFT JOIN contest_user cu ON cu.contest_id = s.contest_id AND cu.user_id = s.user_id \
              JOIN submission_judgement sj \
                ON sj.submission_id = s.id \
               AND sj.is_current = TRUE \
@@ -348,7 +351,7 @@ fn load_best_tokened_or_last_scoreboard_cells(
             problem_placeholders.join(","),
             tokened_placeholders.join(","),
             standing = standing_result("s"),
-            elapsed = participant_elapsed_ms_sql("c", "s.user_id", "s.created_at"),
+            elapsed = participant_elapsed_ms_sql("c", "cu.start_offset_seconds", "s.created_at"),
         );
         host.db
             .query_with_args::<ScoreboardSubmissionRow>(&sql, &p.into_args())?
@@ -437,6 +440,7 @@ fn load_sum_best_subtask_scoreboard_cells(
                   as elapsed_seconds \
          FROM submission s \
          JOIN contest c ON c.id = s.contest_id \
+         LEFT JOIN contest_user cu ON cu.contest_id = s.contest_id AND cu.user_id = s.user_id \
          JOIN submission_judgement sj ON sj.submission_id = s.id \
          {JOIN_JUDGED_RATIOS} \
          WHERE s.contest_id = {} \
@@ -448,7 +452,7 @@ fn load_sum_best_subtask_scoreboard_cells(
         user_placeholders.join(","),
         problem_placeholders.join(","),
         standing = standing_result("s"),
-        elapsed = participant_elapsed_ms_sql("c", "s.user_id", "s.created_at"),
+        elapsed = participant_elapsed_ms_sql("c", "cu.start_offset_seconds", "s.created_at"),
     );
     let rows: Vec<ScoreboardRatiosRow> = host.db.query_with_args(&sql, &p.into_args())?;
 

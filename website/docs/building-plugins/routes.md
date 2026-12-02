@@ -325,7 +325,7 @@ elapsed time move later by the time it stood paused. Never subtract
   submission's contest time in milliseconds, with the pauses before it taken
   out. Select it with `JOIN contest c ON c.id = s.contest_id` wherever you
   rank, break ties or split at a freeze.
-- `contest::participant_elapsed_ms_sql("c", "s.user_id", "s.created_at")` is
+- `contest::participant_elapsed_ms_sql("c", "cu.start_offset_seconds", "s.created_at")` is
   the same on the contestant's own clock: an organizer can let a contestant
   start late (a start offset), and their time counts from their own start
   with only the pauses after it taken out. Use it for anything placed on a
@@ -355,7 +355,7 @@ subtracts `start_time` from an instant or compares with `end_time` itself.
 let sql = format!(
     "SELECT s.id, {elapsed} AS elapsed_ms FROM submission s \
      JOIN contest c ON c.id = s.contest_id WHERE s.contest_id = {id}",
-    elapsed = contest::participant_elapsed_ms_sql("c", "s.user_id", "s.created_at"),
+    elapsed = contest::participant_elapsed_ms_sql("c", "cu.start_offset_seconds", "s.created_at"),
     id = p.bind(contest_id),
 );
 let time = contest::clock(host, contest_id)?;

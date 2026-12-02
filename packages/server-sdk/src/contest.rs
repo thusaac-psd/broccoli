@@ -125,22 +125,25 @@ pub fn elapsed_ms_sql(contest: &str, at: &str) -> String {
     elapsed_from_sql(contest, &epoch_ms_sql(&format!("{contest}.start_time")), at)
 }
 
-/// [`elapsed_ms_sql`] on the clock of the contestant whose user id is the
-/// SQL expression `user_id`: counted from their own start, the contest's
-/// start moved by their start offset (`contest_user.start_offset_seconds`),
-/// with only the pauses after it taken out, exactly as
+/// [`elapsed_ms_sql`] on a contestant's own clock: counted from their own
+/// start, the contest's start moved by their start offset, with only the
+/// pauses after it taken out, exactly as
 /// [`ContestClock::with_offset`](crate::types::ContestClock::with_offset)
-/// computes it. A view that places a contestant's submission on the clock
-/// (a penalty, a solve time, a freeze cut, a tie-break) reads
-/// `{participant_elapsed_ms_sql("c", "s.user_id", "s.created_at")}`.
+/// computes it. `start_offset_seconds` is the SQL expression of their offset
+/// (`contest_user.start_offset_seconds`; NULL counts as 0). A view that
+/// places a contestant's submission on the clock (a penalty, a solve time, a
+/// freeze cut, a tie-break) joins the registration once and reads
+/// `{participant_elapsed_ms_sql("c", "cu.start_offset_seconds", "s.created_at")}`
+/// with `LEFT JOIN contest_user cu ON cu.contest_id = s.contest_id AND
+/// cu.user_id = s.user_id`.
 ///
-/// A contest where nobody starts late reads no offsets
-/// (`contest.max_start_offset_seconds` is 0): it is [`elapsed_ms_sql`],
-/// at the same per-row cost.
-pub fn participant_elapsed_ms_sql(contest: &str, user_id: &str, at: &str) -> String {
+/// A contest where nobody starts late (`contest.max_start_offset_seconds` is
+/// 0) reads no offset: it is [`elapsed_ms_sql`].
+pub fn participant_elapsed_ms_sql(contest: &str, start_offset_seconds: &str, at: &str) -> String {
     let start_ms = epoch_ms_sql(&format!("{contest}.start_time"));
     let offset_ms = format!(
-        "(CASE WHEN {contest}.max_start_offset_seconds = 0 THEN 0            ELSE COALESCE((SELECT cu.start_offset_seconds FROM contest_user cu              WHERE cu.contest_id = {contest}.id AND cu.user_id = {user_id}), 0)::bigint * 1000 END)"
+        "(CASE WHEN {contest}.max_start_offset_seconds = 0 THEN 0 \
+           ELSE COALESCE({start_offset_seconds}, 0)::bigint * 1000 END)"
     );
     elapsed_from_sql(contest, &format!("({start_ms} + {offset_ms})"), at)
 }
