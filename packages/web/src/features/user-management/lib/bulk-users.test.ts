@@ -8,6 +8,7 @@ import {
   normalizeBulkUsers,
   notFoundRows,
   parseEnrollmentRoster,
+  parseSeatPlan,
   parseUserList,
 } from './bulk-users.ts';
 
@@ -169,6 +170,7 @@ test('enrolment reads only the username column of the user-import CSV, by spread
       { row: 3, username: 'bob' },
     ],
     skipped: [],
+    hasSeats: false,
   });
   assert.deepEqual(parseEnrollmentRoster('alice,Alice\nbob\n').entries, [
     { row: 1, username: 'alice' },
@@ -223,4 +225,32 @@ test('an enrolment roster that cannot be read says why', () => {
       csv.slice(0, 40),
     );
   }
+});
+
+test('an enrolment roster may say where each contestant sits', () => {
+  const roster = parseEnrollmentRoster(
+    'username,display_name,room,seat\nalice,Alice,Hall B, B12 \nbob,Bob,,\n',
+  );
+  assert.equal(roster.hasSeats, true);
+  assert.deepEqual(roster.entries, [
+    { row: 2, username: 'alice', room: 'Hall B', seat: 'B12' },
+    { row: 3, username: 'bob', room: null, seat: null },
+  ]);
+});
+
+test('a seat plan reads username, room and seat, with or without a header', () => {
+  assert.deepEqual(parseSeatPlan('alice,Hall A,A1\nbob,Hall A,A2\n').entries, [
+    { row: 1, username: 'alice', room: 'Hall A', seat: 'A1' },
+    { row: 2, username: 'bob', room: 'Hall A', seat: 'A2' },
+  ]);
+  assert.deepEqual(parseSeatPlan('username,seat\nalice,7\n').entries, [
+    { row: 2, username: 'alice', room: null, seat: '7' },
+  ]);
+});
+
+test('the user import still refuses seat columns: a seat belongs to a contest', () => {
+  assert.throws(
+    () => parseUserList('username,room\nalice,Hall A\n'),
+    (error) => bulkUsersProblem(error) === 'users.create.csvUnknownColumn',
+  );
 });

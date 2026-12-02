@@ -37,6 +37,8 @@ import {
 } from '@broccoli/web-sdk/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  Armchair,
+  Check,
   Download,
   FileSpreadsheet,
   Search,
@@ -44,6 +46,7 @@ import {
   UserMinus,
   UserPlus,
   Users,
+  X,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
@@ -56,6 +59,7 @@ import {
   notFoundRows,
   type ParsedBulkUser,
   parseEnrollmentRoster,
+  parseSeatPlan,
   type RosterEntry,
 } from '@/features/user-management/lib/bulk-users';
 import { downloadUserCredentials } from '@/features/user-management/lib/user-credentials';
@@ -72,6 +76,8 @@ type ParticipantItem = {
   display_name: string;
   is_deleted: boolean;
   registered_at: string;
+  room?: string | null;
+  seat?: string | null;
 };
 
 type ParticipantIdentity = Pick<
@@ -119,6 +125,8 @@ function EnrolledTab({
       (p) =>
         p.username.toLowerCase().includes(q) ||
         p.display_name.toLowerCase().includes(q) ||
+        (p.room ?? '').toLowerCase().includes(q) ||
+        (p.seat ?? '').toLowerCase().includes(q) ||
         String(p.user_id).includes(q),
     );
   }, [participants, search]);
@@ -188,6 +196,9 @@ function EnrolledTab({
                   {t('auth.displayName')}
                 </th>
                 <th className="px-3 py-2 text-left font-medium text-foreground/80">
+                  {t('admin.participants.seat')}
+                </th>
+                <th className="px-3 py-2 text-left font-medium text-foreground/80">
                   {t('admin.participants.registeredAt')}
                 </th>
                 <th className="px-3 py-2 text-right font-medium text-foreground/80 w-20" />
@@ -214,6 +225,9 @@ function EnrolledTab({
                   <td className="px-3 py-2 text-muted-foreground">
                     {p.is_deleted ? '—' : p.display_name}
                   </td>
+                  <td className="px-3 py-1.5">
+                    <SeatCell contestId={contest.id} participant={p} />
+                  </td>
                   <td className="px-3 py-2 text-muted-foreground">
                     <Timestamp value={p.registered_at} />
                   </td>
@@ -236,6 +250,127 @@ function EnrolledTab({
       </div>
       {confirmDialog}
     </div>
+  );
+}
+
+/** "Hall B · B12", "Hall B", "B12", or null when neither is set. */
+function seatLabel(room?: string | null, seat?: string | null) {
+  if (room && seat) return `${room} · ${seat}`;
+  return room || seat || null;
+}
+
+/**
+ * Where a participant sits, edited in place: a click opens the room and seat
+ * fields, and Enter saves them.
+ */
+function SeatCell({
+  contestId,
+  participant,
+}: {
+  contestId: number;
+  participant: ParticipantItem;
+}) {
+  const { t } = useTranslation();
+  const errorMessage = useErrorMessage();
+  const apiClient = useApiClient();
+  const queryClient = useQueryClient();
+  const [editing, setEditing] = useState(false);
+  const [room, setRoom] = useState(participant.room ?? '');
+  const [seat, setSeat] = useState(participant.seat ?? '');
+  const [saving, setSaving] = useState(false);
+  const label = seatLabel(participant.room, participant.seat);
+
+  const open = () => {
+    setRoom(participant.room ?? '');
+    setSeat(participant.seat ?? '');
+    setEditing(true);
+  };
+
+  async function save() {
+    setSaving(true);
+    const { error } = await apiClient.PUT(
+      '/contests/{id}/participants/{user_id}/seat',
+      {
+        params: { path: { id: contestId, user_id: participant.user_id } },
+        body: { room, seat },
+      },
+    );
+    setSaving(false);
+    if (error) {
+      toast.error(errorMessage(error, t('admin.participants.seatSaveError')));
+      return;
+    }
+    setEditing(false);
+    void queryClient.invalidateQueries({
+      queryKey: ['contest-participants', contestId],
+    });
+  }
+
+  if (!editing) {
+    return (
+      <button
+        type="button"
+        onClick={open}
+        className="rounded px-1.5 py-0.5 text-left hover:bg-muted"
+        aria-label={t('admin.participants.editSeat', {
+          username: participant.username,
+        })}
+      >
+        {label ?? (
+          <span className="text-muted-foreground">
+            {t('admin.participants.setSeat')}
+          </span>
+        )}
+      </button>
+    );
+  }
+
+  return (
+    <form
+      className="flex items-center gap-1"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void save();
+      }}
+    >
+      <Input
+        autoFocus
+        value={room}
+        onChange={(e) => setRoom(e.target.value)}
+        placeholder={t('admin.participants.room')}
+        aria-label={t('admin.participants.room')}
+        maxLength={64}
+        className="h-7 w-24 text-xs"
+      />
+      <Input
+        value={seat}
+        onChange={(e) => setSeat(e.target.value)}
+        placeholder={t('admin.participants.seat')}
+        aria-label={t('admin.participants.seat')}
+        maxLength={64}
+        className="h-7 w-16 text-xs"
+      />
+      <Button
+        type="submit"
+        size="icon"
+        variant="ghost"
+        className="h-7 w-7"
+        disabled={saving}
+        aria-label={t('admin.participants.saveSeat')}
+      >
+        <Check className="h-3.5 w-3.5" />
+      </Button>
+      <Button
+        type="button"
+        size="icon"
+        variant="ghost"
+        className="h-7 w-7"
+        onClick={() => setEditing(false)}
+        aria-label={t('admin.participants.cancelSeat')}
+      >
+        <X className="h-3.5 w-3.5" />
+      </Button>
+    </form>
   );
 }
 
@@ -1107,12 +1242,29 @@ function CsvEnrollTab({
       toast.error(msg);
       return;
     } else {
+      const notFound = notFoundRows(preview.roster, data.not_found);
       setResult({
         added: data.added.length,
         alreadyEnrolled: preview.alreadyEnrolled + data.already_enrolled.length,
-        notFound: notFoundRows(preview.roster, data.not_found),
+        notFound,
       });
       toast.success(t('toast.participant.bulkSuccess'));
+      // The roster's seats go to every contestant it names who is enrolled
+      // now, the ones enrolled before included.
+      const missing = new Set(notFound.map((e) => e.username.toLowerCase()));
+      const toSeat = preview.roster.entries.filter(
+        (e) => !missing.has(e.username.toLowerCase()),
+      );
+      if (preview.roster.hasSeats && toSeat.length > 0) {
+        const seats = await assignSeats(apiClient, contest.id, toSeat);
+        if (seats.error || !seats.data) {
+          toast.error(errorMessage(seats.error, t('admin.seats.error')));
+        } else {
+          toast.success(
+            t('admin.seats.success', { count: seats.data.updated }),
+          );
+        }
+      }
     }
     refetchAffected();
   }
@@ -1238,20 +1390,286 @@ function CsvEnrollTab({
   );
 }
 
+/** Seats the roster rows that say where a contestant sits, in one request. */
+async function assignSeats(
+  apiClient: ApiClient,
+  contestId: number,
+  entries: RosterEntry[],
+) {
+  return apiClient.PUT('/contests/{id}/participants/seats', {
+    params: { path: { id: contestId } },
+    body: {
+      seats: entries.map((entry) => ({
+        username: entry.username,
+        room: entry.room ?? null,
+        seat: entry.seat ?? null,
+      })),
+    },
+  });
+}
+
+/**
+ * Seats a contest's participants from a seat plan: a CSV of username, room
+ * and seat, the sheet a venue hands over. Rows for accounts not enrolled are
+ * named, and the rest are seated in one request.
+ */
+function SeatsTab({
+  contest,
+  participants,
+}: {
+  contest: ContestSummary;
+  participants: ParticipantItem[];
+}) {
+  const { t } = useTranslation();
+  const errorMessage = useErrorMessage();
+  const apiClient = useApiClient();
+  const queryClient = useQueryClient();
+  const [csvText, setCsvText] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
+  const [preview, setPreview] = useState<{
+    plan: EnrollmentRoster;
+    toSeat: RosterEntry[];
+    notEnrolled: RosterEntry[];
+  } | null>(null);
+  const [result, setResult] = useState<{
+    updated: number;
+    notEnrolled: RosterEntry[];
+  } | null>(null);
+
+  const seated = participants.filter((p) => p.seat).length;
+
+  const reset = () => {
+    setPreview(null);
+    setResult(null);
+    setErrorMsg('');
+  };
+
+  async function handleReadFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setCsvText(await file.text());
+    reset();
+    e.target.value = '';
+  }
+
+  function handlePreview() {
+    reset();
+    try {
+      const plan = parseSeatPlan(csvText);
+      const enrolled = new Set(
+        participants.map((p) => p.username.toLowerCase()),
+      );
+      setPreview({
+        plan,
+        toSeat: plan.entries.filter((e) =>
+          enrolled.has(e.username.toLowerCase()),
+        ),
+        notEnrolled: plan.entries.filter(
+          (e) => !enrolled.has(e.username.toLowerCase()),
+        ),
+      });
+    } catch (error) {
+      setErrorMsg(t(bulkUsersProblem(error)));
+    }
+  }
+
+  async function handleConfirm() {
+    if (!preview || preview.toSeat.length === 0) return;
+    setSubmitting(true);
+    setErrorMsg('');
+    const { data, error } = await assignSeats(
+      apiClient,
+      contest.id,
+      preview.toSeat,
+    );
+    setSubmitting(false);
+    if (error || !data) {
+      const msg = errorMessage(error, t('admin.seats.error'));
+      setErrorMsg(msg);
+      toast.error(msg);
+      return;
+    }
+    const missing = new Set(data.not_enrolled.map((u) => u.toLowerCase()));
+    setResult({
+      updated: data.updated,
+      notEnrolled: [
+        ...preview.notEnrolled,
+        ...preview.toSeat.filter((e) => missing.has(e.username.toLowerCase())),
+      ],
+    });
+    setPreview(null);
+    toast.success(t('admin.seats.success', { count: data.updated }));
+    void queryClient.invalidateQueries({
+      queryKey: ['contest-participants', contest.id],
+    });
+  }
+
+  function downloadTemplate() {
+    const header = 'username,room,seat\n';
+    const rows = participants
+      .filter((p) => !p.is_deleted)
+      .map((p) =>
+        [p.username, p.room ?? '', p.seat ?? '']
+          .map((v) => (/[",\n]/.test(v) ? `"${v.replaceAll('"', '""')}"` : v))
+          .join(','),
+      )
+      .join('\n');
+    const blob = new Blob([header + rows + '\n'], { type: 'text/csv' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `seats-contest-${contest.id}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  const reasonNote = {
+    invalid: t('admin.csvEnroll.invalid'),
+    duplicate: t('admin.csvEnroll.duplicate'),
+  };
+
+  return (
+    <div className="space-y-3">
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <Label htmlFor="seat-plan-file">{t('admin.seats.label')}</Label>
+          <Badge variant="secondary" className="text-xs">
+            {t('admin.seats.coverage', {
+              seated: String(seated),
+              total: String(participants.length),
+            })}
+          </Badge>
+        </div>
+        <p className="text-xs text-muted-foreground">
+          {t('admin.seats.description')}
+        </p>
+        <div className="flex flex-wrap gap-2">
+          <Input
+            id="seat-plan-file"
+            type="file"
+            accept=".csv,text/csv"
+            onChange={handleReadFile}
+            className="flex-1"
+          />
+          <Button
+            variant="outline"
+            onClick={downloadTemplate}
+            disabled={participants.length === 0}
+          >
+            <Download className="h-4 w-4 mr-1" />
+            {t('admin.seats.template')}
+          </Button>
+        </div>
+        <Textarea
+          aria-label={t('admin.seats.label')}
+          value={csvText}
+          onChange={(e) => {
+            setCsvText(e.target.value);
+            reset();
+          }}
+          rows={6}
+          placeholder={t('admin.seats.placeholder')}
+        />
+        <Button
+          variant="outline"
+          onClick={handlePreview}
+          disabled={!csvText.trim()}
+        >
+          <Upload className="h-4 w-4 mr-1" />
+          {t('admin.bulkParticipantsPreview')}
+        </Button>
+      </div>
+
+      {errorMsg && (
+        <div className="rounded-md border border-destructive/20 bg-destructive/10 px-4 py-3 text-sm text-destructive">
+          {errorMsg}
+        </div>
+      )}
+
+      {preview && (
+        <div className="space-y-3 rounded-md border p-4">
+          <Label className="text-sm font-medium">
+            {t('admin.bulkParticipantsPreviewTitle')}
+          </Label>
+          <div className="grid grid-cols-3 gap-3">
+            <CountCard
+              label={t('admin.seats.willSeat')}
+              value={preview.toSeat.length}
+            />
+            <CountCard
+              label={t('admin.seats.notEnrolled')}
+              value={preview.notEnrolled.length}
+            />
+            <CountCard
+              label={t('admin.csvEnroll.skipped')}
+              value={preview.plan.skipped.length}
+            />
+          </div>
+          <RosterRowsTable
+            title={t('admin.seats.notEnrolledList')}
+            rows={preview.notEnrolled.map((entry) => ({
+              ...entry,
+              note: seatLabel(entry.room, entry.seat) ?? '',
+            }))}
+          />
+          <RosterRowsTable
+            title={t('admin.csvEnroll.skippedList')}
+            rows={preview.plan.skipped.map((entry) => ({
+              ...entry,
+              note: reasonNote[entry.reason],
+            }))}
+          />
+          <DialogFooter>
+            <Button
+              onClick={handleConfirm}
+              disabled={submitting || preview.toSeat.length === 0}
+            >
+              {submitting
+                ? t('admin.saving')
+                : t('admin.seats.confirm', { count: preview.toSeat.length })}
+            </Button>
+          </DialogFooter>
+        </div>
+      )}
+
+      {result && (
+        <div role="status" className="space-y-3 rounded-md border p-4">
+          <p className="text-sm font-medium">
+            {t('admin.seats.success', { count: result.updated })}
+          </p>
+          <RosterRowsTable
+            title={t('admin.seats.notEnrolledList')}
+            rows={result.notEnrolled.map((entry) => ({
+              ...entry,
+              note: seatLabel(entry.room, entry.seat) ?? '',
+            }))}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
 // -- Main Dialog --
+
+export type ParticipantsTab = 'enrolled' | 'add' | 'bulk' | 'csv' | 'seats';
 
 export function ManageParticipantsDialog({
   contest,
   open,
   onOpenChange,
+  initialTab = 'enrolled',
 }: {
   contest: ContestSummary;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** The tab the dialog opens on. */
+  initialTab?: ParticipantsTab;
 }) {
   const { t } = useTranslation();
   const apiClient = useApiClient();
-  const [activeTab, setActiveTab] = useState('enrolled');
+  const [activeTab, setActiveTab] = useState<string>(initialTab);
 
   const participantsQuery = useQuery({
     queryKey: ['contest-participants', contest.id],
@@ -1261,9 +1679,9 @@ export function ManageParticipantsDialog({
 
   useEffect(() => {
     if (open) {
-      setActiveTab('enrolled');
+      setActiveTab(initialTab);
     }
-  }, [open]);
+  }, [open, initialTab]);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -1285,7 +1703,7 @@ export function ManageParticipantsDialog({
               onValueChange={setActiveTab}
               className="flex-1 min-h-0 flex flex-col"
             >
-              <TabsList className="grid w-full grid-cols-4">
+              <TabsList className="grid w-full grid-cols-5">
                 <TabsTrigger value="enrolled" className="text-xs sm:text-sm">
                   <Users className="h-3.5 w-3.5 mr-1.5" />
                   {t('admin.participants.tabEnrolled')}
@@ -1301,6 +1719,10 @@ export function ManageParticipantsDialog({
                 <TabsTrigger value="csv" className="text-xs sm:text-sm">
                   <FileSpreadsheet className="h-3.5 w-3.5 mr-1.5" />
                   {t('admin.participants.tabCsv')}
+                </TabsTrigger>
+                <TabsTrigger value="seats" className="text-xs sm:text-sm">
+                  <Armchair className="h-3.5 w-3.5 mr-1.5" />
+                  {t('admin.participants.tabSeats')}
                 </TabsTrigger>
               </TabsList>
 
@@ -1327,6 +1749,13 @@ export function ManageParticipantsDialog({
                 className="flex-1 min-h-0 mt-4 overflow-y-auto px-0.5"
               >
                 <CsvEnrollTab contest={contest} participants={participants} />
+              </TabsContent>
+
+              <TabsContent
+                value="seats"
+                className="flex-1 min-h-0 mt-4 overflow-y-auto px-0.5"
+              >
+                <SeatsTab contest={contest} participants={participants} />
               </TabsContent>
             </Tabs>
           )}

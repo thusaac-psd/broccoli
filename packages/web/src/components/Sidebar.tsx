@@ -269,6 +269,13 @@ function ContestProblemsGroup() {
             pathname={pathname}
             t={t}
           />
+          {/* Contest pages a plugin adds, each a SidebarMenuItem; a slot's
+              permission decides who sees it. */}
+          <Slot
+            name="sidebar.contest.menu"
+            as={null}
+            slotProps={{ contestId }}
+          />
           {problemsQuery.isError && !problems && (
             <SidebarMenuItem>
               <SidebarMenuButton
