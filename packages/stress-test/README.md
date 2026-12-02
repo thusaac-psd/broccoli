@@ -299,15 +299,15 @@ phase of `[arrivals]`, and the `SystemError` verdicts among the mismatches.
 
 `--time-scale` is real seconds per modeled second (`0` submits as fast as
 `--concurrency` allows). `--max-contestants`, `--max-arrivals` and
-`--unreliable <VERDICT>` cut a smaller run from the same data: the cut keeps
-the arrivals' shape, and a verdict the sandbox does not give reliably is
-neither expected nor counted against a solution. Its solutions are left out,
-and another solution that gets it counts as tolerated. The mock sandbox
-enforces only the wall-clock limit, so on it `TimeLimitExceeded` and
-`MemoryLimitExceeded` are both unreliable. `plugin-e2e-support`'s `contest_day` test
-runs such a cut against the shipped plugins in process. Next to it,
-`contest-day-batch` is the same day without its communication problems, and
-`smoke` a contest day in minutes, for a release check.
+`--unreliable <VERDICT>` cut a smaller run from the same data: the cut keeps the
+arrivals' shape, and a verdict the sandbox does not give reliably is neither
+expected nor counted against a solution. Its solutions are left out, and another
+solution that gets it counts as tolerated. The mock sandbox enforces only the
+wall-clock limit, so on it `TimeLimitExceeded` and `MemoryLimitExceeded` are
+both unreliable. `plugin-e2e-support`'s `contest_day` test runs such a cut
+against the shipped plugins in process. Next to it, `contest-day-batch` is the
+same day without its communication problems, and `smoke` a contest day in
+minutes, for a release check.
 
 ### Module layout
 
