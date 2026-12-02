@@ -362,14 +362,17 @@ pub fn sweep(host: &Host) -> Result<(), SdkError> {
     );
     host.db.execute_with_args(&stale, &p.into_args())?;
 
+    // Each contest's end on its clock: a pause moves it later.
     let mut p = Params::new();
     let ended = format!(
         "SELECT c.id FROM contest c \
-         WHERE c.deleted_at IS NULL AND c.end_time <= NOW() \
-           AND c.end_time > NOW() - make_interval(hours => {}::int) \
+         WHERE c.deleted_at IS NULL AND {end} <= {now} \
+           AND {end} > {now} - {hours}::int * 3600000 \
            AND NOT EXISTS (SELECT 1 FROM dolos_auto a WHERE a.contest_id = c.id) \
-         ORDER BY c.end_time",
-        p.bind(AUTO_CHECK_WINDOW_HOURS)
+         ORDER BY {end}",
+        end = broccoli_server_sdk::contest::end_ms_sql("c", "NOW()"),
+        now = broccoli_server_sdk::contest::instant_ms_sql("NOW()"),
+        hours = p.bind(AUTO_CHECK_WINDOW_HOURS),
     );
     let contests: Vec<EndedContest> = host.db.query_with_args(&ended, &p.into_args())?;
     for contest in contests {
