@@ -57,6 +57,11 @@ pub struct Metrics {
     pub host_fn_duration: Histogram<f64>,
     pub host_fn_calls_total: Counter<u64>,
 
+    /// Shared reads answered with their last good answer, marked stale,
+    /// because the computation failed only for load or ran past its wait,
+    /// by plugin and by why (`failed`, `leader_failed`, `waited`).
+    pub shared_read_stale_total: Counter<u64>,
+
     pub batch_started_total: Counter<u64>,
     pub batch_cancelled_total: Counter<u64>,
     pub batch_reaped_total: Counter<u64>,
@@ -335,6 +340,12 @@ impl Metrics {
             host_fn_calls_total: meter
                 .u64_counter("broccoli.host_fn.calls")
                 .with_description("Total number of host function invocations by outcome")
+                .build(),
+            shared_read_stale_total: meter
+                .u64_counter("broccoli.shared_read.stale")
+                .with_description(
+                    "Shared reads answered with their last good answer, marked stale",
+                )
                 .build(),
             batch_started_total: meter
                 .u64_counter("broccoli.batch.started")
