@@ -22,7 +22,7 @@ pub struct Migration;
 
 impl MigrationName for Migration {
     fn name(&self) -> &str {
-        "m0029_account_activity"
+        "m0030_account_activity"
     }
 }
 
