@@ -69,12 +69,14 @@ function paginateRows<T>(rows: T[], page: number, perPage: number) {
 
 export async function fetchUsersTable(
   apiClient: ApiClient,
-  params: ServerTableParams,
+  params: ServerTableParams & { role?: string },
 ): Promise<ServerTableResponse<ManagedUserRow>> {
   const { data, error } = await apiClient.GET('/users');
   if (error) throw error;
 
-  const users: ManagedUserRow[] = data;
+  const users: ManagedUserRow[] = params.role
+    ? data.filter((user) => user.roles.includes(params.role!))
+    : data;
 
   const keyword = params.search?.trim().toLowerCase();
   const filtered = keyword

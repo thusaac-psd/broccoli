@@ -1,7 +1,9 @@
 import { useApiClient } from '@broccoli/web-sdk/api';
+import { useAuth } from '@broccoli/web-sdk/auth';
 import { useIdentifierLabel, useTranslation } from '@broccoli/web-sdk/i18n';
 import {
   Badge,
+  BulkActionBar,
   Button,
   DataTable,
   type DataTableColumn,
@@ -10,18 +12,21 @@ import {
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
+  FilterDropdown,
   Timestamp,
   useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   MoreHorizontal,
   Pencil,
+  Shield,
   ShieldCheck,
   Trash2,
   UserPlus,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router';
 import { toast } from 'sonner';
 
 import { fetchUsersTable } from '@/features/user-management/api/fetch-users-table';
@@ -29,6 +34,7 @@ import { CreateUsersDialog } from '@/features/user-management/components/CreateU
 import { EditUserDialog } from '@/features/user-management/components/EditUserDialog';
 import { ManageUserRolesDialog } from '@/features/user-management/components/ManageUserRolesDialog';
 import { RegistrationSwitch } from '@/features/user-management/components/RegistrationSwitch';
+import { UserBulkActions } from '@/features/user-management/components/UserBulkActions';
 import type { ManagedUserRow } from '@/features/user-management/types';
 import { useTableSearchParams } from '@/hooks/use-table-search-params';
 
@@ -151,8 +157,13 @@ function useUserColumns({
   );
 }
 
+const NO_ROLES: string[] = [];
+const ANY_ROLE = '';
+
 export function UsersManagementTab() {
   const { t } = useTranslation();
+  const label = useIdentifierLabel();
+  const { user: viewer } = useAuth();
   const apiClient = useApiClient();
   const queryClient = useQueryClient();
   const [confirm, confirmDialog] = useConfirmDialog();
@@ -194,6 +205,39 @@ export function UsersManagementTab() {
     });
   }
 
+  const [searchParams, setSearchParams] = useSearchParams();
+  const role = searchParams.get('role') ?? ANY_ROLE;
+  const setRole = (next: string) => {
+    const params = new URLSearchParams(searchParams);
+    params.delete('page');
+    if (next === ANY_ROLE) params.delete('role');
+    else params.set('role', next);
+    setSearchParams(params, { replace: true });
+  };
+  const rolesQuery = useQuery({
+    queryKey: ['admin-role-options'],
+    staleTime: 60_000,
+    queryFn: async () => {
+      const { data, error } = await apiClient.GET('/roles');
+      if (error) throw error;
+      return data;
+    },
+  });
+  const roles = rolesQuery.isSuccess ? rolesQuery.data : NO_ROLES;
+  const usersQueryKey = ['admin-users', role];
+  const [selected, setSelected] = useState<ReadonlySet<number>>(
+    () => new Set(),
+  );
+  const nameOf = (id: number) => {
+    for (const [, page] of queryClient.getQueriesData<{
+      data: ManagedUserRow[];
+    }>({ queryKey: usersQueryKey })) {
+      const found = page?.data.find((u) => u.id === id);
+      if (found) return found.username;
+    }
+    return `#${id}`;
+  };
+
   const columns = useUserColumns({
     onEdit: handleEditUser,
     onManageRoles: handleManageRoles,
@@ -205,14 +249,60 @@ export function UsersManagementTab() {
       <RegistrationSwitch />
       <DataTable
         columns={columns}
-        queryKey={['admin-users']}
-        fetchFn={fetchUsersTable}
+        queryKey={usersQueryKey}
+        fetchFn={(api, params) =>
+          fetchUsersTable(api, { ...params, role: role || undefined })
+        }
         searchable
         toolbar={
-          <Button onClick={() => setCreateDialogOpen(true)}>
-            <UserPlus className="mr-2 h-4 w-4" />
-            {t('users.create.title')}
-          </Button>
+          <>
+            <FilterDropdown
+              icon={<Shield className="h-4 w-4" />}
+              value={role}
+              options={[
+                { value: ANY_ROLE, label: t('users.filter.anyRole') },
+                ...roles.map((r) => ({ value: r, label: label('role', r) })),
+              ]}
+              onChange={setRole}
+              className="h-8 w-44"
+            />
+            <Button
+              className="ml-auto"
+              onClick={() => setCreateDialogOpen(true)}
+            >
+              <UserPlus className="mr-2 h-4 w-4" />
+              {t('users.create.title')}
+            </Button>
+          </>
+        }
+        selection={{
+          getRowId: (row) => row.id,
+          selected,
+          onSelectedChange: (next) => setSelected(next as Set<number>),
+          // An admin never acts on their own account in bulk.
+          isSelectable: (row) => row.id !== viewer?.id,
+        }}
+        rowLabel={(row) => row.username}
+        bulkBar={
+          selected.size > 0 ? (
+            <BulkActionBar
+              selectedCount={selected.size}
+              onClear={() => setSelected(new Set())}
+            >
+              <UserBulkActions
+                selected={selected}
+                roles={roles}
+                nameOf={nameOf}
+                onDone={(ids) =>
+                  setSelected((prev) => {
+                    const next = new Set(prev);
+                    for (const id of ids) next.delete(id);
+                    return next;
+                  })
+                }
+              />
+            </BulkActionBar>
+          ) : null
         }
         searchPlaceholder={t('users.users.searchPlaceholder')}
         defaultPerPage={20}

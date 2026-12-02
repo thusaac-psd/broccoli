@@ -109,3 +109,40 @@ test('contests filter by status and delete picked contests together', async ({
   expect(deleted).toEqual([{ contest_ids: [2] }]);
   await expect(bar).toBeHidden();
 });
+
+// The user list narrows by role and changes the role of the users picked
+// together; the admin's own account is never one of them.
+test('users filter by role and take a role together, never the admin themselves', async ({
+  page,
+}) => {
+  await mockApi(page, 'admin');
+  await page.route(/\/api\/v1\/roles$/, (route) =>
+    route.fulfill({ json: ['admin', 'contestant', 'problem_setter'] }),
+  );
+  const changed: unknown[] = [];
+  await page.route(/\/api\/v1\/users\/bulk\/roles$/, (route) => {
+    changed.push(route.request().postDataJSON());
+    return route.fulfill({ json: { done: [2], refused: [] } });
+  });
+
+  await page.goto('/admin/users');
+  await expect(page.getByLabel('Select admin')).toBeDisabled();
+  await page.getByRole('button', { name: 'Any role' }).click();
+  await page.getByRole('menuitem', { name: 'Contestant' }).click();
+  await expect(page).toHaveURL(/role=contestant/);
+  await expect(page.getByLabel('Select admin')).toBeHidden();
+
+  await page.getByLabel('Select alice').check();
+  const bar = page.getByRole('region', { name: 'Selection' });
+  await bar.getByRole('button', { name: 'Give role' }).click();
+  await page.getByRole('menuitem', { name: 'Problem setter' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('Give 1 user the role Problem setter?');
+  await dialog.getByRole('button', { name: 'Give Problem setter' }).click();
+  await expect(
+    page.getByText('Gave 1 user the role Problem setter.'),
+  ).toBeVisible();
+  expect(changed).toEqual([
+    { user_ids: [2], role: 'problem_setter', action: 'add' },
+  ]);
+});
