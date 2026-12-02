@@ -145,10 +145,21 @@ export function PackageTable({
                       {preview?.format && ` · ${formatTitle(preview.format)}`}
                     </span>
                   </div>
-                  {preview && !imported && !entry.skipped && (
-                    <div className="mt-1">
-                      <TopNote notes={preview.notes} />
-                    </div>
+                  {'message' in stage ? (
+                    <p
+                      role="status"
+                      className="mt-1 truncate text-xs text-destructive"
+                    >
+                      {stage.message}
+                    </p>
+                  ) : (
+                    preview &&
+                    !imported &&
+                    !entry.skipped && (
+                      <div className="mt-1">
+                        <TopNote notes={preview.notes} />
+                      </div>
+                    )
                   )}
                 </td>
                 <td className="hidden px-3 py-2 sm:table-cell">

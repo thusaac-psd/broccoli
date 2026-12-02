@@ -334,6 +334,31 @@ test('an import of unknown outcome is not offered again', async ({ page }) => {
   expect(keys).toHaveLength(1);
 });
 
+// A file the server cannot read says why in its own row, so a setter
+// scanning the batch sees it without opening anything.
+test('an unreadable file says why in its row', async ({ page }) => {
+  await mockApi(page, 'admin', { translations: TRANSLATIONS });
+  await serveImports(page);
+  await page.route(/\/api\/v1\/problem-packages$/, (route) =>
+    route.fulfill({
+      status: 400,
+      json: {
+        code: 'VALIDATION_ERROR',
+        message: 'The package is not a ZIP archive',
+      },
+    }),
+  );
+
+  await page.goto('/problems/import');
+  await page
+    .getByRole('button', { name: 'Add problem packages' })
+    .locator('input[type=file]')
+    .setInputFiles([zip('notes.zip')]);
+  await expect(
+    page.getByRole('row').getByText('The package is not a ZIP archive'),
+  ).toBeVisible();
+});
+
 // A failed import is tried again as it was read, without reading the
 // package again.
 test('a failed import is retried as it was', async ({ page }) => {
