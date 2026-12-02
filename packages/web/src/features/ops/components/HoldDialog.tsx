@@ -52,9 +52,10 @@ export function HoldDialog({
   const errorMessage = useErrorMessage();
   const dialog = useAsyncDialog({ open, onOpenChange });
   const everythingHeld = holds.some((h) => h.problem_id == null);
-  const [scope, setScope] = useState<Scope>(
-    everythingHeld ? 'problem' : 'everything',
-  );
+  const [chosenScope, setScope] = useState<Scope>('everything');
+  // A hold placed meanwhile (by anyone) takes its scope off the table: placing
+  // it again would only overwrite that hold's reason.
+  const scope: Scope = everythingHeld ? 'problem' : chosenScope;
   const [contestId, setContestId] = useState<number | null>(null);
   const [problemId, setProblemId] = useState<number | null>(null);
   const [reason, setReason] = useState('');
@@ -84,7 +85,9 @@ export function HoldDialog({
   const heldProblems = new Set(holds.map((h) => h.problem_id));
 
   const ready =
-    reason.trim().length > 0 && (scope === 'everything' || problemId !== null);
+    reason.trim().length > 0 &&
+    (scope === 'everything' ||
+      (problemId !== null && !heldProblems.has(problemId)));
 
   async function hold() {
     const { error } = await apiClient.POST('/admin/system/holds', {
@@ -125,7 +128,7 @@ export function HoldDialog({
 
           <fieldset disabled={dialog.submitting} className="space-y-5">
             <div
-              role="radiogroup"
+              role="group"
               aria-label={t('ops.hold.scope.label')}
               className="grid gap-2 sm:grid-cols-2"
             >
@@ -271,8 +274,7 @@ function ScopeOption({
   return (
     <button
       type="button"
-      role="radio"
-      aria-checked={selected}
+      aria-pressed={selected}
       disabled={disabled}
       onClick={onSelect}
       className={`rounded-lg border p-3 text-left transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 ${

@@ -6,6 +6,7 @@ import {
   contestOfPage,
   describeRequest,
   OFFLINE_REPORT_MS,
+  PENDING_LIMIT,
   RESEND_AFTER_MS,
 } from './client-issues.ts';
 
@@ -77,4 +78,18 @@ test('a report attaches what the browser ran into, the latest first', () => {
     { kind: 'crash', summary: 'boom', secs_ago: 7 },
     { kind: 'request_failed', summary: 'GET /a', secs_ago: 10 },
   ]);
+});
+
+test('issues the server did not take are given back, ahead of newer ones and within the limit', () => {
+  const t = new ClientIssueTracker();
+  t.requestSettled('POST /a', 502, '/p', 0);
+  const unsent = t.takePending();
+  t.requestSettled('POST /b', 502, '/p', 1000);
+  t.giveBack(unsent);
+  assert.deepEqual(
+    t.takePending().map((i) => i.detail.request),
+    ['POST /a', 'POST /b'],
+  );
+  t.giveBack(Array.from({ length: PENDING_LIMIT + 5 }, () => unsent[0]!));
+  assert.equal(t.takePending().length, PENDING_LIMIT);
 });

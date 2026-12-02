@@ -120,6 +120,22 @@ function LineChart({
   };
 
   const point = hover === null ? null : trend[hover];
+  // What the chart shows, for who cannot see it: each line's latest minute
+  // and its peak.
+  const summary = series
+    .map((s) => {
+      const values = s.values.filter((v): v is number => v !== null);
+      const latest = s.values.at(-1);
+      return t('ops.chart.summary', {
+        series: s.name,
+        latest:
+          latest === null || latest === undefined
+            ? (missing ?? '–')
+            : format(latest),
+        peak: values.length > 0 ? format(Math.max(...values)) : '–',
+      });
+    })
+    .join(' ');
   const hoverX = hover === null ? 0 : (x(hover) / W) * 100;
 
   return (
@@ -143,21 +159,36 @@ function LineChart({
           </span>
         )}
       </figcaption>
+      {/* Pointer (mouse, pen, touch) and the arrow keys walk the minutes;
+          the tooltip is then read out. */}
       <div
-        className="relative mt-2"
-        onMouseLeave={() => setHover(null)}
-        onMouseMove={(e) => {
+        className="relative mt-2 rounded focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+        tabIndex={0}
+        role="group"
+        aria-label={`${title}. ${summary}`}
+        onPointerLeave={(e) => {
+          if (e.pointerType === 'mouse') setHover(null);
+        }}
+        onPointerMove={(e) => {
           const rect = e.currentTarget.getBoundingClientRect();
           const ratio = (e.clientX - rect.left) / rect.width;
           setHover(Math.min(n - 1, Math.max(0, Math.round(ratio * (n - 1)))));
         }}
+        onKeyDown={(e) => {
+          const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+          if (step === undefined || n === 0) return;
+          e.preventDefault();
+          setHover((h) =>
+            Math.min(n - 1, Math.max(0, (h ?? (step > 0 ? -1 : n)) + step)),
+          );
+        }}
+        onBlur={() => setHover(null)}
       >
         <svg
           viewBox={`0 0 ${W} ${H}`}
           preserveAspectRatio="none"
           className="h-36 w-full overflow-visible"
-          role="img"
-          aria-label={title}
+          aria-hidden
         >
           {[0.25, 0.5, 0.75].map((f) => (
             <line
@@ -229,7 +260,7 @@ function LineChart({
         </span>
         {point && hover !== null && (
           <div
-            role="tooltip"
+            role="status"
             className="pointer-events-none absolute top-2 z-10 min-w-32 rounded-md border bg-popover px-2 py-1.5 text-xs shadow-md"
             style={
               hoverX > 60

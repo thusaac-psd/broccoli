@@ -337,6 +337,8 @@ pub struct ClientIssuesSummary {
     pub window_minutes: u32,
     /// Per kind (reports aside), the users affected, the most first.
     pub kinds: Vec<ClientIssueKindCount>,
+    /// Users who ran into any of them, each counted once.
+    pub users: u64,
     /// Technical problems users reported that no operator resolved yet.
     pub open_reports: u64,
 }
@@ -451,7 +453,7 @@ pub struct ClientIssueEntry {
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct LastSubmission {
     pub id: i32,
-    pub status: String,
+    pub status: common::SubmissionStatus,
     pub at: DateTime<Utc>,
 }
 

@@ -384,6 +384,7 @@ fn client_issues_summary(recent: crate::services::client_issues::Recent) -> Clie
                 }
             })
             .collect(),
+        users: count(recent.users),
         open_reports: count(recent.open_reports),
     }
 }
@@ -672,6 +673,8 @@ pub async fn list_client_issues(
                 r.last_submission_at,
             ) {
                 (Some(id), Some(status), Some(at)) if can_view_submissions => {
+                    let status = serde_json::from_value(serde_json::Value::String(status))
+                        .map_err(|e| AppError::Internal(format!("submission {id} status: {e}")))?;
                     Some(LastSubmission { id, status, at })
                 }
                 _ => None,
@@ -818,7 +821,8 @@ async fn read_backlog(db: &common::db::DatabaseConnection) -> Result<Backlog, se
                             AS held, \
                         (SELECT COUNT(*) FROM dead_letter_message WHERE NOT resolved)::bigint \
                             AS dlq_unresolved, \
-                        (SELECT GREATEST(EXTRACT(EPOCH FROM NOW() - MIN(since)), 0)::float8 \
+                        (SELECT (CASE WHEN MIN(since) IS NOT NULL \
+                                      THEN GREATEST(EXTRACT(EPOCH FROM NOW() - MIN(since)), 0) END)::float8 \
                          FROM first_waits \
                          WHERE {first_open} AND NOT {first_held}) AS oldest_waiting_secs \
                  FROM typed",

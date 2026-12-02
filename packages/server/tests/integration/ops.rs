@@ -220,10 +220,11 @@ mod backlog {
         let res = app.get_with_token(routes::SYSTEM_OVERVIEW, &admin).await;
         assert_eq!(res.status, 200, "{}", res.text);
         assert_eq!(res.body["submissions_parked"], 1, "{}", res.text);
-        let oldest = res.body["judging"]["oldest_waiting_secs"]
-            .as_f64()
-            .unwrap_or(0.0);
-        assert!(oldest < 60.0, "{oldest}");
+        assert_eq!(
+            res.body["judging"]["oldest_waiting_secs"],
+            serde_json::Value::Null,
+            "nothing judgeable waits"
+        );
         assert!(
             res.body["alerts"]
                 .as_array()
@@ -486,7 +487,25 @@ mod client_issues {
                 )
                 .await;
             assert_eq!(res.status, 204, "{}", res.text);
+            if *kind == "report" {
+                // The reporter also lost the connection: counted once, apart
+                // from the two who crashed.
+                let res = app
+                    .post_with_token(
+                        routes::TELEMETRY_ISSUES,
+                        &json!({"kind": "connection_lost", "summary": "offline", "detail": {"offline_secs": 30}}),
+                        &user,
+                    )
+                    .await;
+                assert_eq!(res.status, 204, "{}", res.text);
+            }
         }
+        let overview = app.get_with_token(routes::SYSTEM_OVERVIEW, &admin).await;
+        assert_eq!(
+            overview.body["client_issues"]["users"], 3,
+            "every affected user once, reports aside: {}",
+            overview.text
+        );
 
         let res = app
             .get_with_token(
@@ -496,14 +515,14 @@ mod client_issues {
             .await;
         assert_eq!(res.status, 200, "{}", res.text);
         assert_eq!(res.body["issues"].as_array().unwrap().len(), 2);
-        assert_eq!(res.body["pagination"]["total"], 3);
+        assert_eq!(res.body["pagination"]["total"], 4);
         let page2 = app
             .get_with_token(
                 &format!("{}?per_page=2&page=2", routes::SYSTEM_CLIENT_ISSUES),
                 &admin,
             )
             .await;
-        assert_eq!(page2.body["issues"].as_array().unwrap().len(), 1);
+        assert_eq!(page2.body["issues"].as_array().unwrap().len(), 2);
 
         let res = app
             .get_with_token(
@@ -516,6 +535,7 @@ mod client_issues {
             res.body["kinds"],
             json!([
                 {"kind": "crash", "users": 2, "issues": 2},
+                {"kind": "connection_lost", "users": 1, "issues": 1},
                 {"kind": "report", "users": 1, "issues": 1},
             ])
         );

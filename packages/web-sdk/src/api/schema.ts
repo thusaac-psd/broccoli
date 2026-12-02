@@ -3009,6 +3009,11 @@ export interface components {
        */
       open_reports: number;
       /**
+       * Format: int64
+       * @description Users who ran into any of them, each counted once.
+       */
+      users: number;
+      /**
        * Format: int32
        * @description The window `kinds` covers.
        * @example 10
@@ -4293,7 +4298,7 @@ export interface components {
       at: string;
       /** Format: int32 */
       id: number;
-      status: string;
+      status: components['schemas']['SubmissionStatus'];
     };
     /**
      * @description Cursor pagination of a list that a visibility plugin may narrow below what

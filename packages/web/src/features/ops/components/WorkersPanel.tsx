@@ -9,13 +9,12 @@ import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { SYSTEM_ADMIN } from '@broccoli/web-sdk/permissions';
 import {
   EmptyState,
-  Input,
   PaginatedList,
   QueryView,
   useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertCircle, Search } from 'lucide-react';
+import { AlertCircle } from 'lucide-react';
 import { useState } from 'react';
 
 import { systemOverviewKey } from '@/features/system/hooks/useSystemOverview';
@@ -26,8 +25,9 @@ import type {
 } from '@/features/system/types';
 
 import { STATE_DOT, STATE_LABEL } from '../fleet-state';
-import { PAGE_SIZE, usePageInRange } from '../paging';
+import { PAGE_SIZE, useFilteredPage, usePageInRange } from '../paging';
 import { useDebounced } from '../use-debounced';
+import { SearchBox } from './OpsFilters';
 import { WorkersTable } from './WorkersTable';
 
 const fleetKey = ['ops', 'fleet'] as const;
@@ -51,8 +51,8 @@ export function WorkersPanel({ data }: { data: SystemOverviewResponse }) {
   const [confirm, confirmDialog] = useConfirmDialog();
   const canForget = !!user?.permissions.includes(SYSTEM_ADMIN);
   const [search, setSearch] = useState('');
-  const [page, setPage] = useState(1);
   const q = useDebounced(search.trim());
+  const [page, setPage] = useFilteredPage(q);
 
   const query = useQuery({
     queryKey: [...fleetKey, { q, page }],
@@ -95,23 +95,11 @@ export function WorkersPanel({ data }: { data: SystemOverviewResponse }) {
     <div className="space-y-3">
       {confirmDialog}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <div className="relative min-w-48 flex-1 sm:max-w-xs">
-          <Search
-            className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
-            aria-hidden
-          />
-          <Input
-            type="search"
-            value={search}
-            onChange={(e) => {
-              setSearch(e.target.value);
-              setPage(1);
-            }}
-            placeholder={t('ops.workers.search')}
-            aria-label={t('ops.workers.search')}
-            className="pl-8"
-          />
-        </div>
+        <SearchBox
+          value={search}
+          onChange={setSearch}
+          label={t('ops.workers.search')}
+        />
         {counts && (
           <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
             {STATES.filter((s) => counts[s] > 0).map((s) => (

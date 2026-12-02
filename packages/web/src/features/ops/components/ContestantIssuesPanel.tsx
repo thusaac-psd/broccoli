@@ -10,6 +10,7 @@ import {
   SUBMISSION_REJUDGE,
   SUBMISSION_VIEW_ALL,
 } from '@broccoli/web-sdk/permissions';
+import { getStatusLabel } from '@broccoli/web-sdk/submission';
 import {
   Button,
   EmptyState,
@@ -40,7 +41,7 @@ import type {
   ClientIssueKind,
 } from '@/features/system/types';
 
-import { PAGE_SIZE, usePageInRange } from '../paging';
+import { PAGE_SIZE, useFilteredPage, usePageInRange } from '../paging';
 import { useDebounced } from '../use-debounced';
 import { useDuration } from '../use-duration';
 import { Chip, SearchBox, type Window, WindowSelect } from './OpsFilters';
@@ -81,17 +82,12 @@ export function ContestantIssuesPanel() {
   const [search, setSearch] = useState('');
   const [kind, setKind] = useState<ClientIssueKind | null>(null);
   const [openOnly, setOpenOnly] = useState(false);
-  const [since, setSince] = useState<Window>(60);
-  const [page, setPage] = useState(1);
+  const [since, setSince] = useState<Window>(15);
   const q = useDebounced(search.trim());
-  // A new filter starts from its first page.
-  const refilter =
-    <T,>(set: (value: T) => void) =>
-    (value: T) => {
-      set(value);
-      setPage(1);
-    };
 
+  const [page, setPage] = useFilteredPage(
+    JSON.stringify([q, openOnly, since, kind]),
+  );
   const query = useClientIssues({ q, openOnly, since, kind, page });
   const loaded = loadedData(useQueryState(query));
   usePageInRange(page, loaded?.pagination.total_pages, setPage);
@@ -103,13 +99,13 @@ export function ContestantIssuesPanel() {
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-3">
-        <SearchBox value={search} onChange={refilter(setSearch)} />
-        <WindowSelect value={since} onChange={refilter(setSince)} />
+        <SearchBox value={search} onChange={setSearch} />
+        <WindowSelect value={since} onChange={setSince} />
         <div className="flex items-center gap-2 text-sm">
           <Switch
             id="ops-issues-open"
             checked={openOnly}
-            onCheckedChange={refilter(setOpenOnly)}
+            onCheckedChange={setOpenOnly}
           />
           <Label htmlFor="ops-issues-open">{t('ops.issues.openOnly')}</Label>
         </div>
@@ -117,14 +113,14 @@ export function ContestantIssuesPanel() {
       <div className="flex flex-wrap gap-2">
         <Chip
           pressed={kind === null}
-          onClick={() => refilter(setKind)(null)}
+          onClick={() => setKind(null)}
           label={t('ops.issues.allKinds')}
         />
         {KINDS.map((k) => (
           <Chip
             key={k}
             pressed={kind === k}
-            onClick={() => refilter(setKind)(kind === k ? null : k)}
+            onClick={() => setKind(kind === k ? null : k)}
             label={t(KIND_LABEL[k])}
             figure={String(users.get(k) ?? 0)}
           />
@@ -266,10 +262,6 @@ function IssueRow({ issue }: { issue: ClientIssueEntry }) {
           label: t('ops.issues.detail.request'),
           value: detail.request,
         },
-      issue.contest_title && {
-        label: t('ops.issues.detail.contest'),
-        value: issue.contest_title,
-      },
       canSeeSubmissions && {
         label: t('ops.issues.detail.lastSubmission'),
         value: issue.last_submission ? (
@@ -279,7 +271,7 @@ function IssueRow({ issue }: { issue: ClientIssueEntry }) {
           >
             {t('ops.issues.detail.lastSubmissionValue', {
               id: issue.last_submission.id,
-              status: issue.last_submission.status,
+              status: getStatusLabel(issue.last_submission.status, t),
             })}
           </Link>
         ) : (
@@ -342,6 +334,9 @@ function IssueRow({ issue }: { issue: ClientIssueEntry }) {
             <Button
               variant="outline"
               size="sm"
+              aria-label={t('ops.issues.resolveFor', {
+                name: issue.user.display_name,
+              })}
               disabled={resolving}
               onClick={() => void resolve()}
             >
@@ -353,6 +348,9 @@ function IssueRow({ issue }: { issue: ClientIssueEntry }) {
             variant="ghost"
             size="sm"
             aria-expanded={open}
+            aria-label={t('ops.issues.detailsFor', {
+              name: issue.user.display_name,
+            })}
             onClick={() => setOpen(!open)}
           >
             {open ? t('ops.issues.hideDetails') : t('ops.issues.showDetails')}

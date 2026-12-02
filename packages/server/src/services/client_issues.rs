@@ -21,7 +21,7 @@ pub const GROUP_MINUTES: i64 = 10;
 /// New rows a user's browser may open per [`GROUP_MINUTES`], reports aside.
 pub const USER_QUOTA: i64 = 30;
 /// Minutes the overview's per-kind counts cover.
-pub const RECENT_MINUTES: i64 = 10;
+pub const RECENT_MINUTES: i64 = 15;
 /// Days an issue is kept after it last happened.
 pub const RETAIN_DAYS: i64 = 30;
 /// Hours an unresolved report stays in the overview's open count.
@@ -174,6 +174,8 @@ pub struct Recent {
     /// Users whose browser could not reach the server, or got server
     /// errors, recently: each counted once.
     pub unreachable_users: i64,
+    /// Users who ran into any issue recently (reports aside), each once.
+    pub users: i64,
     pub open_reports: i64,
 }
 
@@ -204,7 +206,11 @@ pub async fn recent<C: ConnectionTrait>(db: &C) -> Result<Recent, DbErr> {
                         (SELECT COUNT(DISTINCT user_id) FROM client_issue \
                          WHERE kind IN ('connection_lost', 'request_failed') \
                            AND last_at >= NOW() - interval '{RECENT_MINUTES} minutes')::bigint \
-                            AS unreachable_users"
+                            AS unreachable_users, \
+                        (SELECT COUNT(DISTINCT user_id) FROM client_issue \
+                         WHERE kind <> 'report' \
+                           AND last_at >= NOW() - interval '{RECENT_MINUTES} minutes')::bigint \
+                            AS users"
             ),
         ))
         .await?
@@ -212,6 +218,7 @@ pub async fn recent<C: ConnectionTrait>(db: &C) -> Result<Recent, DbErr> {
     Ok(Recent {
         kinds,
         unreachable_users: counts.try_get("", "unreachable_users")?,
+        users: counts.try_get("", "users")?,
         open_reports: counts.try_get("", "open_reports")?,
     })
 }

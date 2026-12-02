@@ -1,3 +1,5 @@
+import { DLQ_MANAGE, PLUGIN_MANAGE } from '@broccoli/web-sdk/permissions';
+
 import type { MessageKey } from '@/lib/i18n/catalog';
 
 import type { AlertKind, OpsAlert } from '../system/types';
@@ -7,7 +9,8 @@ export type OpsTab = 'issues' | 'errors' | 'workers' | 'infra';
 /** Where an alert's action takes its admin. */
 export type AlertAction =
   | { tab: OpsTab; label: MessageKey }
-  | { to: string; label: MessageKey };
+  /** A page of its own, shown only to who holds `permission`. */
+  | { to: string; label: MessageKey; permission: string };
 
 /** The words and the next step of each alert kind. */
 export function alertPresentation(kind: AlertKind): {
@@ -76,13 +79,21 @@ export function alertPresentation(kind: AlertKind): {
       return {
         title: 'ops.alert.submissions_parked.title',
         hint: 'ops.alert.submissions_parked.hint',
-        action: { to: '/admin/plugins', label: 'ops.action.openPlugins' },
+        action: {
+          to: '/admin/plugins',
+          label: 'ops.action.openPlugins',
+          permission: PLUGIN_MANAGE,
+        },
       };
     case 'dead_letters':
       return {
         title: 'ops.alert.dead_letters.title',
         hint: 'ops.alert.dead_letters.hint',
-        action: { to: '/admin/dlq', label: 'ops.action.openDlq' },
+        action: {
+          to: '/admin/dlq',
+          label: 'ops.action.openDlq',
+          permission: DLQ_MANAGE,
+        },
       };
     case 'servers_not_ready':
       return {

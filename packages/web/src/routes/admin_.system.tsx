@@ -1,7 +1,11 @@
 import { useAuth } from '@broccoli/web-sdk/auth';
 import { useQueryState } from '@broccoli/web-sdk/hooks';
 import { useFormat, useTranslation } from '@broccoli/web-sdk/i18n';
-import { SUBMISSION_REJUDGE, SYSTEM_VIEW } from '@broccoli/web-sdk/permissions';
+import {
+  DLQ_MANAGE,
+  SUBMISSION_REJUDGE,
+  SYSTEM_VIEW,
+} from '@broccoli/web-sdk/permissions';
 import {
   Button,
   Card,
@@ -180,13 +184,9 @@ function Drilldown({
   onOpenTab: (tab: OpsTab) => void;
 }) {
   const { t } = useTranslation();
-  const affected = data.client_issues.kinds.reduce(
-    (n, k) => Math.max(n, k.users),
-    0,
-  );
   const errors = data.judging.system_errors.reduce((n, e) => n + e.count, 0);
   const figure: Record<OpsTab, number> = {
-    issues: affected,
+    issues: data.client_issues.users,
     errors,
     workers: data.offline_workers,
     infra: data.servers.filter((s) => !s.ready).length,
@@ -229,6 +229,8 @@ function Drilldown({
 
 function Infrastructure({ data }: { data: SystemOverviewResponse }) {
   const { t } = useTranslation();
+  const { user } = useAuth();
+  const canManageDlq = !!user?.permissions.includes(DLQ_MANAGE);
   return (
     <div className="grid gap-6 lg:grid-cols-2">
       <Card>
@@ -241,7 +243,7 @@ function Infrastructure({ data }: { data: SystemOverviewResponse }) {
         </CardHeader>
         <CardContent className="space-y-3">
           <QueueDepthList queues={data.queues} />
-          {data.dlq_unresolved_count > 0 && (
+          {data.dlq_unresolved_count > 0 && canManageDlq && (
             <Button variant="outline" size="sm" asChild>
               <Link to="/admin/dlq">{t('ops.action.openDlq')}</Link>
             </Button>

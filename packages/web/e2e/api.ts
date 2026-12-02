@@ -447,7 +447,8 @@ export const SYSTEM_OVERVIEW = {
   holds: [],
   offline_workers: 0,
   client_issues: {
-    window_minutes: 10,
+    window_minutes: 15,
+    users: 0,
     kinds: [],
     open_reports: 0,
   },
@@ -558,12 +559,20 @@ const ROUTES: [string, RegExp, Handler][] = [
   [
     'GET',
     /^\/admin\/system\/client-issues$/,
-    () => ({ issues: [], kinds: [], pagination: { page: 1, per_page: 50, total: 0, total_pages: 0 } }),
+    () => ({
+      issues: [],
+      kinds: [],
+      pagination: { page: 1, per_page: 50, total: 0, total_pages: 0 },
+    }),
   ],
   [
     'GET',
     /^\/admin\/system\/system-errors$/,
-    () => ({ errors: [], codes: [], pagination: { page: 1, per_page: 50, total: 0, total_pages: 0 } }),
+    () => ({
+      errors: [],
+      codes: [],
+      pagination: { page: 1, per_page: 50, total: 0, total_pages: 0 },
+    }),
   ],
   [
     'GET',

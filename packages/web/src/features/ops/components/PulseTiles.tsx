@@ -46,17 +46,17 @@ export function PulseTiles({
   data: SystemOverviewResponse;
   onOpenTab: (tab: OpsTab) => void;
 }) {
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
   const duration = useDuration();
   const { judging, alerts, client_issues: issues } = data;
   const minutes = judging.window_minutes;
   const perMinute = (n: number) =>
-    (n / minutes).toLocaleString(undefined, { maximumFractionDigits: 1 });
+    (n / minutes).toLocaleString(locale, { maximumFractionDigits: 1 });
   const accepting = data.workers.filter((w) => w.accepting_work).length;
   const waiting =
     data.submissions_queued + data.submissions_held + data.submissions_parked;
   const systemErrors = judging.system_errors.reduce((n, e) => n + e.count, 0);
-  const affected = issues.kinds.reduce((n, k) => Math.max(n, k.users), 0);
+  const affected = issues.users;
 
   const tiles: {
     id: string;

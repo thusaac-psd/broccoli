@@ -23,7 +23,9 @@ const WINDOW_LABEL = {
 export function SearchBox({
   value,
   onChange,
+  label,
 }: {
+  label?: string;
   value: string;
   onChange: (value: string) => void;
 }) {
@@ -38,8 +40,8 @@ export function SearchBox({
         type="search"
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        placeholder={t('ops.search.contestants')}
-        aria-label={t('ops.search.contestants')}
+        placeholder={label ?? t('ops.search.contestants')}
+        aria-label={label ?? t('ops.search.contestants')}
         className="pl-8"
       />
     </div>

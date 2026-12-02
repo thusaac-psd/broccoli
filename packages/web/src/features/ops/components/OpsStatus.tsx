@@ -1,3 +1,4 @@
+import { useAuth } from '@broccoli/web-sdk/auth';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { Button } from '@broccoli/web-sdk/ui';
 import {
@@ -27,11 +28,13 @@ export function OpsStatus({
 }) {
   const { t } = useTranslation();
   const duration = useDuration();
+  const { user } = useAuth();
+  const may = (permission: string) => !!user?.permissions.includes(permission);
 
   if (alerts.length === 0) {
     return (
       <section
-        aria-live="polite"
+        role="status"
         className="flex items-center gap-3 rounded-lg border border-emerald-600/30 bg-emerald-50 px-4 py-3 dark:bg-emerald-950/30"
       >
         <CheckCircle2
@@ -53,13 +56,15 @@ export function OpsStatus({
   const critical = alerts.some((a) => a.severity === 'critical');
   return (
     <section
-      aria-live="polite"
       aria-label={t('ops.status.attention', { count: alerts.length })}
       className={`overflow-hidden rounded-lg border ${
         critical ? 'border-destructive/50' : 'border-amber-500/50'
       }`}
     >
+      {/* Only the headline is announced: the list's figures change every
+          refresh and would keep a screen reader talking. */}
       <h2
+        role="status"
         className={`px-4 py-2 text-sm font-semibold ${
           critical
             ? 'bg-destructive text-destructive-foreground'
@@ -70,7 +75,13 @@ export function OpsStatus({
       </h2>
       <ul className="divide-y">
         {alerts.map((alert) => {
-          const { title, hint, action } = alertPresentation(alert.kind);
+          const presented = alertPresentation(alert.kind);
+          const { title, hint } = presented;
+          const action =
+            presented.action &&
+            ('tab' in presented.action || may(presented.action.permission))
+              ? presented.action
+              : undefined;
           const params = {
             count: alert.count ?? 0,
             duration: duration(alert.seconds ?? 0),

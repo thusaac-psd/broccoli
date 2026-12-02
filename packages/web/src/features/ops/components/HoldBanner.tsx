@@ -33,6 +33,13 @@ export function HoldBanners({
 
   if (holds.length === 0) return null;
 
+  const title = (hold: JudgingHold) =>
+    hold.problem_id == null
+      ? t('ops.hold.banner.everything')
+      : t('ops.hold.banner.problem', {
+          problem: hold.problem_title ?? `#${hold.problem_id}`,
+        });
+
   const release = (hold: JudgingHold) =>
     confirm({
       title: t('ops.hold.release.title'),
@@ -63,7 +70,6 @@ export function HoldBanners({
         {holds.map((hold) => (
           <li
             key={hold.id}
-            role="status"
             className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-2.5"
           >
             <PauseCircle
@@ -72,13 +78,7 @@ export function HoldBanners({
             />
             <div className="min-w-0 flex-1">
               <p className="text-sm">
-                <span className="font-semibold">
-                  {hold.problem_id == null
-                    ? t('ops.hold.banner.everything')
-                    : t('ops.hold.banner.problem', {
-                        problem: hold.problem_title ?? `#${hold.problem_id}`,
-                      })}
-                </span>
+                <span className="font-semibold">{title(hold)}</span>
                 <span className="mx-1.5 opacity-50">·</span>
                 <span className="break-words">{hold.reason}</span>
               </p>
@@ -97,7 +97,11 @@ export function HoldBanners({
                 </Button>
               )}
               {canRelease && (
-                <Button size="sm" onClick={() => release(hold)}>
+                <Button
+                  size="sm"
+                  aria-label={t('ops.hold.releaseFor', { what: title(hold) })}
+                  onClick={() => release(hold)}
+                >
                   {t('ops.hold.release')}
                 </Button>
               )}

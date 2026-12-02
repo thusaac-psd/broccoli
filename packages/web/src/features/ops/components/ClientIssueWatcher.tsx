@@ -22,7 +22,7 @@ function page(): string {
 export function ClientIssueWatcher() {
   const { user } = useAuth();
   const apiClient = useApiClient();
-  const signedIn = !!user;
+  const userId = user?.id;
 
   useEffect(() => {
     const unsubscribe = onRequestOutcome(({ method, url, status }) => {
@@ -45,10 +45,10 @@ export function ClientIssueWatcher() {
   }, []);
 
   useEffect(() => {
-    if (!signedIn) return;
+    if (userId === undefined) return;
     const flush = () => {
       for (const issue of clientIssues.takePending()) {
-        void apiClient
+        apiClient
           .POST('/telemetry/issues', {
             body: {
               kind: issue.kind,
@@ -57,15 +57,26 @@ export function ClientIssueWatcher() {
               detail: issue.detail,
             },
           })
-          .catch(() => {
-            // Telemetry never interrupts the contestant.
-          });
+          .then(
+            ({ response }) => {
+              // Sent again on the next flush while the server fails; a
+              // refusal (a quota, a bad body) is not retried.
+              if (response.status >= 500) clientIssues.giveBack([issue]);
+            },
+            // The server never answered: telemetry never interrupts the
+            // contestant, and the issue waits for the next flush.
+            () => clientIssues.giveBack([issue]),
+          );
       }
     };
     flush();
     const timer = window.setInterval(flush, FLUSH_MS);
-    return () => window.clearInterval(timer);
-  }, [signedIn, apiClient]);
+    return () => {
+      window.clearInterval(timer);
+      // What this user's browser noted is never sent as the next user's.
+      clientIssues.takePending();
+    };
+  }, [userId, apiClient]);
 
   return null;
 }

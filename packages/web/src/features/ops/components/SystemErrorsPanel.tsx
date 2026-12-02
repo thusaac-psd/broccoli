@@ -20,7 +20,7 @@ import { Link } from 'react-router';
 
 import type { SystemErrorEntry } from '@/features/system/types';
 
-import { PAGE_SIZE, usePageInRange } from '../paging';
+import { PAGE_SIZE, useFilteredPage, usePageInRange } from '../paging';
 import { useDebounced } from '../use-debounced';
 import { Chip, SearchBox, type Window, WindowSelect } from './OpsFilters';
 
@@ -51,41 +51,39 @@ function Errors() {
   const { t } = useTranslation();
   const [search, setSearch] = useState('');
   const [code, setCode] = useState<string | null>(null);
-  const [since, setSince] = useState<Window>(60);
-  const [page, setPage] = useState(1);
+  const [since, setSince] = useState<Window>(15);
   const q = useDebounced(search.trim());
-  // A new filter starts from its first page.
-  const refilter =
-    <T,>(set: (value: T) => void) =>
-    (value: T) => {
-      set(value);
-      setPage(1);
-    };
 
+  const [page, setPage] = useFilteredPage(JSON.stringify([q, since, code]));
   const query = useSystemErrors({ q, since, code, page });
   const loaded = loadedData(useQueryState(query));
   usePageInRange(page, loaded?.pagination.total_pages, setPage);
   // The server counts every code, whichever is picked, the most first.
-  const codes = loaded?.codes ?? [];
+  const counted = loaded?.codes ?? [];
+  // A picked code stays on show, so the filter can always be cleared.
+  const codes =
+    code === null || counted.some((c) => c.code === code)
+      ? counted
+      : [...counted, { code, count: 0 }];
 
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-3">
-        <SearchBox value={search} onChange={refilter(setSearch)} />
-        <WindowSelect value={since} onChange={refilter(setSince)} />
+        <SearchBox value={search} onChange={setSearch} />
+        <WindowSelect value={since} onChange={setSince} />
       </div>
       {codes.length > 0 && (
         <div className="flex flex-wrap gap-2">
           <Chip
             pressed={code === null}
-            onClick={() => refilter(setCode)(null)}
+            onClick={() => setCode(null)}
             label={t('ops.errors.allCodes')}
           />
           {codes.map((c) => (
             <Chip
               key={c.code}
               pressed={code === c.code}
-              onClick={() => refilter(setCode)(code === c.code ? null : c.code)}
+              onClick={() => setCode(code === c.code ? null : c.code)}
               label={c.code}
               figure={String(c.count)}
             />
@@ -211,6 +209,7 @@ function ErrorRow({ entry: e }: { entry: SystemErrorEntry }) {
       </div>
       <Link
         to={href}
+        aria-label={t('ops.errors.openFor', { name: e.user.display_name })}
         className="inline-flex shrink-0 items-center gap-1 text-sm font-medium text-primary hover:underline"
       >
         {t('ops.errors.open')}

@@ -46,7 +46,7 @@ export function WorkersTable({
             <th className="px-3 py-2 font-medium">
               {t('ops.workers.col.state')}
             </th>
-            <th className="px-3 py-2 text-right font-medium">
+            <th className="hidden px-3 py-2 text-right font-medium sm:table-cell">
               {t('ops.workers.col.judging')}
             </th>
             <th className="hidden px-3 py-2 font-medium md:table-cell">
@@ -85,27 +85,30 @@ export function WorkersTable({
                     : ''
                 }
               >
-                <td className="max-w-64 px-3 py-2 align-top">
-                  <p className="truncate font-medium" title={name}>
+                <td className="px-3 py-2 align-top">
+                  <p
+                    className="max-w-36 truncate font-medium sm:max-w-64"
+                    title={name}
+                  >
                     {name}
                   </p>
                   {sub && (
                     <p
-                      className="truncate font-mono text-xs text-muted-foreground"
+                      className="max-w-36 truncate font-mono text-xs text-muted-foreground sm:max-w-64"
                       title={sub}
                     >
                       {sub}
                     </p>
                   )}
                   {missing.length > 0 && (
-                    <p className="mt-0.5 text-xs text-destructive">
+                    <p className="mt-0.5 max-w-36 text-xs text-destructive sm:max-w-64">
                       {t('system.worker.missingTools', {
                         tools: format.list(missing),
                       })}
                     </p>
                   )}
                 </td>
-                <td className="whitespace-nowrap px-3 py-2 align-top">
+                <td className="px-3 py-2 align-top sm:whitespace-nowrap">
                   <span className="inline-flex items-center gap-1.5">
                     <span
                       className={`h-2 w-2 shrink-0 rounded-full ${STATE_DOT[state]}`}
@@ -114,7 +117,7 @@ export function WorkersTable({
                     {t(STATE_LABEL[state])}
                   </span>
                 </td>
-                <td className="whitespace-nowrap px-3 py-2 text-right align-top tabular-nums">
+                <td className="hidden whitespace-nowrap px-3 py-2 text-right align-top tabular-nums sm:table-cell">
                   {live
                     ? `${live.in_flight}${
                         live.max_concurrency ? ` / ${live.max_concurrency}` : ''
@@ -136,6 +139,9 @@ export function WorkersTable({
                       <Button
                         variant="ghost"
                         size="sm"
+                        aria-label={t('ops.workers.forgetTitle', {
+                          worker: name,
+                        })}
                         onClick={() => onForget(entry)}
                       >
                         {t('ops.workers.forget')}

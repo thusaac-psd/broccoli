@@ -110,6 +110,13 @@ export class ClientIssueTracker {
     return taken;
   }
 
+  /** Puts back issues the server did not take (it was unreachable or
+   * failing), ahead of those noted since, keeping the newest within
+   * [`PENDING_LIMIT`]. */
+  giveBack(issues: readonly IssueToSend[]) {
+    this.pending = [...issues, ...this.pending].slice(-PENDING_LIMIT);
+  }
+
   /** A request settled: `status` null when the server never answered. */
   requestSettled(
     request: string,
