@@ -547,12 +547,14 @@ problems and thousands of submissions, not for the three rows of a demo.
   C and 37 more").
 - **Name records, never ids.** Show a problem by its title and label, a
   contest by its title, a user by their name, in filters and pickers too.
-- **Write as little UI text as a mature product would.** Labels over
-  sentences. No explanatory paragraphs, no hints that restate what a control
-  already shows, no "This page lets you…" intros; a page title, column
-  headings and button names carry most pages. Keep longer explanations in the
-  docs site. An empty state or an error says what happened and what to do in
-  one short line.
+- **Write UI text the way a mature product does.** Labels over sentences,
+  and no paragraph that restates what the page or a control already shows.
+  Keep text that genuinely helps: a consequence the person cannot see (what a
+  bulk delete keeps, that a change applies to every server), a format they
+  must follow, or what to do next. That is a judgement for each line, not a
+  rule to strip everything; when in doubt, ask whether a first-time setter
+  would miss it. Longer explanations belong in the docs site. An empty state
+  or an error says what happened and what to do in one short line.
 - **Chinese reads as written by a native speaker, not translated.** Write
   zh-CN for a Chinese competitive-programming audience in natural Simplified
   Chinese, with the terms 洛谷, Codeforces 中文站 and OI use (题目, 测试点,
