@@ -10,6 +10,8 @@
 'list.range' = "{start}–{end} of {total}"
 'list.previous' = "Previous"
 'list.next' = "Next"
+'list.showMore' = "Show {count} more"
+'list.showFewer' = "Show fewer"
 
 # App
 'app.name' = "Broccoli OJ"
