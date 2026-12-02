@@ -270,6 +270,26 @@ async fn a_contest_of_a_type_that_keeps_its_own_time_does_not_pause() {
 }
 
 #[tokio::test]
+async fn a_contest_of_a_type_no_plugin_registers_does_not_pause() {
+    let app = TestApp::spawn().await;
+    let now = app.clock().now_ms().await;
+    let s = setup(&app, now - 60 * MIN, now + 60 * MIN).await;
+    let mut row: contest::ActiveModel = contest::Entity::find_by_id(s.contest_id)
+        .one(&app.db)
+        .await
+        .unwrap()
+        .unwrap()
+        .into();
+    row.contest_type = Set(Some("unregistered-type".into()));
+    row.update(&app.db).await.unwrap();
+    let res = app
+        .post_with_token(&pause_path(s.contest_id, "pause"), &json!({}), &s.admin)
+        .await;
+    assert_eq!(res.status, 409, "{}", res.text);
+    assert_eq!(res.body["code"], "CONTEST_CLOCK_UNSUPPORTED");
+}
+
+#[tokio::test]
 async fn only_a_running_contest_pauses() {
     let app = TestApp::spawn().await;
     let now = app.clock().now_ms().await;

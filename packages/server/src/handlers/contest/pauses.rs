@@ -30,10 +30,11 @@ fn to_ms(at: DateTime<Utc>) -> DateTime<Utc> {
 }
 
 /// Whether everything `contest`'s type times follows the contest clock, so
-/// a pause moves it: true for a contest with no type, or whose type no
-/// plugin has registered here, and otherwise what the type's plugin declared
-/// (`ContestTypeHandlers::follows_contest_clock`). A type that keeps
-/// wall-clock deadlines of its own would let a pause decide its outcomes.
+/// a pause moves it: true for a contest with no type, and otherwise what the
+/// type's plugin declared (`ContestTypeHandlers::follows_contest_clock`). A
+/// type that keeps wall-clock deadlines of its own would let a pause decide
+/// its outcomes. A type no plugin has registered here (its plugin is down or
+/// not loaded) may be one of those, so it is refused too.
 pub(crate) async fn follows_contest_clock(
     state: &AppState,
     contest: &crate::entity::contest::Model,
@@ -47,7 +48,7 @@ pub(crate) async fn follows_contest_clock(
         .read()
         .await
         .get(contest_type)
-        .is_none_or(|handlers| handlers.follows_contest_clock)
+        .is_some_and(|handlers| handlers.follows_contest_clock)
 }
 
 fn pause_response(m: contest_pause::Model) -> ContestPauseResponse {

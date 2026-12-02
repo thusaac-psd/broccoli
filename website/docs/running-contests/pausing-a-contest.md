@@ -41,5 +41,7 @@ scoreboard freeze keeps the board frozen and moves only the end.
 Only a running contest can be paused, and a paused contest cannot be paused
 again. A contest whose type keeps its own time, such as a bracket whose games
 have their own deadlines, cannot be paused at all: the server answers that
-its type keeps its own time. The admin API lists every pause of a contest with who paused and
-resumed it and why, at `GET /api/v1/contests/{id}/pauses`.
+its type keeps its own time. The server answers the same while the plugin of
+the contest's type is not loaded. The admin API lists every pause of a
+contest with who paused and resumed it and why, at
+`GET /api/v1/contests/{id}/pauses`.
