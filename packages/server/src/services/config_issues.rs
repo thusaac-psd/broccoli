@@ -61,7 +61,7 @@ use plugin_core::registry::PluginStatus;
 use plugin_core::traits::PluginManager;
 use sea_orm::sea_query::{Expr, ExprTrait, LockType};
 use sea_orm::{
-    ColumnTrait, Condition, ConnectionTrait, EntityTrait, QueryFilter, QuerySelect,
+    ColumnTrait, Condition, ConnectionTrait, EntityTrait, QueryFilter, QuerySelect, QueryTrait,
     TransactionTrait,
 };
 
@@ -108,6 +108,10 @@ pub(crate) enum Subject {
     Problem { problem_id: i32, in_contests: bool },
     /// A contest's own configs and those of its problems in it.
     Contest(i32),
+    /// What a contest's readiness checks: [`Subject::Contest`], and each of
+    /// its problems' problem-scope configs as the contest judges it, under
+    /// the contest's type (the problem's default when the contest has none).
+    ContestReadiness(i32),
 }
 
 impl Subject {
@@ -229,6 +233,20 @@ pub(crate) async fn config_issues<C: ConnectionTrait>(
     labelled(db, outcome.issues.iter().map(ConfigIssue::listed).collect()).await
 }
 
+/// Every config of `subject` its plugin finds something wrong with, as the
+/// API lists them, and the plugins whose checks cannot run here
+/// ([`Outcome::undecided`]), named rather than refused.
+pub(crate) async fn config_issues_and_undecided<C: ConnectionTrait>(
+    db: &C,
+    checker: &ConfigChecker<'_>,
+    subject: Subject,
+    reads: Reads<'_>,
+) -> Result<(Vec<IncompatibleConfig>, BTreeSet<String>), AppError> {
+    let outcome = issues_of(db, checker, subject, reads).await?;
+    let issues = labelled(db, outcome.issues.iter().map(ConfigIssue::listed).collect()).await?;
+    Ok((issues, outcome.undecided))
+}
+
 /// Every config of `subject` its plugin finds something wrong with, as
 /// things stand, the plugins reading as `reads` says: each stored config of
 /// a loaded plugin, and the defaults of each namespace with a `validate`
@@ -343,6 +361,37 @@ async fn targets_of<C: ConnectionTrait>(
                         providers: contest_type_provider(types, &contest).await,
                     });
                 }
+            }
+        }
+        Subject::ContestReadiness(contest_id) => {
+            let Some(contest) = active_contests(db, [contest_id]).await?.pop() else {
+                return Ok(targets);
+            };
+            targets.extend(Box::pin(targets_of(db, types, Subject::Contest(contest_id))).await?);
+            let problems = problem::Entity::find()
+                .filter(problem::Column::DeletedAt.is_null())
+                .filter(
+                    problem::Column::Id.in_subquery(
+                        contest_problem::Entity::find()
+                            .select_only()
+                            .column(contest_problem::Column::ProblemId)
+                            .filter(contest_problem::Column::ContestId.eq(contest_id))
+                            .into_query(),
+                    ),
+                )
+                .all(db)
+                .await?;
+            for problem in problems {
+                let contest_type = contest
+                    .contest_type
+                    .as_deref()
+                    .unwrap_or(&problem.default_contest_type);
+                targets.push(Checked {
+                    target: ConfigTarget::problem(problem.id),
+                    providers: types
+                        .of_problem(&problem.problem_type, &problem.checker_format, contest_type)
+                        .await,
+                });
             }
         }
         Subject::Contest(contest_id) => {

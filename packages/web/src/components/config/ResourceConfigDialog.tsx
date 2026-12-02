@@ -30,6 +30,8 @@ import {
 import { useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { READINESS_QUERY_KEY } from '@/features/admin/hooks/use-readiness';
+
 import { ConfigForm } from './ConfigForm';
 import type { ConfigScope, InheritedConfig } from './types';
 
@@ -484,7 +486,11 @@ export function ResourceConfigDialog({
   }, [open, pluginsWithSchemas, activePlugin, activeNamespace]);
 
   // A save changes what every narrower scope inherits.
-  const invalidateKeys = [configListQueryKey(scope), ['config-cascade']];
+  const invalidateKeys = [
+    configListQueryKey(scope),
+    ['config-cascade'],
+    [...READINESS_QUERY_KEY],
+  ];
   if (scope.scope === 'plugin') invalidateKeys.push(['admin-plugins']);
   if (scope.scope === 'contest' || scope.scope === 'contest_problem')
     invalidateKeys.push(['admin-contests']);
