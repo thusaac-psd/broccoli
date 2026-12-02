@@ -9,6 +9,7 @@ import {
   createBoard,
   displayRanks,
   finalFirstSolves,
+  finalStandings,
   medalFor,
   pendingCells,
   type ResolverResponse,
@@ -169,4 +170,16 @@ test('medals follow the final rank', () => {
 
 test('pending cells are counted per cell and per team', () => {
   assert.deepEqual(pendingCells(DATA), { cells: 2, teams: 2 });
+});
+
+test('the final standings are where the ceremony ends', () => {
+  const standings = finalStandings(DATA);
+  assert.deepEqual(
+    standings.map((s) => [s.team, s.rank, s.frozenPosition]),
+    [
+      [0, 1, 0],
+      [2, 2, 2],
+      [1, 3, 1],
+    ],
+  );
 });

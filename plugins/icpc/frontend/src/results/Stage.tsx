@@ -3,6 +3,7 @@ import { cn } from '@broccoli/web-sdk/utils';
 import {
   type CSSProperties,
   memo,
+  type ReactNode,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -26,8 +27,13 @@ import {
   type ResolverResponse,
   seek,
 } from './board';
-
-const SPEEDS = [0.5, 1, 2, 4] as const;
+import {
+  type Command,
+  commandOf,
+  type ShowState,
+  type Speed,
+  SPEEDS,
+} from './show';
 
 /** How long auto-play holds each beat at 1x, in ms. */
 const HOLD_MS: Record<Beat['kind'], number> = {
@@ -40,93 +46,127 @@ const HOLD_MS: Record<Beat['kind'], number> = {
 /** How long a row takes to move, at 1x. */
 const MOVE_MS = 1100;
 
-const MEDAL_STYLE: Record<Medal, { disc: string; edge: string }> = {
+export const MEDAL_STYLE: Record<Medal, { disc: string; edge: string }> = {
   gold: { disc: '#E5B83B', edge: 'border-l-[#E5B83B]' },
   silver: { disc: '#C3CAD3', edge: 'border-l-[#C3CAD3]' },
   bronze: { disc: '#CD8A4E', edge: 'border-l-[#CD8A4E]' },
 };
 
-export interface StageProps {
-  data: ResolverResponse;
-  beats: Beat[];
-  medals: Medals;
-  title: string;
-  /** The beat to open at: -1 is the frozen board, before the first press. */
-  initialBeat: number;
-  /** Whether contestants already see the final board. */
-  revealed: boolean;
-  onBeat: (beat: number) => void;
-  onExit: () => void;
-  onPublish: () => void;
+export interface ShowControls {
+  state: ShowState;
+  playing: boolean;
+  total: number;
+  finished: boolean;
+  /** The beat shown, unless the board rests before the first press. */
+  current: Beat | null;
+  next: () => void;
+  back: () => void;
+  go: (beat: number, animated: boolean) => void;
+  setPlaying: (playing: boolean | ((on: boolean) => boolean)) => void;
+  setSpeed: (speed: Speed) => void;
+  /** Runs a command that moves the show; false for one it leaves alone. */
+  run: (command: Command) => boolean;
 }
 
 /**
- * The presentation itself: a full-screen board for the projector that the
- * presenter steps through with a clicker or the keyboard. It renders only
- * the rows on screen, so a board of thousands of teams moves as smoothly as
- * one of ten, and it never shows a result before the press that reveals it.
+ * Where the show stands and the presses that move it. Auto-play holds each
+ * beat, then presses on; it waits on an award, which the presenter
+ * announces, and stops at the end. `hold` pauses it (a dialog is open).
  */
-export function Stage({
+export function useShow({
   data,
   beats,
-  medals,
-  title,
   initialBeat,
-  revealed,
   onBeat,
-  onExit,
-  onPublish,
-}: StageProps) {
-  const { t } = useTranslation();
-  const boardRef = useRef<Board | null>(null);
-  boardRef.current ??= createBoard(data);
-  const board = boardRef.current;
-
-  const [beat, setBeat] = useState(initialBeat);
-  // Opened (or resumed) at a beat, the board rests there with nothing
-  // highlighted until the first press, which goes on to the next beat.
-  const [resting, setResting] = useState(true);
-  // A press animates; a jump (resume, skip, back across many) lands at once.
-  const [animate, setAnimate] = useState(false);
+  hold,
+}: {
+  data: ResolverResponse;
+  beats: Beat[];
+  initialBeat: number;
+  onBeat: (beat: number) => void;
+  hold: boolean;
+}): ShowControls {
+  const [state, setState] = useState<ShowState>({
+    beat: initialBeat,
+    resting: true,
+    animate: false,
+    blackout: false,
+    speed: 1,
+  });
   const [playing, setPlaying] = useState(false);
-  const [speed, setSpeed] = useState<(typeof SPEEDS)[number]>(1);
-  const [blackout, setBlackout] = useState(false);
-  const [hudHidden, setHudHidden] = useState(false);
-  const [hudIdle, setHudIdle] = useState(false);
-  const [jumpOpen, setJumpOpen] = useState(false);
-  const [helpOpen, setHelpOpen] = useState(false);
-
   const total = beats.length;
-  // The board follows the beat; seeking to where it already is is free.
-  seek(board, data.steps, appliedAt(beats, beat, data.steps.length));
-  const ranks = displayRanks(board);
-
+  const { beat, resting, blackout, speed } = state;
+  const finished = beat >= total;
   const current = !resting && beat >= 0 && beat < total ? beats[beat] : null;
   const step = current ? data.steps[current.step] : null;
-  const finished = beat >= total;
 
   const go = useCallback(
-    (next: number, animated: boolean) => {
-      const clamped = Math.max(-1, Math.min(total, next));
-      setResting(false);
-      setAnimate(animated);
-      setBeat(clamped);
-    },
+    (target: number, animated: boolean) =>
+      setState((s) => ({
+        ...s,
+        beat: Math.max(-1, Math.min(total, target)),
+        resting: false,
+        animate: animated,
+      })),
     [total],
   );
-  const next = useCallback(() => go(beat + 1, true), [go, beat]);
+  const next = useCallback(() => {
+    if (blackout) setState((s) => ({ ...s, blackout: false }));
+    else go(beat + 1, true);
+  }, [blackout, go, beat]);
   const back = useCallback(() => {
     setPlaying(false);
     // Resting, back shows the beat the board rests on.
     go(resting ? beat : beat - 1, false);
   }, [go, beat, resting]);
+  const setSpeed = useCallback(
+    (value: Speed) => setState((s) => ({ ...s, speed: value })),
+    [],
+  );
+  const run = useCallback(
+    (command: Command) => {
+      switch (command) {
+        case 'next':
+          next();
+          return true;
+        case 'back':
+          back();
+          return true;
+        case 'play':
+          setPlaying((on) => !on);
+          return true;
+        case 'faster':
+          setState((s) => ({
+            ...s,
+            speed:
+              SPEEDS[Math.min(SPEEDS.length - 1, SPEEDS.indexOf(s.speed) + 1)],
+          }));
+          return true;
+        case 'slower':
+          setState((s) => ({
+            ...s,
+            speed: SPEEDS[Math.max(0, SPEEDS.indexOf(s.speed) - 1)],
+          }));
+          return true;
+        case 'blackout':
+          setState((s) => ({ ...s, blackout: !s.blackout }));
+          return true;
+        case 'jump':
+        case 'fullscreen':
+        case 'hud':
+        case 'help':
+          return false;
+        default:
+          return command satisfies never;
+      }
+    },
+    [next, back],
+  );
 
   useEffect(() => onBeat(beat), [beat, onBeat]);
 
-  // Auto-play holds each beat, then presses on; it waits on an award, which
-  // the presenter announces, and stops at the end.
   useEffect(() => {
-    if (!playing || jumpOpen || blackout) return;
+    if (!playing || hold || blackout) return;
     if (finished) {
       setPlaying(false);
       return;
@@ -137,79 +177,129 @@ export function Stage({
       step?.kind === 'reveal' && current?.kind === 'resolve'
         ? step.from !== step.to
         : false;
-    const hold = (HOLD_MS[kind] + (moved ? MOVE_MS : 0)) / speed;
-    const id = setTimeout(() => go(beat + 1, true), hold);
+    const wait = (HOLD_MS[kind] + (moved ? MOVE_MS : 0)) / speed;
+    const id = setTimeout(() => go(beat + 1, true), wait);
     return () => clearTimeout(id);
-  }, [playing, jumpOpen, blackout, finished, current, step, speed, beat, go]);
+  }, [playing, hold, blackout, finished, current, step, speed, beat, go]);
 
-  // Presentation clickers send PageDown/PageUp (or arrows), and "b" or "."
-  // to black the screen.
+  return {
+    state,
+    playing,
+    total,
+    finished,
+    current,
+    next,
+    back,
+    go,
+    setPlaying,
+    setSpeed,
+    run,
+  };
+}
+
+/** Calls `onKey` with each key's command while `enabled`. */
+export function useCommandKeys(
+  onKey: (command: Command | null, event: KeyboardEvent) => void,
+  enabled: boolean,
+) {
   useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
+    if (!enabled) return;
+    const listener = (event: KeyboardEvent) => {
       if (event.altKey || event.ctrlKey || event.metaKey) return;
-      if (jumpOpen) return;
-      const key = event.key;
-      if (helpOpen && key === 'Escape') {
-        setHelpOpen(false);
-        return;
+      const command = commandOf(event.key);
+      if (command === 'next' || command === 'back' || command === 'jump') {
+        event.preventDefault();
       }
-      if (['ArrowRight', 'PageDown', ' ', 'Enter'].includes(key)) {
-        event.preventDefault();
-        if (blackout) setBlackout(false);
-        else next();
-      } else if (['ArrowLeft', 'PageUp', 'Backspace'].includes(key)) {
-        event.preventDefault();
-        back();
-      } else if (key === 'p' || key === 'P') {
-        setPlaying((on) => !on);
-      } else if (key === '+' || key === '=') {
-        setSpeed(
-          (s) => SPEEDS[Math.min(SPEEDS.length - 1, SPEEDS.indexOf(s) + 1)],
-        );
-      } else if (key === '-' || key === '_') {
-        setSpeed((s) => SPEEDS[Math.max(0, SPEEDS.indexOf(s) - 1)]);
-      } else if (key === 'b' || key === 'B' || key === '.') {
-        setBlackout((on) => !on);
-      } else if (key === 'j' || key === 'J' || key === '/') {
-        event.preventDefault();
-        setPlaying(false);
-        setJumpOpen(true);
-      } else if (key === 'f' || key === 'F') {
-        toggleFullscreen();
-      } else if (key === 'h' || key === 'H') {
-        setHudHidden((on) => !on);
-      } else if (key === '?') {
-        setHelpOpen((on) => !on);
-      }
+      onKey(command, event);
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [next, back, jumpOpen, helpOpen, blackout]);
+    window.addEventListener('keydown', listener);
+    return () => window.removeEventListener('keydown', listener);
+  }, [onKey, enabled]);
+}
 
-  // The controls step aside while the mouse rests, so the projector shows
-  // only the board.
+/** Whether the pointer has rested for `ms`. */
+export function useIdle(ms: number): boolean {
+  const [idle, setIdle] = useState(false);
   useEffect(() => {
     let id: ReturnType<typeof setTimeout> | undefined;
     const wake = () => {
-      setHudIdle(false);
+      setIdle(false);
       clearTimeout(id);
-      id = setTimeout(() => setHudIdle(true), 2500);
+      id = setTimeout(() => setIdle(true), ms);
     };
     wake();
     window.addEventListener('pointermove', wake);
+    window.addEventListener('pointerdown', wake);
     return () => {
       clearTimeout(id);
       window.removeEventListener('pointermove', wake);
+      window.removeEventListener('pointerdown', wake);
     };
-  }, []);
+  }, [ms]);
+  return idle;
+}
 
-  // Leaving the page leaves full screen too.
+/** Leaving the page leaves full screen too. */
+export function useLeaveFullscreenOnExit() {
   useEffect(
     () => () => {
       if (document.fullscreenElement) void document.exitFullscreen();
     },
     [],
   );
+}
+
+export function toggleFullscreen() {
+  // Full screen is a nicety: a browser that refuses still presents in the
+  // window.
+  if (document.fullscreenElement) void document.exitFullscreen();
+  else void document.documentElement.requestFullscreen?.().catch(() => {});
+}
+
+export interface StageViewProps {
+  data: ResolverResponse;
+  beats: Beat[];
+  medals: Medals;
+  title: string;
+  state: ShowState;
+  /** Overlays above the board: controls, dialogs. */
+  children?: ReactNode;
+}
+
+/**
+ * What the audience sees: the board at the show's state, the latest result
+ * in words, and the award card. It sizes everything by its own box, so the
+ * same view fills a projector or a preview on the presenter's screen. It
+ * renders only the rows in view, so a board of thousands of teams moves as
+ * smoothly as one of ten, and it never shows a result before the press that
+ * reveals it.
+ */
+export function StageView({
+  data,
+  beats,
+  medals,
+  title,
+  state,
+  children,
+}: StageViewProps) {
+  const { t } = useTranslation();
+  const boardRef = useRef<{ data: ResolverResponse; board: Board } | null>(
+    null,
+  );
+  if (boardRef.current?.data !== data) {
+    boardRef.current = { data, board: createBoard(data) };
+  }
+  const board = boardRef.current.board;
+  const { beat, resting, animate, speed } = state;
+  const total = beats.length;
+
+  // The board follows the beat; seeking to where it already is is free.
+  seek(board, data.steps, appliedAt(beats, beat, data.steps.length));
+  const ranks = displayRanks(board);
+
+  const current = !resting && beat >= 0 && beat < total ? beats[beat] : null;
+  const step = current ? data.steps[current.step] : null;
+  const finished = beat >= total;
 
   // The camera follows the cursor: the team of the beat shown, the place a
   // climbing team left, or, resting, where the next press happens.
@@ -240,63 +330,70 @@ export function Stage({
 
   return (
     <div
-      className="fixed inset-0 z-40 flex flex-col bg-[#0b0d12] text-white select-none"
-      role="application"
-      aria-label={t('icpc.results.stage.label')}
-      aria-roledescription={t('icpc.results.stage.roleDescription')}
+      className="relative h-full w-full overflow-hidden bg-[#0b0d12] text-white select-none"
+      style={{ containerType: 'size' }}
     >
-      <header className="flex items-end justify-between gap-6 px-[3vw] pt-[2.2vh] pb-[1.4vh]">
-        <div className="min-w-0">
-          <p className="text-[clamp(11px,1.1vw,16px)] font-semibold uppercase tracking-[0.25em] text-sky-300/80">
-            {finished
-              ? t('icpc.results.stage.final')
-              : t('icpc.results.stage.kicker')}
-          </p>
-          <h1 className="truncate text-[clamp(20px,2.6vw,44px)] font-bold leading-tight">
-            {title}
-          </h1>
-        </div>
-        <div className="flex shrink-0 items-center gap-4 pb-1 text-[clamp(11px,1vw,15px)] text-white/60">
-          <Legend />
-        </div>
-      </header>
+      <div className="absolute inset-0 flex flex-col">
+        <header className="flex items-end justify-between gap-6 px-[3cqw] pt-[2.2cqh] pb-[1.4cqh]">
+          <div className="min-w-0">
+            <p className="text-[clamp(9px,1.1cqw,16px)] font-semibold uppercase tracking-[0.25em] text-sky-300/80">
+              {finished
+                ? t('icpc.results.stage.final')
+                : t('icpc.results.stage.kicker')}
+            </p>
+            <h1 className="truncate text-[clamp(14px,2.6cqw,44px)] font-bold leading-tight">
+              {title}
+            </h1>
+          </div>
+          <div className="flex shrink-0 items-center gap-4 pb-1 text-[clamp(9px,1cqw,15px)] text-white/60">
+            <Legend />
+          </div>
+        </header>
 
-      <BoardView
-        data={data}
-        board={board}
-        ranks={ranks}
-        medals={medals}
-        focusTeam={finished ? null : (step?.team ?? null)}
-        armed={
-          current?.kind === 'arm' && step?.kind === 'reveal'
-            ? { team: step.team, problem: step.problem }
-            : null
-        }
-        resolved={
-          current?.kind === 'resolve' && step?.kind === 'reveal'
-            ? { team: step.team, problem: step.problem, beat }
-            : null
-        }
-        movingTeam={
-          animate && current?.kind === 'resolve' && step?.kind === 'reveal'
-            ? step.team
-            : null
-        }
-        cameraAt={position}
-        animate={animate}
-        speed={speed}
-      />
+        <BoardView
+          data={data}
+          board={board}
+          ranks={ranks}
+          medals={medals}
+          focusTeam={finished ? null : (step?.team ?? null)}
+          armed={
+            current?.kind === 'arm' && step?.kind === 'reveal'
+              ? { team: step.team, problem: step.problem }
+              : null
+          }
+          resolved={
+            current?.kind === 'resolve' && step?.kind === 'reveal'
+              ? { team: step.team, problem: step.problem, beat }
+              : null
+          }
+          movingTeam={
+            animate && current?.kind === 'resolve' && step?.kind === 'reveal'
+              ? step.team
+              : null
+          }
+          cameraAt={position}
+          animate={animate}
+          speed={speed}
+        />
+
+        <div className="h-[0.5cqh] w-full bg-white/5" aria-hidden="true">
+          <div
+            className="h-full bg-sky-400/70 transition-[width] duration-500"
+            style={{ width: `${progress * 100}%` }}
+          />
+        </div>
+      </div>
 
       {/* The latest result, in words, for teams that climb off screen. */}
       <div
         aria-live="polite"
-        className="pointer-events-none absolute left-1/2 bottom-[11vh] -translate-x-1/2"
+        className="pointer-events-none absolute left-1/2 bottom-[11cqh] -translate-x-1/2"
       >
         {lastEvent && (
           <div
             key={beat}
             className={cn(
-              'icpc-rise rounded-full px-6 py-2.5 text-[clamp(14px,1.5vw,24px)] font-semibold shadow-2xl ring-1',
+              'icpc-rise whitespace-nowrap rounded-full px-[1.2em] py-[0.45em] text-[clamp(11px,1.5cqw,24px)] font-semibold shadow-2xl ring-1',
               lastEvent.solved
                 ? 'bg-emerald-950/95 text-emerald-100 ring-emerald-400/40'
                 : 'bg-zinc-900/95 text-zinc-200 ring-white/15',
@@ -333,62 +430,124 @@ export function Stage({
         />
       )}
 
-      <div className="h-[0.5vh] w-full bg-white/5" aria-hidden="true">
-        <div
-          className="h-full bg-sky-400/70 transition-[width] duration-500"
-          style={{ width: `${progress * 100}%` }}
-        />
-      </div>
-
-      <Hud
-        hidden={hudHidden || (hudIdle && !finished && !resting)}
-        beat={beat}
-        resting={resting}
-        total={total}
-        playing={playing}
-        speed={speed}
-        awaitingAward={playing && current?.kind === 'award'}
-        finished={finished}
-        revealed={revealed}
-        onBack={back}
-        onNext={() => (blackout ? setBlackout(false) : next())}
-        onPlay={() => setPlaying((on) => !on)}
-        onSpeed={setSpeed}
-        onJump={() => {
-          setPlaying(false);
-          setJumpOpen(true);
-        }}
-        onHelp={() => setHelpOpen((on) => !on)}
-        onExit={onExit}
-        onPublish={onPublish}
-      />
-
-      {jumpOpen && (
-        <JumpDialog
-          data={data}
-          onClose={() => setJumpOpen(false)}
-          onTeam={(team) => {
-            setJumpOpen(false);
-            go(beatOfTeam(beats, data.steps, team) - 1, false);
-          }}
-        />
+      {state.blackout && (
+        <div className="absolute inset-0 z-10 bg-black" aria-hidden="true" />
       )}
-      {helpOpen && <ShortcutHelp onClose={() => setHelpOpen(false)} />}
-      {blackout && (
-        <button
-          type="button"
-          className="absolute inset-0 z-10 bg-black"
-          aria-label={t('icpc.results.stage.blackout')}
-          onClick={() => setBlackout(false)}
-        />
-      )}
+      {children}
     </div>
   );
 }
 
-function toggleFullscreen() {
-  if (document.fullscreenElement) void document.exitFullscreen();
-  else void document.documentElement.requestFullscreen?.().catch(() => {});
+export interface StageProps {
+  data: ResolverResponse;
+  beats: Beat[];
+  medals: Medals;
+  title: string;
+  /** The beat to open at: -1 is the frozen board, before the first press. */
+  initialBeat: number;
+  /** Whether contestants already see the final board. */
+  revealed: boolean;
+  onBeat: (beat: number) => void;
+  onExit: () => void;
+  onPublish: () => void;
+}
+
+/**
+ * The presentation on one screen: the board full screen, with the
+ * presenter's controls docked at the bottom. The controls step aside while
+ * the mouse rests, so the projector shows only the board; a clicker or the
+ * keyboard drives it either way.
+ */
+export function Stage({
+  data,
+  beats,
+  medals,
+  title,
+  initialBeat,
+  revealed,
+  onBeat,
+  onExit,
+  onPublish,
+}: StageProps) {
+  const { t } = useTranslation();
+  const [hudHidden, setHudHidden] = useState(false);
+  const [jumpOpen, setJumpOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const idle = useIdle(2500);
+  const show = useShow({ data, beats, initialBeat, onBeat, hold: jumpOpen });
+  const { run, setPlaying } = show;
+
+  const openJump = useCallback(() => {
+    setPlaying(false);
+    setJumpOpen(true);
+  }, [setPlaying]);
+  const onKey = useCallback(
+    (command: Command | null, event: KeyboardEvent) => {
+      if (helpOpen && event.key === 'Escape') setHelpOpen(false);
+      else if (command === 'jump') openJump();
+      else if (command === 'fullscreen') toggleFullscreen();
+      else if (command === 'hud') setHudHidden((on) => !on);
+      else if (command === 'help') setHelpOpen((on) => !on);
+      else if (command) run(command);
+    },
+    [helpOpen, openJump, run],
+  );
+  useCommandKeys(onKey, !jumpOpen);
+  useLeaveFullscreenOnExit();
+
+  return (
+    <div
+      className="fixed inset-0 z-40"
+      role="application"
+      aria-label={t('icpc.results.stage.label')}
+      aria-roledescription={t('icpc.results.stage.roleDescription')}
+    >
+      <StageView
+        data={data}
+        beats={beats}
+        medals={medals}
+        title={title}
+        state={show.state}
+      >
+        <div
+          className={cn(
+            'absolute inset-x-0 bottom-0 z-[6] flex justify-center pb-4 transition-opacity duration-300',
+            hudHidden || (idle && !show.finished && !show.state.resting)
+              ? 'pointer-events-none opacity-0'
+              : 'opacity-100',
+          )}
+        >
+          <Hud
+            show={show}
+            revealed={revealed}
+            onJump={openJump}
+            onHelp={() => setHelpOpen((on) => !on)}
+            onExit={onExit}
+            onPublish={onPublish}
+          />
+        </div>
+        {jumpOpen && (
+          <JumpDialog
+            data={data}
+            onClose={() => setJumpOpen(false)}
+            onTeam={(team) => {
+              setJumpOpen(false);
+              show.go(beatOfTeam(beats, data.steps, team) - 1, false);
+            }}
+          />
+        )}
+        {helpOpen && <ShortcutHelp onClose={() => setHelpOpen(false)} />}
+        {show.state.blackout && (
+          <button
+            type="button"
+            className="absolute inset-0 z-10"
+            aria-label={t('icpc.results.stage.blackout')}
+            onClick={() => run('blackout')}
+          />
+        )}
+      </StageView>
+    </div>
+  );
 }
 
 const LEGEND = [
@@ -445,14 +604,18 @@ function BoardView({
 }: BoardViewProps) {
   const { t } = useTranslation();
   const scroller = useRef<HTMLDivElement>(null);
-  const [viewport, setViewport] = useState({ height: 600, top: 0 });
+  const [viewport, setViewport] = useState({
+    width: 1000,
+    height: 600,
+    top: 0,
+  });
   const [moving, setMoving] = useState<number | null>(null);
   const count = board.order.length;
   const problems = data.problem_labels.length;
 
   // About thirteen rows fill a projector, whatever its resolution.
   const rowHeight = Math.round(
-    Math.max(38, Math.min(84, viewport.height / 13)),
+    Math.max(16, Math.min(84, viewport.height / 13)),
   );
   const moveMs = MOVE_MS / speed;
 
@@ -460,7 +623,11 @@ function BoardView({
     const el = scroller.current;
     if (!el) return;
     const measure = () =>
-      setViewport({ height: el.clientHeight, top: el.scrollTop });
+      setViewport({
+        width: el.clientWidth,
+        height: el.clientHeight,
+        top: el.scrollTop,
+      });
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(el);
@@ -492,7 +659,12 @@ function BoardView({
 
   const onScroll = () => {
     const el = scroller.current;
-    if (el) setViewport({ height: el.clientHeight, top: el.scrollTop });
+    if (el)
+      setViewport({
+        width: el.clientWidth,
+        height: el.clientHeight,
+        top: el.scrollTop,
+      });
   };
 
   const first = Math.max(0, Math.floor(viewport.top / rowHeight) - 6);
@@ -504,7 +676,13 @@ function BoardView({
   for (let p = first; p <= last; p++) visible.push(board.order[p]);
   if (moving !== null && !visible.includes(moving)) visible.push(moving);
 
-  const fontSize = Math.round(rowHeight * 0.36);
+  // The type fits the row's height and, with every problem's column at its
+  // narrowest, the board's width (in ems: rank, team, solved, penalty, the
+  // problems, and the gaps between them).
+  const widthEms = 21 + problems * 2.55;
+  const fontSize = Math.round(
+    Math.min(rowHeight * 0.36, viewport.width / widthEms),
+  );
   // In pixels of the rows' type, so the header lines up with the rows
   // whatever its own size; the team's name takes what the problems leave.
   const em = (n: number) => `${Math.round(n * fontSize)}px`;
@@ -514,10 +692,10 @@ function BoardView({
 
   return (
     // Isolated, so a climbing row never rises above the award card.
-    <div className="relative isolate flex min-h-0 flex-1 flex-col px-[3vw]">
+    <div className="relative isolate flex min-h-0 flex-1 flex-col px-[3cqw]">
       <div
-        className="grid items-end gap-x-[0.35em] border-b border-white/10 pb-2 text-[clamp(11px,1vw,16px)] font-semibold uppercase tracking-wider text-white/50"
-        style={{ ...columns, fontSize: Math.max(11, fontSize * 0.6) }}
+        className="grid items-end gap-x-[0.35em] border-b border-white/10 pb-2 text-[clamp(11px,1cqw,16px)] font-semibold uppercase tracking-wider text-white/50"
+        style={{ ...columns, fontSize: Math.max(8, fontSize * 0.6) }}
       >
         <span className="text-center">{t('icpc.scoreboard.header.rank')}</span>
         <span>{t('icpc.scoreboard.header.team')}</span>
@@ -756,10 +934,10 @@ function AwardCard({
         : t('icpc.results.award.firstSolve');
   return (
     <div className="absolute inset-0 z-[5] flex items-center justify-center bg-black/55 backdrop-blur-[2px]">
-      <div className="icpc-award flex w-[min(80vw,62rem)] flex-col items-center gap-[2.2vh] rounded-[2vh] bg-[#11151d] px-[4vw] py-[5vh] text-center shadow-[0_2vh_8vh_rgba(0,0,0,0.6)] ring-1 ring-white/10">
+      <div className="icpc-award flex w-[min(80cqw,62rem)] flex-col items-center gap-[2.2cqh] rounded-[2cqh] bg-[#11151d] px-[4cqw] py-[5cqh] text-center shadow-[0_2cqh_8cqh_rgba(0,0,0,0.6)] ring-1 ring-white/10">
         {medal ? (
           <span
-            className="flex aspect-square h-[12vh] items-center justify-center rounded-full text-[5vh] font-black text-[#0b0d12] shadow-[inset_0_-0.6vh_0_rgba(0,0,0,0.18)]"
+            className="flex aspect-square h-[12cqh] items-center justify-center rounded-full text-[5cqh] font-black text-[#0b0d12] shadow-[inset_0_-0.6cqh_0_rgba(0,0,0,0.18)]"
             style={{ background: MEDAL_STYLE[medal].disc }}
             aria-hidden="true"
           >
@@ -767,19 +945,19 @@ function AwardCard({
           </span>
         ) : (
           <span
-            className="flex aspect-square h-[10vh] items-center justify-center rounded-full bg-emerald-300 text-[4.5vh] font-black text-emerald-950"
+            className="flex aspect-square h-[10cqh] items-center justify-center rounded-full bg-emerald-300 text-[4.5cqh] font-black text-emerald-950"
             aria-hidden="true"
           >
             {t('icpc.results.award.firstBadge')}
           </span>
         )}
-        <p className="text-[clamp(14px,1.8vw,30px)] font-semibold uppercase tracking-[0.3em] text-sky-300">
+        <p className="text-[clamp(14px,1.8cqw,30px)] font-semibold uppercase tracking-[0.3em] text-sky-300">
           {heading}
         </p>
-        <h2 className="max-w-full break-words text-[clamp(28px,5vw,84px)] font-black leading-[1.05]">
+        <h2 className="max-w-full break-words text-[clamp(28px,5cqw,84px)] font-black leading-[1.05]">
           {data.teams[team].display_name}
         </h2>
-        <p className="text-[clamp(14px,1.6vw,28px)] text-white/70">
+        <p className="text-[clamp(14px,1.6cqw,28px)] text-white/70">
           {t('icpc.results.award.summary', {
             rank,
             solved: score.solved,
@@ -787,7 +965,7 @@ function AwardCard({
           })}
         </p>
         {firsts.length > 0 && (
-          <p className="rounded-full bg-emerald-400/15 px-5 py-1.5 text-[clamp(13px,1.4vw,24px)] font-semibold text-emerald-200">
+          <p className="rounded-full bg-emerald-400/15 px-5 py-1.5 text-[clamp(13px,1.4cqw,24px)] font-semibold text-emerald-200">
             {t('icpc.results.award.firstTo', { labels: list(firsts) })}
           </p>
         )}
@@ -797,162 +975,140 @@ function AwardCard({
 }
 
 interface HudProps {
-  hidden: boolean;
-  beat: number;
-  resting: boolean;
-  total: number;
-  playing: boolean;
-  speed: number;
-  awaitingAward: boolean;
-  finished: boolean;
+  show: ShowControls;
   revealed: boolean;
-  onBack: () => void;
-  onNext: () => void;
-  onPlay: () => void;
-  onSpeed: (speed: (typeof SPEEDS)[number]) => void;
   onJump: () => void;
   onHelp: () => void;
   onExit: () => void;
   onPublish: () => void;
 }
 
-/** The presenter's controls, docked at the bottom; they hide while idle. */
-function Hud({
-  hidden,
-  beat,
-  resting,
-  total,
-  playing,
-  speed,
-  awaitingAward,
-  finished,
+/** The presenter's controls. */
+export function Hud({
+  show,
   revealed,
-  onBack,
-  onNext,
-  onPlay,
-  onSpeed,
   onJump,
   onHelp,
   onExit,
   onPublish,
 }: HudProps) {
   const { t } = useTranslation();
+  const { state, total, playing, finished, current } = show;
+  const { beat, resting, speed } = state;
+  const awaitingAward = playing && current?.kind === 'award';
+  const onBack = show.back;
+  const onNext = show.next;
+  const onPlay = () => show.setPlaying((on) => !on);
+  const onSpeed = show.setSpeed;
   const button =
     'rounded-md px-3 py-1.5 text-sm font-medium text-white/85 hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-sky-400 disabled:opacity-40';
   return (
     <div
-      className={cn(
-        'absolute inset-x-0 bottom-0 z-[6] flex justify-center pb-4 transition-opacity duration-300',
-        hidden ? 'pointer-events-none opacity-0' : 'opacity-100',
-      )}
+      role="toolbar"
+      aria-label={t('icpc.results.hud.label')}
+      className="flex flex-wrap items-center gap-1 rounded-xl bg-zinc-900/95 p-1.5 shadow-2xl ring-1 ring-white/10"
     >
-      <div
-        role="toolbar"
-        aria-label={t('icpc.results.hud.label')}
-        className="flex flex-wrap items-center gap-1 rounded-xl bg-zinc-900/95 p-1.5 shadow-2xl ring-1 ring-white/10"
+      <button type="button" className={button} onClick={onExit}>
+        {t('icpc.results.hud.exit')}
+      </button>
+      <span className="mx-1 h-5 w-px bg-white/10" />
+      <button
+        type="button"
+        className={button}
+        onClick={onBack}
+        disabled={beat < 0}
+        aria-keyshortcuts="ArrowLeft PageUp"
       >
-        <button type="button" className={button} onClick={onExit}>
-          {t('icpc.results.hud.exit')}
-        </button>
-        <span className="mx-1 h-5 w-px bg-white/10" />
-        <button
-          type="button"
-          className={button}
-          onClick={onBack}
-          disabled={beat < 0}
-          aria-keyshortcuts="ArrowLeft PageUp"
-        >
-          {t('icpc.results.hud.back')}
-        </button>
-        <button
-          type="button"
-          className="rounded-md bg-sky-400 px-4 py-1.5 text-sm font-semibold text-[#0b0d12] hover:bg-sky-300 focus-visible:outline-2 focus-visible:outline-white disabled:opacity-40"
-          onClick={onNext}
-          disabled={finished}
-          aria-keyshortcuts="ArrowRight PageDown Space"
-        >
-          {resting ? t('icpc.results.hud.begin') : t('icpc.results.hud.next')}
-        </button>
-        <button
-          type="button"
-          className={button}
-          onClick={onPlay}
-          disabled={finished}
-          aria-pressed={playing}
-          aria-keyshortcuts="P"
-        >
-          {playing ? t('icpc.results.hud.pause') : t('icpc.results.hud.play')}
-        </button>
-        <div
-          role="radiogroup"
-          aria-label={t('icpc.results.hud.speed')}
-          className="flex rounded-md bg-white/5 p-0.5"
-        >
-          {SPEEDS.map((s) => (
-            <button
-              key={s}
-              type="button"
-              role="radio"
-              aria-checked={speed === s}
-              className={cn(
-                'rounded px-2 py-1 font-mono text-xs',
-                speed === s ? 'bg-white/15 text-white' : 'text-white/55',
-              )}
-              onClick={() => onSpeed(s)}
-            >
-              {s}×
-            </button>
-          ))}
-        </div>
-        <button
-          type="button"
-          className={button}
-          onClick={onJump}
-          aria-keyshortcuts="J"
-        >
-          {t('icpc.results.hud.jump')}
-        </button>
-        <button
-          type="button"
-          className={button}
-          onClick={onHelp}
-          aria-keyshortcuts="?"
-          aria-label={t('icpc.results.hud.shortcuts')}
-        >
-          ?
-        </button>
-        {finished && !revealed && (
-          <>
-            <span className="mx-1 h-5 w-px bg-white/10" />
-            <button
-              type="button"
-              className="rounded-md bg-emerald-400 px-3 py-1.5 text-sm font-semibold text-emerald-950 hover:bg-emerald-300"
-              onClick={onPublish}
-            >
-              {t('icpc.results.publish.action')}
-            </button>
-          </>
-        )}
-        <span className="ml-2 mr-1 font-mono text-xs tabular-nums text-white/50">
-          {awaitingAward
-            ? t('icpc.results.hud.awaitingAward')
-            : t('icpc.results.hud.left', {
-                count: Math.max(0, total - beat - 1),
-              })}
-        </span>
+        {t('icpc.results.hud.back')}
+      </button>
+      <button
+        type="button"
+        className="rounded-md bg-sky-400 px-4 py-1.5 text-sm font-semibold text-[#0b0d12] hover:bg-sky-300 focus-visible:outline-2 focus-visible:outline-white disabled:opacity-40"
+        onClick={onNext}
+        disabled={finished}
+        aria-keyshortcuts="ArrowRight PageDown Space"
+      >
+        {resting ? t('icpc.results.hud.begin') : t('icpc.results.hud.next')}
+      </button>
+      <button
+        type="button"
+        className={button}
+        onClick={onPlay}
+        disabled={finished}
+        aria-pressed={playing}
+        aria-keyshortcuts="P"
+      >
+        {playing ? t('icpc.results.hud.pause') : t('icpc.results.hud.play')}
+      </button>
+      <div
+        role="radiogroup"
+        aria-label={t('icpc.results.hud.speed')}
+        className="flex rounded-md bg-white/5 p-0.5"
+      >
+        {SPEEDS.map((s) => (
+          <button
+            key={s}
+            type="button"
+            role="radio"
+            aria-checked={speed === s}
+            className={cn(
+              'rounded px-2 py-1 font-mono text-xs',
+              speed === s ? 'bg-white/15 text-white' : 'text-white/55',
+            )}
+            onClick={() => onSpeed(s)}
+          >
+            {s}×
+          </button>
+        ))}
       </div>
+      <button
+        type="button"
+        className={button}
+        onClick={onJump}
+        aria-keyshortcuts="J"
+      >
+        {t('icpc.results.hud.jump')}
+      </button>
+      <button
+        type="button"
+        className={button}
+        onClick={onHelp}
+        aria-keyshortcuts="?"
+        aria-label={t('icpc.results.hud.shortcuts')}
+      >
+        ?
+      </button>
+      {finished && !revealed && (
+        <>
+          <span className="mx-1 h-5 w-px bg-white/10" />
+          <button
+            type="button"
+            className="rounded-md bg-emerald-400 px-3 py-1.5 text-sm font-semibold text-emerald-950 hover:bg-emerald-300"
+            onClick={onPublish}
+          >
+            {t('icpc.results.publish.action')}
+          </button>
+        </>
+      )}
+      <span className="ml-2 mr-1 font-mono text-xs tabular-nums text-white/50">
+        {awaitingAward
+          ? t('icpc.results.hud.awaitingAward')
+          : t('icpc.results.hud.left', {
+              count: Math.max(0, total - beat - 1),
+            })}
+      </span>
     </div>
   );
 }
+
+/** How many teams the jump list shows before asking to narrow it. */
+const JUMP_LIMIT = 50;
 
 /**
  * Jumps to a team by name. It lists teams alphabetically, never by result,
  * so the list itself gives nothing away on the projector.
  */
-/** How many teams the jump list shows before asking to narrow it. */
-const JUMP_LIMIT = 50;
-
-function JumpDialog({
+export function JumpDialog({
   data,
   onClose,
   onTeam,
@@ -984,14 +1140,14 @@ function JumpDialog({
   const pick = matches[Math.min(active, matches.length - 1)];
   return (
     <div
-      className="absolute inset-0 z-20 flex items-start justify-center bg-black/60 pt-[14vh]"
+      className="absolute inset-0 z-20 flex items-start justify-center bg-black/60 pt-[14cqh]"
       onClick={onClose}
     >
       <div
         role="dialog"
         aria-modal="true"
         aria-label={t('icpc.results.jump.title')}
-        className="w-[min(92vw,34rem)] overflow-hidden rounded-xl bg-zinc-900 text-white shadow-2xl ring-1 ring-white/10"
+        className="w-[min(92cqw,34rem)] overflow-hidden rounded-xl bg-zinc-900 text-white shadow-2xl ring-1 ring-white/10"
         onClick={(e) => e.stopPropagation()}
       >
         <input
@@ -1018,7 +1174,7 @@ function JumpDialog({
         <p className="px-4 pt-2 text-xs text-white/50">
           {t('icpc.results.jump.hint')}
         </p>
-        <ul className="max-h-[50vh] overflow-y-auto p-1.5" role="listbox">
+        <ul className="max-h-[50cqh] overflow-y-auto p-1.5" role="listbox">
           {matches.length === 0 && (
             <li className="px-3 py-2 text-sm text-white/50">
               {t('icpc.results.jump.none')}
@@ -1058,7 +1214,7 @@ function JumpDialog({
   );
 }
 
-function ShortcutHelp({ onClose }: { onClose: () => void }) {
+export function ShortcutHelp({ onClose }: { onClose: () => void }) {
   const { t } = useTranslation();
   const rows: [string, string][] = [
     ['→  PageDown  Space', t('icpc.results.keys.next')],
@@ -1079,7 +1235,7 @@ function ShortcutHelp({ onClose }: { onClose: () => void }) {
         role="dialog"
         aria-modal="true"
         aria-label={t('icpc.results.keys.title')}
-        className="w-[min(92vw,28rem)] rounded-xl bg-zinc-900 p-5 text-white shadow-2xl ring-1 ring-white/10"
+        className="w-[min(92cqw,28rem)] rounded-xl bg-zinc-900 p-5 text-white shadow-2xl ring-1 ring-white/10"
         onClick={(e) => e.stopPropagation()}
       >
         <h2 className="mb-3 text-base font-semibold">

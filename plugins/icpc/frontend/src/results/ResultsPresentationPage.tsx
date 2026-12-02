@@ -2,37 +2,49 @@ import { RequestError, useApiClient } from '@broccoli/web-sdk/api';
 import { useAuth, useAuthReady, viewerCacheKey } from '@broccoli/web-sdk/auth';
 import { formatDateTime, useTranslation } from '@broccoli/web-sdk/i18n';
 import { CONTEST_MANAGE } from '@broccoli/web-sdk/permissions';
-import { Button, Input, Label, Skeleton, Switch } from '@broccoli/web-sdk/ui';
+import {
+  Button,
+  Input,
+  Label,
+  PaginatedList,
+  Skeleton,
+  Switch,
+} from '@broccoli/web-sdk/ui';
 import { cn } from '@broccoli/web-sdk/utils';
 import { useQuery } from '@tanstack/react-query';
 import { type ReactNode, useCallback, useMemo, useState } from 'react';
-import { Link, useMatch } from 'react-router';
+import { Link, useMatch, useSearchParams } from 'react-router';
 
 import { useIcpcApi } from '../hooks/useIcpcApi';
 import { useRevealFinalBoard } from '../hooks/useRevealFinalBoard';
+import { AudienceScreen } from './AudienceScreen';
 import {
   beatAbove,
   buildBeats,
   finalFirstSolves,
+  finalStandings,
+  medalFor,
   MEDALS,
   type Medals,
   pendingCells,
   type ResolverResponse,
 } from './board';
 import { PRESENTATION_ROUTE, scoreboardPath } from './links';
+import { PresenterConsole } from './PresenterConsole';
 import {
   loadProgress,
   type PresentationSettings,
   saveProgress,
 } from './progress';
-import { Stage } from './Stage';
+import { AUDIENCE_PARAM, AUDIENCE_VALUE } from './show';
+import { MEDAL_STYLE, Stage } from './Stage';
 
 /**
  * The results presentation: the awards-ceremony reveal of a frozen ICPC
- * board. The page is the presenter's checklist (is the contest over, is
- * judging done, what will the ceremony honour); the presentation itself
- * takes the whole screen. Contestants keep the frozen board until the
- * presenter publishes the final one at the end.
+ * board. The page previews the final standings and sets up the ceremony;
+ * the ceremony itself runs on an audience screen for the projector, driven
+ * from a presenter view, or on this screen alone. Contestants keep the
+ * frozen board until the presenter publishes the final one at the end.
  */
 export function ResultsPresentationPage() {
   const { t } = useTranslation();
@@ -43,10 +55,12 @@ export function ResultsPresentationPage() {
   const contestId = Number(route?.params.contestId);
   const validId = Number.isSafeInteger(contestId) && contestId > 0;
   const canManage = user?.permissions.includes(CONTEST_MANAGE) ?? false;
+  const [params] = useSearchParams();
+  const audience = params.get(AUDIENCE_PARAM) === AUDIENCE_VALUE;
 
   const contest = useQuery({
     queryKey: ['icpc-results-contest', contestId, viewerCacheKey(user)],
-    enabled: authReady && validId && canManage,
+    enabled: authReady && validId && canManage && !audience,
     queryFn: async ({ signal }) => {
       const { data, error } = await apiClient.GET('/contests/{id}', {
         params: { path: { id: contestId } },
@@ -57,6 +71,9 @@ export function ResultsPresentationPage() {
     },
   });
 
+  if (authReady && canManage && validId && audience) {
+    return <AudienceScreen contestId={contestId} />;
+  }
   if (!authReady || (canManage && contest.isPending && validId)) {
     return (
       <div className="mx-auto max-w-3xl space-y-4 p-6">
@@ -80,6 +97,8 @@ export function ResultsPresentationPage() {
   );
 }
 
+type Mode = 'console' | 'single';
+
 function Presentation({
   contestId,
   title,
@@ -94,6 +113,7 @@ function Presentation({
   const [presenting, setPresenting] = useState<{
     beat: number;
     options: PresentationSettings;
+    mode: Mode;
   } | null>(null);
   const resolver = useQuery({
     queryKey: ['icpc-resolver', contestId],
@@ -108,79 +128,92 @@ function Presentation({
     resolver.refetch(),
   );
 
-  const back = (
-    <Link
-      to={scoreboardPath(contestId)}
-      className="text-sm text-muted-foreground hover:text-foreground"
-    >
-      {t('icpc.results.backToScoreboard')}
-    </Link>
-  );
-
   let body: ReactNode;
+  let meta: ReactNode = null;
   if (resolver.isPending) {
-    body = <Skeleton className="h-64 w-full" />;
+    body = <Skeleton className="h-96 w-full" />;
   } else if (resolver.isError) {
     const code =
       resolver.error instanceof RequestError ? resolver.error.code : '';
-    body = (
-      <Status
-        items={[
-          code === 'icpc.REVEAL_BEFORE_END'
-            ? {
-                tone: 'wait',
-                title: t('icpc.results.check.notEnded'),
-                detail: t('icpc.results.check.notEndedDetail', {
-                  end: formatDateTime(Date.parse(endTime), locale),
-                }),
-              }
-            : code === 'icpc.NO_FREEZE_TO_REVEAL'
-              ? {
-                  tone: 'wait',
-                  title: t('icpc.results.check.noFreeze'),
-                  detail: t('icpc.results.check.noFreezeDetail'),
-                }
-              : {
-                  tone: 'warn',
-                  title: t('icpc.results.loadFailed'),
-                  detail: '',
-                  action: (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => void resolver.refetch()}
-                    >
-                      {t('icpc.results.retry')}
-                    </Button>
-                  ),
-                },
-        ]}
-      />
-    );
+    body =
+      code === 'icpc.REVEAL_BEFORE_END' ? (
+        <Empty
+          title={t('icpc.results.check.notEnded')}
+          detail={t('icpc.results.check.notEndedDetail', {
+            end: formatDateTime(Date.parse(endTime), locale),
+          })}
+        />
+      ) : code === 'icpc.NO_FREEZE_TO_REVEAL' ? (
+        <Empty
+          title={t('icpc.results.check.noFreeze')}
+          detail={t('icpc.results.check.noFreezeDetail')}
+        />
+      ) : (
+        <Empty
+          title={t('icpc.results.loadFailed')}
+          action={
+            <Button variant="outline" onClick={() => void resolver.refetch()}>
+              {t('icpc.results.retry')}
+            </Button>
+          }
+        />
+      );
   } else {
+    const data = resolver.data;
+    const pending = pendingCells(data);
+    meta = (
+      <>
+        <Chip>
+          {t('icpc.results.meta.toReveal', {
+            cells: pending.cells,
+            teams: pending.teams,
+          })}
+        </Chip>
+        <Chip>
+          {data.revealed
+            ? t('icpc.results.meta.published')
+            : t('icpc.results.meta.frozen')}
+        </Chip>
+      </>
+    );
     body = (
       <Setup
         contestId={contestId}
-        data={resolver.data}
+        data={data}
         refreshing={resolver.isFetching}
         onRefresh={() => void resolver.refetch()}
-        onPresent={(beat, options) => setPresenting({ beat, options })}
-        onPublish={publish}
+        onPresent={(beat, options, mode) =>
+          setPresenting({ beat, options, mode })
+        }
       />
     );
   }
 
+  const revealed = resolver.data?.revealed ?? true;
   return (
-    <div className="mx-auto max-w-3xl space-y-6 p-6">
+    <div className="mx-auto max-w-6xl space-y-6 p-6">
       {publishDialog}
-      <div className="space-y-2">
-        {back}
-        <h1 className="text-2xl font-bold tracking-tight">
-          {t('icpc.results.title')}
-        </h1>
-        <p className="text-sm text-muted-foreground">
-          {t('icpc.results.intro', { contest: title })}
-        </p>
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div className="min-w-0 space-y-1.5">
+          <Link
+            to={scoreboardPath(contestId)}
+            className="text-sm text-muted-foreground hover:text-foreground"
+          >
+            {t('icpc.results.backToScoreboard')}
+          </Link>
+          <h1 className="text-2xl font-bold tracking-tight">
+            {t('icpc.results.title')}
+          </h1>
+          <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+            <span className="font-medium text-foreground">{title}</span>
+            {meta}
+          </div>
+        </div>
+        {resolver.isSuccess && !revealed && (
+          <Button variant="outline" size="sm" onClick={publish}>
+            {t('icpc.results.publish.action')}
+          </Button>
+        )}
       </div>
       {body}
       {presenting !== null && resolver.data && (
@@ -190,6 +223,7 @@ function Presentation({
           data={resolver.data}
           startBeat={presenting.beat}
           options={presenting.options}
+          mode={presenting.mode}
           onExit={() => setPresenting(null)}
           onPublish={publish}
         />
@@ -211,20 +245,36 @@ function defaultOptions(teams: number): PresentationSettings {
   };
 }
 
+/** The audience window's name, so opening it again reuses the window. */
+const audienceWindowName = (contestId: number) =>
+  `icpc-results-audience-${contestId}`;
+
+/** Opens (or brings back) the audience screen; false if the browser refused. */
+function openAudienceScreen(contestId: number): boolean {
+  const url = new URL(window.location.href);
+  url.search = '';
+  url.searchParams.set(AUDIENCE_PARAM, AUDIENCE_VALUE);
+  const opened = window.open(
+    url.toString(),
+    audienceWindowName(contestId),
+    'popup,width=1280,height=720',
+  );
+  opened?.focus();
+  return opened !== null;
+}
+
 function Setup({
   contestId,
   data,
   refreshing,
   onRefresh,
   onPresent,
-  onPublish,
 }: {
   contestId: number;
   data: ResolverResponse;
   refreshing: boolean;
   onRefresh: () => void;
-  onPresent: (beat: number, options: PresentationSettings) => void;
-  onPublish: () => void;
+  onPresent: (beat: number, options: PresentationSettings, mode: Mode) => void;
 }) {
   const { t } = useTranslation();
   const teams = data.teams.length;
@@ -232,8 +282,9 @@ function Setup({
   const [options, setOptions] = useState(
     () => saved?.options ?? defaultOptions(teams),
   );
-  const pending = pendingCells(data);
+  const [blocked, setBlocked] = useState(false);
   const firstSolves = useMemo(() => finalFirstSolves(data), [data]);
+  const standings = useMemo(() => finalStandings(data), [data]);
 
   const update = (patch: Partial<PresentationSettings>) => {
     const nextOptions = { ...options, ...patch };
@@ -249,189 +300,363 @@ function Setup({
     update({ medals: { ...options.medals, [kind]: value } });
   };
 
-  const start = () => {
-    const beats = buildBeats(data.steps, firstSolves, options);
-    // Start just before the cursor reaches the first place shown live.
-    onPresent(beatAbove(beats, data.steps, options.startAt) - 1, options);
-    enterFullscreen();
+  const begin = (mode: Mode, from: 'start' | 'saved') => {
+    if (mode === 'console' && !openAudienceScreen(contestId)) {
+      setBlocked(true);
+      return;
+    }
+    setBlocked(false);
+    if (from === 'saved' && saved) {
+      onPresent(saved.beat, saved.options, mode);
+    } else {
+      const beats = buildBeats(data.steps, firstSolves, options);
+      // Start just before the cursor reaches the first place shown live.
+      onPresent(
+        beatAbove(beats, data.steps, options.startAt) - 1,
+        options,
+        mode,
+      );
+    }
+    if (mode === 'single') enterFullscreen();
   };
-  const resume = () => {
-    if (!saved) return;
-    onPresent(saved.beat, saved.options);
-    enterFullscreen();
-  };
+  const resumable = saved !== null && saved.beat >= 0;
 
   return (
     <div className="space-y-6">
-      <Status
-        items={[
-          {
-            tone: 'ok',
-            title: t('icpc.results.check.ended'),
-            detail: t('icpc.results.check.pending', {
-              cells: pending.cells,
-              teams: pending.teams,
-            }),
-          },
-          data.judging
-            ? {
-                tone: 'warn',
-                title: t('icpc.results.check.judging'),
-                detail: t('icpc.results.check.judgingDetail'),
-                action: (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={onRefresh}
-                    disabled={refreshing}
-                  >
-                    {t('icpc.results.check.again')}
-                  </Button>
-                ),
-              }
-            : {
-                tone: 'ok',
-                title: t('icpc.results.check.judged'),
-                detail: '',
-              },
-          data.revealed
-            ? {
-                tone: 'ok',
-                title: t('icpc.results.check.published'),
-                detail: t('icpc.results.check.publishedDetail'),
-              }
-            : {
-                tone: 'info',
-                title: t('icpc.results.check.frozen'),
-                detail: t('icpc.results.check.frozenDetail'),
-              },
-        ]}
-      />
-
-      <section className="space-y-5 rounded-lg border p-5">
-        <h2 className="text-base font-semibold">
-          {t('icpc.results.options.title')}
-        </h2>
-
-        <fieldset className="space-y-2">
-          <legend className="text-sm font-medium">
-            {t('icpc.results.options.medals')}
-          </legend>
-          <p className="text-xs text-muted-foreground">
-            {t('icpc.results.options.medalsHint')}
-          </p>
-          <div className="flex flex-wrap gap-4">
-            {MEDALS.map((kind) => (
-              <Label
-                key={kind}
-                className="flex items-center gap-2 text-sm font-normal"
-              >
-                <span
-                  className={cn(
-                    'h-3 w-3 rounded-full',
-                    kind === 'gold' && 'bg-[#E5B83B]',
-                    kind === 'silver' && 'bg-[#C3CAD3]',
-                    kind === 'bronze' && 'bg-[#CD8A4E]',
-                  )}
-                  aria-hidden="true"
-                />
-                {t(`icpc.results.options.${kind}`)}
-                <Input
-                  type="number"
-                  min={0}
-                  max={teams}
-                  value={options.medals[kind]}
-                  onChange={(e) => setMedal(kind, e.target.value)}
-                  className="h-8 w-20"
-                />
-              </Label>
-            ))}
-          </div>
-        </fieldset>
-
-        <div className="space-y-2">
-          <Label htmlFor="icpc-start-at" className="text-sm font-medium">
-            {t('icpc.results.options.startAt')}
-          </Label>
-          <div className="flex items-center gap-2 text-sm">
-            <Input
-              id="icpc-start-at"
-              type="number"
-              min={1}
-              max={teams}
-              value={options.startAt}
-              onChange={(e) =>
-                update({
-                  startAt: Math.max(
-                    1,
-                    Math.min(teams, Math.floor(Number(e.target.value) || 1)),
-                  ),
-                })
-              }
-              className="h-8 w-24"
-            />
-            <span className="text-muted-foreground">
-              {t('icpc.results.options.ofTeams', { teams })}
-            </span>
-          </div>
-          <p className="text-xs text-muted-foreground">
-            {options.startAt >= teams
-              ? t('icpc.results.options.startAtAll')
-              : t('icpc.results.options.startAtHint', {
-                  places: options.startAt,
-                  below: teams - options.startAt,
-                })}
-          </p>
+      {data.judging && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center gap-3 rounded-md bg-amber-500/10 px-4 py-3 text-sm text-amber-900 dark:text-amber-200"
+        >
+          <span className="min-w-0 flex-1">
+            <span className="font-medium">
+              {t('icpc.results.check.judging')}
+            </span>{' '}
+            {t('icpc.results.check.judgingDetail')}
+          </span>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={onRefresh}
+            disabled={refreshing}
+          >
+            {t('icpc.results.check.again')}
+          </Button>
         </div>
+      )}
 
-        <Label className="flex items-start gap-3 text-sm font-normal">
-          <Switch
-            aria-labelledby="icpc-first-solves"
-            checked={options.honourFirstSolves}
-            onCheckedChange={(on) => update({ honourFirstSolves: on })}
-            className="mt-0.5"
-          />
-          <span>
-            <span id="icpc-first-solves" className="font-medium">
+      <div className="grid gap-x-10 gap-y-8 lg:grid-cols-[minmax(0,1fr)_18rem]">
+        <aside className="space-y-6 lg:order-2 lg:sticky lg:top-6 lg:self-start">
+          <fieldset className="space-y-2">
+            <legend className="text-sm font-medium">
+              {t('icpc.results.options.medals')}
+            </legend>
+            <div className="grid grid-cols-3 gap-2">
+              {MEDALS.map((kind) => (
+                <Label
+                  key={kind}
+                  className="flex flex-col gap-1 text-xs font-normal text-muted-foreground"
+                >
+                  <span className="flex items-center gap-1.5">
+                    <span
+                      className="h-2.5 w-2.5 rounded-full"
+                      style={{ background: MEDAL_STYLE[kind].disc }}
+                      aria-hidden="true"
+                    />
+                    {t(`icpc.results.options.${kind}`)}
+                  </span>
+                  <Input
+                    type="number"
+                    min={0}
+                    max={teams}
+                    value={options.medals[kind]}
+                    onChange={(e) => setMedal(kind, e.target.value)}
+                    className="h-8"
+                  />
+                </Label>
+              ))}
+            </div>
+          </fieldset>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="icpc-start-at" className="text-sm font-medium">
+              {t('icpc.results.options.startAt')}
+            </Label>
+            <div className="flex items-center gap-2 text-sm text-muted-foreground">
+              <Input
+                id="icpc-start-at"
+                type="number"
+                min={1}
+                max={teams}
+                value={options.startAt}
+                onChange={(e) =>
+                  update({
+                    startAt: Math.max(
+                      1,
+                      Math.min(teams, Math.floor(Number(e.target.value) || 1)),
+                    ),
+                  })
+                }
+                className="h-8 w-20"
+              />
+              {t('icpc.results.options.ofTeams', { teams })}
+            </div>
+          </div>
+
+          <Label className="flex items-center justify-between gap-3 text-sm font-medium">
+            <span id="icpc-first-solves">
               {t('icpc.results.options.firstSolves')}
             </span>
-            <span className="block text-xs text-muted-foreground">
-              {t('icpc.results.options.firstSolvesHint')}
-            </span>
-          </span>
-        </Label>
+            <Switch
+              aria-labelledby="icpc-first-solves"
+              checked={options.honourFirstSolves}
+              onCheckedChange={(on) => update({ honourFirstSolves: on })}
+            />
+          </Label>
 
-        <div className="flex flex-wrap items-center gap-3 border-t pt-5">
-          <Button onClick={start} disabled={teams === 0}>
-            {t('icpc.results.start')}
-          </Button>
-          {saved && saved.beat >= 0 && (
-            <Button variant="outline" onClick={resume}>
-              {t('icpc.results.resume')}
+          <div className="space-y-2 border-t pt-6">
+            <Button
+              className="w-full"
+              onClick={() => begin('console', resumable ? 'saved' : 'start')}
+              disabled={teams === 0}
+            >
+              {resumable
+                ? t('icpc.results.present.resumeAudience')
+                : t('icpc.results.present.audience')}
             </Button>
-          )}
-          <p className="basis-full text-xs text-muted-foreground">
-            {t('icpc.results.startHint')}
-          </p>
-        </div>
-      </section>
-
-      {!data.revealed && (
-        <section className="flex flex-wrap items-center justify-between gap-4 rounded-lg border p-5">
-          <div className="space-y-1">
-            <h2 className="text-base font-semibold">
-              {t('icpc.results.publish.title')}
-            </h2>
-            <p className="text-sm text-muted-foreground">
-              {t('icpc.results.publish.detail')}
+            <p className="text-xs text-muted-foreground">
+              {t('icpc.results.present.audienceHint')}
             </p>
+            {blocked && (
+              <p role="alert" className="text-xs text-destructive">
+                {t('icpc.results.present.blocked')}
+              </p>
+            )}
+            <Button
+              className="w-full"
+              variant="outline"
+              onClick={() => begin('single', resumable ? 'saved' : 'start')}
+              disabled={teams === 0}
+            >
+              {t('icpc.results.present.here')}
+            </Button>
+            {resumable && (
+              <button
+                type="button"
+                className="w-full pt-1 text-center text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+                onClick={() => {
+                  saveProgress(contestId, {
+                    fingerprint: fingerprint(data),
+                    beat: -1,
+                    options,
+                  });
+                  begin('console', 'start');
+                }}
+              >
+                {t('icpc.results.present.restart')}
+              </button>
+            )}
           </div>
-          <Button variant="outline" onClick={onPublish}>
-            {t('icpc.results.publish.action')}
-          </Button>
-        </section>
-      )}
+        </aside>
+
+        <StandingsPreview
+          data={data}
+          standings={standings}
+          medals={options.medals}
+          startAt={options.startAt}
+        />
+      </div>
     </div>
+  );
+}
+
+const PREVIEW_PAGE = 50;
+
+/**
+ * The final standings the ceremony ends on, for the organizer to check
+ * before anyone sees them: medals and the first place revealed live follow
+ * the settings as they change. Paged and searchable, for a board of any
+ * size.
+ */
+function StandingsPreview({
+  data,
+  standings,
+  medals,
+  startAt,
+}: {
+  data: ResolverResponse;
+  standings: ReturnType<typeof finalStandings>;
+  medals: Medals;
+  startAt: number;
+}) {
+  const { t, locale } = useTranslation();
+  const [query, setQuery] = useState('');
+  const needle = query.trim().toLocaleLowerCase(locale);
+  const rows = useMemo(
+    () =>
+      standings
+        .map((standing, position) => ({ ...standing, position }))
+        .filter(
+          ({ team }) =>
+            !needle ||
+            data.teams[team].display_name
+              .toLocaleLowerCase(locale)
+              .includes(needle) ||
+            data.teams[team].username
+              .toLocaleLowerCase(locale)
+              .includes(needle),
+        ),
+    [standings, needle, data.teams, locale],
+  );
+  const showLine = !needle && startAt < standings.length;
+
+  return (
+    <section className="min-w-0 space-y-3 lg:order-1">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="flex items-center gap-2 text-base font-semibold">
+          {t('icpc.results.preview.title')}
+          <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">
+            {t('icpc.results.preview.private')}
+          </span>
+        </h2>
+        <Input
+          type="search"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder={t('icpc.results.jump.placeholder')}
+          aria-label={t('icpc.results.jump.placeholder')}
+          className="h-8 w-56"
+        />
+      </div>
+      {rows.length === 0 ? (
+        <p className="py-8 text-center text-sm text-muted-foreground">
+          {t('icpc.results.jump.none')}
+        </p>
+      ) : (
+        <PaginatedList key={needle} items={rows} pageSize={PREVIEW_PAGE}>
+          {(page) => (
+            <div className="max-h-[min(70vh,44rem)] overflow-y-auto rounded-md border">
+              <table className="w-full text-sm">
+                <thead className="sticky top-0 z-[1] border-b bg-background text-xs text-muted-foreground">
+                  <tr>
+                    <th className="w-14 py-2 text-center font-medium">
+                      {t('icpc.scoreboard.header.rank')}
+                    </th>
+                    <th className="py-2 text-left font-medium">
+                      {t('icpc.scoreboard.header.team')}
+                    </th>
+                    <th className="w-16 py-2 text-center font-medium">
+                      {t('icpc.results.header.solved')}
+                    </th>
+                    <th className="w-20 py-2 text-center font-medium">
+                      {t('icpc.scoreboard.header.penalty')}
+                    </th>
+                    <th className="w-24 py-2 pr-3 text-right font-medium">
+                      {t('icpc.results.preview.change')}
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {page.map((row) => (
+                    <StandingRow
+                      key={row.team}
+                      name={data.teams[row.team].display_name}
+                      username={data.teams[row.team].username}
+                      rank={row.rank}
+                      medal={medalFor(row.rank, medals)}
+                      solved={row.score.solved}
+                      penalty={row.score.penalty}
+                      climbed={row.frozenPosition - row.position}
+                      lineAbove={showLine && row.position === startAt}
+                    />
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </PaginatedList>
+      )}
+    </section>
+  );
+}
+
+function StandingRow({
+  name,
+  username,
+  rank,
+  medal,
+  solved,
+  penalty,
+  climbed,
+  lineAbove,
+}: {
+  name: string;
+  username: string;
+  rank: number;
+  medal: ReturnType<typeof medalFor>;
+  solved: number;
+  penalty: number;
+  climbed: number;
+  lineAbove: boolean;
+}) {
+  const { t } = useTranslation();
+  return (
+    <>
+      {lineAbove && (
+        <tr>
+          <td colSpan={5} className="pt-3 pb-1">
+            <div className="flex items-center gap-3 text-xs font-medium text-sky-700 dark:text-sky-300">
+              <span className="h-px flex-1 bg-sky-500/40" />
+              {t('icpc.results.preview.liveLine')}
+              <span className="h-px flex-1 bg-sky-500/40" />
+            </div>
+          </td>
+        </tr>
+      )}
+      <tr className="border-b border-border/60 last:border-0">
+        <td className="py-1.5 text-center">
+          {medal ? (
+            <span
+              className="inline-flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold text-[#0b0d12]"
+              style={{ background: MEDAL_STYLE[medal].disc }}
+            >
+              {rank}
+            </span>
+          ) : (
+            <span className="font-mono tabular-nums text-muted-foreground">
+              {rank}
+            </span>
+          )}
+        </td>
+        <td className="max-w-0 py-1.5">
+          <span className="block truncate font-medium" title={username}>
+            {name}
+          </span>
+        </td>
+        <td className="py-1.5 text-center font-mono font-semibold tabular-nums">
+          {solved}
+        </td>
+        <td className="py-1.5 text-center font-mono tabular-nums text-muted-foreground">
+          {penalty}
+        </td>
+        <td
+          className={cn(
+            'py-1.5 pr-3 text-right font-mono text-xs tabular-nums',
+            climbed > 0
+              ? 'text-emerald-700 dark:text-emerald-400'
+              : climbed < 0
+                ? 'text-muted-foreground'
+                : 'text-muted-foreground',
+          )}
+        >
+          {climbed > 0
+            ? t('icpc.results.preview.up', { places: climbed })
+            : climbed < 0
+              ? t('icpc.results.preview.down', { places: -climbed })
+              : t('icpc.results.preview.same')}
+        </td>
+      </tr>
+    </>
   );
 }
 
@@ -447,6 +672,7 @@ function PresentationStage({
   data,
   startBeat,
   options,
+  mode,
   onExit,
   onPublish,
 }: {
@@ -455,6 +681,7 @@ function PresentationStage({
   data: ResolverResponse;
   startBeat: number;
   options: PresentationSettings;
+  mode: Mode;
   onExit: () => void;
   onPublish: () => void;
 }) {
@@ -471,7 +698,25 @@ function PresentationStage({
       }),
     [contestId, data, options],
   );
-  return (
+  const exit = () => {
+    if (document.fullscreenElement) void document.exitFullscreen();
+    onExit();
+  };
+  return mode === 'console' ? (
+    <PresenterConsole
+      contestId={contestId}
+      data={data}
+      beats={beats}
+      medals={options.medals}
+      title={title}
+      initialBeat={startBeat}
+      revealed={data.revealed}
+      onBeat={onBeat}
+      onReopen={() => void openAudienceScreen(contestId)}
+      onExit={exit}
+      onPublish={onPublish}
+    />
+  ) : (
     <Stage
       data={data}
       beats={beats}
@@ -480,68 +725,37 @@ function PresentationStage({
       initialBeat={startBeat}
       revealed={data.revealed}
       onBeat={onBeat}
-      onExit={() => {
-        if (document.fullscreenElement) void document.exitFullscreen();
-        onExit();
-      }}
+      onExit={exit}
       onPublish={onPublish}
     />
   );
 }
 
-type Tone = 'ok' | 'warn' | 'wait' | 'info';
-
-function Status({
-  items,
-}: {
-  items: { tone: Tone; title: string; detail: string; action?: ReactNode }[];
-}) {
+function Chip({ children }: { children: ReactNode }) {
   return (
-    <ul className="divide-y rounded-lg border">
-      {items.map((item) => (
-        <li key={item.title} className="flex items-start gap-3 p-4">
-          <StatusIcon tone={item.tone} />
-          <div className="min-w-0 flex-1 space-y-0.5">
-            <p className="text-sm font-medium">{item.title}</p>
-            {item.detail && (
-              <p className="text-sm text-muted-foreground">{item.detail}</p>
-            )}
-          </div>
-          {item.action}
-        </li>
-      ))}
-    </ul>
+    <span className="rounded-full bg-muted px-2.5 py-0.5 text-xs">
+      {children}
+    </span>
   );
 }
 
-function StatusIcon({ tone }: { tone: Tone }) {
-  const path =
-    tone === 'ok'
-      ? 'M20 6 9 17l-5-5'
-      : tone === 'warn'
-        ? 'M12 9v4M12 17h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z'
-        : tone === 'wait'
-          ? 'M12 6v6l4 2M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0Z'
-          : 'M12 16v-4M12 8h.01M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0Z';
+function Empty({
+  title,
+  detail,
+  action,
+}: {
+  title: string;
+  detail?: string;
+  action?: ReactNode;
+}) {
   return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      className={cn(
-        'mt-0.5 h-4 w-4 shrink-0',
-        tone === 'ok' && 'text-emerald-600 dark:text-emerald-400',
-        tone === 'warn' && 'text-amber-600 dark:text-amber-400',
-        tone === 'wait' && 'text-muted-foreground',
-        tone === 'info' && 'text-sky-600 dark:text-sky-400',
+    <div className="flex flex-col items-center gap-3 rounded-lg border border-dashed px-6 py-16 text-center">
+      <p className="text-base font-medium">{title}</p>
+      {detail && (
+        <p className="max-w-md text-sm text-muted-foreground">{detail}</p>
       )}
-    >
-      <path d={path} />
-    </svg>
+      {action}
+    </div>
   );
 }
 

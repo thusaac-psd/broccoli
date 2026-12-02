@@ -288,3 +288,25 @@ export function pendingCells(data: ResolverResponse): {
   }
   return { cells, teams };
 }
+
+export interface Standing {
+  team: number;
+  rank: number;
+  /** Position on the frozen board, to show how far a team climbed. */
+  frozenPosition: number;
+  score: Score;
+}
+
+/** The final standings the ceremony ends on, best first. */
+export function finalStandings(data: ResolverResponse): Standing[] {
+  const board = createBoard(data);
+  const frozen = [...board.position];
+  seek(board, data.steps, data.steps.length);
+  const ranks = displayRanks(board);
+  return board.order.map((team, position) => ({
+    team,
+    rank: board.finalRank[team] ?? ranks[position],
+    frozenPosition: frozen[team],
+    score: board.score[team],
+  }));
+}
