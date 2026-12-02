@@ -366,10 +366,22 @@ test("a plugin's file input lists its files and takes new ones", async ({
   await expect(name).toHaveValue('testlib.hpp');
   await expect(dialog.getByText('Name already in use')).toBeHidden();
   await name.fill('notes.txt');
-  // Left on a taken name, the file keeps the name it had.
+  await name.blur();
+  // Left on a taken name, the file keeps the name it had when the field was
+  // entered.
   await name.fill('checker.cpp');
   await name.blur();
   await expect(name).toHaveValue('notes.txt');
+  // Even when the taken name was typed letter by letter, which saves each
+  // free name on the way to it.
+  await name.fill('');
+  await name.pressSequentially('checker.cpp');
+  await expect(dialog.getByText('Name already in use')).toBeVisible();
+  await name.blur();
+  await expect(name).toHaveValue('notes.txt');
+  await expect(
+    dialog.getByRole('button', { name: 'Open notes.txt' }),
+  ).toBeVisible();
   // A binary is not taken as text.
   await dialog.locator('input[type=file]').setInputFiles({
     name: 'a.out',

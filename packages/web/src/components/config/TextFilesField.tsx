@@ -55,11 +55,12 @@ export function TextFilesField({
   // The file open for editing, by its place in the list (a rename keeps it).
   const [open, setOpen] = useState<number | null>(null);
   // A name being typed that another file holds: kept here, unsaved, so the
-  // typing goes on through it, and dropped (the file keeping its name) when
-  // the field is left on it.
+  // typing goes on through it. Leaving the field on it gives the file back
+  // the name it had when the field was entered, not the last free prefix.
   const [taken, setTaken] = useState<{ index: number; name: string } | null>(
     null,
   );
+  const nameOnEntry = useRef<string | null>(null);
   const id = useId();
 
   // The files as last rendered: a pick adds to these once its reads end, so
@@ -86,7 +87,11 @@ export function TextFilesField({
       }
     });
     setUnreadable(failed);
-    if (contents.length > 0) onChange(withTextFiles(latest.current, contents));
+    if (contents.length > 0) {
+      const next = withTextFiles(latest.current, contents);
+      latest.current = next;
+      onChange(next);
+    }
   }
 
   return (
@@ -161,7 +166,18 @@ export function TextFilesField({
                         setTaken(renamed ? null : { index: i, name });
                         if (renamed) onChange(renamed);
                       }}
-                      onBlur={() => setTaken(null)}
+                      onFocus={() => {
+                        nameOnEntry.current = file.filename;
+                      }}
+                      onBlur={() => {
+                        const entered = nameOnEntry.current;
+                        nameOnEntry.current = null;
+                        if (taken?.index !== i) return;
+                        setTaken(null);
+                        if (entered === null || entered === file.filename) return;
+                        const restored = renamedTextFiles(files, i, entered);
+                        if (restored) onChange(restored);
+                      }}
                     />
                     {taken?.index === i && (
                       <p role="alert" className="text-xs text-destructive">
