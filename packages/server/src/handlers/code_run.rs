@@ -27,8 +27,7 @@ use crate::models::code_run::*;
 use crate::state::AppState;
 use crate::utils::contest::{
     find_contest, is_problem_in_contest, lock_participant_window, require_contest_running,
-    require_participant_window,
-    required_contest_type,
+    require_participant_window, required_contest_type,
 };
 use crate::utils::diagnostics::{Diagnostics, is_system_error};
 use crate::utils::judging::{files_from_json, files_to_json, validate_run_language};

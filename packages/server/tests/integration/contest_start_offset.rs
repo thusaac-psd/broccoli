@@ -419,7 +419,9 @@ async fn the_roster_pages_searches_and_sorts_and_removing_the_latest_shortens_th
 
 mod offset_vs_submission {
     use super::*;
-    use sea_orm::{ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement, TransactionTrait};
+    use sea_orm::{
+        ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement, TransactionTrait,
+    };
     use std::time::Duration;
 
     /// Resolves once some backend waits on a row lock.
@@ -552,6 +554,10 @@ mod offset_vs_submission {
 
         let res = change.await;
         assert_eq!(res.status, 409, "{}", res.text);
-        assert_eq!(res.body["code"], "START_OFFSET_AFTER_ACTIVITY", "{}", res.text);
+        assert_eq!(
+            res.body["code"], "START_OFFSET_AFTER_ACTIVITY",
+            "{}",
+            res.text
+        );
     }
 }
