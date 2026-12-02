@@ -29,6 +29,7 @@ export function ComposeMessageDialog({
   ready = true,
   onSent,
   children,
+  below,
 }: {
   trigger: ReactNode;
   title: string;
@@ -42,6 +43,8 @@ export function ComposeMessageDialog({
   onSent?: () => void;
   /** Extra fields shown above the message. */
   children?: ReactNode;
+  /** What to show under the message, given what has been typed so far. */
+  below?: (content: string) => ReactNode;
 }) {
   const { t } = useTranslation();
   const dialog = useAsyncDialog();
@@ -59,7 +62,9 @@ export function ComposeMessageDialog({
   return (
     <Dialog open={dialog.open} onOpenChange={dialog.onOpenChange}>
       <DialogTrigger asChild>{trigger}</DialogTrigger>
-      <DialogContent>
+      {/* Taller than the screen, the dialog scrolls rather than losing its
+          title and buttons off the edges. */}
+      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
         </DialogHeader>
@@ -72,6 +77,7 @@ export function ComposeMessageDialog({
             hint={hint}
             disabled={dialog.submitting}
           />
+          {below?.(content)}
         </div>
         <DialogFooter>
           <Button
