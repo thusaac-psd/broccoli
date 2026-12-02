@@ -403,7 +403,7 @@ fn resource_settings(s: &Scope) -> Option<String> {
 /// lives now ([`restore_moved`]), and restores the rest of the row.
 ///
 /// - `plugin_config.enabled`: whether the config's plugin runs at its scope,
-///   now one `plugin_enablement` record per plugin and scope (m0029).
+///   now one `plugin_enablement` record per plugin and scope (m0030).
 const MOVED: &[(&str, &str, &str)] = &[("plugin_config", "enabled", "boolean")];
 
 /// The tables of settings a problem or contest names by id in text, with no
@@ -416,7 +416,7 @@ fn moved(table: &str, column: &str) -> bool {
 
 /// Brings each [`MOVED`] column a loaded table carried to where this build
 /// keeps it, by the migration's rule
-/// ([`crate::migration::m0029_plugin_enablement::records_from_switches`]).
+/// ([`crate::migration::m0030_plugin_enablement::records_from_switches`]).
 /// A bundle carries no plugin-wide rows, and this server's no longer say
 /// which namespace was on, so the rule reads the bundle's problem and contest
 /// rows alone: a problem where only a plugin-wide namespace kept a plugin on
@@ -431,7 +431,7 @@ async fn restore_moved(
             .any(|(t, columns)| t.name == table && columns.iter().any(|c| c == column))
     };
     if carried("plugin_config", "enabled") {
-        for statement in crate::migration::m0029_plugin_enablement::records_from_switches(&staging(
+        for statement in crate::migration::m0030_plugin_enablement::records_from_switches(&staging(
             "plugin_config",
         )) {
             sqlx::query(AssertSqlSafe(statement))

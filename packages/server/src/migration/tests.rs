@@ -754,6 +754,30 @@ fn the_upgrade_guide_names_every_migration_of_this_release_that_is_not_additive(
     }
 }
 
+/// Every migration is `mNNNN_<what>`, numbered one past the one before it.
+/// Two branches that each add the next migration take the same number; this
+/// fails on whichever merges second, so it renumbers before anything runs it.
+#[test]
+fn the_migrations_are_numbered_in_order_with_no_gaps_or_repeats() {
+    use sea_orm_migration::MigratorTrait;
+
+    for (index, migration) in super::Migrator::migrations().iter().enumerate() {
+        let name = migration.name();
+        let number: usize = name
+            .strip_prefix('m')
+            .and_then(|rest| rest.get(..4))
+            .filter(|_| name.as_bytes().get(5) == Some(&b'_'))
+            .and_then(|digits| digits.parse().ok())
+            .unwrap_or_else(|| panic!("{name} is not named mNNNN_<what>"));
+        assert_eq!(
+            number,
+            index + 1,
+            "{name} should be m{:04}: take the next free number after master's latest",
+            index + 1
+        );
+    }
+}
+
 /// A problem's checker language is derived by the one rule, in SQL
 /// (`providers::checker_language_sql`) as in the shared Rust rule
 /// (`manifest::checker_language`) the checker compiles by: the first file of
