@@ -38,6 +38,7 @@ use tokio::task::JoinHandle;
 use worker::consumer::Settlement;
 use worker::models::operation::OperationTaskExecutor;
 use worker::models::operation::executor::{PlatformTools, derived_tools_dir};
+use worker::models::operation::sandbox::BOX_SYSTEM_DIRS;
 use worker::models::operation::sandbox::isolate::IsolateSandboxManager;
 use worker::models::operation::sandbox::mock::MockSandboxManager;
 
@@ -73,6 +74,29 @@ pub fn repo_root() -> PathBuf {
 // Sandbox backend
 // ---------------------------------------------------------------------------
 
+/// Whether a program at `path` on this host runs in a sandbox box: it and
+/// every symlink on the way to it lie in the host directories a box sees
+/// ([`BOX_SYSTEM_DIRS`]), since the box resolves the links itself.
+pub fn runs_in_a_box(path: &Path) -> bool {
+    let seen = |path: &Path| BOX_SYSTEM_DIRS.iter().any(|dir| path.starts_with(dir));
+    let mut path = path.to_path_buf();
+    for _ in 0..40 {
+        if !seen(&path) {
+            return false;
+        }
+        match std::fs::read_link(&path) {
+            Ok(target) => {
+                path = match path.parent() {
+                    Some(parent) => parent.join(target),
+                    None => target,
+                }
+            }
+            Err(_) => return path.exists(),
+        }
+    }
+    false
+}
+
 /// The sandbox the in-process workers judge in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SandboxBackend {
@@ -92,6 +116,40 @@ impl SandboxBackend {
             Err(_) if cfg!(target_os = "linux") => Self::Isolate,
             Err(_) => Self::Mock,
         }
+    }
+
+    /// The host's box ids, taken as a worker takes them:
+    /// `BROCCOLI__WORKER__BOX_ID_LOCK_DIR` and `BROCCOLI__WORKER__ISOLATE_CONFIG`
+    /// set them as they set a worker's `[worker] box_id_lock_dir` and
+    /// `isolate_config` (see [`Self::box_ids_at`]).
+    fn box_ids(self) -> Arc<worker::models::operation::handler::BoxIds> {
+        static REPORTED: std::sync::Once = std::sync::Once::new();
+        REPORTED.call_once(|| {
+            let chosen_by = std::env::var("E2E_SANDBOX_BACKEND")
+                .map_or_else(|_| "unset".to_string(), |value| format!("{value:?}"));
+            eprintln!(
+                "e2e: the in-process workers judge on the {self:?} sandbox \
+                 (E2E_SANDBOX_BACKEND is {chosen_by})"
+            );
+        });
+        let lock_dir = std::env::var_os("BROCCOLI__WORKER__BOX_ID_LOCK_DIR").map(PathBuf::from);
+        let isolate_config = std::env::var("BROCCOLI__WORKER__ISOLATE_CONFIG")
+            .unwrap_or_else(|_| worker::config::WorkerConfig::default().isolate_config);
+        self.box_ids_at(lock_dir.as_deref(), &isolate_config)
+    }
+
+    /// The host's box ids locked in `lock_dir`, numbered from the isolate
+    /// config at `isolate_config` on isolate, through the worker's own check:
+    /// on isolate in a container, a lock dir the host's other containers do
+    /// not share fails the test, saying what to set, instead of judging in
+    /// boxes another container may be using.
+    fn box_ids_at(
+        self,
+        lock_dir: Option<&Path>,
+        isolate_config: &str,
+    ) -> Arc<worker::models::operation::handler::BoxIds> {
+        OperationTaskExecutor::host_box_ids(self == Self::Mock, lock_dir, isolate_config)
+            .unwrap_or_else(|e| panic!("the e2e workers' box ids: {e:#}"))
     }
 
     fn manager(self) -> Box<dyn worker::models::operation::sandbox::SandboxManager + Send + Sync> {
@@ -532,7 +590,8 @@ async fn spawn_worker(
             tools_dir,
         )
         .await
-        .expect("Failed to initialize e2e operation executor"),
+        .expect("Failed to initialize e2e operation executor")
+        .with_box_ids(sandbox.box_ids()),
     );
     let clock = common::clock::PlatformClock::connect(db_url)
         .await
@@ -1046,11 +1105,12 @@ impl E2eTestApp {
         let clock = server::clock::PlatformClock::connect(&db_url)
             .await
             .expect("read the database clock");
-        let state = AppState {
+        let state = AppState::from(server::state::AppStateInner {
             plugins,
             db: db.clone(),
             clock,
             plugin_config_cache,
+            visibility_answers: Default::default(),
             config: app_config,
             mq: mq.clone(),
             redis_client: Some(Arc::new(
@@ -1077,7 +1137,7 @@ impl E2eTestApp {
             plugin_sql,
             last_workers: Default::default(),
             shared_reads: Default::default(),
-        };
+        });
 
         let mut result_consumer_handle_opt = None;
         let mut claim_cancel_opt = None;
@@ -1125,6 +1185,13 @@ impl E2eTestApp {
                 state.clone(),
                 server_id.clone(),
                 0,
+                claim_cancel_rx.clone(),
+            ));
+            // As in production: a rejudge that finished on any path replaces
+            // the result it runs beside.
+            tokio::spawn(server::dispatcher::apply_when_final::run(
+                state.clone(),
+                server_id.clone(),
                 claim_cancel_rx,
             ));
 
@@ -1864,6 +1931,55 @@ impl E2eTestApp {
         }
     }
 
+    /// Waits until the submission's latest judgement, the one its last
+    /// rejudge opened, is its current one and the submission shows its
+    /// result, and returns the submission. A rejudge of a submission that
+    /// shows a result keeps showing that result until the new judgement is
+    /// final, so waiting for a terminal status alone would read the old one.
+    pub async fn wait_for_rejudge_applied(
+        &self,
+        submission_id: i32,
+        token: &str,
+        timeout_secs: u64,
+    ) -> TestResponse {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(timeout_secs);
+        loop {
+            let judgements = self
+                .get_with_token(
+                    &format!("/api/v1/submissions/{submission_id}/judgements"),
+                    token,
+                )
+                .await;
+            assert_eq!(
+                judgements.status, 200,
+                "Failed to list judgements: {}",
+                judgements.text
+            );
+            let latest_is_current = judgements
+                .body
+                .as_array()
+                .and_then(|all| all.iter().max_by_key(|j| j["version"].as_i64()))
+                .is_some_and(|j| j["is_current"].as_bool() == Some(true));
+            let res = self
+                .get_with_token(&format!("/api/v1/submissions/{submission_id}"), token)
+                .await;
+            assert_eq!(res.status, 200, "Failed to get submission: {}", res.text);
+            let status = res.body["status"].as_str().unwrap_or("");
+            if latest_is_current && matches!(status, "Judged" | "CompilationError" | "SystemError")
+            {
+                return res;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "Submission {submission_id}'s rejudge was not applied within {timeout_secs}s. \
+                 Judgements: {}, submission: {}",
+                judgements.text,
+                res.text
+            );
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+    }
+
     pub async fn wait_for_code_run_terminal(
         &self,
         code_run_id: i32,
@@ -1946,4 +2062,19 @@ pub async fn assert_provided_keys_named(app: &E2eTestApp, plugin_id: &str) {
     }
     assert!(keys > 0, "{plugin_id} registers no named key");
     assert!(missing.is_empty(), "{}", missing.join("\n"));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An in-process worker locks its box ids where a worker is told to, not
+    /// in a temp dir of its own.
+    #[test]
+    fn an_e2e_worker_locks_its_box_ids_where_a_worker_is_told_to() {
+        let dir = tempfile::tempdir().unwrap();
+        let lock_dir = dir.path().join("box-ids");
+        SandboxBackend::Mock.box_ids_at(Some(&lock_dir), "/nonexistent/isolate");
+        assert!(lock_dir.join("probe.lock").is_file());
+    }
 }

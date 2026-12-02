@@ -65,7 +65,15 @@ const ALLOWED: &[(&str, &[&str])] = &[
     ),
     // The plugins' host-side tests: the shared harness, and one crate per
     // plugin at `plugins/<plugin>/e2e` (see `PLUGIN_TESTS`).
-    ("plugin-e2e-support", &["test-support"]),
+    (
+        "plugin-e2e-support",
+        &[
+            "test-support",
+            // Dev-dependency: the contest-day test replays a scenario through
+            // the stress-test client against the in-process stack.
+            "stress-test",
+        ],
+    ),
     ("broccoli-compare", &[]),
     // Clients of the server's API.
     ("broccoli-cli-core", &["broccoli-api-types"]),

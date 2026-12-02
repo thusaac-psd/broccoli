@@ -3,7 +3,7 @@
 use chrono::Utc;
 use common::db::DatabaseConnection;
 use sea_orm::{ActiveModelTrait, ConnectionTrait, Set};
-use testcontainers::{ContainerAsync, ImageExt, runners::AsyncRunner};
+use testcontainers::{ContainerAsync, runners::AsyncRunner};
 use testcontainers_modules::postgres::Postgres;
 
 /// A throwaway Postgres 17 with the full schema (`database::init_db`), for
@@ -17,8 +17,7 @@ pub(crate) async fn postgres() -> (ContainerAsync<Postgres>, DatabaseConnection)
 /// [`postgres`], plus the database URL, for tests that open their own
 /// connections.
 pub(crate) async fn postgres_with_url() -> (ContainerAsync<Postgres>, DatabaseConnection, String) {
-    let container = Postgres::default()
-        .with_tag("17-alpine")
+    let container = common::test_util::postgres_image()
         .start()
         .await
         .expect("start postgres container");

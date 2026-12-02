@@ -50,10 +50,18 @@ many minutes before the contest ends. A submission made during that window
 shows as pending rather than its real verdict, until the board is revealed.
 In the submission list another team's frozen submission shows only when it
 was submitted: it reads as running, with no verdict or compile result, and a
-list filtered or sorted by status leaves it out. A team always sees its own
-results, and organizers always see the real board, frozen or not. Ranks on a
-frozen board come only from submissions made before the freeze, so a team's
-own results inside the window show on its row without moving its rank.
+list filtered or sorted by status leaves it out. A team always sees the
+verdicts of its own submissions in its submission list, and organizers always
+see the real board, frozen or not. On the frozen board a team's own row is
+frozen like every other, as on DOMjudge's team scoreboard: its submissions
+inside the window show as pending, and its solved count, penalty and rank all
+come from the submissions made before the freeze, so a row never shows a solve
+its rank does not count.
+
+While contestants read a frozen board, an organizer's standings page says
+since when, and its export button reads **Export live CSV**. That board and
+its export hold the live results, so do not project or publish them before
+the reveal.
 
 Freezing matters whatever `public_standings` says. With public standings off,
 a contestant sees only their own row while the contest runs, but once it ends

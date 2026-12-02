@@ -41,7 +41,8 @@ pub(crate) enum ResultShown {
     /// Its current judgement's attempt at its epoch finished, or its system
     /// error was confirmed.
     Judged,
-    /// An admin applied a judgement; `generation` is the submission's
+    /// A judgement was applied, by an admin or as a rejudge that replaces
+    /// the result once it is final; `generation` is the submission's
     /// `max_judge_epoch` that apply allocated, unique to that apply.
     Applied { generation: i32 },
 }
@@ -109,6 +110,22 @@ pub(crate) async fn fire_after_judging_hooks_for_detached_completion(
     completion: &DetachedSubmissionCompletion,
 ) {
     if !completion.fire_after_judging {
+        // A detached session that finished a rejudge replacing the
+        // submission's result once it is final applies it now.
+        match judging::apply_when_final(db, completion.judgement_id).await {
+            Ok(Some((submission_id, generation))) => {
+                fire_after_judging_hooks(
+                    db,
+                    hook_registry,
+                    owners,
+                    submission_id,
+                    ResultShown::Applied { generation },
+                )
+                .await;
+            }
+            Ok(None) => {}
+            Err(e) => common::db::log_failure("apply a finished rejudge", &e),
+        }
         return;
     }
 
@@ -276,7 +293,8 @@ pub(crate) async fn dispatch_judgement(state: AppState, claimed: ClaimedJudgemen
         submission,
         judgement,
     } = claimed;
-    // Hooks fire only for the judgement whose verdict is the submission's.
+    // Hooks fire only for the judgement whose verdict is the submission's;
+    // a replacement's fire when it is applied.
     let fire_after_judging = judgement.is_current;
     let judgement_ref = JudgementRef {
         submission_id: submission.id,
@@ -707,6 +725,24 @@ pub(crate) async fn dispatch_judgement(state: AppState, claimed: ClaimedJudgemen
                     ResultShown::Judged,
                 )
                 .await;
+            } else {
+                // A rejudge that replaces the submission's result once it is
+                // final takes over now; one the call left unfinished is taken
+                // over by the dispatcher's scan when it is.
+                match judging::apply_when_final(&db, judgement_id).await {
+                    Ok(Some((submission_id, generation))) => {
+                        fire_after_judging_hooks(
+                            &db,
+                            hook_registry,
+                            &owners,
+                            submission_id,
+                            ResultShown::Applied { generation },
+                        )
+                        .await;
+                    }
+                    Ok(None) => {}
+                    Err(e) => common::db::log_failure("apply a finished rejudge", &e),
+                }
             }
         }
         .instrument(span)

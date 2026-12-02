@@ -32,6 +32,11 @@
 'codelink-qualifier.table.status' = 'Qualification'
 'codelink-qualifier.table.credited' = 'Credited'
 'codelink-qualifier.table.time' = 'Qualification time'
+'codelink-qualifier.export.username' = 'Username'
+'codelink-qualifier.export.displayName' = 'Display name'
+'codelink-qualifier.export.qualificationTime' = 'Qualification time (s)'
+'codelink-qualifier.export.problemStatus' = '{label} status'
+'codelink-qualifier.export.problemTime' = '{label} time (s)'
 'codelink-qualifier.status.qualified' = "Direct qualifier"
 'codelink-qualifier.status.pending' = 'Awaiting judging'
 'codelink-qualifier.status.noVerdict' = 'No qualification verdict yet'

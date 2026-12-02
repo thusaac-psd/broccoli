@@ -1,0 +1,66 @@
+id = "sort"
+title = "Sort"
+generate = { count = 60, input = ["python3", "gen.py", "{index}"], answer = ["python3", "answer.py"] }
+
+[[solution]]
+id = "sort-ac-cpp"
+language = "cpp"
+files = [{ name = "solution.cpp", path = "ac.cpp" }]
+expected_status = "Judged"
+expected_verdict = "Accepted"
+weight = 25
+
+[[solution]]
+id = "sort-ac-py"
+language = "python3"
+files = [{ name = "solution.py", path = "ac.py" }]
+expected_status = "Judged"
+expected_verdict = "Accepted"
+weight = 15
+
+[[solution]]
+id = "sort-ac-java"
+language = "java"
+files = [{ name = "Main.java", path = "Main.java" }]
+expected_status = "Judged"
+expected_verdict = "Accepted"
+weight = 10
+
+[[solution]]
+id = "sort-wa"
+language = "cpp"
+files = [{ name = "solution.cpp", path = "descending.cpp" }]
+expected_status = "Judged"
+expected_verdict = "WrongAnswer"
+weight = 20
+
+[[solution]]
+id = "sort-tle"
+language = "cpp"
+files = [{ name = "solution.cpp", path = "bubble.cpp" }]
+expected_status = "Judged"
+expected_verdict = "TimeLimitExceeded"
+weight = 10
+
+[[solution]]
+id = "sort-re-cpp"
+language = "cpp"
+files = [{ name = "solution.cpp", path = "../common/crash.cpp" }]
+expected_status = "Judged"
+expected_verdict = "RuntimeError"
+weight = 5
+
+[[solution]]
+id = "sort-re-py"
+language = "python3"
+files = [{ name = "solution.py", path = "../common/crash.py" }]
+expected_status = "Judged"
+expected_verdict = "RuntimeError"
+weight = 5
+
+[[solution]]
+id = "sort-ce"
+language = "cpp"
+files = [{ name = "solution.cpp", path = "../common/syntax.cpp" }]
+expected_status = "CompilationError"
+weight = 10

@@ -242,12 +242,12 @@ pub fn init_host_functions(deps: HostFunctionDeps) -> HostFunctionRegistry {
         &mut hr,
         &sql::PluginSql {
             pools: deps.system.plugin_sql.clone(),
-            registry: deps
-                .plugin_manager
-                .get()
-                .expect("the manager registers its host functions while it is alive")
-                .get_registry()
-                .clone(),
+            registry: plugin_core::registry::RegistryRef::new(
+                deps.plugin_manager
+                    .get()
+                    .expect("the manager registers its host functions while it is alive")
+                    .get_registry(),
+            ),
         },
     );
     register_submission_functions(&mut hr, host_db);
@@ -596,12 +596,12 @@ fn register_config_functions(
     host_db: &DatabaseConnection,
 ) {
     let db = host_db.clone();
-    let registry = deps
-        .plugin_manager
-        .get()
-        .expect("the manager registers its host functions while it is alive")
-        .get_registry()
-        .clone();
+    let registry = plugin_core::registry::RegistryRef::new(
+        deps.plugin_manager
+            .get()
+            .expect("the manager registers its host functions while it is alive")
+            .get_registry(),
+    );
     let cache = deps.system.plugin_config_cache.clone();
     hr.register("config:read", move |plugin_id| {
         config::create_config_get_function(

@@ -4,6 +4,9 @@
 
 # Communication config refusals (validate)
 'communication-evaluator.config.managerFilenameTaken' = '已有名为“{filename}”的交互器源文件。'
+'communication-evaluator.config.noManager' = '题目尚无管理程序：请在其交互通信设置中上传管理程序源文件。'
+'communication-evaluator.config.managerLanguageUnresolved' = '管理程序无法按“{language}”编译：请为其源文件选择评测机提供的语言。'
+'communication-evaluator.config.testlibOneProcess' = 'testlib 交互器只与一个选手交互：请将选手进程数设为 1。'
 
 # Config schema text
 'config.communication-evaluator.communication.title' = '交互通信'
@@ -14,6 +17,10 @@
 'config.communication-evaluator.communication.communication_mode.description' = 'redirect：选手使用标准输入输出（FIFO 被重定向）。fifo_args：选手以命令行参数接收 FIFO 路径。'
 'config.communication-evaluator.communication.communication_mode.options.redirect' = '标准输入输出'
 'config.communication-evaluator.communication.communication_mode.options.fifo_args' = '以参数传入 FIFO 路径'
+'config.communication-evaluator.communication.manager_protocol.title' = '管理程序协议'
+'config.communication-evaluator.communication.manager_protocol.description' = 'cms：管理程序从标准输入读取测试数据，以命令行参数接收各选手的 FIFO，在标准输出第一行输出得分（0 到 1），在标准错误输出信息。testlib：管理程序为 testlib 交互器（registerInteraction），只对应一个选手，以 `interactor input.txt tout.txt` 运行，通过自身的标准输入输出与选手交互，并以退出码给出结果。'
+'config.communication-evaluator.communication.manager_protocol.options.cms' = 'CMS 管理程序'
+'config.communication-evaluator.communication.manager_protocol.options.testlib' = 'testlib 交互器'
 'config.communication-evaluator.communication.manager_language.title' = '管理程序语言'
 'config.communication-evaluator.communication.manager_language.description' = '编译管理程序源代码所用的语言 ID（例如 cpp）'
 'config.communication-evaluator.communication.manager_sources.title' = '管理程序源文件'
@@ -23,7 +30,7 @@
 'config.communication-evaluator.communication.manager_sources.hash.title' = '内容哈希'
 'config.communication-evaluator.communication.manager_sources.hash.description' = '该文件在二进制存储中的 SHA-256 内容哈希'
 'config.communication-evaluator.communication.manager_time_limit_s.title' = '管理程序时间限制（秒）'
-'config.communication-evaluator.communication.manager_time_limit_s.description' = '管理程序进程的最长墙钟时间'
+'config.communication-evaluator.communication.manager_time_limit_s.description' = '管理程序可使用的 CPU 时间。其墙钟时间为该值乘以沙箱的执行墙钟时间倍数，并且总是长于任何选手可运行的时间。'
 'config.communication-evaluator.communication.manager_time_limit_s.unit' = '秒'
 'config.communication-evaluator.communication.manager_memory_limit_kb.title' = '管理程序内存限制（KB）'
 'config.communication-evaluator.communication.manager_memory_limit_kb.description' = '管理程序进程的最大内存'

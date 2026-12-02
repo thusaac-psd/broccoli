@@ -455,7 +455,8 @@ impl Burst {
                     });
                 }
             };
-            let problem_req = build_create_problem_request(scenario, &practice_type, &problem_type);
+            let problem_req =
+                build_create_problem_request(scenario.problem, &practice_type, &problem_type);
             let problem = match client.create_problem(&problem_req).await {
                 Ok(p) => p,
                 Err(e) => {
@@ -478,8 +479,12 @@ impl Burst {
             let testcase_score = (100 / testcase_count as i32).max(1);
             for case_idx in 0..testcase_count {
                 let tc_req = CreateTestCaseRequest {
-                    input: scenario.test_input.to_string(),
-                    expected_output: scenario.test_expected_output.to_string(),
+                    input: scenario.tests()[case_idx % scenario.tests().len()]
+                        .input
+                        .to_string(),
+                    expected_output: scenario.tests()[case_idx % scenario.tests().len()]
+                        .expected_output
+                        .to_string(),
                     score: testcase_score,
                     is_sample: false,
                     position: None,

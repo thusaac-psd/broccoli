@@ -17,6 +17,12 @@ scoreboardChecks({
   plugin: 'icpc',
   board: `${ICPC}/standings`,
   live: STANDINGS,
+  // Real values in their own columns: username and display name apart,
+  // numbers as numbers, each problem's attempts and solve time.
+  exported: [
+    'Rank,Username,Display name,Solved,Penalty,A attempts,A time (min),B attempts,B time (min),C attempts,C time (min)',
+    '1,alice,Alice,1,23,2,3,3,,1,',
+  ],
 });
 
 for (const viewer of ['admin', 'contestant'] as const) {

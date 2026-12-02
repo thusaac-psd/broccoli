@@ -2780,6 +2780,93 @@ mod bulk_add_participants {
         assert_eq!(res.body["code"], "VALIDATION_ERROR");
     }
 
+    /// A contest's roster arrives as one CSV of a few thousand usernames. It
+    /// enrolls in one request: the known users are added, the ones already
+    /// enrolled are reported as such, and each unknown username is reported
+    /// in the roster's order without failing the rest.
+    #[tokio::test]
+    async fn enrolls_a_5000_row_roster_in_one_request_and_reports_unknown_usernames() {
+        use sea_orm::ConnectionTrait;
+
+        let app = TestApp::spawn().await;
+        let admin = app
+            .create_user_with_role("admin_bap_roster", "pass1234", "admin")
+            .await;
+        let cid = app
+            .create_contest(&admin, "Roster Contest", true, false)
+            .await;
+
+        // 4,990 accounts exist; every 500th roster row names none.
+        app.db
+            .execute_unprepared(
+                "INSERT INTO \"user\" (username, display_name, credentials_changed_at) \
+                 SELECT 'roster_' || g, 'Team ' || g, now() \
+                 FROM generate_series(1, 5000) g WHERE g % 500 <> 0",
+            )
+            .await
+            .expect("insert roster accounts");
+        let usernames: Vec<String> = (1..=5000).map(|g| format!("roster_{g}")).collect();
+        let unknown: Vec<String> = (1..=5000)
+            .filter(|g| g % 500 == 0)
+            .map(|g| format!("roster_{g}"))
+            .collect();
+
+        // Ten are enrolled already.
+        let first = app
+            .post_with_token(
+                &routes::contest_participants_bulk(cid),
+                &json!({"usernames": usernames[..10]}),
+                &admin,
+            )
+            .await;
+        assert_eq!(first.status, 200, "{}", first.text);
+
+        let res = app
+            .post_with_token(
+                &routes::contest_participants_bulk(cid),
+                &json!({"usernames": usernames}),
+                &admin,
+            )
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        assert_eq!(res.body["added"].as_array().unwrap().len(), 4980);
+        assert_eq!(res.body["already_enrolled"].as_array().unwrap().len(), 10);
+        assert_eq!(res.body["not_found"], json!(unknown));
+
+        let enrolled: i64 = app
+            .db
+            .query_one_raw(sea_orm::Statement::from_string(
+                sea_orm::DatabaseBackend::Postgres,
+                format!("SELECT count(*) AS n FROM contest_user WHERE contest_id = {cid}"),
+            ))
+            .await
+            .expect("count enrolled")
+            .expect("a row")
+            .try_get("", "n")
+            .expect("n");
+        assert_eq!(enrolled, 4990);
+    }
+
+    #[tokio::test]
+    async fn rejects_more_usernames_than_one_roster_holds() {
+        let app = TestApp::spawn().await;
+        let admin = app
+            .create_user_with_role("admin_bap_toomany", "pass1234", "admin")
+            .await;
+        let cid = app
+            .create_contest(&admin, "Roster Contest", true, false)
+            .await;
+        let usernames: Vec<String> = (0..=10_000).map(|g| format!("u{g}")).collect();
+        let res = app
+            .post_with_token(
+                &routes::contest_participants_bulk(cid),
+                &json!({"usernames": usernames}),
+                &admin,
+            )
+            .await;
+        assert_eq!(res.status, 400, "{}", res.text);
+    }
+
     #[tokio::test]
     async fn contestant_cannot_bulk_add_participants() {
         let app = TestApp::spawn().await;

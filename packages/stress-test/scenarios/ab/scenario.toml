@@ -1,13 +1,14 @@
-# The A+B workload: one problem per case, each judged once for correctness and
-# then submitted in proportion to its `load_weight` under load. A scenario is
-# data: `broccoli-stress-test --scenario <dir>` runs any directory holding a
-# `scenario.toml` like this one, and this one is built into the binary as the
-# set it runs by default.
+# The A+B workload: three problems and their solutions, each solution judged
+# once for correctness and then submitted in proportion to its `weight` under
+# load. A scenario is data: `broccoli-stress-test --scenario <dir>` runs any
+# directory holding a `scenario.toml` (see ../../README.md for the format), and
+# this one is built into the binary as the scenario it runs by default.
 #
-# The identifiers are the server's: `problem_type`, a case's `language` and
-# `checker_format` must be ones its plugins register. The contest type is the
-# run's `--contest-type`, this file's `contest_type`, or else the first
-# contest type the server's registries list as judging practice.
+# The identifiers are the server's: `problem_type`, a solution's `language`
+# and a problem's `checker_format` must be ones its plugins register. The
+# contest type is the run's `--contest-type`, this file's `contest_type`, or
+# else the first contest type the server's registries list as judging
+# practice.
 
 problem_type = "batch"
 
@@ -23,77 +24,60 @@ time_limit_ms = 1000
 # tight under concurrent execution (spurious SIGSEGV-at-entry RuntimeErrors).
 memory_limit_kb = 262144
 checker_format = "exact"
-input = "1 2\n"
-expected_output = "3\n"
 
-[[case]]
+[[problem]]
+id = "ab"
+title = "A+B"
+test = [{ input = "1 2\n", output = "3\n" }]
+
+[[problem.solution]]
 id = "ab-cpp-ac"
 language = "cpp"
 files = [{ name = "solution.cpp", path = "solutions/ab_cpp_ac.cpp" }]
 expected_status = "Judged"
 expected_verdict = "Accepted"
-load_weight = 175
+weight = 175
 
-[[case]]
+[[problem.solution]]
 id = "ab-py-ac"
 language = "python3"
 files = [{ name = "solution.py", path = "solutions/ab_py_ac.py" }]
 expected_status = "Judged"
 expected_verdict = "Accepted"
-load_weight = 175
+weight = 175
 
-[[case]]
+[[problem.solution]]
 id = "ab-cpp-wa"
 language = "cpp"
 files = [{ name = "solution.cpp", path = "solutions/ab_cpp_wa.cpp" }]
 expected_status = "Judged"
 expected_verdict = "WrongAnswer"
-load_weight = 100
+weight = 100
 
-[[case]]
+[[problem.solution]]
 id = "ab-cpp-tle"
 language = "cpp"
 files = [{ name = "solution.cpp", path = "solutions/ab_cpp_tle.cpp" }]
 expected_status = "Judged"
 expected_verdict = "TimeLimitExceeded"
-load_weight = 100
+weight = 100
 
-[[case]]
-id = "ab-cpp-mle"
-language = "cpp"
-files = [{ name = "solution.cpp", path = "solutions/ab_cpp_mle.cpp" }]
-time_limit_ms = 5000
-memory_limit_kb = 65536
-expected_status = "Judged"
-expected_verdict = "MemoryLimitExceeded"
-load_weight = 50
-
-[[case]]
+[[problem.solution]]
 id = "ab-cpp-re"
 language = "cpp"
 files = [{ name = "solution.cpp", path = "solutions/ab_cpp_re.cpp" }]
 expected_status = "Judged"
 expected_verdict = "RuntimeError"
-load_weight = 50
+weight = 50
 
 # A compile error costs no judging, so it stays out of the load mix.
-[[case]]
+[[problem.solution]]
 id = "ab-cpp-ce"
 language = "cpp"
 files = [{ name = "solution.cpp", path = "solutions/ab_cpp_ce.cpp" }]
 expected_status = "CompilationError"
 
-[[case]]
-id = "ab-cpp-igncase"
-language = "cpp"
-files = [{ name = "solution.cpp", path = "solutions/ab_cpp_igncase.cpp" }]
-checker_format = "tokens-case-insensitive"
-expected_output = "YES\n"
-expected_status = "Judged"
-expected_verdict = "Accepted"
-load_weight = 175
-
-[[case]]
+[[problem.solution]]
 id = "ab-cpp-multi"
 language = "cpp"
 files = [
@@ -102,4 +86,43 @@ files = [
 ]
 expected_status = "Judged"
 expected_verdict = "Accepted"
-load_weight = 175
+weight = 175
+
+# A memory limit low enough to exceed, with time to reach it.
+[[problem]]
+id = "ab-mle"
+title = "A+B (low memory)"
+time_limit_ms = 5000
+memory_limit_kb = 65536
+test = [{ input = "1 2\n", output = "3\n" }]
+
+[[problem.solution]]
+id = "ab-cpp-mle"
+language = "cpp"
+files = [{ name = "solution.cpp", path = "solutions/ab_cpp_mle.cpp" }]
+expected_status = "Judged"
+expected_verdict = "MemoryLimitExceeded"
+weight = 50
+
+[[problem]]
+id = "ab-igncase"
+title = "A+B (any case)"
+checker_format = "tokens-case-insensitive"
+test = [{ input = "1 2\n", output = "YES\n" }]
+
+[[problem.solution]]
+id = "ab-cpp-igncase"
+language = "cpp"
+files = [{ name = "solution.cpp", path = "solutions/ab_cpp_igncase.cpp" }]
+expected_status = "Judged"
+expected_verdict = "Accepted"
+weight = 175
+
+# What `--contest-id` submits to a problem of that contest: a program printing
+# the problem's first sample answer, judged only for finishing and judging the
+# same way every time. A problem whose checker format is not listed here (one
+# that does more than compare the output) is skipped.
+[echo]
+language = "python3"
+file = { name = "main.py", path = "echo.py" }
+checker_formats = ["exact", "lines", "tokens", "tokens-case-insensitive", "tokens-float"]

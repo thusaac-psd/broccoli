@@ -5,7 +5,7 @@ use tracing::{info, warn};
 
 use crate::bootstrap::BootstrapState;
 use crate::client::Client;
-use crate::dto::{CreateSubmissionRequest, SubmissionFileDto, SubmissionStatus, Verdict};
+use crate::dto::SubmissionStatus;
 use crate::events::{Event, Phase};
 use crate::scenarios::Scenario;
 
@@ -95,7 +95,7 @@ async fn run_scenario(
         }
     };
 
-    let req = build_submission_request(scenario, &state.contest_type);
+    let req = scenario.submission_request(&state.contest_type);
 
     let submitted = match client
         .create_contest_submission(state.contest_id, problem_id, &req)
@@ -128,7 +128,7 @@ async fn run_scenario(
                 .as_ref()
                 .and_then(|r| r.verdict.as_ref())
                 .cloned();
-            let ok = scenario_passes(scenario, actual_status, actual_verdict.as_ref());
+            let ok = scenario.passes(actual_status, actual_verdict.as_ref());
 
             if !ok {
                 warn!(
@@ -174,43 +174,10 @@ async fn run_scenario(
     }
 }
 
-fn build_submission_request(scenario: &Scenario, contest_type: &str) -> CreateSubmissionRequest {
-    let files = scenario
-        .files
-        .iter()
-        .map(|(filename, content)| SubmissionFileDto {
-            filename: (*filename).to_string(),
-            content: (*content).to_string(),
-        })
-        .collect();
-
-    CreateSubmissionRequest {
-        files,
-        language: scenario.language.to_string(),
-        contest_type: Some(contest_type.to_string()),
-    }
-}
-
-fn scenario_passes(
-    scenario: &Scenario,
-    actual_status: SubmissionStatus,
-    actual_verdict: Option<&Verdict>,
-) -> bool {
-    if actual_status == SubmissionStatus::SystemError {
-        return false;
-    }
-    if actual_status != scenario.expected_status {
-        return false;
-    }
-    if actual_status == SubmissionStatus::Judged {
-        return actual_verdict == scenario.expected_verdict.as_ref();
-    }
-    true
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::dto::Verdict;
 
     use crate::scenarios::builtin_scenarios;
     use crate::test_support::*;

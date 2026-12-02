@@ -367,6 +367,7 @@ fn java_uses_glob_output() {
         result.run.command,
         vec!["java", "-XX:ActiveProcessorCount=1", "-cp", ".", "Solver"]
     );
+    assert_eq!(compile.min_process_limit, Some(64));
 }
 
 #[test]
@@ -472,6 +473,7 @@ fn kotlin_builds_a_self_contained_jar_and_runs_it_on_the_jvm() {
         ]
     );
     assert_eq!(result.run.min_process_limit, Some(64));
+    assert_eq!(compile.min_process_limit, Some(64));
 }
 
 // Rust
@@ -489,7 +491,7 @@ fn rust_compiles_the_crate_root_only() {
 
 // Go
 #[test]
-fn go_builds_with_a_sandbox_cache_and_one_scheduler_thread() {
+fn go_builds_with_a_sandbox_cache_no_cgo_and_one_scheduler_thread() {
     let result = resolve_default("go", vec!["solution.go", "grader.go"]);
     let compile = result.compile.unwrap();
     assert_eq!(
@@ -497,6 +499,7 @@ fn go_builds_with_a_sandbox_cache_and_one_scheduler_thread() {
         vec![
             "/usr/bin/env",
             "GOCACHE=/tmp/go-build",
+            "CGO_ENABLED=0",
             "GOMAXPROCS=1",
             "/usr/bin/go",
             "build",
@@ -511,6 +514,7 @@ fn go_builds_with_a_sandbox_cache_and_one_scheduler_thread() {
         vec!["/usr/bin/env", "GOMAXPROCS=1", "./solution"]
     );
     assert_eq!(result.run.min_process_limit, Some(16));
+    assert_eq!(compile.min_process_limit, Some(128));
 }
 
 // Pascal
@@ -531,7 +535,15 @@ fn pascal_compiles_with_fpc() {
 fn javascript_runs_on_node_with_its_thread_floor() {
     let result = resolve_default("javascript", vec!["solution.js"]);
     assert!(result.compile.is_none());
-    assert_eq!(result.run.command, vec!["/usr/bin/node", "solution.js"]);
+    let [node, flag, prelude, program] = result.run.command.as_slice() else {
+        panic!("{:?}", result.run.command);
+    };
+    assert_eq!((node.as_str(), flag.as_str()), ("/usr/bin/node", "-e"));
+    assert_eq!(program, "solution.js");
+    // The prelude makes stdout's writes block, then runs the program as the
+    // main module.
+    assert!(prelude.contains("setBlocking(true)"), "{prelude}");
+    assert!(prelude.contains("runMain()"), "{prelude}");
     assert_eq!(result.run.min_process_limit, Some(16));
 }
 
@@ -605,4 +617,368 @@ mod compilation_config {
         let host = Host::mock();
         assert!(load_lang_config(&host, "cobol", Some(7), None).is_err());
     }
+}
+
+/// Whether a failed compile of `language`, with its default toolchain, that
+/// printed `output` reads as its toolchain failing to start: a candidate the
+/// worker then confirms with the language's probe.
+fn reads_as_failure_to_start(language: &str, file: &str, output: &str) -> bool {
+    let resolved = resolve_default(language, vec![file]);
+    let signs = resolved.compile.expect("a compiled language").start_failure;
+    signs.read_as_failure_to_start(output).unwrap()
+}
+
+/// Each toolchain's own failure to start, as it prints it, reads so.
+#[test]
+fn a_toolchain_refused_a_thread_or_a_process_reads_so() {
+    for (language, file, output) in [
+        (
+            "cpp",
+            "main.cpp",
+            "g++: fatal error: cannot fork: Resource temporarily unavailable\ncompilation terminated.",
+        ),
+        (
+            "cpp",
+            "main.cpp",
+            "g++: fatal error: cannot execute 'cc1plus': vfork: Resource temporarily unavailable\ncompilation terminated.",
+        ),
+        (
+            "c",
+            "main.c",
+            "gcc: fatal error: vfork: Resource temporarily unavailable",
+        ),
+        (
+            "c",
+            "main.c",
+            "gcc: fatal error: cannot execute 'cc1': posix_spawn: Resource temporarily unavailable\ncompilation terminated.",
+        ),
+        // javac under an N=96, CONC=48 Java burst, verbatim.
+        (
+            "java",
+            "Main.java",
+            "[0.028s][warning][os,thread] Failed to start thread \"Unknown thread\" - pthread_create failed (EAGAIN) for attributes: stacksize: 1024k, guardsize: 0k, detached.\nError occurred during initialization of VM\njava.lang.OutOfMemoryError: unable to create native thread: possibly out of memory or process/resource limits reached",
+        ),
+        (
+            "cpp",
+            "main.cpp",
+            "collect2: fatal error: vfork: Resource temporarily unavailable\ncompilation terminated.",
+        ),
+        (
+            "java",
+            "Main.java",
+            "[0.028s][warning][os,thread] Failed to start thread \"Unknown thread\" - pthread_create failed (EAGAIN) for attributes: stacksize: 1024k, guardsize: 0k, detached.\n#\n# There is insufficient memory for the Java Runtime Environment to continue.\n# Cannot create worker GC thread. Out of system resources.",
+        ),
+        (
+            "java",
+            "Main.java",
+            "Error occurred during initialization of VM\njava.lang.OutOfMemoryError: unable to create native thread: possibly out of memory or process/resource limits reached",
+        ),
+        (
+            "kotlin",
+            "solution.kt",
+            "Exception in thread \"main\" java.lang.OutOfMemoryError: unable to create native thread: possibly out of memory or process/resource limits reached\n\tat java.base/java.lang.Thread.start0(Native Method)",
+        ),
+        (
+            "go",
+            "solution.go",
+            "# command-line-arguments\nruntime: failed to create new OS thread (have 2 already; errno=11)\nruntime: may need to increase max user processes (ulimit -u)\nfatal error: newosproc\n\ngoroutine 1 [running]:\n\t/usr/lib/go-1.13/src/runtime/proc.go:166 +0x121\ngo tool compile: exit status 2",
+        ),
+        (
+            "go",
+            "solution.go",
+            "runtime: failed to create new OS thread (have 2 already; errno=11)\nfatal error: newosproc",
+        ),
+        (
+            "go",
+            "solution.go",
+            "go build: fork/exec /usr/lib/go-1.13/pkg/tool/linux_amd64/compile: resource temporarily unavailable",
+        ),
+        (
+            "go",
+            "solution.go",
+            "# command-line-arguments\nfork/exec /usr/lib/go-1.13/pkg/tool/linux_amd64/link: resource temporarily unavailable",
+        ),
+        (
+            "go",
+            "solution.go",
+            "# command-line-arguments\nruntime: failed to create new OS thread (have 2 already; errno=11)\nruntime: may need to increase max user processes (ulimit -u)\nfatal error: newosproc\n\nruntime stack:\nruntime.throw(0x9a6a1d, 0x9)\n\t/usr/lib/go-1.13/src/runtime/panic.go:774 +0x72\nruntime.newosproc(0xc000058000)\n\t/usr/lib/go-1.13/src/runtime/os_linux.go:166 +0x1c1\nruntime.mstart()\n\t/usr/lib/go-1.13/src/runtime/proc.go:1097\n\ngoroutine 1 [running]:\nruntime.systemstack_switch()\n\t/usr/lib/go-1.13/src/runtime/asm_amd64.s:330 fp=0xc0000447a0 sp=0xc000044798 pc=0x457170\nruntime.main()\n\t/usr/lib/go-1.13/src/runtime/proc.go:130 +0x67 fp=0xc0000447e0 sp=0xc0000447a0 pc=0x42c1a7\n\ngoroutine 2 [force gc (idle)]:\nruntime.gopark({0x9c5e68?, 0xd22590?}, 0x0?, 0x11, 0x14, 0x1)\ncmd/compile/internal/ssagen.(*state).stmt(...)\ncreated by runtime.init.6 in goroutine 1\n\t/usr/lib/go-1.13/src/runtime/proc.go:242 +0x35\ngo tool compile: exit status 2",
+        ),
+        (
+            "rust",
+            "solution.rs",
+            "thread 'rustc' panicked at library/std/src/thread/mod.rs:722:29:\nfailed to spawn thread: Os { code: 11, kind: WouldBlock, message: \"Resource temporarily unavailable\" }",
+        ),
+        (
+            "rust",
+            "solution.rs",
+            "thread 'main' panicked at 'failed to spawn thread: Os { code: 11, kind: WouldBlock, message: \"Resource temporarily unavailable\" }', library/std/src/thread/mod.rs:686:29",
+        ),
+    ] {
+        assert!(
+            reads_as_failure_to_start(language, file, output),
+            "{language}: {output}"
+        );
+    }
+}
+
+/// What a source makes its compiler print, however it spells a toolchain's
+/// failure, never reads as one: the compile error stands.
+#[test]
+fn a_source_that_prints_a_toolchain_failure_is_a_compile_error() {
+    for (language, file, output) in [
+        // static_assert(0, "x\n\x45rror occurred during initialization of VM");
+        (
+            "cpp",
+            "main.cpp",
+            "main.cpp: In function 'int main()':\nmain.cpp:1:13: error: static assertion failed: x\nError occurred during initialization of VM\n    1 | int main(){ static_assert(0, \"x\\n\\x45rror occurred during initialization of VM\"); }\n      |             ^~~~~~~~~~~~~",
+        ),
+        // static_assert(0, "x\n" "Err" "or occurred during initialization of VM");
+        (
+            "cpp",
+            "main.cpp",
+            "main.cpp: In function 'int main()':\nmain.cpp:1:13: error: static assertion failed: x\nError occurred during initialization of VM",
+        ),
+        // static_assert(0, "\ng++: fatal error: cannot fork");
+        (
+            "cpp",
+            "main.cpp",
+            "main.cpp:1:1: error: static assertion failed: \ng++: fatal error: cannot fork",
+        ),
+        // _Static_assert(0, "\ngcc: fatal error: vfork: x");
+        (
+            "c",
+            "main.c",
+            "main.c:1:1: error: static assertion failed: \"\\ngcc: fatal error: vfork: x\"",
+        ),
+        // #pragma message "\ng++: fatal error: cannot fork"
+        (
+            "cpp",
+            "main.cpp",
+            "main.cpp:1:9: note: '#pragma message: \ng++: fatal error: cannot fork'\n    1 | #pragma message \"\\ng++: fatal error: cannot fork\"\n      |         ^~~~~~~\n/usr/bin/ld: cannot find main",
+        ),
+        (
+            "cpp",
+            "main.cpp",
+            "main.cpp:1:2: error: #error g++: fatal error: cannot execute cc1",
+        ),
+        // #line 1 "g++: fatal error: cannot execute 'cc1plus': execvp: Resource temporarily unavailable"
+        (
+            "cpp",
+            "main.cpp",
+            "g++: fatal error: cannot execute 'cc1plus': execvp: Resource temporarily unavailable: In function 'int main()':\ng++: fatal error: cannot execute 'cc1plus': execvp: Resource temporarily unavailable:1:9: error: 'x' was not declared in this scope",
+        ),
+        // #line 1 "g++: fatal error: cannot execute cc1plus"
+        (
+            "cpp",
+            "main.cpp",
+            "g++: fatal error: cannot execute cc1plus:1:9: error: expected ';' before '}' token",
+        ),
+        // #line 1 "g++: fatal error: cannot execute 'cc1plus': execvp"
+        // #error : Resource temporarily unavailable
+        (
+            "cpp",
+            "main.cpp",
+            "g++: fatal error: cannot execute 'cc1plus': execvp:1:2: error: #error : Resource temporarily unavailable",
+        ),
+        // #line 1 "g++: fatal error: cannot fork: Resource temporarily unavailable\ncompilation terminated."
+        (
+            "cpp",
+            "main.cpp",
+            "g++: fatal error: cannot fork: Resource temporarily unavailable\ncompilation terminated.:1:2: error: #error x",
+        ),
+        // //line runtime: failed to create new OS thread (have 2 already; errno=11):1
+        (
+            "go",
+            "solution.go",
+            "# command-line-arguments\nruntime: failed to create new OS thread (have 2 already; errno=11):1:9: undefined: x",
+        ),
+        // //line runtime: failed to create new OS thread:1
+        (
+            "go",
+            "solution.go",
+            "# command-line-arguments\nruntime: failed to create new OS thread:1:9: undefined: x",
+        ),
+        // #[link(name = "x\ng++: fatal error: cannot execute cc1")]
+        (
+            "rust",
+            "solution.rs",
+            "error: linking with `cc` failed: exit status: 1\n  |\n  = note: LC_ALL=\"C\" \"cc\" \"-m64\" \"solution.o\" \"-l\" \"x\ng++: fatal error: cannot execute cc1\" \"-o\" \"solution\"\n  = note: /usr/bin/ld: cannot find -lx\n          collect2: error: ld returned 1 exit status",
+        ),
+        // compile_error!("could not exec the linker `cc`");
+        (
+            "rust",
+            "solution.rs",
+            "error: could not exec the linker `cc`\n --> solution.rs:1:1\n  |\n1 | compile_error!(\"could not exec the linker `cc`\");",
+        ),
+        // @Deprecated(message = "\nError occurred during initialization of VM")
+        (
+            "kotlin",
+            "solution.kt",
+            "solution.kt:4:5: warning: 'f(): Unit' is deprecated. \nError occurred during initialization of VM\nsolution.kt:5:1: error: expecting a top level declaration",
+        ),
+        (
+            "java",
+            "Main.java",
+            "Main.java:3: error: not a statement\nError occurred during initialization of VM\n^",
+        ),
+        (
+            "go",
+            "solution.go",
+            "# command-line-arguments\n./solution.go:3:8: package failed to create new os thread is not in std",
+        ),
+        // #line 0 "g++"
+        // #include "cannot execute 'cc1plus': execvp"
+        (
+            "cpp",
+            "main.cpp",
+            "g++: fatal error: cannot execute 'cc1plus': execvp: No such file or directory\ncompilation terminated.",
+        ),
+        // A cgo preamble with
+        // #line 0 "\nruntime: failed to create new OS thread (have 2 already; errno=11)\nfoo("
+        // #error )
+        (
+            "go",
+            "solution.go",
+            "# command-line-arguments\n\nruntime: failed to create new OS thread (have 2 already; errno=11)\nfoo(: error: #error )",
+        ),
+        (
+            "go",
+            "solution.go",
+            "runtime: failed to create new OS thread (have 2 already; errno=11)\ngoroutine 1 [x]: y\nmain.f(x)",
+        ),
+        // A JVM that fails after javac had already spoken reads as the
+        // compile error it then is.
+        (
+            "java",
+            "Main.java",
+            "Note: Main.java uses unchecked or unsafe operations.\nError occurred during initialization of VM",
+        ),
+    ] {
+        assert!(
+            !reads_as_failure_to_start(language, file, output),
+            "{language}: {output}"
+        );
+    }
+}
+
+/// A toolchain's signs are its own: another language's failure in words is
+/// a compile error.
+#[test]
+fn a_sign_counts_only_for_its_own_toolchain() {
+    for (language, file, output) in [
+        (
+            "cpp",
+            "main.cpp",
+            "Error occurred during initialization of VM",
+        ),
+        ("java", "Main.java", "g++: fatal error: cannot fork"),
+        (
+            "rust",
+            "solution.rs",
+            "runtime: failed to create new OS thread",
+        ),
+        ("go", "solution.go", "error: could not exec the linker `cc`"),
+    ] {
+        assert!(
+            !reads_as_failure_to_start(language, file, output),
+            "{language}: {output}"
+        );
+    }
+}
+
+/// A driver prints its failures under the name it was started by.
+#[test]
+fn a_driver_sign_follows_the_configured_compiler() {
+    let resolved = resolve_cpp(
+        &req("cpp", vec!["main.cpp"]),
+        None,
+        "/opt/gcc-13/bin/g++-13",
+        &[],
+        &[],
+    );
+    let signs = resolved.compile.unwrap().start_failure;
+    assert!(
+        signs
+            .signs
+            .iter()
+            .any(|sign| sign.starts_with("g++-13: fatal error: ")),
+        "{signs:?}"
+    );
+    assert!(
+        signs
+            .read_as_failure_to_start(
+                "g++-13: fatal error: cannot fork: Resource temporarily unavailable"
+            )
+            .unwrap()
+    );
+}
+
+/// Every pattern each language declares parses, and its preamble and
+/// trailers are pinned to their shapes.
+#[test]
+fn every_language_declares_signs_that_parse() {
+    for language in resolve::LANGUAGES {
+        let file = language.default_filename;
+        let resolved = resolve_default(language.id, vec![file]);
+        if let Some(compile) = resolved.compile {
+            let errors = compile.start_failure.pattern_errors();
+            assert!(errors.is_empty(), "{}: {errors:?}", language.id);
+        }
+    }
+}
+
+/// A language that declares signs declares the probe that confirms them:
+/// its own trivial source, compiled with the same compiler and flags as a
+/// submission, into files of its own.
+#[test]
+fn every_language_with_signs_declares_a_probe_compiled_like_a_submission() {
+    for language in resolve::LANGUAGES {
+        let resolved = resolve_default(language.id, vec![language.default_filename]);
+        let Some(compile) = resolved.compile else {
+            continue;
+        };
+        let signs = &compile.start_failure;
+        if signs.signs.is_empty() {
+            assert_eq!(signs.probe, None, "{}", language.id);
+            continue;
+        }
+        let probe = signs
+            .probe
+            .as_ref()
+            .unwrap_or_else(|| panic!("{}", language.id));
+        let [file] = probe.files.as_slice() else {
+            panic!("{}: {:?}", language.id, probe.files);
+        };
+        assert!(!file.content.is_empty(), "{}", language.id);
+        assert_ne!(file.filename, language.default_filename, "{}", language.id);
+        let as_submission: Vec<String> = compile
+            .command
+            .iter()
+            .map(|arg| {
+                arg.replace("solution", "start_probe")
+                    .replace("Main", "StartProbe")
+            })
+            .collect();
+        assert_eq!(probe.command, as_submission, "{}", language.id);
+    }
+
+    let resolved = resolve_cpp(
+        &req("cpp", vec!["main.cpp"]),
+        None,
+        "/opt/gcc-13/bin/g++-13",
+        &["-O2".to_string()],
+        &["-DLOCAL_JUDGE".to_string()],
+    );
+    let probe = resolved.compile.unwrap().start_failure.probe.unwrap();
+    assert_eq!(
+        probe.command,
+        [
+            "/opt/gcc-13/bin/g++-13",
+            "-O2",
+            "-DLOCAL_JUDGE",
+            "./start_probe.cpp",
+            "-o",
+            "start_probe"
+        ]
+    );
 }
