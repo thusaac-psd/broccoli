@@ -45,6 +45,9 @@ permissions! {
     CONTEST_MANAGE => "contest:manage",
     /// Delete contests.
     CONTEST_DELETE => "contest:delete",
+    /// Export whole contests as archives: every contestant's code and
+    /// account details included.
+    CONTEST_EXPORT => "contest:export",
     /// Manage users.
     USER_MANAGE => "user:manage",
     /// Manage roles and their permission grants.

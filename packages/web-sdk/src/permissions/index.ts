@@ -10,6 +10,7 @@ export const PROBLEM_DELETE = 'problem:delete';
 export const CONTEST_CREATE = 'contest:create';
 export const CONTEST_MANAGE = 'contest:manage';
 export const CONTEST_DELETE = 'contest:delete';
+export const CONTEST_EXPORT = 'contest:export';
 export const USER_MANAGE = 'user:manage';
 export const ROLE_MANAGE = 'role:manage';
 export const PLUGIN_MANAGE = 'plugin:manage';
@@ -28,6 +29,7 @@ export const ALL_PERMISSIONS = [
   CONTEST_CREATE,
   CONTEST_MANAGE,
   CONTEST_DELETE,
+  CONTEST_EXPORT,
   USER_MANAGE,
   ROLE_MANAGE,
   PLUGIN_MANAGE,
