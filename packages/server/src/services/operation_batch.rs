@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, anyhow};
 use async_trait::async_trait;
 use broccoli_server_sdk::types::{OperationResult, OperationTask, SessionFile};
-use common::storage::BlobStore;
+use common::storage::{BlobStore, ContentHash, StorageError};
 use common::worker::{Task, TaskResult};
 use futures::stream::{self, StreamExt, TryStreamExt};
 use opentelemetry::KeyValue;
@@ -15,13 +15,100 @@ use crate::registry::{EvaluateCaseRef, OperationBatches, OperationWaiter, Operat
 use crate::services::batch_table::{BatchSender, Removal};
 use crate::services::batch_wait::{BatchWait, WaitCtx, WaitPolicy};
 
-const INLINE_FILE_BLOB_THRESHOLD_BYTES: usize = 1_048_576;
+/// Inline files at least this large go to the queue as blob hashes. A plugin
+/// builds one operation per test case and may put the same bundled file
+/// (testlib.h, about 220 KB) in each: inline, it would cross Redis once per
+/// test. [`StoredBlobs`] uploads each distinct file once, not once per
+/// operation.
+const INLINE_FILE_BLOB_THRESHOLD_BYTES: usize = 64 * 1024;
 
 /// Operations of one batch being externalized and published at once. Each
 /// publish is one Redis round trip, so a window this size starts a
 /// thousand-operation batch in a few dozen round trips without flooding the
 /// broker; the fleet-wide bound on outstanding work is the judging fan-out.
 const PUBLISH_WINDOW: usize = 32;
+
+/// Hashes this server remembers as stored, at most. An evicted hash costs
+/// one more upload of that file.
+const STORED_BLOBS_CAPACITY: usize = 4096;
+
+/// The blobs this server has stored, by content hash, so an inline file that
+/// many operations carry is uploaded once. A store's `put` uploads the whole
+/// payload each time (object storage has no existence check), and a plugin
+/// puts the same file in every test's operation. Nothing deletes blobs, so a
+/// hash once stored stays stored. Concurrent puts of one file wait for the
+/// first instead of uploading it again.
+#[derive(Clone, Default)]
+pub struct StoredBlobs(Arc<StoredBlobsInner>);
+
+#[derive(Default)]
+struct StoredBlobsInner {
+    known: std::sync::Mutex<KnownHashes>,
+    uploading: dashmap::DashMap<ContentHash, Arc<tokio::sync::Mutex<()>>>,
+}
+
+#[derive(Default)]
+struct KnownHashes {
+    set: std::collections::HashSet<ContentHash>,
+    order: std::collections::VecDeque<ContentHash>,
+}
+
+impl StoredBlobs {
+    fn is_stored(&self, hash: &ContentHash) -> bool {
+        self.0
+            .known
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .set
+            .contains(hash)
+    }
+
+    fn remember(&self, hash: ContentHash) {
+        let mut known = self.0.known.lock().unwrap_or_else(|e| e.into_inner());
+        if known.set.insert(hash) {
+            known.order.push_back(hash);
+            if known.order.len() > STORED_BLOBS_CAPACITY
+                && let Some(oldest) = known.order.pop_front()
+            {
+                known.set.remove(&oldest);
+            }
+        }
+    }
+
+    /// Stores `data` in `store` unless this server already has, and returns
+    /// its hash.
+    pub async fn put(
+        &self,
+        store: &dyn BlobStore,
+        data: &[u8],
+    ) -> Result<ContentHash, StorageError> {
+        let hash = ContentHash::compute(data);
+        if self.is_stored(&hash) {
+            return Ok(hash);
+        }
+        let upload = self.0.uploading.entry(hash).or_default().clone();
+        // Removes the in-flight entry however this ends: stored, failed, or
+        // cancelled with its publish.
+        let _in_flight = InFlight { blobs: self, hash };
+        let _turn = upload.lock().await;
+        if !self.is_stored(&hash) {
+            let stored = store.put(data).await?;
+            self.remember(stored);
+        }
+        Ok(hash)
+    }
+}
+
+struct InFlight<'a> {
+    blobs: &'a StoredBlobs,
+    hash: ContentHash,
+}
+
+impl Drop for InFlight<'_> {
+    fn drop(&mut self) {
+        self.blobs.0.uploading.remove(&self.hash);
+    }
+}
 
 // `async_trait` marks each method `#[must_use]` on top of its boxed future.
 #[allow(clippy::double_must_use)]
@@ -213,9 +300,10 @@ pub async fn start_operation_batch(
                 other => other.map(str::to_string),
             };
 
-            let op = externalize_large_inline_files(op, deps.blob_store.clone())
-                .await
-                .with_context(|| "Blob store error")?;
+            let op =
+                externalize_large_inline_files(op, &deps.stored_blobs, deps.blob_store.as_ref())
+                    .await
+                    .with_context(|| "Blob store error")?;
 
             let task = Task {
                 id: correlation_id.clone(),
@@ -467,8 +555,9 @@ fn spawn_waiter_forwarder(
 
 async fn externalize_large_inline_files(
     mut op: OperationTask,
-    blob_store: Arc<dyn BlobStore>,
-) -> Result<OperationTask, common::storage::StorageError> {
+    stored_blobs: &StoredBlobs,
+    blob_store: &dyn BlobStore,
+) -> Result<OperationTask, StorageError> {
     let mut replaced = 0usize;
     let mut replaced_bytes = 0usize;
 
@@ -481,7 +570,7 @@ async fn externalize_large_inline_files(
                 continue;
             }
 
-            let hash = blob_store.put(content.as_bytes()).await?;
+            let hash = stored_blobs.put(blob_store, content.as_bytes()).await?;
             replaced += 1;
             replaced_bytes += content.len();
             *file = SessionFile::Blob {
@@ -695,7 +784,8 @@ mod tests {
             operation_with_file(SessionFile::Content {
                 content: content.clone(),
             }),
-            store.clone(),
+            &StoredBlobs::default(),
+            store.as_ref(),
         )
         .await
         .unwrap();
@@ -710,6 +800,204 @@ mod tests {
                 .unwrap()
         );
         assert!(!hash.is_empty());
+    }
+
+    /// A bundled header the size of testlib.h (about 220 KB), sent inline
+    /// by a plugin in every test's operation, goes to the queue as a hash:
+    /// the published operation stays a few hundred bytes instead of a
+    /// quarter of a megabyte per test. A small inline file stays inline.
+    #[tokio::test]
+    async fn an_inline_header_the_size_of_testlib_rides_as_a_blob() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = Arc::new(
+            FilesystemBlobStore::new(temp.path().to_path_buf(), 2_000_000)
+                .await
+                .unwrap(),
+        );
+        let header = "/* testlib */\n".repeat(220_000 / 14);
+        let stored_blobs = StoredBlobs::default();
+
+        let op = externalize_large_inline_files(
+            operation_with_file(SessionFile::Content { content: header }),
+            &stored_blobs,
+            store.as_ref(),
+        )
+        .await
+        .unwrap();
+        assert!(matches!(
+            op.environments[0].files_in[0].1,
+            SessionFile::Blob { .. }
+        ));
+        let size = serde_json::to_vec(&op).unwrap().len();
+        assert!(size < 1_024, "the operation is {size} bytes");
+
+        let small = "int main() {}\n".repeat(200);
+        let op = externalize_large_inline_files(
+            operation_with_file(SessionFile::Content { content: small }),
+            &stored_blobs,
+            store.as_ref(),
+        )
+        .await
+        .unwrap();
+        assert!(matches!(
+            op.environments[0].files_in[0].1,
+            SessionFile::Content { .. }
+        ));
+    }
+
+    /// A store that uploads on every `put`, as object storage does: it
+    /// counts the uploads it receives.
+    #[derive(Default)]
+    struct UploadCountingStore {
+        blobs: std::sync::Mutex<std::collections::HashMap<common::storage::ContentHash, Vec<u8>>>,
+        uploads: std::sync::atomic::AtomicUsize,
+        /// The next upload fails.
+        fail_next: std::sync::atomic::AtomicBool,
+        /// Uploads never finish, as one stuck on the network does.
+        hang: std::sync::atomic::AtomicBool,
+    }
+
+    #[async_trait]
+    impl BlobStore for UploadCountingStore {
+        async fn put_stream(
+            &self,
+            mut reader: common::storage::BoxReader,
+        ) -> Result<common::storage::ContentHash, common::storage::StorageError> {
+            use tokio::io::AsyncReadExt;
+            let mut data = Vec::new();
+            reader.read_to_end(&mut data).await?;
+            // Yields, as a network upload does, so concurrent puts overlap.
+            tokio::task::yield_now().await;
+            if self.hang.load(std::sync::atomic::Ordering::SeqCst) {
+                std::future::pending::<()>().await;
+            }
+            if self
+                .fail_next
+                .swap(false, std::sync::atomic::Ordering::SeqCst)
+            {
+                return Err(common::storage::StorageError::Backend(
+                    "upload failed".into(),
+                ));
+            }
+            self.uploads
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let hash = common::storage::ContentHash::compute(&data);
+            self.blobs.lock().unwrap().insert(hash, data);
+            Ok(hash)
+        }
+
+        async fn get_stream(
+            &self,
+            hash: &common::storage::ContentHash,
+        ) -> Result<common::storage::BoxReader, common::storage::StorageError> {
+            let data = self.blobs.lock().unwrap().get(hash).cloned();
+            data.map(|d| Box::new(std::io::Cursor::new(d)) as common::storage::BoxReader)
+                .ok_or_else(|| common::storage::StorageError::NotFound(hash.to_hex()))
+        }
+
+        async fn exists(
+            &self,
+            hash: &common::storage::ContentHash,
+        ) -> Result<bool, common::storage::StorageError> {
+            Ok(self.blobs.lock().unwrap().contains_key(hash))
+        }
+
+        async fn delete(
+            &self,
+            _hash: &common::storage::ContentHash,
+        ) -> Result<bool, common::storage::StorageError> {
+            unreachable!("nothing deletes blobs")
+        }
+
+        async fn size(
+            &self,
+            hash: &common::storage::ContentHash,
+        ) -> Result<u64, common::storage::StorageError> {
+            Ok(self
+                .blobs
+                .lock()
+                .unwrap()
+                .get(hash)
+                .map_or(0, |d| d.len() as u64))
+        }
+    }
+
+    /// The same bundled header in every test's operation is uploaded once,
+    /// not once per operation: across a submission's operations published
+    /// one by one, and within a publish window of operations externalized
+    /// at once.
+    #[tokio::test]
+    async fn the_same_large_inline_file_in_every_operation_is_uploaded_once() {
+        let store = UploadCountingStore::default();
+        let stored_blobs = StoredBlobs::default();
+        let header = "/* testlib */\n".repeat(220_000 / 14);
+        let op = || {
+            operation_with_file(SessionFile::Content {
+                content: header.clone(),
+            })
+        };
+
+        for _ in 0..100 {
+            externalize_large_inline_files(op(), &stored_blobs, &store)
+                .await
+                .unwrap();
+        }
+        futures::future::try_join_all(
+            (0..PUBLISH_WINDOW)
+                .map(|_| externalize_large_inline_files(op(), &stored_blobs, &store)),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(store.uploads.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert!(
+            store
+                .exists(&common::storage::ContentHash::compute(header.as_bytes()))
+                .await
+                .unwrap()
+        );
+    }
+
+    /// A failed upload is not remembered as stored: the next put of the
+    /// same file uploads it again.
+    #[tokio::test]
+    async fn a_failed_upload_is_not_remembered_and_the_next_put_uploads_again() {
+        let store = UploadCountingStore::default();
+        let stored_blobs = StoredBlobs::default();
+        let header = "/* testlib */\n".repeat(220_000 / 14);
+
+        store
+            .fail_next
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        assert!(stored_blobs.put(&store, header.as_bytes()).await.is_err());
+        assert_eq!(store.uploads.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+        stored_blobs.put(&store, header.as_bytes()).await.unwrap();
+        stored_blobs.put(&store, header.as_bytes()).await.unwrap();
+        assert_eq!(store.uploads.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert!(stored_blobs.0.uploading.is_empty());
+    }
+
+    /// An upload cancelled midway (its publish dropped) leaves no in-flight
+    /// entry behind, and the file is not remembered as stored.
+    #[tokio::test]
+    async fn a_cancelled_upload_leaves_no_in_flight_entry() {
+        let store = UploadCountingStore::default();
+        let stored_blobs = StoredBlobs::default();
+        let header = "/* testlib */\n".repeat(220_000 / 14);
+
+        store.hang.store(true, std::sync::atomic::Ordering::SeqCst);
+        let cancelled = tokio::time::timeout(
+            Duration::from_millis(50),
+            stored_blobs.put(&store, header.as_bytes()),
+        )
+        .await;
+        assert!(cancelled.is_err(), "the upload should still be pending");
+        assert!(stored_blobs.0.uploading.is_empty());
+
+        store.hang.store(false, std::sync::atomic::Ordering::SeqCst);
+        stored_blobs.put(&store, header.as_bytes()).await.unwrap();
+        assert_eq!(store.uploads.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 
     fn deps(
@@ -730,6 +1018,7 @@ mod tests {
             judgement: None,
             dispatch: None,
             worker_slots: Default::default(),
+            stored_blobs: Default::default(),
         }
     }
 

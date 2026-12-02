@@ -72,7 +72,8 @@ number.
 ## A testlib interactor
 
 Set **Manager Protocol** to `testlib` to use an interactor written for
-Codeforces with `registerInteraction`. Upload `testlib.h` beside it. The
+Codeforces with `registerInteraction`. Broccoli provides `testlib.h`; upload
+your own beside the interactor only to use a different version. The
 interactor runs as `interactor input.txt tout.txt`, reads the test from
 `inf`, reads the contestant's output from `ouf` and writes to the contestant
 on its standard output. A testlib interactor serves exactly one contestant, so
