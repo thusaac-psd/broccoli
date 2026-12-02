@@ -34,7 +34,7 @@ const smallGroups = Array.from({ length: 40 }, (_, i) => ({
 
 const network = {
   address: '10.20.0.1',
-  user_ids: people.slice(0, 50).map((p) => p.id),
+  user_ids: people.slice(0, 5).map((p) => p.id),
   user_count: 140,
   shared_network: true,
 };
@@ -145,6 +145,13 @@ async function serveLongReview(page: Page): Promise<URLSearchParams[]> {
           json: { ...paged, previous_at: null, focus_index: null },
         });
       }
+      case '/address':
+        return route.fulfill({ json: pageOf(people.slice(0, 140), url) });
+      case '/999':
+        return route.fulfill({
+          status: 404,
+          json: { code: 'NOT_FOUND', message: 'User not found' },
+        });
       default:
         return route.fulfill({ json: contestant });
     }
@@ -171,10 +178,14 @@ test('the overview asks the server for each page of leads and IPs', async ({
   await expect(page.getByRole('link', { name: 'Compare' })).toHaveCount(25);
   await expect(page.getByText('1–25 of 40')).toBeVisible();
 
-  // A shared network lists six names and folds the rest.
+  // A shared network names five and pages through the rest on the server.
   await page.getByRole('tab', { name: /Shared networks/ }).click();
+  await page.getByRole('button', { name: 'and 135 more' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByText('1–25 of 140')).toBeVisible();
+  await dialog.getByRole('button', { name: 'Next' }).click();
   await expect(
-    page.getByRole('button', { name: 'and 134 more' }),
+    dialog.getByText('Contestant 25', { exact: true }),
   ).toBeVisible();
 });
 
@@ -212,4 +223,12 @@ test('a long timeline pages on the server and filters by IP', async ({
   expect(requests.at(-1)?.get('address')).toBe('10.9.0.3');
   expect(requests.at(-1)?.get('page')).toBe('1');
   await expect(rows).toHaveCount(31);
+});
+
+test('comparing with an account that is not found says so', async ({
+  page,
+}) => {
+  await serveLongReview(page);
+  await page.goto('/contests/1/integrity/100?with=999');
+  await expect(page.getByText('Account not found')).toBeVisible();
 });

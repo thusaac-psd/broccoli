@@ -1,5 +1,9 @@
 import type { ScoreboardTable } from '@broccoli/web-sdk/contest';
 import type { useTranslation } from '@broccoli/web-sdk/i18n';
+import {
+  getVerdictBadge,
+  type VerdictOutcome,
+} from '@broccoli/web-sdk/submission';
 
 import { entryTitle } from './display';
 import {
@@ -12,6 +16,7 @@ import {
 } from './timeline-model';
 
 type T = ReturnType<typeof useTranslation>['t'];
+type Lookup = ReturnType<typeof useTranslation>['lookup'];
 
 /**
  * The timeline as a table for an appeal's record: one row per entry, the
@@ -25,6 +30,7 @@ export function timelineCsv(
   devices: readonly Device[],
   contest: { start: string } | null,
   t: T,
+  lookup: Lookup,
 ): ScoreboardTable {
   const start = contest ? new Date(contest.start).getTime() : null;
   const deviceOf = new Map(
@@ -34,8 +40,14 @@ export function timelineCsv(
     const person = entry.user_id === users[1]?.id ? 1 : 0;
     const device = deviceOf.get(deviceKey(person, sessionOf(entry)));
     const at = new Date(entry.at).getTime();
+    // The verdict as the timeline shows it, in the reviewer's language.
     const outcome =
-      entry.type === 'submission' ? (entry.verdict ?? entry.status) : null;
+      entry.type === 'submission'
+        ? getVerdictBadge(
+            { verdict: entry.verdict, status: entry.status } as VerdictOutcome,
+            { t, lookup },
+          ).label
+        : null;
     const what =
       entry.type === 'question'
         ? `${entryTitle(t, entry)} ${t('integrity.timeline.quoted', { text: entry.excerpt })}`

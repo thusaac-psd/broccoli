@@ -29,6 +29,8 @@ export const integrityKeys = {
     second: number,
     scope: ActivityScope,
   ) => ['integrity', contestId, 'overlap', first, second, scope] as const,
+  addressPeople: (contestId: number, address: string, page: number) =>
+    ['integrity', contestId, 'address', address, page] as const,
   search: (contestId: number, q: string) =>
     ['integrity', contestId, 'search', q] as const,
 };
@@ -131,6 +133,36 @@ export function useSharedAddressPage(
   });
 }
 
+/** One page of everyone seen at `address`; disabled until `enabled`. */
+export function useAddressPeople(
+  contestId: number,
+  address: string,
+  page: number,
+  enabled: boolean,
+) {
+  const apiClient = useApiClient();
+  const allowed = useReviewEnabled(contestId);
+  return useQuery({
+    queryKey: integrityKeys.addressPeople(contestId, address, page),
+    enabled: allowed && enabled,
+    placeholderData: keepPreviousData,
+    queryFn: async ({ signal }) => {
+      const { data, error } = await apiClient.GET(
+        '/contests/{id}/activity/address',
+        {
+          params: {
+            path: { id: contestId },
+            query: { address, page, per_page: PAGE_SIZE },
+          },
+          signal,
+        },
+      );
+      if (error) throw error;
+      return data;
+    },
+  });
+}
+
 /** Rows on one page of the overview's lists. */
 export const PAGE_SIZE = 25;
 
@@ -162,12 +194,13 @@ export function useContestantActivity(
   });
 }
 
-/** One page of a timeline. */
+/** One page of a timeline; disabled until the contestant is known. */
 export function useTimelinePage(contestId: number, query: TimelineQuery) {
   const apiClient = useApiClient();
+  const allowed = useReviewEnabled(contestId);
   return useQuery({
     queryKey: integrityKeys.timeline(contestId, query),
-    enabled: useReviewEnabled(contestId),
+    enabled: allowed && query.user > 0,
     placeholderData: keepPreviousData,
     queryFn: async ({ signal }) => {
       const { data, error } = await apiClient.GET(
@@ -241,12 +274,16 @@ function useDebounced<T>(value: T, delayMs: number): T {
   return settled;
 }
 
-/** Participants whose name contains `text`, as the reviewer types. */
+/**
+ * Participants whose name contains `text`, as the reviewer types, and
+ * whether the answer is for `text` as it is now (`settled`), not for what
+ * was typed before.
+ */
 export function useParticipantSearch(contestId: number, text: string) {
   const apiClient = useApiClient();
   const allowed = useReviewEnabled(contestId);
   const q = useDebounced(text.trim(), 150);
-  return useQuery({
+  const search = useQuery({
     queryKey: integrityKeys.search(contestId, q),
     enabled: allowed && q.length > 0,
     placeholderData: keepPreviousData,
@@ -260,4 +297,8 @@ export function useParticipantSearch(contestId: number, text: string) {
       return data;
     },
   });
+  return {
+    search,
+    settled: q === text.trim() && search.isSuccess && !search.isPlaceholderData,
+  };
 }

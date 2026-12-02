@@ -5,6 +5,9 @@ import {
   Badge,
   EmptyState,
   PaginatedList,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
   QueryView,
   Skeleton,
   Tabs,
@@ -34,6 +37,7 @@ import {
 } from '@/features/integrity/display';
 import {
   useActivitySummary,
+  useAddressPeople,
   useCanReviewActivity,
   useFlaggedPage,
   useSharedAddressPage,
@@ -337,9 +341,6 @@ function AddressList({
   );
 }
 
-/** Names an address row lists before "and N more". */
-const ROW_NAMES = 6;
-
 function FilterChip({
   active,
   onClick,
@@ -387,10 +388,7 @@ function AddressRow({
 }) {
   const { t } = useTranslation();
   const [a, b] = group.user_ids;
-  const [open, setOpen] = useState(false);
-  const listed = open ? group.user_ids : group.user_ids.slice(0, ROW_NAMES);
-  const folded = group.user_ids.length - listed.length;
-  const hidden = group.user_count - group.user_ids.length;
+  const rest = group.user_count - group.user_ids.length;
   return (
     <li className="flex flex-col gap-2 p-3 sm:flex-row sm:items-center">
       <div className="flex items-center gap-2 sm:w-56 sm:shrink-0">
@@ -400,30 +398,21 @@ function AddressRow({
         </span>
       </div>
       <div className="min-w-0 flex-1 text-sm leading-6">
-        {listed.map((id, i) => (
+        {group.user_ids.map((id, i) => (
           <span key={id}>
-            {i > 0 && ', '}
+            {i > 0 && t('integrity.list.separator')}
             <PersonLink contestId={contestId} person={people.get(id)} />
           </span>
         ))}
-        {folded > 0 ? (
-          <button
-            type="button"
-            className="ml-1 text-muted-foreground hover:text-foreground hover:underline"
-            onClick={() => setOpen(true)}
-          >
-            {t('integrity.shared.more', { count: folded + hidden })}
-          </button>
-        ) : (
-          hidden > 0 && (
-            <span className="text-muted-foreground">
-              {' '}
-              {t('integrity.shared.more', { count: hidden })}
-            </span>
-          )
+        {rest > 0 && (
+          <AddressPeople
+            contestId={contestId}
+            address={group.address}
+            label={t('integrity.shared.more', { count: rest })}
+          />
         )}
       </div>
-      {group.user_ids.length === 2 && (
+      {group.user_count === 2 && b !== undefined && (
         <Link
           to={`/contests/${contestId}/integrity/${a}?with=${b}`}
           className="shrink-0 text-xs font-medium text-primary hover:underline"
@@ -432,5 +421,60 @@ function AddressRow({
         </Link>
       )}
     </li>
+  );
+}
+
+/** Everyone seen at an address, a page at a time, behind "and N more". */
+function AddressPeople({
+  contestId,
+  address,
+  label,
+}: {
+  contestId: number;
+  address: string;
+  label: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const [page, setPage] = useState(1);
+  const query = useAddressPeople(contestId, address, page, open);
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          className="ml-1 text-muted-foreground hover:text-foreground hover:underline"
+        >
+          {label}
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-80">
+        <div className="mb-2">
+          <AddressChip address={address} />
+        </div>
+        <QueryView query={query} loading={<ListSkeleton />}>
+          {(data) => (
+            <PaginatedList
+              items={data.data}
+              pagination={data.pagination}
+              onPageChange={setPage}
+              loading={query.isFetching}
+            >
+              {(rows) => (
+                <ul className="max-h-80 space-y-1 overflow-y-auto text-sm">
+                  {rows.map((person) => (
+                    <li key={person.id} className="flex items-baseline gap-2">
+                      <PersonLink contestId={contestId} person={person} />
+                      <span className="truncate text-xs text-muted-foreground">
+                        @{person.username}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </PaginatedList>
+          )}
+        </QueryView>
+      </PopoverContent>
+    </Popover>
   );
 }

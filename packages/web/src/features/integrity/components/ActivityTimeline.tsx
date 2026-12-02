@@ -121,7 +121,7 @@ export function ActivityTimeline({
         </h2>
         {pagination && (
           <span className="text-xs tabular-nums text-muted-foreground">
-            {pagination.total}
+            {t('integrity.timeline.count', { count: pagination.total })}
           </span>
         )}
         {address && (

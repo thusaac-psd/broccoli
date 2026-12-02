@@ -32,7 +32,7 @@ export function ParticipantSearch({
   const [open, setOpen] = useState(false);
   const [highlight, setHighlight] = useState(0);
   const listId = useId();
-  const search = useParticipantSearch(contestId, text);
+  const { search, settled } = useParticipantSearch(contestId, text);
   const matches = (search.data ?? []).filter((p) => p.id !== excludeId);
   const showList = open && text.trim().length > 0;
 
@@ -53,6 +53,11 @@ export function ParticipantSearch({
         aria-expanded={showList}
         aria-controls={listId}
         aria-autocomplete="list"
+        aria-activedescendant={
+          showList && matches.length > 0
+            ? `${listId}-${Math.min(highlight, matches.length - 1)}`
+            : undefined
+        }
         aria-label={placeholder}
         autoFocus={autoFocus}
         value={text}
@@ -75,7 +80,9 @@ export function ParticipantSearch({
             setHighlight((h) => (h - 1 + matches.length) % matches.length);
           } else if (e.key === 'Enter') {
             e.preventDefault();
-            choose(matches[Math.min(highlight, matches.length - 1)]);
+            // Only a match for what is typed now, never the last search's.
+            if (settled)
+              choose(matches[Math.min(highlight, matches.length - 1)]);
           } else if (e.key === 'Escape') {
             setOpen(false);
           }
@@ -105,6 +112,7 @@ export function ParticipantSearch({
             matches.map((person, i) => (
               <li
                 key={person.id}
+                id={`${listId}-${i}`}
                 role="option"
                 aria-selected={i === highlight}
                 className={cn(

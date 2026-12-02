@@ -1,3 +1,4 @@
+import { useErrorMessage } from '@broccoli/web-sdk/api';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { Slot } from '@broccoli/web-sdk/slot';
 import {
@@ -21,6 +22,7 @@ import {
 } from 'lucide-react';
 import { type ReactNode, useCallback, useRef, useState } from 'react';
 import { Link, Navigate, useParams, useSearchParams } from 'react-router';
+import { toast } from 'sonner';
 
 import { PageLayout } from '@/components/PageLayout';
 import { Unauthorized } from '@/components/Unauthorized';
@@ -69,7 +71,8 @@ function parseId(value: string | null | undefined): number | null {
 }
 
 export default function ContestantActivityPage() {
-  const { t } = useTranslation();
+  const { t, lookup: lookupText } = useTranslation();
+  const errorMessage = useErrorMessage();
   const params = useParams();
   const contestId = Number(params.contestId);
   const userId = parseId(params.userId);
@@ -100,6 +103,7 @@ export default function ContestantActivityPage() {
     setPage(1);
     setAround(null);
     setAddress(null);
+    setFilters(new Set(ALL_FILTERS));
   }
 
   const query: TimelineQuery = {
@@ -168,7 +172,7 @@ export default function ContestantActivityPage() {
       }
     >
       {(a) => {
-        const b = comparing ? second.data : undefined;
+        const b = comparing && second.isSuccess ? second.data : undefined;
         const people = b ? [a, b] : [a];
         const users = people.map((p) => p.user);
         const names = users.map((u) => u.display_name || u.username);
@@ -213,9 +217,11 @@ export default function ContestantActivityPage() {
           try {
             const entries = await exportTimeline(query);
             downloadCsv(
-              timelineCsv(entries, users, devices, window, t),
+              timelineCsv(entries, users, devices, window, t, lookupText),
               exportName(contestId, users),
             );
+          } catch (err) {
+            toast.error(errorMessage(err, t('integrity.exportFailed')));
           } finally {
             setExporting(false);
           }
@@ -327,25 +333,29 @@ export default function ContestantActivityPage() {
               <aside className="space-y-5 lg:sticky lg:top-20 lg:col-start-2 lg:row-start-1 lg:max-h-[calc(100vh-6rem)] lg:overflow-y-auto lg:pr-1">
                 {comparing && (
                   <Section title={t('integrity.compare.common')}>
-                    {b ? (
-                      <QueryView
-                        query={overlap}
-                        loading={<Skeleton className="h-16 w-full" />}
-                      >
-                        {(common) => (
-                          <Common
-                            addresses={common.addresses}
-                            solves={common.solves}
-                            names={names}
-                            activeAddress={address}
-                            onAddress={toggleAddress}
-                            onJump={jumpTo}
-                          />
-                        )}
-                      </QueryView>
-                    ) : (
-                      <Skeleton className="h-16 w-full" />
-                    )}
+                    <QueryView
+                      query={second}
+                      notFound={t('integrity.contestant.notFound')}
+                      loading={<Skeleton className="h-16 w-full" />}
+                    >
+                      {() => (
+                        <QueryView
+                          query={overlap}
+                          loading={<Skeleton className="h-16 w-full" />}
+                        >
+                          {(common) => (
+                            <Common
+                              addresses={common.addresses}
+                              solves={common.solves}
+                              names={names}
+                              activeAddress={address}
+                              onAddress={toggleAddress}
+                              onJump={jumpTo}
+                            />
+                          )}
+                        </QueryView>
+                      )}
+                    </QueryView>
                   </Section>
                 )}
 
@@ -657,7 +667,7 @@ function ScopeToggle({
   ];
   return (
     <div
-      role="radiogroup"
+      role="group"
       aria-label={t('integrity.scope.label')}
       className="inline-flex rounded-md border p-0.5"
     >
@@ -665,8 +675,7 @@ function ScopeToggle({
         <button
           key={option.value}
           type="button"
-          role="radio"
-          aria-checked={scope === option.value}
+          aria-pressed={scope === option.value}
           onClick={() => onChange(option.value)}
           className={cn(
             'rounded-sm px-2.5 py-1 text-xs font-medium transition-colors',

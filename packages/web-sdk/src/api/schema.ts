@@ -679,6 +679,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/contests/{id}/activity/address': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Page through the participants seen at one address
+     * @description Every participant seen at `address` (a sign-in, an address change or a submission) over the contest widened by an hour on each side, by username. Requires `contest:review_activity`.
+     */
+    get: operations['listContestActivityAddressPeople'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/contests/{id}/activity/addresses': {
     parameters: {
       query?: never;
@@ -2598,6 +2618,11 @@ export interface components {
        * @example 2048
        */
       size: number;
+    };
+    /** @description One page of the participants seen at an address, by username. */
+    AddressPeoplePage: {
+      data: components['schemas']['ActivityUser'][];
+      pagination: components['schemas']['Pagination'];
     };
     AdminFanOutSubmissionRequest: {
       /**
@@ -8001,6 +8026,70 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['ContestActivitySummary'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  listContestActivityAddressPeople: {
+    parameters: {
+      query: {
+        /** @description The address. */
+        address: string;
+        page?: number;
+        per_page?: number;
+      };
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description One page */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['AddressPeoplePage'];
+        };
+      };
+      /** @description Invalid page (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
         };
       };
       /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
