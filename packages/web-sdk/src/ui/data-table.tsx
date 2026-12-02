@@ -211,7 +211,7 @@ export function DataTable<TData>({
   return (
     <div className="rounded-md border">
       {(searchable || toolbar) && (
-        <div className="flex items-center gap-3 p-4 border-b">
+        <div className="flex flex-wrap items-center gap-3 p-4 border-b">
           {searchable && (
             <div className="relative flex-1 max-w-sm">
               <Search

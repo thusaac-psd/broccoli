@@ -13,6 +13,8 @@ import { FileCode, Loader2, Plus, Trash2, Upload } from 'lucide-react';
 import { useCallback, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 
+import { invalidateReadiness } from '@/features/admin/hooks/use-readiness';
+
 interface CheckerSourceFile {
   filename: string;
   content: string;
@@ -120,6 +122,7 @@ export function CheckerSourceSection({ problemId }: CheckerSourceSectionProps) {
       setStaged([]);
       toast.success(t('admin.checkerSource.uploaded'));
       queryClient.invalidateQueries({ queryKey });
+      invalidateReadiness(queryClient);
     } catch (err) {
       toast.error(errorMessage(err, t('admin.checkerSource.uploadError')));
     } finally {
@@ -161,6 +164,7 @@ export function CheckerSourceSection({ problemId }: CheckerSourceSectionProps) {
 
         toast.success(t('admin.checkerSource.deleted'));
         queryClient.invalidateQueries({ queryKey });
+        invalidateReadiness(queryClient);
       } catch (err) {
         toast.error(errorMessage(err, t('admin.checkerSource.deleteError')));
       }
@@ -183,6 +187,7 @@ export function CheckerSourceSection({ problemId }: CheckerSourceSectionProps) {
           if (error) throw error;
           toast.success(t('admin.checkerSource.cleared'));
           queryClient.invalidateQueries({ queryKey });
+          invalidateReadiness(queryClient);
         },
       }),
     [apiClient, confirm, problemId, queryClient, queryKey, t],

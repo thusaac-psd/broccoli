@@ -538,6 +538,28 @@ const ROUTES: [string, RegExp, Handler][] = [
   ],
   ['GET', /^\/contests\/1\/submissions$/, () => cursorPage(SUBMISSIONS)],
   ['GET', /^\/contests\/\d+\/clarifications$/, () => ({ data: [] })],
+  [
+    'GET',
+    /^\/contests\/\d+\/readiness$/,
+    (url) => ({
+      contest_id: Number(url.pathname.split('/')[3]),
+      ready: true,
+      issues: [],
+      config_issues: [],
+      problems: [],
+    }),
+  ],
+  [
+    'GET',
+    /^\/problems\/\d+\/readiness$/,
+    (url) => ({
+      problem_id: Number(url.pathname.split('/')[3]),
+      title: 'A + B',
+      ready: true,
+      issues: [],
+      config_issues: [],
+    }),
+  ],
   ['GET', /^\/problems$/, () => numberedPage([3, 2, 1].map(problem))],
   ['GET', /^\/problems\/(\d+)$/, (url) => problem(trailingId(url))],
   ['GET', /^\/submissions$/, () => cursorPage(SUBMISSIONS)],
