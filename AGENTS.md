@@ -536,15 +536,16 @@ problems and thousands of submissions, not for the three rows of a demo.
   findings, history, results) is the one long thing on its page, tab or pane. A
   second one goes in its own tab, a list + detail pane, or its own page, never
   stacked below the first.
-- **Every list and table that grows with the data pages on the server.** Use
-  `useServerTable` with `DataTable`, or `PaginatedList` with the response's
-  `pagination`, and a search or filter where people look for one record. Never
-  fetch everything and page it in the browser, and never cap a fetch.
-- **Short lists that are bounded but can still run long** (a record's findings,
-  a config's errors, a result's refused names) show their first items with
-  `ShowMoreList` / `useShowMore` from `@broccoli/web-sdk/ui`, or sit in a
-  capped-height scroll area. A line of names counts the rest ("A, B, C and 37
-  more").
+- **A list the data model leaves unbounded pages on the server** (records,
+  submissions, judgements, test cases). Use `useServerTable` from
+  `@broccoli/web-sdk/hooks` with `DataTable`, or `PaginatedList` with the
+  response's `pagination` (both from `@broccoli/web-sdk/ui`), and a search or
+  filter where people look for one record. Never fetch everything and page it in
+  the browser, and never cap a fetch.
+- **A list bounded by one record that can still run long** (a record's findings,
+  a config's errors, a result's refused names) shows its first items with
+  `ShowMoreList` / `useShowMore` from `@broccoli/web-sdk/ui`, or sits in a
+  capped-height scroll area.
 - **Name records, never ids.** Show a problem by its title and label, a contest
   by its title, a user by their name, in filters and pickers too.
 - **Write UI text the way a mature product does.** Labels over sentences, and no
