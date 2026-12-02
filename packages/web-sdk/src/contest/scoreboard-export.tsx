@@ -11,6 +11,11 @@ export type ScoreboardCell = string | number | null;
 export interface ScoreboardTable {
   columns: string[];
   rows: ScoreboardCell[][];
+  /**
+   * The export button's label when the default would mislead, for example
+   * on a staff view that shows more than the board its viewers share.
+   */
+  label?: string;
 }
 
 // The table the mounted scoreboard publishes. A module-level store, not a

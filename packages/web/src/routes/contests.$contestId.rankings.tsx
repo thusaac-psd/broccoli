@@ -40,7 +40,7 @@ export default function ContestRankingPage() {
             }
           >
             <Download className="mr-2 h-4 w-4" />
-            {t('ranking.exportCsv')}
+            {table.label ?? t('ranking.exportCsv')}
           </Button>
         ) : undefined
       }

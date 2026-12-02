@@ -39,6 +39,7 @@ test('the export table holds the real values, one problem column pair each', () 
       ],
     } as unknown as StandingsResponse,
     HEADERS,
+    'Export live CSV',
   );
   assert.deepEqual(table.columns, [
     'Rank',
@@ -55,4 +56,27 @@ test('the export table holds the real values, one problem column pair each', () 
     [1, 'alice', 'Alice', 1, 23, 2, 3, 0, null],
     [null, 'bob', null, 0, 0, 0, null, 1, null],
   ]);
+});
+
+const BOARD = {
+  problem_labels: ['A'],
+  rows: [],
+} as unknown as StandingsResponse;
+
+test('an organizer board that is live over a freeze labels its export as live', () => {
+  const live = standingsTable(
+    { ...BOARD, contestants_frozen_since_ms: 1_700_000_000_000 },
+    HEADERS,
+    'Export live CSV',
+  );
+  assert.equal(live.label, 'Export live CSV');
+});
+
+test('a board everyone shares keeps the default export label', () => {
+  const shared = standingsTable(
+    { ...BOARD, frozen: true, contestants_frozen_since_ms: null },
+    HEADERS,
+    'Export live CSV',
+  );
+  assert.equal(shared.label, undefined);
 });
