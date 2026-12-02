@@ -46,10 +46,23 @@ misconfigured problem cannot hand every team an accidental solve.
 A problem counts as solved once a submission earns an Accepted verdict. Its
 penalty in minutes is `floor(solve_time_ms / 60000) + attempts_before_solve * penalty_minutes`, and it is zero for an unsolved problem.
 
-Teams rank by problems solved, high to low, then by penalty, low to high. A
-tie that survives both breaks by team name, not by the time of the last
-accepted submission. The team that solves a problem first is highlighted on
-the board.
+Teams rank by problems solved, high to low, then by penalty, low to high.
+Teams still tied rank by the time of their last accepted submission, earlier
+first, then by the time of the one before it, and so on, as the ICPC World
+Finals rules and DOMjudge do. Solve times compare in whole minutes from the
+contest start, as the board shows them. Teams tied on all of these share a
+rank, the next rank skips past them, and the board lists them by username.
+
+Only a rejected attempt costs penalty: a wrong answer, a time or memory
+limit, a runtime error or a custom rejection verdict. A compile error costs
+penalty only with `count_compile_error` on. A system error, a skipped or
+cancelled run and every submission after the first accepted one cost
+nothing. A rejudge changes the board once its new judgement is final: until
+then the board keeps the earlier result.
+
+The team that solves a problem first is highlighted on the board. On a frozen
+board only solves before the freeze count for it, until the board is
+revealed.
 
 A contestant who sees only their own row, with `public_standings` off, sees
 no rank on it, since one row cannot be placed among the others.
