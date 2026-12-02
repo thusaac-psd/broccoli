@@ -1,3 +1,4 @@
+import { useAuth } from '@broccoli/web-sdk/auth';
 import type {
   QueryFailure,
   QueryState,
@@ -73,6 +74,7 @@ export function ProblemCodingTab({
   targetWorkers,
   onTargetWorkersChange,
 }: ProblemCodingTabProps) {
+  const { user } = useAuth();
   return (
     // Explicit row tracks: when stacked below lg, auto rows let a long
     // submission list claim the height and collapse Monaco (height: 100%).
@@ -116,8 +118,8 @@ export function ProblemCodingTab({
             visibleCount={overviewVisibleCount}
             linkBuilder={submissionDetailLinkBuilder}
             allLink={
-              contestId
-                ? `/contests/${contestId}/submissions?problem=${problemId}`
+              contestId && user
+                ? `/contests/${contestId}/submissions?problem=${problemId}&user=${user.id}`
                 : undefined
             }
           />

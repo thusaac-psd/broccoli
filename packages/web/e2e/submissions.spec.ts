@@ -296,16 +296,41 @@ test('staff see a system error once, its cause in their language and the server 
   ).toBeVisible();
 });
 
-test("a contest problem's recent submissions link to all of the viewer's submissions to it", async ({
+test("a contest problem's recent submissions link to the viewer's own submissions to it, with everyone's one click away", async ({
   page,
 }) => {
   await mockApi(page, 'contestant');
+  const lists: URLSearchParams[] = [];
+  page.on('request', (request) => {
+    const url = new URL(request.url());
+    if (url.pathname === '/api/v1/contests/1/submissions') {
+      lists.push(url.searchParams);
+    }
+  });
   await page.goto('/contests/1/problems/1?tab=coding');
   const all = page.getByRole('link', { name: 'View all submissions' });
   await expect(all).toHaveAttribute(
     'href',
-    '/contests/1/submissions?problem=1',
+    '/contests/1/submissions?problem=1&user=2',
   );
+  lists.length = 0;
   await all.click();
+  await expect(page).toHaveURL(/\/contests\/1\/submissions\?problem=1&user=2$/);
+  await expect
+    .poll(() =>
+      lists.some(
+        (q) => q.get('problem_id') === '1' && q.get('user_id') === '2',
+      ),
+    )
+    .toBe(true);
+
+  // Everyone's submissions to the problem are one click away.
+  lists.length = 0;
+  await page.getByRole('button', { name: 'My submissions' }).click();
   await expect(page).toHaveURL(/\/contests\/1\/submissions\?problem=1$/);
+  await expect
+    .poll(() =>
+      lists.some((q) => q.get('problem_id') === '1' && !q.has('user_id')),
+    )
+    .toBe(true);
 });

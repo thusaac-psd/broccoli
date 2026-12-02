@@ -107,6 +107,7 @@
 'submissions.filters.allLanguagesUnavailable' = "全部语言（语言列表加载失败）"
 'submissions.filters.allStatuses' = "全部状态"
 'submissions.filters.search' = "搜索"
+'submissions.filters.mine' = "我的提交"
 'submissions.filters.searchPlaceholder' = "按用户、题目或比赛搜索…"
 'submissions.viewDetails' = "查看详情"
 'submissions.details' = "详情"
