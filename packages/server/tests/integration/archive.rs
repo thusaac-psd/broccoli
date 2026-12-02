@@ -1,0 +1,732 @@
+//! `server::archive`: an export holds every record of its contests in a zip
+//! a person can read, with checksums; only `contest:export` reaches it; a
+//! deleted archive frees its file; an export whose server stops is taken
+//! by another; a plugin adds its records only through `[server.archive]`.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::Read;
+
+use sea_orm::{ConnectionTrait, DbBackend, Statement};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+use crate::common::{TestApp, routes};
+
+const ARCHIVES: &str = "/api/v1/archives";
+
+async fn exec(app: &TestApp, sql: &str) {
+    app.db
+        .execute_unprepared(sql)
+        .await
+        .unwrap_or_else(|e| panic!("{sql}: {e}"));
+}
+
+async fn int(app: &TestApp, sql: &str) -> i64 {
+    let row = app
+        .db
+        .query_one_raw(Statement::from_string(DbBackend::Postgres, sql))
+        .await
+        .unwrap_or_else(|e| panic!("{sql}: {e}"))
+        .expect("one row");
+    row.try_get_by_index::<i64>(0)
+        .or_else(|_| row.try_get_by_index::<i32>(0).map(i64::from))
+        .unwrap_or_else(|e| panic!("{sql}: {e}"))
+}
+
+async fn user_id(app: &TestApp, username: &str) -> i64 {
+    int(
+        app,
+        &format!("SELECT id FROM \"user\" WHERE username = '{username}'"),
+    )
+    .await
+}
+
+/// Run every queued export on this server.
+async fn run_exports(app: &TestApp) {
+    while server::archive::job::run_next(&app.state, "archive-test-server")
+        .await
+        .expect("run an export")
+    {}
+}
+
+/// The archive's files, by path.
+fn unzip(bytes: &[u8]) -> BTreeMap<String, Vec<u8>> {
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).expect("a zip");
+    let mut files = BTreeMap::new();
+    for i in 0..zip.len() {
+        let mut file = zip.by_index(i).unwrap();
+        let mut content = Vec::new();
+        file.read_to_end(&mut content).unwrap();
+        let name = file.name().unwrap().to_string();
+        files.insert(name, content);
+    }
+    files
+}
+
+fn text(files: &BTreeMap<String, Vec<u8>>, path: &str) -> String {
+    String::from_utf8(
+        files
+            .get(path)
+            .unwrap_or_else(|| panic!("no {path} in {:#?}", files.keys()))
+            .clone(),
+    )
+    .unwrap()
+}
+
+fn jsonl(files: &BTreeMap<String, Vec<u8>>, path: &str) -> Vec<Value> {
+    text(files, path)
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect()
+}
+
+async fn download(app: &TestApp, token: &str, id: i64) -> Vec<u8> {
+    let link = app
+        .post_with_token(&format!("{ARCHIVES}/{id}/download"), &json!({}), token)
+        .await;
+    assert_eq!(link.status, 200, "{}", link.text);
+    let ticket = link.body["ticket"].as_str().unwrap();
+    let url = format!("{ARCHIVES}/{id}/file?ticket={ticket}");
+    let res = app.client.get(app.url(&url)).send().await.unwrap();
+    assert_eq!(res.status(), 200);
+    assert_eq!(
+        res.headers()["content-type"].to_str().unwrap(),
+        "application/zip"
+    );
+    assert!(
+        res.headers()["content-disposition"]
+            .to_str()
+            .unwrap()
+            .starts_with("attachment;")
+    );
+    res.bytes().await.unwrap().to_vec()
+}
+
+/// A contest with two problems (one test inline, one in blob storage, an
+/// attachment and a checker source), two contestants, three submissions (one
+/// rejudged, with per-test results), and a clarification with a reply.
+/// Returns the admin's token and the contest id.
+async fn seed(app: &TestApp) -> (String, i64) {
+    let admin = app
+        .create_user_with_role("archive_admin", "pass1234", "admin")
+        .await;
+    let alice = app
+        .create_user_with_role("alice", "pass1234", "contestant")
+        .await;
+    let _bob = app
+        .create_user_with_role("bob", "pass1234", "contestant")
+        .await;
+    let contest = app
+        .create_contest(&admin, "Day 1: Finals", true, false)
+        .await;
+    // Inserted directly: a server with plugins loaded may have no problem
+    // types to create one with.
+    let problem = |title: &str| {
+        format!(
+            "INSERT INTO problem (title, content, time_limit, memory_limit, problem_type, \
+             default_contest_type, checker_format, is_public, show_test_details, created_at, \
+             updated_at) VALUES ('{title}', 'Read two numbers.', 1000, 262144, 'standard', \
+             'standard', 'exact', TRUE, FALSE, NOW(), NOW()) RETURNING id"
+        )
+    };
+    let a = int(app, &problem("A + B")).await as i32;
+    let b = int(app, &problem("Paths")).await as i32;
+    exec(
+        app,
+        &format!(
+            "INSERT INTO contest_problem (contest_id, problem_id, label, position) \
+             VALUES ({contest}, {a}, 'A', 0), ({contest}, {b}, 'B', 1)"
+        ),
+    )
+    .await;
+    app.register_for_contest(contest, &alice).await;
+    let bob_id = user_id(app, "bob").await;
+    exec(
+        app,
+        &format!(
+            "INSERT INTO contest_user (contest_id, user_id, registered_at) \
+             VALUES ({contest}, {bob_id}, now())"
+        ),
+    )
+    .await;
+    let attachment = app
+        .upload_attachment(a, "notes.txt", b"read me".to_vec(), None, &admin)
+        .await;
+    assert_eq!(attachment.status, 201, "{}", attachment.text);
+
+    // Tests: one inline, one whose input is in blob storage.
+    let t1 = app.create_test_case(a, &admin).await;
+    let t2 = app.create_test_case(a, &admin).await;
+    let big = app
+        .state
+        .blob_store
+        .put(b"1000000 2000000\n")
+        .await
+        .unwrap()
+        .to_hex();
+    exec(
+        app,
+        &format!(
+            "UPDATE test_case SET input = '', input_blob_hash = '{big}', input_size = 16, \
+             label = 'big/one' WHERE id = {t2}"
+        ),
+    )
+    .await;
+    exec(
+        app,
+        &format!("UPDATE problem SET content = '# A + B\n\nAdd two numbers.' WHERE id = {a}"),
+    )
+    .await;
+
+    // Submissions: alice's first is rejudged from WA to AC.
+    let alice_id = user_id(app, "alice").await;
+    let admin_id = user_id(app, "archive_admin").await;
+    let files = json!([
+        { "filename": "main.cpp", "content": "int main() { return 0; }\n" },
+        { "filename": "../../etc/passwd", "content": "sneaky" },
+    ]);
+    let s1 = int(
+        app,
+        &format!(
+            "INSERT INTO submission (files, language, user_id, problem_id, contest_id, \
+                 contest_type, status, verdict, score) \
+             VALUES ('{files}', 'cpp', {alice_id}, {a}, {contest}, 'standard', 'Judged', \
+                 'Accepted', 100) RETURNING id"
+        ),
+    )
+    .await;
+    let j1 = int(
+        app,
+        &format!(
+            "INSERT INTO submission_judgement (submission_id, version, is_current, \
+                 is_finalized, status, verdict, score) \
+             VALUES ({s1}, 1, false, true, 'Judged', 'WrongAnswer', 0) RETURNING id"
+        ),
+    )
+    .await;
+    let j2 = int(
+        app,
+        &format!(
+            "INSERT INTO submission_judgement (submission_id, version, is_current, \
+                 is_finalized, status, verdict, score, triggered_by_user_id, note) \
+             VALUES ({s1}, 2, true, true, 'Judged', 'Accepted', 100, {admin_id}, \
+                 'checker fixed') RETURNING id"
+        ),
+    )
+    .await;
+    exec(
+        app,
+        &format!(
+            "INSERT INTO submission_feedback (submission_id, contest_id, user_id, plugin_id, \
+                 state_key, outcome, metadata) \
+             VALUES ({s1}, {contest}, {alice_id}, 'balloons', 'b1', 'released', '{{}}')"
+        ),
+    )
+    .await;
+    for (judgement, verdict) in [(j1, "WrongAnswer"), (j2, "Accepted")] {
+        for test in [t1, t2] {
+            exec(
+                app,
+                &format!(
+                    "INSERT INTO test_case_result (submission_id, judgement_id, test_case_id, \
+                         verdict, score, time_used, memory_used, created_at) \
+                     VALUES ({s1}, {judgement}, {test}, '{verdict}', 0, 12, 3400, now())"
+                ),
+            )
+            .await;
+        }
+    }
+    for (user, problem) in [(alice_id, b), (bob_id, a)] {
+        let s = int(
+            app,
+            &format!(
+                "INSERT INTO submission (files, language, user_id, problem_id, contest_id, \
+                     contest_type, status) \
+                 VALUES ('[{{\"filename\": \"sol.py\", \"content\": \"print(1)\"}}]', 'python', \
+                     {user}, {problem}, {contest}, 'standard', 'Queued') RETURNING id"
+            ),
+        )
+        .await;
+        exec(
+            app,
+            &format!(
+                "INSERT INTO submission_judgement (submission_id, version, is_current, status) \
+                 VALUES ({s}, 1, true, 'Queued')"
+            ),
+        )
+        .await;
+    }
+
+    // A clarification with a public reply.
+    let c = int(
+        app,
+        &format!(
+            "INSERT INTO clarification (contest_id, author_id, content, clarification_type, \
+                 created_at, updated_at) \
+             VALUES ({contest}, {alice_id}, 'Is n positive?', 'question', now(), now()) \
+             RETURNING id"
+        ),
+    )
+    .await;
+    exec(
+        app,
+        &format!(
+            "INSERT INTO clarification_reply (clarification_id, author_id, content, is_public, \
+                 created_at) VALUES ({c}, {admin_id}, 'Yes.', true, now())"
+        ),
+    )
+    .await;
+    (admin, contest as i64)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_archive_holds_every_record_of_its_contests_with_checksums() {
+    let app = TestApp::spawn().await;
+    let (admin, contest) = seed(&app).await;
+
+    let queued = app
+        .post_with_token(ARCHIVES, &json!({ "contest_ids": [contest] }), &admin)
+        .await;
+    assert_eq!(queued.status, 201, "{}", queued.text);
+    assert_eq!(queued.body["status"], "queued");
+    assert_eq!(queued.body["contests"][0]["title"], "Day 1: Finals");
+    assert_eq!(queued.body["requested_by"]["username"], "archive_admin");
+    let id = queued.body["id"].as_i64().unwrap();
+
+    // Not ready yet: no download.
+    let early = app
+        .post_with_token(&format!("{ARCHIVES}/{id}/download"), &json!({}), &admin)
+        .await;
+    assert_eq!(early.status, 409, "{}", early.text);
+
+    run_exports(&app).await;
+    let list = app.get_with_token(ARCHIVES, &admin).await;
+    assert_eq!(list.status, 200, "{}", list.text);
+    let row = &list.body["data"][0];
+    assert_eq!(row["status"], "done", "{row}");
+    assert_eq!(row["warnings"], json!([]), "{row}");
+    assert!(
+        row["file_name"]
+            .as_str()
+            .unwrap()
+            .starts_with("Day-1-Finals-")
+    );
+    assert_eq!(row["progress"]["done"], row["progress"]["total"]);
+    assert_eq!(list.body["pagination"]["total"], 1);
+
+    let bytes = download(&app, &admin, id).await;
+    assert_eq!(bytes.len() as i64, row["size_bytes"].as_i64().unwrap());
+    let files = unzip(&bytes);
+
+    // Every file's sum is in the manifest and in SHA256SUMS, and is right.
+    let manifest: Value = serde_json::from_str(&text(&files, "manifest.json")).unwrap();
+    assert_eq!(manifest["format"], "broccoli-archive/1");
+    assert_eq!(manifest["contests"][0]["title"], "Day 1: Finals");
+    let listed: BTreeSet<String> = manifest["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| {
+            let path = f["path"].as_str().unwrap();
+            assert_eq!(
+                f["sha256"].as_str().unwrap(),
+                hex::encode(Sha256::digest(&files[path])),
+                "{path}"
+            );
+            path.to_string()
+        })
+        .collect();
+    let sums = text(&files, "SHA256SUMS");
+    for line in sums.lines() {
+        let (sum, path) = line.split_once("  ").unwrap();
+        assert_eq!(sum, hex::encode(Sha256::digest(&files[path])), "{path}");
+    }
+    assert_eq!(sums.lines().count(), files.len() - 1);
+    assert_eq!(listed.len(), files.len() - 2);
+
+    let dir = format!("contests/{contest}-Day-1-Finals/");
+    assert!(text(&files, "README.txt").contains(&dir));
+
+    // The roster, problems and submissions as CSV.
+    let participants = text(&files, &format!("{dir}participants.csv"));
+    assert!(participants.starts_with('\u{feff}'));
+    assert!(participants.contains("alice"), "{participants}");
+    assert!(participants.contains("bob"), "{participants}");
+    assert!(participants.contains("contestant"), "{participants}");
+    let problems = text(&files, &format!("{dir}problems.csv"));
+    assert!(
+        problems.contains("A + B") && problems.contains("Paths"),
+        "{problems}"
+    );
+    let submissions = text(&files, &format!("{dir}submissions.csv"));
+    assert_eq!(submissions.lines().count(), 4, "{submissions}");
+
+    // Every source, as a file that stays inside the archive's folder.
+    let alice_sources: Vec<&String> = files
+        .keys()
+        .filter(|p| p.starts_with(&format!("{dir}sources/alice/")))
+        .collect();
+    assert_eq!(alice_sources.len(), 3, "{alice_sources:#?}");
+    let main = alice_sources
+        .iter()
+        .find(|p| p.ends_with("/main.cpp"))
+        .unwrap();
+    assert_eq!(text(&files, main), "int main() { return 0; }\n");
+    assert!(alice_sources.iter().any(|p| p.ends_with("/_/_/etc/passwd")));
+    assert!(
+        files
+            .keys()
+            .all(|p| !p.split('/').any(|s| s == ".." || s.is_empty()))
+    );
+
+    // The full records: rejudge history and per-test results.
+    let judgements = jsonl(&files, &format!("{dir}data/judgements.jsonl"));
+    assert_eq!(judgements.len(), 4);
+    let rejudged: Vec<&Value> = judgements
+        .iter()
+        .filter(|j| j["note"] == "checker fixed")
+        .collect();
+    assert_eq!(rejudged.len(), 1);
+    assert_eq!(rejudged[0]["triggered_by_username"], "archive_admin");
+    assert_eq!(rejudged[0]["version"], 2);
+    let feedback = jsonl(&files, &format!("{dir}data/submission_feedback.jsonl"));
+    assert_eq!(feedback.len(), 1);
+    assert_eq!(feedback[0]["plugin_id"], "balloons");
+    assert_eq!(feedback[0]["username"], "alice");
+    let results = jsonl(&files, &format!("{dir}data/test_results.jsonl"));
+    assert_eq!(results.len(), 4);
+    assert!(results.iter().any(|r| r["test_label"] == "big/one"));
+    let records = jsonl(&files, &format!("{dir}data/submissions.jsonl"));
+    assert_eq!(records.len(), 3);
+    assert_eq!(records[0]["username"], "alice");
+    assert_eq!(records[0]["judgements"], 2);
+    assert_eq!(records[0]["files"][0]["filename"], "main.cpp");
+    assert!(
+        records[0]["files"][0]["file"]
+            .as_str()
+            .unwrap()
+            .starts_with("sources/alice/")
+    );
+
+    // Clarifications, with their replies.
+    let clarifications = jsonl(&files, &format!("{dir}clarifications.jsonl"));
+    assert_eq!(clarifications.len(), 1);
+    assert_eq!(clarifications[0]["author_username"], "alice");
+    assert_eq!(clarifications[0]["replies"][0]["content"], "Yes.");
+    assert_eq!(
+        clarifications[0]["replies"][0]["author_username"],
+        "archive_admin"
+    );
+
+    // The contest's record.
+    let record: Value = serde_json::from_str(&text(&files, &format!("{dir}contest.json"))).unwrap();
+    assert_eq!(record["title"], "Day 1: Finals");
+    assert_eq!(record["counts"]["submissions"], 3);
+    assert_eq!(record["counts"]["participants"], 2);
+    assert_eq!(record["problems"].as_array().unwrap().len(), 2);
+
+    // Problems: statement, tests (the blob's bytes too) and attachments.
+    let problem_dir = files
+        .keys()
+        .find(|p| p.starts_with("problems/") && p.ends_with("-A-B/problem.json"))
+        .unwrap()
+        .trim_end_matches("problem.json")
+        .to_string();
+    assert_eq!(
+        text(&files, &format!("{problem_dir}statement.md")),
+        "# A + B\n\nAdd two numbers."
+    );
+    assert_eq!(
+        text(&files, &format!("{problem_dir}tests/002-big_one.in")),
+        "1000000 2000000\n"
+    );
+    assert!(
+        files.contains_key(&format!("{problem_dir}tests/001-1.in"))
+            || files
+                .keys()
+                .any(|p| p.starts_with(&format!("{problem_dir}tests/001-")))
+    );
+    assert_eq!(
+        text(&files, &format!("{problem_dir}attachments/notes.txt")),
+        "read me"
+    );
+    let problem: Value =
+        serde_json::from_str(&text(&files, &format!("{problem_dir}problem.json"))).unwrap();
+    assert_eq!(problem["tests"].as_array().unwrap().len(), 2);
+    assert!(problem.get("content").is_none());
+
+    // No credentials anywhere.
+    let hashes: Vec<String> = {
+        let rows = app
+            .db
+            .query_all_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT password FROM \"user\" WHERE password IS NOT NULL",
+            ))
+            .await
+            .unwrap();
+        rows.iter()
+            .map(|r| r.try_get::<String>("", "password").unwrap())
+            .collect()
+    };
+    assert!(!hashes.is_empty());
+    for (path, content) in &files {
+        let content = String::from_utf8_lossy(content);
+        for hash in &hashes {
+            assert!(
+                !content.contains(hash.as_str()),
+                "{path} holds a password hash"
+            );
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_contest_export_reaches_archives() {
+    let app = TestApp::spawn().await;
+    let (admin, contest) = seed(&app).await;
+    let setter = app
+        .create_user_with_role("setter", "pass1234", "problem_setter")
+        .await;
+    let contestant = app
+        .create_user_with_role("carol", "pass1234", "contestant")
+        .await;
+    let queued = app
+        .post_with_token(ARCHIVES, &json!({ "contest_ids": [contest] }), &admin)
+        .await;
+    let id = queued.body["id"].as_i64().unwrap();
+    run_exports(&app).await;
+
+    for token in [&setter, &contestant] {
+        assert_eq!(app.get_with_token(ARCHIVES, token).await.status, 403);
+        assert_eq!(
+            app.post_with_token(ARCHIVES, &json!({ "contest_ids": [contest] }), token)
+                .await
+                .status,
+            403
+        );
+        assert_eq!(
+            app.post_with_token(&format!("{ARCHIVES}/{id}/download"), &json!({}), token)
+                .await
+                .status,
+            403
+        );
+        assert_eq!(
+            app.delete_with_token(&format!("{ARCHIVES}/{id}"), token)
+                .await
+                .status,
+            403
+        );
+    }
+
+    // A ticket opens only its own archive, and never without the permission.
+    let link = app
+        .post_with_token(&format!("{ARCHIVES}/{id}/download"), &json!({}), &admin)
+        .await;
+    let url = format!(
+        "{ARCHIVES}/{id}/file?ticket={}",
+        link.body["ticket"].as_str().unwrap()
+    );
+    let other = url.replace(&format!("/{id}/file"), &format!("/{}/file", id + 1));
+    assert_eq!(app.get_without_token(&other).await.status, 401);
+    let forged = format!("{ARCHIVES}/{id}/file?ticket=not-a-ticket");
+    assert_eq!(app.get_without_token(&forged).await.status, 401);
+    exec(
+        &app,
+        "DELETE FROM role_permission WHERE role = 'admin' AND permission = 'contest:export'",
+    )
+    .await;
+    assert_eq!(app.get_without_token(&url).await.status, 403);
+
+    // Bad requests.
+    exec(
+        &app,
+        "INSERT INTO role_permission (role, permission) VALUES ('admin', 'contest:export')",
+    )
+    .await;
+    for body in [
+        json!({ "contest_ids": [] }),
+        json!({ "contest_ids": [contest, contest] }),
+        json!({ "contest_ids": [999_999] }),
+    ] {
+        let res = app.post_with_token(ARCHIVES, &body, &admin).await;
+        assert_eq!(res.status, 400, "{body}: {}", res.text);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn deleting_an_archive_frees_its_file() {
+    let app = TestApp::spawn().await;
+    let (admin, contest) = seed(&app).await;
+    let id = app
+        .post_with_token(ARCHIVES, &json!({ "contest_ids": [contest] }), &admin)
+        .await
+        .body["id"]
+        .as_i64()
+        .unwrap();
+    run_exports(&app).await;
+    let hash: String = app
+        .db
+        .query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            format!("SELECT blob_hash FROM contest_archive WHERE id = {id}"),
+        ))
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get("", "blob_hash")
+        .unwrap();
+    let hash = common::storage::ContentHash::from_hex(&hash).unwrap();
+    assert!(app.state.blob_store.exists(&hash).await.unwrap());
+
+    let res = app
+        .delete_with_token(&format!("{ARCHIVES}/{id}"), &admin)
+        .await;
+    assert_eq!(res.status, 204, "{}", res.text);
+    assert!(!app.state.blob_store.exists(&hash).await.unwrap());
+    assert_eq!(
+        app.delete_with_token(&format!("{ARCHIVES}/{id}"), &admin)
+            .await
+            .status,
+        404
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_export_whose_server_stops_reporting_is_taken_by_another() {
+    use server::archive::job::{MAX_ATTEMPTS, claim};
+
+    let app = TestApp::spawn().await;
+    let (admin, contest) = seed(&app).await;
+    let id = app
+        .post_with_token(ARCHIVES, &json!({ "contest_ids": [contest] }), &admin)
+        .await
+        .body["id"]
+        .as_i64()
+        .unwrap();
+
+    let first = claim(&app.db, "server-a").await.unwrap().unwrap();
+    assert_eq!(first.id as i64, id);
+    assert_eq!(first.attempts, 1);
+    // While server-a reports, no one else takes it.
+    assert!(claim(&app.db, "server-b").await.unwrap().is_none());
+
+    for attempt in 2..=MAX_ATTEMPTS {
+        exec(
+            &app,
+            &format!(
+                "UPDATE contest_archive SET heartbeat_at = now() - interval '2 minutes' \
+                 WHERE id = {id}"
+            ),
+        )
+        .await;
+        let taken = claim(&app.db, "server-b").await.unwrap().unwrap();
+        assert_eq!(taken.attempts, attempt);
+        assert_eq!(taken.owner_server_id.as_deref(), Some("server-b"));
+    }
+    // After the last attempt stops too, the export fails instead of looping.
+    exec(
+        &app,
+        &format!(
+            "UPDATE contest_archive SET heartbeat_at = now() - interval '2 minutes' \
+             WHERE id = {id}"
+        ),
+    )
+    .await;
+    assert!(claim(&app.db, "server-c").await.unwrap().is_none());
+    let row = &app.get_with_token(ARCHIVES, &admin).await.body["data"][0];
+    assert_eq!(row["status"], "failed", "{row}");
+    assert!(row["error"].as_str().unwrap().contains("stopped"));
+}
+
+/// Every table of the schema is either archived or named as one an archive
+/// leaves out, with a reason: a new table is decided on purpose.
+#[tokio::test(flavor = "multi_thread")]
+async fn every_table_is_archived_or_named_as_outside_a_contest() {
+    let app = TestApp::spawn().await;
+    let rows = app
+        .db
+        .query_all_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT tablename::text AS t FROM pg_tables WHERE schemaname = 'public'",
+        ))
+        .await
+        .unwrap();
+    let tables: BTreeSet<String> = rows
+        .iter()
+        .map(|r| r.try_get::<String>("", "t").unwrap())
+        .collect();
+    let decided: BTreeSet<String> = server::archive::ARCHIVED_TABLES
+        .iter()
+        .map(|t| t.to_string())
+        .chain(
+            server::archive::NOT_ARCHIVED_TABLES
+                .iter()
+                .map(|(t, _)| t.to_string()),
+        )
+        .collect();
+    let undecided: Vec<&String> = tables.difference(&decided).collect();
+    assert!(
+        undecided.is_empty(),
+        "add each to server::archive::ARCHIVED_TABLES (and write it in archive::export) or \
+         NOT_ARCHIVED_TABLES with a reason: {undecided:?}"
+    );
+    let gone: Vec<&String> = decided.difference(&tables).collect();
+    assert!(gone.is_empty(), "no such tables: {gone:?}");
+}
+
+/// A plugin's records reach the archive through `[server.archive]`, page by
+/// page, under its own folder; a plugin that answers badly leaves a warning
+/// and the rest of the archive.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plugin_adds_its_records_through_the_archive_hook() {
+    let app = TestApp::spawn_with_plugins().await;
+    let (admin, contest) = seed(&app).await;
+    let id = app
+        .post_with_token(ARCHIVES, &json!({ "contest_ids": [contest] }), &admin)
+        .await
+        .body["id"]
+        .as_i64()
+        .unwrap();
+    run_exports(&app).await;
+    let files = unzip(&download(&app, &admin, id).await);
+    let dir = format!("contests/{contest}-Day-1-Finals/plugins/server-plugin/");
+    let summary: Value =
+        serde_json::from_str(&text(&files, &format!("{dir}summary.json"))).unwrap();
+    assert_eq!(summary["contest_id"], contest);
+    assert_eq!(text(&files, &format!("{dir}pages/2.txt")), "page two");
+    let manifest: Value = serde_json::from_str(&text(&files, "manifest.json")).unwrap();
+    let outcome = manifest["plugins"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["plugin"] == "server-plugin")
+        .unwrap()
+        .clone();
+    assert_eq!(outcome["files"], 2);
+    assert!(outcome.get("error").is_none());
+
+    for mode in ["bad_path", "fail"] {
+        let route = routes::plugin_proxy("server-plugin", "kv/archive_mode");
+        let res = app
+            .post_without_token(&route, &json!({ "value": mode }))
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        let id = app
+            .post_with_token(ARCHIVES, &json!({ "contest_ids": [contest] }), &admin)
+            .await
+            .body["id"]
+            .as_i64()
+            .unwrap();
+        run_exports(&app).await;
+        let row = &app.get_with_token(ARCHIVES, &admin).await.body["data"][0];
+        assert_eq!(row["id"].as_i64(), Some(id));
+        assert_eq!(row["status"], "done", "{mode}: {row}");
+        let warnings = row["warnings"].as_array().unwrap();
+        assert_eq!(warnings.len(), 1, "{mode}: {row}");
+        assert!(warnings[0].as_str().unwrap().starts_with("server-plugin"));
+        let files = unzip(&download(&app, &admin, id).await);
+        assert!(files.contains_key(&format!("{dir}summary.json")), "{mode}");
+        assert!(files.keys().all(|p| !p.contains("escape")), "{mode}");
+    }
+}

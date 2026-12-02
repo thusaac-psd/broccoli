@@ -709,6 +709,7 @@ mod tests {
                 sql: Default::default(),
                 default_checker_format: None,
                 practice_contest_types: Vec::new(),
+                archive: None,
             }),
             web: None,
             translations: HashMap::new(),

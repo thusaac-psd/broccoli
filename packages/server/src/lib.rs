@@ -1,3 +1,4 @@
+pub mod archive;
 pub mod bundle;
 mod client_ip;
 pub use common::clock;
@@ -92,6 +93,7 @@ pub(crate) fn metrics_test_lock() -> std::sync::MutexGuard<'static, ()> {
         (name = "Contest Participants", description = "Managing contest participants"),
         (name = "Plugins", description = "WASM plugin management"),
         (name = "Dead Letter Queue", description = "Failed message management and retry"),
+        (name = "Archives", description = "Contest archives for backup and record keeping"),
         (name = "Admin", description = "Administrative endpoints"),
         (name = "Additional Files", description = "Judge-private supplemental files attached to a problem"),
         (name = "Checker Source", description = "Custom checker source files"),
