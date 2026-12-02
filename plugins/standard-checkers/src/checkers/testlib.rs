@@ -127,12 +127,15 @@ pub fn extend_cache_inputs_with_bundle(
 /// The testlib.h this plugin provides (github.com/MikeMirzayanov/testlib,
 /// unmodified, MIT): checkers include it without uploading it, as on
 /// Codeforces/Polygon.
+#[cfg(any(target_arch = "wasm32", test))]
 pub(crate) const BUNDLED_TESTLIB_H: &str = include_str!("../../vendor/testlib.h");
 
+#[cfg(any(target_arch = "wasm32", test))]
 const TESTLIB_HEADER: &str = "testlib.h";
 
 /// True when `content` has an `#include` line that names testlib.h, in quotes
 /// or angle brackets.
+#[cfg(any(target_arch = "wasm32", test))]
 fn includes_testlib(content: &str) -> bool {
     content.lines().any(|line| {
         line.trim_start()
@@ -149,6 +152,7 @@ fn includes_testlib(content: &str) -> bool {
 /// The checker bundle with the bundled testlib.h appended when one of its files
 /// includes testlib.h and the setter did not upload one. A setter's own
 /// testlib.h always wins.
+#[cfg(any(target_arch = "wasm32", test))]
 pub(crate) fn with_bundled_testlib(mut files: Vec<SourceFile>) -> Vec<SourceFile> {
     let uploaded = files.iter().any(|f| f.filename == TESTLIB_HEADER);
     if !uploaded && files.iter().any(|f| includes_testlib(&f.content)) {
