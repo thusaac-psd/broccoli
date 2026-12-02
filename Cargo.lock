@@ -6781,6 +6781,7 @@ dependencies = [
  "crossterm",
  "futures",
  "hdrhistogram",
+ "libc",
  "rand 0.9.5",
  "ratatui",
  "redis",
