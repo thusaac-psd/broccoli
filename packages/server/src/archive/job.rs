@@ -19,6 +19,7 @@ use tokio::sync::watch;
 use tracing::{info, warn};
 
 use crate::entity::contest_archive;
+use crate::models::archive::{ArchiveError, ArchiveWarning};
 use crate::state::AppState;
 
 /// How often each server looks for a queued export.
@@ -143,12 +144,14 @@ pub async fn claim<C: ConnectionTrait>(
         DbBackend::Postgres,
         format!(
             "UPDATE contest_archive SET status = 'failed', finished_at = now(), \
-                 owner_server_id = NULL, \
-                 error = 'The export stopped {MAX_ATTEMPTS} times before it finished.' \
+                 owner_server_id = NULL, error = $2 \
              WHERE status = 'running' AND attempts >= $1 \
                AND heartbeat_at < now() - interval '{STALE_SECS} seconds'"
         ),
-        [MAX_ATTEMPTS.into()],
+        [
+            MAX_ATTEMPTS.into(),
+            ArchiveError::StoppedRepeatedly.as_str().into(),
+        ],
     ))
     .await?;
     contest_archive::Model::find_by_statement(Statement::from_sql_and_values(
@@ -160,11 +163,12 @@ pub async fn claim<C: ConnectionTrait>(
              WHERE id = ( \
                  SELECT id FROM contest_archive \
                  WHERE status = 'queued' \
-                    OR (status = 'running' AND heartbeat_at < now() - interval '{STALE_SECS} seconds') \
+                    OR (status = 'running' AND attempts < $2 \
+                        AND heartbeat_at < now() - interval '{STALE_SECS} seconds') \
                  ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED) \
              RETURNING *"
         ),
-        [server_id.into()],
+        [server_id.into(), MAX_ATTEMPTS.into()],
     ))
     .one(db)
     .await
@@ -235,20 +239,31 @@ async fn run(state: &AppState, server_id: &str, row: contest_archive::Model) {
         attempt = row.attempts,
         "Starting a contest archive export"
     );
-    let outcome = match contest_ids(&row) {
-        Ok(ids) => super::export::export(state, id, &ids, row.requested_by, &progress).await,
-        Err(e) => Err(e),
-    };
+    // The heartbeat runs until the row is done or failed, the upload
+    // included: a long upload is not a dead server.
+    let ended = async {
+        if let Some(hash) = &row.blob_hash {
+            // An earlier attempt stored its file and stopped before the row
+            // said done.
+            clear_blob(state, server_id, id).await?;
+            forget_blob(state, hash).await?;
+        }
+        let outcome = match contest_ids(&row) {
+            Ok(ids) => super::export::export(state, id, &ids, row.requested_by, &progress).await,
+            Err(e) => Err(e),
+        };
+        match outcome {
+            Ok(exported) => store(state, server_id, &row, exported, &progress).await,
+            Err(e) if e.is::<Cancelled>() => {
+                info!(archive = id, "A contest archive export was cancelled");
+                Ok(())
+            }
+            Err(e) => fail(state, server_id, id, ArchiveError::ExportFailed, &e).await,
+        }
+    }
+    .await;
     let _ = stop.send(true);
     let _ = heartbeat.await;
-    let ended = match outcome {
-        Ok(exported) => store(state, server_id, &row, exported, &progress).await,
-        Err(e) if e.is::<Cancelled>() => {
-            info!(archive = id, "A contest archive export was cancelled");
-            return;
-        }
-        Err(e) => fail(state, server_id, id, &format!("{e:#}")).await,
-    };
     if let Err(e) = ended {
         warn!(archive = id, error = %format!("{e:#}"), "Could not record a contest archive's end");
     }
@@ -268,19 +283,66 @@ async fn store(
     exported: super::export::Exported,
     progress: &Progress,
 ) -> anyhow::Result<()> {
-    let reader = tokio::fs::File::from_std(exported.archive.file);
+    let super::export::Exported {
+        archive,
+        file_name,
+        warnings,
+    } = exported;
+    let size = archive.size;
+    let reader = tokio::fs::File::from_std(archive.file);
     let hash = match state.blob_store.put_stream(Box::new(reader)).await {
-        Ok(hash) => hash,
+        Ok(hash) => hash.to_hex(),
         Err(e) => {
-            return fail(
-                state,
-                server_id,
-                row.id,
-                &format!("could not store the archive: {e}"),
-            )
-            .await;
+            let e = anyhow::Error::from(e);
+            return fail(state, server_id, row.id, ArchiveError::StoreFailed, &e).await;
         }
     };
+    let done = mark_done(
+        state,
+        server_id,
+        row,
+        &hash,
+        (size, file_name, warnings),
+        progress,
+    )
+    .await;
+    match done {
+        Ok(true) => Ok(()),
+        // The row was deleted or taken while the file was stored.
+        Ok(false) => forget_blob(state, &hash).await,
+        Err(e) => {
+            if let Err(forgot) = forget_blob(state, &hash).await {
+                warn!(archive = row.id, error = %format!("{forgot:#}"), "Could not delete an unrecorded archive file");
+            }
+            Err(e)
+        }
+    }
+}
+
+/// Record the stored file `hash` on the row, then mark it done; `false` when
+/// the row is no longer this server's running export. The hash goes on the
+/// row first, so a server that stops between the two leaves a file the next
+/// attempt deletes rather than one nothing names.
+async fn mark_done(
+    state: &AppState,
+    server_id: &str,
+    row: &contest_archive::Model,
+    hash: &str,
+    (size, file_name, warnings): (u64, String, Vec<ArchiveWarning>),
+    progress: &Progress,
+) -> anyhow::Result<bool> {
+    let recorded = state
+        .db
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "UPDATE contest_archive SET blob_hash = $3 \
+             WHERE id = $1 AND owner_server_id = $2 AND status = 'running'",
+            [row.id.into(), server_id.into(), hash.into()],
+        ))
+        .await?;
+    if recorded.rows_affected() == 0 {
+        return Ok(false);
+    }
     let updated = state
         .db
         .execute_raw(Statement::from_sql_and_values(
@@ -292,28 +354,50 @@ async fn store(
             [
                 row.id.into(),
                 server_id.into(),
-                hash.to_hex().into(),
-                (exported.archive.size as i64).into(),
-                exported.file_name.into(),
-                serde_json::json!(exported.warnings).into(),
+                hash.into(),
+                (size as i64).into(),
+                file_name.into(),
+                serde_json::json!(warnings).into(),
                 (progress.total().max(progress.done()) as i64).into(),
             ],
         ))
         .await?;
     if updated.rows_affected() == 0 {
-        forget_blob(state, &hash.to_hex()).await?;
-        return Ok(());
+        return Ok(false);
     }
     info!(
         archive = row.id,
-        bytes = exported.archive.size,
+        bytes = size,
         "Finished a contest archive export"
     );
+    Ok(true)
+}
+
+/// Forget the file an earlier attempt recorded on the row.
+async fn clear_blob(state: &AppState, server_id: &str, id: i32) -> anyhow::Result<()> {
+    state
+        .db
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "UPDATE contest_archive SET blob_hash = NULL \
+             WHERE id = $1 AND owner_server_id = $2 AND status = 'running'",
+            [id.into(), server_id.into()],
+        ))
+        .await?;
     Ok(())
 }
 
-async fn fail(state: &AppState, server_id: &str, id: i32, error: &str) -> anyhow::Result<()> {
-    warn!(archive = id, error, "A contest archive export failed");
+/// Mark the export failed with `code`; `cause` goes to the log only, since
+/// it can name storage hosts and SQL.
+async fn fail(
+    state: &AppState,
+    server_id: &str,
+    id: i32,
+    code: ArchiveError,
+    cause: &anyhow::Error,
+) -> anyhow::Result<()> {
+    warn!(archive = id, code = code.as_str(), error = %format!("{cause:#}"), "A contest archive export failed");
+    let error = code.as_str();
     state
         .db
         .execute_raw(Statement::from_sql_and_values(
@@ -347,14 +431,23 @@ pub async fn delete(state: &AppState, id: i32) -> anyhow::Result<bool> {
     Ok(true)
 }
 
-/// Delete the blob `hash` unless an archive still holds it.
+/// Delete the blob `hash` unless something still names it. Blob storage is
+/// shared and content addressed, so the same bytes may be another record's
+/// too: an archive downloaded and uploaded again as an attachment, say.
 async fn forget_blob(state: &AppState, hash: &str) -> anyhow::Result<()> {
     let mut conn = state.db.acquire().await?;
-    let held: bool =
-        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM contest_archive WHERE blob_hash = $1)")
-            .bind(hash)
-            .fetch_one(conn.raw())
-            .await?;
+    let held: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM contest_archive WHERE blob_hash = $1) \
+             OR EXISTS (SELECT 1 FROM problem_attachment WHERE content_hash = $1) \
+             OR EXISTS (SELECT 1 FROM additional_file WHERE content_hash = $1) \
+             OR EXISTS (SELECT 1 FROM test_case \
+                        WHERE input_blob_hash = $1 OR expected_output_blob_hash = $1) \
+             OR EXISTS (SELECT 1 FROM plugin WHERE content_hash = $1 OR archive_hash = $1) \
+             OR EXISTS (SELECT 1 FROM plugin_config WHERE strpos(config::text, $1) > 0)",
+    )
+    .bind(hash)
+    .fetch_one(conn.raw())
+    .await?;
     drop(conn);
     if !held {
         state

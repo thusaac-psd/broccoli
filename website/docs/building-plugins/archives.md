@@ -19,9 +19,10 @@ never reads your tables or storage itself.
 function = "archive"
 ```
 
-`function` is an exported function of your plugin. The host calls it once per
-contest in the archive, for every plugin loaded on the server that runs the
-export.
+`function` is an exported function of your plugin. The host calls it for each
+contest in the archive, on the server that runs the export. A plugin that
+server does not serve in its published version is not called, and the archive
+carries a warning naming it.
 
 ## Answer the call
 
@@ -94,5 +95,5 @@ skipped, and the archive carries a warning naming your plugin. The manifest's
 `plugins` list records how many files each plugin wrote and why one stopped.
 
 The host's records come from one consistent snapshot of the database. Your
-function runs while the export does and reads your records as they are at
-that moment.
+function runs after that snapshot is read and returns your records as they
+are when it runs.

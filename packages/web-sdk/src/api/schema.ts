@@ -2552,6 +2552,11 @@ export interface components {
        */
       ticket: string;
     };
+    /**
+     * @description Why an export failed.
+     * @enum {string}
+     */
+    ArchiveError: 'export_failed' | 'store_failed' | 'stopped_repeatedly';
     ArchiveListResponse: {
       data: components['schemas']['ArchiveResponse'][];
       pagination: components['schemas']['Pagination'];
@@ -2579,8 +2584,7 @@ export interface components {
       contests: components['schemas']['ArchiveContest'][];
       /** Format: date-time */
       created_at: string;
-      /** @description Why a failed export failed. */
-      error?: string | null;
+      error?: components['schemas']['ArchiveError'] | null;
       /** @description The download's file name, once done. */
       file_name?: string | null;
       /** Format: date-time */
@@ -2598,13 +2602,34 @@ export interface components {
        * @description What a finished archive lacks, such as a plugin whose records could
        *     not be read.
        */
-      warnings: string[];
+      warnings: components['schemas']['ArchiveWarning'][];
     };
     /**
      * @description Where an archive is.
      * @enum {string}
      */
     ArchiveStatus: 'queued' | 'running' | 'done' | 'failed';
+    /**
+     * @description Something a finished archive lacks, as a code the UI words in the
+     *     viewer's language and the values it names.
+     */
+    ArchiveWarning: {
+      code: components['schemas']['ArchiveWarningCode'];
+      /** @description The values the code names, by name. */
+      params: {
+        [key: string]: string;
+      };
+    };
+    /**
+     * @description What an [`ArchiveWarning`] says, and the `params` each names.
+     * @enum {string}
+     */
+    ArchiveWarningCode:
+      | 'blobMissing'
+      | 'badHash'
+      | 'pluginFailed'
+      | 'pluginNotServed'
+      | 'configsLeftOut';
     AttachmentListResponse: {
       attachments: components['schemas']['AttachmentResponse'][];
       /** Format: int64 */

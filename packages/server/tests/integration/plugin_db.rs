@@ -537,6 +537,7 @@ mod grants {
     const HIDDEN: &[&str] = &[
         "auth_session",
         "blob_data",
+        "contest_archive",
         "dead_letter_message",
         "device_authorization",
         "hook_event",

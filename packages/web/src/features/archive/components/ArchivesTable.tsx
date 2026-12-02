@@ -19,7 +19,7 @@ import {
 import { formatBytes } from '@broccoli/web-sdk/utils';
 import { useQueryClient } from '@tanstack/react-query';
 import { Download, Plus, Trash2, TriangleAlert } from 'lucide-react';
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { toast } from 'sonner';
 
 import {
@@ -79,7 +79,7 @@ function StatusCell({ archive }: { archive: Archive }) {
         <Badge variant="destructive">{t('archives.status.failed')}</Badge>
         {error && (
           <p className="mt-1 text-xs text-muted-foreground break-words">
-            {error}
+            {t(`archives.error.${error}`)}
           </p>
         )}
       </div>
@@ -107,7 +107,9 @@ function StatusCell({ archive }: { archive: Archive }) {
           <PopoverContent className="w-80 text-sm">
             <ul className="list-disc space-y-1 ps-4">
               {warnings.map((warning) => (
-                <li key={warning}>{warning}</li>
+                <li key={`${warning.code}:${JSON.stringify(warning.params)}`}>
+                  {t(`archives.warning.${warning.code}`, warning.params)}
+                </li>
               ))}
             </ul>
           </PopoverContent>
@@ -177,6 +179,18 @@ export function ArchivesTable() {
   const queryClient = useQueryClient();
   const [confirm, confirmDialog] = useConfirmDialog();
   const [creating, setCreating] = useState(false);
+  // Poll only while an export is queued or running.
+  const [active, setActive] = useState(false);
+  const fetchPage = useCallback(
+    async (...args: Parameters<typeof fetchArchives>) => {
+      const page = await fetchArchives(...args);
+      setActive(
+        page.data.some((a) => a.status === 'queued' || a.status === 'running'),
+      );
+      return page;
+    },
+    [],
+  );
 
   async function handleDownload(archive: Archive) {
     try {
@@ -222,10 +236,10 @@ export function ArchivesTable() {
       <DataTable
         columns={columns}
         queryKey={ARCHIVES_QUERY_KEY}
-        fetchFn={fetchArchives}
+        fetchFn={fetchPage}
         defaultPerPage={20}
         emptyMessage={t('archives.empty')}
-        pollEveryMs={3000}
+        pollEveryMs={active ? 3000 : undefined}
         toolbar={
           <Button
             size="sm"

@@ -39,6 +39,7 @@ contests/<id>-<title>/
     problems.csv              label, title and folder of each problem
     submissions.csv           one line per submission, as it was judged last
     clarifications.jsonl      questions and announcements, with their replies
+    data/participants.jsonl   every participant's full record
     data/submissions.jsonl    every submission's full record
     data/judgements.jsonl     every judging of every submission, rejudges included
     data/test_results.jsonl   every test result of every judging
@@ -64,9 +65,9 @@ holds one JSON record per line. Times are in UTC.
 Passwords and plugin settings marked secret are left out. The manifest lists
 every secret it withheld.
 
-A plugin adds its own records under `plugins/`. Only plugins loaded on the
-server that ran the export take part. If a plugin could not answer, the
-archive is still made and the list shows a warning that names it.
+A plugin adds its own records under `plugins/`. If a plugin could not answer,
+or is not running on the server that made the archive, the archive is still
+made and the list shows a warning that names the plugin.
 
 ## Check an archive
 

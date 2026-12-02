@@ -1,18 +1,19 @@
-//! What plugins add to an archive: each plugin loaded here that declares
+//! What plugins add to an archive: each plugin this server serves that declares
 //! `[server.archive]` is called for each contest, page after page, and the
 //! files it answers go under the contest's `plugins/<plugin id>/` folder.
 //! The host knows nothing of what they hold.
 
 use std::collections::HashSet;
 
+use broccoli_api_types::visibility::PluginOutage;
 use broccoli_server_sdk::types::{
     ARCHIVE_ANSWER_MAX_BYTES, ARCHIVE_MAX_CALLS, ArchiveContestInput, ArchiveContestOutput,
     check_archive_path,
 };
-use plugin_core::registry::PluginStatus;
 use serde::Serialize;
 
 use super::sink::Sink;
+use crate::plugin_lifecycle::ServedHere;
 use crate::state::AppState;
 
 /// A plugin that keeps records for archives, and its archive function.
@@ -33,16 +34,18 @@ pub struct Outcome {
     pub error: Option<String>,
 }
 
-/// Every plugin loaded here that declares `[server.archive]`, by id.
-pub fn archivers(state: &AppState) -> anyhow::Result<Vec<Archiver>> {
+/// The plugins that declare `[server.archive]`, by id: those this server
+/// serves in their published version, which are called, and the ids of the
+/// rest (disabled, outdated here, or not loaded), whose records the archive
+/// lacks.
+pub fn archivers(state: &AppState) -> anyhow::Result<(Vec<Archiver>, Vec<String>)> {
     let registry = state
         .plugins
         .get_registry()
         .read()
         .map_err(|_| anyhow::anyhow!("the plugin registry lock is poisoned"))?;
-    let mut found: Vec<Archiver> = registry
+    let mut declared: Vec<Archiver> = registry
         .values()
-        .filter(|entry| entry.status == PluginStatus::Loaded)
         .filter_map(|entry| {
             let archive = entry.manifest.server.as_ref()?.archive.as_ref()?;
             Some(Archiver {
@@ -51,8 +54,18 @@ pub fn archivers(state: &AppState) -> anyhow::Result<Vec<Archiver>> {
             })
         })
         .collect();
-    found.sort_by(|a, b| a.plugin_id.cmp(&b.plugin_id));
-    Ok(found)
+    drop(registry);
+    declared.sort_by(|a, b| a.plugin_id.cmp(&b.plugin_id));
+    let mut served = Vec::new();
+    let mut unserved = Vec::new();
+    for archiver in declared {
+        match state.plugin_lifecycle.served_here(&archiver.plugin_id) {
+            ServedHere::Published => served.push(archiver),
+            ServedHere::Out(PluginOutage::Disabled { .. }) => {}
+            _ => unserved.push(archiver.plugin_id),
+        }
+    }
+    Ok((served, unserved))
 }
 
 /// Write `archiver`'s records of `contest_id` under `folder` (which ends in

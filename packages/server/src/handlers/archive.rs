@@ -68,7 +68,7 @@ impl TryFrom<Row> for ArchiveResponse {
         let status = Status::parse(&row.status).map_err(|e| AppError::Internal(e.to_string()))?;
         let contests: Vec<ArchiveContest> = serde_json::from_value(row.contests)
             .map_err(|e| AppError::Internal(format!("archive {}'s contests: {e}", row.id)))?;
-        let warnings: Vec<String> = serde_json::from_value(row.warnings)
+        let warnings: Vec<ArchiveWarning> = serde_json::from_value(row.warnings)
             .map_err(|e| AppError::Internal(format!("archive {}'s warnings: {e}", row.id)))?;
         let requested_by = match (
             row.requester_id,
@@ -94,7 +94,12 @@ impl TryFrom<Row> for ArchiveResponse {
             file_name: row.file_name,
             size_bytes: row.size_bytes,
             warnings,
-            error: row.error,
+            error: match row.error.as_deref() {
+                None => None,
+                Some(code) => Some(ArchiveError::parse(code).ok_or_else(|| {
+                    AppError::Internal(format!("archive {} has the unknown error '{code}'", row.id))
+                })?),
+            },
             created_at: row.created_at,
             started_at: row.started_at,
             finished_at: row.finished_at,
@@ -277,6 +282,7 @@ pub async fn create_archive_download(
     let ticket = ticket::issue(
         id,
         auth_user.user_id,
+        auth_user.session_id,
         state.clock.now(),
         &state.config.auth.jwt_secret,
     )
@@ -305,28 +311,38 @@ pub async fn download_archive(
     AppPath(id): AppPath<i32>,
     AppQuery(params): AppQuery<ArchiveFileParams>,
 ) -> Result<Response, AppError> {
-    let user_id = ticket::verify(
+    let holder = ticket::verify(
         &params.ticket,
         id,
         state.clock.now(),
         &state.config.auth.jwt_secret,
     )
     .ok_or(AppError::TokenInvalid)?;
-    // The account as it is now: a ticket outlives no revoked permission.
-    let holds = sea_orm::ConnectionTrait::query_one_raw(
+    // The account as it is now: a ticket outlives no logout, credential
+    // change or revoked permission, by the same rule as an access token.
+    let account = sea_orm::ConnectionTrait::query_one_raw(
         &state.db,
         Statement::from_sql_and_values(
             DbBackend::Postgres,
-            "SELECT 1 AS held FROM \"user\" u \
-             JOIN user_role ur ON ur.user_id = u.id \
-             JOIN role_permission rp ON rp.role = ur.role \
-             WHERE u.id = $1 AND u.deleted_at IS NULL AND rp.permission = $2 LIMIT 1",
-            [user_id.into(), perm::CONTEST_EXPORT.into()],
+            "SELECT u.credentials_changed_at, EXISTS ( \
+                 SELECT 1 FROM user_role ur JOIN role_permission rp ON rp.role = ur.role \
+                 WHERE ur.user_id = u.id AND rp.permission = $3) AS held \
+             FROM \"user\" u JOIN auth_session s ON s.user_id = u.id \
+             WHERE u.id = $1 AND s.id = $2 AND u.deleted_at IS NULL",
+            [
+                holder.user_id.into(),
+                holder.session_id.into(),
+                perm::CONTEST_EXPORT.into(),
+            ],
         ),
     )
     .await?
-    .is_some();
-    if !holds {
+    .ok_or(AppError::TokenInvalid)?;
+    let changed: chrono::DateTime<chrono::Utc> = account.try_get("", "credentials_changed_at")?;
+    if holder.issued_at < changed.timestamp() {
+        return Err(AppError::TokenInvalid);
+    }
+    if !account.try_get::<bool>("", "held")? {
         return Err(AppError::PermissionDenied);
     }
     let row = sea_orm::ConnectionTrait::query_one_raw(

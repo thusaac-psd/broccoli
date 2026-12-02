@@ -25,6 +25,77 @@ impl From<crate::archive::job::Status> for ArchiveStatus {
     }
 }
 
+/// Something a finished archive lacks, as a code the UI words in the
+/// viewer's language and the values it names.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct ArchiveWarning {
+    pub code: ArchiveWarningCode,
+    /// The values the code names, by name.
+    pub params: std::collections::BTreeMap<String, String>,
+}
+
+/// What an [`ArchiveWarning`] says, and the `params` each names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum ArchiveWarningCode {
+    /// `path`: a file storage no longer holds.
+    BlobMissing,
+    /// `path`: a file whose stored hash is not one.
+    BadHash,
+    /// `plugin`, `contest`: the plugin's records stop short.
+    PluginFailed,
+    /// `plugin`: not served here in its published version, so not asked.
+    PluginNotServed,
+    /// `namespaces`: settings of plugins unknown here, left out since their
+    /// secrets cannot be told apart.
+    ConfigsLeftOut,
+}
+
+impl ArchiveWarning {
+    pub fn new(code: ArchiveWarningCode, params: &[(&str, &str)]) -> Self {
+        Self {
+            code,
+            params: params
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+        }
+    }
+}
+
+/// Why an export failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ArchiveError {
+    /// Reading the records or writing the file failed.
+    ExportFailed,
+    /// The finished file could not be put in storage.
+    StoreFailed,
+    /// The servers running it stopped [`crate::archive::job::MAX_ATTEMPTS`]
+    /// times before it finished.
+    StoppedRepeatedly,
+}
+
+impl ArchiveError {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ExportFailed => "export_failed",
+            Self::StoreFailed => "store_failed",
+            Self::StoppedRepeatedly => "stopped_repeatedly",
+        }
+    }
+
+    pub fn parse(code: &str) -> Option<Self> {
+        [
+            Self::ExportFailed,
+            Self::StoreFailed,
+            Self::StoppedRepeatedly,
+        ]
+        .into_iter()
+        .find(|e| e.as_str() == code)
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct ArchiveContest {
     #[schema(example = 12)]
@@ -62,9 +133,10 @@ pub struct ArchiveResponse {
     pub size_bytes: Option<i64>,
     /// What a finished archive lacks, such as a plugin whose records could
     /// not be read.
-    pub warnings: Vec<String>,
-    /// Why a failed export failed.
-    pub error: Option<String>,
+    pub warnings: Vec<ArchiveWarning>,
+    /// Why a failed export failed: an [`ArchiveError`] code. The details are
+    /// in the server's log.
+    pub error: Option<ArchiveError>,
     pub created_at: DateTime<Utc>,
     pub started_at: Option<DateTime<Utc>>,
     pub finished_at: Option<DateTime<Utc>>,

@@ -31,6 +31,7 @@ contests/<id>-<title>/
     problems.csv              label, title and folder of each problem
     submissions.csv           one line per submission, as it was judged last
     clarifications.jsonl      questions and announcements, with their replies
+    data/participants.jsonl   every participant's full record
     data/submissions.jsonl    every submission's full record
     data/judgements.jsonl     every judging of every submission, rejudges included
     data/test_results.jsonl   every test result of every judging
@@ -54,7 +55,7 @@ CSV 文件可以用 Excel 等表格软件打开。`.jsonl` 文件每行是一条
 
 归档不含密码，也不含标记为密钥的插件设置，manifest 中会列出所有被略去的密钥。
 
-插件会把自己的数据写入 `plugins/` 目录。只有在执行导出的服务器上已加载的插件才会参与。某个插件无法响应时，归档仍会生成，列表中会显示指明该插件的警告。
+插件会把自己的数据写入 `plugins/` 目录。某个插件无法响应，或未在执行导出的服务器上运行时，归档仍会生成，列表中会显示指明该插件的警告。
 
 ## 校验归档
 

@@ -16,6 +16,7 @@
 //!     problems.csv              label, title and folder of each problem
 //!     submissions.csv           one line per submission, as it was judged last
 //!     clarifications.jsonl      questions and announcements, with their replies
+//!     data/participants.jsonl   every participant's full record
 //!     data/submissions.jsonl    every submission's full record
 //!     data/judgements.jsonl     every judging of every submission (rejudges)
 //!     data/test_results.jsonl   every test result of every judging

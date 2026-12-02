@@ -2,6 +2,11 @@
 //! the database, and the blobs they name, streamed into a [`Sink`]. See the
 //! module docs of [`crate::archive`] for the layout.
 //!
+//! The snapshot is held only while rows are read. Blobs (tests, attachments,
+//! config files) are content addressed and never change, so they are copied
+//! after it commits, as are the plugins' records, which plugins read
+//! themselves: a long export never holds back the database's cleanup.
+//!
 //! Each table is read through one statement whose rows stream from the
 //! database as they are written, so an export of a contest of any size holds
 //! one record in memory at a time. Records go out as JSON built by the
@@ -23,6 +28,7 @@ use super::sink::{Finished, Sink};
 use super::{FORMAT, named, safe_path, slug};
 use crate::bundle::{Schemas, content_hashes, plugin_schemas, withhold_config};
 use crate::host_funcs::config::{extract_plugin_id, strip_namespace_prefix};
+use crate::models::archive::{ArchiveWarning as Warning, ArchiveWarningCode as Code};
 use crate::models::submission::SubmissionFile;
 use crate::state::AppState;
 
@@ -31,7 +37,7 @@ pub struct Exported {
     pub archive: Finished,
     pub file_name: String,
     /// What the archive lacks.
-    pub warnings: Vec<String>,
+    pub warnings: Vec<Warning>,
 }
 
 /// One contest of the archive.
@@ -51,10 +57,29 @@ struct Problem {
     dir: String,
 }
 
+/// A blob a problem names, copied once the snapshot has committed.
+struct PendingBlob {
+    /// The archive path to write it at.
+    path: String,
+    hash: String,
+    size: Option<u64>,
+    /// Where `problem.json` names it (a JSON pointer), set to `null` when
+    /// the blob is missing.
+    pointer: String,
+}
+
+/// A problem read in the snapshot, waiting for its blobs.
+struct PendingProblem {
+    dir: String,
+    record: Map<String, Value>,
+    blobs: Vec<PendingBlob>,
+    config_blobs: BTreeSet<String>,
+}
+
 /// What the export gathers for the manifest as it goes.
 #[derive(Default)]
 struct Notes {
-    warnings: Vec<String>,
+    warnings: Vec<Warning>,
     withheld: Vec<Value>,
     configs_left_out: BTreeSet<String>,
     plugins: Vec<Outcome>,
@@ -93,8 +118,11 @@ pub async fn export(
         .await?;
 
     let contests = contests(&mut tx, contest_ids).await?;
+    // The contests' problems, and any problem submitted to that has since
+    // left its contest.
     let problem_ids: Vec<i32> = sqlx::query_scalar(
-        "SELECT DISTINCT problem_id FROM contest_problem WHERE contest_id = ANY($1) ORDER BY 1",
+        "SELECT problem_id FROM contest_problem WHERE contest_id = ANY($1) \
+         UNION SELECT problem_id FROM submission WHERE contest_id = ANY($1) ORDER BY 1",
     )
     .bind(contest_ids)
     .fetch_all(&mut *tx)
@@ -145,13 +173,11 @@ pub async fn export(
         .await?;
     let problem_dirs: HashMap<i32, String> =
         problems.iter().map(|p| (p.id, p.dir.clone())).collect();
+    let mut pending = Vec::with_capacity(problems.len());
     for problem in &problems {
-        write_problem(
-            state, &mut tx, &mut sink, &schemas, &mut notes, problem, progress,
-        )
-        .await?;
+        pending
+            .push(read_problem(&mut tx, &mut sink, &schemas, &mut notes, problem, progress).await?);
     }
-    let archivers = plugins::archivers(state)?;
     for contest in &contests {
         write_contest(
             &mut tx,
@@ -163,31 +189,51 @@ pub async fn export(
             progress,
         )
         .await?;
+    }
+    tx.commit().await?;
+    drop(conn);
+
+    for problem in pending {
+        write_problem(state, &mut sink, &mut notes, problem, progress).await?;
+    }
+    let (archivers, unserved) = plugins::archivers(state)?;
+    for plugin in unserved {
+        notes
+            .warnings
+            .push(Warning::new(Code::PluginNotServed, &[("plugin", &plugin)]));
+    }
+    for contest in &contests {
         for archiver in &archivers {
             progress.check()?;
             let folder = format!("{}plugins/{}/", contest.dir, archiver.plugin_id);
             let outcome =
                 plugins::archive_contest(state, &mut sink, archiver, contest.id, &folder).await?;
             if let Some(error) = &outcome.error {
-                notes
-                    .warnings
-                    .push(format!("{} ({}): {error}", outcome.plugin, contest.title));
+                notes.warnings.push(Warning::new(
+                    Code::PluginFailed,
+                    &[("plugin", &outcome.plugin), ("contest", &contest.title)],
+                ));
+                tracing::warn!(
+                    plugin = %outcome.plugin,
+                    contest = contest.id,
+                    error,
+                    "A plugin's records were left out of a contest archive"
+                );
             }
             notes.plugins.push(outcome);
         }
     }
-    tx.commit().await?;
-    drop(conn);
 
     if !notes.configs_left_out.is_empty() {
-        notes.warnings.push(format!(
-            "configs left out, their plugin's settings unknown here: {}",
-            notes
-                .configs_left_out
-                .iter()
-                .cloned()
-                .collect::<Vec<_>>()
-                .join(", ")
+        let namespaces = notes
+            .configs_left_out
+            .iter()
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(", ");
+        notes.warnings.push(Warning::new(
+            Code::ConfigsLeftOut,
+            &[("namespaces", &namespaces)],
         ));
     }
     let mut manifest = Map::new();
@@ -300,8 +346,9 @@ contests/<contest>/
   problems.csv            label, title and folder of each problem
   submissions.csv         every submission, as last judged
   clarifications.jsonl    questions and announcements, with replies
-  data/*.jsonl            full records: submissions, judgements (rejudges),
-                          test results, custom runs
+  data/*.jsonl            full records: participants, submissions,
+                          judgements (rejudges), test results, custom runs,
+                          submission feedback
   sources/<user>/<id>-<problem>/   each submission's files
   plugins/<plugin>/       what each plugin keeps (standings, ...)
 problems/<problem>/
@@ -425,14 +472,16 @@ fn segment(text: &str) -> String {
     safe_path(text).replace('/', "_")
 }
 
-/// Names handed out in one folder: a name already taken gets `~2`, `~3`, ...
-/// before its extension.
+/// Names handed out in one folder.
 #[derive(Default)]
 struct Names(HashSet<String>);
 
 impl Names {
+    /// `name`, or `name` with `~2`, `~3`, ... before its extension when the
+    /// folder has it already. Names are compared ignoring case, since
+    /// Windows and macOS unzip `Main.cpp` and `main.cpp` to one file.
     fn take(&mut self, name: String) -> String {
-        if self.0.insert(name.clone()) {
+        if self.0.insert(name.to_lowercase()) {
             return name;
         }
         let (stem, ext) = match name.rfind('.') {
@@ -442,7 +491,7 @@ impl Names {
         let mut n = 2;
         loop {
             let candidate = format!("{stem}~{n}{ext}");
-            if self.0.insert(candidate.clone()) {
+            if self.0.insert(candidate.to_lowercase()) {
                 return candidate;
             }
             n += 1;
@@ -466,7 +515,7 @@ async fn blob(
         Err(_) => {
             notes
                 .warnings
-                .push(format!("{path}: the stored hash is not one"));
+                .push(Warning::new(Code::BadHash, &[("path", path)]));
             return Ok(false);
         }
     };
@@ -476,7 +525,9 @@ async fn blob(
             Ok(true)
         }
         Err(StorageError::NotFound(_)) => {
-            notes.warnings.push(format!("{path}: missing from storage"));
+            notes
+                .warnings
+                .push(Warning::new(Code::BlobMissing, &[("path", path)]));
             Ok(false)
         }
         Err(e) => Err(e).with_context(|| format!("read {path} from storage")),
@@ -536,17 +587,20 @@ fn is_checker_source(schemas: &Schemas, namespace: &str) -> bool {
         .is_some_and(|ns| ns.checker_source)
 }
 
-async fn write_problem(
-    state: &AppState,
+/// Read problem `problem` in the snapshot: its statement, checker sources
+/// and inline tests go to `sink` now, and the blobs it names wait in the
+/// answer for [`write_problem`].
+async fn read_problem(
     tx: &mut Transaction<'_, Postgres>,
     sink: &mut Sink,
     schemas: &Schemas,
     notes: &mut Notes,
     problem: &Problem,
     progress: &Progress,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<PendingProblem> {
     progress.check()?;
     let dir = &problem.dir;
+    let mut blobs = Vec::new();
     let row: String =
         sqlx::query_scalar("SELECT row_to_json(p)::text FROM problem p WHERE id = $1")
             .bind(problem.id)
@@ -601,41 +655,36 @@ async fn write_problem(
         .fetch(&mut **tx);
         let mut n = 0;
         while let Some(row) = rows.try_next().await? {
-            n += 1;
             let label: String = row.try_get("label")?;
-            let stem = test_names.take(format!("{n:03}-{}", segment(&label)));
+            let stem = test_names.take(format!("{:03}-{}", n + 1, segment(&label)));
             let mut paths = Vec::new();
-            for (ext, inline, hash, size) in [
-                ("in", "input", "input_blob_hash", "input_size"),
+            for (ext, field, inline, hash, size) in [
+                ("in", "input", "input", "input_blob_hash", "input_size"),
                 (
                     "out",
+                    "output",
                     "expected_output",
                     "expected_output_blob_hash",
                     "expected_output_size",
                 ),
             ] {
-                let path = format!("{dir}tests/{stem}.{ext}");
+                let file = format!("tests/{stem}.{ext}");
                 let hash: Option<String> = row.try_get(hash)?;
                 let size: Option<i64> = row.try_get(size)?;
-                let written = match hash {
-                    Some(hash) => {
-                        blob(
-                            state,
-                            sink,
-                            notes,
-                            &path,
-                            &hash,
-                            size.map(|s| s.max(0) as u64),
-                        )
-                        .await?
-                    }
+                match hash {
+                    Some(hash) => blobs.push(PendingBlob {
+                        path: format!("{dir}{file}"),
+                        hash,
+                        size: size.map(|s| s.max(0) as u64),
+                        pointer: format!("/tests/{n}/{field}"),
+                    }),
                     None => {
                         let text: String = row.try_get(inline)?;
-                        sink.file(&path, text.into_bytes()).await?;
-                        true
+                        sink.file(&format!("{dir}{file}"), text.into_bytes())
+                            .await?;
                     }
-                };
-                paths.push(written.then(|| format!("tests/{stem}.{ext}")));
+                }
+                paths.push(file);
             }
             tests.push(json!({
                 "label": label,
@@ -646,6 +695,7 @@ async fn write_problem(
                 "input": paths[0],
                 "output": paths[1],
             }));
+            n += 1;
             progress.advance(1)?;
         }
     }
@@ -660,27 +710,23 @@ async fn write_problem(
     .bind(problem.id)
     .fetch_all(&mut **tx)
     .await?;
-    for row in rows {
+    for (i, row) in rows.iter().enumerate() {
         let stored: String = row.try_get("path")?;
         let name = attachment_names.take(safe_path(&stored));
         let path = format!("attachments/{name}");
-        let hash: String = row.try_get("content_hash")?;
         let size: i64 = row.try_get("size")?;
-        let written = blob(
-            state,
-            sink,
-            notes,
-            &format!("{dir}{path}"),
-            &hash,
-            Some(size.max(0) as u64),
-        )
-        .await?;
+        blobs.push(PendingBlob {
+            path: format!("{dir}{path}"),
+            hash: row.try_get("content_hash")?,
+            size: Some(size.max(0) as u64),
+            pointer: format!("/attachments/{i}/file"),
+        });
         attachments.push(json!({
             "path": stored,
             "filename": row.try_get::<String, _>("filename")?,
             "content_type": row.try_get::<Option<String>, _>("content_type")?,
             "size": size,
-            "file": written.then_some(path),
+            "file": path,
         }));
     }
     let mut additional = Vec::new();
@@ -692,29 +738,72 @@ async fn write_problem(
     .bind(problem.id)
     .fetch_all(&mut **tx)
     .await?;
-    for row in rows {
+    for (i, row) in rows.iter().enumerate() {
         let language: String = row.try_get("language")?;
         let stored: String = row.try_get("path")?;
         let name = additional_names.take(format!("{}/{}", segment(&language), safe_path(&stored)));
         let path = format!("additional-files/{name}");
-        let hash: String = row.try_get("content_hash")?;
         let size: i64 = row.try_get("size")?;
-        let written = blob(
-            state,
-            sink,
-            notes,
-            &format!("{dir}{path}"),
-            &hash,
-            Some(size.max(0) as u64),
-        )
-        .await?;
+        blobs.push(PendingBlob {
+            path: format!("{dir}{path}"),
+            hash: row.try_get("content_hash")?,
+            size: Some(size.max(0) as u64),
+            pointer: format!("/additional_files/{i}/file"),
+        });
         additional.push(json!({
             "language": language,
             "path": stored,
             "filename": row.try_get::<String, _>("filename")?,
             "size": size,
-            "file": written.then_some(path),
+            "file": path,
         }));
+    }
+
+    record.insert("statement".into(), "statement.md".into());
+    record.insert("configs".into(), Value::Object(config_map));
+    record.insert("checker".into(), json!(checker));
+    record.insert("tests".into(), Value::Array(tests));
+    record.insert("attachments".into(), Value::Array(attachments));
+    record.insert("additional_files".into(), Value::Array(additional));
+    Ok(PendingProblem {
+        dir: dir.clone(),
+        record,
+        blobs,
+        config_blobs,
+    })
+}
+
+/// Copy a problem's blobs and write its `problem.json`, naming as missing
+/// each blob storage no longer holds.
+async fn write_problem(
+    state: &AppState,
+    sink: &mut Sink,
+    notes: &mut Notes,
+    problem: PendingProblem,
+    progress: &Progress,
+) -> anyhow::Result<()> {
+    let PendingProblem {
+        dir,
+        mut record,
+        blobs,
+        config_blobs,
+    } = problem;
+    let mut root = Value::Object(std::mem::take(&mut record));
+    for pending in blobs {
+        progress.check()?;
+        if !blob(
+            state,
+            sink,
+            notes,
+            &pending.path,
+            &pending.hash,
+            pending.size,
+        )
+        .await?
+            && let Some(slot) = root.pointer_mut(&pending.pointer)
+        {
+            *slot = Value::Null;
+        }
     }
     let mut config_files = Vec::new();
     for hash in config_blobs {
@@ -726,17 +815,12 @@ async fn write_problem(
             config_files.push(path);
         }
     }
-
-    record.insert("statement".into(), "statement.md".into());
-    record.insert("configs".into(), Value::Object(config_map));
-    record.insert("checker".into(), json!(checker));
-    record.insert("tests".into(), Value::Array(tests));
-    record.insert("attachments".into(), Value::Array(attachments));
-    record.insert("additional_files".into(), Value::Array(additional));
-    record.insert("config_files".into(), json!(config_files));
+    if let Value::Object(map) = &mut root {
+        map.insert("config_files".into(), json!(config_files));
+    }
     sink.file(
         &format!("{dir}problem.json"),
-        serde_json::to_vec_pretty(&record)?,
+        serde_json::to_vec_pretty(&root)?,
     )
     .await
 }
@@ -1147,5 +1231,6 @@ mod tests {
         assert_eq!(names.take("Makefile".into()), "Makefile~2");
         assert_eq!(names.take(".hidden".into()), ".hidden");
         assert_eq!(names.take(".hidden".into()), ".hidden~2");
+        assert_eq!(names.take("Main.CPP".into()), "Main~4.CPP");
     }
 }

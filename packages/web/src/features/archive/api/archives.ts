@@ -30,7 +30,12 @@ export async function downloadArchive(
     params: { path: { id } },
   });
   if (error) throw error;
-  window.location.assign(
-    `${apiBasePath}/archives/${id}/file?ticket=${encodeURIComponent(data.ticket)}`,
-  );
+  // A hidden frame, so a refused download (the archive deleted meanwhile)
+  // never replaces the page; the file's attachment header saves it.
+  const frame = document.createElement('iframe');
+  frame.hidden = true;
+  frame.src = `${apiBasePath}/archives/${id}/file?ticket=${encodeURIComponent(data.ticket)}`;
+  document.body.appendChild(frame);
+  // The download outlives the frame once it has started.
+  setTimeout(() => frame.remove(), 60_000);
 }

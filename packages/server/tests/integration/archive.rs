@@ -544,6 +544,25 @@ async fn only_contest_export_reaches_archives() {
         "INSERT INTO role_permission (role, permission) VALUES ('admin', 'contest:export')",
     )
     .await;
+    assert_eq!(app.get_without_token(&url).await.status, 200);
+    // A ticket ends with the session it was issued under.
+    let admin_id = user_id(&app, "archive_admin").await;
+    exec(
+        &app,
+        &format!("DELETE FROM auth_session WHERE user_id = {admin_id}"),
+    )
+    .await;
+    assert_eq!(app.get_without_token(&url).await.status, 401);
+    let admin = app
+        .post_without_token(
+            routes::LOGIN,
+            &json!({ "username": "archive_admin", "password": "pass1234" }),
+        )
+        .await
+        .body["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
     for body in [
         json!({ "contest_ids": [] }),
         json!({ "contest_ids": [contest, contest] }),
@@ -592,6 +611,70 @@ async fn deleting_an_archive_frees_its_file() {
     );
 }
 
+/// Blob storage is shared: deleting an archive keeps bytes another record
+/// names, such as the same zip uploaded again as an attachment.
+#[tokio::test(flavor = "multi_thread")]
+async fn deleting_an_archive_keeps_a_file_another_record_names() {
+    let app = TestApp::spawn().await;
+    let (admin, contest) = seed(&app).await;
+    let id = app
+        .post_with_token(ARCHIVES, &json!({ "contest_ids": [contest] }), &admin)
+        .await
+        .body["id"]
+        .as_i64()
+        .unwrap();
+    run_exports(&app).await;
+    let bytes = download(&app, &admin, id).await;
+    let problem = int(&app, "SELECT min(id) FROM problem").await;
+    let upload = app
+        .upload_attachment(problem as i32, "day1.zip", bytes.clone(), None, &admin)
+        .await;
+    assert_eq!(upload.status, 201, "{}", upload.text);
+    let hash =
+        common::storage::ContentHash::from_hex(&hex::encode(Sha256::digest(&bytes))).unwrap();
+
+    let res = app
+        .delete_with_token(&format!("{ARCHIVES}/{id}"), &admin)
+        .await;
+    assert_eq!(res.status, 204, "{}", res.text);
+    assert!(app.state.blob_store.exists(&hash).await.unwrap());
+}
+
+/// A server that stored its file and stopped before marking the row done
+/// leaves the hash on the row; the attempt that takes the row over deletes
+/// that file, so nothing is left that no row names.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_an_interrupted_attempt_stored_is_deleted_by_the_next() {
+    let app = TestApp::spawn().await;
+    let (admin, contest) = seed(&app).await;
+    let id = app
+        .post_with_token(ARCHIVES, &json!({ "contest_ids": [contest] }), &admin)
+        .await
+        .body["id"]
+        .as_i64()
+        .unwrap();
+    let left = app
+        .state
+        .blob_store
+        .put(b"an unfinished attempt")
+        .await
+        .unwrap();
+    exec(
+        &app,
+        &format!(
+            "UPDATE contest_archive SET status = 'running', attempts = 1, \
+                 owner_server_id = 'gone', blob_hash = '{}', \
+                 heartbeat_at = now() - interval '2 minutes' WHERE id = {id}",
+            left.to_hex()
+        ),
+    )
+    .await;
+    run_exports(&app).await;
+    assert!(!app.state.blob_store.exists(&left).await.unwrap());
+    let row = &app.get_with_token(ARCHIVES, &admin).await.body["data"][0];
+    assert_eq!(row["status"], "done", "{row}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_export_whose_server_stops_reporting_is_taken_by_another() {
     use server::archive::job::{MAX_ATTEMPTS, claim};
@@ -636,7 +719,7 @@ async fn an_export_whose_server_stops_reporting_is_taken_by_another() {
     assert!(claim(&app.db, "server-c").await.unwrap().is_none());
     let row = &app.get_with_token(ARCHIVES, &admin).await.body["data"][0];
     assert_eq!(row["status"], "failed", "{row}");
-    assert!(row["error"].as_str().unwrap().contains("stopped"));
+    assert_eq!(row["error"], "stopped_repeatedly", "{row}");
 }
 
 /// Every table of the schema is either archived or named as one an archive
@@ -724,7 +807,11 @@ async fn a_plugin_adds_its_records_through_the_archive_hook() {
         assert_eq!(row["status"], "done", "{mode}: {row}");
         let warnings = row["warnings"].as_array().unwrap();
         assert_eq!(warnings.len(), 1, "{mode}: {row}");
-        assert!(warnings[0].as_str().unwrap().starts_with("server-plugin"));
+        assert_eq!(warnings[0]["code"], "pluginFailed", "{mode}: {row}");
+        assert_eq!(
+            warnings[0]["params"]["plugin"], "server-plugin",
+            "{mode}: {row}"
+        );
         let files = unzip(&download(&app, &admin, id).await);
         assert!(files.contains_key(&format!("{dir}summary.json")), "{mode}");
         assert!(files.keys().all(|p| !p.contains("escape")), "{mode}");
