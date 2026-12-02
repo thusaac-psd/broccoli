@@ -1,11 +1,16 @@
 import { serverNow } from '@broccoli/web-sdk/api';
-import { liveBoardPace, useScoreboardExport } from '@broccoli/web-sdk/contest';
+import {
+  liveBoardPace,
+  SEAT_PACE,
+  useScoreboardExport,
+} from '@broccoli/web-sdk/contest';
 import { pollInterval } from '@broccoli/web-sdk/hooks';
 import { formatRelativeSeconds, useTranslation } from '@broccoli/web-sdk/i18n';
+import { useLiveTopic } from '@broccoli/web-sdk/live';
 import { useContestSlotContext } from '@broccoli/web-sdk/slot';
 import { Label, QueryView, Switch } from '@broccoli/web-sdk/ui';
 import { cn, getUserDisplayName } from '@broccoli/web-sdk/utils';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { scoreboardTable } from './export-table';
@@ -171,6 +176,12 @@ function ScoreCell({ score, max }: { score: number; max: number }) {
 }
 
 // Mounted only on IOI contests: the slot declares `contest_type = "ioi"`.
+/**
+ * A little longer than the server keeps its shared copy of the board
+ * (`shared.max_age_ms` in plugin.toml), so a read after a change sees it.
+ */
+const SHARED_BOARD_TURNOVER_MS = 2_500;
+
 export function IoiScoreboard({ contestId }: IoiScoreboardProps) {
   const api = useIoiApi();
   const contest = useContestSlotContext()?.contest ?? null;
@@ -183,6 +194,24 @@ export function IoiScoreboard({ contestId }: IoiScoreboardProps) {
   // eslint-disable-next-line no-restricted-properties -- see the tick below
   const [now, setNow] = useState(Date.now());
 
+  const queryClient = useQueryClient();
+  // Hears that the board changed after a result, and reads it then: at most
+  // once per the seat's board pace, and after the server's shared copy of
+  // the board has turned over. While it hears, the poll is only a safety
+  // net (`liveBoardPace`).
+  const heard = useLiveTopic(
+    autoRefresh ? contestId : null,
+    'ioi.board',
+    () => {
+      void queryClient.invalidateQueries({
+        queryKey: ioiKeys.scoreboard(contestId),
+      });
+    },
+    {
+      minIntervalMs: SEAT_PACE.liveBoardPollMs,
+      minDelayMs: SHARED_BOARD_TURNOVER_MS,
+    },
+  );
   const query = useQuery<ScoreboardResponse>({
     queryKey: ioiKeys.scoreboard(contestId),
     enabled: contestId !== undefined,
@@ -195,7 +224,13 @@ export function IoiScoreboard({ contestId }: IoiScoreboardProps) {
     // (`contestPollPace`).
     refetchInterval: pollInterval<ScoreboardResponse>((scoreboard) => {
       if (!autoRefresh || scoreboard === undefined) return false;
-      return liveBoardPace(contest, scoreboard.live, serverNow());
+      return liveBoardPace(
+        contest,
+        scoreboard.live,
+        serverNow(),
+        SEAT_PACE,
+        heard,
+      );
     }),
   });
   const { data: scoreboard, dataUpdatedAt } = query;

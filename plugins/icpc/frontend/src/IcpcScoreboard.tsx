@@ -1,11 +1,16 @@
 import { serverNow } from '@broccoli/web-sdk/api';
-import { liveBoardPace, useScoreboardExport } from '@broccoli/web-sdk/contest';
+import {
+  liveBoardPace,
+  SEAT_PACE,
+  useScoreboardExport,
+} from '@broccoli/web-sdk/contest';
 import { pollInterval, unsettledMessageKey } from '@broccoli/web-sdk/hooks';
 import {
   formatDateTime,
   formatRelativeSeconds,
   useTranslation,
 } from '@broccoli/web-sdk/i18n';
+import { useLiveTopic } from '@broccoli/web-sdk/live';
 import { useContestSlotContext } from '@broccoli/web-sdk/slot';
 import {
   Button,
@@ -15,7 +20,7 @@ import {
   useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
 import { cn, getUserDisplayName } from '@broccoli/web-sdk/utils';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 
 import { standingsTable } from './export-table';
@@ -178,6 +183,12 @@ function ProblemCellView({ cell }: { cell: ProblemCell | undefined }) {
 }
 
 // Mounted only on ICPC contests: the slot declares `contest_type = "icpc"`.
+/**
+ * A little longer than the server keeps its shared copy of the board
+ * (`shared.max_age_ms` in plugin.toml), so a read after a change sees it.
+ */
+const SHARED_BOARD_TURNOVER_MS = 2_500;
+
 export function IcpcScoreboard({ contestId }: IcpcScoreboardProps) {
   const api = useIcpcApi();
   const contest = useContestSlotContext()?.contest ?? null;
@@ -187,6 +198,24 @@ export function IcpcScoreboard({ contestId }: IcpcScoreboardProps) {
   const [now, setNow] = useState(Date.now());
   const [confirm, confirmDialog] = useConfirmDialog();
 
+  const queryClient = useQueryClient();
+  // Hears that the board changed after a result, and reads it then: at most
+  // once per the seat's board pace, and after the server's shared copy of
+  // the board has turned over. While it hears, the poll is only a safety
+  // net (`liveBoardPace`).
+  const heard = useLiveTopic(
+    autoRefresh ? contestId : null,
+    'icpc.board',
+    () => {
+      void queryClient.invalidateQueries({
+        queryKey: ['icpc-standings', contestId],
+      });
+    },
+    {
+      minIntervalMs: SEAT_PACE.liveBoardPollMs,
+      minDelayMs: SHARED_BOARD_TURNOVER_MS,
+    },
+  );
   const query = useQuery<StandingsResponse>({
     queryKey: ['icpc-standings', contestId],
     enabled: contestId !== undefined,
@@ -199,7 +228,7 @@ export function IcpcScoreboard({ contestId }: IcpcScoreboardProps) {
       // leave the tab open); every board also turns over when the contest's
       // phase does (`contestPollPace`).
       if (!autoRefresh || d === undefined) return false;
-      return liveBoardPace(contest, d.live, serverNow());
+      return liveBoardPace(contest, d.live, serverNow(), SEAT_PACE, heard);
     }),
   });
   const { data: standings, dataUpdatedAt, refetch } = query;

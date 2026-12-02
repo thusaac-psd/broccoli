@@ -1,6 +1,6 @@
 import { useAuth } from '@broccoli/web-sdk/auth';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { SYSTEM_VIEW } from '@broccoli/web-sdk/permissions';
+import { SYSTEM_ADMIN, SYSTEM_VIEW } from '@broccoli/web-sdk/permissions';
 import {
   Card,
   CardContent,
@@ -13,6 +13,7 @@ import { AlertCircle, Inbox, Network, Server } from 'lucide-react';
 
 import { PageLayout } from '@/components/PageLayout';
 import { Unauthorized } from '@/components/Unauthorized';
+import { LiveUpdatesSwitch } from '@/features/system/components/LiveUpdatesSwitch';
 import { QueueDepthList } from '@/features/system/components/QueueDepthList';
 import { ServerReadinessList } from '@/features/system/components/ServerReadinessList';
 import { SystemHealthSummary } from '@/features/system/components/SystemHealthSummary';
@@ -38,6 +39,7 @@ export default function AdminSystemPage() {
   // before the early Unauthorized return, so without this an unauthorized
   // viewer would 403-loop /admin/system/overview.
   const canViewSystem = !!user?.permissions.includes(SYSTEM_VIEW);
+  const isSystemAdmin = !!user?.permissions.includes(SYSTEM_ADMIN);
   const { data, isLoading, error } = useSystemOverview({
     enabled: canViewSystem,
   });
@@ -58,6 +60,7 @@ export default function AdminSystemPage() {
       subtitle={t('system.subtitle')}
       icon={<Server className="h-6 w-6 text-primary" />}
     >
+      {isSystemAdmin && <LiveUpdatesSwitch />}
       {error && (
         <Card className="border-destructive">
           <CardContent className="pt-6 flex items-start gap-3">
