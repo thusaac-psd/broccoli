@@ -290,10 +290,14 @@ fn clarification_routes() -> OpenApiRouter<AppState> {
 
 fn contest_activity_routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
-        .routes(routes!(handlers::contest::get_contest_activity_review))
+        .routes(routes!(handlers::contest::get_contest_activity_summary))
+        .routes(routes!(handlers::contest::list_contest_activity_flagged))
+        .routes(routes!(handlers::contest::list_contest_activity_addresses))
         .routes(routes!(
             handlers::contest::search_contest_activity_participants
         ))
+        .routes(routes!(handlers::contest::get_contest_activity_timeline))
+        .routes(routes!(handlers::contest::get_contest_activity_overlap))
         .routes(routes!(handlers::contest::get_contestant_activity))
 }
 

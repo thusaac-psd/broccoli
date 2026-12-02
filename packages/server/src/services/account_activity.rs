@@ -53,9 +53,6 @@ pub const WINDOW_MARGIN_MINUTES: i64 = 60;
 /// flagged, since a venue shows the server one address for everyone.
 pub const SMALL_GROUP_MAX: usize = 4;
 
-/// Most events or submissions a timeline returns of each kind.
-const TIMELINE_LIMIT: i64 = 2000;
-
 /// What an `account_event` row records. The wire name is what is stored.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -277,205 +274,545 @@ impl Window {
     }
 }
 
-/// One account event as a timeline shows it.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, utoipa::ToSchema)]
-pub struct ActivityEvent {
-    pub id: i64,
-    pub kind: EventKind,
-    pub session_id: Option<i64>,
-    pub via: Option<SignInVia>,
-    pub client_addr: Option<String>,
-    pub user_agent: Option<String>,
-    pub at: DateTime<Utc>,
-}
-
-/// One submission as a timeline shows it.
+/// One thing a timeline shows: an account event, a submission or a question,
+/// of the contestant `user_id`.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, utoipa::ToSchema)]
-pub struct ActivitySubmission {
-    pub id: i32,
-    pub problem_id: i32,
-    /// The problem's label in the contest, if it is still in it.
-    pub problem_label: Option<String>,
-    pub problem_title: String,
-    pub language: String,
-    pub status: String,
-    pub verdict: Option<String>,
-    pub score: Option<f64>,
-    pub client_addr: Option<String>,
-    pub session_id: Option<i64>,
-    pub at: DateTime<Utc>,
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum TimelineEntry {
+    Event {
+        user_id: i32,
+        id: i64,
+        kind: EventKind,
+        session_id: Option<i64>,
+        via: Option<SignInVia>,
+        client_addr: Option<String>,
+        user_agent: Option<String>,
+        at: DateTime<Utc>,
+    },
+    Submission {
+        user_id: i32,
+        id: i32,
+        problem_id: i32,
+        /// The problem's label in the contest, if it is still in it.
+        problem_label: Option<String>,
+        problem_title: String,
+        language: String,
+        status: String,
+        verdict: Option<String>,
+        score: Option<f64>,
+        client_addr: Option<String>,
+        session_id: Option<i64>,
+        at: DateTime<Utc>,
+    },
+    Question {
+        user_id: i32,
+        id: i32,
+        /// The question's first characters, enough to recognize it.
+        excerpt: String,
+        at: DateTime<Utc>,
+    },
 }
 
-/// One question the contestant asked, as a timeline shows it.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, utoipa::ToSchema)]
-pub struct ActivityQuestion {
-    pub id: i32,
-    /// The question's first characters, enough to recognize it.
-    pub excerpt: String,
-    pub at: DateTime<Utc>,
+impl TimelineEntry {
+    pub fn at(&self) -> DateTime<Utc> {
+        match self {
+            Self::Event { at, .. } | Self::Submission { at, .. } | Self::Question { at, .. } => *at,
+        }
+    }
 }
 
-/// What one contestant did around one contest, oldest first in each list.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, utoipa::ToSchema)]
-pub struct Timeline {
-    pub events: Vec<ActivityEvent>,
-    pub submissions: Vec<ActivitySubmission>,
-    pub questions: Vec<ActivityQuestion>,
-    /// A list reached its limit, so older entries are left out.
-    pub truncated: bool,
+/// Which entries a timeline page holds.
+#[derive(Debug, Clone)]
+pub struct TimelineFilter {
+    /// One contestant, or two when comparing.
+    pub users: Vec<i32>,
+    /// The span of account events; every kept event when `None`.
+    pub events: Option<Window>,
+    pub access: bool,
+    pub submissions: bool,
+    pub questions: bool,
+    /// Only what happened at this address (questions have none).
+    pub address: Option<String>,
 }
 
 #[derive(FromQueryResult)]
-struct EventRow {
+struct EntryRow {
+    entry_type: String,
+    user_id: i32,
     id: i64,
-    kind: String,
+    at: DateTime<Utc>,
+    kind: Option<String>,
     session_id: Option<i64>,
     via: Option<String>,
     client_addr: Option<String>,
     user_agent: Option<String>,
-    at: DateTime<Utc>,
-}
-
-#[derive(FromQueryResult)]
-struct SubmissionRow {
-    id: i32,
-    problem_id: i32,
+    problem_id: Option<i32>,
     problem_label: Option<String>,
-    problem_title: String,
-    language: String,
-    status: String,
+    problem_title: Option<String>,
+    language: Option<String>,
+    status: Option<String>,
     verdict: Option<String>,
     score: Option<f64>,
-    client_addr: Option<String>,
-    session_id: Option<i64>,
-    at: DateTime<Utc>,
+    excerpt: Option<String>,
 }
 
-#[derive(FromQueryResult)]
-struct QuestionRow {
-    id: i32,
-    excerpt: String,
-    at: DateTime<Utc>,
-}
-
-/// The newest [`TIMELINE_LIMIT`] of each list, returned oldest first.
-const TIMELINE_EVENTS_SQL: &str = r#"
-SELECT * FROM (
-    SELECT id, kind, session_id, via, client_addr, user_agent, at
-    FROM account_event
-    WHERE user_id = $1 AND ($2::timestamptz IS NULL OR at >= $2) AND ($3::timestamptz IS NULL OR at <= $3)
-    ORDER BY at DESC, id DESC LIMIT $4
-) e ORDER BY at, id
-"#;
-
-const TIMELINE_SUBMISSIONS_SQL: &str = r#"
-SELECT * FROM (
-    SELECT s.id, s.problem_id, cp.label AS problem_label, p.title AS problem_title,
-           s.language, s.status, s.verdict, s.score, s.client_addr, s.session_id,
-           s.created_at AS at
+/// Every entry of a timeline (`$1` contest, `$2` users, `$3`/`$4` the event
+/// span, `$5`..`$7` which kinds, `$8` the address), in one order: by time,
+/// then events before submissions before questions, then id.
+const TIMELINE_CTE: &str = r#"
+WITH entry AS (
+    SELECT 'event' AS entry_type, e.user_id, e.id::bigint AS id, e.at,
+           e.kind::text AS kind, e.session_id, e.via::text AS via, e.client_addr::text AS client_addr,
+           e.user_agent::text AS user_agent, NULL::int AS problem_id, NULL::text AS problem_label,
+           NULL::text AS problem_title, NULL::text AS language, NULL::text AS status,
+           NULL::text AS verdict, NULL::float8 AS score, NULL::text AS excerpt, 0 AS rank
+    FROM account_event e
+    WHERE $5::bool AND e.user_id = ANY($2::int[])
+      AND ($3::timestamptz IS NULL OR e.at >= $3) AND ($4::timestamptz IS NULL OR e.at <= $4)
+      AND ($8::text IS NULL OR e.client_addr = $8)
+    UNION ALL
+    SELECT 'submission', s.user_id, s.id::bigint, s.created_at,
+           NULL, s.session_id, NULL, s.client_addr::text, NULL, s.problem_id, cp.label::text,
+           p.title::text, s.language::text, s.status::text, s.verdict::text, s.score::float8, NULL, 1
     FROM submission s
     JOIN problem p ON p.id = s.problem_id
     LEFT JOIN contest_problem cp ON cp.contest_id = s.contest_id AND cp.problem_id = s.problem_id
-    WHERE s.user_id = $1 AND s.contest_id = $2
-    ORDER BY s.created_at DESC, s.id DESC LIMIT $3
-) s ORDER BY at, id
+    WHERE $6::bool AND s.user_id = ANY($2::int[]) AND s.contest_id = $1
+      AND ($8::text IS NULL OR s.client_addr = $8)
+    UNION ALL
+    SELECT 'question', c.author_id, c.id::bigint, c.created_at,
+           NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
+           left(c.content, 140), 2
+    FROM clarification c
+    WHERE $7::bool AND $8::text IS NULL AND c.author_id = ANY($2::int[]) AND c.contest_id = $1
+)
 "#;
 
-const TIMELINE_QUESTIONS_SQL: &str = r#"
-SELECT * FROM (
-    SELECT id, left(content, 140) AS excerpt, created_at AS at
-    FROM clarification
-    WHERE author_id = $1 AND contest_id = $2
-    ORDER BY created_at DESC, id DESC LIMIT $3
-) q ORDER BY at, id
-"#;
+/// One page of a timeline.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TimelinePage {
+    pub entries: Vec<TimelineEntry>,
+    /// How many entries the whole timeline holds.
+    pub total: u64,
+    /// The time of the entry just before this page, so a page knows whether
+    /// a moment (the contest's start) falls between it and the one before.
+    pub previous_at: Option<DateTime<Utc>>,
+}
 
-/// What `user_id` did in contest `contest_id`: its submissions and questions
-/// in the contest, and its account events inside `window` (every event when
-/// `window` is `None`).
-pub async fn timeline<C: ConnectionTrait>(
-    db: &C,
-    contest_id: i32,
-    user_id: i32,
-    window: Option<Window>,
-) -> Result<Timeline, AppError> {
-    let (from, to) = match window {
+fn timeline_values(contest_id: i32, filter: &TimelineFilter) -> Vec<sea_orm::Value> {
+    let (from, to) = match filter.events {
         Some(w) => (Some(w.from), Some(w.to)),
         None => (None, None),
     };
-    let events = EventRow::find_by_statement(Statement::from_sql_and_values(
-        DbBackend::Postgres,
-        TIMELINE_EVENTS_SQL,
-        [
-            user_id.into(),
-            from.into(),
-            to.into(),
-            TIMELINE_LIMIT.into(),
-        ],
-    ))
-    .all(db)
-    .await?;
-    let submissions = SubmissionRow::find_by_statement(Statement::from_sql_and_values(
-        DbBackend::Postgres,
-        TIMELINE_SUBMISSIONS_SQL,
-        [user_id.into(), contest_id.into(), TIMELINE_LIMIT.into()],
-    ))
-    .all(db)
-    .await?;
-    let questions = QuestionRow::find_by_statement(Statement::from_sql_and_values(
-        DbBackend::Postgres,
-        TIMELINE_QUESTIONS_SQL,
-        [user_id.into(), contest_id.into(), TIMELINE_LIMIT.into()],
-    ))
-    .all(db)
-    .await?;
+    vec![
+        contest_id.into(),
+        filter.users.clone().into(),
+        from.into(),
+        to.into(),
+        filter.access.into(),
+        filter.submissions.into(),
+        filter.questions.into(),
+        filter.address.clone().into(),
+    ]
+}
 
-    let limit = TIMELINE_LIMIT as usize;
-    let truncated = events.len() >= limit || submissions.len() >= limit || questions.len() >= limit;
-    let events = events
-        .into_iter()
-        .map(|row| {
-            Ok(ActivityEvent {
-                id: row.id,
-                kind: EventKind::parse(&row.kind)?,
-                session_id: row.session_id,
-                via: row.via.as_deref().map(SignInVia::parse).transpose()?,
-                client_addr: row.client_addr,
-                user_agent: row.user_agent,
-                at: row.at,
-            })
-        })
-        .collect::<Result<_, AppError>>()?;
-    let submissions = submissions
-        .into_iter()
-        .map(|row| ActivitySubmission {
+#[derive(FromQueryResult)]
+struct Count {
+    count: i64,
+}
+
+/// How many entries of the timeline come before `at`: the index of the first
+/// entry at or after it.
+pub async fn timeline_index_of<C: ConnectionTrait>(
+    db: &C,
+    contest_id: i32,
+    filter: &TimelineFilter,
+    at: DateTime<Utc>,
+) -> Result<u64, AppError> {
+    let mut values = timeline_values(contest_id, filter);
+    values.push(at.into());
+    let row = Count::find_by_statement(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        format!("{TIMELINE_CTE} SELECT count(*) AS count FROM entry WHERE at < $9"),
+        values,
+    ))
+    .one(db)
+    .await?;
+    Ok(row.map_or(0, |r| r.count) as u64)
+}
+
+/// The `limit` entries of the timeline after the first `offset`, in order.
+pub async fn timeline_page<C: ConnectionTrait>(
+    db: &C,
+    contest_id: i32,
+    filter: &TimelineFilter,
+    offset: u64,
+    limit: u64,
+) -> Result<TimelinePage, AppError> {
+    let total = Count::find_by_statement(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        format!("{TIMELINE_CTE} SELECT count(*) AS count FROM entry"),
+        timeline_values(contest_id, filter),
+    ))
+    .one(db)
+    .await?
+    .map_or(0, |r| r.count) as u64;
+
+    // One row more before the page, when there is one, for `previous_at`.
+    let before = u64::from(offset > 0);
+    let mut values = timeline_values(contest_id, filter);
+    values.push(((offset - before) as i64).into());
+    values.push(((limit + before) as i64).into());
+    let mut rows = EntryRow::find_by_statement(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        format!("{TIMELINE_CTE} SELECT * FROM entry ORDER BY at, rank, id OFFSET $9 LIMIT $10"),
+        values,
+    ))
+    .all(db)
+    .await?
+    .into_iter();
+    let previous_at = if before == 1 {
+        rows.next().map(|r| r.at)
+    } else {
+        None
+    };
+    let entries = rows.map(entry_of).collect::<Result<_, _>>()?;
+    Ok(TimelinePage {
+        entries,
+        total,
+        previous_at,
+    })
+}
+
+fn missing(column: &str) -> AppError {
+    AppError::Internal(format!("a timeline row has no {column}"))
+}
+
+fn entry_of(row: EntryRow) -> Result<TimelineEntry, AppError> {
+    Ok(match row.entry_type.as_str() {
+        "event" => TimelineEntry::Event {
+            user_id: row.user_id,
             id: row.id,
-            problem_id: row.problem_id,
+            kind: EventKind::parse(row.kind.as_deref().ok_or_else(|| missing("kind"))?)?,
+            session_id: row.session_id,
+            via: row.via.as_deref().map(SignInVia::parse).transpose()?,
+            client_addr: row.client_addr,
+            user_agent: row.user_agent,
+            at: row.at,
+        },
+        "submission" => TimelineEntry::Submission {
+            user_id: row.user_id,
+            id: i32::try_from(row.id).map_err(|_| missing("submission id"))?,
+            problem_id: row.problem_id.ok_or_else(|| missing("problem_id"))?,
             problem_label: row.problem_label,
-            problem_title: row.problem_title,
-            language: row.language,
-            status: row.status,
+            problem_title: row.problem_title.ok_or_else(|| missing("problem_title"))?,
+            language: row.language.ok_or_else(|| missing("language"))?,
+            status: row.status.ok_or_else(|| missing("status"))?,
             verdict: row.verdict,
             score: row.score,
             client_addr: row.client_addr,
             session_id: row.session_id,
             at: row.at,
-        })
-        .collect();
-    let questions = questions
-        .into_iter()
-        .map(|row| ActivityQuestion {
-            id: row.id,
-            excerpt: row.excerpt,
+        },
+        "question" => TimelineEntry::Question {
+            user_id: row.user_id,
+            id: i32::try_from(row.id).map_err(|_| missing("question id"))?,
+            excerpt: row.excerpt.ok_or_else(|| missing("excerpt"))?,
             at: row.at,
-        })
-        .collect();
-    Ok(Timeline {
-        events,
-        submissions,
-        questions,
-        truncated,
+        },
+        other => {
+            return Err(AppError::Internal(format!(
+                "unknown timeline entry type {other}"
+            )));
+        }
     })
+}
+
+// ---------------------------------------------------------------------------
+// Devices
+// ---------------------------------------------------------------------------
+
+/// How a session ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionEnd {
+    SignedOut,
+    SessionRevoked,
+}
+
+/// One sign-in session as the device a reviewer thinks in. Numbered from 1
+/// in the order first seen; submissions sent with no session (before the
+/// host recorded sessions) form one device with no `session_id`, numbered
+/// last.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, utoipa::ToSchema)]
+pub struct ActivityDevice {
+    pub number: u32,
+    pub session_id: Option<i64>,
+    /// How it signed in, when the sign-in is in the span looked at.
+    pub via: Option<SignInVia>,
+    pub user_agent: Option<String>,
+    /// When it signed in, when that is in the span looked at.
+    pub signed_in_at: Option<DateTime<Utc>>,
+    pub ended_at: Option<DateTime<Utc>>,
+    pub ended_how: Option<SessionEnd>,
+    /// Every address it was seen at, in the order first seen.
+    pub addresses: Vec<String>,
+    /// Its submissions to the contest.
+    pub submissions: i64,
+}
+
+#[derive(FromQueryResult)]
+struct SessionEvents {
+    session_id: i64,
+    first_at: DateTime<Utc>,
+    signed_in_at: Option<DateTime<Utc>>,
+    via: Option<String>,
+    user_agent: Option<String>,
+    ended_at: Option<DateTime<Utc>>,
+    ended_kind: Option<String>,
+    addresses: Vec<String>,
+}
+
+#[derive(FromQueryResult)]
+struct SessionSubmissions {
+    session_id: Option<i64>,
+    first_at: DateTime<Utc>,
+    count: i64,
+    addresses: Vec<String>,
+}
+
+/// The devices of `user_id`: the sessions with account events in `window`
+/// (every kept event when `None`) or submissions to contest `contest_id`.
+pub async fn devices<C: ConnectionTrait>(
+    db: &C,
+    contest_id: i32,
+    user_id: i32,
+    window: Option<Window>,
+) -> Result<Vec<ActivityDevice>, AppError> {
+    let (from, to) = match window {
+        Some(w) => (Some(w.from), Some(w.to)),
+        None => (None, None),
+    };
+    let events = SessionEvents::find_by_statement(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        format!(
+            r#"
+SELECT session_id,
+       min(at) AS first_at,
+       min(at) FILTER (WHERE kind = '{signed_in}') AS signed_in_at,
+       (array_agg(via ORDER BY at) FILTER (WHERE kind = '{signed_in}'))[1]::text AS via,
+       (array_agg(user_agent ORDER BY at) FILTER (WHERE user_agent IS NOT NULL))[1]::text AS user_agent,
+       max(at) FILTER (WHERE kind IN ('{signed_out}', '{revoked}')) AS ended_at,
+       (array_agg(kind ORDER BY at DESC) FILTER (WHERE kind IN ('{signed_out}', '{revoked}')))[1]::text AS ended_kind,
+       coalesce(array_agg(client_addr::text ORDER BY at) FILTER (WHERE client_addr IS NOT NULL), '{{}}') AS addresses
+FROM account_event
+WHERE user_id = $1 AND session_id IS NOT NULL
+  AND ($2::timestamptz IS NULL OR at >= $2) AND ($3::timestamptz IS NULL OR at <= $3)
+GROUP BY session_id
+"#,
+            signed_in = EventKind::SignedIn.as_str(),
+            signed_out = EventKind::SignedOut.as_str(),
+            revoked = EventKind::SessionRevoked.as_str(),
+        ),
+        [user_id.into(), from.into(), to.into()],
+    ))
+    .all(db)
+    .await?;
+    let submissions = SessionSubmissions::find_by_statement(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        r#"
+SELECT session_id, min(created_at) AS first_at, count(*) AS count,
+       coalesce(array_agg(client_addr::text ORDER BY created_at) FILTER (WHERE client_addr IS NOT NULL), '{}') AS addresses
+FROM submission WHERE user_id = $1 AND contest_id = $2
+GROUP BY session_id
+"#,
+        [user_id.into(), contest_id.into()],
+    ))
+    .all(db)
+    .await?;
+    build_devices(events, submissions)
+}
+
+fn build_devices(
+    events: Vec<SessionEvents>,
+    submissions: Vec<SessionSubmissions>,
+) -> Result<Vec<ActivityDevice>, AppError> {
+    struct Draft {
+        first_at: DateTime<Utc>,
+        device: ActivityDevice,
+        seen: Vec<(DateTime<Utc>, Vec<String>)>,
+    }
+    let mut drafts: BTreeMap<Option<i64>, Draft> = BTreeMap::new();
+    for row in events {
+        let ended_how = match row
+            .ended_kind
+            .as_deref()
+            .map(EventKind::parse)
+            .transpose()?
+        {
+            None => None,
+            Some(EventKind::SignedOut) => Some(SessionEnd::SignedOut),
+            Some(EventKind::SessionRevoked) => Some(SessionEnd::SessionRevoked),
+            Some(other) => {
+                return Err(AppError::Internal(format!(
+                    "a session ended by {}",
+                    other.as_str()
+                )));
+            }
+        };
+        drafts.insert(
+            Some(row.session_id),
+            Draft {
+                first_at: row.first_at,
+                device: ActivityDevice {
+                    number: 0,
+                    session_id: Some(row.session_id),
+                    via: row.via.as_deref().map(SignInVia::parse).transpose()?,
+                    user_agent: row.user_agent,
+                    signed_in_at: row.signed_in_at,
+                    ended_at: row.ended_at,
+                    ended_how,
+                    addresses: Vec::new(),
+                    submissions: 0,
+                },
+                seen: vec![(row.first_at, row.addresses)],
+            },
+        );
+    }
+    for row in submissions {
+        let draft = drafts.entry(row.session_id).or_insert_with(|| Draft {
+            first_at: row.first_at,
+            device: ActivityDevice {
+                number: 0,
+                session_id: row.session_id,
+                via: None,
+                user_agent: None,
+                signed_in_at: None,
+                ended_at: None,
+                ended_how: None,
+                addresses: Vec::new(),
+                submissions: 0,
+            },
+            seen: Vec::new(),
+        });
+        draft.first_at = draft.first_at.min(row.first_at);
+        draft.device.submissions = row.count;
+        draft.seen.push((row.first_at, row.addresses));
+    }
+    let mut drafts: Vec<Draft> = drafts.into_values().collect();
+    // The sessionless device goes last; the rest in the order first seen.
+    drafts.sort_by_key(|d| {
+        (
+            d.device.session_id.is_none(),
+            d.first_at,
+            d.device.session_id,
+        )
+    });
+    Ok(drafts
+        .into_iter()
+        .enumerate()
+        .map(|(i, mut draft)| {
+            draft.seen.sort_by_key(|(at, _)| *at);
+            let mut addresses: Vec<String> = Vec::new();
+            for address in draft.seen.into_iter().flat_map(|(_, list)| list) {
+                if !addresses.contains(&address) {
+                    addresses.push(address);
+                }
+            }
+            draft.device.addresses = addresses;
+            draft.device.number = i as u32 + 1;
+            draft.device
+        })
+        .collect())
+}
+
+// ---------------------------------------------------------------------------
+// Comparing two contestants
+// ---------------------------------------------------------------------------
+
+/// A problem two contestants both solved, with each one's first accepted
+/// submission.
+#[derive(Debug, Clone, PartialEq, Eq, FromQueryResult, serde::Serialize, utoipa::ToSchema)]
+pub struct SharedSolve {
+    pub problem_id: i32,
+    pub problem_label: Option<String>,
+    pub problem_title: String,
+    pub first_at: DateTime<Utc>,
+    pub second_at: DateTime<Utc>,
+}
+
+/// What two contestants have in common in a contest.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, utoipa::ToSchema)]
+pub struct Overlap {
+    /// Addresses both were seen at, sorted.
+    pub addresses: Vec<String>,
+    /// Problems both solved, the closest first accepted submissions first.
+    pub solves: Vec<SharedSolve>,
+}
+
+#[derive(FromQueryResult)]
+struct Address {
+    client_addr: String,
+}
+
+/// The addresses both `first` and `second` were seen at (account events in
+/// `window`, every kept one when `None`, and submissions to the contest), and
+/// the problems of contest `contest_id` both solved.
+pub async fn overlap<C: ConnectionTrait>(
+    db: &C,
+    contest_id: i32,
+    first: i32,
+    second: i32,
+    window: Option<Window>,
+) -> Result<Overlap, AppError> {
+    let (from, to) = match window {
+        Some(w) => (Some(w.from), Some(w.to)),
+        None => (None, None),
+    };
+    let users = vec![first, second];
+    let addresses = Address::find_by_statement(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        r#"
+WITH seen AS (
+    SELECT user_id, client_addr::text AS client_addr FROM account_event
+    WHERE user_id = ANY($1::int[]) AND client_addr IS NOT NULL
+      AND ($3::timestamptz IS NULL OR at >= $3) AND ($4::timestamptz IS NULL OR at <= $4)
+    UNION
+    SELECT user_id, client_addr::text FROM submission
+    WHERE user_id = ANY($1::int[]) AND contest_id = $2 AND client_addr IS NOT NULL
+)
+SELECT client_addr FROM seen GROUP BY client_addr
+HAVING count(DISTINCT user_id) = 2 ORDER BY client_addr
+"#,
+        [users.into(), contest_id.into(), from.into(), to.into()],
+    ))
+    .all(db)
+    .await?
+    .into_iter()
+    .map(|a| a.client_addr)
+    .collect();
+    let solves = SharedSolve::find_by_statement(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        r#"
+WITH solved AS (
+    SELECT user_id, problem_id, min(created_at) AS at FROM submission
+    WHERE contest_id = $1 AND user_id IN ($2, $3) AND verdict = 'Accepted'
+    GROUP BY user_id, problem_id
+)
+SELECT a.problem_id, cp.label::text AS problem_label, p.title::text AS problem_title,
+       a.at AS first_at, b.at AS second_at
+FROM solved a
+JOIN solved b ON b.problem_id = a.problem_id AND b.user_id = $3
+JOIN problem p ON p.id = a.problem_id
+LEFT JOIN contest_problem cp ON cp.contest_id = $1 AND cp.problem_id = a.problem_id
+WHERE a.user_id = $2
+ORDER BY abs(extract(epoch FROM a.at - b.at)), a.problem_id
+"#,
+        [contest_id.into(), first.into(), second.into()],
+    ))
+    .all(db)
+    .await?;
+    Ok(Overlap { addresses, solves })
 }
 
 // ---------------------------------------------------------------------------
@@ -637,8 +974,8 @@ pub struct SharedAddress {
     pub shared_network: bool,
 }
 
-/// Most participants a shared address lists by id.
-pub const SHARED_USERS_LISTED: usize = 50;
+/// Most participants a shared address names; the rest are counted.
+pub const SHARED_USERS_LISTED: usize = 5;
 
 /// What a contest's review shows: each participant with a flag, and the
 /// addresses participants shared.
@@ -957,6 +1294,59 @@ mod tests {
                 }
             )]
         );
+    }
+
+    #[test]
+    fn devices_number_in_order_seen_with_the_sessionless_one_last() {
+        let devices = build_devices(
+            vec![SessionEvents {
+                session_id: 7,
+                first_at: at(10),
+                signed_in_at: Some(at(10)),
+                via: Some("password".into()),
+                user_agent: Some("ua".into()),
+                ended_at: Some(at(90)),
+                ended_kind: Some("signed_out".into()),
+                addresses: vec!["a".into(), "b".into(), "a".into()],
+            }],
+            vec![
+                SessionSubmissions {
+                    session_id: None,
+                    first_at: at(0),
+                    count: 2,
+                    addresses: vec![],
+                },
+                SessionSubmissions {
+                    // Signed in before the span looked at: known by its work.
+                    session_id: Some(3),
+                    first_at: at(5),
+                    count: 1,
+                    addresses: vec!["c".into()],
+                },
+                SessionSubmissions {
+                    session_id: Some(7),
+                    first_at: at(20),
+                    count: 4,
+                    addresses: vec!["b".into(), "d".into()],
+                },
+            ],
+        )
+        .unwrap();
+        let summary: Vec<_> = devices
+            .iter()
+            .map(|d| (d.number, d.session_id, d.submissions, d.addresses.join(",")))
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                (1, Some(3), 1, "c".to_owned()),
+                (2, Some(7), 4, "a,b,d".to_owned()),
+                (3, None, 2, String::new()),
+            ]
+        );
+        assert_eq!(devices[1].ended_how, Some(SessionEnd::SignedOut));
+        assert_eq!(devices[1].via, Some(SignInVia::Password));
+        assert_eq!(devices[0].signed_in_at, None);
     }
 
     #[test]

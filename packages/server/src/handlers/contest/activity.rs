@@ -18,21 +18,38 @@ use crate::extractors::auth::AuthUser;
 use crate::extractors::path::AppPath;
 use crate::extractors::query::AppQuery;
 use crate::models::contest_activity::*;
-use crate::models::shared::escape_like;
-use crate::services::account_activity::{self, ActivityUser, Window};
+use crate::models::shared::{PageWindow, escape_like};
+use crate::services::account_activity::{self, ActivityUser, Overlap, TimelineFilter, Window};
 use crate::state::AppState;
 use crate::utils::contest::find_contest;
+
+/// The people named by `ids`, in one lookup.
+async fn named(
+    state: &AppState,
+    contest_id: i32,
+    ids: BTreeSet<i32>,
+) -> Result<Vec<ActivityUser>, AppError> {
+    let ids: Vec<i32> = ids.into_iter().collect();
+    account_activity::people(&state.db, contest_id, &ids).await
+}
+
+fn events_window(scope: Option<ActivityScope>, window: Window) -> Option<Window> {
+    match scope.unwrap_or_default() {
+        ActivityScope::Contest => Some(window),
+        ActivityScope::All => None,
+    }
+}
 
 #[utoipa::path(
     get,
     path = "/",
     tag = "Contest Activity",
-    operation_id = "getContestActivityReview",
-    summary = "Review a contest's participant activity",
-    description = "Lists the participants with leads worth a look (two sessions active at once from different addresses, an address shared by a small group, failed sign-ins, a session ended by refresh-token reuse) and every address more than one participant used, over the contest widened by an hour on each side. An address more than `small_group_max` participants used reads as a shared network, such as a venue's, and is not flagged on anyone. Requires `contest:review_activity`.",
+    operation_id = "getContestActivitySummary",
+    summary = "Size up a contest's activity review",
+    description = "How many participants carry each kind of lead (two sessions active at once from different addresses, an address shared by a small group, failed sign-ins, a session ended by refresh-token reuse) and how many addresses were shared, over the contest widened by an hour on each side. The lists page through `/flagged` and `/addresses`. Requires `contest:review_activity`.",
     params(("id" = i32, Path, description = "Contest ID")),
     responses(
-        (status = 200, description = "The review", body = ContestActivityReview),
+        (status = 200, description = "The summary", body = ContestActivitySummary),
         (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
         (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
         (status = 404, description = "Contest not found (NOT_FOUND)", body = ErrorBody),
@@ -40,45 +57,161 @@ use crate::utils::contest::find_contest;
     security(("jwt" = [])),
 )]
 #[instrument(skip(state, auth_user), fields(contest_id))]
-pub async fn get_contest_activity_review(
+pub async fn get_contest_activity_summary(
     auth_user: AuthUser,
     State(state): State<AppState>,
     AppPath(contest_id): AppPath<i32>,
-) -> Result<Json<ContestActivityReview>, AppError> {
+) -> Result<Json<ContestActivitySummary>, AppError> {
     auth_user.require_permission(perm::CONTEST_REVIEW_ACTIVITY)?;
     let contest = find_contest(&state.db, contest_id).await?;
     let window = Window::around(contest.start_time, contest.end_time);
-
     let review = account_activity::review(&state.db, contest_id, window).await?;
     let participant_count = account_activity::participant_count(&state.db, contest_id).await?;
 
-    let mut named = BTreeSet::new();
-    for (user_id, flags) in &review.flags {
-        named.insert(*user_id);
-        named.extend(flags.iter().flat_map(|f| f.people().iter().copied()));
+    let mut flag_counts = FlagCounts::default();
+    for flags in review.flags.values() {
+        let has = |kind: FlagKindFilter| flags.iter().any(|f| kind.matches(f));
+        flag_counts.concurrent_addresses += u64::from(has(FlagKindFilter::ConcurrentAddresses));
+        flag_counts.shared_address += u64::from(has(FlagKindFilter::SharedAddress));
+        flag_counts.failed_sign_ins += u64::from(has(FlagKindFilter::FailedSignIns));
+        flag_counts.session_revoked += u64::from(has(FlagKindFilter::SessionRevoked));
     }
-    for group in &review.shared_addresses {
-        named.extend(group.user_ids.iter().copied());
-    }
-    let named: Vec<i32> = named.into_iter().collect();
-    let people = account_activity::people(&state.db, contest_id, &named).await?;
-
-    let mut flagged: Vec<FlaggedParticipant> = review
-        .flags
-        .into_iter()
-        .map(|(user_id, flags)| FlaggedParticipant { user_id, flags })
-        .collect();
-    flagged.sort_by_key(|p| (p.flags.first().map(|f| f.rank()), p.user_id));
-
-    Ok(Json(ContestActivityReview {
+    let networks = review
+        .shared_addresses
+        .iter()
+        .filter(|a| a.shared_network)
+        .count() as u64;
+    Ok(Json(ContestActivitySummary {
         contest_id,
         window_from: window.from,
         window_to: window.to,
         participant_count,
-        flagged,
-        shared_addresses: review.shared_addresses,
-        people,
+        flagged_count: review.flags.len() as u64,
+        flag_counts,
+        shared_address_count: review.shared_addresses.len() as u64 - networks,
+        shared_network_count: networks,
         small_group_max: account_activity::SMALL_GROUP_MAX,
+    }))
+}
+
+#[utoipa::path(
+    get,
+    path = "/flagged",
+    tag = "Contest Activity",
+    operation_id = "listContestActivityFlagged",
+    summary = "Page through the participants with leads",
+    description = "The participants the review has leads on, those with the most serious lead first, optionally only those with a lead of one `kind`. Requires `contest:review_activity`.",
+    params(("id" = i32, Path, description = "Contest ID"), FlaggedQuery),
+    responses(
+        (status = 200, description = "One page", body = FlaggedPage),
+        (status = 400, description = "Invalid page (VALIDATION_ERROR)", body = ErrorBody),
+        (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
+        (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
+        (status = 404, description = "Contest not found (NOT_FOUND)", body = ErrorBody),
+    ),
+    security(("jwt" = [])),
+)]
+#[instrument(skip(state, auth_user, query), fields(contest_id))]
+pub async fn list_contest_activity_flagged(
+    auth_user: AuthUser,
+    State(state): State<AppState>,
+    AppPath(contest_id): AppPath<i32>,
+    AppQuery(query): AppQuery<FlaggedQuery>,
+) -> Result<Json<FlaggedPage>, AppError> {
+    auth_user.require_permission(perm::CONTEST_REVIEW_ACTIVITY)?;
+    let page = PageWindow::new(query.page, query.per_page)?;
+    let contest = find_contest(&state.db, contest_id).await?;
+    let window = Window::around(contest.start_time, contest.end_time);
+    let review = account_activity::review(&state.db, contest_id, window).await?;
+
+    let mut flagged: Vec<FlaggedParticipant> = review
+        .flags
+        .into_iter()
+        .filter(|(_, flags)| {
+            query
+                .kind
+                .is_none_or(|k| flags.iter().any(|f| k.matches(f)))
+        })
+        .map(|(user_id, flags)| FlaggedParticipant { user_id, flags })
+        .collect();
+    flagged.sort_by_key(|p| (p.flags.first().map(|f| f.rank()), p.user_id));
+    let total = flagged.len() as u64;
+    let data: Vec<FlaggedParticipant> = flagged
+        .into_iter()
+        .skip(page.offset() as usize)
+        .take(page.limit() as usize)
+        .collect();
+    let people = named(
+        &state,
+        contest_id,
+        data.iter()
+            .flat_map(|p| {
+                std::iter::once(p.user_id)
+                    .chain(p.flags.iter().flat_map(|f| f.people().iter().copied()))
+            })
+            .collect(),
+    )
+    .await?;
+    Ok(Json(FlaggedPage {
+        data,
+        pagination: page.pagination(total),
+        people,
+    }))
+}
+
+#[utoipa::path(
+    get,
+    path = "/addresses",
+    tag = "Contest Activity",
+    operation_id = "listContestActivityAddresses",
+    summary = "Page through the addresses participants shared",
+    description = "Addresses more than one participant used, the most participants first: the small groups the review flags, or with `networks=true` those more than `small_group_max` participants used, such as a venue's. Each names its first participants and counts the rest. Requires `contest:review_activity`.",
+    params(("id" = i32, Path, description = "Contest ID"), SharedAddressQuery),
+    responses(
+        (status = 200, description = "One page", body = SharedAddressPage),
+        (status = 400, description = "Invalid page (VALIDATION_ERROR)", body = ErrorBody),
+        (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
+        (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
+        (status = 404, description = "Contest not found (NOT_FOUND)", body = ErrorBody),
+    ),
+    security(("jwt" = [])),
+)]
+#[instrument(skip(state, auth_user, query), fields(contest_id))]
+pub async fn list_contest_activity_addresses(
+    auth_user: AuthUser,
+    State(state): State<AppState>,
+    AppPath(contest_id): AppPath<i32>,
+    AppQuery(query): AppQuery<SharedAddressQuery>,
+) -> Result<Json<SharedAddressPage>, AppError> {
+    auth_user.require_permission(perm::CONTEST_REVIEW_ACTIVITY)?;
+    let page = PageWindow::new(query.page, query.per_page)?;
+    let contest = find_contest(&state.db, contest_id).await?;
+    let window = Window::around(contest.start_time, contest.end_time);
+    let review = account_activity::review(&state.db, contest_id, window).await?;
+    let networks = query.networks.unwrap_or(false);
+    let matching: Vec<_> = review
+        .shared_addresses
+        .into_iter()
+        .filter(|a| a.shared_network == networks)
+        .collect();
+    let total = matching.len() as u64;
+    let data: Vec<_> = matching
+        .into_iter()
+        .skip(page.offset() as usize)
+        .take(page.limit() as usize)
+        .collect();
+    let people = named(
+        &state,
+        contest_id,
+        data.iter()
+            .flat_map(|a| a.user_ids.iter().copied())
+            .collect(),
+    )
+    .await?;
+    Ok(Json(SharedAddressPage {
+        data,
+        pagination: page.pagination(total),
+        people,
     }))
 }
 
@@ -121,15 +254,15 @@ pub async fn search_contest_activity_participants(
     path = "/{user_id}",
     tag = "Contest Activity",
     operation_id = "getContestantActivity",
-    summary = "One contestant's activity in a contest",
-    description = "The contestant's sign-ins, failed sign-ins, sign-outs, address changes and revoked sessions (over the contest widened by an hour on each side, or every kept event with `scope=all`), their submissions and questions in the contest, and the review's flags on them. Each list holds at most its newest 2000 entries (`truncated` says when one was cut). A user who is not a participant is still shown, so an account that submitted and was then removed can be reviewed. Requires `contest:review_activity`.",
+    summary = "One contestant around a contest",
+    description = "The contestant, the review's leads on them and their devices: each sign-in session with account events in the span (the contest widened by an hour on each side, or every kept event with `scope=all`) or submissions to the contest. Their timeline pages through `/timeline`. A user who is not a participant is still shown, so an account that submitted and was then removed can be reviewed. Requires `contest:review_activity`.",
     params(
         ("id" = i32, Path, description = "Contest ID"),
         ("user_id" = i32, Path, description = "User ID"),
         ContestantActivityQuery,
     ),
     responses(
-        (status = 200, description = "The contestant's activity", body = ContestantActivity),
+        (status = 200, description = "The contestant", body = ContestantActivity),
         (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
         (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
         (status = 404, description = "Contest or user not found (NOT_FOUND)", body = ErrorBody),
@@ -151,33 +284,175 @@ pub async fn get_contestant_activity(
         .next()
         .ok_or_else(|| AppError::NotFound("User not found".into()))?;
     let window = Window::around(contest.start_time, contest.end_time);
-    let scope = query.scope.unwrap_or_default();
-    let events_window = match scope {
-        ActivityScope::Contest => Some(window),
-        ActivityScope::All => None,
-    };
 
-    let timeline =
-        account_activity::timeline(&state.db, contest_id, user_id, events_window).await?;
     let mut review = account_activity::review(&state.db, contest_id, window).await?;
     let flags = review.flags.remove(&user_id).unwrap_or_default();
-    let others: BTreeSet<i32> = flags
-        .iter()
-        .flat_map(|f| f.people().iter().copied())
-        .collect();
-    let others: Vec<i32> = others.into_iter().collect();
-    let people = account_activity::people(&state.db, contest_id, &others).await?;
+    let people = named(
+        &state,
+        contest_id,
+        flags
+            .iter()
+            .flat_map(|f| f.people().iter().copied())
+            .collect(),
+    )
+    .await?;
+    let devices = account_activity::devices(
+        &state.db,
+        contest_id,
+        user_id,
+        events_window(query.scope, window),
+    )
+    .await?;
 
     Ok(Json(ContestantActivity {
         contest_id,
         user,
         window_from: window.from,
         window_to: window.to,
-        events: timeline.events,
-        submissions: timeline.submissions,
-        questions: timeline.questions,
-        truncated: timeline.truncated,
         flags,
         people,
+        devices,
     }))
+}
+
+/// Largest timeline page; the export pages through at this size.
+const TIMELINE_MAX_PER_PAGE: u64 = 500;
+const TIMELINE_DEFAULT_PER_PAGE: u64 = 100;
+
+#[utoipa::path(
+    get,
+    path = "/timeline",
+    tag = "Contest Activity",
+    operation_id = "getContestActivityTimeline",
+    summary = "Page through a contestant's timeline",
+    description = "The contestant's account events (over the contest widened by an hour on each side, or every kept event with `scope=all`), submissions and questions in the contest, oldest first, merged with a second contestant's when `with` is given. `access`, `submissions` and `questions` choose the kinds, `address` narrows to one address. `around` returns the page holding the first entry at or after that time and says where it is (`focus_index`). Requires `contest:review_activity`.",
+    params(("id" = i32, Path, description = "Contest ID"), TimelineQuery),
+    responses(
+        (status = 200, description = "One page", body = TimelinePageResponse),
+        (status = 400, description = "Invalid page (VALIDATION_ERROR)", body = ErrorBody),
+        (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
+        (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
+        (status = 404, description = "Contest not found (NOT_FOUND)", body = ErrorBody),
+    ),
+    security(("jwt" = [])),
+)]
+#[instrument(skip(state, auth_user, query), fields(contest_id))]
+pub async fn get_contest_activity_timeline(
+    auth_user: AuthUser,
+    State(state): State<AppState>,
+    AppPath(contest_id): AppPath<i32>,
+    AppQuery(query): AppQuery<TimelineQuery>,
+) -> Result<Json<TimelinePageResponse>, AppError> {
+    auth_user.require_permission(perm::CONTEST_REVIEW_ACTIVITY)?;
+    let contest = find_contest(&state.db, contest_id).await?;
+    let window = Window::around(contest.start_time, contest.end_time);
+    let mut users = vec![query.user];
+    if let Some(with) = query.with.filter(|&w| w != query.user) {
+        users.push(with);
+    }
+    let filter = TimelineFilter {
+        users,
+        events: events_window(query.scope, window),
+        access: query.access.unwrap_or(true),
+        submissions: query.submissions.unwrap_or(true),
+        questions: query.questions.unwrap_or(true),
+        address: query.address.filter(|a| !a.is_empty()),
+    };
+    let per_page = query
+        .per_page
+        .unwrap_or(TIMELINE_DEFAULT_PER_PAGE)
+        .clamp(1, TIMELINE_MAX_PER_PAGE);
+    let (requested, focus) = match query.around {
+        Some(at) => {
+            let index =
+                account_activity::timeline_index_of(&state.db, contest_id, &filter, at).await?;
+            (Some(index / per_page + 1), Some(index))
+        }
+        None => (query.page, None),
+    };
+    let page = PageWindow::with_bounds(
+        requested,
+        Some(per_page),
+        TIMELINE_DEFAULT_PER_PAGE,
+        TIMELINE_MAX_PER_PAGE,
+    )?;
+    let result = account_activity::timeline_page(
+        &state.db,
+        contest_id,
+        &filter,
+        page.offset(),
+        page.limit(),
+    )
+    .await?;
+    let mut page = page;
+    // An `around` past the last entry lands on the last page, marking none.
+    if focus.is_some() && result.entries.is_empty() && result.total > 0 {
+        let last = result.total.div_ceil(per_page);
+        page = PageWindow::with_bounds(
+            Some(last),
+            Some(per_page),
+            TIMELINE_DEFAULT_PER_PAGE,
+            TIMELINE_MAX_PER_PAGE,
+        )?;
+        let result = account_activity::timeline_page(
+            &state.db,
+            contest_id,
+            &filter,
+            page.offset(),
+            page.limit(),
+        )
+        .await?;
+        return Ok(Json(TimelinePageResponse {
+            focus_index: None,
+            data: result.entries,
+            pagination: page.pagination(result.total),
+            previous_at: result.previous_at,
+        }));
+    }
+    let focus_index = focus
+        .map(|index| (index - page.offset()) as usize)
+        .filter(|&i| i < result.entries.len());
+    Ok(Json(TimelinePageResponse {
+        data: result.entries,
+        pagination: page.pagination(result.total),
+        previous_at: result.previous_at,
+        focus_index,
+    }))
+}
+
+#[utoipa::path(
+    get,
+    path = "/overlap",
+    tag = "Contest Activity",
+    operation_id = "getContestActivityOverlap",
+    summary = "What two contestants have in common",
+    description = "The addresses both were seen at and the problems both solved, with each one's first accepted submission, the closest first. Requires `contest:review_activity`.",
+    params(("id" = i32, Path, description = "Contest ID"), OverlapQuery),
+    responses(
+        (status = 200, description = "The overlap", body = Overlap),
+        (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
+        (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
+        (status = 404, description = "Contest not found (NOT_FOUND)", body = ErrorBody),
+    ),
+    security(("jwt" = [])),
+)]
+#[instrument(skip(state, auth_user, query), fields(contest_id))]
+pub async fn get_contest_activity_overlap(
+    auth_user: AuthUser,
+    State(state): State<AppState>,
+    AppPath(contest_id): AppPath<i32>,
+    AppQuery(query): AppQuery<OverlapQuery>,
+) -> Result<Json<Overlap>, AppError> {
+    auth_user.require_permission(perm::CONTEST_REVIEW_ACTIVITY)?;
+    let contest = find_contest(&state.db, contest_id).await?;
+    let window = Window::around(contest.start_time, contest.end_time);
+    let overlap = account_activity::overlap(
+        &state.db,
+        contest_id,
+        query.first,
+        query.second,
+        events_window(query.scope, window),
+    )
+    .await?;
+    Ok(Json(overlap))
 }
