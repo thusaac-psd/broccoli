@@ -1,0 +1,33 @@
+# Root plugin crate: outside the main Cargo workspace. An explicit empty
+# `[workspace]` pins this crate as its own workspace root, so cargo resolves it
+# standalone (for wasm32) and the root workspace never takes it in. Its
+# host-side tests are the root workspace member `e2e/` beside it.
+[workspace]
+
+[package]
+name = "problem-importers-plugin"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+broccoli-server-sdk = { path = "../../packages/server-sdk", features = ["guest"] }
+extism-pdk = "1.0"
+roxmltree = "0.20"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+serde_yaml = "0.9"
+
+[dev-dependencies]
+toml = "0.9"
+
+[profile.release]
+# Analysis runs once per package a setter stages, so the module is built for
+# size as much as speed.
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
