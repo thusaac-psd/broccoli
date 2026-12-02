@@ -1356,6 +1356,15 @@ async fn ioi_scoreboard_visibility_config_can_show_all_viewers_during_contest() 
     let contest_id = app
         .create_typed_contest(&admin, "IOI Contest 6", "ioi", true, true)
         .await;
+    // The rows below seed the best submission's task score, which only
+    // `max_submission` reads; the scoreboard visibility keeps its default.
+    set_ioi_contest_config(
+        &app,
+        contest_id,
+        &admin,
+        json!({ "scoring_mode": "max_submission" }),
+    )
+    .await;
     app.add_problem_to_contest(contest_id, problem_id, &admin)
         .await;
     app.register_for_contest(contest_id, &contestant_a).await;
