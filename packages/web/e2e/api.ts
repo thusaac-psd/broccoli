@@ -547,6 +547,7 @@ const ROUTES: [string, RegExp, Handler][] = [
     /^\/admin\/plugins\/upload$/,
     () => ({ enabled: true, max_archive_bytes: 268435456 }),
   ],
+  ['GET', /^\/roles$/, () => ['admin', 'contestant', 'problem_setter']],
   [
     'GET',
     /^\/users$/,
