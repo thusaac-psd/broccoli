@@ -35,6 +35,9 @@ pub struct IsolateSandboxManager {
     /// the step's own delta. Reset on `create_sandbox`, dropped on
     /// `remove_sandbox`.
     box_cpu_secs: Arc<Mutex<HashMap<String, f64>>>,
+    /// Steps per box whose exec failed with EAGAIN past every retry, for the
+    /// warning that one box keeps failing (see [`ExecEagainLog`]).
+    exec_eagain: Arc<Mutex<ExecEagainLog>>,
 }
 
 impl std::fmt::Debug for IsolateSandboxManager {
@@ -62,6 +65,7 @@ impl IsolateSandboxManager {
             sandboxes: Arc::new(RwLock::new(HashMap::new())),
             metrics,
             box_cpu_secs: Arc::new(Mutex::new(HashMap::new())),
+            exec_eagain: Arc::new(Mutex::new(ExecEagainLog::default())),
         }
     }
 
@@ -609,6 +613,23 @@ impl SandboxManager for IsolateSandboxManager {
                             "Exec failure (EAGAIN) persisted past retries; tagging as internal \
                              sandbox error for SystemError retry",
                         );
+                        let recurring =
+                            self.exec_eagain.lock().ok().and_then(|mut log| {
+                                log.record(&box_key, std::time::Instant::now())
+                            });
+                        if let Some(steps) = recurring {
+                            tracing::warn!(
+                                box_id = %box_key,
+                                steps,
+                                window_secs = EXEC_EAGAIN_WINDOW.as_secs(),
+                                "isolate box {box_key} keeps failing to exec with EAGAIN: its \
+                                 uid (first_uid + {box_key}) likely runs processes outside this \
+                                 worker, from another worker container or an isolate test on \
+                                 this host using the same box ids. Point every worker container \
+                                 on the host at one shared box_id_lock_dir \
+                                 (BROCCOLI__WORKER__BOX_ID_LOCK_DIR)",
+                            );
+                        }
                         exec.sandbox_status = SandboxStatus::InternalError;
                         exec.status = "XX".to_string();
                         exec.message = format!(
@@ -635,6 +656,53 @@ impl SandboxManager for IsolateSandboxManager {
             }
         }
         unreachable!("retry loop exits via return")
+    }
+}
+
+/// How long a box's EAGAIN exec failures count towards the warning, and the
+/// least time between two warnings for one box.
+const EXEC_EAGAIN_WINDOW: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+
+/// Steps on one box within [`EXEC_EAGAIN_WINDOW`] whose exec failed with
+/// EAGAIN past every retry that make the worker warn. Saturation spreads
+/// over every box a worker uses; failures that keep landing on one box point
+/// at its uid running processes outside this worker.
+const EXEC_EAGAIN_WARN_AT: usize = 2;
+
+/// Recent steps per box whose exec failed with EAGAIN past every retry.
+#[derive(Debug, Default)]
+struct ExecEagainLog {
+    boxes: HashMap<String, BoxExecEagain>,
+}
+
+#[derive(Debug, Default)]
+struct BoxExecEagain {
+    recent: std::collections::VecDeque<std::time::Instant>,
+    warned_at: Option<std::time::Instant>,
+}
+
+impl ExecEagainLog {
+    /// Records such a step on `box_id` at `now`. Returns the steps on that
+    /// box within the window when they reach [`EXEC_EAGAIN_WARN_AT`] and the
+    /// box was not warned about within the window.
+    fn record(&mut self, box_id: &str, now: std::time::Instant) -> Option<usize> {
+        let entry = self.boxes.entry(box_id.to_owned()).or_default();
+        while entry
+            .recent
+            .front()
+            .is_some_and(|t| now.duration_since(*t) > EXEC_EAGAIN_WINDOW)
+        {
+            entry.recent.pop_front();
+        }
+        entry.recent.push_back(now);
+        let warned_recently = entry
+            .warned_at
+            .is_some_and(|t| now.duration_since(t) <= EXEC_EAGAIN_WINDOW);
+        if entry.recent.len() < EXEC_EAGAIN_WARN_AT || warned_recently {
+            return None;
+        }
+        entry.warned_at = Some(now);
+        Some(entry.recent.len())
     }
 }
 
@@ -1097,6 +1165,37 @@ impl IsolateSandboxManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recurring_exec_eagain_on_one_box_warns_once_per_window() {
+        let start = std::time::Instant::now();
+        let at = |secs: u64| start + std::time::Duration::from_secs(secs);
+        let mut log = ExecEagainLog::default();
+        assert_eq!(log.record("0", at(0)), None, "one failure is saturation");
+        assert_eq!(log.record("0", at(5)), Some(2));
+        assert_eq!(log.record("0", at(60)), None, "warned within the window");
+        let later = EXEC_EAGAIN_WINDOW.as_secs() + 10;
+        assert_eq!(
+            log.record("0", at(later)),
+            Some(2),
+            "a new window warns again"
+        );
+    }
+
+    #[test]
+    fn exec_eagain_on_different_boxes_or_far_apart_does_not_warn() {
+        let start = std::time::Instant::now();
+        let at = |secs: u64| start + std::time::Duration::from_secs(secs);
+        let mut log = ExecEagainLog::default();
+        assert_eq!(log.record("0", at(0)), None);
+        assert_eq!(log.record("1", at(1)), None, "another box adds nothing");
+        let past = EXEC_EAGAIN_WINDOW.as_secs() + 1;
+        assert_eq!(
+            log.record("0", at(past)),
+            None,
+            "the first has left the window"
+        );
+    }
 
     /// An `isolate` stand-in: `--cleanup` succeeds, and `--run` runs `run`
     /// as a shell script.
