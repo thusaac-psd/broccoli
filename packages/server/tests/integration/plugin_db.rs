@@ -537,6 +537,7 @@ mod grants {
     const HIDDEN: &[&str] = &[
         "auth_session",
         "blob_data",
+        "client_issue",
         // Pauses with who paused and why: plugins read the contest's own
         // copy of the intervals (`contest.pauses`), not the audit record.
         "contest_pause",
@@ -545,6 +546,7 @@ mod grants {
         "hook_event",
         "hook_event_delivery",
         "idempotency_key",
+        "judging_hold",
         "plugin",
         "plugin_config",
         "plugin_group_role",
@@ -561,6 +563,7 @@ mod grants {
         "submission_feedback",
         "task_cache",
         "user_role",
+        "worker_sighting",
     ];
 
     async fn strings(db: &DatabaseConnection, sql: &str) -> Vec<String> {
