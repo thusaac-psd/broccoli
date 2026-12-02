@@ -19,6 +19,7 @@ import {
   Badge,
   Button,
   QueryErrorState,
+  ShowMoreList,
   TextPreview,
   Timestamp,
   useConfirmDialog,
@@ -273,22 +274,26 @@ export function SubmissionJudgementHistory({ submissionId }: Props) {
           failure={t('submissionDetail.versionsLoadFailed')}
         />
       )}
-      <div className="mt-4 divide-y">
-        {judgements.map((judgement) => (
-          <JudgementRow
-            key={judgement.id}
-            judgement={judgement}
-            currentJudgement={currentJudgement}
-            expanded={expandedJudgementIds.has(judgement.id)}
-            canManage={canRejudge}
-            applying={applyMutation.isPending}
-            discarding={discardMutation.isPending}
-            onToggleExpanded={() => toggleExpanded(judgement.id)}
-            onApply={() => applyMutation.mutate(judgement.id)}
-            onDiscard={() => discardMutation.mutate(judgement.id)}
-          />
-        ))}
-      </div>
+      <ShowMoreList items={judgements} limit={5} step={10}>
+        {(shown) => (
+          <div className="mt-4 divide-y">
+            {shown.map((judgement) => (
+              <JudgementRow
+                key={judgement.id}
+                judgement={judgement}
+                currentJudgement={currentJudgement}
+                expanded={expandedJudgementIds.has(judgement.id)}
+                canManage={canRejudge}
+                applying={applyMutation.isPending}
+                discarding={discardMutation.isPending}
+                onToggleExpanded={() => toggleExpanded(judgement.id)}
+                onApply={() => applyMutation.mutate(judgement.id)}
+                onDiscard={() => discardMutation.mutate(judgement.id)}
+              />
+            ))}
+          </div>
+        )}
+      </ShowMoreList>
     </div>
   );
 }

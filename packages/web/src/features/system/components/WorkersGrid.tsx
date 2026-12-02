@@ -1,4 +1,5 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { PaginatedList } from '@broccoli/web-sdk/ui';
 import { Server } from 'lucide-react';
 
 import { WorkerCard } from '@/features/system/components/WorkerCard';
@@ -26,10 +27,14 @@ export function WorkersGrid({ workers, stale }: Props) {
   }
 
   return (
-    <div className="grid gap-3 sm:grid-cols-2">
-      {workers.map((w) => (
-        <WorkerCard key={w.id} worker={w} stale={stale} />
-      ))}
-    </div>
+    <PaginatedList items={workers} pageSize={12}>
+      {(page) => (
+        <div className="grid gap-3 sm:grid-cols-2">
+          {page.map((w) => (
+            <WorkerCard key={w.id} worker={w} stale={stale} />
+          ))}
+        </div>
+      )}
+    </PaginatedList>
   );
 }

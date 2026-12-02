@@ -7,6 +7,7 @@ import {
   CardDescription,
   CardHeader,
   CardTitle,
+  ShowMoreList,
   Skeleton,
 } from '@broccoli/web-sdk/ui';
 import { AlertCircle, Inbox, Network, Server } from 'lucide-react';
@@ -152,18 +153,24 @@ export default function AdminSystemPage() {
                     <p className="mt-1 text-muted-foreground">
                       {t('system.workers.incompatible.hint')}
                     </p>
-                    <ul className="mt-2 space-y-1">
-                      {data.incompatible_workers.map((worker) => (
-                        <li key={worker.id} className="font-mono text-xs">
-                          {worker.id}:{' '}
-                          {worker.version
-                            ? t('system.workers.incompatible.version', {
-                                version: worker.version,
-                              })
-                            : t('system.workers.incompatible.unknownVersion')}
-                        </li>
-                      ))}
-                    </ul>
+                    <ShowMoreList items={data.incompatible_workers}>
+                      {(shown) => (
+                        <ul className="mt-2 space-y-1">
+                          {shown.map((worker) => (
+                            <li key={worker.id} className="font-mono text-xs">
+                              {worker.id}:{' '}
+                              {worker.version
+                                ? t('system.workers.incompatible.version', {
+                                    version: worker.version,
+                                  })
+                                : t(
+                                    'system.workers.incompatible.unknownVersion',
+                                  )}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </ShowMoreList>
                   </div>
                 )}
                 <WorkersGrid

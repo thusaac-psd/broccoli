@@ -103,7 +103,7 @@ export function TargetWorkerSelector({ selected, onChange, disabled }: Props) {
               : t('submit.addAnother')}
           </Button>
           {open && (
-            <div className="absolute z-10 mt-1 w-56 rounded-md border bg-popover p-1 shadow-md">
+            <div className="absolute z-10 mt-1 max-h-64 w-56 overflow-y-auto rounded-md border bg-popover p-1 shadow-md">
               {available.map((w) => (
                 <button
                   key={w.id}
