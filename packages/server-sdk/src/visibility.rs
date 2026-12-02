@@ -52,11 +52,14 @@ pub fn per_test_mask_fields() -> Vec<String> {
 
 /// The decision that withholds every per-test result of a submission while
 /// leaving its overall verdict, score, time and memory: a contest that shows
-/// a team its verdict but not which test failed.
+/// a team its verdict but not which test failed. The rows go too, with their
+/// count: judging stops at the first failure and rows arrive one by one, so
+/// how many have arrived would name the failed test.
 pub fn hide_test_details() -> crate::types::WireDecision {
-    crate::types::WireDecision::Redact {
-        fields: per_test_mask_fields(),
-    }
+    let mut fields = per_test_mask_fields();
+    fields.push("result.test_case_results".into());
+    fields.push("result.test_case_pagination".into());
+    crate::types::WireDecision::Redact { fields }
 }
 
 /// Byte cap for a free-text field echoed back in a submission-detail response,
@@ -262,6 +265,21 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Withholding test details hides the rows and their count too: judging
+    /// stops at the first failure and rows arrive one by one, so how many
+    /// have arrived would name the failed test.
+    #[test]
+    fn hiding_test_details_hides_the_rows_and_their_count() {
+        let crate::types::WireDecision::Redact { fields } = hide_test_details() else {
+            panic!("hiding test details redacts");
+        };
+        for field in per_test_mask_fields() {
+            assert!(fields.contains(&field), "{field} is not masked");
+        }
+        assert!(fields.contains(&"result.test_case_results".to_string()));
+        assert!(fields.contains(&"result.test_case_pagination".to_string()));
+    }
 
     #[test]
     fn caps_oversized_detail_texts() {
