@@ -84,6 +84,7 @@ export function PrintToolbarButton() {
         size="sm"
         className="gap-1.5"
         title={t('print.action.printCode')}
+        aria-label={t('print.action.printCode')}
         onClick={() => dialog.onOpenChange(true)}
       >
         <Printer className="h-4 w-4" />
