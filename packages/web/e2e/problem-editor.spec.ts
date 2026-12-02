@@ -251,7 +251,7 @@ test("a plugin's status is switched on its own, at once", async ({ page }) => {
     'Disabled',
   );
   await expect(status).toHaveAccessibleDescription(
-    'Off here. Its settings are kept.',
+    'Off here; its settings are kept',
   );
   await expect.poll(() => cascadeReads).toBeGreaterThan(before);
 
