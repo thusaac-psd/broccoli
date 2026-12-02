@@ -25,6 +25,81 @@ pub struct PluginManifest {
 
     #[serde(default)]
     pub config: HashMap<String, ConfigNamespace>,
+
+    /// `[package_formats.<id>]`: the problem package formats this plugin
+    /// reads, each turned into a [`crate::types::PackagePlan`] by its
+    /// `analyze` function.
+    #[serde(default)]
+    pub package_formats: std::collections::BTreeMap<String, PackageFormat>,
+}
+
+/// A problem package format a plugin reads (`[package_formats.<id>]`): a
+/// ZIP archive another judge or a problem preparation system exports, which
+/// the host unpacks, recognizes by [`PackageFormat::detect`] and hands to the
+/// plugin's [`PackageFormat::analyze`] function as a
+/// [`crate::types::PackageAnalyzeInput`]. The plugin answers what the package
+/// holds as a [`crate::types::PackagePlan`], which the host shows for review
+/// and imports as a problem. Test data never passes through the plugin: the
+/// plan names it by its path in the package.
+///
+/// The format's name and the text that tells a setter how to export one come
+/// from the plugin's translations, `<plugin>.packageFormat.<id>.title` and
+/// `<plugin>.packageFormat.<id>.hint`.
+#[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct PackageFormat {
+    /// Paths, relative to the package root, of files that mark a package of
+    /// this format: the package is one when it holds any of them. A package
+    /// whose files all sit in one top-level directory is read from inside it.
+    pub detect: Vec<String>,
+    /// Patterns, relative to the package root, of the files whose text the
+    /// plugin reads (descriptors, statements, checker and interactor
+    /// sources). `*` matches within one path segment and `**` across
+    /// segments. Every other file is listed by path and size only.
+    #[serde(default)]
+    pub read: Vec<String>,
+    /// The plugin function that analyzes a package. Requires a `[server]`
+    /// entry.
+    pub analyze: String,
+}
+
+impl PackageFormat {
+    /// Whether `path`, relative to the package root, is one this format
+    /// reads the text of ([`PackageFormat::read`]).
+    pub fn reads(&self, path: &str) -> bool {
+        self.read.iter().any(|pattern| glob_matches(pattern, path))
+    }
+}
+
+/// Whether `path` matches `pattern`, where `*` matches any run of characters
+/// within one `/`-separated segment and `**` (a whole segment) any number of
+/// segments, none included.
+pub fn glob_matches(pattern: &str, path: &str) -> bool {
+    fn segments(pattern: &[&str], path: &[&str]) -> bool {
+        match pattern.split_first() {
+            None => path.is_empty(),
+            Some((&"**", rest)) => (0..=path.len()).any(|skip| segments(rest, &path[skip..])),
+            Some((first, rest)) => path.split_first().is_some_and(|(segment, tail)| {
+                segment_matches(first, segment) && segments(rest, tail)
+            }),
+        }
+    }
+    fn segment_matches(pattern: &str, segment: &str) -> bool {
+        match pattern.split_once('*') {
+            None => pattern == segment,
+            Some((prefix, rest)) => {
+                let Some(tail) = segment.strip_prefix(prefix) else {
+                    return false;
+                };
+                (0..=tail.len())
+                    .filter(|at| tail.is_char_boundary(*at))
+                    .any(|at| segment_matches(rest, &tail[at..]))
+            }
+        }
+    }
+    let pattern: Vec<&str> = pattern.split('/').collect();
+    let path: Vec<&str> = path.split('/').collect();
+    segments(&pattern, &path)
 }
 
 /// What a language pack declares: `[language_pack] locale = "<locale>"`. Its
@@ -1615,6 +1690,30 @@ impl SchemaProperty {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_package_glob_matches_within_and_across_segments() {
+        assert!(glob_matches("problem.xml", "problem.xml"));
+        assert!(!glob_matches("problem.xml", "a/problem.xml"));
+        assert!(glob_matches("files/*.cpp", "files/check.cpp"));
+        assert!(!glob_matches("files/*.cpp", "files/sub/check.cpp"));
+        assert!(glob_matches(
+            "statements/**",
+            "statements/english/problem.tex"
+        ));
+        assert!(glob_matches(
+            "statements/**/*.tex",
+            "statements/english/problem.tex"
+        ));
+        assert!(glob_matches("**/*.tex", "problem.tex"));
+        assert!(glob_matches("*", "anything"));
+        assert!(!glob_matches("*.yaml", "data/x.yaml"));
+        assert!(glob_matches(
+            "problem_statement/problem.*.md",
+            "problem_statement/problem.en.md"
+        ));
+        assert!(glob_matches("测*", "测试"));
+    }
+
     fn shared_route(shared: &str) -> ServerRouteConfig {
         toml::from_str(&format!(
             "method = \"GET\"\npath = \"/board\"\nhandler = \"board\"\nshared = {shared}"

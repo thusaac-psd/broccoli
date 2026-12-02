@@ -39,6 +39,28 @@ pub fn parse_manifest(toml_content: &str) -> Result<PluginManifest, PluginError>
             "config namespace '{name}' sets checker_source, so its scopes must be [\"problem\"]"
         )));
     }
+    for (id, format) in &manifest.package_formats {
+        if manifest.server.is_none() {
+            return Err(PluginError::LoadFailed(format!(
+                "package format '{id}' needs a [server] entry to run its analyze function"
+            )));
+        }
+        if !is_key(id) {
+            return Err(PluginError::LoadFailed(format!(
+                "package format id '{id}' must be lowercase letters, digits and dashes"
+            )));
+        }
+        if format.detect.is_empty() || format.detect.iter().any(|path| !is_package_path(path)) {
+            return Err(PluginError::LoadFailed(format!(
+                "package format '{id}' must detect by at least one relative file path"
+            )));
+        }
+        if format.analyze.is_empty() {
+            return Err(PluginError::LoadFailed(format!(
+                "package format '{id}' names no analyze function"
+            )));
+        }
+    }
     if let Some(server) = &manifest.server {
         for route in &server.routes {
             route
@@ -54,6 +76,23 @@ pub fn parse_manifest(toml_content: &str) -> Result<PluginManifest, PluginError>
         }
     }
     Ok(manifest)
+}
+
+/// A package format id: lowercase ASCII letters, digits and dashes.
+fn is_key(id: &str) -> bool {
+    !id.is_empty()
+        && id
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
+/// A path inside a package: relative, `/`-separated, no empty, `.` or `..`
+/// segment.
+fn is_package_path(path: &str) -> bool {
+    !path.is_empty()
+        && path
+            .split('/')
+            .all(|segment| !segment.is_empty() && segment != "." && segment != "..")
 }
 
 /// A reader of the files in plugin directory `root_dir`, given each path
@@ -163,6 +202,7 @@ mod tests {
                     validate: None,
                 },
             )]),
+            package_formats: Default::default(),
         };
 
         resolve_schema_includes_with(&mut manifest, dir_reader(dir.path()).unwrap()).unwrap();
@@ -212,6 +252,7 @@ mod tests {
                     validate: None,
                 },
             )]),
+            package_formats: Default::default(),
         };
 
         let err = resolve_schema_includes_with(&mut manifest, dir_reader(&plugin_dir).unwrap())
@@ -297,6 +338,26 @@ mod tests {
             ),
             "not keyed by `filename`",
         );
+    }
+
+    #[test]
+    fn a_package_format_detects_by_a_relative_path_and_runs_on_the_server() {
+        let server = "[server]\nentry = \"p.wasm\"\n";
+        let format = "[package_formats.demo]\ndetect = [\"problem.xml\"]\nanalyze = \"analyze\"\n";
+        let manifest = with_namespaces(&format!("{server}{format}")).unwrap();
+        assert_eq!(manifest.package_formats["demo"].detect, ["problem.xml"]);
+
+        let err = with_namespaces(format).expect_err("no server").to_string();
+        assert!(err.contains("needs a [server] entry"), "{err}");
+        for detect in ["[]", "[\"../x\"]", "[\"\"]", "[\"a//b\"]"] {
+            let bad = format.replace("[\"problem.xml\"]", detect);
+            let err = with_namespaces(&format!("{server}{bad}"))
+                .expect_err(detect)
+                .to_string();
+            assert!(err.contains("relative file path"), "{detect}: {err}");
+        }
+        let bad_id = format.replace("demo", "Demo");
+        assert!(with_namespaces(&format!("{server}{bad_id}")).is_err());
     }
 
     const SQL_PLUGIN: &str = r#"
