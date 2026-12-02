@@ -36,7 +36,7 @@ import { createPortal } from 'react-dom';
 import { useTestCases } from './hooks/useTestCases';
 import {
   removeSubtask as withoutSubtask,
-  renameSubtask,
+  renameDependencies,
   toggleDependency,
 } from './subtask-dependencies';
 import type { SubtaskScoringMethod } from './types';
@@ -1017,6 +1017,9 @@ export function SubtaskEditor({
 
   // Stable keys for subtask cards (monotonic counter)
   const nextKeyRef = useRef(subtasks.length);
+  // The name a subtask's name field had when it took focus, so that the
+  // dependencies on it follow the rename once, on blur.
+  const nameAtFocusRef = useRef<string | null>(null);
   const [subtaskKeys, setSubtaskKeys] = useState<number[]>(() =>
     subtasks.map((_, i) => i),
   );
@@ -1686,9 +1689,19 @@ export function SubtaskEditor({
                     aria-label={t('ioi.subtask.fieldName')}
                     type="text"
                     value={subtask.name}
+                    onFocus={() => {
+                      nameAtFocusRef.current = subtask.name;
+                    }}
                     onChange={(e) =>
-                      onChange(renameSubtask(subtasks, idx, e.target.value))
+                      updateSubtask(idx, { name: e.target.value })
                     }
+                    onBlur={() => {
+                      const from = nameAtFocusRef.current;
+                      nameAtFocusRef.current = null;
+                      if (from === null) return;
+                      const renamed = renameDependencies(subtasks, idx, from);
+                      if (renamed !== subtasks) onChange(renamed);
+                    }}
                     className={cn(
                       'w-full',
                       duplicateNameIndices.has(idx) && 'border-amber-500/50',

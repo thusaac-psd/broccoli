@@ -28,6 +28,10 @@ pub struct SubtaskScoreDetail {
     pub(crate) scoring_method: crate::config::SubtaskScoringMethod,
     pub(crate) score: f64,
     pub(crate) max_score: f64,
+    /// Whether a subtask it depends on failed, so it scored 0 whatever its
+    /// own tests did.
+    #[serde(default)]
+    pub(crate) gated: bool,
 }
 
 /// The result of every subtask in `subtask_defs` for a judgement whose cases
@@ -45,6 +49,7 @@ pub(crate) fn score_submission_subtask_details(
             scoring_method: def.scoring_method,
             score: round_score(score.score),
             max_score: score.max_score,
+            gated: score.gated,
         })
         .collect()
 }
@@ -240,6 +245,88 @@ mod tests {
         assert_eq!(scores[0].name, "Current");
         assert_eq!(scores[0].score, 50.0);
         assert_eq!(scores[0].max_score, 100.0);
+    }
+
+    fn weight_10(id: i32, label: &str) -> TestCaseRow {
+        TestCaseRow {
+            id,
+            score: 10.0,
+            is_sample: false,
+            position: id,
+            description: None,
+            label: Some(label.into()),
+            input: TestCaseBodyRef::inline(""),
+            expected_output: TestCaseBodyRef::inline(""),
+            is_custom: false,
+        }
+    }
+
+    fn chain() -> (Vec<TestCaseRow>, Vec<SubtaskDef>) {
+        let def = |name: &str, member: &str, depends_on: &[&str]| SubtaskDef {
+            name: name.into(),
+            scoring_method: crate::config::SubtaskScoringMethod::GroupMin,
+            max_score: 40.0,
+            test_cases: vec![member.into()],
+            depends_on: depends_on.iter().map(|d| d.to_string()).collect(),
+        };
+        (
+            vec![weight_10(1, "b"), weight_10(2, "a")],
+            vec![def("Broken", "b", &[]), def("After", "a", &["Broken"])],
+        )
+    }
+
+    /// A gated subtask's result says so, so a result can tell a subtask
+    /// whose tests passed but whose dependency failed from one that failed.
+    #[test]
+    fn a_subtask_whose_dependency_failed_is_marked_gated() {
+        let (test_cases, subtasks) = chain();
+        let ratios: CaseRatios = [(1, 0.0), (2, 1.0)].into_iter().collect();
+        let scores = score_submission_subtask_details(&test_cases, &subtasks, &ratios);
+        assert_eq!(
+            scores
+                .iter()
+                .map(|s| (s.score, s.gated))
+                .collect::<Vec<_>>(),
+            [(0.0, false), (0.0, true)]
+        );
+        let ratios: CaseRatios = [(1, 1.0), (2, 1.0)].into_iter().collect();
+        let scores = score_submission_subtask_details(&test_cases, &subtasks, &ratios);
+        assert_eq!(
+            scores
+                .iter()
+                .map(|s| (s.score, s.gated))
+                .collect::<Vec<_>>(),
+            [(40.0, false), (40.0, false)]
+        );
+    }
+
+    /// A stored result from before the flag reads as not gated.
+    #[test]
+    fn a_stored_detail_without_the_gated_flag_reads_as_not_gated() {
+        let detail: SubtaskScoreDetail = serde_json::from_value(serde_json::json!({
+            "name": "S", "scoring_method": "group_min", "score": 0.0, "max_score": 40.0
+        }))
+        .unwrap();
+        assert!(!detail.gated);
+    }
+
+    /// Each submission is gated on its own before the best of each subtask
+    /// is taken: one that passes only the dependency and one that passes
+    /// only the dependent subtask together earn the dependency alone.
+    #[test]
+    fn sum_best_subtask_gates_each_submission_before_taking_the_best() {
+        let (test_cases, subtasks) = chain();
+        let dependency_only: HashMap<i32, f64> = [(1, 1.0), (2, 0.0)].into_iter().collect();
+        let dependent_only: HashMap<i32, f64> = [(1, 0.0), (2, 1.0)].into_iter().collect();
+        assert_eq!(
+            sum_best_subtask_score(&subtasks, &test_cases, [&dependency_only, &dependent_only]),
+            40.0
+        );
+        let both: HashMap<i32, f64> = [(1, 1.0), (2, 1.0)].into_iter().collect();
+        assert_eq!(
+            sum_best_subtask_score(&subtasks, &test_cases, [&dependency_only, &both]),
+            80.0
+        );
     }
 
     #[test]

@@ -2213,6 +2213,29 @@ async fn a_subtask_scores_nothing_when_a_subtask_it_depends_on_fails() {
         "{}",
         scores.text
     );
+    let gated: Vec<bool> = scores.body["subtasks"]
+        .as_array()
+        .expect("subtasks")
+        .iter()
+        .map(|s| s["gated"].as_bool().unwrap_or(false))
+        .collect();
+    assert_eq!(gated, [false, false, true, true], "{}", scores.text);
+
+    let task = app
+        .get_with_token(
+            &format!(
+                "/api/v1/p/ioi/api/plugins/ioi/contests/{contest_id}/problems/{problem_id}/config"
+            ),
+            &contestant,
+        )
+        .await;
+    assert_eq!(task.status, 200, "{}", task.text);
+    assert_eq!(
+        task.body["subtasks"][2]["depends_on"],
+        json!(["Broken"]),
+        "{}",
+        task.text
+    );
 }
 
 /// An IOI problem whose contest-problem `task` config splits test cases

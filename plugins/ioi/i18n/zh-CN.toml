@@ -114,6 +114,8 @@
 'ioi.subtask.fieldMethod' = '计分方法'
 'ioi.subtask.fieldPoints' = '分值'
 'ioi.subtask.fieldDependsOn' = '依赖'
+'ioi.subtask.needs' = '需先通过 {names}'
+'ioi.subtask.needsDependency' = '需先通过依赖'
 'ioi.subtask.removeSubtask' = '移除子任务'
 'ioi.subtask.removeConfirm' = '确定要移除 "{name}" 吗？它已分配了 {count} 个测试点。'
 'ioi.subtask.removeConfirmEmpty' = '确定要移除 "{name}" 吗？'

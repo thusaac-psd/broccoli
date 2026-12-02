@@ -19,23 +19,36 @@ export function toggleDependency<T extends DependentSubtask>(
   });
 }
 
-/** Renames subtask `index`, and every dependency on it with it. */
-export function renameSubtask<T extends DependentSubtask>(
+/**
+ * Points the dependencies on `from` at subtask `index`'s current name, once
+ * its name field loses focus with `from` the name it had at focus. Renaming
+ * per keystroke would let a half-typed name that matches another subtask
+ * capture the dependency. A name another subtask still has keeps its
+ * dependencies.
+ */
+export function renameDependencies<T extends DependentSubtask>(
   subtasks: T[],
   index: number,
-  name: string,
+  from: string,
 ): T[] {
-  const old = subtasks[index]?.name;
-  const stillNamed = subtasks.some((s, i) => i !== index && s.name === old);
-  return subtasks.map((subtask, i) => {
-    if (i === index) return { ...subtask, name };
-    if (stillNamed || old === undefined || !subtask.depends_on.includes(old))
-      return subtask;
-    return {
-      ...subtask,
-      depends_on: subtask.depends_on.map((dep) => (dep === old ? name : dep)),
-    };
-  });
+  const to = subtasks[index]?.name;
+  if (
+    to === undefined ||
+    to === from ||
+    subtasks.some((s, i) => i !== index && s.name === from)
+  ) {
+    return subtasks;
+  }
+  return subtasks.map((subtask) =>
+    subtask.depends_on.includes(from)
+      ? {
+          ...subtask,
+          depends_on: subtask.depends_on.map((dep) =>
+            dep === from ? to : dep,
+          ),
+        }
+      : subtask,
+  );
 }
 
 /** Removes subtask `index`, and every dependency on it with it. */

@@ -114,6 +114,8 @@
 'ioi.subtask.fieldMethod' = 'Method'
 'ioi.subtask.fieldPoints' = 'Points'
 'ioi.subtask.fieldDependsOn' = 'Depends on'
+'ioi.subtask.needs' = 'Needs {names}'
+'ioi.subtask.needsDependency' = 'Needs a dependency'
 'ioi.subtask.removeSubtask' = 'Remove subtask'
 'ioi.subtask.removeConfirm' = 'Remove "{name}"? It has {count} test cases assigned.'
 'ioi.subtask.removeConfirmEmpty' = 'Remove "{name}"?'

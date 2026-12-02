@@ -60,12 +60,13 @@ of its tests scores in full and the subtasks it depends on pass, so a failed
 subtask zeroes every subtask after it in a chain. A dependency reads tests, not
 points, so a subtask worth 0 points, such as the samples, can gate the others.
 Under `sum_best_subtask` each submission's subtask scores are gated first, then
-the best of each is taken. In the subtask editor, the Depends on toggles on each
-subtask set them. Saving the config fails when a dependency names no subtask,
-is listed twice, or closes a cycle (a subtask depending on itself counts). The
-error names the cycle. Judging stops early only as each subtask's own scoring
-method allows: a failed dependency does not skip the tests of the subtasks that
-depend on it.
+the best of each is taken. A result marks a subtask that scored 0 this way with
+the subtasks it needs. Saving the config fails when a dependency names no
+subtask, is listed twice, or closes a cycle (a subtask depending on itself
+counts). The error names the cycle. Judging stops early only as each subtask's
+own scoring method allows: a failed dependency does not skip the tests of the
+subtasks that depend on it. Rejudge after changing dependencies, since stored
+results keep the scores they were judged with.
 
 A problem's total is the sum of its subtask scores. A problem with no
 subtask config gets one `sum` subtask, shown as All Tests in each viewer's

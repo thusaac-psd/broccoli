@@ -14,6 +14,8 @@ pub struct SubtaskResult {
     pub name: String,
     pub score: f64,
     pub max_score: f64,
+    /// Whether a subtask it depends on failed ([`score_all_subtasks`]).
+    pub gated: bool,
 }
 
 pub fn test_case_reference_keys(tc: &TestCaseRow) -> Vec<String> {
@@ -157,6 +159,7 @@ fn score_subtask_with_index(
         name: def.name.clone(),
         score: round_score(score),
         max_score: subtask_max_score(def, members),
+        gated: false,
     }
 }
 
@@ -182,6 +185,7 @@ pub fn score_all_subtasks(
             let mut result = score_subtask_with_index(def, &members, tc_scores);
             if !gates.open(i) {
                 result.score = 0.0;
+                result.gated = true;
             }
             result
         })
