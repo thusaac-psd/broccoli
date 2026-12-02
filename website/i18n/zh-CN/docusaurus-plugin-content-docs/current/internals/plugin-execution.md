@@ -226,7 +226,7 @@ KiB），注明省略了多少字节。失败调用的原因会出现在关于�
 `MemoryBudget`（`packages/plugin-core/src/memory.rs`）全局限制：
 
 - 信号是进程的常驻集，来自
-  `/proc/self/statm`，在实例归还时至多每 50 毫秒读取一次。
+  `/proc/self/status` 中的 `VmRSS`，在实例归还时至多每 50 毫秒读取一次。
 - 一旦超出预算，按最久未使用的顺序在所有插件之间丢弃空闲实例，每个插件保留
   `WARM_PER_PLUGIN`
   个，直到降到低水位（预算的十分之九）以下。这一间隔使在预算附近徘徊的常驻集不会在每次归还时都触发驱逐。
@@ -250,13 +250,12 @@ KiB），注明省略了多少字节。失败调用的原因会出现在关于�
 是按插件的仪表；`broccoli_plugin_admission_queued_total` 和
 `broccoli_plugin_admission_wait_duration_seconds` 反映争用情况。
 `broccoli_server_resident_bytes` 是与预算比较的常驻内存，
-`broccoli_server_jemalloc_{allocated,active,resident,retained}_bytes`
-是分配器自身的计数（`memory_metrics.rs`）：常驻内存减去 jemalloc 的 `resident`
-大致就是各实例的线性内存。`broccoli_server_cache_bytes{cache}` 和
+`broccoli_server_jemalloc_bytes{stat}`（`allocated`、`active`、`resident`、`retained`，每次抓取从同一快照读取）是分配器自身的计数（`memory_metrics.rs`）：常驻内存减去 jemalloc 的 `resident`
+大致就是各实例的线性内存加上编译后的代码和线程栈。`broccoli_server_cache_bytes{cache}` 和
 `broccoli_server_cache_entries{cache}` 显示各有界缓存（`shared_reads`、
 `visibility_answers`）。
 
-请显式设置 `plugin.memory_budget`。未设置时，它是服务器容器内存上限的四分之三（没有上限时是机器内存的四分之一）；容器上限宽裕时预算永远不会触发，实例池会一直保留高峰时建出的全部实例。预算与整个进程（包括本地堆）的常驻内存比较，因此应设为高峰时的本地堆加上希望插件实例保留的内存，并低于容器上限留出余量。切勿低于本地堆：否则每当实例空闲，服务器就超出预算，丢弃所有空闲实例，几乎每次插件调用都要新建实例。在负载测试中，4 GiB 的预算对上约 5 GB 的本地堆，重建了约 214,000 个实例（约 5,900 秒 CPU），评测吞吐下降四分之一，读请求 p95 延迟升至约三倍（290 毫秒到 885 毫秒）。服务器内存约为 5 GB 本地堆加上插件线性内存，后者平均每个存活实例约 55 到 65 MB（`broccoli_plugin_instances_live`，对所有插件求和）。作为参考，一台服务器（12 个 CPU）在 5000 名观看者的比赛日负载测试中（ICPC 和 IOI 比赛），无论是否打开 5000 条实时更新流，本地堆都约为 5 GB（流只多出约 0.3 GB）；变化的是实例数：约 100 个实例时约 10 GB 常驻内存，在响应更快、同时计算更多记分板的版本上，约 200 到 250 个 ICPC 和 IOI 实例时约 20 GB。请在演练中从 `broccoli_plugin_instances_live` 读出峰值，再据此设置预算。运维手册的“Sizing server memory”一节说明如何设置。
+请显式设置 `plugin.memory_budget`。未设置时，它是服务器容器内存上限的四分之三（没有上限时是机器内存的四分之一）；容器上限宽裕时预算永远不会触发，实例池会一直保留高峰时建出的全部实例。预算与整个进程（包括原生堆）的常驻内存比较，因此应设为高峰时的原生堆加上希望插件实例保留的内存，并低于容器上限留出余量。设置预算也会改变回收阈值（预算的 1/64）和单个实例的上限（预算的一半，至多 1.5 GiB）。切勿低于原生堆：否则每当实例归还，服务器就超出预算，几乎每次插件调用都要重建实例。在负载测试中，4 GiB 的预算对上约 5 GB 的原生堆，重建了约 214,000 个实例（约 5,900 秒 CPU），评测吞吐下降四分之一，p95 延迟升至约三倍（290 毫秒到 885 毫秒）。服务器内存约为 5 GB 原生堆加上每个存活实例 50 到 70 MB 的插件线性内存，这是对所有实例测得的平均值（`broccoli_plugin_instances_live`，对所有插件求和）。作为参考，一台服务器（12 个 CPU）在 5000 名观看者的比赛日负载测试中（ICPC 和 IOI 比赛），无论是否打开 5000 条实时更新流，原生堆都约为 5 GB（流只多出约 0.3 GB）；变化的是实例数：约 100 个实例时约 10 GB 常驻内存，在响应更快、同时计算更多记分板的版本上，约 240 个实例（其中约 200 个是 ICPC 和 IOI）时约 20 GB。请在演练中从 `broccoli_plugin_instances_live` 读出峰值，再据此设置预算。运维手册的“Sizing server memory”一节说明如何设置。
 
 ## 登录
 
