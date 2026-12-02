@@ -198,6 +198,10 @@ pub mod routes {
         format!("/api/v1/problems/{id}")
     }
 
+    pub fn problem_readiness(problem_id: i32) -> String {
+        format!("/api/v1/problems/{problem_id}/readiness")
+    }
+
     pub fn test_cases(problem_id: i32) -> String {
         format!("/api/v1/problems/{problem_id}/test-cases")
     }
@@ -214,6 +218,10 @@ pub mod routes {
 
     pub fn contest(id: i32) -> String {
         format!("/api/v1/contests/{id}")
+    }
+
+    pub fn contest_readiness(id: i32) -> String {
+        format!("/api/v1/contests/{id}/readiness")
     }
 
     pub fn contest_problems(id: i32) -> String {
