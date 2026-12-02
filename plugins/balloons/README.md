@@ -20,15 +20,17 @@ User guide: `website/docs/plugins/balloons.md`.
   star to the next team.
 - **Freeze.** `hold_last_minutes` keeps balloons for solves that close to the
   end as `held` until the contest ends, so the room cannot read the frozen
-  scoreboard off the balloons. Runners never see the scoreboard.
+  scoreboard off the balloons. Held balloons are only counted, never listed.
+  Runners never see the scoreboard. Only final verdicts earn a balloon.
 - **Seats** are the host's `contest_user.room` / `seat`, which the participants
   dialog sets one by one or from a seat-plan CSV. The print plugin reads the
   same columns for its printouts.
 - **Paged lists.** `GET board` returns the counts, rooms and what the caller
   should pick up, never a list. Each list is its own paged read: `GET teams`
-  (`view=queue|held|mine`, one row per team) and `GET balloons`
+  (`view=queue|mine`, one row per team) and `GET balloons`
   (`view=out|fetch|delivered`, one row per balloon), both taking `room`, `q`,
   `page` and `per_page` (at most 100) and answering `{data, pagination}`.
+  `view=fetch` ignores `room`: a balloon to fetch back may be in any room.
 - **Concurrency.** Every move is one conditional write plus a read-back in a
   transaction: two runners tapping Take get one winner, and the loser is told
   who has it.

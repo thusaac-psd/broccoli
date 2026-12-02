@@ -23,7 +23,8 @@ Runners need the `contest:assist` permission. It lets them work the balloon
 queue and nothing else, so they cannot change the contest or read submissions.
 Admins have it already. For volunteers, open **Users**, then **Roles &
 Permissions**, create a role such as `runner` with `contest:assist`, and give it
-to each runner's account.
+to each runner's account. Whoever sets balloons up needs `contest:manage` as
+well as `contest:assist`.
 
 ### Turn on balloons
 
@@ -98,16 +99,17 @@ with a special balloon or an announcement.
 
 ### Balloons on hold
 
-During the hold window, the Queue tab shows **Waiting** and **On hold**. On
-hold lists the balloons for late solves. You cannot take them yet; they join
-the queue when the contest ends.
+During the hold window, a line above the queue says how many balloons are on
+hold. They are not listed and cannot be taken yet; they join the queue when
+the contest ends. A balloon a runner already took before the window grew can
+still be delivered.
 
 ### Balloons to fetch back
 
 Sometimes a judge rejudges a problem and a solve no longer counts. If a runner
 already took or delivered that balloon, a **Fetch back** tab appears with a
-red count, listing each balloon and whoever last had it. Collect it from the
-team, then tap **Fetched back**. A balloon nobody had taken yet leaves the
+red count, listing each balloon and whoever last had it, in every room.
+Collect it from the team, then tap **Fetched back**. A balloon nobody had taken yet leaves the
 queue by itself.
 
 ## At the balloon desk
@@ -122,14 +124,16 @@ in queue**, when the runner is not coming back with it, or **Mark delivered**,
 when the team already has it and the runner forgot to tap Delivered.
 
 **Delivered** lists every delivery, newest first, with who delivered it and
-when. Use **Undo** there to correct a wrong tap.
+when. Use **Undo** there to correct a wrong tap: the balloon goes back to the
+runner who delivered it.
 
 ## Questions volunteers ask
 
 **A team solved a problem but no balloon showed up.** The balloon appears within
 a few seconds of the accepted verdict. If it does not, check that the team is a
 participant of the contest, and whether the solve came during the hold, in which
-case it is under **On hold**.
+case it is counted on hold above the queue. Only a final verdict earns a
+balloon, so a submission still being judged shows nothing yet.
 
 **Do runners see the scoreboard?** No. The Balloons page shows only the balloons
 owed, and during the hold window the late ones stay back with the rest of the
