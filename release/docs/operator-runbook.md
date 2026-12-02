@@ -601,18 +601,28 @@ container limit.
 
 Never set it below the native heap. The server is then over budget whenever an
 instance goes idle, drops every idle instance, and builds a new one for nearly
-every plugin call. In the load test below, a 4 GiB budget against a 5 GB
-native heap rebuilt about 214,000 instances (none uncapped), cut judging
-throughput by a quarter and tripled read latency at p95. When
-`broccoli_plugin_instance_evicted_total` climbs steadily during a contest,
-raise the budget.
+every plugin call. In the load test below, a 4 GiB budget against a 5 GB native
+heap rebuilt about 214,000 instances (about 5,900 CPU seconds, where the same
+load without a budget rebuilt none), cut judging throughput by a quarter and
+tripled latency at p95 (290 to 885 ms). When
+`broccoli_plugin_instance_evicted_total` climbs steadily during a contest, raise
+the budget.
 
-For reference, a server (12 CPUs) under a 5,000-viewer contest-day load test
-with ICPC and IOI contests and live updates off plateaued at about 10 GB
-resident: about 4.5 GB of plugin linear memory (about 100 live instances, most
-20 MB, the board-computing ones 100 to 300 MB) and about 5 GB of native heap
-(4 GB of it live allocations). It did not grow after its first minutes. A
-budget of 10 to 12 GiB fits that load.
+Size the server as about 5 GB of native heap plus plugin linear memory, which is
+about 55 to 65 MB per live instance on average
+(`broccoli_plugin_instances_live`, summed over plugins). Most instances take
+about 20 MB; the ICPC and IOI instances that compute boards take 100 to 300 MB
+and are most of them under load. For reference, a server (12 CPUs) under a
+5,000-viewer contest-day load test with ICPC and IOI contests held about 5 GB of
+native heap (4 GB of it live allocations) in every run, whether 5,000
+live-update streams were open or not; the streams added about 0.3 GB. The
+instance count is what varies: about 100 live instances (about 60 of them ICPC
+and IOI) came to about 10 GB resident, and on a build that answers faster and so
+runs more board computations at once, about 200 to 250 ICPC and IOI instances
+came to about 20 GB. Neither grew after its first minutes. Read your own peak
+from `broccoli_plugin_instances_live` in a rehearsal and set the budget to the
+native heap plus that many instances, with headroom: 10 to 12 GiB fits the first
+case, about 20 GiB the second.
 
 **Sizing Redis memory**
 
