@@ -30,6 +30,7 @@ const sidebars: SidebarsConfig = {
         'running-contests/accounts',
         'running-contests/plugin-settings',
         'running-contests/checking-output',
+        'running-contests/importing-problems',
       ],
     },
     {
@@ -41,6 +42,7 @@ const sidebars: SidebarsConfig = {
         'building-plugins/routes',
         'building-plugins/configuration',
         'building-plugins/translations',
+        'building-plugins/package-formats',
       ],
     },
     {
