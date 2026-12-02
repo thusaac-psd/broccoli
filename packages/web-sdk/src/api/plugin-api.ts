@@ -12,9 +12,8 @@ export type PluginRequestBody = FormData | Blob | object | undefined;
 export interface PluginApi {
   /**
    * GET `path` (with its query string, if any) and read the reply. A reply
-   * the server tagged (`ETag`: every JSON reply but a large or `no-store`
-   * one) is asked for again with `If-None-Match`, and an unchanged one (304)
-   * is the reply held, the same object as before.
+   * the server tagged (`ETag`, a shared read) is asked for again with
+   * `If-None-Match`, and an unchanged one (304) is the reply held.
    */
   get<T>(path: string): Promise<T>;
   /**

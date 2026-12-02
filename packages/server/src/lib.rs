@@ -486,9 +486,7 @@ pub fn build_router(state: AppState) -> anyhow::Result<axum::Router> {
             StatusCode::REQUEST_TIMEOUT,
             REQUEST_TIMEOUT,
         ))
-        .layer(axum::middleware::from_fn(with_request_scope))
-        // Outside the timeout, so it tags what the handler answered in time.
-        .layer(axum::middleware::from_fn(middleware::conditional_get));
+        .layer(axum::middleware::from_fn(with_request_scope));
     let router = router.layer(axum::middleware::from_fn_with_state(
         state.clone(),
         middleware::idempotency_middleware,
