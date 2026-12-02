@@ -179,7 +179,9 @@ function MenuGroupItems({
             </SidebarMenuButton>
             {!!badge && (
               <SidebarMenuBadge
-                className="bg-primary text-primary-foreground"
+                // The base badge darkens its text on a hovered or active row,
+                // which reads black on this blue.
+                className="bg-primary text-primary-foreground peer-hover/menu-button:text-primary-foreground peer-data-[active=true]/menu-button:text-primary-foreground"
                 role="status"
                 aria-label={t('sidebar.newCount', { count: badge })}
               >
