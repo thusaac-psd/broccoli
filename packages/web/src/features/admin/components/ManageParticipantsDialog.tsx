@@ -861,7 +861,7 @@ function BulkImportTab({
                   onClick={() =>
                     downloadUserCredentials(
                       result.created,
-                      `contest-${contest.id}-user-credentials.json`,
+                      `contest-${contest.id}-user-credentials.csv`,
                     )
                   }
                 >
