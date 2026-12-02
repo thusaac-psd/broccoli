@@ -491,3 +491,14 @@ test('only a choice or a submit sets the language new problems start in', () => 
     'cpp',
   );
 });
+
+test('storage that refuses the last language loses only the convenience', () => {
+  const full = {
+    setItem() {
+      throw new DOMException('quota', 'QuotaExceededError');
+    },
+  };
+  assert.doesNotThrow(() =>
+    rememberLastLanguage(full, 'u42:contest-1-problem-1', 'cpp'),
+  );
+});

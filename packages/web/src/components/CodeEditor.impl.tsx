@@ -471,11 +471,11 @@ function CodeEditorContent({
   };
 
   const handleSubmit = () => {
-    if (storageKey) {
-      rememberLastLanguage(localStorage, storageKey, selectedLanguage.id);
-    }
     if (onSubmit) {
       onSubmit(files, selectedLanguage.id);
+    }
+    if (storageKey) {
+      rememberLastLanguage(localStorage, storageKey, selectedLanguage.id);
     }
   };
 

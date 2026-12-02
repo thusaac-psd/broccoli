@@ -214,7 +214,11 @@ export function rememberLastLanguage(
   languageId: string,
 ) {
   const lastKey = storageKey ? lastLanguageKey(storageKey) : null;
-  if (lastKey) storage.setItem(lastKey, languageId);
+  try {
+    if (lastKey) storage.setItem(lastKey, languageId);
+  } catch {
+    // Full or blocked storage only loses the convenience, never the choice.
+  }
 }
 
 export async function readEditorUploads(
