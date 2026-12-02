@@ -1324,6 +1324,10 @@ fn handle_resolver(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRes
             // judged or rejudged, so the ceremony would not end on the
             // final board.
             "judging": contest::results_may_change(host, contest_id, info.phase)?,
+            // The freeze window's key, not an instant to show: the window's
+            // scheduled start, unmoved by pauses or start offsets. The
+            // ceremony fingerprints its steps with it, so a changed window
+            // starts a new ceremony.
             "frozen_since_ms": window.from_ms,
             "penalty_minutes": config.penalty_minutes,
             "problem_labels": problems.iter().map(|p| p.label.clone()).collect::<Vec<_>>(),
