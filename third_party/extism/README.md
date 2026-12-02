@@ -91,13 +91,18 @@ plugin's rate, and keeps a guest's lines below the host's `ERROR`.
 `Plugin::memory_bytes` returns the bytes of linear memory the plugin's store
 holds: every memory's initial size plus each growth, the kernel's included.
 `MemoryLimiter` counts them in `held_bytes` as it grants each growth
-(`memory_growing`, which wasmtime also calls when it creates a memory). Linear
-memory never shrinks and every memory lives as long as its store, so the count
-only rises until the store is replaced, which starts a fresh limiter; the
-limiter's per-instantiation `reset` leaves it alone. The limiter exists only for
-a plugin with a memory maximum (`Manifest::with_memory_max`), so for one
-without, it returns 0. The published crate exposes no memory size. Broccoli's
-memory budget (`plugin_core::memory`) sums it over every live instance.
+(`memory_growing`, which wasmtime also calls when it creates a memory). The
+store gets its limiter right after it is created, before `relink` instantiates
+the kernel, both when the plugin is built and when `reset_store` replaces the
+store; the published crate installs it after, so the kernel's initial memory
+never passes through it. It is the size the limiter granted, not resident pages:
+memory a guest grew into but never touched counts in full. Linear memory never
+shrinks and every memory lives as long as its store, so the count only rises
+until the store is replaced, which starts a fresh limiter; the limiter's
+per-instantiation `reset` leaves it alone. The limiter exists only for a plugin
+with a memory maximum (`Manifest::with_memory_max`), so for one without, it
+returns 0. The published crate exposes no memory size. Broccoli's memory budget
+(`plugin_core::memory`) sums it over every live instance.
 `packages/plugin-core/tests/extism_memory.rs` pins it.
 
 ## The test hook

@@ -56,7 +56,10 @@ struct State<T> {
     free: Vec<Slot<T>>,
     /// Instances leased out.
     leased: usize,
-    /// Linear memory the leased instances held when they were leased.
+    /// Linear memory the leased instances held when they were leased. A
+    /// freshly built instance holds only the extism kernel's memory until its
+    /// first call instantiates the guest, so it counts that until it returns;
+    /// a leased instance is never trimmed either way.
     leased_bytes: u64,
 }
 
@@ -91,7 +94,10 @@ impl<T: WasmMemory> Shared<T> {
     }
 
     fn memory_bytes(&self) -> u64 {
-        let state = self.state.lock();
+        Self::held(&self.state.lock())
+    }
+
+    fn held(state: &State<T>) -> u64 {
         state.leased_bytes
             + state
                 .free
@@ -100,11 +106,16 @@ impl<T: WasmMemory> Shared<T> {
                 .sum::<u64>()
     }
 
-    /// Bring this pool's share of the plugin's memory gauge up to date.
+    /// Bring this pool's share of the plugin's memory gauge up to date. The
+    /// sum is read and recorded under the state lock, so two reports never
+    /// record their sums out of order.
     fn report_memory(&self) {
         if let Some(metrics) = &self.metrics {
-            let now = i64::try_from(self.memory_bytes()).unwrap_or(i64::MAX);
-            let delta = now - self.reported_bytes.swap(now, Ordering::Relaxed);
+            let delta = {
+                let state = self.state.lock();
+                let now = i64::try_from(Self::held(&state)).unwrap_or(i64::MAX);
+                now - self.reported_bytes.swap(now, Ordering::Relaxed)
+            };
             if delta != 0 {
                 metrics
                     .plugin_wasm_memory
@@ -497,12 +508,13 @@ mod tests {
     #[test]
     fn a_resident_set_far_over_the_budget_evicts_nothing_while_instances_fit() {
         // This test process's own resident set is many times 1 MiB; the
-        // instances' memory is not.
+        // three instances' 768 KiB is not.
         let b = MemoryBudget::for_this_host(Some(1 << 20));
         let (pool, built) = counting_pool(&b, "p");
+        set_instance_bytes(256 << 10);
         let leases: Vec<_> = (0..3).map(|_| pool.get().unwrap()).collect();
         drop(leases);
-        assert_eq!(b.memory_bytes(), 0);
+        assert_eq!(b.memory_bytes(), 768 << 10);
         assert_eq!(b.trim(), 0);
         assert_eq!(pool.idle(), 3, "every returned instance is kept");
         let _again: Vec<_> = (0..3).map(|_| pool.get().unwrap()).collect();
