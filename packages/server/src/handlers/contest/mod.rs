@@ -436,6 +436,7 @@ pub async fn update_contest(
         false => None,
     };
     txn.commit().await?;
+    state.live.contest_changed(id);
     if let Some(change) = change {
         change
             .recheck(&state.db, &ConfigChecker::of(&state), Reads::Committed)
@@ -478,6 +479,7 @@ pub async fn delete_contest(
     let change = delete_configs_of_contest(&txn, id).await?;
 
     txn.commit().await?;
+    state.live.contest_changed(id);
     change
         .recheck(&state.db, &ConfigChecker::of(&state), Reads::Committed)
         .await;

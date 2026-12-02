@@ -107,6 +107,7 @@ pub async fn add_contest_problem(
 
     let model = new_cp.insert(&txn).await?;
     txn.commit().await?;
+    state.live.contest_changed(contest_id);
     // The contest type's checks now reach the problem.
     ConfigChange::of_problem(payload.problem_id)
         .recheck(&state.db, &ConfigChecker::of(&state), Reads::Committed)
@@ -301,6 +302,7 @@ pub async fn update_contest_problem(
         .map(|p| p.title)
         .unwrap_or_default();
     txn.commit().await?;
+    state.live.contest_changed(contest_id);
 
     Ok(Json(contest_problem_response(model, title)))
 }
@@ -340,6 +342,7 @@ pub async fn remove_contest_problem(
     let change = delete_configs_of_contest_problems(&txn, contest_id, &[problem_id]).await?;
 
     txn.commit().await?;
+    state.live.contest_changed(contest_id);
     change
         .recheck(&state.db, &ConfigChecker::of(&state), Reads::Committed)
         .await;
@@ -409,6 +412,7 @@ pub async fn reorder_contest_problems(
     }
 
     txn.commit().await?;
+    state.live.contest_changed(contest_id);
     Ok(StatusCode::NO_CONTENT)
 }
 #[utoipa::path(
@@ -476,6 +480,7 @@ pub async fn bulk_delete_contest_problems(
         .await?;
 
     txn.commit().await?;
+    state.live.contest_changed(contest_id);
     change
         .recheck(&state.db, &ConfigChecker::of(&state), Reads::Committed)
         .await;

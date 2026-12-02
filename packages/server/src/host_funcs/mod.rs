@@ -6,6 +6,7 @@ pub mod evaluate;
 pub mod feedback;
 pub(crate) mod host_db;
 pub mod language;
+pub mod live;
 pub mod logger;
 pub mod registry;
 pub mod sql;
@@ -238,6 +239,18 @@ pub fn init_host_functions(deps: HostFunctionDeps) -> HostFunctionRegistry {
     );
     register_storage_functions(&mut hr, host_db);
     register_timer_functions(&mut hr, host_db);
+    {
+        let live = deps.system.live.clone();
+        register_fn(
+            &mut hr,
+            "live",
+            "live_publish",
+            (&[I64], &[]),
+            move |plugin_id| (plugin_id.to_string(), live.clone()),
+            Waits::Returns,
+            live::live_publish,
+        );
+    }
     register_sql_functions(
         &mut hr,
         &sql::PluginSql {

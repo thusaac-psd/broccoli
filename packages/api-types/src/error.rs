@@ -208,6 +208,9 @@ host_codes! {
     DatabaseBusy = "DATABASE_BUSY", retryable;
     /// The server's message queue (Redis) cannot be reached.
     QueueUnavailable = "QUEUE_UNAVAILABLE", retryable, infrastructure;
+    /// Live updates are off: a page polls, and asks for its stream again
+    /// after `Retry-After`.
+    LiveUpdatesOff = "LIVE_UPDATES_OFF", retryable;
     /// A plugin hook refused the request without a code of its own.
     PluginRejected = "PLUGIN_REJECTED";
     IdempotencyKeyInProgress = "IDEMPOTENCY_KEY_IN_PROGRESS";

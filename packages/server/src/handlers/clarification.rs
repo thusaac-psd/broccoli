@@ -374,6 +374,12 @@ pub async fn create_clarification(
     };
 
     let model = new.insert(&state.db).await?;
+    state.live.clarification_changed(
+        contest_id,
+        model.is_public,
+        model.author_id,
+        model.recipient_id,
+    );
 
     let resp = render_written(&state, &kernel, &auth_user, model).await?;
     Ok((StatusCode::CREATED, Json(resp)))
@@ -483,6 +489,12 @@ pub async fn reply_clarification(
     let model = active.update(&txn).await?;
 
     txn.commit().await?;
+    state.live.clarification_changed(
+        contest_id,
+        model.is_public,
+        model.author_id,
+        model.recipient_id,
+    );
 
     Ok(Json(
         render_written(&state, &kernel, &auth_user, model).await?,
@@ -536,6 +548,8 @@ pub async fn toggle_reply_public(
         .ok_or_else(|| AppError::NotFound("Reply not found".into()))?;
 
     let new_is_public = !reply.is_public;
+    let thread_public = parent.is_public || new_is_public;
+    let (thread_author, thread_recipient) = (parent.author_id, parent.recipient_id);
     let mut active: clarification_reply::ActiveModel = reply.into();
     active.is_public = Set(new_is_public);
     let updated = active.update(&txn).await?;
@@ -549,6 +563,9 @@ pub async fn toggle_reply_public(
     }
 
     txn.commit().await?;
+    state
+        .live
+        .clarification_changed(contest_id, thread_public, thread_author, thread_recipient);
 
     let author_name = user::Entity::find_by_id(updated.author_id)
         .one(&state.db)
@@ -637,6 +654,12 @@ pub async fn resolve_clarification(
     });
     active.updated_at = Set(now);
     let model = active.update(&state.db).await?;
+    state.live.clarification_changed(
+        contest_id,
+        model.is_public,
+        model.author_id,
+        model.recipient_id,
+    );
 
     Ok(Json(
         render_written(&state, &kernel, &auth_user, model).await?,

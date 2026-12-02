@@ -42,6 +42,9 @@ pub struct HostFunctionSystemDeps {
     /// The fleet's plugins, which resolve each key a dispatch needs to its
     /// fleet-wide provider (`providers::resolve`).
     pub plugin_lifecycle: Arc<crate::plugin_lifecycle::PluginLifecycle>,
+    /// This server's live updates: `host.live.publish` and the submission
+    /// events judging announces.
+    pub live: crate::services::live_events::LiveEvents,
 }
 
 /// The plugin manager as the host functions it owns hold it: weakly, so the
@@ -143,6 +146,8 @@ pub struct EvaluateHostDeps {
     pub cancel_primitive_enabled: bool,
     /// Counts the detached judging session this starts while it runs.
     pub judging_sessions: crate::services::judging_sessions::JudgingSessions,
+    /// Tells a submission's author that its result changed.
+    pub live: crate::services::live_events::LiveEvents,
 }
 
 impl EvaluateHostDeps {
@@ -217,6 +222,7 @@ impl HostFunctionDeps {
             plugin_config_cache: self.system.plugin_config_cache.clone(),
             cancel_primitive_enabled: self.system.config.server.cancel_primitive_enabled,
             judging_sessions: self.system.judging_sessions.clone(),
+            live: self.system.live.clone(),
         }
     }
 
