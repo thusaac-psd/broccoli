@@ -55,6 +55,11 @@ results, and organizers always see the real board, frozen or not. Ranks on a
 frozen board come only from submissions made before the freeze, so a team's
 own results inside the window show on its row without moving its rank.
 
+While contestants read a frozen board, an organizer's standings page says
+since when, and its export button reads **Export live CSV**. That board and
+its export hold the live results, so do not project or publish them before
+the reveal.
+
 Freezing matters whatever `public_standings` says. With public standings off,
 a contestant sees only their own row while the contest runs, but once it ends
 every contestant sees the whole board, and that board stays frozen until it is

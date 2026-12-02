@@ -36,6 +36,9 @@ pub struct FreezeView {
     pub freeze_start_ms: i64,
     pub frozen: bool,
     pub can_reveal: bool,
+    /// An organizer's live board while contestants read a frozen one: the
+    /// organizer is told, so that this view and its export stay with staff.
+    pub live_over_freeze: bool,
 }
 
 /// Elapsed-ms offset (from contest start) at which the freeze window opens.
@@ -123,6 +126,7 @@ pub fn freeze_view(
         },
         frozen: window_open && !can_view_all,
         can_reveal: window_open && can_view_all && phase == "after",
+        live_over_freeze: window_open && can_view_all,
     }
 }
 
@@ -247,6 +251,23 @@ mod tests {
         assert!(!freeze_view(60, "during", true, false, DUR, 250 * 60_000).can_reveal);
         assert!(freeze_view(60, "after", true, false, DUR, 400 * 60_000).can_reveal);
         assert!(!freeze_view(60, "after", true, true, DUR, 400 * 60_000).can_reveal);
+    }
+
+    #[test]
+    fn organizer_sees_live_results_over_a_board_contestants_see_frozen() {
+        let inside = freeze_view(60, "during", true, false, DUR, 250 * 60_000);
+        assert!(!inside.frozen, "the organizer's board is live");
+        assert!(inside.live_over_freeze, "contestants' board is frozen");
+        let after = freeze_view(60, "after", true, false, DUR, 400 * 60_000);
+        assert!(
+            after.live_over_freeze,
+            "frozen for contestants until revealed"
+        );
+        assert!(!freeze_view(60, "during", true, false, DUR, 200 * 60_000).live_over_freeze);
+        assert!(!freeze_view(60, "after", true, true, DUR, 400 * 60_000).live_over_freeze);
+        assert!(!freeze_view(0, "during", true, false, DUR, 290 * 60_000).live_over_freeze);
+        // A contestant's own board is the frozen one, not a live view over it.
+        assert!(!freeze_view(60, "during", false, false, DUR, 250 * 60_000).live_over_freeze);
     }
 
     #[test]
