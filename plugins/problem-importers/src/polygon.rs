@@ -13,8 +13,8 @@ use broccoli_server_sdk::types::{
 use roxmltree::{Document, Node};
 
 use crate::common::{
-    Communication, Subtask, attach, basename, communication_config, error, info, join, language_of,
-    spread_scores, statement_markdown, subtasks_config, warning,
+    Communication, Subtask, apply_subtasks, attach, basename, communication_config, error, info,
+    join, language_of, spread_scores, statement_markdown, unlink_package_file, warning,
 };
 use crate::latex;
 use crate::stack;
@@ -85,7 +85,9 @@ pub fn fill_pattern(pattern: &str, index: usize) -> String {
         }
         match chars.next() {
             Some('d') => {
-                let width: usize = spec.parse().unwrap_or(0);
+                // No real path pads past a few digits; a huge width would
+                // only allocate.
+                let width: usize = spec.parse().unwrap_or(0).min(32);
                 if spec.starts_with('0') {
                     out.push_str(&format!("{index:0width$}"));
                 } else {
@@ -349,7 +351,7 @@ fn read_testset(
             )
             .with("count", subtasks.len()),
         );
-        plan.configs.push(subtasks_config(&subtasks));
+        apply_subtasks(plan, &subtasks);
         if groups.iter().any(|g| g.has_dependencies) {
             plan.notes.push(warning(
                 "groupDependencies",
@@ -640,8 +642,7 @@ fn read_statements(
                     )
                     .with("file", &image),
                 );
-                content =
-                    content.replace(&format!("{PACKAGE_LINK_SCHEME}{image}"), basename(&image));
+                content = unlink_package_file(&content, &image);
             }
         }
         let title = sections
@@ -823,6 +824,7 @@ mod tests {
                 {"name": "Group 2", "scoring_method": "sum", "max_score": 15.0, "test_cases": ["04"]}
             ])
         );
+        crate::common::tests::assert_subtask_points(&plan);
 
         assert_eq!(plan.additional_files.len(), 1);
         assert_eq!(plan.additional_files[0].language, "cpp");
@@ -913,6 +915,8 @@ mod tests {
         assert_eq!(fill_pattern("tests/%02d", 3), "tests/03");
         assert_eq!(fill_pattern("tests/%d.a", 12), "tests/12.a");
         assert_eq!(fill_pattern("t/%03d%%", 7), "t/007%");
+        // A width no path needs is capped rather than allocated.
+        assert_eq!(fill_pattern("t/%01000000000d", 7).len(), 2 + 32);
     }
 
     #[test]

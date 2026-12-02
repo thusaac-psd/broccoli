@@ -11,8 +11,8 @@ use broccoli_server_sdk::types::{
 use serde_yaml::Value;
 
 use crate::common::{
-    Communication, Subtask, attach, basename, communication_config, dirname, error, info,
-    language_of, link_markdown, spread_scores, subtasks_config, warning,
+    Communication, Subtask, apply_subtasks, attach, basename, communication_config, dirname, error,
+    info, language_of, link_markdown, spread_scores, warning,
 };
 use crate::stack;
 
@@ -89,23 +89,38 @@ pub fn analyze(input: &PackageAnalyzeInput) -> PackagePlan {
 }
 
 /// The groups of `gen/GEN`: each `# ST: score` line starts one, and each
-/// other line that is not a comment is a test of the group last started.
-fn gen_groups(text: &str) -> Vec<Group> {
+/// other line that is not a comment is a test of the group last started, as
+/// is each `#COPY:` line (a test copied rather than generated). A score that
+/// is not a number counts as 0 and is reported by its line.
+fn gen_groups(text: &str, bad_scores: &mut Vec<String>) -> Vec<Group> {
     let mut groups: Vec<Group> = Vec::new();
     for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
-        if let Some(comment) = line.strip_prefix('#') {
-            let comment = comment.trim();
-            if let Some(score) = comment
-                .strip_prefix("ST:")
-                .or_else(|| comment.strip_prefix("ST :"))
-            {
-                groups.push(Group {
-                    score: score.trim().parse().unwrap_or(0.0),
-                    count: 0,
-                });
+        let is_test = match line.strip_prefix('#') {
+            Some(comment) => {
+                let comment = comment.trim();
+                if let Some(score) = comment
+                    .strip_prefix("ST:")
+                    .or_else(|| comment.strip_prefix("ST :"))
+                {
+                    let score = score.trim();
+                    let parsed = score
+                        .parse::<f64>()
+                        .ok()
+                        .filter(|s| s.is_finite() && *s >= 0.0);
+                    if parsed.is_none() {
+                        bad_scores.push(score.to_string());
+                    }
+                    groups.push(Group {
+                        score: parsed.unwrap_or(0.0),
+                        count: 0,
+                    });
+                }
+                comment.starts_with("COPY:")
             }
-        } else if let Some(group) = groups.last_mut() {
-            group.count += 1;
+            None => true,
+        };
+        if is_test && let Some(group) = groups.last_mut() {
+            group.count = group.count.saturating_add(1);
         }
     }
     groups
@@ -119,8 +134,11 @@ fn read_tests(input: &PackageAnalyzeInput, task: &Value, plan: &mut PackagePlan)
                 .take_while(|i| input.has(&format!("input/input{i}.txt")))
                 .count()
         });
-    let mut missing = 0usize;
-    for i in 0..count {
+    // Past the package's own file count every test is missing: count them
+    // without looking each one up.
+    let looked = count.min(input.files.len());
+    let mut missing = count - looked;
+    for i in 0..looked {
         let (test_input, output) = (
             format!("input/input{i}.txt"),
             format!("output/output{i}.txt"),
@@ -165,7 +183,7 @@ fn read_tests(input: &PackageAnalyzeInput, task: &Value, plan: &mut PackagePlan)
                 match (score, size) {
                     (Some(score), Some(size)) => parsed.push(Group {
                         score,
-                        count: size as usize,
+                        count: usize::try_from(size).unwrap_or(usize::MAX),
                     }),
                     _ => {
                         plan.notes.push(error(
@@ -188,19 +206,31 @@ fn read_tests(input: &PackageAnalyzeInput, task: &Value, plan: &mut PackagePlan)
         _ => {}
     }
     if groups.is_none()
-        && let Some(listed) = input
-            .text("gen/GEN")
-            .map(gen_groups)
-            .filter(|g| !g.is_empty())
+        && let Some(text) = input.text("gen/GEN")
     {
-        groups = Some((listed, stack::GROUP_MIN));
+        let mut bad_scores = Vec::new();
+        let listed = gen_groups(text, &mut bad_scores);
+        for score in bad_scores {
+            plan.notes.push(
+                warning(
+                    "subtaskScore",
+                    format!("gen/GEN gives a subtask the score \"{score}\", which is not a number; it counts as 0"),
+                )
+                .with("score", score),
+            );
+        }
+        if !listed.is_empty() {
+            groups = Some((listed, stack::GROUP_MIN));
+        }
     }
     let Some((groups, method)) = groups else {
         spread_scores(&mut plan.tests);
         return;
     };
 
-    let total: usize = groups.iter().map(|g| g.count).sum();
+    let total = groups
+        .iter()
+        .fold(0usize, |sum, g| sum.saturating_add(g.count));
     if total != plan.tests.len() {
         plan.notes.push(
             warning(
@@ -214,7 +244,7 @@ fn read_tests(input: &PackageAnalyzeInput, task: &Value, plan: &mut PackagePlan)
     let mut subtasks = Vec::new();
     let mut next = 0usize;
     for (index, group) in groups.iter().enumerate() {
-        let end = (next + group.count).min(plan.tests.len());
+        let end = next.saturating_add(group.count).min(plan.tests.len());
         let name = format!("Subtask {}", index + 1);
         for test in &mut plan.tests[next..end] {
             test.group = Some(name.clone());
@@ -246,7 +276,7 @@ fn read_tests(input: &PackageAnalyzeInput, task: &Value, plan: &mut PackagePlan)
         )
         .with("count", subtasks.len()),
     );
-    plan.configs.push(subtasks_config(&subtasks));
+    apply_subtasks(plan, &subtasks);
 }
 
 fn read_judging(input: &PackageAnalyzeInput, task: &Value, plan: &mut PackagePlan) {
@@ -269,12 +299,22 @@ fn read_judging(input: &PackageAnalyzeInput, task: &Value, plan: &mut PackagePla
         let header = name.ends_with(".h") || name.ends_with(".hpp");
         (stem == "grader" || stem == "stub" || header) && language_of(name).is_some()
     };
-    for path in in_dir("sol").filter(solution_file) {
-        plan.additional_files.push(PackageAdditionalFile {
-            path: path.to_string(),
-            language: language_of(path).unwrap_or("cpp").into(),
-            filename: basename(path).to_string(),
-        });
+    let files: Vec<&str> = in_dir("sol").filter(solution_file).collect();
+    // A `.h` header serves C graders as well as C++ ones.
+    let c_grader = files.iter().any(|p| language_of(p) == Some("c"));
+    for path in files {
+        let language = language_of(path).unwrap_or("cpp");
+        let mut languages = vec![language];
+        if c_grader && path.ends_with(".h") {
+            languages.push("c");
+        }
+        for language in languages {
+            plan.additional_files.push(PackageAdditionalFile {
+                path: path.to_string(),
+                language: language.into(),
+                filename: basename(path).to_string(),
+            });
+        }
     }
 
     if let Some(manager) = manager {
@@ -422,10 +462,47 @@ mod tests {
                 {"name": "Subtask 3", "scoring_method": "group_min", "max_score": 60.0, "test_cases": ["002"]}
             ])
         );
+        crate::common::tests::assert_subtask_points(&plan);
         assert_eq!(
             plan.statements[0].content,
             "[statement.pdf](package:statement/statement.pdf)"
         );
+    }
+
+    #[test]
+    fn gen_copy_lines_are_tests_and_a_bad_score_is_flagged() {
+        let mut files = package("name: t\nn_input: 3\n");
+        files.push((
+            "gen/GEN",
+            "# ST: 0\n#COPY: sample.in\n# ST: lots\n2\n#COPY: big.in\n",
+        ));
+        let plan = analyze(&input(&files));
+        assert!(
+            plan.notes.iter().any(|n| n.key.ends_with(".subtaskScore")),
+            "{:?}",
+            plan.notes
+        );
+        assert!(
+            plan.notes.iter().all(|n| !n.key.ends_with(".groupSizes")),
+            "{:?}",
+            plan.notes
+        );
+        assert!(plan.tests[0].sample);
+        assert_eq!(plan.tests[2].group.as_deref(), Some("Subtask 2"));
+    }
+
+    #[test]
+    fn huge_counts_do_not_hang_or_overflow() {
+        let yaml = "name: t\nn_input: 1e15\nscore_type: GroupMin\nscore_type_parameters: [[50, 18446744073709551615], [50, 18446744073709551615]]\n";
+        let plan = analyze(&input(&package(yaml)));
+        assert_eq!(plan.tests.len(), 3);
+        let missing = plan
+            .notes
+            .iter()
+            .find(|n| n.key.ends_with(".testsMissing"))
+            .unwrap();
+        assert_eq!(missing.params["count"], "999999999999997");
+        assert!(plan.notes.iter().any(|n| n.key.ends_with(".groupSizes")));
     }
 
     #[test]
@@ -463,6 +540,32 @@ mod tests {
         assert!(
             plan.tests.iter().all(|t| t.score == 10),
             "three tests counted by their files"
+        );
+    }
+
+    #[test]
+    fn a_c_grader_gets_its_header_too() {
+        let mut files = package("name: t\n");
+        files.extend([
+            ("sol/grader.c", ""),
+            ("sol/grader.cpp", ""),
+            ("sol/t.h", ""),
+        ]);
+        let plan = analyze(&input(&files));
+        let mut extra: Vec<(&str, &str)> = plan
+            .additional_files
+            .iter()
+            .map(|f| (f.language.as_str(), f.filename.as_str()))
+            .collect();
+        extra.sort_unstable();
+        assert_eq!(
+            extra,
+            [
+                ("c", "grader.c"),
+                ("c", "t.h"),
+                ("cpp", "grader.cpp"),
+                ("cpp", "t.h")
+            ]
         );
     }
 

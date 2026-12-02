@@ -42,6 +42,7 @@
 'problem-importers.note.groupThresholdUnsupported' = "GroupThreshold scoring has no matching subtask method here."
 'problem-importers.note.groupPatternUnsupported' = "A group in score_type_parameters picks tests by pattern; give each group a test count instead."
 'problem-importers.note.groupSizes' = "The groups count {groups} tests but the package has {tests}; check the subtasks."
+'problem-importers.note.subtaskScore' = 'gen/GEN gives a subtask the score "{score}", which is not a number. It counts as 0.'
 'problem-importers.note.samples' = "Tests in 0-point groups become samples."
 'problem-importers.note.manager' = "The manager talks to each solution the way CMS runs it."
 'problem-importers.note.cmsChecker' = "The checker {file} uses the CMS protocol, not testlib; port it to a testlib checker in the editor."
