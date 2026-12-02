@@ -1,0 +1,539 @@
+//! What the review pages read and write: per-problem status, the ranked pair
+//! list, one pair with both sources, clusters, and reviews. Every read
+//! covers the newest finished run of each problem only.
+
+use std::collections::HashMap;
+
+use broccoli_server_sdk::Host;
+use broccoli_server_sdk::db::Params;
+use broccoli_server_sdk::error::SdkError;
+use serde::{Deserialize, Serialize};
+
+use crate::engine;
+
+/// The newest finished run of each problem of the contest bound at `$c`.
+const LATEST_RUNS: &str = "SELECT DISTINCT ON (problem_id) id FROM dolos_run \
+     WHERE contest_id = {c} AND status = 'done' ORDER BY problem_id, id DESC";
+
+/// A reviewer's decision on a pair.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Review {
+    Unreviewed,
+    /// Reviewed and judged to be copied.
+    Confirmed,
+    /// Reviewed and judged a false positive.
+    Dismissed,
+}
+
+impl Review {
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "unreviewed" => Some(Self::Unreviewed),
+            "confirmed" => Some(Self::Confirmed),
+            "dismissed" => Some(Self::Dismissed),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Unreviewed => "unreviewed",
+            Self::Confirmed => "confirmed",
+            Self::Dismissed => "dismissed",
+        }
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ProblemStatus {
+    pub problem_id: i32,
+    pub label: String,
+    pub title: String,
+    pub run_id: Option<i64>,
+    pub run_status: Option<String>,
+    pub run_trigger: Option<String>,
+    pub run_error: Option<String>,
+    pub run_created_at: Option<String>,
+    pub run_finished_at: Option<String>,
+    pub submissions: Option<i32>,
+    pub pairs: Option<i32>,
+    /// Pairs at or above the flag threshold in the newest finished run.
+    pub flagged: i64,
+    pub flagged_unreviewed: i64,
+    pub confirmed: i64,
+    /// Whether a newer run than the one shown is queued or running.
+    pub pending: bool,
+}
+
+/// Every problem of the contest with its newest run, finished or not.
+pub fn problem_statuses(
+    host: &Host,
+    contest_id: i32,
+    flag_fraction: f64,
+) -> Result<Vec<ProblemStatus>, SdkError> {
+    let mut p = Params::new();
+    let c = p.bind(contest_id);
+    let latest = LATEST_RUNS.replace("{c}", &c);
+    let sql = format!(
+        "WITH shown AS ({latest}), \
+         newest AS (SELECT DISTINCT ON (problem_id) * FROM dolos_run WHERE contest_id = {c} \
+                    ORDER BY problem_id, id DESC), \
+         counts AS ( \
+           SELECT pr.problem_id, \
+             COUNT(*) FILTER (WHERE pr.similarity >= {f}) AS flagged, \
+             COUNT(*) FILTER (WHERE pr.similarity >= {f} AND rv.status IS NULL) AS flagged_unreviewed, \
+             COUNT(*) FILTER (WHERE rv.status = 'confirmed') AS confirmed \
+           FROM dolos_pair pr JOIN shown s ON s.id = pr.run_id \
+           LEFT JOIN dolos_review rv ON rv.contest_id = pr.contest_id AND rv.problem_id = pr.problem_id \
+             AND rv.left_user = pr.left_user AND rv.right_user = pr.right_user \
+           GROUP BY pr.problem_id) \
+         SELECT cp.problem_id, cp.label, p.title, \
+           d.id AS run_id, d.status AS run_status, d.trigger AS run_trigger, d.error AS run_error, \
+           to_char(d.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS run_created_at, \
+           to_char(d.finished_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS run_finished_at, \
+           d.submissions, d.pairs, \
+           COALESCE(n.flagged, 0) AS flagged, COALESCE(n.flagged_unreviewed, 0) AS flagged_unreviewed, \
+           COALESCE(n.confirmed, 0) AS confirmed, \
+           COALESCE(w.status IN ('queued', 'running'), false) AS pending \
+         FROM contest_problem cp JOIN problem p ON p.id = cp.problem_id \
+         LEFT JOIN newest w ON w.problem_id = cp.problem_id \
+         LEFT JOIN LATERAL (SELECT r.* FROM dolos_run r WHERE r.contest_id = cp.contest_id \
+             AND r.problem_id = cp.problem_id \
+             AND (r.status IN ('done', 'failed') OR r.id = w.id) ORDER BY \
+             (r.status = 'done' OR r.status = 'failed') DESC, r.id DESC LIMIT 1) d ON true \
+         LEFT JOIN counts n ON n.problem_id = cp.problem_id \
+         WHERE cp.contest_id = {c} ORDER BY cp.position, cp.problem_id",
+        f = p.bind(flag_fraction),
+    );
+    host.db.query_with_args(&sql, &p.into_args())
+}
+
+/// The filters and page of the pair list.
+#[derive(Debug, Clone, Default)]
+pub struct PairQuery {
+    pub problem_id: Option<i32>,
+    pub user_id: Option<i32>,
+    pub review: Option<Review>,
+    /// 0..=1.
+    pub min_similarity: Option<f64>,
+    pub search: Option<String>,
+    pub sort_by: String,
+    pub sort_order: String,
+    pub page: i64,
+    pub per_page: i64,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct PairRow {
+    pub id: i64,
+    pub problem_id: i32,
+    pub label: Option<String>,
+    pub title: Option<String>,
+    pub grammar: String,
+    pub left_submission: i32,
+    pub right_submission: i32,
+    pub left_user: i32,
+    pub right_user: i32,
+    pub left_username: String,
+    pub left_display_name: Option<String>,
+    pub right_username: String,
+    pub right_display_name: Option<String>,
+    pub similarity: f64,
+    pub longest: i32,
+    pub overlap: i32,
+    pub review: String,
+    pub note: String,
+}
+
+const PAIR_COLS: &str = "pr.id, pr.problem_id, cp.label, p.title, pr.grammar, \
+    pr.left_submission, pr.right_submission, pr.left_user, pr.right_user, \
+    lu.username AS left_username, lu.display_name AS left_display_name, \
+    ru.username AS right_username, ru.display_name AS right_display_name, \
+    pr.similarity, pr.longest, pr.overlap, \
+    COALESCE(rv.status, 'unreviewed') AS review, COALESCE(rv.note, '') AS note";
+
+const PAIR_JOINS: &str = "JOIN \"user\" lu ON lu.id = pr.left_user \
+    JOIN \"user\" ru ON ru.id = pr.right_user \
+    LEFT JOIN contest_problem cp ON cp.contest_id = pr.contest_id AND cp.problem_id = pr.problem_id \
+    LEFT JOIN problem p ON p.id = pr.problem_id \
+    LEFT JOIN dolos_review rv ON rv.contest_id = pr.contest_id AND rv.problem_id = pr.problem_id \
+      AND rv.left_user = pr.left_user AND rv.right_user = pr.right_user";
+
+/// `LIKE` text matching `needle` literally, case folded by `ILIKE`.
+pub fn like_pattern(needle: &str) -> String {
+    let mut out = String::with_capacity(needle.len() + 2);
+    out.push('%');
+    for c in needle.chars() {
+        if matches!(c, '%' | '_' | '\\') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out.push('%');
+    out
+}
+
+fn sort_column(sort_by: &str) -> &'static str {
+    match sort_by {
+        "longest" => "pr.longest",
+        "overlap" => "pr.overlap",
+        _ => "pr.similarity",
+    }
+}
+
+fn pair_where(p: &mut Params, contest_id: i32, q: &PairQuery) -> String {
+    let c = p.bind(contest_id);
+    let latest = LATEST_RUNS.replace("{c}", &c);
+    let mut clauses = vec![format!("pr.run_id IN ({latest})")];
+    if let Some(problem) = q.problem_id {
+        clauses.push(format!("pr.problem_id = {}", p.bind(problem)));
+    }
+    if let Some(user) = q.user_id {
+        let u = p.bind(user);
+        clauses.push(format!("(pr.left_user = {u} OR pr.right_user = {u})"));
+    }
+    match q.review {
+        None => {}
+        Some(Review::Unreviewed) => clauses.push("rv.status IS NULL".into()),
+        Some(review) => clauses.push(format!("rv.status = {}", p.bind(review.as_str()))),
+    }
+    if let Some(min) = q.min_similarity {
+        clauses.push(format!("pr.similarity >= {}", p.bind(min)));
+    }
+    if let Some(search) = q.search.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let s = p.bind(like_pattern(search));
+        clauses.push(format!(
+            "(lu.username ILIKE {s} OR lu.display_name ILIKE {s} OR ru.username ILIKE {s} \
+              OR ru.display_name ILIKE {s} OR p.title ILIKE {s} OR cp.label ILIKE {s})"
+        ));
+    }
+    format!("WHERE {}", clauses.join(" AND "))
+}
+
+#[derive(Deserialize)]
+struct CountRow {
+    count: i64,
+}
+
+/// A page of pairs and the total matching.
+pub fn list_pairs(
+    host: &Host,
+    contest_id: i32,
+    q: &PairQuery,
+) -> Result<(Vec<PairRow>, i64), SdkError> {
+    let mut pc = Params::new();
+    let where_clause = pair_where(&mut pc, contest_id, q);
+    let count_sql =
+        format!("SELECT COUNT(*) AS count FROM dolos_pair pr {PAIR_JOINS} {where_clause}");
+    let total = host
+        .db
+        .query_one_with_args::<CountRow>(&count_sql, &pc.into_args())?
+        .map_or(0, |r| r.count);
+
+    let mut pp = Params::new();
+    let where_clause = pair_where(&mut pp, contest_id, q);
+    let per_page = q.per_page.clamp(1, 200);
+    let offset = (q.page.max(1) - 1) * per_page;
+    let direction = if q.sort_order.eq_ignore_ascii_case("asc") {
+        "ASC"
+    } else {
+        "DESC"
+    };
+    let sql = format!(
+        "SELECT {PAIR_COLS} FROM dolos_pair pr {PAIR_JOINS} {where_clause} \
+         ORDER BY {} {direction}, pr.similarity DESC, pr.id LIMIT {} OFFSET {}",
+        sort_column(&q.sort_by),
+        pp.bind(per_page),
+        pp.bind(offset),
+    );
+    Ok((host.db.query_with_args(&sql, &pp.into_args())?, total))
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct PairDetailRow {
+    #[serde(flatten)]
+    pub pair: PairRow,
+    pub left_total: i32,
+    pub right_total: i32,
+    pub fragments: serde_json::Value,
+    pub left_language: String,
+    pub right_language: String,
+    pub left_files: serde_json::Value,
+    pub right_files: serde_json::Value,
+}
+
+/// One pair of the contest's current results with both submissions.
+pub fn get_pair(
+    host: &Host,
+    contest_id: i32,
+    pair_id: i64,
+) -> Result<Option<PairDetailRow>, SdkError> {
+    let mut p = Params::new();
+    let where_clause = pair_where(&mut p, contest_id, &PairQuery::default());
+    let sql = format!(
+        "SELECT {PAIR_COLS}, pr.left_total, pr.right_total, pr.fragments, \
+           ls.language AS left_language, rs.language AS right_language, \
+           ls.files AS left_files, rs.files AS right_files \
+         FROM dolos_pair pr {PAIR_JOINS} \
+         JOIN submission ls ON ls.id = pr.left_submission \
+         JOIN submission rs ON rs.id = pr.right_submission \
+         {where_clause} AND pr.id = {}",
+        p.bind(pair_id)
+    );
+    host.db.query_one_with_args(&sql, &p.into_args())
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ClusterMember {
+    pub user_id: i32,
+    pub username: String,
+    pub display_name: Option<String>,
+    pub submission_id: i32,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Cluster {
+    pub problem_id: i32,
+    pub label: Option<String>,
+    pub title: Option<String>,
+    pub members: Vec<ClusterMember>,
+    pub pair_ids: Vec<i64>,
+    pub max_similarity: f64,
+    pub mean_similarity: f64,
+}
+
+/// At most this many pairs are read to build clusters.
+const CLUSTER_PAIR_LIMIT: i64 = 20_000;
+
+/// Groups of contestants linked by pairs at or above `threshold`, per
+/// problem, largest first.
+pub fn clusters(
+    host: &Host,
+    contest_id: i32,
+    problem_id: Option<i32>,
+    threshold: f64,
+) -> Result<Vec<Cluster>, SdkError> {
+    let mut p = Params::new();
+    let q = PairQuery {
+        problem_id,
+        min_similarity: Some(threshold),
+        ..PairQuery::default()
+    };
+    let where_clause = pair_where(&mut p, contest_id, &q);
+    let sql = format!(
+        "SELECT {PAIR_COLS} FROM dolos_pair pr {PAIR_JOINS} {where_clause} \
+         ORDER BY pr.similarity DESC LIMIT {}",
+        p.bind(CLUSTER_PAIR_LIMIT)
+    );
+    let rows: Vec<PairRow> = host.db.query_with_args(&sql, &p.into_args())?;
+    Ok(build_clusters(&rows, threshold))
+}
+
+/// [`clusters`] over rows already read.
+pub fn build_clusters(rows: &[PairRow], threshold: f64) -> Vec<Cluster> {
+    let mut by_problem: HashMap<i32, Vec<&PairRow>> = HashMap::new();
+    for row in rows {
+        by_problem.entry(row.problem_id).or_default().push(row);
+    }
+    let mut out = Vec::new();
+    for (problem_id, rows) in by_problem {
+        // Node ids are user ids; one submission per user per problem.
+        let mut members: HashMap<i32, ClusterMember> = HashMap::new();
+        let mut edges = Vec::with_capacity(rows.len());
+        for row in &rows {
+            members
+                .entry(row.left_user)
+                .or_insert_with(|| ClusterMember {
+                    user_id: row.left_user,
+                    username: row.left_username.clone(),
+                    display_name: row.left_display_name.clone(),
+                    submission_id: row.left_submission,
+                });
+            members
+                .entry(row.right_user)
+                .or_insert_with(|| ClusterMember {
+                    user_id: row.right_user,
+                    username: row.right_username.clone(),
+                    display_name: row.right_display_name.clone(),
+                    submission_id: row.right_submission,
+                });
+            edges.push((
+                row.left_user as usize,
+                row.right_user as usize,
+                row.similarity,
+            ));
+        }
+        for group in engine::clusters(&edges, threshold) {
+            let in_group = |u: i32| group.binary_search(&(u as usize)).is_ok();
+            let pairs: Vec<&&PairRow> = rows
+                .iter()
+                .filter(|r| {
+                    r.similarity >= threshold && in_group(r.left_user) && in_group(r.right_user)
+                })
+                .collect();
+            let max = pairs.iter().map(|r| r.similarity).fold(0.0, f64::max);
+            let mean = pairs.iter().map(|r| r.similarity).sum::<f64>() / pairs.len().max(1) as f64;
+            out.push(Cluster {
+                problem_id,
+                label: rows[0].label.clone(),
+                title: rows[0].title.clone(),
+                members: group
+                    .iter()
+                    .filter_map(|u| members.remove(&(*u as i32)))
+                    .collect(),
+                pair_ids: pairs.iter().map(|r| r.id).collect(),
+                max_similarity: max,
+                mean_similarity: mean,
+            });
+        }
+    }
+    out.sort_by(|a, b| {
+        b.members
+            .len()
+            .cmp(&a.members.len())
+            .then(b.max_similarity.total_cmp(&a.max_similarity))
+            .then(a.problem_id.cmp(&b.problem_id))
+    });
+    out
+}
+
+/// Record `review` (with `note`) on each of `pair_ids` in the contest's
+/// current results. Returns how many pairs it reached.
+pub fn set_reviews(
+    host: &Host,
+    contest_id: i32,
+    pair_ids: &[i64],
+    review: Review,
+    note: Option<&str>,
+    reviewer: i32,
+) -> Result<u64, SdkError> {
+    if pair_ids.is_empty() {
+        return Ok(0);
+    }
+    let mut p = Params::new();
+    let c = p.bind(contest_id);
+    let latest = LATEST_RUNS.replace("{c}", &c);
+    let ids = p.bind(serde_json::json!(pair_ids));
+    let targets = format!(
+        "SELECT pr.contest_id, pr.problem_id, pr.left_user, pr.right_user FROM dolos_pair pr \
+         WHERE pr.run_id IN ({latest}) \
+           AND pr.id IN (SELECT jsonb_array_elements_text({ids}::jsonb)::bigint)"
+    );
+    let sql = match review {
+        Review::Unreviewed => format!(
+            "DELETE FROM dolos_review rv USING ({targets}) t \
+             WHERE rv.contest_id = t.contest_id AND rv.problem_id = t.problem_id \
+               AND rv.left_user = t.left_user AND rv.right_user = t.right_user"
+        ),
+        _ => {
+            let status = p.bind(review.as_str());
+            let by = p.bind(reviewer);
+            // A note left out keeps the one stored.
+            let (note_value, note_update) = match note {
+                Some(n) => {
+                    let n = p.bind(n);
+                    (n.clone(), format!("note = {n},"))
+                }
+                None => ("''".to_string(), String::new()),
+            };
+            format!(
+                "INSERT INTO dolos_review (contest_id, problem_id, left_user, right_user, status, \
+                   note, reviewed_by, reviewed_at) \
+                 SELECT t.contest_id, t.problem_id, t.left_user, t.right_user, {status}, \
+                   {note_value}, {by}::int, NOW() FROM ({targets}) t \
+                 ON CONFLICT (contest_id, problem_id, left_user, right_user) DO UPDATE SET \
+                   status = EXCLUDED.status, {note_update} reviewed_by = EXCLUDED.reviewed_by, \
+                   reviewed_at = NOW()"
+            )
+        }
+    };
+    let changed = host.db.execute_with_args(&sql, &p.into_args())?;
+    // A delete of pairs never reviewed changes no row but reached them.
+    Ok(if review == Review::Unreviewed {
+        pair_ids.len() as u64
+    } else {
+        changed
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(id: i64, problem: i32, l: i32, r: i32, s: f64) -> PairRow {
+        PairRow {
+            id,
+            problem_id: problem,
+            label: Some("A".into()),
+            title: Some("Sum".into()),
+            grammar: "cpp".into(),
+            left_submission: l * 10,
+            right_submission: r * 10,
+            left_user: l,
+            right_user: r,
+            left_username: format!("u{l}"),
+            left_display_name: None,
+            right_username: format!("u{r}"),
+            right_display_name: None,
+            similarity: s,
+            longest: 1,
+            overlap: 1,
+            review: "unreviewed".into(),
+            note: String::new(),
+        }
+    }
+
+    #[test]
+    fn like_patterns_match_their_text_literally() {
+        assert_eq!(like_pattern("a_b%c\\"), "%a\\_b\\%c\\\\%");
+    }
+
+    #[test]
+    fn reviews_round_trip() {
+        for r in [Review::Unreviewed, Review::Confirmed, Review::Dismissed] {
+            assert_eq!(Review::parse(r.as_str()), Some(r));
+        }
+        assert_eq!(Review::parse("guilty"), None);
+    }
+
+    #[test]
+    fn clusters_stay_within_their_problem() {
+        let rows = vec![
+            row(1, 7, 1, 2, 0.9),
+            row(2, 7, 2, 3, 0.85),
+            row(3, 8, 1, 2, 0.95),
+            row(4, 7, 4, 5, 0.5),
+        ];
+        let clusters = build_clusters(&rows, 0.8);
+        assert_eq!(clusters.len(), 2);
+        assert_eq!(clusters[0].problem_id, 7);
+        assert_eq!(
+            clusters[0]
+                .members
+                .iter()
+                .map(|m| m.user_id)
+                .collect::<Vec<_>>(),
+            vec![1, 2, 3]
+        );
+        assert_eq!(clusters[0].pair_ids, vec![1, 2]);
+        assert_eq!(clusters[1].problem_id, 8);
+    }
+
+    #[test]
+    fn the_pair_filter_always_limits_to_current_results() {
+        let mut p = Params::new();
+        let sql = pair_where(
+            &mut p,
+            3,
+            &PairQuery {
+                review: Some(Review::Unreviewed),
+                search: Some("  ".into()),
+                ..PairQuery::default()
+            },
+        );
+        assert!(sql.starts_with("WHERE pr.run_id IN (SELECT DISTINCT ON"));
+        assert!(sql.contains("rv.status IS NULL"));
+        assert!(!sql.contains("ILIKE"));
+    }
+}

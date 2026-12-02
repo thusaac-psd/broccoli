@@ -1,0 +1,25 @@
+//! The codes this plugin refuses a request with.
+
+broccoli_server_sdk::refusal_codes! {
+    /// The codes the similarity routes refuse a request with.
+    pub enum Refusal {
+        /// The request body is missing or malformed.
+        InvalidRequestBody = "INVALID_REQUEST_BODY",
+        /// A query filter has a value it does not take.
+        InvalidFilter = "INVALID_FILTER",
+        /// The pair does not exist in this contest's current results.
+        PairNotFound = "PAIR_NOT_FOUND",
+        /// A problem to check is not part of the contest.
+        ProblemNotInContest = "PROBLEM_NOT_IN_CONTEST",
+        /// The contest has no problems to check.
+        NothingToCheck = "NOTHING_TO_CHECK",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn every_refusal_code_has_a_text_in_every_pack() {
+        broccoli_server_sdk::testing::assert_refusal_codes_translated::<super::Refusal>();
+    }
+}

@@ -1,0 +1,70 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import type { Fragment } from '../types.ts';
+import { lineFragments, orderedFragments, percent, tone } from './format.ts';
+import { pairQueryString } from './query.ts';
+
+const frag = (
+  left: [number, number],
+  right: [number, number],
+  length: number,
+): Fragment => ({
+  left,
+  right,
+  length,
+});
+
+test('similarity rounds to a whole percent', () => {
+  assert.equal(percent(0.876), 88);
+  assert.equal(percent(1), 100);
+});
+
+test('tone reads the flag threshold', () => {
+  assert.equal(tone(0.95, 75), 'high');
+  assert.equal(tone(0.8, 75), 'flagged');
+  assert.equal(tone(0.5, 75), 'low');
+  // A threshold above 90 makes everything it flags high.
+  assert.equal(tone(0.96, 95), 'high');
+});
+
+test('the longest fragment owns lines where fragments overlap', () => {
+  const ordered = orderedFragments([
+    frag([2, 3], [1, 2], 2),
+    frag([1, 4], [5, 8], 6),
+  ]);
+  assert.equal(ordered[0].length, 6);
+  assert.deepEqual(lineFragments(ordered, 'left', 5), [0, 0, 0, 0, undefined]);
+  assert.deepEqual(lineFragments(ordered, 'right', 8), [
+    1,
+    1,
+    undefined,
+    undefined,
+    0,
+    0,
+    0,
+    0,
+  ]);
+});
+
+test('fragment lines past the end of the source are ignored', () => {
+  assert.deepEqual(lineFragments([frag([2, 9], [1, 1], 1)], 'left', 3), [
+    undefined,
+    0,
+    0,
+  ]);
+});
+
+test('the pair query carries only the filters set', () => {
+  assert.equal(
+    pairQueryString(
+      { review: 'unreviewed', minSimilarity: 75 },
+      { page: 2, per_page: 25, search: ' ali ' },
+    ),
+    'page=2&per_page=25&search=ali&review=unreviewed&min_similarity=75',
+  );
+  assert.equal(
+    pairQueryString({}, { page: 1, per_page: 10, search: '  ' }),
+    'page=1&per_page=10',
+  );
+});

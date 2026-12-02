@@ -1,0 +1,71 @@
+import { expect, mockApi, NOW, test } from '../../../../packages/web/e2e/api';
+import { checkPage } from '../../../../packages/web/e2e/page-check';
+
+const PATH = '/contests/1/similarity';
+
+// The similarity page, checked as every page is.
+for (const theme of ['light', 'dark']) {
+  test(`admin ${PATH} (${theme})`, async ({ page }, info) => {
+    await checkPage(page, info, {
+      viewer: 'admin',
+      path: PATH,
+      theme,
+      served: { plugins: ['dolos'] },
+    });
+  });
+}
+
+test('a flagged pair opens side by side with its matches, and reviews in bulk', async ({
+  page,
+}) => {
+  await page.clock.install({ time: NOW });
+  await mockApi(page, 'admin', { plugins: ['dolos'] });
+  await page.goto(PATH);
+  await expect(
+    page.getByRole('heading', { name: 'Similarity check' }),
+  ).toBeVisible();
+  await expect(page.getByText('2 pairs to review')).toBeVisible();
+
+  await page
+    .getByRole('button', { name: 'Compare', exact: true })
+    .first()
+    .click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByText('2 matches')).toBeVisible();
+  await expect(
+    dialog.getByRole('region', { name: 'Alice Wang' }),
+  ).toContainText('best = max(best, sum);');
+  await expect(dialog.getByRole('region', { name: 'Bob Li' })).toContainText(
+    'answer = max(answer, running);',
+  );
+  await page.keyboard.press('Escape');
+
+  await page
+    .getByRole('checkbox', { name: 'Select every pair on this page' })
+    .check();
+  const bar = page.getByRole('region', { name: 'Selected pairs' });
+  await expect(bar).toContainText('4 selected');
+  const reviewed = page.waitForRequest(
+    (r) => r.method() === 'POST' && r.url().endsWith('/contests/1/reviews'),
+  );
+  await bar.getByRole('button', { name: 'Dismiss' }).click();
+  await page
+    .getByRole('dialog')
+    .getByRole('button', { name: 'Dismiss' })
+    .click();
+  const body = (await reviewed).postDataJSON() as {
+    pair_ids: number[];
+    status: string;
+  };
+  expect(body.status).toBe('dismissed');
+  expect(body.pair_ids).toEqual([1, 2, 3, 4]);
+});
+
+test('groups link contestants who share a solution', async ({ page }) => {
+  await page.clock.install({ time: NOW });
+  await mockApi(page, 'admin', { plugins: ['dolos'] });
+  await page.goto(PATH);
+  await page.getByRole('tab', { name: 'Groups' }).click();
+  await expect(page.getByText('3 contestants')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Carol Chen' })).toBeVisible();
+});

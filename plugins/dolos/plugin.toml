@@ -1,0 +1,145 @@
+name = "dolos"
+version = "0.1.0"
+description = "Source code similarity checks for contests, powered by a port of Dolos"
+
+[translations]
+en = "i18n/en.toml"
+zh-CN = "i18n/zh-CN.toml"
+
+[server]
+entry = "dolos_plugin.wasm"
+permissions = ["logger", "sql", "config:read", "timer"]
+
+# Compares contestants' source code, so its SQL reads submission.files.
+[server.sql]
+read = ["submission.files"]
+
+# Runs queued checks and the periodic sweep (lost runs, after-contest checks).
+[[server.timers]]
+function = "on_timer"
+
+# -- Staff endpoints: every one addresses a contest and needs contest:manage --
+[[server.routes]]
+method = "GET"
+path = "/api/plugins/dolos/contests/{contest_id}/overview"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_overview"
+
+[[server.routes]]
+method = "POST"
+path = "/api/plugins/dolos/contests/{contest_id}/runs"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_start_runs"
+
+[[server.routes]]
+method = "GET"
+path = "/api/plugins/dolos/contests/{contest_id}/pairs"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_list_pairs"
+
+[[server.routes]]
+method = "GET"
+path = "/api/plugins/dolos/contests/{contest_id}/pairs/{pair_id}"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_get_pair"
+
+[[server.routes]]
+method = "GET"
+path = "/api/plugins/dolos/contests/{contest_id}/clusters"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_clusters"
+
+[[server.routes]]
+method = "POST"
+path = "/api/plugins/dolos/contests/{contest_id}/reviews"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_review"
+
+# -- Configuration --
+[config.similarity]
+title = "Similarity check"
+description = "How source code similarity is checked and flagged"
+scopes = ["contest", "plugin"]
+
+[config.similarity.properties.auto_check]
+type = "boolean"
+title = "Check automatically after the contest"
+description = "Check every problem once the contest ends. Results are flags for staff to review; nothing changes a verdict."
+default = true
+
+[config.similarity.properties.flag_threshold]
+type = "integer"
+title = "Flag threshold"
+description = "Pairs at least this similar are flagged for review."
+default = 75
+min = 1
+max = 100
+unit = "%"
+
+[config.similarity.properties.min_similarity]
+type = "integer"
+title = "Keep pairs from"
+description = "Pairs less similar than this are not kept at all."
+default = 30
+min = 0
+max = 100
+unit = "%"
+
+[config.similarity.properties.common_code_percent]
+type = "integer"
+title = "Ignore code shared by more than"
+description = "Code that more than this share of submissions contain (a template, a fast-input routine) is ignored. Applies from 10 submissions of a language."
+default = 50
+min = 1
+max = 100
+unit = "%"
+
+# -- Web UI --
+[web]
+root = "frontend/dist"
+entry = "index.js"
+css = ["styles.css"]
+
+[web.components]
+SimilarityAction = "SimilarityAction"
+SimilarityPage = "SimilarityPage"
+SimilarityIntegritySection = "SimilarityIntegritySection"
+SimilarityContestantPanel = "SimilarityContestantPanel"
+
+# "Similarity check" in a contest's admin actions and its row menu.
+[[web.slots]]
+name = "contest.admin.actions"
+position = "append"
+component = "SimilarityAction"
+permission = "contest:manage"
+
+[[web.slots]]
+name = "contest.admin.menu"
+position = "append"
+component = "SimilarityAction"
+permission = "contest:manage"
+
+# The contest's integrity review page: a summary card, and the pairs that
+# involve the contestant whose timeline is open.
+[[web.slots]]
+name = "contest.integrity.sections"
+position = "append"
+component = "SimilarityIntegritySection"
+permission = "contest:manage"
+
+[[web.slots]]
+name = "contest.integrity.contestant"
+position = "append"
+component = "SimilarityContestantPanel"
+permission = "contest:manage"
+
+[[web.routes]]
+path = "/contests/:contestId/similarity"
+component = "SimilarityPage"
+title = "dolos.page.title"
