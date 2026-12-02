@@ -2,6 +2,7 @@ pub mod config;
 pub mod evaluate;
 pub mod persist;
 pub mod refusal;
+pub mod resolver;
 pub mod standings;
 
 /// Whether a viewer looking at someone ELSE's submission must have its judged
@@ -744,9 +745,11 @@ use crate::evaluate::{
     evaluate_short_circuit_detached, handle_detached_eval_callback, recover_detached_callback_error,
 };
 #[cfg(target_arch = "wasm32")]
+use crate::resolver::{ResolverInput, ResolverTeam, resolve};
+#[cfg(target_arch = "wasm32")]
 use crate::standings::{
-    StandingsSubmission, compute_first_solvers, compute_pending, compute_problem_states,
-    counts_as_live, shared_board_ranks,
+    ProblemCell, Score, StandingsSubmission, compute_first_solvers, compute_pending,
+    compute_problem_states, counts_as_live, problem_cell, shared_board_ranks,
 };
 
 // -- Plugin entry points -------------------------------------------------
@@ -1055,6 +1058,7 @@ fn handle_contest_info(
             "penalty_minutes": config.penalty_minutes,
             "count_compile_error": config.count_compile_error,
             "show_test_details": config.show_test_details,
+            "freeze_minutes": config.freeze_minutes,
         })),
         per_viewer: false,
     })
@@ -1151,6 +1155,157 @@ fn handle_reveal(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRespo
     })
 }
 
+/// A contest's participants in registration order, or only `only_user`.
+#[cfg(target_arch = "wasm32")]
+fn load_participants(
+    host: &Host,
+    contest_id: i32,
+    only_user: Option<i32>,
+) -> Result<Vec<UserIdentity>, ApiError> {
+    let mut p = Params::new();
+    let user_filter = if let Some(uid) = only_user {
+        format!(" AND cu.user_id = {}", p.bind(uid))
+    } else {
+        String::new()
+    };
+    let sql = format!(
+        "SELECT cu.user_id, u.username, u.display_name \
+         FROM contest_user cu \
+         JOIN \"user\" u ON u.id = cu.user_id \
+         WHERE cu.contest_id = {}{user_filter} \
+         ORDER BY cu.registered_at ASC",
+        p.bind(contest_id)
+    );
+    Ok(host.db.query_with_args(&sql, &p.into_args())?)
+}
+
+/// Every contest submission with a final result, or only `only_user`'s.
+#[cfg(target_arch = "wasm32")]
+fn load_submissions(
+    host: &Host,
+    contest_id: i32,
+    only_user: Option<i32>,
+) -> Result<Vec<StandingsSubmission>, ApiError> {
+    #[derive(Deserialize)]
+    struct CurrentSubmission {
+        submission_id: i32,
+        user_id: i32,
+        problem_id: i32,
+        status: String,
+        verdict: Option<Verdict>,
+        elapsed_ms: Option<f64>,
+    }
+    let mut p = Params::new();
+    let contest_id_placeholder = p.bind(contest_id);
+    let submission_user_filter = if let Some(uid) = only_user {
+        format!(" AND s.user_id = {}", p.bind(uid))
+    } else {
+        String::new()
+    };
+    let sql = current_submissions_sql(&contest_id_placeholder, &submission_user_filter);
+    let rows: Vec<CurrentSubmission> = host.db.query_with_args(&sql, &p.into_args())?;
+    Ok(rows
+        .into_iter()
+        .map(|row| StandingsSubmission {
+            submission_id: row.submission_id,
+            user_id: row.user_id,
+            problem_id: row.problem_id,
+            verdict: row.verdict,
+            status: row.status,
+            elapsed_ms: row.elapsed_ms.unwrap_or(0.0).max(0.0) as i64,
+        })
+        .collect())
+}
+
+// -- API: GET /contests/{contest_id}/resolver ----------------------------
+
+#[cfg(target_arch = "wasm32")]
+#[plugin_fn]
+pub fn api_resolver(input: String) -> FnResult<String> {
+    run_api_handler(&input, handle_resolver)
+}
+
+/// The awards-ceremony reveal of the frozen board: the frozen board and
+/// every step that turns it into the final one (`resolver::resolve`).
+/// Organizer-only, since it carries every frozen result, and only once the
+/// contest has ended with a freeze configured. It reveals nothing to anyone
+/// else: contestants keep the frozen board until an organizer reveals it
+/// (`/reveal`), which the ceremony's presenter does when it ends. Read again
+/// after a reveal, it replays the same ceremony.
+#[cfg(target_arch = "wasm32")]
+fn handle_resolver(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
+    let info = req.contest()?;
+    let contest_id = info.id;
+    if !info.phase.has_ended() {
+        return Err(PluginHttpResponse::refuse(
+            409,
+            crate::refusal::Refusal::RevealBeforeEnd,
+            "The scoreboard can be revealed only after the contest ends",
+        )
+        .into());
+    }
+    let config: ContestConfig = contest::load_config(host, contest_id)?;
+    let times = query_contest_times(host, contest_id)?;
+    let Some(window) = FreezeWindow::current(
+        config.freeze_minutes,
+        times.start_epoch_ms,
+        times.duration_ms,
+    ) else {
+        return Err(PluginHttpResponse::refuse(
+            409,
+            crate::refusal::Refusal::NoFreezeToReveal,
+            "This contest has no scoreboard freeze to reveal",
+        )
+        .into());
+    };
+    let record = host.storage.get_one(&reveal_key(contest_id)).ok().flatten();
+    let revealed = is_revealed(record.as_deref(), Some(window));
+
+    let problems = contest::problems(host, contest_id)?;
+    let participants = load_participants(host, contest_id, None)?;
+    let submissions = load_submissions(host, contest_id, None)?;
+    let teams: Vec<ResolverTeam> = participants
+        .iter()
+        .map(|p| ResolverTeam {
+            user_id: p.user_id,
+            username: p.username.clone(),
+        })
+        .collect();
+    let problem_ids: Vec<i32> = problems.iter().map(|p| p.problem_id).collect();
+    let resolution = resolve(&ResolverInput {
+        teams: &teams,
+        problem_ids: &problem_ids,
+        submissions: &submissions,
+        freeze_start_ms: freeze_window_start_ms(config.freeze_minutes, times.duration_ms),
+        count_compile_error: config.count_compile_error,
+        penalty_minutes: config.penalty_minutes,
+    });
+
+    Ok(PluginHttpResponse {
+        status: 200,
+        body: Some(serde_json::json!({
+            // Whether contestants already see the final board.
+            "revealed": revealed,
+            // Whether a result may still change: a submission is still being
+            // judged or rejudged, so the ceremony would not end on the
+            // final board.
+            "judging": contest::results_may_change(host, contest_id, info.phase)?,
+            "frozen_since_ms": window.from_ms,
+            "penalty_minutes": config.penalty_minutes,
+            "problem_labels": problems.iter().map(|p| p.label.clone()).collect::<Vec<_>>(),
+            "teams": participants.iter().map(|p| serde_json::json!({
+                "user_id": p.user_id,
+                "username": p.username,
+                "display_name": p.display_label(),
+            })).collect::<Vec<_>>(),
+            "initial": resolution.initial,
+            "steps": resolution.steps,
+        })),
+        per_viewer: false,
+    })
+}
+
+/// What a standings request reads.
 #[cfg(target_arch = "wasm32")]
 fn handle_standings(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
     let info = req.contest()?;
@@ -1224,52 +1379,8 @@ fn handle_standings(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
     );
     let freeze_start_ms = fview.freeze_start_ms;
     let frozen = fview.frozen;
-    let mut p = Params::new();
-    let user_filter = if let Some(uid) = restricted_user_id {
-        format!(" AND cu.user_id = {}", p.bind(uid))
-    } else {
-        String::new()
-    };
-    let sql = format!(
-        "SELECT cu.user_id, u.username, u.display_name \
-         FROM contest_user cu \
-         JOIN \"user\" u ON u.id = cu.user_id \
-         WHERE cu.contest_id = {}{user_filter} \
-         ORDER BY cu.registered_at ASC",
-        p.bind(contest_id)
-    );
-    let participants: Vec<UserIdentity> = host.db.query_with_args(&sql, &p.into_args())?;
-
-    #[derive(Deserialize)]
-    struct CurrentSubmission {
-        submission_id: i32,
-        user_id: i32,
-        problem_id: i32,
-        status: String,
-        verdict: Option<Verdict>,
-        elapsed_ms: Option<f64>,
-    }
-    let mut p = Params::new();
-    let contest_id_placeholder = p.bind(contest_id);
-    let submission_user_filter = if let Some(uid) = restricted_user_id {
-        format!(" AND s.user_id = {}", p.bind(uid))
-    } else {
-        String::new()
-    };
-    let sql = current_submissions_sql(&contest_id_placeholder, &submission_user_filter);
-    let current_submissions: Vec<CurrentSubmission> =
-        host.db.query_with_args(&sql, &p.into_args())?;
-    let standings_submissions: Vec<StandingsSubmission> = current_submissions
-        .into_iter()
-        .map(|row| StandingsSubmission {
-            submission_id: row.submission_id,
-            user_id: row.user_id,
-            problem_id: row.problem_id,
-            verdict: row.verdict,
-            status: row.status,
-            elapsed_ms: row.elapsed_ms.unwrap_or(0.0).max(0.0) as i64,
-        })
-        .collect();
+    let participants = load_participants(host, contest_id, restricted_user_id)?;
+    let standings_submissions = load_submissions(host, contest_id, restricted_user_id)?;
     // Freeze split: rank, solved and penalty come from the submissions made
     // before the freeze only, and every team's frozen-window submissions,
     // the viewer's own too, become pending markers (`counts_as_live`). When
@@ -1300,23 +1411,6 @@ fn handle_standings(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
         restricted_user_id.is_some(),
     );
 
-    // Build entries
-    #[derive(Serialize)]
-    struct ProblemCell {
-        attempts: i32,
-        solved: bool,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        time: Option<i32>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        penalty: Option<i32>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        first_solve: Option<bool>,
-        /// Submissions made during the freeze on a not-yet-solved problem; the
-        /// frontend shows "?" instead of the verdict. Absent when not frozen.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pending: Option<i32>,
-    }
-
     #[derive(Serialize)]
     struct StandingsEntry {
         rank: Option<usize>,
@@ -1328,56 +1422,25 @@ fn handle_standings(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
         problems: HashMap<String, ProblemCell>,
     }
 
+    // First solves: an empty map in the restricted view, so no balloons.
     let mut entries: Vec<StandingsEntry> = Vec::new();
-
     for participant in &participants {
-        let mut solved = 0;
-        let mut total_penalty = 0;
         let mut problem_cells = HashMap::new();
-
-        for (i, &pid) in problem_ids.iter().enumerate() {
-            let state: ProblemState = all_states
-                .get(&(participant.user_id, pid))
-                .cloned()
-                .unwrap_or_default();
-
-            let label = &problem_labels[i];
-            let pending = pending_map.get(&(participant.user_id, pid)).copied();
-
-            if state.solved {
-                solved += 1;
-                let pen = state.penalty_minutes(config.penalty_minutes);
-                total_penalty += pen;
-                let time_min = state.solve_time_ms.unwrap_or(0).div_euclid(60_000) as i32;
-
-                problem_cells.insert(
-                    label.clone(),
-                    ProblemCell {
-                        attempts: state.attempts,
-                        solved: true,
-                        time: Some(time_min),
-                        penalty: Some(pen),
-                        first_solve: None, // filled in second pass
-                        pending: None,
-                    },
-                );
-            } else if state.attempts > 0 || pending.is_some() {
-                // Not solved before the freeze: show pre-freeze wrong attempts, plus
-                // a pending "?" marker if there are frozen submissions.
-                problem_cells.insert(
-                    label.clone(),
-                    ProblemCell {
-                        attempts: state.attempts,
-                        solved: false,
-                        time: None,
-                        penalty: None,
-                        first_solve: None,
-                        pending,
-                    },
-                );
+        let mut states = Vec::new();
+        for (label, &pid) in problem_labels.iter().zip(&problem_ids) {
+            let key = (participant.user_id, pid);
+            let state: ProblemState = all_states.get(&key).cloned().unwrap_or_default();
+            if let Some(cell) = problem_cell(
+                &state,
+                pending_map.get(&key).copied(),
+                first_solvers.get(&pid) == Some(&participant.user_id),
+                config.penalty_minutes,
+            ) {
+                problem_cells.insert(label.clone(), cell);
             }
-            // No attempts and nothing pending -> empty cell (not inserted).
+            states.push(state);
         }
+        let score = Score::from_states(&states, config.penalty_minutes);
 
         entries.push(StandingsEntry {
             rank: ranks
@@ -1386,23 +1449,10 @@ fn handle_standings(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
             user_id: participant.user_id,
             username: participant.username.clone(),
             display_name: participant.display_label().to_owned(),
-            solved,
-            penalty: total_penalty,
+            solved: score.solved,
+            penalty: score.penalty,
             problems: problem_cells,
         });
-    }
-
-    // Mark first solves (empty map in the restricted view -> no balloons).
-    for entry in &mut entries {
-        for (i, &pid) in problem_ids.iter().enumerate() {
-            let label = &problem_labels[i];
-            if let Some(cell) = entry.problems.get_mut(label)
-                && cell.solved
-                && first_solvers.get(&pid) == Some(&entry.user_id)
-            {
-                cell.first_solve = Some(true);
-            }
-        }
     }
 
     // Board order: rank, then username.

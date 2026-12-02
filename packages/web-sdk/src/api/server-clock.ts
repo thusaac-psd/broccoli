@@ -1,5 +1,7 @@
 import { useEffect, useReducer, useSyncExternalStore } from 'react';
 
+import { fetchReportingOutcome } from './request-outcomes.ts';
+
 // The server decides when a contest starts and ends, by its own clock. A
 // contestant's PC often has no NTP, and a dual-boot PC whose RTC holds local
 // time can run hours off, so anything that asks "has the contest started?"
@@ -123,7 +125,7 @@ export async function fetchWithServerClock(
   init?: RequestInit,
 ): Promise<Response> {
   const sentAt = Date.now();
-  const response = await fetch(input, init);
+  const response = await fetchReportingOutcome(input, init);
   if (isFreshResponse(response.headers)) {
     clock.observe(response.headers.get('Date'), sentAt, Date.now());
   }

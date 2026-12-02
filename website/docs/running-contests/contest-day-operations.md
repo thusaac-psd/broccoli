@@ -1,0 +1,100 @@
+---
+title: Contest-day operations
+sidebar_label: Contest-day operations
+sidebar_position: 5
+---
+
+# Contest-day operations
+
+On contest day, keep **Admin → Operations** open. It answers three questions
+in order: does anything need you, what do contestants feel right now, and who
+ran into what. It refreshes every 5 seconds.
+
+You need the system view permission to open it. Placing a judging hold needs
+the rejudge permission, and seeing who each system error hit needs permission
+to view all submissions.
+
+## Does anything need you
+
+The top of the page is either **All clear** or a list of what needs
+attention, the critical ones first. Each entry says what is wrong, what it
+means, and has a button that takes you where you act on it. The server
+decides the alerts, so every admin sees the same list.
+
+| Alert | What it means |
+| --- | --- |
+| Verdicts take up to … | 95% of contestants got a verdict within this time over the last 5 minutes. Warning at 1 minute, critical at 3. |
+| A submission has waited … | The oldest submission still waiting. Warning at 2 minutes, critical at 5. |
+| Judging is falling behind | More arrives each minute than is judged: the queue grew for 5 minutes. |
+| Workers went offline | A worker seen in the last 12 hours stopped sending heartbeats. |
+| No worker is connected / No worker takes work | Nothing can be judged. Submissions wait; none fail. |
+| System errors | System errors in the last 15 minutes; critical at 10. |
+| Contestants could not reach the server | Browsers that lost the server in the last 10 minutes. |
+| Technical problem reports are waiting | Contestants reported a problem themselves. |
+
+The alert count also shows in the sidebar next to **Operations** and in the
+browser tab's title, on every page of the app.
+
+### Being told about a new alert
+
+Open **Alerts** at the top of the page to have this browser play a tone, show
+a desktop notification, or both, when a new alert appears. The choice is kept
+per browser, so the laptop on the operations desk can beep while your phone
+stays quiet. It works on any page of the app while the app is open.
+
+Desktop notifications need the site to be served over HTTPS. On a contest
+network served over plain HTTP, use the tone; the tab title still shows the
+count.
+
+## What contestants feel
+
+Six tiles give the figures contestants feel: how long verdicts take, how many
+submissions wait, how many are judged per minute, how many workers take work,
+system errors, and how many contestants ran into trouble. A tile turns amber
+or red when an alert concerns it. Under them, **The last hour** charts
+submissions against verdicts per minute, and the verdict wait per minute
+against the warning line.
+
+## Who ran into what
+
+The tabs at the bottom are where you look someone up.
+
+- **Contestant issues** lists what contestants' browsers ran into: a page
+  that crashed, a request the server failed, a stretch without the server, an
+  outdated copy of the app, and reports contestants sent themselves. Search
+  by name when a proctor tells you who raised a hand: you see what happened
+  on their machine, the page they were on, their browser and address, their
+  latest submission, and what went wrong shortly before, without walking to
+  the classroom first. Many contestants at once usually means the network or
+  the server; one usually means their own machine. Mark an issue handled once
+  you have dealt with it.
+- **System errors** lists every system error in the window: who it hit, the
+  problem, the error code and message, and whether the contestant sees it or
+  it is still being retried. The codes on top show at a glance whether one
+  cause hits everyone, for example one problem's broken checker.
+- **Workers** lists the workers gone offline first, then any that run another
+  release, then the live ones. Forget a machine you took out on purpose.
+- **Infrastructure** shows the message queues and each server's readiness.
+
+### Contestants reporting a problem
+
+Every signed-in user can open **Report a technical problem** from their
+account menu. The report reaches this page at once with the page they were
+on, their browser and their recent errors attached. Questions about a
+problem's statement belong in the contest's Q&A, and the dialog says so.
+
+## Holding judging
+
+When a problem's tests turn out wrong, or the workers misbehave, hold
+judging instead of letting wrong verdicts out. Choose **Hold judging**, then
+either all judging or one problem (picked by contest, then by its label and
+title), and give a reason.
+
+While a hold lasts, submissions are still accepted and wait in the queue.
+Nothing is lost, and anything already being judged finishes. Every admin
+sees the hold, its reason, who placed it and how many submissions wait, at
+the top of every admin page, so nobody forgets it. **Release** judges the
+waiting submissions in the order they arrived.
+
+Contestants see their submissions as waiting. To tell them why, post an
+announcement.
