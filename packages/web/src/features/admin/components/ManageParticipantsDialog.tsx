@@ -190,7 +190,12 @@ function StartOffsetCell({
         onChange={(e) => setDraft(e.target.value)}
         onBlur={() => save(draft)}
         onKeyDown={(e) => {
-          if (e.key === 'Enter') save(draft);
+          // The confirmation takes focus as it opens: without
+          // preventDefault the same Enter would press its first button.
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            save(draft);
+          }
           if (e.key === 'Escape') setDraft(null);
         }}
         className="h-7 w-20 text-sm tabular-nums"
@@ -1376,7 +1381,7 @@ export function ManageParticipantsDialog({
               onValueChange={setActiveTab}
               className="flex-1 min-h-0 flex flex-col"
             >
-              <TabsList className="grid w-full grid-cols-4">
+              <TabsList className="grid w-full shrink-0 grid-cols-4">
                 <TabsTrigger value="enrolled" className="text-xs sm:text-sm">
                   <Users className="h-3.5 w-3.5 mr-1.5" />
                   {t('admin.participants.tabEnrolled')}
@@ -1395,7 +1400,10 @@ export function ManageParticipantsDialog({
                 </TabsTrigger>
               </TabsList>
 
-              <TabsContent value="enrolled" className="flex-1 min-h-0 mt-4">
+              <TabsContent
+                value="enrolled"
+                className="flex-1 min-h-0 mt-4 overflow-y-auto px-0.5"
+              >
                 <EnrolledTab contest={contest} />
               </TabsContent>
 
