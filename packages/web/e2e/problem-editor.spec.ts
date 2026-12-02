@@ -191,7 +191,7 @@ test('the editor shows each setting judging reads and where it comes from', asyn
     'Compiler flags—Default',
     'ModeSafeServer-wide',
   ]);
-  await expect(limits.getByText('Off for this problem')).toHaveCount(0);
+  await expect(limits.getByText('Not running for this problem')).toHaveCount(0);
 
   // A plugin this server does not serve says why, naming it.
   const unserved = page.getByRole('region', { name: 'zeta-tools › archive' });
@@ -211,7 +211,7 @@ test('a plugin switched off for the problem says so', async ({ page }) => {
   await expect(
     page
       .getByRole('region', { name: 'compiler › Limits' })
-      .getByText('Off for this problem'),
+      .getByText('Not running for this problem'),
   ).toBeVisible();
 });
 

@@ -156,13 +156,21 @@ function FilteredSettings({
           {t('admin.editor.noSettingsMatch', { query: filter.trim() })}
         </p>
       ) : (
-        shown.map((namespace) => (
-          <NamespaceSettings
-            key={`${namespace.pluginId}/${namespace.namespace}`}
-            settings={namespace}
-            title={titleOf(namespace)}
-          />
-        ))
+        // One list of every config, grouped by config; a long one shows its
+        // first configs and the rest on demand.
+        <ShowMoreList items={shown} limit={5} resetKey={needle}>
+          {(configs) => (
+            <div className="divide-y overflow-hidden rounded-lg border">
+              {configs.map((namespace) => (
+                <NamespaceSettings
+                  key={`${namespace.pluginId}/${namespace.namespace}`}
+                  settings={namespace}
+                  title={titleOf(namespace)}
+                />
+              ))}
+            </div>
+          )}
+        </ShowMoreList>
       )}
     </>
   );
@@ -177,8 +185,8 @@ function NamespaceSettings({
 }) {
   const { t, lookup } = useTranslation();
   return (
-    <section aria-label={title} className="overflow-hidden rounded-lg border">
-      <header className="flex items-center justify-between gap-2 border-b bg-muted/40 px-4 py-2">
+    <section aria-label={title}>
+      <header className="flex items-center justify-between gap-2 bg-muted/40 px-4 py-2">
         <h3 className="text-sm font-medium">{title}</h3>
         {!settings.unavailable && !settings.unresolved && !settings.enabled && (
           <Badge variant="outline">{t('admin.editor.pluginOff')}</Badge>
