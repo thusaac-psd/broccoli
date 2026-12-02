@@ -119,7 +119,6 @@
 'submissions.bulkRejudge.action' = "Bulk Rejudge"
 'submissions.bulkRejudge.enterMode' = "Rejudge"
 'submissions.bulkRejudge.exitMode' = "Cancel Rejudge"
-'submissions.bulkRejudge.noSelection' = "Select at least one submission first."
 'submissions.parkedBy.contest_type' = "Waiting: its contest plugin {plugin} is disabled"
 'submissions.parkedBy.problem_type' = "Waiting: its evaluator plugin {plugin} is disabled"
 'submissions.parkedBy.checker_format' = "Waiting: its checker plugin {plugin} is disabled"
@@ -129,6 +128,10 @@
 'submissions.bulkRejudge.queued' = "Queued {count, plural, one {# submission} other {# submissions}} for rejudge."
 'submissions.bulkRejudge.error' = "Failed to bulk rejudge submissions."
 'submissions.bulkRejudge.applyImmediately' = "Apply immediately"
+'submissions.bulkRejudge.confirmTitle' = "{count, plural, one {Rejudge # submission?} other {Rejudge # submissions?}}"
+'submissions.bulkRejudge.confirmImmediately' = "Each new verdict replaces the current one as soon as it is judged, and scores and standings follow."
+'submissions.bulkRejudge.confirmLater' = "The new verdicts are kept beside the current ones until you apply them; scores and standings do not change until then."
+'submissions.bulkRejudge.confirmAction' = "{count, plural, one {Rejudge # submission} other {Rejudge # submissions}}"
 'submissions.pinnedTo' = "Pinned to {worker}"
 
 # Homepage

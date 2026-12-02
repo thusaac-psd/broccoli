@@ -120,7 +120,6 @@
 'submissions.bulkRejudge.action' = "批量重测"
 'submissions.bulkRejudge.enterMode' = "重测"
 'submissions.bulkRejudge.exitMode' = "取消重测"
-'submissions.bulkRejudge.noSelection' = "请至少选择一条提交记录。"
 'submissions.parkedBy.contest_type' = "等待中：其比赛插件「{plugin}」已被禁用"
 'submissions.parkedBy.problem_type' = "等待中：其评测插件「{plugin}」已被禁用"
 'submissions.parkedBy.checker_format' = "等待中：其检查器插件「{plugin}」已被禁用"
@@ -130,6 +129,10 @@
 'submissions.bulkRejudge.queued' = "已将 {count} 条提交加入重测队列。"
 'submissions.bulkRejudge.error' = "批量重测失败。"
 'submissions.bulkRejudge.applyImmediately' = "立即应用"
+'submissions.bulkRejudge.confirmTitle' = "重测 {count} 条提交？"
+'submissions.bulkRejudge.confirmImmediately' = "每个新结果评测完成后立即替换当前结果，分数和排名随之更新。"
+'submissions.bulkRejudge.confirmLater' = "新结果会与当前结果并存，直到你手动应用；在此之前分数和排名不会改变。"
+'submissions.bulkRejudge.confirmAction' = "重测 {count} 条提交"
 'submissions.pinnedTo' = "固定到 {worker}"
 
 # Homepage
