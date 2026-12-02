@@ -35,7 +35,7 @@ use crate::cli::AdminCreds;
 use crate::client::{AuthCreds, Client, Meter, Pace};
 use crate::dto::{
     AddContestProblemRequest, BulkAddParticipantsRequest, CreateClarificationRequest,
-    CreateUserEntry, SubmissionStatus, Verdict,
+    CreateUserEntry, SubmissionStatus, TestCaseResultResponse, Verdict,
 };
 use crate::scenarios::{Arrivals, ContestSpec, PageRead, PageSpec, Scenario, ScenarioSet};
 
@@ -1142,8 +1142,18 @@ async fn replay(
                         summary.system_errors += 1;
                     }
                     if summary.failures.len() < FAILURES_KEPT {
+                        // A contestant may not see its cases while the contest
+                        // runs, so the admin reads which one failed and how.
+                        let failed_case = admin
+                            .get_submission(id)
+                            .await
+                            .ok()
+                            .and_then(|full| full.result)
+                            .and_then(|result| first_failed_case(&result.test_case_results))
+                            .map(|phrase| format!("; {phrase}"))
+                            .unwrap_or_default();
                         summary.failures.push(format!(
-                            "submission {id} of `{}`: expected ({:?}, {:?}), got ({status:?}, {verdict:?})",
+                            "submission {id} of `{}`: expected ({:?}, {:?}), got ({status:?}, {verdict:?}){failed_case}",
                             arrival.case.id,
                             arrival.case.expected_status,
                             arrival.case.expected_verdict,
@@ -1180,10 +1190,78 @@ async fn replay(
     Ok(summary)
 }
 
+/// The first case of a judged submission that failed, as a phrase: what a
+/// mismatch line adds so that the failure names how the case ended.
+fn first_failed_case(results: &[TestCaseResultResponse]) -> Option<String> {
+    let failed = results.iter().find(|case| {
+        !matches!(
+            case.verdict,
+            None | Some(Verdict::Accepted) | Some(Verdict::Skipped)
+        )
+    })?;
+    let ms = failed.time_used.map_or("?".into(), |t| t.to_string());
+    let kb = failed.memory_used.map_or("?".into(), |m| m.to_string());
+    let mut phrase = format!(
+        "test case {}: {:?}, {ms} ms, {kb} KB",
+        failed.test_case_id.unwrap_or(failed.id),
+        failed.verdict.as_ref()?,
+    );
+    if let Some(message) = failed
+        .checker_output
+        .as_deref()
+        .filter(|m| !m.trim().is_empty())
+    {
+        phrase.push_str(": ");
+        phrase.push_str(message.trim());
+    }
+    Some(phrase)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::scenarios::Files;
+
+    fn case(id: i32, verdict: Verdict, message: Option<&str>) -> TestCaseResultResponse {
+        TestCaseResultResponse {
+            id,
+            verdict: Some(verdict),
+            score: Some(0.0),
+            time_used: Some(12),
+            memory_used: Some(3400),
+            test_case_id: Some(100 + id),
+            input: None,
+            expected_output: None,
+            stdout: None,
+            stderr: None,
+            checker_output: message.map(str::to_string),
+        }
+    }
+
+    /// A mismatch names how its first failed case ended, so a verdict that
+    /// should not have come says which path gave it.
+    #[test]
+    fn a_mismatch_names_its_first_failed_case() {
+        let results = [
+            case(1, Verdict::Accepted, None),
+            case(2, Verdict::RuntimeError, Some("Exit code: 127")),
+            case(
+                3,
+                Verdict::TimeLimitExceeded,
+                Some("Time limit exceeded (2001ms)"),
+            ),
+            case(4, Verdict::Skipped, None),
+        ];
+        assert_eq!(
+            first_failed_case(&results).as_deref(),
+            Some("test case 102: RuntimeError, 12 ms, 3400 KB: Exit code: 127")
+        );
+        assert_eq!(first_failed_case(&results[..1]), None);
+        assert_eq!(
+            first_failed_case(&[case(5, Verdict::WrongAnswer, None)]).as_deref(),
+            Some("test case 105: WrongAnswer, 12 ms, 3400 KB")
+        );
+    }
 
     fn scenario() -> ScenarioSet {
         let files = Files(
