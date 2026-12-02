@@ -151,6 +151,8 @@ export default function ContestQAPage() {
         </>
       ) : (
         <AskQuestionDialog
+          // A new problem filter starts the dialog on that problem.
+          key={String(problem)}
           problems={choices}
           clarifications={clarifications}
           initialProblem={typeof problem === 'number' ? problem : undefined}

@@ -64,7 +64,7 @@ export function AnswerComposer({
             });
           }}
         />
-        <span className="ml-auto text-xs text-muted-foreground">
+        <span className="ml-auto hidden text-xs text-muted-foreground sm:inline">
           {t('clarification.desk.sendShortcut')}
         </span>
       </div>

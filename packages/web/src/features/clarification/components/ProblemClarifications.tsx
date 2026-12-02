@@ -55,11 +55,13 @@ export function ProblemClarifications({
   }
 
   const all = state.data;
+  // A judge sees every question about the problem, private ones included;
+  // a contestant the announcements, the published answers and their own.
   const about = clarificationsFor(all, problemId).filter(
     (c) =>
       c.clarification_type === 'announcement' ||
       (c.clarification_type === 'question' &&
-        (c.author_id === user.id || c.is_public)),
+        (isStaff || c.author_id === user.id || c.is_public)),
   );
   const waiting = isStaff ? about.filter(needsAnswer).length : 0;
   const newest = about[0];

@@ -24,7 +24,7 @@ export function ViewTabs<V extends string>({
 }) {
   return (
     <div
-      role="tablist"
+      role="group"
       aria-label={label}
       className="-mx-1 flex gap-1 overflow-x-auto px-1 pb-1"
     >
@@ -34,8 +34,7 @@ export function ViewTabs<V extends string>({
           <button
             key={v}
             type="button"
-            role="tab"
-            aria-selected={active}
+            aria-pressed={active}
             onClick={() => onChange(v)}
             className={cn(
               'flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1 text-sm transition-colors',

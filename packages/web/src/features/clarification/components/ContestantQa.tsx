@@ -4,7 +4,7 @@ import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { Timestamp } from '@broccoli/web-sdk/ui';
 import { cn } from '@broccoli/web-sdk/utils';
 import { Megaphone, MessageCircle } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router';
 
 import { ClampedText } from '@/features/clarification/components/ClampedText';
@@ -20,6 +20,7 @@ import {
   useReplyClarification,
   useResolveClarification,
 } from '@/features/clarification/hooks/use-clarifications';
+import { useLockBodyScroll } from '@/features/clarification/hooks/use-lock-body-scroll';
 import { loadNoticeRecord } from '@/features/clarification/notice-store';
 import { noticesFor } from '@/features/clarification/notices';
 import {
@@ -111,6 +112,15 @@ export function ContestantQa({
   );
   const selectedId = requestedId ?? (isMobile ? null : (items[0]?.id ?? null));
   const selected = clarifications.find((c) => c.id === selectedId) ?? null;
+  useLockBodyScroll(isMobile && selected !== null);
+  // The thread on screen counts as read, the one opened by default too.
+  useEffect(() => {
+    if (selectedId !== null) {
+      setOpened((all) =>
+        all.has(selectedId) ? all : new Set(all).add(selectedId),
+      );
+    }
+  }, [selectedId]);
 
   const update = (change: (next: URLSearchParams) => void) => {
     const next = new URLSearchParams(params);
@@ -118,7 +128,6 @@ export function ContestantQa({
     setParams(next);
   };
   const select = (id: number | null) => {
-    if (id !== null) setOpened((all) => new Set(all).add(id));
     update((next) => {
       if (id === null) next.delete('id');
       else next.set('id', String(id));

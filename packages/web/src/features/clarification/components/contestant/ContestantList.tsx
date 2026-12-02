@@ -1,11 +1,6 @@
 import type { Clarification } from '@broccoli/web-sdk/clarification';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import {
-  Input,
-  ShowMoreButton,
-  Timestamp,
-  useShowMore,
-} from '@broccoli/web-sdk/ui';
+import { Input, Timestamp } from '@broccoli/web-sdk/ui';
 import { cn } from '@broccoli/web-sdk/utils';
 import {
   Globe,
@@ -17,11 +12,13 @@ import {
 } from 'lucide-react';
 import type { ReactNode } from 'react';
 
+import { useListPage } from '../../hooks/use-list-page';
 import { lastActivity } from '../../queue';
+import { ListPager } from '../ListPager';
 import { type ProblemChoice, ProblemTag } from '../problem-tags';
 import { ThreadStatus } from './ContestantThread';
 
-/** How many rows the list draws before "Show more". */
+/** How many rows a page of the list holds. */
 const PAGE = 50;
 
 /**
@@ -59,7 +56,13 @@ export function ContestantList({
   empty: string;
 }) {
   const { t } = useTranslation();
-  const rows = useShowMore(items, PAGE, { step: PAGE, resetKey: listKey });
+  const selectedAt = items.findIndex((c) => c.id === selectedId);
+  const { page, setPage, start } = useListPage(
+    items.length,
+    PAGE,
+    listKey,
+    selectedAt,
+  );
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex shrink-0 flex-col gap-2 border-b p-3 sm:flex-row">
@@ -87,7 +90,7 @@ export function ContestantList({
         </div>
       ) : (
         <ul className="min-h-0 flex-1 divide-y overflow-y-auto">
-          {rows.shown.map((c) => (
+          {items.slice(start, start + PAGE).map((c) => (
             <Row
               key={c.id}
               clarification={c}
@@ -100,13 +103,14 @@ export function ContestantList({
               onSelect={() => onSelect(c.id)}
             />
           ))}
-          {rows.hidden > 0 && (
-            <li className="px-3 py-2 text-center">
-              <ShowMoreButton state={rows} />
-            </li>
-          )}
         </ul>
       )}
+      <ListPager
+        page={page}
+        pageSize={PAGE}
+        total={items.length}
+        onPageChange={setPage}
+      />
     </div>
   );
 }

@@ -3,7 +3,7 @@ import { useIsMobile } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { cn } from '@broccoli/web-sdk/utils';
 import { MessageSquare } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 
 import {
@@ -13,6 +13,7 @@ import {
   useResolveClarification,
   useToggleReplyPublic,
 } from '../../hooks/use-clarifications';
+import { useLockBodyScroll } from '../../hooks/use-lock-body-scroll';
 import { useProblemChoices } from '../../hooks/use-problem-choices';
 import {
   ANSWER_MANY_MAX,
@@ -63,7 +64,10 @@ export function JudgeDesk({
   const requestedId = Number(params.get('id')) || null;
   const [search, setSearch] = useState('');
   const [checked, setChecked] = useState<ReadonlySet<number>>(() => new Set());
-  const [bulk, setBulk] = useState(false);
+  // Answering several at once is a step of its own in the history, so the
+  // back button on a phone returns to the list.
+  const bulkParam = params.get('bulk') === '1';
+  const bulk = bulkParam && checked.size > 0;
   const [drafts, setDrafts] = useState<Record<number, AnswerDraft>>({});
   const [bulkDraft, setBulkDraft] = useState<AnswerDraft>(EMPTY_DRAFT);
 
@@ -81,6 +85,18 @@ export function JudgeDesk({
   // list shows until the judge picks one.
   const selectedId = requestedId ?? (isMobile ? null : (items[0]?.id ?? null));
   const selected = clarifications.find((c) => c.id === selectedId) ?? null;
+  const walkedTo = useRef<number | null>(null);
+  useEffect(() => {
+    if (walkedTo.current === selectedId) walkedTo.current = null;
+  }, [selectedId]);
+
+  const setBulk = (on: boolean) => {
+    if (on === bulkParam) return;
+    const next = new URLSearchParams(params);
+    if (on) next.set('bulk', '1');
+    else next.delete('bulk');
+    setParams(next);
+  };
 
   const update = useCallback(
     (change: (next: URLSearchParams) => void, replace = false) => {
@@ -93,6 +109,7 @@ export function JudgeDesk({
   const select = useCallback(
     (id: number | null) =>
       update((next) => {
+        next.delete('bulk');
         if (id === null) next.delete('id');
         else next.set('id', String(id));
       }),
@@ -123,6 +140,7 @@ export function JudgeDesk({
   const reply = useReplyClarification(contestId);
   const answerMany = useAnswerClarifications(contestId);
   const claim = useClaimClarification(contestId);
+  const claimInFlight = useRef<Promise<unknown>>(Promise.resolve());
   const resolve = useResolveClarification(contestId);
   const togglePublic = useToggleReplyPublic(contestId);
 
@@ -133,7 +151,11 @@ export function JudgeDesk({
   const sendReply = async (c: Clarification) => {
     const draft = draftFor(c.id);
     const before = items;
-    const leavesView = view === 'open' && draft.resolve;
+    // Any judge's reply takes a question off the queue, resolved or not.
+    const leavesView = view === 'open';
+    // A claim sent on the first keystroke lands before the reply that
+    // releases it, never after.
+    await claimInFlight.current;
     try {
       await reply.mutateAsync({
         clarificationId: c.id,
@@ -194,18 +216,26 @@ export function JudgeDesk({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.altKey || e.ctrlKey || e.metaKey || isTyping(e.target)) return;
-      const at = items.findIndex((c) => c.id === selectedId);
+      // A held J moves faster than the URL catches up: walk from where the
+      // last press went, not from what is rendered yet.
+      const from = walkedTo.current ?? selectedId;
+      const at = items.findIndex((c) => c.id === from);
       if (e.key === 'j' || e.key === 'k') {
         const to = items[at + (e.key === 'j' ? 1 : -1)] ?? null;
         if (to) {
           e.preventDefault();
-          setBulk(false);
+          walkedTo.current = to.id;
           select(to.id);
         }
       } else if (e.key === 'x' && selected?.clarification_type === 'question') {
         e.preventDefault();
         toggleCheck(selected.id);
-      } else if ((e.key === 'Enter' || e.key === 'r') && selected) {
+      } else if (
+        // Enter only from no control in particular: on a focused button it
+        // is that button's own action.
+        (e.key === 'r' || (e.key === 'Enter' && e.target === document.body)) &&
+        selected
+      ) {
         const box = document.querySelector<HTMLTextAreaElement>(
           '[data-desk-thread] textarea',
         );
@@ -220,6 +250,7 @@ export function JudgeDesk({
   });
 
   const showPane = bulk || selected !== null;
+  useLockBodyScroll(isMobile && showPane);
 
   return (
     <div className="flex flex-col gap-3">
@@ -305,9 +336,11 @@ export function JudgeDesk({
               onDraftChange={(d) => setDraft(selected.id, d)}
               onSend={() => void sendReply(selected)}
               sending={reply.isPending}
-              onClaim={(claimed) =>
-                claim.mutate({ clarificationId: selected.id, claimed })
-              }
+              onClaim={(claimed) => {
+                claimInFlight.current = claim
+                  .mutateAsync({ clarificationId: selected.id, claimed })
+                  .catch(() => undefined);
+              }}
               onResolve={(resolved) =>
                 resolve.mutate({ clarificationId: selected.id, resolved })
               }

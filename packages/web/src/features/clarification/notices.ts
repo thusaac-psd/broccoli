@@ -34,6 +34,19 @@ export function noticesFor(
   isStaff = false,
 ): ClarificationNotice[] {
   const notices: ClarificationNotice[] = [];
+  // One answer to several questions reaches each asker under their own
+  // question, and is published once under the earliest: the published copy
+  // is the same words at the same instant, so it is not told twice.
+  const answeredMine = new Set<string>();
+  if (viewerId !== null) {
+    for (const c of clarifications) {
+      if (c.clarification_type !== 'question' || c.author_id !== viewerId) {
+        continue;
+      }
+      for (const r of c.replies)
+        answeredMine.add(`${r.created_at}|${r.content}`);
+    }
+  }
   for (const c of clarifications) {
     const fromViewer = viewerId !== null && c.author_id === viewerId;
     if (c.clarification_type === 'announcement' && !fromViewer) {
@@ -62,6 +75,7 @@ export function noticesFor(
       }
       for (const r of c.replies) {
         if (!r.is_public || r.author_id === viewerId) continue;
+        if (answeredMine.has(`${r.created_at}|${r.content}`)) continue;
         notices.push({
           key: `public:${r.id}`,
           kind: 'publicAnswer',

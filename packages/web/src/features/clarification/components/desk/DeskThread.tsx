@@ -156,7 +156,7 @@ export function DeskThread({
           {c.resolved && (
             <Badge className="gap-1 bg-green-600 text-white hover:bg-green-600">
               <CheckCircle2 className="h-3 w-3" />
-              {t('clarification.desk.answered')}
+              {t('clarification.statusResolved')}
             </Badge>
           )}
         </span>
