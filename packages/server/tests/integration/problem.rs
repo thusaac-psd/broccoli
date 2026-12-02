@@ -1118,11 +1118,19 @@ mod test_case_listing {
         // The total counts the matches, not the page.
         let res = app
             .get_with_token(
-                &format!("{}?search=case-4&per_page=3&page=2", routes::test_cases(pid)),
+                &format!(
+                    "{}?search=case-4&per_page=3&page=2",
+                    routes::test_cases(pid)
+                ),
                 &token,
             )
             .await;
-        assert_eq!(res.body["data"].as_array().unwrap().len(), 3, "{}", res.text);
+        assert_eq!(
+            res.body["data"].as_array().unwrap().len(),
+            3,
+            "{}",
+            res.text
+        );
         assert_eq!(res.body["pagination"]["total"], 7);
         assert_eq!(res.body["pagination"]["total_pages"], 3);
 
@@ -1145,7 +1153,11 @@ mod test_case_listing {
                     &token,
                 )
                 .await;
-            assert_eq!(res.body["pagination"]["total"], 0, "{wildcard}: {}", res.text);
+            assert_eq!(
+                res.body["pagination"]["total"], 0,
+                "{wildcard}: {}",
+                res.text
+            );
         }
     }
 
