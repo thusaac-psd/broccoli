@@ -793,6 +793,8 @@
 'admin.configIssues.breakConfirm' = "仍然保存"
 'admin.testCases.title' = "测试点"
 'admin.testCases.empty' = "暂无测试点，请先创建。"
+'admin.testCases.search' = "按标签或描述搜索"
+'admin.testCases.noMatch' = "没有匹配“{query}”的测试点。"
 'admin.testCases.loadFailed' = "无法加载测试点。"
 'admin.testCases.create' = "创建测试点"
 'admin.testCases.createDesc' = "为此题目添加一个新测试点。"

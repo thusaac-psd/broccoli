@@ -846,7 +846,7 @@ mod test_case_creation {
 
         let list_res = app.get_with_token(&routes::test_cases(pid), &token).await;
         assert_eq!(list_res.status, 200, "list body: {}", list_res.body);
-        let list_preview = list_res.body[0]["input_preview"].as_str().unwrap();
+        let list_preview = list_res.body["data"][0]["input_preview"].as_str().unwrap();
         let list_core = list_preview
             .strip_suffix("...")
             .expect("truncated preview is marked");
@@ -1050,6 +1050,72 @@ mod test_case_creation {
 mod test_case_listing {
     use super::*;
 
+    /// A problem's test cases are listed a page at a time, in position
+    /// order, and found by label or description.
+    #[tokio::test]
+    async fn test_cases_list_a_page_at_a_time_and_are_found_by_label() {
+        let app = TestApp::spawn().await;
+        let token = app
+            .create_user_with_role("tc_pages_admin", "password123", "admin")
+            .await;
+        let pid = app.create_problem(&token, "Paged").await;
+        for i in 1..=45 {
+            let res = app
+                .post_with_token(
+                    &routes::test_cases(pid),
+                    &json!({
+                        "input": "1",
+                        "expected_output": "1",
+                        "score": 1,
+                        "is_sample": false,
+                        "label": format!("case-{i}"),
+                        "description": if i == 7 { Some("the tricky one") } else { None },
+                    }),
+                    &token,
+                )
+                .await;
+            assert_eq!(res.status, 201, "{}", res.text);
+        }
+
+        let res = app
+            .get_with_token(
+                &format!("{}?page=3&per_page=20", routes::test_cases(pid)),
+                &token,
+            )
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        let labels: Vec<&str> = res.body["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|tc| tc["label"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            labels,
+            ["case-41", "case-42", "case-43", "case-44", "case-45"]
+        );
+        assert_eq!(res.body["pagination"]["total"], 45);
+        assert_eq!(res.body["pagination"]["total_pages"], 3);
+
+        let res = app
+            .get_with_token(
+                &format!("{}?search=CASE-4", routes::test_cases(pid)),
+                &token,
+            )
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        assert_eq!(res.body["pagination"]["total"], 7, "case-4 and case-40..45");
+
+        let res = app
+            .get_with_token(
+                &format!("{}?search=tricky", routes::test_cases(pid)),
+                &token,
+            )
+            .await;
+        assert_eq!(res.body["data"][0]["label"], "case-7", "{}", res.text);
+        assert_eq!(res.body["pagination"]["total"], 1);
+    }
+
     #[tokio::test]
     async fn list_returns_previews_without_full_data() {
         let app = TestApp::spawn().await;
@@ -1063,7 +1129,7 @@ mod test_case_listing {
         let res = app.get_with_token(&routes::test_cases(pid), &token).await;
 
         assert_eq!(res.status, 200);
-        let items = res.body.as_array().unwrap();
+        let items = res.body["data"].as_array().unwrap();
         assert_eq!(items.len(), 1);
 
         let item = &items[0];
@@ -1118,7 +1184,7 @@ mod test_case_listing {
         let res = app.get_with_token(&routes::test_cases(pid), &token).await;
 
         assert_eq!(res.status, 200);
-        let preview = res.body[0]["input_preview"].as_str().unwrap();
+        let preview = res.body["data"][0]["input_preview"].as_str().unwrap();
         let core = preview
             .strip_suffix("...")
             .expect("truncated preview is marked");
@@ -1152,7 +1218,7 @@ mod test_case_listing {
         let res = app.get_with_token(&routes::test_cases(pid), &token).await;
         assert_eq!(res.status, 200);
 
-        let preview = res.body[0]["input_preview"].as_str().unwrap();
+        let preview = res.body["data"][0]["input_preview"].as_str().unwrap();
         // Char-boundary-safe: the multibyte body truncates cleanly to 100 chars
         // before the "..." marker, and that core is a genuine prefix.
         let core = preview
@@ -1640,7 +1706,7 @@ mod test_case_reorder {
 
         let list = app.get_with_token(&routes::test_cases(pid), &token).await;
         assert_eq!(list.status, 200);
-        let data = list.body.as_array().unwrap();
+        let data = list.body["data"].as_array().unwrap();
         assert_eq!(data.len(), 3);
         assert_eq!(data[0]["id"], tc3);
         assert_eq!(data[0]["position"], 0);
@@ -2185,7 +2251,7 @@ mod test_case_zip_upload {
         assert_eq!(res.body["updated"], 0);
 
         let list = app.get_with_token(&routes::test_cases(pid), &token).await;
-        let cases = list.body.as_array().unwrap();
+        let cases = list.body["data"].as_array().unwrap();
         assert_eq!(cases.len(), 2);
         let tc1 = cases.iter().find(|tc| tc["label"] == "01").unwrap();
         assert_ne!(tc1["input_preview"], "new input\n");
@@ -2227,7 +2293,7 @@ mod test_case_zip_upload {
         assert_eq!(res.body["updated"], 1);
 
         let list = app.get_with_token(&routes::test_cases(pid), &token).await;
-        let cases = list.body.as_array().unwrap();
+        let cases = list.body["data"].as_array().unwrap();
         assert_eq!(cases.len(), 2);
         let tc1 = cases.iter().find(|tc| tc["label"] == "01").unwrap();
         assert_eq!(tc1["input_preview"], "updated input\n");
@@ -2265,7 +2331,7 @@ mod test_case_zip_upload {
         assert_eq!(res.body["updated"], 0);
 
         let list = app.get_with_token(&routes::test_cases(pid), &token).await;
-        let cases = list.body.as_array().unwrap();
+        let cases = list.body["data"].as_array().unwrap();
         assert_eq!(cases.len(), 1);
         assert_eq!(cases[0]["label"], "02");
         assert_eq!(cases[0]["position"], 0);
@@ -2300,7 +2366,9 @@ mod bulk_delete_test_cases {
 
         let list = app.get_with_token(&routes::test_cases(pid), &token).await;
         assert_eq!(list.status, 200);
-        let data = list.body.as_array().expect("response should be array");
+        let data = list.body["data"]
+            .as_array()
+            .expect("response should be array");
         assert_eq!(data.len(), 1);
         assert_eq!(data[0]["id"], tc3);
     }
