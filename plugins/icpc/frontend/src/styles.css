@@ -133,21 +133,6 @@
 .icpc-shake {
   animation: icpc-shake 0.45s ease-in-out;
 }
-@keyframes icpc-trail {
-  from {
-    opacity: 0;
-  }
-  25%,
-  70% {
-    opacity: 1;
-  }
-  to {
-    opacity: 0;
-  }
-}
-.icpc-trail {
-  animation: icpc-trail 1.4s ease-out both;
-}
 /* A pending cell glints now and then, so the unknowns read as alive. */
 @keyframes icpc-glint {
   0%,
@@ -224,7 +209,6 @@
   .icpc-aurora,
   .icpc-sweep,
   .icpc-shake,
-  .icpc-trail,
   .icpc-pending,
   .icpc-rays,
   .icpc-shimmer {

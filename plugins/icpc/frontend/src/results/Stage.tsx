@@ -430,7 +430,7 @@ export function StageView({
           board={board}
           ranks={ranks}
           medals={medals}
-          focusTeam={finished ? null : (step?.team ?? null)}
+          cursor={finished ? null : position}
           armed={
             current?.kind === 'arm' && step?.kind === 'reveal'
               ? { team: step.team, problem: step.problem }
@@ -666,7 +666,8 @@ interface BoardViewProps {
   board: Board;
   ranks: number[];
   medals: Medals;
-  focusTeam: number | null;
+  /** The place being decided, which the cursor band marks; none at the end. */
+  cursor: number | null;
   armed: { team: number; problem: number } | null;
   resolved: { team: number; problem: number; beat: number } | null;
   movingTeam: number | null;
@@ -689,7 +690,7 @@ function BoardView({
   board,
   ranks,
   medals,
-  focusTeam,
+  cursor,
   armed,
   resolved,
   movingTeam,
@@ -817,6 +818,21 @@ function BoardView({
             backgroundImage: `repeating-linear-gradient(to bottom, rgba(255,255,255,0.028) 0 ${rowHeight}px, transparent ${rowHeight}px ${2 * rowHeight}px)`,
           }}
         >
+          {/* The cursor is a place, not a team: a climbing team leaves the
+              band and the next one slides into it, so the band never jumps. */}
+          {cursor !== null && (
+            <div
+              className="pointer-events-none absolute inset-x-0 border-l-[0.3em] border-l-sky-400 bg-sky-400/[0.16]"
+              style={{
+                height: rowHeight,
+                transform: `translate3d(0, ${cursor * rowHeight}px, 0)`,
+                transition: animate
+                  ? `transform ${moveDuration(1, speed)}ms ${ease}`
+                  : 'none',
+              }}
+              aria-hidden="true"
+            />
+          )}
           {visible.map((team) => {
             const position = board.position[team];
             const finalRank = board.finalRank[team];
@@ -838,7 +854,6 @@ function BoardView({
                 fontSize={fontSize}
                 height={rowHeight}
                 top={position * rowHeight}
-                focused={team === focusTeam}
                 lifting={team === movingTeam}
                 armedProblem={armed?.team === team ? armed.problem : null}
                 resolvedProblem={
@@ -867,7 +882,6 @@ interface RowProps {
   fontSize: number;
   height: number;
   top: number;
-  focused: boolean;
   lifting: boolean;
   armedProblem: number | null;
   resolvedProblem: number | null;
@@ -887,7 +901,6 @@ const Row = memo(function Row({
   fontSize,
   height,
   top,
-  focused,
   lifting,
   armedProblem,
   resolvedProblem,
@@ -900,25 +913,20 @@ const Row = memo(function Row({
     <div
       className={cn(
         'absolute inset-x-0 grid items-center gap-x-[0.35em] border-l-[0.3em] border-l-transparent px-1 transition-colors duration-300',
-        focused && 'border-l-sky-400 bg-sky-400/[0.16]',
         medal && MEDAL_STYLE[medal].edge,
         lifting &&
-          'z-20 bg-[#10283a] shadow-[0_0.4em_2.4em_rgba(56,189,248,0.35)]',
+          'z-20 bg-[#10283a] shadow-[0_0_0_1px_rgba(56,189,248,0.45),0_0.3em_1.2em_rgba(56,189,248,0.25)]',
       )}
       style={{
         ...columns,
         height,
         fontSize,
         transform: `translate3d(0, ${top}px, 0)`,
-        transition,
+        // The lift's colours fade in and out instead of snapping, whatever
+        // the move's own transition.
+        transition: `${transition === 'none' ? '' : `${transition}, `}background-color 500ms ease, box-shadow 500ms ease`,
       }}
     >
-      {lifting && (
-        <span
-          className="icpc-trail pointer-events-none absolute inset-x-[0.6em] top-full h-[5em] rounded-b-[1em] bg-gradient-to-b from-sky-400/30 to-transparent"
-          aria-hidden="true"
-        />
-      )}
       {resolvedKey !== null && (
         <span
           className="pointer-events-none absolute inset-0 overflow-hidden"
@@ -1145,13 +1153,6 @@ function AwardCard({
           boxShadow: `0 0 0 1px ${glow}, 0 2cqh 10cqh rgba(0,0,0,0.65), 0 0 14cqh ${glow}`,
         }}
       >
-        <span
-          className="icpc-rays pointer-events-none absolute left-1/2 top-[13cqh] aspect-square w-[70cqh] -translate-x-1/2 -translate-y-1/2"
-          style={{
-            background: `repeating-conic-gradient(from 0deg, ${glow} 0deg 6deg, transparent 6deg 18deg)`,
-          }}
-          aria-hidden="true"
-        />
         {/* The rays turn about the medal's centre, wherever it sits. */}
         <span className="relative flex items-center justify-center">
           <span
