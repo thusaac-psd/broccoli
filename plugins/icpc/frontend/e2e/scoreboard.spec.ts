@@ -54,7 +54,9 @@ test('a scoreboard that cannot load says so, with a retry', async ({
   page,
 }) => {
   await openScoreboardContest(page, 'icpc');
-  await page.route(`${ICPC}/standings?**`, (route) => route.fulfill(UNAVAILABLE));
+  await page.route(`${ICPC}/standings?**`, (route) =>
+    route.fulfill(UNAVAILABLE),
+  );
   await page.goto('/contests/1/rankings');
   await runClockUntil(page, () =>
     expect(

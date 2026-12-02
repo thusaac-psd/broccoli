@@ -79,7 +79,8 @@ export interface ScoreboardEntry extends UserDisplayIdentity {
 }
 
 /** A page of the scoreboard: the server pages the board (see `ScoreboardPageBody`). */
-export interface ScoreboardResponse extends ScoreboardPageBody<ScoreboardEntry> {
+export interface ScoreboardResponse
+  extends ScoreboardPageBody<ScoreboardEntry> {
   phase: 'before' | 'during' | 'after';
   /** Whether the board may still change: the contest runs or a submission is still being judged. */
   live: boolean;

@@ -9,33 +9,33 @@ export const STANDINGS: MockRoute = [
   (url) =>
     listedPage(
       {
-    phase: 'during',
-    live: true,
-    penalty_minutes: 20,
-    problem_labels: ['A', 'B', 'C'],
-    full_board: true,
-    rows: [
-      {
-        rank: 1,
-        user_id: 2,
-        username: 'alice',
-        display_name: 'Alice',
-        solved: 1,
-        penalty: 23,
-        // A cell of every kind: first solve, attempts, frozen attempts.
-        problems: {
-          A: {
-            attempts: 2,
-            solved: true,
-            time: 3,
+        phase: 'during',
+        live: true,
+        penalty_minutes: 20,
+        problem_labels: ['A', 'B', 'C'],
+        full_board: true,
+        rows: [
+          {
+            rank: 1,
+            user_id: 2,
+            username: 'alice',
+            display_name: 'Alice',
+            solved: 1,
             penalty: 23,
-            first_solve: true,
+            // A cell of every kind: first solve, attempts, frozen attempts.
+            problems: {
+              A: {
+                attempts: 2,
+                solved: true,
+                time: 3,
+                penalty: 23,
+                first_solve: true,
+              },
+              B: { attempts: 3, solved: false },
+              C: { attempts: 1, solved: false, pending: 2 },
+            },
           },
-          B: { attempts: 3, solved: false },
-          C: { attempts: 1, solved: false, pending: 2 },
-        },
-      },
-    ],
+        ],
       },
       url,
     ),
