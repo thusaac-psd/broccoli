@@ -13,6 +13,7 @@ mod clarification;
 mod cli_client;
 mod code_run;
 mod common;
+mod conditional_get;
 mod contest;
 mod database_metric;
 mod database_outage;
