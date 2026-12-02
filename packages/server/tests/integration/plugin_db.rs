@@ -537,11 +537,13 @@ mod grants {
     const HIDDEN: &[&str] = &[
         "auth_session",
         "blob_data",
+        "client_issue",
         "dead_letter_message",
         "device_authorization",
         "hook_event",
         "hook_event_delivery",
         "idempotency_key",
+        "judging_hold",
         "plugin",
         "plugin_config",
         "plugin_group_role",
@@ -558,6 +560,7 @@ mod grants {
         "submission_feedback",
         "task_cache",
         "user_role",
+        "worker_sighting",
     ];
 
     async fn strings(db: &DatabaseConnection, sql: &str) -> Vec<String> {
