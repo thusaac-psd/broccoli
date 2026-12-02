@@ -16,7 +16,9 @@ use crate::extractors::json::AppJson;
 use crate::extractors::path::AppPath;
 use crate::models::contest::*;
 use crate::state::AppState;
-use crate::utils::contest::{ContestPhase, clock, contest_phase, find_contest};
+use crate::utils::contest::{
+    ContestPhase, clock, contest_phase, find_contest, follows_contest_clock,
+};
 
 use super::find_contest_for_update;
 
@@ -27,28 +29,6 @@ const MAX_REASON_CHARS: usize = 500;
 /// pauses keeps (migration m0030), so the row and the table agree exactly.
 fn to_ms(at: DateTime<Utc>) -> DateTime<Utc> {
     at - chrono::Duration::nanoseconds(i64::from(at.timestamp_subsec_nanos() % 1_000_000))
-}
-
-/// Whether everything `contest`'s type times follows the contest clock, so
-/// a pause moves it: true for a contest with no type, and otherwise what the
-/// type's plugin declared (`ContestTypeHandlers::follows_contest_clock`). A
-/// type that keeps wall-clock deadlines of its own would let a pause decide
-/// its outcomes. A type no plugin has registered here (its plugin is down or
-/// not loaded) may be one of those, so it is refused too.
-pub(crate) async fn follows_contest_clock(
-    state: &AppState,
-    contest: &crate::entity::contest::Model,
-) -> bool {
-    let Some(contest_type) = contest.contest_type.as_deref() else {
-        return true;
-    };
-    state
-        .registries
-        .contest_type_registry
-        .read()
-        .await
-        .get(contest_type)
-        .is_some_and(|handlers| handlers.follows_contest_clock)
 }
 
 fn pause_response(m: contest_pause::Model) -> ContestPauseResponse {
