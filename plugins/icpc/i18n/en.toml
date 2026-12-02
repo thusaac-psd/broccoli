@@ -129,6 +129,7 @@
 'icpc.results.jump.placeholder' = 'Search teams'
 'icpc.results.jump.hint' = 'Every result below the team is revealed at once.'
 'icpc.results.jump.none' = 'No team matches.'
+'icpc.results.jump.more' = 'Showing {shown} of {total} teams. Type to narrow the list.'
 'icpc.results.keys.title' = 'Keyboard shortcuts'
 'icpc.results.keys.next' = 'Next'
 'icpc.results.keys.back' = 'Back'

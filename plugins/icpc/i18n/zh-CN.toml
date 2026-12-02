@@ -143,6 +143,7 @@
 'icpc.results.jump.placeholder' = '搜索队伍'
 'icpc.results.jump.hint' = '该队伍以下的所有结果将立即揭晓。'
 'icpc.results.jump.none' = '没有匹配的队伍。'
+'icpc.results.jump.more' = '显示 {total} 支队伍中的 {shown} 支，输入关键字缩小范围。'
 'icpc.results.keys.title' = '键盘快捷键'
 'icpc.results.keys.next' = '下一步'
 'icpc.results.keys.back' = '上一步'

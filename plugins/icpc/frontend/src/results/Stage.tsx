@@ -949,6 +949,9 @@ function Hud({
  * Jumps to a team by name. It lists teams alphabetically, never by result,
  * so the list itself gives nothing away on the projector.
  */
+/** How many teams the jump list shows before asking to narrow it. */
+const JUMP_LIMIT = 50;
+
 function JumpDialog({
   data,
   onClose,
@@ -970,15 +973,14 @@ function JumpDialog({
       .sort((a, b) => collator.compare(a.display_name, b.display_name));
   }, [data.teams, locale]);
   const needle = query.trim().toLocaleLowerCase(locale);
-  const matches = (
-    needle
-      ? sorted.filter(
-          (team) =>
-            team.display_name.toLocaleLowerCase(locale).includes(needle) ||
-            team.username.toLocaleLowerCase(locale).includes(needle),
-        )
-      : sorted
-  ).slice(0, 50);
+  const found = needle
+    ? sorted.filter(
+        (team) =>
+          team.display_name.toLocaleLowerCase(locale).includes(needle) ||
+          team.username.toLocaleLowerCase(locale).includes(needle),
+      )
+    : sorted;
+  const matches = found.slice(0, JUMP_LIMIT);
   const pick = matches[Math.min(active, matches.length - 1)];
   return (
     <div
@@ -1043,6 +1045,14 @@ function JumpDialog({
             </li>
           ))}
         </ul>
+        {found.length > matches.length && (
+          <p className="border-t border-white/10 px-4 py-2 text-xs text-white/50">
+            {t('icpc.results.jump.more', {
+              shown: matches.length,
+              total: found.length,
+            })}
+          </p>
+        )}
       </div>
     </div>
   );
