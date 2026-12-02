@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, RwLock, Weak};
 
 use matchit::Router;
 use serde::Serialize;
@@ -52,6 +52,25 @@ pub struct PluginEntry {
 }
 
 pub type PluginRegistry = Arc<RwLock<HashMap<String, PluginEntry>>>;
+
+/// A handle on a [`PluginRegistry`] that does not keep it alive. Host
+/// functions hold this, never the registry itself: the registry holds each
+/// plugin's instance pool, and the pool holds the host functions it builds
+/// its instances with, so a strong handle there would keep the registry, its
+/// pools and their instances alive after the manager that owns them is gone.
+#[derive(Clone)]
+pub struct RegistryRef(Weak<RwLock<HashMap<String, PluginEntry>>>);
+
+impl RegistryRef {
+    pub fn new(registry: &PluginRegistry) -> Self {
+        Self(Arc::downgrade(registry))
+    }
+
+    /// The registry, or `None` once its manager is gone.
+    pub fn get(&self) -> Option<PluginRegistry> {
+        self.0.upgrade()
+    }
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct PluginInfo {

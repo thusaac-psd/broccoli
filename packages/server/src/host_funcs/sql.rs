@@ -7,13 +7,21 @@ use crate::plugin_db::PluginSqlPools;
 #[derive(Clone)]
 pub struct PluginSql {
     pub pools: PluginSqlPools,
-    pub registry: plugin_core::registry::PluginRegistry,
+    pub registry: plugin_core::registry::RegistryRef,
 }
 
 impl PluginSql {
-    /// The content columns `plugin_id`'s loaded manifest declares.
-    fn read_scopes(&self, plugin_id: &str) -> Vec<plugin_core::manifest::SqlReadScope> {
-        self.registry
+    /// The content columns `plugin_id`'s loaded manifest declares; once the
+    /// registry is gone with its manager, every plugin is unloaded.
+    fn read_scopes(
+        &self,
+        plugin_id: &str,
+    ) -> Result<Vec<plugin_core::manifest::SqlReadScope>, crate::plugin_db::Unavailable> {
+        let registry = self
+            .registry
+            .get()
+            .ok_or(crate::plugin_db::Unavailable::Unloaded)?;
+        Ok(registry
             .read()
             .ok()
             .and_then(|registry| {
@@ -22,7 +30,7 @@ impl PluginSql {
                     .and_then(|entry| entry.manifest.server.as_ref())
                     .map(|server| server.sql.read.clone())
             })
-            .unwrap_or_default()
+            .unwrap_or_default())
     }
 
     async fn lease(
@@ -30,7 +38,7 @@ impl PluginSql {
         plugin_id: &str,
         call: &crate::plugin_db::SqlCall,
     ) -> Result<crate::plugin_db::Lease, crate::plugin_db::Unavailable> {
-        let read = self.read_scopes(plugin_id);
+        let read = self.read_scopes(plugin_id)?;
         self.pools.lease(plugin_id, &read, call).await
     }
 
@@ -1552,6 +1560,13 @@ mod tests {
         (container, url, db)
     }
 
+    /// A registry with no plugin loaded, alive for the rest of the test run.
+    fn no_plugins() -> plugin_core::registry::RegistryRef {
+        plugin_core::registry::RegistryRef::new(Box::leak(Box::new(
+            plugin_core::registry::PluginRegistry::default(),
+        )))
+    }
+
     /// The plugin pools of the database at `url`, provisioning through a
     /// connection of their own.
     async fn plugin_sql(url: &str) -> PluginSql {
@@ -1564,7 +1579,7 @@ mod tests {
                 Duration::from_secs(20),
                 &crate::database::app_session(&crate::config::DatabaseConfig::default()),
             ),
-            registry: Default::default(),
+            registry: no_plugins(),
         }
     }
 
@@ -1578,7 +1593,7 @@ mod tests {
                 Duration::from_secs(20),
                 &crate::database::app_session(&crate::config::DatabaseConfig::default()),
             ),
-            registry: Default::default(),
+            registry: no_plugins(),
         }
     }
 
@@ -1974,7 +1989,7 @@ mod tests {
                 Duration::from_secs(20),
                 &common::db::PgSession::new("broccoli-server", 0, false),
             ),
-            registry: Default::default(),
+            registry: no_plugins(),
         };
         let lease = sql
             .lease("p", &crate::plugin_db::SqlCall::default())
