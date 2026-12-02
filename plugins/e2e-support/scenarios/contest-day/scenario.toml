@@ -2,8 +2,10 @@
 # both, seven problems with 360 tests (up to about 2 MB of input each), two of
 # them communication problems with uploaded managers, a seeded mix of
 # solutions in three languages (about half accepted, a fifth wrong, a tenth
-# each of time limit, runtime error and compile error), and five hours of
-# arrivals with a burst at the start and in the last hour.
+# each of time limit, runtime error and compile error), five hours of
+# arrivals with a burst at the start and in the last hour, a few hundred
+# clarifications per contest, and every contestant's open contest page polling
+# all day.
 #
 # It is data only: `broccoli-stress-test workload --scenario <this dir>` runs
 # it against a server whose plugins provide its identifiers. Each problem is
@@ -86,4 +88,44 @@ phase = [
   { until_s = 1800, rate = 3.0 },
   { until_s = 14400, rate = 1.2 },
   { until_s = 18000, rate = 2.7 },
+]
+
+# Each contest's Q&A before the first submission: questions from distinct
+# contestants, most answered to the asker alone, some for everyone, and the
+# judges' announcements.
+[clarifications]
+questions = 300
+answered_publicly = 0.3
+answered_privately = 0.55
+announcements = 15
+
+# Every contestant keeps one page of a contest open for the whole day, and it
+# polls at the web app's paces: every contest page reads the contest a minute
+# apart (a quarter either way, `RUNNING_CONTEST_POLL_MS`) and the
+# clarifications every 30 seconds (`CONTEST_PAGE_POLL_MS`), the Q&A page every
+# 5 seconds (`QA_PAGE_POLL_MS`), and the scoreboard page its board every 30
+# seconds, a quarter either way (`LIVE_BOARD_POLL_MS`).
+[[page]]
+id = "problem"
+weight = 73
+poll = [
+  { read = "contest", every_ms = 60000, spread = 0.25 },
+  { read = "clarifications", every_ms = 30000 },
+]
+
+[[page]]
+id = "scoreboard"
+weight = 25
+poll = [
+  { read = "contest", every_ms = 60000, spread = 0.25 },
+  { read = "clarifications", every_ms = 30000 },
+  { read = "scoreboard", every_ms = 30000, spread = 0.25 },
+]
+
+[[page]]
+id = "qa"
+weight = 2
+poll = [
+  { read = "contest", every_ms = 60000, spread = 0.25 },
+  { read = "clarifications", every_ms = 5000 },
 ]
