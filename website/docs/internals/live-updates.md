@@ -79,7 +79,7 @@ Cloudflare tunnel passes event streams through unbuffered.
 ## The switch
 
 Live updates are off on a fresh install. A user with `system:admin` turns them
-on or off on the System Health page, or with
+on or off on the Infrastructure tab of the Operations page, or with
 `PUT /api/v1/admin/settings/live-updates {"on": true}`. The setting lives in
 `platform_setting.live_updates` and applies to every server: each rereads it
 every 5 seconds. While off, nothing is published, the stream route answers

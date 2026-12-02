@@ -46,4 +46,4 @@ sidebar_position: 8
 
 ## 开关
 
-全新安装时实时更新处于关闭状态。拥有 `system:admin` 权限的用户可以在“系统状态”页面开启或关闭，或调用 `PUT /api/v1/admin/settings/live-updates {"on": true}`。该设置存放在 `platform_setting.live_updates` 中，对所有服务器生效：每台服务器每 5 秒重新读取一次。关闭期间不会发布任何事件，事件流路由返回 `503 LIVE_UPDATES_OFF` 并带有 `Retry-After: 600`，页面按原有频率轮询。关闭后，处理该请求的服务器会立即结束其上的事件流，其他服务器在约 10 秒内结束。
+全新安装时实时更新处于关闭状态。拥有 `system:admin` 权限的用户可以在“运维”页面的“基础设施”标签页中开启或关闭，或调用 `PUT /api/v1/admin/settings/live-updates {"on": true}`。该设置存放在 `platform_setting.live_updates` 中，对所有服务器生效：每台服务器每 5 秒重新读取一次。关闭期间不会发布任何事件，事件流路由返回 `503 LIVE_UPDATES_OFF` 并带有 `Retry-After: 600`，页面按原有频率轮询。关闭后，处理该请求的服务器会立即结束其上的事件流，其他服务器在约 10 秒内结束。
