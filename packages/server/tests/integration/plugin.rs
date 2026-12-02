@@ -1310,9 +1310,11 @@ mod shared_reads {
         let for_alice = get(&app, "shared/1?per_viewer=1", Some(&alice), None).await;
         assert_eq!(for_alice.status, 200, "{}", for_alice.text);
         assert_eq!(for_alice.body["auth_user_id"], me(&app, &alice).await);
-        assert!(for_alice.headers.get("etag").is_none());
         let for_bob = get(&app, "shared/1?per_viewer=1", Some(&bob), None).await;
         assert_eq!(for_bob.body["auth_user_id"], me(&app, &bob).await);
+        // Each caller's answer is tagged by its own bytes, never by the
+        // shared answer's version.
+        assert_ne!(for_alice.headers.get("etag"), for_bob.headers.get("etag"));
         // The shared call ran once; each caller's own call ran once.
         assert_eq!(for_bob.body["calls"], 3);
     }
