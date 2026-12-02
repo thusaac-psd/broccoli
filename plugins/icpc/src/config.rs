@@ -11,7 +11,7 @@ pub struct ContestConfig {
     /// Whether compilation errors count as penalty attempts.
     pub count_compile_error: bool,
 
-    /// Whether contestants see per-test-case verdicts.
+    /// Whether contestants see each test's verdict and time during the contest.
     pub show_test_details: bool,
 
     /// Whether contestants see the FULL live scoreboard during the contest
