@@ -59,7 +59,7 @@
 'config.icpc.contest.count_compile_error.title' = '计入编译错误'
 'config.icpc.contest.count_compile_error.description' = '编译错误是否计为罚时尝试'
 'config.icpc.contest.show_test_details.title' = '显示测试点详情'
-'config.icpc.contest.show_test_details.description' = '选手是否能看到每个测试点的结果'
+'config.icpc.contest.show_test_details.description' = '比赛期间向选手显示各测试点的结果；关闭时赛后才显示'
 'config.icpc.contest.public_standings.title' = '公开实时排行榜'
 'config.icpc.contest.public_standings.description' = '比赛期间向选手显示完整排行榜（默认：比赛结束前每位选手只能看到自己的那一行）'
 'config.icpc.contest.freeze_minutes.title' = '封榜（分钟）'

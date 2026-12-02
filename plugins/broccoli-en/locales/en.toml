@@ -226,6 +226,7 @@
 'result.memory' = "Memory: {value}"
 'result.testCase' = "Test Case #{id}"
 'result.noResults' = "No test results available"
+'result.testDetailsHidden' = "Per-test results hidden"
 'result.accepted' = "Accepted"
 'result.wrongAnswer' = "Wrong Answer"
 'result.timeLimit' = "Time Limit"

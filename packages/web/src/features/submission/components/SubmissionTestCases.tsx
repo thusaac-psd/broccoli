@@ -59,6 +59,14 @@ export function SubmissionTestCases({
         failure={t('result.caseLoadError')}
       />
     );
+  // A contest that withholds per-test results sends each case with no
+  // verdict: a page of empty rows says nothing, so one line says why.
+  if (!live && cases.length > 0 && cases.every((tc) => tc.verdict == null))
+    return (
+      <p className="py-3 text-sm text-muted-foreground">
+        {t('result.testDetailsHidden')}
+      </p>
+    );
   return (
     <PaginatedList
       items={cases}
