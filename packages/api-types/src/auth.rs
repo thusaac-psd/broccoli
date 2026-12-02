@@ -17,8 +17,10 @@ pub struct LoginResponse {
     pub token: String,
     /// Seconds `token` is valid for from now. A session's tokens all live as
     /// long, and sessions live different lengths, so a client renews by this
-    /// rather than by a fixed interval.
-    #[schema(example = 287)]
+    /// rather than by a fixed interval. A server of the previous release
+    /// names none; its tokens live five minutes.
+    #[schema(example = 287, required = true)]
+    #[serde(default = "previous_release_token_lifetime")]
     pub expires_in: i64,
     #[schema(example = 42)]
     pub id: i32,
@@ -29,6 +31,12 @@ pub struct LoginResponse {
     pub roles: Vec<String>,
     #[schema(example = json!([perm::SUBMISSION_SUBMIT]))]
     pub permissions: Vec<String>,
+}
+
+/// How long the tokens of a server of the previous release live, which names
+/// none in [`LoginResponse::expires_in`].
+fn previous_release_token_lifetime() -> i64 {
+    300
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
@@ -75,4 +83,21 @@ pub struct CliTokenResponse {
 pub struct CliRefreshRequest {
     #[schema(example = "a1b2c3...:d4e5f6...")]
     pub refresh_token: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A client of this release signs in to a server of the previous one,
+    /// whose answer names no lifetime: its tokens live five minutes.
+    #[test]
+    fn a_login_answer_that_names_no_lifetime_lives_five_minutes() {
+        let answer: LoginResponse = serde_json::from_value(serde_json::json!({
+            "token": "t", "id": 1, "username": "u", "display_name": "u",
+            "roles": [], "permissions": []
+        }))
+        .expect("the previous release's answer parses");
+        assert_eq!(answer.expires_in, 300);
+    }
 }

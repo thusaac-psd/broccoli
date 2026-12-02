@@ -36,10 +36,16 @@ import type { User } from '@/auth/types';
 /**
  * When to renew an access token the server said lives `expiresInSecs`: at
  * nine tenths of its life. The server spreads its sessions' lifetimes, so
- * sessions that signed in together renew apart.
+ * sessions that signed in together renew apart. A server of the previous
+ * release names no lifetime; its tokens live five minutes, renewed after
+ * 4.5.
  */
-function renewInMs(expiresInSecs: number): number {
-  return expiresInSecs * 900;
+function renewInMs(expiresInSecs: number | undefined): number {
+  return expiresInSecs !== undefined &&
+    Number.isFinite(expiresInSecs) &&
+    expiresInSecs > 0
+    ? expiresInSecs * 900
+    : 270_000;
 }
 
 export type SessionState =

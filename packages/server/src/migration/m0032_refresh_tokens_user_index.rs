@@ -6,7 +6,10 @@ use sea_orm_migration::prelude::*;
 /// expires, so a contest's refresh wave read it once per contestant.
 ///
 /// Additive (release/docs/upgrade.md): servers of the previous release run
-/// the same statements, only faster.
+/// the same statements, only faster. Building it blocks sign-ins and
+/// refreshes while it runs, and the table keeps a week of rotated tokens:
+/// an operator of a large one builds it `CONCURRENTLY` by hand first, which
+/// leaves this migration nothing to do (release/docs/upgrade.md).
 pub struct Migration;
 
 impl MigrationName for Migration {
@@ -16,7 +19,7 @@ impl MigrationName for Migration {
 }
 
 const UP: &str = r#"
-CREATE INDEX "idx-refresh_tokens-user_id" ON public.refresh_tokens USING btree (user_id);
+CREATE INDEX IF NOT EXISTS "idx-refresh_tokens-user_id" ON public.refresh_tokens USING btree (user_id);
 "#;
 
 const DOWN: &str = r#"

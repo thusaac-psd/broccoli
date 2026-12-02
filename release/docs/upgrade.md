@@ -84,6 +84,17 @@ An old server that restarts after a new one has migrated the database refuses to
 start (it does not know the new migration). Once the first upgraded server is
 up, finish the upgrade instead of restarting old servers.
 
+A migration that builds an index blocks writes to its table while it runs, so
+never upgrade during a contest. This release builds an index on the refresh
+tokens, which every sign-in and refresh writes, and the table keeps each rotated
+token for a week. On a large table, build the index without blocking before the
+upgrade, and the migration then has nothing to do:
+
+```sql
+CREATE INDEX CONCURRENTLY IF NOT EXISTS "idx-refresh_tokens-user_id"
+    ON public.refresh_tokens USING btree (user_id);
+```
+
 ## Standard Upgrade
 
 Infra images are upgraded only during a maintenance window. For normal platform

@@ -157,6 +157,18 @@ test('logging in settles the bootstrap', () => {
   assert.equal(nextRefreshInMs(next), 270_000);
 });
 
+test('a session signed in on a server that names no lifetime renews after 4.5 minutes', () => {
+  // A server of the previous release, met during a rolling upgrade.
+  const { expires_in: _, ...unnamed } = login('jwt-1');
+  for (const session of [unnamed, { ...unnamed, expires_in: 0 }]) {
+    const signedIn = transition(INITIAL_SESSION, {
+      type: 'signed-in',
+      session: session as ReturnType<typeof login>,
+    });
+    assert.equal(nextRefreshInMs(signedIn), 270_000);
+  }
+});
+
 test('a session renews its token at nine tenths of the lifetime the server gave it', () => {
   // The server spreads its sessions' token lifetimes, so sessions that signed
   // in together renew apart.
