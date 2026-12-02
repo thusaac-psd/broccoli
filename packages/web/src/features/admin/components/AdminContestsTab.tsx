@@ -16,11 +16,16 @@ import {
   useQueryState,
   useRegistries,
 } from '@broccoli/web-sdk/hooks';
-import { useIdentifierLabel, useTranslation } from '@broccoli/web-sdk/i18n';
+import {
+  useFormat,
+  useIdentifierLabel,
+  useTranslation,
+} from '@broccoli/web-sdk/i18n';
 import type { ProblemSummary } from '@broccoli/web-sdk/problem';
 import { Slot } from '@broccoli/web-sdk/slot';
 import {
   Badge,
+  BulkActionBar,
   Button,
   DataTable,
   type DataTableColumn,
@@ -36,6 +41,7 @@ import {
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
+  FilterDropdown,
   Input,
   Label,
   QueryErrorState,
@@ -46,6 +52,7 @@ import {
 import { formatKibibytes } from '@broccoli/web-sdk/utils';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  CalendarClock,
   Check,
   Eye,
   EyeOff,
@@ -59,13 +66,14 @@ import {
   Users,
 } from 'lucide-react';
 import { type ReactNode, useEffect, useState } from 'react';
-import { Link } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import { toast } from 'sonner';
 
 import { ResourceConfigDialog } from '@/components/config';
 import { Markdown } from '@/components/Markdown';
 import { MarkdownEditor } from '@/components/MarkdownEditor';
 import { RecordLoader } from '@/components/RecordLoader';
+import { keptLine, keptRecords } from '@/features/admin/bulk-outcome';
 import { ContestConfigIssues } from '@/features/admin/components/ContestConfigIssues';
 import { ManageParticipantsDialog } from '@/features/admin/components/ManageParticipantsDialog';
 import { SwitchField } from '@/features/admin/components/SwitchField';
@@ -84,7 +92,33 @@ const NO_PROBLEMS: ProblemSummary[] = [];
 
 // -- Data fetcher --
 
-async function fetchContests(apiClient: ApiClient, params: ServerTableParams) {
+const PHASES = [
+  'all',
+  'unactivated',
+  'upcoming',
+  'running',
+  'ended',
+  'deactivated',
+] as const;
+type PhaseFilter = (typeof PHASES)[number];
+
+function phaseOf(value: string | null): PhaseFilter {
+  return PHASES.find((p) => p === value) ?? 'all';
+}
+
+const PHASE_LABELS = {
+  all: 'contests.phase.all',
+  unactivated: 'contests.draft',
+  upcoming: 'contests.upcoming',
+  running: 'contests.running',
+  ended: 'contests.ended',
+  deactivated: 'contests.deactivated',
+} as const satisfies Record<PhaseFilter, MessageKey>;
+
+async function fetchContests(
+  apiClient: ApiClient,
+  params: ServerTableParams & { phase?: string },
+) {
   const { data, error } = await apiClient.GET('/contests', {
     params: {
       query: {
@@ -93,6 +127,7 @@ async function fetchContests(apiClient: ApiClient, params: ServerTableParams) {
         search: params.search,
         sort_by: params.sort_by,
         sort_order: params.sort_order,
+        phase: params.phase,
       },
     },
   });
@@ -1083,6 +1118,81 @@ export function useDeleteContestConfirm(): [
   return [confirmDelete, confirmDialog];
 }
 
+/** Deletes the contests picked in the list, after saying how many. */
+function BulkDeleteContests({
+  selected,
+  nameOf,
+  onDone,
+}: {
+  selected: ReadonlySet<number>;
+  nameOf: (id: number) => string;
+  onDone: (deleted: number[]) => void;
+}) {
+  const { t } = useTranslation();
+  const format = useFormat();
+  const apiClient = useApiClient();
+  const queryClient = useQueryClient();
+  const [confirm, confirmDialog] = useConfirmDialog();
+  const ids = [...selected];
+  const count = ids.length;
+  return (
+    <>
+      <Button
+        variant="outline"
+        className="h-8 gap-1 text-destructive hover:text-destructive"
+        onClick={() =>
+          confirm({
+            title: t('admin.bulk.deleteContestsTitle', { count }),
+            description: t('admin.bulk.deleteContestsDesc'),
+            confirmLabel: t('admin.bulk.deleteContestsAction', { count }),
+            destructive: true,
+            failureMessage: t('toast.contest.deleteError'),
+            onConfirm: async () => {
+              const { data, error } = await apiClient.DELETE('/contests/bulk', {
+                body: { contest_ids: ids },
+              });
+              if (error) throw error;
+              if (data.done.length > 0) {
+                toast.success(
+                  t('admin.bulk.contestsDeleted', { count: data.done.length }),
+                );
+              }
+              if (data.refused.length > 0) {
+                toast.warning(
+                  t('admin.bulk.kept', {
+                    count: data.refused.length,
+                    names: keptLine(
+                      keptRecords(data, nameOf, (code) =>
+                        code === 'NOT_FOUND'
+                          ? t('admin.bulk.reason.gone')
+                          : t('admin.bulk.reason.refused'),
+                      ),
+                      (k) =>
+                        t('admin.bulk.keptItem', {
+                          name: k.name,
+                          reason: k.reason,
+                        }),
+                      format.list,
+                    ),
+                  }),
+                );
+              }
+              await queryClient.invalidateQueries({
+                queryKey: ['admin-contests'],
+              });
+              onDone(data.done);
+            },
+          })
+        }
+      >
+        <Trash2 className="h-3.5 w-3.5" />
+        {t('admin.delete')}
+      </Button>
+      {confirmDialog}
+    </>
+  );
+}
+
 // -- Contests Tab --
 
 export function AdminContestsTab() {
@@ -1137,6 +1247,29 @@ export function AdminContestsTab() {
     setConfigDialogOpen(true);
   }
 
+  const [searchParams, setSearchParams] = useSearchParams();
+  const phase = phaseOf(searchParams.get('phase'));
+  const setPhase = (next: PhaseFilter) => {
+    const params = new URLSearchParams(searchParams);
+    params.delete('page');
+    if (next === 'all') params.delete('phase');
+    else params.set('phase', next);
+    setSearchParams(params, { replace: true });
+  };
+  const [selected, setSelected] = useState<ReadonlySet<number>>(
+    () => new Set(),
+  );
+  const contestsQueryKey = ['admin-contests', phase];
+  const nameOf = (id: number) => {
+    for (const [, page] of queryClient.getQueriesData<{
+      data: ContestSummary[];
+    }>({ queryKey: contestsQueryKey })) {
+      const found = page?.data.find((c) => c.id === id);
+      if (found) return found.title;
+    }
+    return `#${id}`;
+  };
+
   const columns = useContestColumns({
     onEdit: handleEditContest,
     onDelete: (contest) => confirmDelete(contest),
@@ -1149,8 +1282,13 @@ export function AdminContestsTab() {
     <>
       <DataTable
         columns={columns}
-        queryKey={['admin-contests']}
-        fetchFn={fetchContests}
+        queryKey={contestsQueryKey}
+        fetchFn={(api, params) =>
+          fetchContests(api, {
+            ...params,
+            phase: phase === 'all' ? undefined : phase,
+          })
+        }
         searchable
         searchPlaceholder={t('contests.searchPlaceholder')}
         defaultPerPage={20}
@@ -1162,10 +1300,48 @@ export function AdminContestsTab() {
         onSearchChange={table.setSearch}
         onSortChange={table.setSort}
         toolbar={
-          <Button size="sm" onClick={handleCreateContest}>
-            <Plus className="h-4 w-4 mr-1" />
-            {t('admin.createContest')}
-          </Button>
+          <>
+            <FilterDropdown
+              icon={<CalendarClock className="h-4 w-4" />}
+              value={phase}
+              options={PHASES.map((p) => ({
+                value: p,
+                label: t(PHASE_LABELS[p]),
+              }))}
+              onChange={(next) => setPhase(phaseOf(next))}
+              className="h-8 w-48"
+            />
+            <Button size="sm" className="ml-auto" onClick={handleCreateContest}>
+              <Plus className="h-4 w-4 mr-1" />
+              {t('admin.createContest')}
+            </Button>
+          </>
+        }
+        selection={{
+          getRowId: (row) => row.id,
+          selected,
+          onSelectedChange: (next) => setSelected(next as Set<number>),
+        }}
+        rowLabel={(row) => row.title}
+        bulkBar={
+          selected.size > 0 ? (
+            <BulkActionBar
+              selectedCount={selected.size}
+              onClear={() => setSelected(new Set())}
+            >
+              <BulkDeleteContests
+                selected={selected}
+                nameOf={nameOf}
+                onDone={(ids) =>
+                  setSelected((prev) => {
+                    const next = new Set(prev);
+                    for (const id of ids) next.delete(id);
+                    return next;
+                  })
+                }
+              />
+            </BulkActionBar>
+          ) : null
         }
       />
       <ContestFormDialog

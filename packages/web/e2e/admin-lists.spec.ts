@@ -73,3 +73,39 @@ test('the problem library filters by visibility and deletes or adds picked probl
   await expect(page.getByText('Added 1 problem.')).toBeVisible();
   expect(added).toEqual([{ problem_ids: [1] }]);
 });
+
+// The contest list narrows by status and deletes the contests picked once
+// the admin confirms how many.
+test('contests filter by status and delete picked contests together', async ({
+  page,
+}) => {
+  await mockApi(page, 'admin');
+  const listed: URL[] = [];
+  await page.route(/\/api\/v1\/contests\?/, (route) => {
+    listed.push(new URL(route.request().url()));
+    return route.fallback();
+  });
+  const deleted: unknown[] = [];
+  await page.route(/\/api\/v1\/contests\/bulk$/, (route) => {
+    deleted.push(route.request().postDataJSON());
+    return route.fulfill({ json: { done: [2], refused: [] } });
+  });
+
+  await page.goto('/contests');
+  await page.getByRole('button', { name: 'Any status' }).click();
+  await page.getByRole('menuitem', { name: 'Upcoming' }).click();
+  await expect(page).toHaveURL(/phase=upcoming/);
+  await expect
+    .poll(() => listed.at(-1)?.searchParams.get('phase'))
+    .toBe('upcoming');
+
+  await page.getByLabel('Select Upcoming Qualifier').check();
+  const bar = page.getByRole('region', { name: 'Selection' });
+  await bar.getByRole('button', { name: 'Delete' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('Delete 1 contest?');
+  await dialog.getByRole('button', { name: 'Delete 1 contest' }).click();
+  await expect(page.getByText('Deleted 1 contest.')).toBeVisible();
+  expect(deleted).toEqual([{ contest_ids: [2] }]);
+  await expect(bar).toBeHidden();
+});
