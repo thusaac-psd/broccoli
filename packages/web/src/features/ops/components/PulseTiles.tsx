@@ -52,7 +52,7 @@ export function PulseTiles({
   const minutes = judging.window_minutes;
   const perMinute = (n: number) =>
     (n / minutes).toLocaleString(locale, { maximumFractionDigits: 1 });
-  const accepting = data.workers.filter((w) => w.accepting_work).length;
+  const accepting = data.workers_accepting;
   const waiting =
     data.submissions_queued + data.submissions_held + data.submissions_parked;
   const systemErrors = judging.system_errors.reduce((n, e) => n + e.count, 0);
@@ -124,7 +124,7 @@ export function PulseTiles({
       label: t('ops.tile.workers'),
       value: String(accepting),
       detail: t('ops.tile.workersDetail', {
-        live: data.workers.length,
+        live: data.workers_live,
         offline: data.offline_workers,
       }),
       icon: Server,
