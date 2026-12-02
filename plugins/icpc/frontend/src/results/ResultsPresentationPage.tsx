@@ -345,7 +345,7 @@ function Setup({
         </div>
       )}
 
-      <div className="grid gap-x-10 gap-y-8 lg:grid-cols-[minmax(0,1fr)_18rem]">
+      <div className="grid gap-x-10 gap-y-8 lg:grid-cols-[minmax(0,1fr)_16rem]">
         <aside className="space-y-6 lg:order-2 lg:sticky lg:top-6 lg:self-start">
           <fieldset className="space-y-2">
             <legend className="text-sm font-medium">
@@ -539,19 +539,19 @@ function StandingsPreview({
               <table className="w-full text-sm">
                 <thead className="sticky top-0 z-[1] border-b bg-background text-xs text-muted-foreground">
                   <tr>
-                    <th className="w-14 py-2 text-center font-medium">
+                    <th className="w-12 py-2 text-center font-medium">
                       {t('icpc.scoreboard.header.rank')}
                     </th>
                     <th className="py-2 text-left font-medium">
                       {t('icpc.scoreboard.header.team')}
                     </th>
-                    <th className="w-16 py-2 text-center font-medium">
+                    <th className="w-12 py-2 text-center font-medium">
                       {t('icpc.results.header.solved')}
                     </th>
-                    <th className="w-20 py-2 text-center font-medium">
+                    <th className="w-16 py-2 text-center font-medium">
                       {t('icpc.scoreboard.header.penalty')}
                     </th>
-                    <th className="w-24 py-2 pr-3 text-right font-medium">
+                    <th className="w-20 whitespace-nowrap py-2 pr-3 text-right font-medium">
                       {t('icpc.results.preview.change')}
                     </th>
                   </tr>

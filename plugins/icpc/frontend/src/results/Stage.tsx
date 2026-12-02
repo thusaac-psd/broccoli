@@ -43,13 +43,39 @@ const HOLD_MS: Record<Beat['kind'], number> = {
   award: 0,
 };
 
-/** How long a row takes to move, at 1x. */
-const MOVE_MS = 1100;
+/**
+ * How long a move across `rows` rows takes at `speed`: long climbs take a
+ * little longer, so the eye can follow them, but never drag.
+ */
+export function moveDuration(rows: number, speed: number): number {
+  return (700 + Math.min(1500, 28 * Math.abs(rows))) / speed;
+}
 
-export const MEDAL_STYLE: Record<Medal, { disc: string; edge: string }> = {
-  gold: { disc: '#E5B83B', edge: 'border-l-[#E5B83B]' },
-  silver: { disc: '#C3CAD3', edge: 'border-l-[#C3CAD3]' },
-  bronze: { disc: '#CD8A4E', edge: 'border-l-[#CD8A4E]' },
+/** How far ahead of the camera's window rows are kept in the page. */
+const OVERSCAN = 4;
+
+/** Above this many rows, a pan jumps instead of gliding past every row. */
+const MAX_GLIDE_ROWS = 200;
+
+export const MEDAL_STYLE: Record<
+  Medal,
+  { disc: string; edge: string; glow: string }
+> = {
+  gold: {
+    disc: 'linear-gradient(140deg, #FFF1BF 0%, #F2C94C 38%, #C8921E 72%, #FFE08A 100%)',
+    edge: 'border-l-[#E5B83B]',
+    glow: 'rgba(242, 201, 76, 0.55)',
+  },
+  silver: {
+    disc: 'linear-gradient(140deg, #FFFFFF 0%, #D5DBE3 38%, #8F99A6 72%, #EEF2F6 100%)',
+    edge: 'border-l-[#C3CAD3]',
+    glow: 'rgba(213, 219, 227, 0.45)',
+  },
+  bronze: {
+    disc: 'linear-gradient(140deg, #FFD9B5 0%, #D9925A 38%, #8E5428 72%, #F0B98A 100%)',
+    edge: 'border-l-[#CD8A4E]',
+    glow: 'rgba(217, 146, 90, 0.5)',
+  },
 };
 
 export interface ShowControls {
@@ -177,7 +203,11 @@ export function useShow({
       step?.kind === 'reveal' && current?.kind === 'resolve'
         ? step.from !== step.to
         : false;
-    const wait = (HOLD_MS[kind] + (moved ? MOVE_MS : 0)) / speed;
+    const wait =
+      HOLD_MS[kind] / speed +
+      (moved && step?.kind === 'reveal'
+        ? moveDuration(step.from - step.to, speed)
+        : 0);
     const id = setTimeout(() => go(beat + 1, true), wait);
     return () => clearTimeout(id);
   }, [playing, hold, blackout, finished, current, step, speed, beat, go]);
@@ -333,6 +363,7 @@ export function StageView({
       className="relative h-full w-full overflow-hidden bg-[#0b0d12] text-white select-none"
       style={{ containerType: 'size' }}
     >
+      <div className="icpc-aurora pointer-events-none absolute inset-[-25%]" />
       <div className="absolute inset-0 flex flex-col">
         <header className="flex items-end justify-between gap-6 px-[3cqw] pt-[2.2cqh] pb-[1.4cqh]">
           <div className="min-w-0">
@@ -372,6 +403,14 @@ export function StageView({
               : null
           }
           cameraAt={position}
+          climb={
+            animate &&
+            current?.kind === 'resolve' &&
+            step?.kind === 'reveal' &&
+            step.to < step.from
+              ? { from: step.from, to: step.to }
+              : null
+          }
           animate={animate}
           speed={speed}
         />
@@ -430,6 +469,7 @@ export function StageView({
         />
       )}
 
+      {finished && animate && <Confetti key="final" pieces={90} />}
       {state.blackout && (
         <div className="absolute inset-0 z-10 bg-black" aria-hidden="true" />
       )}
@@ -580,14 +620,19 @@ interface BoardViewProps {
   armed: { team: number; problem: number } | null;
   resolved: { team: number; problem: number; beat: number } | null;
   movingTeam: number | null;
+  /** The cursor's position: where the camera rests. */
   cameraAt: number;
+  /** A team climbing on this press, from one position to another. */
+  climb: { from: number; to: number } | null;
   animate: boolean;
   speed: number;
 }
 
 /**
- * The board: absolutely placed rows, so a row moves by its transform alone,
- * and only the rows in view (plus one on its way) are in the page.
+ * The board: absolutely placed rows on a sheet the camera moves, so every
+ * motion is a transform with one easing: rows sliding, a team climbing and
+ * the camera panning glide together. Only the rows in or near view are in
+ * the page, plus those the camera passes on its way.
  */
 function BoardView({
   data,
@@ -599,89 +644,79 @@ function BoardView({
   resolved,
   movingTeam,
   cameraAt,
+  climb,
   animate,
   speed,
 }: BoardViewProps) {
   const { t } = useTranslation();
-  const scroller = useRef<HTMLDivElement>(null);
-  const [viewport, setViewport] = useState({
-    width: 1000,
-    height: 600,
-    top: 0,
-  });
-  const [moving, setMoving] = useState<number | null>(null);
+  const frame = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState({ width: 1000, height: 600 });
   const count = board.order.length;
   const problems = data.problem_labels.length;
 
-  // About thirteen rows fill a projector, whatever its resolution.
-  const rowHeight = Math.round(
-    Math.max(16, Math.min(84, viewport.height / 13)),
-  );
-  const moveMs = MOVE_MS / speed;
-
   useLayoutEffect(() => {
-    const el = scroller.current;
+    const el = frame.current;
     if (!el) return;
     const measure = () =>
-      setViewport({
-        width: el.clientWidth,
-        height: el.clientHeight,
-        top: el.scrollTop,
-      });
+      setSize({ width: el.clientWidth, height: el.clientHeight });
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
 
-  // The camera keeps the cursor a little below the middle, so the places
-  // still to be decided fill the screen above it.
-  useLayoutEffect(() => {
-    const el = scroller.current;
-    if (!el) return;
-    const top = Math.max(
+  // About thirteen rows fill a projector, whatever its resolution.
+  const rowHeight = Math.round(Math.max(16, Math.min(84, size.height / 13)));
+  const maxTop = Math.max(0, count * rowHeight - size.height);
+  const topFor = (position: number, anchor: number) =>
+    Math.max(
       0,
       Math.min(
-        count * rowHeight - el.clientHeight,
-        cameraAt * rowHeight - el.clientHeight * 0.62 + rowHeight / 2,
+        maxTop,
+        position * rowHeight - size.height * anchor + rowHeight / 2,
       ),
     );
-    el.scrollTo({ top, behavior: animate ? 'smooth' : 'auto' });
-  }, [cameraAt, rowHeight, count, animate]);
 
-  // A team that climbs stays in the page until it lands, even off screen.
+  // The camera keeps the cursor a little below the middle, so the places
+  // still to be decided fill the screen above it. A team that climbs out of
+  // view takes the camera with it, and the next press brings it back.
+  const resting = topFor(cameraAt, 0.62);
+  const follow =
+    climb !== null &&
+    climb.to * rowHeight < resting &&
+    climb.from - climb.to <= MAX_GLIDE_ROWS;
+  const top = follow ? topFor(climb.to, 0.4) : resting;
+
+  // Where the camera was when its last pan ended: the rows between there
+  // and here stay in the page while it glides.
+  const [settled, setSettled] = useState(top);
+  const panRows = Math.abs(top - settled) / rowHeight;
+  const glide = animate && panRows > 0 && panRows <= MAX_GLIDE_ROWS;
+  const panMs = glide ? moveDuration(panRows, speed) : 0;
   useEffect(() => {
-    if (movingTeam === null) return;
-    setMoving(movingTeam);
-    const id = setTimeout(() => setMoving(null), moveMs + 150);
+    if (top === settled) return;
+    const id = setTimeout(() => setSettled(top), panMs + 80);
     return () => clearTimeout(id);
-  }, [movingTeam, moveMs]);
+  }, [top, settled, panMs]);
 
-  const onScroll = () => {
-    const el = scroller.current;
-    if (el)
-      setViewport({
-        width: el.clientWidth,
-        height: el.clientHeight,
-        top: el.scrollTop,
-      });
-  };
-
-  const first = Math.max(0, Math.floor(viewport.top / rowHeight) - 6);
-  const last = Math.min(
-    count - 1,
-    Math.ceil((viewport.top + viewport.height) / rowHeight) + 6,
-  );
+  const climbMs = climb ? moveDuration(climb.from - climb.to, speed) : 0;
+  const lo = glide ? Math.min(top, settled) : top;
+  const hi = (glide ? Math.max(top, settled) : top) + size.height;
+  const first = Math.max(0, Math.floor(lo / rowHeight) - OVERSCAN);
+  const last = Math.min(count - 1, Math.ceil(hi / rowHeight) + OVERSCAN);
   const visible: number[] = [];
   for (let p = first; p <= last; p++) visible.push(board.order[p]);
-  if (moving !== null && !visible.includes(moving)) visible.push(moving);
+  // A climbing team stays in the page all the way up, even off screen.
+  if (movingTeam !== null && !visible.includes(movingTeam)) {
+    visible.push(movingTeam);
+  }
 
   // The type fits the row's height and, with every problem's column at its
   // narrowest, the board's width (in ems: rank, team, solved, penalty, the
   // problems, and the gaps between them).
   const widthEms = 21 + problems * 2.55;
   const fontSize = Math.round(
-    Math.min(rowHeight * 0.36, viewport.width / widthEms),
+    Math.min(rowHeight * 0.36, size.width / widthEms),
   );
   // In pixels of the rows' type, so the header lines up with the rows
   // whatever its own size; the team's name takes what the problems leave.
@@ -689,12 +724,15 @@ function BoardView({
   const columns: CSSProperties = {
     gridTemplateColumns: `${em(3.4)} minmax(${em(10)}, 1fr) ${em(3.2)} ${em(4.4)} repeat(${problems}, minmax(${em(2.2)}, ${em(3.3)}))`,
   };
+  const ease = 'cubic-bezier(0.25, 0.8, 0.25, 1)';
+  const rowTransition =
+    animate && climb ? `transform ${climbMs}ms ${ease}` : 'none';
 
   return (
     // Isolated, so a climbing row never rises above the award card.
     <div className="relative isolate flex min-h-0 flex-1 flex-col px-[3cqw]">
       <div
-        className="grid items-end gap-x-[0.35em] border-b border-white/10 pb-2 text-[clamp(11px,1cqw,16px)] font-semibold uppercase tracking-wider text-white/50"
+        className="grid items-end gap-x-[0.35em] border-b border-white/10 pb-2 font-semibold uppercase tracking-wider text-white/50"
         style={{ ...columns, fontSize: Math.max(8, fontSize * 0.6) }}
       >
         <span className="text-center">{t('icpc.scoreboard.header.rank')}</span>
@@ -709,12 +747,18 @@ function BoardView({
           </span>
         ))}
       </div>
-      <div
-        ref={scroller}
-        onScroll={onScroll}
-        className="relative min-h-0 flex-1 overflow-hidden"
-      >
-        <div className="relative" style={{ height: count * rowHeight }}>
+      <div ref={frame} className="relative min-h-0 flex-1 overflow-hidden">
+        <div
+          className="relative will-change-transform"
+          style={{
+            height: count * rowHeight,
+            transform: `translate3d(0, ${-top}px, 0)`,
+            transition: glide ? `transform ${panMs}ms ${ease}` : 'none',
+            // Stripes belong to the places, not the teams: rows slide over
+            // them.
+            backgroundImage: `repeating-linear-gradient(to bottom, rgba(255,255,255,0.028) 0 ${rowHeight}px, transparent ${rowHeight}px ${2 * rowHeight}px)`,
+          }}
+        >
           {visible.map((team) => {
             const position = board.position[team];
             const finalRank = board.finalRank[team];
@@ -733,17 +777,13 @@ function BoardView({
                 height={rowHeight}
                 top={position * rowHeight}
                 focused={team === focusTeam}
-                lifting={team === moving}
+                lifting={team === movingTeam}
                 armedProblem={armed?.team === team ? armed.problem : null}
                 resolvedProblem={
                   resolved?.team === team ? resolved.problem : null
                 }
                 resolvedKey={resolved?.team === team ? resolved.beat : null}
-                transition={
-                  animate
-                    ? `transform ${moveMs}ms cubic-bezier(0.22, 0.9, 0.24, 1)`
-                    : 'none'
-                }
+                transition={rowTransition}
               />
             );
           })}
@@ -792,26 +832,51 @@ const Row = memo(function Row({
   resolvedKey,
   transition,
 }: RowProps) {
+  const solved =
+    resolvedProblem !== null && (cells[resolvedProblem]?.solved ?? false);
   return (
     <div
       className={cn(
-        'absolute inset-x-0 grid items-center gap-x-[0.35em] border-l-[0.3em] border-l-transparent px-1',
-        focused ? 'border-l-sky-400 bg-sky-400/20' : 'odd:bg-white/[0.025]',
+        'absolute inset-x-0 grid items-center gap-x-[0.35em] border-l-[0.3em] border-l-transparent px-1 transition-colors duration-300',
+        focused && 'border-l-sky-400 bg-sky-400/[0.16]',
         medal && MEDAL_STYLE[medal].edge,
-        lifting && 'z-20 bg-sky-400/25 shadow-[0_0_2em_rgba(56,189,248,0.35)]',
+        lifting &&
+          'z-20 bg-[#10283a] shadow-[0_0.4em_2.4em_rgba(56,189,248,0.35)]',
       )}
       style={{
         ...columns,
         height,
         fontSize,
-        transform: `translateY(${top}px)`,
+        transform: `translate3d(0, ${top}px, 0)`,
         transition,
       }}
     >
+      {lifting && (
+        <span
+          className="icpc-trail pointer-events-none absolute inset-x-[0.6em] top-full h-[5em] rounded-b-[1em] bg-gradient-to-b from-sky-400/30 to-transparent"
+          aria-hidden="true"
+        />
+      )}
+      {resolvedKey !== null && (
+        <span
+          className="pointer-events-none absolute inset-0 overflow-hidden"
+          aria-hidden="true"
+        >
+          <span
+            key={resolvedKey}
+            className={cn(
+              'icpc-sweep absolute inset-y-0 w-[40%]',
+              solved
+                ? 'bg-gradient-to-r from-transparent via-emerald-300/25 to-transparent'
+                : 'bg-gradient-to-r from-transparent via-red-400/15 to-transparent',
+            )}
+          />
+        </span>
+      )}
       <span className="flex justify-center">
         {medal ? (
           <span
-            className="flex aspect-square h-[1.6em] items-center justify-center rounded-full font-bold text-[#0b0d12]"
+            className="icpc-medal flex aspect-square h-[1.6em] items-center justify-center rounded-full font-bold text-[#1a1408] shadow-[inset_0_-0.12em_0_rgba(0,0,0,0.25)]"
             style={{ background: MEDAL_STYLE[medal].disc }}
           >
             {rank}
@@ -848,6 +913,16 @@ const Row = memo(function Row({
   );
 });
 
+/** Where each spark of a solve flies, in ems from the cell's centre. */
+const SPARKS = Array.from({ length: 10 }, (_, i) => {
+  const angle = (i / 10) * Math.PI * 2 + 0.3;
+  const reach = 1.6 + (i % 3) * 0.45;
+  return {
+    '--dx': `${(Math.cos(angle) * reach).toFixed(2)}em`,
+    '--dy': `${(Math.sin(angle) * reach).toFixed(2)}em`,
+  } as CSSProperties;
+});
+
 function Cell({
   cell,
   armed,
@@ -858,25 +933,38 @@ function Cell({
   flashKey: number | null;
 }) {
   const base =
-    'flex h-[82%] flex-col items-center justify-center rounded-[0.3em] font-mono leading-none tabular-nums';
+    'relative flex h-[82%] flex-col items-center justify-center rounded-[0.3em] font-mono leading-none tabular-nums';
   if (!cell) return <span className={cn(base, 'bg-white/[0.03]')} />;
-  const flash = flashKey !== null ? 'icpc-flip' : undefined;
   if (cell.solved) {
     return (
       <span
         key={flashKey ?? 'solved'}
         className={cn(
           base,
-          flash,
+          flashKey !== null && 'icpc-flip',
           cell.first_solve
-            ? 'bg-emerald-300 text-emerald-950 ring-2 ring-emerald-100'
-            : 'bg-emerald-500 text-emerald-950',
+            ? 'bg-gradient-to-br from-emerald-200 to-emerald-400 text-emerald-950 ring-2 ring-emerald-100'
+            : 'bg-gradient-to-br from-emerald-400 to-emerald-600 text-emerald-950',
         )}
       >
         <span className="text-[0.85em] font-bold">
           {cell.attempts > 0 ? `+${cell.attempts}` : '+'}
         </span>
         <span className="mt-[0.15em] text-[0.6em] opacity-80">{cell.time}</span>
+        {flashKey !== null && (
+          <span
+            className="pointer-events-none absolute inset-0"
+            aria-hidden="true"
+          >
+            {SPARKS.map((style, i) => (
+              <span
+                key={i}
+                className="icpc-spark absolute left-1/2 top-1/2 h-[0.32em] w-[0.32em] rounded-full bg-emerald-200"
+                style={style}
+              />
+            ))}
+          </span>
+        )}
       </span>
     );
   }
@@ -885,7 +973,7 @@ function Cell({
       <span
         className={cn(
           base,
-          'bg-amber-400 text-amber-950',
+          'icpc-pending overflow-hidden bg-amber-400 text-amber-950',
           armed && 'icpc-armed ring-[0.15em] ring-white',
         )}
       >
@@ -899,10 +987,60 @@ function Cell({
   return (
     <span
       key={flashKey ?? 'failed'}
-      className={cn(base, flash, 'bg-red-500/75 text-white')}
+      className={cn(
+        base,
+        flashKey !== null && 'icpc-shake',
+        'bg-gradient-to-br from-red-500 to-red-700 text-white',
+      )}
     >
       <span className="text-[0.85em] font-bold">-{cell.attempts}</span>
     </span>
+  );
+}
+
+/** A deterministic scatter in [0, 1): the same confetti every time. */
+const scatter = (n: number) => {
+  const x = Math.sin(n * 12.9898) * 43758.5453;
+  return x - Math.floor(x);
+};
+
+const CONFETTI_COLORS = [
+  '#F2C94C',
+  '#7DD3FC',
+  '#6EE7B7',
+  '#F9A8D4',
+  '#FFFFFF',
+  '#C4B5FD',
+];
+
+/** Confetti falling once over the stage, for the moments that earn it. */
+function Confetti({ pieces }: { pieces: number }) {
+  const items = useMemo(
+    () =>
+      Array.from({ length: pieces }, (_, i) => ({
+        left: `${(scatter(i + 1) * 100).toFixed(2)}%`,
+        '--delay': `${(scatter(i + 101) * 0.9).toFixed(2)}s`,
+        '--dur': `${(2.6 + scatter(i + 201) * 1.8).toFixed(2)}s`,
+        '--drift': `${((scatter(i + 301) - 0.5) * 18).toFixed(1)}cqw`,
+        '--spin': `${Math.round(360 + scatter(i + 401) * 720)}deg`,
+        background: CONFETTI_COLORS[i % CONFETTI_COLORS.length],
+        width: `${(0.5 + scatter(i + 501) * 0.6).toFixed(2)}cqw`,
+      })),
+    [pieces],
+  );
+  return (
+    <div
+      className="icpc-confetti pointer-events-none absolute inset-0 z-[5] overflow-hidden"
+      aria-hidden="true"
+    >
+      {items.map((style, i) => (
+        <span
+          key={i}
+          className="icpc-confetti-piece absolute top-[-4cqh] aspect-[1/2.2] rounded-[0.1cqw]"
+          style={style as CSSProperties}
+        />
+      ))}
+    </div>
   );
 }
 
@@ -932,32 +1070,54 @@ function AwardCard({
       : medal
         ? t(`icpc.results.award.${medal}`)
         : t('icpc.results.award.firstSolve');
+  const champion = rank === 1;
+  const glow = medal ? MEDAL_STYLE[medal].glow : 'rgba(110, 231, 183, 0.45)';
   return (
-    <div className="absolute inset-0 z-[5] flex items-center justify-center bg-black/55 backdrop-blur-[2px]">
-      <div className="icpc-award flex w-[min(80cqw,62rem)] flex-col items-center gap-[2.2cqh] rounded-[2cqh] bg-[#11151d] px-[4cqw] py-[5cqh] text-center shadow-[0_2cqh_8cqh_rgba(0,0,0,0.6)] ring-1 ring-white/10">
+    <div className="absolute inset-0 z-[5] flex items-center justify-center bg-black/60 backdrop-blur-[3px]">
+      {(champion || medal === 'gold') && (
+        <Confetti pieces={champion ? 140 : 70} />
+      )}
+      <div
+        className="icpc-award relative z-[6] flex w-[min(80cqw,62rem)] flex-col items-center gap-[2.2cqh] overflow-hidden rounded-[2.4cqh] bg-[#0f141c]/95 px-[4cqw] py-[5cqh] text-center ring-1 ring-white/10"
+        style={{
+          boxShadow: `0 0 0 1px ${glow}, 0 2cqh 10cqh rgba(0,0,0,0.65), 0 0 14cqh ${glow}`,
+        }}
+      >
+        <span
+          className="icpc-rays pointer-events-none absolute left-1/2 top-[13cqh] aspect-square w-[70cqh] -translate-x-1/2 -translate-y-1/2"
+          style={{
+            background: `repeating-conic-gradient(from 0deg, ${glow} 0deg 6deg, transparent 6deg 18deg)`,
+          }}
+          aria-hidden="true"
+        />
         {medal ? (
           <span
-            className="flex aspect-square h-[12cqh] items-center justify-center rounded-full text-[5cqh] font-black text-[#0b0d12] shadow-[inset_0_-0.6cqh_0_rgba(0,0,0,0.18)]"
+            className="icpc-medal relative flex aspect-square h-[13cqh] items-center justify-center rounded-full text-[5.4cqh] font-black text-[#1a1408] shadow-[inset_0_-0.7cqh_0_rgba(0,0,0,0.22),0_1cqh_4cqh_rgba(0,0,0,0.5)]"
             style={{ background: MEDAL_STYLE[medal].disc }}
             aria-hidden="true"
           >
-            {rank}
+            {champion ? <Trophy /> : rank}
           </span>
         ) : (
           <span
-            className="flex aspect-square h-[10cqh] items-center justify-center rounded-full bg-emerald-300 text-[4.5cqh] font-black text-emerald-950"
+            className="relative flex aspect-square h-[11cqh] items-center justify-center rounded-full bg-gradient-to-br from-emerald-200 to-emerald-400 text-[4cqh] font-black text-emerald-950 shadow-[0_1cqh_4cqh_rgba(0,0,0,0.5)]"
             aria-hidden="true"
           >
             {t('icpc.results.award.firstBadge')}
           </span>
         )}
-        <p className="text-[clamp(14px,1.8cqw,30px)] font-semibold uppercase tracking-[0.3em] text-sky-300">
+        <p
+          className={cn(
+            'relative text-[clamp(14px,1.8cqw,30px)] font-semibold uppercase tracking-[0.3em]',
+            champion ? 'icpc-shimmer' : 'text-sky-300',
+          )}
+        >
           {heading}
         </p>
-        <h2 className="max-w-full break-words text-[clamp(28px,5cqw,84px)] font-black leading-[1.05]">
+        <h2 className="relative max-w-full break-words text-[clamp(28px,5cqw,84px)] font-black leading-[1.05]">
           {data.teams[team].display_name}
         </h2>
-        <p className="text-[clamp(14px,1.6cqw,28px)] text-white/70">
+        <p className="relative text-[clamp(14px,1.6cqw,28px)] text-white/70">
           {t('icpc.results.award.summary', {
             rank,
             solved: score.solved,
@@ -965,12 +1125,26 @@ function AwardCard({
           })}
         </p>
         {firsts.length > 0 && (
-          <p className="rounded-full bg-emerald-400/15 px-5 py-1.5 text-[clamp(13px,1.4cqw,24px)] font-semibold text-emerald-200">
+          <p className="relative rounded-full bg-emerald-400/15 px-5 py-1.5 text-[clamp(13px,1.4cqw,24px)] font-semibold text-emerald-200">
             {t('icpc.results.award.firstTo', { labels: list(firsts) })}
           </p>
         )}
       </div>
     </div>
+  );
+}
+
+/** The champion's cup, drawn in the medal's own colour. */
+function Trophy() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className="h-[58%] w-[58%]"
+      fill="currentColor"
+      aria-hidden="true"
+    >
+      <path d="M7 3h10v2h3v2.5A4.5 4.5 0 0 1 16.3 12a5.5 5.5 0 0 1-3.3 2.9V17h2.5a1.5 1.5 0 0 1 1.5 1.5V21H7v-2.5A1.5 1.5 0 0 1 8.5 17H11v-2.1A5.5 5.5 0 0 1 7.7 12 4.5 4.5 0 0 1 4 7.5V5h3V3Zm10 4v3.2A2.5 2.5 0 0 0 18 7.5V7h-1ZM6 7v.5a2.5 2.5 0 0 0 1 2.7V7H6Z" />
+    </svg>
   );
 }
 
@@ -1249,9 +1423,6 @@ export function ShortcutHelp({ onClose }: { onClose: () => void }) {
             </div>
           ))}
         </dl>
-        <p className="mt-4 text-xs text-white/50">
-          {t('icpc.results.keys.clicker')}
-        </p>
       </div>
     </div>
   );

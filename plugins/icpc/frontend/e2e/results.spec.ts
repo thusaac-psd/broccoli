@@ -22,7 +22,7 @@ for (const theme of ['light', 'dark']) {
 test('each press reveals one result, never one ahead', async ({ page }) => {
   await mockApi(page, 'admin', { plugins: ['icpc'], contestType: 'icpc' });
   await page.goto(PAGE);
-  await expect(page.getByText('2 results to reveal for 2 teams')).toBeVisible();
+  await expect(page.getByText('2 pending')).toBeVisible();
   await page.getByRole('button', { name: 'Present on this screen' }).click();
 
   const stage = page.getByRole('application', { name: 'Results presentation' });
@@ -33,9 +33,7 @@ test('each press reveals one result, never one ahead', async ({ page }) => {
   await page.keyboard.press('ArrowRight'); // open Carol's pending cell
   await expect(stage.getByText(/Carol solves B/)).toHaveCount(0);
   await page.keyboard.press('PageDown'); // show it
-  await expect(
-    stage.getByText('Carol solves B and climbs 1 place to #2'),
-  ).toBeVisible();
+  await expect(stage.getByText('Carol solves B, up 1 to #2')).toBeVisible();
 
   // Back undoes the result.
   await page.keyboard.press('ArrowLeft');
@@ -96,17 +94,15 @@ test('the audience screen follows the presenter view', async ({
   });
   await expect(page.getByText('Audience screen connected')).toBeVisible();
   // The presenter sees the next result before the audience does.
-  await expect(page.getByText('Carol: open B')).toBeVisible();
-  await expect(page.getByText('Carol solves B and rises to #2')).toBeVisible();
+  await expect(page.getByText('Carol · open B')).toBeVisible();
+  await expect(page.getByText('Carol solves B → #2')).toBeVisible();
   await expect(screen.getByText(/Carol solves B/)).toHaveCount(0);
   // The audience screen shows no controls.
   await expect(screen.getByRole('toolbar')).toHaveCount(0);
 
   await page.keyboard.press('ArrowRight');
   await page.keyboard.press('ArrowRight');
-  await expect(
-    screen.getByText('Carol solves B and climbs 1 place to #2'),
-  ).toBeVisible();
+  await expect(screen.getByText('Carol solves B, up 1 to #2')).toBeVisible();
   // A clicker aimed at the audience screen drives the show too.
   await audience.keyboard.press('ArrowLeft');
   await expect(screen.getByText(/Carol solves B/)).toHaveCount(0);
@@ -116,7 +112,7 @@ test('a contestant cannot open the presentation', async ({ page }) => {
   await mockApi(page, 'contestant', { plugins: ['icpc'], contestType: 'icpc' });
   await page.goto(PAGE);
   await expect(
-    page.getByText('Only contest organizers can present results.'),
+    page.getByText('Only organizers can present results.'),
   ).toBeVisible();
 });
 
@@ -131,7 +127,7 @@ test('a running contest says when its results can be presented', async ({
     }),
   );
   await page.goto(PAGE);
-  await expect(page.getByText('The contest is still running')).toBeVisible();
+  await expect(page.getByText('Contest still running')).toBeVisible();
   await expect(
     page.getByRole('button', { name: 'Present on this screen' }),
   ).toHaveCount(0);
