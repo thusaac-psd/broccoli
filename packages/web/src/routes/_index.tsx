@@ -3,9 +3,9 @@ import { useAuth } from '@broccoli/web-sdk/auth';
 import { useQueryState } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { QueryErrorState, QueryLoading } from '@broccoli/web-sdk/ui';
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Trophy } from 'lucide-react';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Navigate } from 'react-router';
 
 import { ListSkeleton } from '@/components/ListSkeleton';
@@ -17,40 +17,48 @@ import { type RouteHandle } from '@/lib/route-title';
 /** The home page is the app itself: the tab shows just its name. */
 export const handle: RouteHandle = {};
 
+const CONTESTS_PER_PAGE = 20;
+
 export default function Index() {
   const { t } = useTranslation();
   const { user, isLoading: sessionLoading } = useAuth();
   const apiClient = useApiClient();
   const { contestId, setContest } = useContest();
 
+  // The contests a contestant may enter, a page at a time from the server.
+  const [page, setPage] = useState(1);
   const contestsQuery = useQuery({
-    queryKey: ['dashboard-contests'],
+    queryKey: ['dashboard-contests', page],
     enabled: !!user,
+    placeholderData: keepPreviousData,
     queryFn: async () => {
       const { data, error } = await apiClient.GET('/contests', {
         params: {
           query: {
-            page: 1,
-            per_page: 100,
+            page,
+            per_page: CONTESTS_PER_PAGE,
             sort_by: 'start_time',
             sort_order: 'desc',
           },
         },
       });
       if (error) throw error;
-      return data.data;
+      return data;
     },
   });
 
   const list = useQueryState(
     contestsQuery,
-    (contests) => contests.length === 0,
+    (result) => result.pagination.total === 0,
   );
-  const contests = list.status === 'data' ? list.data : undefined;
+  const contestPage = list.status === 'data' ? list.data : undefined;
 
   // FIX: check permissions instead of roles
   const isAdmin = !!user?.roles.includes('admin');
-  const onlyContest = !isAdmin && contests?.length === 1 ? contests[0] : null;
+  const onlyContest =
+    !isAdmin && contestPage?.pagination.total === 1
+      ? contestPage.data[0]
+      : null;
 
   // Remember the only contest, so the sidebar keeps showing it.
   useEffect(() => {
@@ -102,7 +110,7 @@ export default function Index() {
     );
   }
 
-  if (!contests) {
+  if (!contestPage) {
     return (
       <div className="flex flex-col items-center justify-center min-h-[60vh] text-center px-4">
         <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-muted mb-6">
@@ -123,7 +131,12 @@ export default function Index() {
   // sidebar links here for exactly that purpose).
   return (
     <div className="flex flex-col gap-6 p-6 max-w-2xl mx-auto">
-      <ContestSelector contests={contests} />
+      <ContestSelector
+        contests={contestPage.data}
+        pagination={contestPage.pagination}
+        onPageChange={setPage}
+        loading={contestsQuery.isFetching}
+      />
     </div>
   );
 }
