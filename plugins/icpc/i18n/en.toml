@@ -4,9 +4,9 @@
 'icpc.scoreboard.phase.before' = 'Not started'
 'icpc.scoreboard.phase.during' = 'In progress'
 'icpc.scoreboard.phase.after' = 'Finished'
-'icpc.scoreboard.liveOverFreeze' = 'Contestants see the board frozen since {since}. This view and its CSV export show live results: do not show them to contestants.'
+'icpc.scoreboard.liveOverFreeze' = 'Live results, not for projecting. Contestants see the board frozen since {since}.'
 'icpc.scoreboard.frozen' = 'Frozen'
-'icpc.scoreboard.frozenHint' = 'Submissions made during the freeze show as ? on every row, yours too. Your own verdicts are on your submissions page.'
+'icpc.scoreboard.frozenHint' = 'Board frozen. Your own results are in Submissions.'
 'icpc.scoreboard.reveal' = 'Reveal final board'
 'icpc.scoreboard.revealConfirm' = 'Reveal the final standings to everyone? This cannot be undone.'
 'icpc.scoreboard.revealFailed' = 'Reveal failed — try again'
@@ -32,7 +32,7 @@
 # IcpcContestInfo
 'icpc.contestInfo.loadFailed' = 'Could not load the ICPC rules of this contest.'
 'icpc.contestInfo.title' = 'ACM-ICPC Style'
-'icpc.contestInfo.description' = 'Ranked by problems solved, then total time penalty. Each wrong submission adds {penalty_minutes} minutes of penalty.'
+'icpc.contestInfo.description' = 'Ranked by problems solved, then penalty time. Each wrong submission adds {penalty_minutes} min.'
 'icpc.contestInfo.ceCount' = 'Compilation errors count as attempts.'
 'icpc.contestInfo.ceNoCount' = 'Compilation errors do not count as attempts.'
 'icpc.contestInfo.penaltyPerAttempt' = '{penalty_minutes} min/attempt'
@@ -45,7 +45,7 @@
 'icpc.scoreboard.table' = 'Standings'
 
 # Judge error codes (a judgement records them as `icpc.<CODE>`)
-'icpc.apiError.NO_TEST_CASES' = 'This problem has no test cases, so it cannot be judged. Ask the contest staff to add them.'
+'icpc.apiError.NO_TEST_CASES' = 'This problem has no test cases yet. Ask the contest staff.'
 'icpc.apiError.REVEAL_BEFORE_END' = 'The board can be revealed only after the contest ends.'
 'icpc.apiError.NO_FREEZE_TO_REVEAL' = 'This contest has no scoreboard freeze to reveal.'
 'icpc.apiError.INVALID_PATH_PARAMETER' = 'This link is not valid.'
