@@ -853,6 +853,8 @@
 'admin.testCases.bulkDeleteTitle' = "删除 {count} 个测试点？"
 'admin.testCases.bulkDeleteAction' = "删除 {count} 个测试点"
 'admin.testCases.bulkDeleted' = "已删除 {count} 个测试点。"
+'admin.testCases.search' = "按标签或描述搜索"
+'admin.testCases.noMatch' = "没有匹配“{query}”的测试点。"
 'admin.testCases.loadFailed' = "无法加载测试点。"
 'admin.testCases.create' = "创建测试点"
 'admin.testCases.createDesc' = "为此题目添加一个新测试点。"
