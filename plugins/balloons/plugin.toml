@@ -1,6 +1,6 @@
 name = "balloons"
 version = "0.1.0"
-description = "Balloon delivery for onsite contests: a runner queue routed by seat"
+description = "Balloon delivery for onsite contests, routed by seat"
 
 [translations]
 en = "i18n/en.toml"
@@ -19,6 +19,18 @@ permissions = ["logger", "sql", "config:read"]
 method = "GET"
 path = "/api/plugins/balloons/contests/{contest_id}/board"
 handler = "api_board"
+permission = "contest:assist"
+
+[[server.routes]]
+method = "GET"
+path = "/api/plugins/balloons/contests/{contest_id}/teams"
+handler = "api_teams"
+permission = "contest:assist"
+
+[[server.routes]]
+method = "GET"
+path = "/api/plugins/balloons/contests/{contest_id}/balloons"
+handler = "api_lines"
 permission = "contest:assist"
 
 [[server.routes]]
@@ -66,19 +78,19 @@ permission = "contest:manage"
 # -- Configuration --
 [config.balloons]
 title = "Balloons"
-description = "Hand out a balloon for every problem a contestant solves"
+description = "A balloon for every problem a contestant solves"
 scopes = ["contest"]
 
 [config.balloons.properties.enabled]
 type = "boolean"
 title = "Use balloons"
-description = "Show the balloon queue to runners for this contest."
+description = "Show the balloon queue to runners."
 default = false
 
 [config.balloons.properties.hold_last_minutes]
 type = "integer"
-title = "Hold balloons in the last minutes"
-description = "Balloons for solves this close to the end wait until the contest ends, so the room cannot read the frozen scoreboard off them. Set to 0 to deliver every balloon straight away."
+title = "Hold balloons in the last"
+description = "Balloons for later solves wait until the contest ends. Match the scoreboard freeze."
 default = 0
 min = 0
 max = 600

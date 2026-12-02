@@ -28,91 +28,101 @@ to each runner's account.
 ### Turn on balloons
 
 Open the contest, then **Balloons** in the contest sidebar, then the **Setup**
-tab. Switch on **Use balloons**. Until you do, runners do not see the page.
+tab. Switch on **Use balloons** and save. Until you do, runners do not see the
+page.
 
 **Hold balloons in the last** keeps balloons for late solves back until the
 contest ends. Set it to the length of your scoreboard freeze, so nobody reads
-the frozen standings off the balloons going round the room. Held balloons show
-on the queue as **On hold** and move into the queue by themselves when the
-contest ends. Leave it at 0 to send every balloon out straight away.
+the frozen standings off the balloons going round the room. Held balloons move
+into the queue by themselves when the contest ends. Leave it at 0 to send every
+balloon out straight away.
 
 ### Give every problem a color
 
-Under **Balloon colors**, pick each problem's color from the palette. Palette
-colors are named in each runner's own language, so a runner reads Red or 红色
-instead of a color code. For a color the palette does not have, pick **Other
-color** and give it a short name.
+Under **Colors**, tap each problem's dot and pick its color. Palette colors are
+named in each runner's own language, so a runner reads Red or 红色 instead of a
+color code. For a color the palette does not have, pick **Other color** and
+give it a short name. **Fill missing colors** gives every problem without one a
+color no other problem uses.
 
-If two problems share a color, the page warns you, because runners would then
+If two problems share a color, the page says so, because runners would then
 tell those balloons apart by the problem letter alone. **Print color sheet**
 gives you a one page list of problems and colors to tape up at the balloon desk.
 
 ### Seat the contestants
 
-Runners find a team by its seat, so every card leads with it. The **Seats**
-part of Setup shows how many contestants have a seat. Use **Open
-participants** to set them, one by one or all at once from the venue's seat
-plan, as [Accounts and sign-up](../running-contests/accounts.md#seating-contestants)
-explains. A team with no seat still gets its balloons, and its card shows the
-team name instead.
+Runners find a team by its seat, so every row leads with it. The **Seats** box
+in Setup shows how many contestants have a seat and names a few who do not.
+**Set seats** opens the participants, where you set them one by one or all at
+once from the venue's seat plan, as
+[Accounts and sign-up](../running-contests/accounts.md#seating-contestants)
+explains. A team with no seat still gets its balloons, and its row shows
+**No seat**.
 
 ## Run balloons
 
 Open **Balloons** in the contest sidebar. The number next to it is how many
-balloons are waiting.
+balloons are waiting. If you cover one room, pick it at the top right. The page
+remembers your choice.
 
 ### Take balloons from the queue
 
-The **Queue** tab shows one card per team, the team that has waited longest
-first. A card shows the seat in large type, the room, the team, the balloons it
-is owed and how long it has waited. The wait turns amber after 5 minutes and red
-after 10. **Already has** lists the balloons the team was given before, so you
+The **Queue** tab lists one row per team, the team that has waited longest
+first. Each row shows the seat in large type, the team, the balloons it is
+owed, and how long it has waited, in amber after 5 minutes and red after 10.
+Small dots after a check mark are the balloons the team already has, so you
 can check you are bringing the right ones.
 
-If you cover one room, pick it under **Room**. The page remembers your choice.
+Tick every team you can carry in one trip, then tap **Take** in the bar at the
+bottom. The balloons become yours and the page opens **Mine**. If another
+runner took one a moment before you, the page tells you who.
 
-When many teams are waiting, a search box appears above the cards. Type a
-seat, a team name or a username to find one team. Each list shows 12 cards at
-a time, and **Show more** brings up the next ones.
-
-Tap **Take** on a card. The card moves to your **Mine** tab and no other runner
-can take it. If someone took it a moment before you, the page tells you who.
+Type a seat, a team name or a username in the search box to find one team.
+Long lists show 20 rows a page, with the pager under the list.
 
 ### Fetch and deliver
 
-**Mine** lists what you carry, sorted room by room and seat by seat in the order
-you walk them. At the top, **Pick up at the desk** counts how many balloons of
-each color to collect, so you make one trip to the desk.
+**Mine** lists what you carry, room by room and seat by seat, in the order you
+walk them. **Pick up** at the top counts how many balloons of each color to
+collect, so you make one trip to the desk.
 
-At the team's desk, tap **Delivered**. If you tapped it by mistake, tap **Undo**
-on the message that appears. If you cannot deliver a balloon, tap **Give back**
-and it returns to the queue for someone else.
+At the team's desk, tap the green check (**Delivered**). If you tapped it by
+mistake, tap **Undo** on the message that appears. If you cannot deliver a
+balloon, tap the arrow (**Give back**) and it returns to the queue.
 
 ### First solves
 
-When a team is the first to solve a problem, its card has a gold border and a
-star, with the line **First to solve**. Tell the desk, since many contests mark
-first solves with a special balloon or an announcement.
+When a team is the first to solve a problem, its row has a gold edge and a
+star on that balloon. Tell the desk, since many contests mark first solves
+with a special balloon or an announcement.
+
+### Balloons on hold
+
+During the hold window, the Queue tab shows **Waiting** and **On hold**. On
+hold lists the balloons for late solves. You cannot take them yet; they join
+the queue when the contest ends.
 
 ### Balloons to fetch back
 
 Sometimes a judge rejudges a problem and a solve no longer counts. If a runner
-already took or delivered that balloon, it appears under **Balloons to fetch
-back** with the name of whoever last had it. Collect it from the team, then tap
-**Fetched back**. A balloon nobody had taken yet leaves the queue by itself.
+already took or delivered that balloon, a **Fetch back** tab appears with a
+red count, listing each balloon and whoever last had it. Collect it from the
+team, then tap **Fetched back**. A balloon nobody had taken yet leaves the
+queue by itself.
 
 ## At the balloon desk
 
-The **Desk** tab is for the volunteer at the desk.
+The **Desk** tab is for the volunteer at the desk. Switch between **Out** and
+**Delivered** at the top, and search by seat, team or runner.
 
-**Out with runners** lists every runner carrying balloons and for how long. A
-runner out for 10 minutes or more is highlighted so you can check on them. For
-any balloon you can **Put back in the queue**, when the runner is not coming
-back with it, or **Mark delivered**, when the team already has it and the runner
-forgot to tap Delivered.
+**Out** lists every balloon a runner is carrying, the longest out first, with
+the runner and the minutes out. A balloon out for 10 minutes or more is
+highlighted so you can check on the runner. For any balloon you can **Put back
+in queue**, when the runner is not coming back with it, or **Mark delivered**,
+when the team already has it and the runner forgot to tap Delivered.
 
-**Delivered** lists recent deliveries with who delivered them and when. Use
-**Undo** there to correct a wrong tap.
+**Delivered** lists every delivery, newest first, with who delivered it and
+when. Use **Undo** there to correct a wrong tap.
 
 ## Questions volunteers ask
 
@@ -125,5 +135,5 @@ case it is under **On hold**.
 owed, and during the hold window the late ones stay back with the rest of the
 frozen results.
 
-**Two runners tapped Take at the same time.** Only one of them gets the card.
-The other sees who took it.
+**Two runners tapped Take at the same time.** Only one of them gets the
+balloon. The other sees who took it.

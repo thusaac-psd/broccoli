@@ -13,6 +13,8 @@ broccoli_server_sdk::refusal_codes! {
         InvalidColor = "INVALID_COLOR",
         /// A color name is longer than a runner can read at a glance.
         ColorNameTooLong = "COLOR_NAME_TOO_LONG",
+        /// A list was asked for a view it does not have.
+        InvalidView = "INVALID_VIEW",
     }
 }
 

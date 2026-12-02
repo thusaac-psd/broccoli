@@ -47,8 +47,8 @@ export function BalloonDot({
       className={cn(
         'inline-flex shrink-0 items-center justify-center rounded-full font-bold leading-none',
         size === 'sm' && 'h-4 w-4 text-[9px]',
-        size === 'md' && 'h-8 w-8 text-sm',
-        size === 'lg' && 'h-11 w-11 text-lg',
+        size === 'md' && 'h-7 w-7 text-xs',
+        size === 'lg' && 'h-9 w-9 text-sm',
         !color &&
           'border-2 border-dashed border-muted-foreground/50 text-muted-foreground',
         color && light && 'border border-foreground/25 text-neutral-900',

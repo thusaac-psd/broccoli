@@ -25,6 +25,7 @@ import {
   DialogTitle,
   Input,
   Label,
+  PaginatedList,
   QueryErrorState,
   QueryView,
   Tabs,
@@ -1072,8 +1073,8 @@ function BulkImportTab({
 
 // -- CSV Roster Tab --
 
-/** Rows a roster table renders before "Show more": a 10,000-row file stays fast. */
-const ROSTER_ROWS_STEP = 100;
+/** Rows a roster table shows per page: a 10,000-row file stays fast. */
+const ROSTER_PAGE_SIZE = 50;
 
 /** Roster rows with a note each: a skipped row's reason, or none. */
 function RosterRowsTable({
@@ -1084,56 +1085,45 @@ function RosterRowsTable({
   rows: (RosterEntry & { note?: string })[];
 }) {
   const { t } = useTranslation();
-  const [shown, setShown] = useState(ROSTER_ROWS_STEP);
   if (rows.length === 0) return null;
-  const hidden = rows.length - shown;
   return (
     <div className="rounded-md border overflow-hidden">
       <div className="px-3 py-2 border-b bg-muted/40 text-sm font-medium">
         {title}
       </div>
-      <div className="max-h-60 overflow-y-auto">
-        <table className="w-full text-sm">
-          <thead>
-            <tr className="border-b bg-muted/20">
-              <th className="px-3 py-2 text-left font-medium text-foreground/80">
-                {t('admin.csvEnroll.row')}
-              </th>
-              <th className="px-3 py-2 text-left font-medium text-foreground/80">
-                {t('auth.username')}
-              </th>
-              <th className="px-3 py-2 text-left font-medium text-foreground/80">
-                {t('admin.csvEnroll.note')}
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.slice(0, shown).map((entry) => (
-              <tr key={entry.row} className="border-b last:border-0">
-                <td className="px-3 py-2 tabular-nums">{entry.row}</td>
-                <td className="px-3 py-2">{entry.username}</td>
-                <td className="px-3 py-2 text-muted-foreground">
-                  {entry.note}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        {hidden > 0 && (
-          <div className="border-t p-2">
-            <Button
-              variant="ghost"
-              size="sm"
-              className="w-full"
-              onClick={() => setShown((n) => n + ROSTER_ROWS_STEP)}
-            >
-              {t('admin.csvEnroll.showMoreRows', {
-                count: Math.min(hidden, ROSTER_ROWS_STEP),
-                total: hidden,
-              })}
-            </Button>
-          </div>
-        )}
+      <div className="px-2 pb-1">
+        <PaginatedList items={rows} pageSize={ROSTER_PAGE_SIZE}>
+          {(page) => (
+            <div className="max-h-60 overflow-y-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b bg-muted/20">
+                    <th className="px-3 py-2 text-left font-medium text-foreground/80">
+                      {t('admin.csvEnroll.row')}
+                    </th>
+                    <th className="px-3 py-2 text-left font-medium text-foreground/80">
+                      {t('auth.username')}
+                    </th>
+                    <th className="px-3 py-2 text-left font-medium text-foreground/80">
+                      {t('admin.csvEnroll.note')}
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {page.map((entry) => (
+                    <tr key={entry.row} className="border-b last:border-0">
+                      <td className="px-3 py-2 tabular-nums">{entry.row}</td>
+                      <td className="px-3 py-2">{entry.username}</td>
+                      <td className="px-3 py-2 text-muted-foreground">
+                        {entry.note}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </PaginatedList>
       </div>
     </div>
   );

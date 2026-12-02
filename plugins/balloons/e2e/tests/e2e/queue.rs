@@ -119,13 +119,51 @@ fn item(user: i32, problem: i32) -> Value {
     json!({ "items": [{ "user_id": user, "problem_id": problem }] })
 }
 
-fn balloon(board: &Value, user: i32, problem: i32) -> Option<Value> {
-    board["active"]
-        .as_array()
-        .expect("active")
-        .iter()
+/// Every balloon `token` can see, each with its team, from the board's lists.
+async fn everything(app: &E2eTestApp, c: &Contest, token: &str) -> Vec<Value> {
+    let mut out = Vec::new();
+    for view in ["queue", "held", "mine"] {
+        let page = list(app, c, token, &format!("teams?view={view}")).await;
+        for card in page["data"].as_array().expect("data") {
+            for b in card["balloons"].as_array().expect("balloons") {
+                let mut b = b.clone();
+                b["team"] = card["team"].clone();
+                b["has"] = card["has"].clone();
+                out.push(b);
+            }
+        }
+    }
+    for view in ["out", "fetch", "delivered"] {
+        let page = list(app, c, token, &format!("balloons?view={view}")).await;
+        out.extend(page["data"].as_array().expect("data").iter().cloned());
+    }
+    out
+}
+
+async fn list(app: &E2eTestApp, c: &Contest, token: &str, path: &str) -> Value {
+    let size = if path.contains("per_page") {
+        ""
+    } else {
+        "&per_page=100"
+    };
+    let res = app
+        .get_with_token(&format!("{BALLOONS}/{}/{path}{size}", c.id), token)
+        .await;
+    assert_eq!(res.status, 200, "{path}: {}", res.text);
+    res.body
+}
+
+async fn balloon(
+    app: &E2eTestApp,
+    c: &Contest,
+    token: &str,
+    user: i32,
+    problem: i32,
+) -> Option<Value> {
+    everything(app, c, token)
+        .await
+        .into_iter()
         .find(|b| b["user_id"] == user && b["problem_id"] == problem)
-        .cloned()
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -151,12 +189,26 @@ async fn a_balloon_goes_from_solve_to_desk_and_back_after_a_rejudge() {
     solve(&app, &c, &second, a).await;
 
     let b = board(&app, &c, &runner).await;
-    let one = balloon(&b, first_id, a).expect("first solve has a balloon");
-    assert_eq!(one["state"], "waiting", "{b}");
-    assert_eq!(one["first_solve"], true, "{b}");
-    let two = balloon(&b, second_id, a).expect("second solve has a balloon");
-    assert_eq!(two["first_solve"], false, "{b}");
-    assert_eq!(b["teams"][first_id.to_string()]["seat"], "A1", "{b}");
+    assert_eq!(b["counts"]["waiting"], 2, "{b}");
+    assert_eq!(b["counts"]["waiting_teams"], 2, "{b}");
+    let one = balloon(&app, &c, &runner, first_id, a)
+        .await
+        .expect("first solve has a balloon");
+    assert_eq!(one["state"], "waiting", "{one}");
+    assert_eq!(one["first_solve"], true, "{one}");
+    assert_eq!(one["team"]["seat"], "A1", "{one}");
+    let two = balloon(&app, &c, &runner, second_id, a)
+        .await
+        .expect("second solve has a balloon");
+    assert_eq!(two["first_solve"], false, "{two}");
+    let found = list(&app, &c, &runner, "teams?view=queue&q=a2").await;
+    assert_eq!(
+        found["pagination"]["total"], 1,
+        "a search finds one seat: {found}"
+    );
+    assert_eq!(found["data"][0]["user_id"], second_id, "{found}");
+    let paged = list(&app, &c, &runner, "teams?view=queue&page=2&per_page=1").await;
+    assert_eq!(paged["pagination"]["total_pages"], 2, "{paged}");
 
     let won = act(&app, &c, &runner, "claim", item(first_id, a)).await;
     assert_eq!(won[0]["state"], "claimed");
@@ -169,23 +221,37 @@ async fn a_balloon_goes_from_solve_to_desk_and_back_after_a_rejudge() {
     let done = act(&app, &c, &runner, "deliver", item(first_id, a)).await;
     assert_eq!(done[0]["state"], "delivered");
     let b = board(&app, &c, &runner).await;
-    assert_eq!(b["delivered_count"], 1, "{b}");
-    assert_eq!(b["delivered_by_team"][first_id.to_string()], json!([a]));
+    assert_eq!(b["counts"]["delivered"], 1, "{b}");
+    let desk = list(&app, &c, &other, "balloons?view=delivered&q=flow_runner").await;
+    assert_eq!(
+        desk["data"][0]["user_id"], first_id,
+        "the desk finds it by runner: {desk}"
+    );
 
     set_verdict(&app, solved, "WrongAnswer").await;
-    let b = board(&app, &c, &runner).await;
-    let gone = balloon(&b, first_id, a).expect("a delivered balloon to fetch back");
-    assert_eq!(gone["state"], "revoked", "{b}");
+    let gone = balloon(&app, &c, &runner, first_id, a)
+        .await
+        .expect("a delivered balloon to fetch back");
+    assert_eq!(gone["state"], "revoked", "{gone}");
+    assert_eq!(board(&app, &c, &runner).await["counts"]["fetch"], 1);
+    let next = balloon(&app, &c, &runner, second_id, a)
+        .await
+        .expect("still owed");
     assert_eq!(
-        balloon(&b, second_id, a).expect("still owed")["first_solve"],
-        true,
-        "the next solve becomes the first: {b}"
+        next["first_solve"], true,
+        "the next solve becomes the first: {next}"
     );
 
     act(&app, &c, &runner, "retrieved", item(first_id, a)).await;
+    assert!(balloon(&app, &c, &runner, first_id, a).await.is_none());
     let b = board(&app, &c, &runner).await;
-    assert!(balloon(&b, first_id, a).is_none(), "{b}");
-    assert_eq!(b["delivered_count"], 0, "{b}");
+    assert_eq!(b["counts"]["delivered"], 0, "{b}");
+    assert_eq!(b["counts"]["fetch"], 0, "{b}");
+
+    let res = app
+        .get_with_token(&format!("{BALLOONS}/{}/teams?view=nope", c.id), &runner)
+        .await;
+    assert_eq!(res.status, 400, "{}", res.text);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -199,8 +265,12 @@ async fn a_solve_in_the_hold_window_waits_and_cannot_be_taken() {
         .await;
     solve(&app, &c, &token, a).await;
 
+    let held = balloon(&app, &c, &runner, id, a).await.expect("held");
+    assert_eq!(held["state"], "held", "{held}");
     let b = board(&app, &c, &runner).await;
-    assert_eq!(balloon(&b, id, a).expect("held")["state"], "held", "{b}");
+    assert_eq!(b["counts"]["held"], 1, "{b}");
+    assert_eq!(b["counts"]["waiting"], 0, "{b}");
+    assert!(b["hold_from"].is_number(), "{b}");
     let claim = act(&app, &c, &runner, "claim", item(id, a)).await;
     assert_eq!(claim[0]["state"], Value::Null, "{claim:?}");
 }

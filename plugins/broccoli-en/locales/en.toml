@@ -606,7 +606,6 @@
 'admin.participants.tabCsv' = "CSV Roster"
 'admin.csvEnroll.label' = "CSV roster"
 'admin.csvEnroll.description' = "The roster the user import reads. The username column enrolls the accounts, which must exist already, and optional room and seat columns seat them. Rows that cannot be enrolled are listed by row."
-'admin.csvEnroll.showMoreRows' = "Show {count} more ({total, plural, one {# row} other {# rows}} left)"
 'admin.csvEnroll.placeholder' = "username,display_name,password\nteam001,Team One,\nteam002,Team Two,"
 'admin.csvEnroll.row' = "Row"
 'admin.csvEnroll.note' = "Note"

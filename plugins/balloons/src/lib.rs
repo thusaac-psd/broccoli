@@ -33,6 +33,8 @@ mod entry {
     }
 
     http_entry!(api_board => handlers::handle_board);
+    http_entry!(api_teams => handlers::handle_teams);
+    http_entry!(api_lines => handlers::handle_lines);
     http_entry!(api_summary => handlers::handle_summary);
     http_entry!(api_claim => handlers::handle_claim);
     http_entry!(api_release => handlers::handle_release);

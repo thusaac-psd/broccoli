@@ -1,4 +1,4 @@
-import { serverNow, useErrorMessage } from '@broccoli/web-sdk/api';
+import { useErrorMessage } from '@broccoli/web-sdk/api';
 import { unsettledMessageKey } from '@broccoli/web-sdk/hooks';
 import { useFormat, useTranslation } from '@broccoli/web-sdk/i18n';
 import { toast } from '@broccoli/web-sdk/ui';
@@ -6,8 +6,8 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useMemo, useState } from 'react';
 
 import { balloonKeys, useBalloonsApi } from '../lib/api';
-import { applyOutcomes, expectedOutcomes, missedOutcomes } from '../lib/board';
-import type { Board, Item, Move, Outcome } from '../types';
+import { dropItems, missedOutcomes } from '../lib/board';
+import type { Item, Line, Move, Outcome, Page, TeamCard } from '../types';
 
 interface MoveOptions {
   /** Deliver balloons another runner holds. */
@@ -28,30 +28,24 @@ export function useMoves(contestId: number, me: { id: number; name: string }) {
   const errorMessage = useErrorMessage();
   const api = useBalloonsApi(contestId);
   const queryClient = useQueryClient();
-  const key = useMemo(() => balloonKeys.board(contestId), [contestId]);
+  const lists = useMemo(() => balloonKeys.lists(contestId), [contestId]);
   const [pending, setPending] = useState(0);
 
   const refresh = useCallback(() => {
-    void queryClient.invalidateQueries({ queryKey: key });
     void queryClient.invalidateQueries({
-      queryKey: balloonKeys.summary(contestId),
+      queryKey: balloonKeys.all(contestId),
     });
-  }, [contestId, key, queryClient]);
+  }, [contestId, queryClient]);
 
   const move = useCallback(
     async (kind: Move, items: Item[], options: MoveOptions = {}) => {
       if (items.length === 0) return;
-      // A poll answering mid-move would show the board from before it.
-      await queryClient.cancelQueries({ queryKey: key });
-      const board = queryClient.getQueryData<Board>(key);
-      if (board) {
-        const expected = expectedOutcomes(board, kind, items, me);
-        queryClient.setQueryData<Board>(key, (current) =>
-          current
-            ? applyOutcomes(current, expected, serverNow() / 1000)
-            : current,
-        );
-      }
+      // A poll answering mid-move would show the list from before it.
+      await queryClient.cancelQueries({ queryKey: lists });
+      queryClient.setQueriesData<Page<TeamCard | Line>>(
+        { queryKey: lists },
+        (page) => (page ? dropItems(page, items) : page),
+      );
       setPending((n) => n + 1);
       try {
         const result = await api.move(kind, items, options.force ?? false);
@@ -60,11 +54,6 @@ export function useMoves(contestId: number, me: { id: number; name: string }) {
           return;
         }
         const outcomes = result.data?.items ?? [];
-        queryClient.setQueryData<Board>(key, (current) =>
-          current
-            ? applyOutcomes(current, outcomes, serverNow() / 1000)
-            : current,
-        );
         const missed = missedOutcomes(kind, outcomes, me.id);
         if (missed.length > 0) {
           const names = [
@@ -89,7 +78,7 @@ export function useMoves(contestId: number, me: { id: number; name: string }) {
         refresh();
       }
     },
-    [api, errorMessage, format, key, me, queryClient, refresh, t],
+    [api, errorMessage, format, lists, me, queryClient, refresh, t],
   );
 
   return { move, busy: pending > 0 };

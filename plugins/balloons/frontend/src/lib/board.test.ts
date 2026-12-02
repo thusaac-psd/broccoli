@@ -1,19 +1,15 @@
-// The runner page's queue logic: what each card holds, the order runners
-// walk it in, and what a tap shows before and after the server answers.
+// The runner page's list logic: what a tap shows before the server answers,
+// how urgent a wait reads, and which balloons another runner got to first.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import type { Balloon, Board, Problem } from '../types.ts';
+import type { Balloon, Line, Page, Problem, TeamCard } from '../types.ts';
 import {
-  applyOutcomes,
-  byRoom,
   colorClashes,
-  compareSeats,
-  expectedOutcomes,
-  matchesCard,
+  dropItems,
+  minutesSince,
   missedOutcomes,
-  pickupList,
-  teamCards,
+  waitTone,
 } from './board.ts';
 import { contestIdOf } from './contest-route.ts';
 import { isLight, paletteKey } from './palette.ts';
@@ -44,95 +40,62 @@ const balloon = (
   ...extra,
 });
 
-function board(active: Balloon[], extra: Partial<Board> = {}): Board {
+const card = (user_id: number, problems: number[]): TeamCard => ({
+  user_id,
+  team: null,
+  balloons: problems.map((p) => balloon(user_id, p)),
+  oldest: 100,
+  has: [],
+});
+
+function page<T>(data: T[], total = data.length): Page<T> {
   return {
-    contest: { id: 1, title: 'R', start_time: 0, end_time: 1000, now: 500 },
-    settings: { enabled: true, hold_last_minutes: 0 },
-    problems: [problem(1, 'A', '#e53935'), problem(2, 'B', '#1e88e5')],
-    active,
-    recent_delivered: [],
-    delivered_count: 0,
-    delivered_by_team: {},
-    teams: {
-      '1': { username: 't1', display_name: 'One', room: 'Hall B', seat: 'B10' },
-      '2': { username: 't2', display_name: 'Two', room: 'Hall B', seat: 'B2' },
-      '3': {
-        username: 't3',
-        display_name: 'Three',
-        room: 'Hall A',
-        seat: 'A1',
-      },
-    },
-    unseated_count: 0,
-    unseated: [],
-    participant_count: 3,
-    me: 9,
-    ...extra,
+    data,
+    pagination: { page: 1, per_page: 20, total, total_pages: 1 },
   };
 }
 
-test('seats sort by number, not by text, and a missing seat goes last', () => {
-  const seats = ['B10', null, 'B2', 'A1'];
-  assert.deepEqual([...seats].sort(compareSeats), ['A1', 'B2', 'B10', null]);
-});
-
-test("one card carries all of a team's balloons, in problem order", () => {
-  const b = board([
-    balloon(1, 2, { solved_at: 300 }),
-    balloon(1, 1, { solved_at: 200 }),
+test('a tap takes the balloons off a card, and the card once it is empty', () => {
+  const before = page([card(1, [1, 2]), card(2, [1])], 30);
+  const after = dropItems(before, [
+    { user_id: 1, problem_id: 2 },
+    { user_id: 2, problem_id: 1 },
   ]);
-  const [card] = teamCards(b, (x) => x.state === 'waiting', 'oldest');
-  assert.equal(card.balloons.length, 2);
   assert.deepEqual(
-    card.balloons.map((x) => x.problem_id),
-    [1, 2],
+    after.data.map((c) => [c.user_id, c.balloons.map((b) => b.problem_id)]),
+    [[1, [1]]],
   );
-  assert.equal(card.oldest, 200);
+  assert.equal(after.pagination.total, 29, 'one card left the list');
+  assert.equal(dropItems(before, []), before);
+  assert.equal(
+    dropItems(before, [{ user_id: 5, problem_id: 1 }]),
+    before,
+    'a balloon not on the page changes nothing',
+  );
 });
 
-test('the queue serves the longest wait first; a runner walks by room and seat', () => {
-  const b = board([
-    balloon(1, 1, { solved_at: 100 }),
-    balloon(2, 1, { solved_at: 300 }),
-    balloon(3, 1, { solved_at: 200 }),
+test('a tap takes a line off the desk list', () => {
+  const line = (user_id: number): Line => ({
+    ...balloon(user_id, 1),
+    team: null,
+  });
+  const after = dropItems(page([line(1), line(2)]), [
+    { user_id: 1, problem_id: 1 },
   ]);
-  const queue = teamCards(b, () => true, 'oldest').map((c) => c.userId);
-  assert.deepEqual(queue, [1, 3, 2]);
-  const walk = teamCards(b, () => true, 'seat').map((c) => c.userId);
-  assert.deepEqual(walk, [3, 2, 1], 'Hall A first, then B2 before B10');
   assert.deepEqual(
-    byRoom(teamCards(b, () => true, 'seat')).map((g) => g.room),
-    ['Hall A', 'Hall B'],
+    after.data.map((l) => l.user_id),
+    [2],
   );
+  assert.equal(after.pagination.total, 1);
 });
 
-test('a runner finds a team by seat, name or username, whatever the case', () => {
-  const cards = teamCards(
-    board([balloon(1, 1), balloon(2, 1), balloon(3, 1)]),
-    () => true,
-    'seat',
-  );
-  const found = (q: string) =>
-    cards.filter((c) => matchesCard(c, q)).map((c) => c.userId);
-  assert.deepEqual(found('b1'), [1], 'B10 by its seat');
-  assert.deepEqual(found('THREE'), [3]);
-  assert.deepEqual(found('t2'), [2], 'by username');
-  assert.deepEqual(found('  '), [3, 2, 1], 'a blank query keeps every card');
-});
-
-test('the desk list counts each color a runner fetches', () => {
-  const b = board([]);
-  const list = pickupList(
-    [balloon(1, 2), balloon(2, 2), balloon(3, 1)],
-    b.problems,
-  );
-  assert.deepEqual(
-    list.map(({ problem: p, count }) => [p.label, count]),
-    [
-      ['A', 1],
-      ['B', 2],
-    ],
-  );
+test('a wait turns amber at 5 minutes and red at 10', () => {
+  assert.equal(minutesSince(null, 1000), 0);
+  assert.equal(minutesSince(1000, 900), 0, 'a clock ahead is no wait');
+  assert.equal(minutesSince(0, 299), 4);
+  assert.equal(waitTone(4), 'ok');
+  assert.equal(waitTone(5), 'warn');
+  assert.equal(waitTone(10), 'late');
 });
 
 test('problems sharing a color are flagged, whatever its case', () => {
@@ -145,84 +108,6 @@ test('problems sharing a color are flagged, whatever its case', () => {
   assert.deepEqual(
     clashes.map((g) => g.map((p) => p.label)),
     [['A', 'B']],
-  );
-});
-
-test('a delivery leaves the queue and counts toward the team; undo brings it back', () => {
-  const before = board([balloon(1, 1, { state: 'claimed', runner_id: 9 })]);
-  const delivered = applyOutcomes(
-    before,
-    [
-      {
-        user_id: 1,
-        problem_id: 1,
-        state: 'delivered',
-        runner_id: 9,
-        runner_name: 'me',
-      },
-    ],
-    600,
-  );
-  assert.equal(delivered.active.length, 0);
-  assert.equal(delivered.recent_delivered[0].delivered_at, 600);
-  assert.deepEqual(delivered.delivered_by_team['1'], [1]);
-  assert.equal(delivered.delivered_count, 1);
-
-  const undone = applyOutcomes(
-    delivered,
-    [
-      {
-        user_id: 1,
-        problem_id: 1,
-        state: 'claimed',
-        runner_id: 9,
-        runner_name: 'me',
-      },
-    ],
-    610,
-  );
-  assert.equal(undone.active[0].state, 'claimed');
-  assert.equal(undone.recent_delivered.length, 0);
-  assert.deepEqual(undone.delivered_by_team['1'], []);
-  assert.equal(undone.delivered_count, 0);
-});
-
-test('a revoked balloon a runner fetched back is gone', () => {
-  const b = board([
-    balloon(1, 1, { state: 'revoked', solved_at: null, runner_id: 4 }),
-  ]);
-  const after = applyOutcomes(
-    b,
-    [
-      {
-        user_id: 1,
-        problem_id: 1,
-        state: null,
-        runner_id: null,
-        runner_name: null,
-      },
-    ],
-    600,
-  );
-  assert.equal(after.active.length, 0);
-});
-
-test('a tap shows only the moves the balloon allows', () => {
-  const b = board([
-    balloon(1, 1),
-    balloon(2, 1, { state: 'held' }),
-    balloon(3, 1, { state: 'claimed', runner_id: 4 }),
-  ]);
-  const me = { id: 9, name: 'me' };
-  const items = [1, 2, 3].map((user_id) => ({ user_id, problem_id: 1 }));
-  assert.deepEqual(
-    expectedOutcomes(b, 'claim', items, me).map((o) => o.user_id),
-    [1],
-    'a held or taken balloon cannot be claimed',
-  );
-  assert.deepEqual(
-    expectedOutcomes(b, 'deliver', items, me).map((o) => o.user_id),
-    [1, 3],
   );
 });
 

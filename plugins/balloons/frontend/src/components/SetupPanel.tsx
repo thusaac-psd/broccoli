@@ -34,10 +34,12 @@ interface Props {
  */
 export function SetupPanel({ board }: Props) {
   return (
-    <div className="flex flex-col gap-6">
-      <SettingsSection board={board} />
+    <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
       <ColorsSection board={board} />
-      <SeatsSection board={board} />
+      <div className="flex flex-col gap-4">
+        <SettingsSection board={board} />
+        <SeatsSection board={board} />
+      </div>
     </div>
   );
 }
@@ -56,10 +58,10 @@ function Section({
   return (
     <section
       aria-labelledby={id}
-      className="flex flex-col gap-4 rounded-xl border bg-card p-4 md:p-5"
+      className="flex flex-col gap-3 rounded-lg border bg-card p-4"
     >
       <div>
-        <h2 id={id} className="text-base font-semibold">
+        <h2 id={id} className="text-sm font-semibold">
           {title}
         </h2>
         {description && (
@@ -95,10 +97,7 @@ function SettingsSection({ board }: Props) {
       await api.saveSettings({ enabled, hold_last_minutes: holdMinutes });
       toast.success(t('balloons.setup.saved'));
       await queryClient.invalidateQueries({
-        queryKey: balloonKeys.board(board.contest.id),
-      });
-      void queryClient.invalidateQueries({
-        queryKey: balloonKeys.summary(board.contest.id),
+        queryKey: balloonKeys.all(board.contest.id),
       });
     } catch (error) {
       toast.error(errorMessage(error, t('balloons.setup.saveFailed')));
@@ -109,15 +108,10 @@ function SettingsSection({ board }: Props) {
 
   return (
     <Section id="balloons-settings" title={t('balloons.setup.settingsTitle')}>
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <Label htmlFor="balloons-enabled" className="text-sm font-medium">
-            {t('balloons.setup.enabled')}
-          </Label>
-          <p className="text-sm text-muted-foreground">
-            {t('balloons.setup.enabledHint')}
-          </p>
-        </div>
+      <div className="flex items-center justify-between gap-4">
+        <Label htmlFor="balloons-enabled" className="text-sm font-medium">
+          {t('balloons.setup.enabled')}
+        </Label>
         <Switch
           id="balloons-enabled"
           checked={enabled}
@@ -144,10 +138,8 @@ function SettingsSection({ board }: Props) {
             {t('balloons.setup.minutes')}
           </span>
         </div>
-        <p className="text-sm text-muted-foreground">
-          {holdValid && holdMinutes > 0
-            ? t('balloons.setup.holdOn', { minutes: String(holdMinutes) })
-            : t('balloons.setup.holdOff')}
+        <p className="text-xs text-muted-foreground">
+          {t('balloons.setup.holdHint')}
         </p>
       </div>
       <div>
@@ -215,7 +207,7 @@ function ColorsSection({ board }: Props) {
       }
       toast.success(t('balloons.setup.colorsSaved'));
       await queryClient.invalidateQueries({
-        queryKey: balloonKeys.board(board.contest.id),
+        queryKey: balloonKeys.all(board.contest.id),
       });
     } catch (error) {
       toast.error(errorMessage(error, t('balloons.setup.saveFailed')));
@@ -266,16 +258,12 @@ function ColorsSection({ board }: Props) {
   };
 
   return (
-    <Section
-      id="balloons-colors"
-      title={t('balloons.setup.colorsTitle')}
-      description={t('balloons.setup.colorsHint')}
-    >
+    <Section id="balloons-colors" title={t('balloons.setup.colorsTitle')}>
       <ul className="flex flex-col divide-y rounded-lg border">
         {draft.map((problem) => (
           <li
             key={problem.problem_id}
-            className="flex flex-wrap items-center gap-3 px-3 py-2.5"
+            className="flex items-center gap-3 px-3 py-1.5"
           >
             <ColorPicker
               problem={problem}
@@ -283,13 +271,13 @@ function ColorsSection({ board }: Props) {
                 update(problem.problem_id, { color, color_name: null })
               }
             />
-            <div className="min-w-0 flex-1 basis-40">
+            <div className="min-w-0 flex-1">
               <p className="truncate text-sm font-medium">
                 {problem.label}. {problem.title}
               </p>
             </div>
             <Input
-              className="h-9 w-40"
+              className="h-8 w-28 shrink-0"
               value={problem.color_name ?? ''}
               placeholder={colorName({ ...problem, color_name: null }) ?? ''}
               aria-label={t('balloons.setup.colorName', {
@@ -419,40 +407,30 @@ function ColorPicker({
 
 function SeatsSection({ board }: Props) {
   const { t } = useTranslation();
+  const format = useFormat();
   const seated = board.participant_count - board.unseated_count;
+  const rest = board.unseated_count - board.unseated.length;
   return (
-    <Section
-      id="balloons-seats"
-      title={t('balloons.setup.seatsTitle')}
-      description={t('balloons.setup.seatsHint')}
-    >
+    <Section id="balloons-seats" title={t('balloons.setup.seatsTitle')}>
       <p className="text-sm">
         {t('balloons.setup.seated', {
           seated: String(seated),
           total: String(board.participant_count),
         })}
       </p>
-      {board.unseated.length > 0 && (
-        <ul className="flex flex-wrap gap-1.5">
-          {board.unseated.map((team) => (
-            <li
-              key={team.username}
-              className="rounded-md bg-muted px-2 py-0.5 text-xs"
-            >
-              {team.display_name}
-            </li>
-          ))}
-          {board.unseated_count > board.unseated.length && (
-            <li className="px-1 text-xs text-muted-foreground">
-              {t('balloons.setup.andMore', {
-                count: board.unseated_count - board.unseated.length,
-              })}
-            </li>
-          )}
-        </ul>
+      {board.unseated_count > 0 && (
+        <p className="text-xs text-muted-foreground">
+          {t('balloons.setup.unseated', {
+            names: format.list(
+              rest > 0
+                ? [...board.unseated, t('balloons.setup.more', { count: rest })]
+                : board.unseated,
+            ),
+          })}
+        </p>
       )}
       <div>
-        <Button asChild variant="outline">
+        <Button asChild variant="outline" size="sm">
           <Link to={`/contests/${board.contest.id}?manage=seats`}>
             <Users className="mr-1.5 h-4 w-4" aria-hidden />
             {t('balloons.setup.openParticipants')}

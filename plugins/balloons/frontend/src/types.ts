@@ -34,6 +34,18 @@ export interface Problem {
   color_name: string | null;
 }
 
+/** How many balloons each view holds (the plugin's `handlers::Counts`). */
+export interface Counts {
+  waiting: number;
+  waiting_teams: number;
+  held: number;
+  mine: number;
+  fetch: number;
+  out: number;
+  delivered: number;
+}
+
+/** What every view of the page needs, without the lists themselves. */
 export interface Board {
   contest: {
     id: number;
@@ -44,16 +56,49 @@ export interface Board {
   };
   settings: { enabled: boolean; hold_last_minutes: number };
   problems: Problem[];
-  active: Balloon[];
-  recent_delivered: Balloon[];
-  delivered_count: number;
-  delivered_by_team: Record<string, number[]>;
-  teams: Record<string, Team>;
-  unseated_count: number;
-  unseated: Team[];
+  rooms: string[];
+  counts: Counts;
+  /** The balloons the caller carries, by problem. */
+  pickup: { problem_id: number; count: number }[];
+  /** When the hold window opens, epoch seconds. */
+  hold_from: number | null;
   participant_count: number;
+  unseated_count: number;
+  /** The first few contestants with no seat. */
+  unseated: string[];
   me: number;
 }
+
+/** One team's balloons that go to its desk together. */
+export interface TeamCard {
+  user_id: number;
+  team: Team | null;
+  balloons: Balloon[];
+  /** The earliest solve on the card, epoch seconds. */
+  oldest: number | null;
+  /** Problems the team has a balloon for already. */
+  has: number[];
+}
+
+/** One balloon with the team it goes to. */
+export interface Line extends Balloon {
+  team: Team | null;
+}
+
+export interface Pagination {
+  page: number;
+  per_page: number;
+  total: number;
+  total_pages: number;
+}
+
+export interface Page<T> {
+  data: T[];
+  pagination: Pagination;
+}
+
+export type TeamView = 'queue' | 'held' | 'mine';
+export type LineView = 'out' | 'fetch' | 'delivered';
 
 export interface Summary {
   enabled: boolean;
