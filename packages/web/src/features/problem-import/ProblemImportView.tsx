@@ -17,7 +17,10 @@ import { PROBLEM_CREATE } from '@broccoli/web-sdk/permissions';
 import {
   Button,
   FileDropZone,
+  FilterDropdown,
+  Input,
   Label,
+  PaginatedList,
   QueryErrorState,
   QueryLoading,
   Select,
@@ -27,7 +30,7 @@ import {
   SelectValue,
 } from '@broccoli/web-sdk/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, PackageOpen, Upload } from 'lucide-react';
+import { ArrowLeft, Filter, PackageOpen, Search, Upload } from 'lucide-react';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { toast } from 'sonner';
@@ -52,7 +55,11 @@ import { FormatGuide } from '@/features/problem-import/FormatGuide';
 import {
   batchLabels,
   clashingLabels,
+  packageMatches,
+  type PackageShelf,
+  packageShelf,
   type PackageStage,
+  packageTitle,
   statementLanguage,
 } from '@/features/problem-import/package-import';
 import { PackageCard } from '@/features/problem-import/PackageCard';
@@ -78,6 +85,11 @@ function isZip(file: File) {
     file.type === 'application/x-zip-compressed'
   );
 }
+
+/** A batch this long gets a search and a filter. */
+const FILTER_FROM = 6;
+/** Cards on one page of a long batch. */
+const PAGE_SIZE = 20;
 
 /** Where the setter came from: the contest's problems or all problems. */
 function listPath(contestId?: number) {
@@ -170,6 +182,8 @@ function ImportWorkspace({ contestId }: { contestId?: number }) {
   const [chosenContestType, setChosenContestType] = useState<string>();
   const [chosenLanguage, setChosenLanguage] = useState<string>();
   const [importing, setImporting] = useState(false);
+  const [query, setQuery] = useState('');
+  const [shelf, setShelf] = useState<PackageShelf | 'all'>('all');
   const nextId = useRef(1);
   const uploads = useRef<Promise<void>>(Promise.resolve());
 
@@ -435,6 +449,28 @@ function ImportWorkspace({ contestId }: { contestId?: number }) {
   const settled = entries.filter((e) => e.stage.kind === 'imported').length;
   const allDone = entries.length > 0 && settled === entries.length;
 
+  const shelfOf = (e: PackageEntry) =>
+    packageShelf(
+      e.stage,
+      e.preview?.importable,
+      e.preview?.notes ?? [],
+      e.skipped,
+    );
+  const shelfCount = (wanted: PackageShelf) =>
+    entries.filter((e) => shelfOf(e) === wanted).length;
+  const filtering = entries.length >= FILTER_FROM;
+  const shown = filtering
+    ? entries.filter(
+        (e) =>
+          (shelf === 'all' || shelfOf(e) === shelf) &&
+          packageMatches(
+            query,
+            packageTitle(e.preview, languageOf(e), e.file.name),
+            e.file.name,
+          ),
+      )
+    : entries;
+
   return (
     <div className="flex flex-col gap-4">
       <FileDropZone
@@ -524,40 +560,113 @@ function ImportWorkspace({ contestId }: { contestId?: number }) {
         </div>
       )}
 
-      <ul
-        className="flex flex-col gap-3"
-        aria-label={t('packageImport.packages')}
-      >
-        {entries.map((entry) => (
-          <li key={entry.id}>
-            <PackageCard
-              entry={entry}
-              contestId={contestId}
-              language={languageOf(entry)}
-              labelClash={clashes.has(entry.label.trim())}
-              locked={importing}
-              onSkip={(skipped) => update(entry.id, (e) => ({ ...e, skipped }))}
-              onRemove={() =>
-                setEntries((all) => all.filter((e) => e.id !== entry.id))
-              }
-              onLanguage={(language) =>
-                update(entry.id, (e) => ({ ...e, language }))
-              }
-              onLabel={(value) =>
-                update(entry.id, (e) => ({ ...e, label: value }))
-              }
-              onFormat={(format) => void changeFormat(entry, format)}
-              onRetry={() => {
-                update(entry.id, (e) => ({
-                  ...e,
-                  stage: { kind: 'uploading' },
-                }));
-                uploads.current = uploads.current.then(() => upload(entry));
-              }}
+      {filtering && (
+        <div className="flex flex-wrap gap-2">
+          <div className="relative min-w-48 flex-1">
+            <Search
+              className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+              aria-hidden
             />
-          </li>
-        ))}
-      </ul>
+            <Input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={t('packageImport.search')}
+              aria-label={t('packageImport.search')}
+              className="h-9 pl-8"
+            />
+          </div>
+          <FilterDropdown
+            icon={<Filter className="h-4 w-4" />}
+            value={shelf}
+            onChange={(value) => setShelf(value as PackageShelf | 'all')}
+            className="w-full sm:w-56"
+            options={[
+              {
+                value: 'all',
+                label: t('packageImport.shelf.all', { count: entries.length }),
+              },
+              {
+                value: 'needsLook',
+                label: t('packageImport.shelf.needsLook', {
+                  count: shelfCount('needsLook'),
+                }),
+              },
+              {
+                value: 'ready',
+                label: t('packageImport.shelf.ready', {
+                  count: shelfCount('ready'),
+                }),
+              },
+              {
+                value: 'imported',
+                label: t('packageImport.shelf.imported', {
+                  count: shelfCount('imported'),
+                }),
+              },
+            ]}
+          />
+        </div>
+      )}
+
+      {filtering && shown.length === 0 ? (
+        <div className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
+          <p>{t('packageImport.noMatch')}</p>
+          <Button
+            variant="link"
+            size="sm"
+            onClick={() => {
+              setQuery('');
+              setShelf('all');
+            }}
+          >
+            {t('packageImport.clearFilter')}
+          </Button>
+        </div>
+      ) : (
+        <PaginatedList items={shown} pageSize={PAGE_SIZE}>
+          {(page) => (
+            <ul
+              className="flex flex-col gap-3"
+              aria-label={t('packageImport.packages')}
+            >
+              {page.map((entry) => (
+                <li key={entry.id}>
+                  <PackageCard
+                    entry={entry}
+                    contestId={contestId}
+                    language={languageOf(entry)}
+                    labelClash={clashes.has(entry.label.trim())}
+                    locked={importing}
+                    onSkip={(skipped) =>
+                      update(entry.id, (e) => ({ ...e, skipped }))
+                    }
+                    onRemove={() =>
+                      setEntries((all) => all.filter((e) => e.id !== entry.id))
+                    }
+                    onLanguage={(language) =>
+                      update(entry.id, (e) => ({ ...e, language }))
+                    }
+                    onLabel={(value) =>
+                      update(entry.id, (e) => ({ ...e, label: value }))
+                    }
+                    onFormat={(format) => void changeFormat(entry, format)}
+                    onRetry={() => {
+                      update(entry.id, (e) => ({
+                        ...e,
+                        stage: { kind: 'uploading' },
+                      }));
+                      uploads.current = uploads.current.then(() =>
+                        upload(entry),
+                      );
+                    }}
+                  />
+                </li>
+              ))}
+            </ul>
+          )}
+        </PaginatedList>
+      )}
 
       {entries.length > 0 && (
         <div className="sticky bottom-0 z-20 -mx-4 -mb-4 border-t bg-background/95 backdrop-blur md:-mx-6 md:-mb-6">
