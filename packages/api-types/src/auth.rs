@@ -15,6 +15,11 @@ pub struct LoginRequest {
 pub struct LoginResponse {
     #[schema(example = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...")]
     pub token: String,
+    /// Seconds `token` is valid for from now. A session's tokens all live as
+    /// long, and sessions live different lengths, so a client renews by this
+    /// rather than by a fixed interval.
+    #[schema(example = 287)]
+    pub expires_in: i64,
     #[schema(example = 42)]
     pub id: i32,
     #[schema(example = "alice_wonder")]

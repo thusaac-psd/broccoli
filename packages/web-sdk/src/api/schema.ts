@@ -3927,6 +3927,14 @@ export interface components {
     LoginResponse: {
       display_name: string;
       /**
+       * Format: int64
+       * @description Seconds `token` is valid for from now. A session's tokens all live as
+       *     long, and sessions live different lengths, so a client renews by this
+       *     rather than by a fixed interval.
+       * @example 287
+       */
+      expires_in: number;
+      /**
        * Format: int32
        * @example 42
        */

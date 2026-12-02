@@ -671,7 +671,7 @@ export async function mockApi(
       }
       return route.fulfill({
         headers,
-        json: { token: 'e2e', ...USERS[viewer] },
+        json: { token: 'e2e', expires_in: 300, ...USERS[viewer] },
       });
     }
     if (request.method() === 'GET' && path === '/auth/registration') {

@@ -23,6 +23,7 @@ test('a sign-in the server is too busy for is tried again after its Retry-After'
     return route.fulfill({
       json: {
         token: 'e2e',
+        expires_in: 300,
         id: 2,
         username: 'alice',
         display_name: 'Alice',

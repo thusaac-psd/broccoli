@@ -7,7 +7,6 @@ import {
   INITIAL_SESSION,
   nextRefreshInMs,
   sentAs,
-  SESSION_REFRESH_INTERVAL_MS,
   sessionEffects,
   type SessionState,
   SessionUnreachableError,
@@ -15,9 +14,10 @@ import {
   transition,
 } from './session.ts';
 
-function login(token: string, id = 7) {
+function login(token: string, id = 7, expires_in = 300) {
   return {
     token,
+    expires_in,
     id,
     username: `oj_${id}`,
     display_name: '选手',
@@ -154,7 +154,28 @@ test('logging in settles the bootstrap', () => {
     session: login('jwt-1'),
   });
   assert.equal(next.status, 'active');
-  assert.equal(nextRefreshInMs(next), SESSION_REFRESH_INTERVAL_MS);
+  assert.equal(nextRefreshInMs(next), 270_000);
+});
+
+test('a session renews its token at nine tenths of the lifetime the server gave it', () => {
+  // The server spreads its sessions' token lifetimes, so sessions that signed
+  // in together renew apart.
+  for (const [expiresIn, renewIn] of [
+    [240, 216_000],
+    [360, 324_000],
+  ]) {
+    const signedIn = transition(INITIAL_SESSION, {
+      type: 'signed-in',
+      session: login('jwt-1', 7, expiresIn),
+    });
+    assert.equal(nextRefreshInMs(signedIn), renewIn);
+    const renewed = transition(signedIn, {
+      type: 'refresh-settled',
+      epoch: signedIn.epoch,
+      outcome: { status: 'refreshed', session: login('jwt-2', 7, expiresIn) },
+    });
+    assert.equal(nextRefreshInMs(renewed), renewIn);
+  }
 });
 
 test('an unreachable server settles the bootstrap as unreachable, retrying', () => {
