@@ -23,9 +23,6 @@ pub struct Model {
     )]
     pub secret_refs: Json,
 
-    #[sea_orm(nullable)]
-    pub enabled: Option<bool>,
-
     #[sea_orm(default_value = 0)]
     pub position: i32,
 

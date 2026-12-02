@@ -24,7 +24,6 @@ pub struct PluginConfigResponse {
     /// plugin. `None` while the plugin is served here.
     #[schema(example = "PLUGIN_NOT_LOADED_HERE")]
     pub unavailable: Option<String>,
-    pub enabled: Option<bool>,
     pub position: i32,
     pub updated_at: Option<DateTime<Utc>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -88,15 +87,12 @@ pub struct CascadeLevelsView {
     pub plugin: Option<broccoli_server_sdk::types::CascadeLevel>,
 }
 
+/// A config to store. Whether the plugin runs here is not part of it: that is
+/// the plugin's enablement at the scope (`PluginEnablement`), set on its own.
 #[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct UpsertPluginConfigRequest {
     pub config: serde_json::Value,
-    /// The row's toggle: `true` or `false` decides whether the plugin runs
-    /// here, `null` leaves it to the scope above. Left out, a stored row
-    /// keeps its toggle.
-    #[serde(default, deserialize_with = "present")]
-    #[schema(value_type = Option<bool>)]
-    pub enabled: Option<Option<bool>>,
     /// The row's position. Left out, a stored row keeps its position and a
     /// new row gets 0.
     #[serde(default)]
@@ -106,20 +102,31 @@ pub struct UpsertPluginConfigRequest {
 impl UpsertPluginConfigRequest {
     pub(crate) fn row_settings(&self) -> crate::services::plugin_config::RowSettings {
         crate::services::plugin_config::RowSettings {
-            enabled: self.enabled,
             position: self.position,
         }
     }
 }
 
-/// A field the body names, `null` included: `Some(None)` is an explicit
-/// `null`, and `#[serde(default)]` makes a left-out field `None`.
-fn present<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-    T: serde::Deserialize<'de>,
-{
-    serde::Deserialize::deserialize(deserializer).map(Some)
+/// Whether a plugin runs at one problem, contest, problem in a contest, or
+/// everywhere: the scope's own record, one per plugin whatever configs it
+/// stores there. The most specific scope with a record decides, and a scope
+/// with none leaves it to the next scope up (contest problem, contest,
+/// problem, plugin-wide); a plugin no scope switches on does not run.
+#[derive(Serialize, ToSchema)]
+pub struct PluginEnablement {
+    #[schema(example = "my-plugin")]
+    pub plugin_id: String,
+    /// `true` or `false` when this scope decides; `null` when it has no
+    /// record and leaves it to the scope above.
+    pub enabled: Option<bool>,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SetPluginEnablementRequest {
+    /// `true` or `false` decides at this scope; `null` removes the scope's
+    /// record and leaves it to the scope above.
+    pub enabled: Option<bool>,
 }
 
 pub mod config_key {

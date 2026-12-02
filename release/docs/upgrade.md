@@ -68,6 +68,9 @@ This release is one of them. Its migrations that are not additive:
   which rows the previous release writes lack.
 - `m0026_task_cache_removed`: drops the workers' step cache table; workers keep
   it in Redis.
+- `m0027_plugin_enablement`: moves whether a plugin runs at a problem or contest
+  off its config rows onto a record of its own, and drops the config column the
+  previous release reads and writes.
 
 Stop every server before the first one of this release starts.
 

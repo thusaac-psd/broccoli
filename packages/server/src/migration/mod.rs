@@ -58,6 +58,7 @@ mod m0023_dispatch_contention;
 mod m0024_plugin_names;
 mod m0025_plugin_governs_declarations;
 mod m0026_task_cache_removed;
+mod m0027_plugin_enablement;
 
 pub use m0001_baseline::{PLUGIN_READABLE, PLUGIN_READABLE_COLUMNS};
 
@@ -215,6 +216,7 @@ impl MigratorTrait for Migrator {
             Box::new(m0024_plugin_names::Migration),
             Box::new(m0025_plugin_governs_declarations::Migration),
             Box::new(m0026_task_cache_removed::Migration),
+            Box::new(m0027_plugin_enablement::Migration),
         ]
     }
 }

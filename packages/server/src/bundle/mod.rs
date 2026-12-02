@@ -332,22 +332,19 @@ const TABLES: &[Table] = &[
     // as they are.
     Table {
         name: "plugin_config",
-        rows: |s| {
-            let mut rows = format!(
-                "(scope = 'problem' AND ref_id IN (SELECT id::text FROM ({}) p))",
-                s.problems
-            );
-            if let Some(c) = s.contest {
-                rows.push_str(&format!(
-                    " OR (scope = 'contest' AND ref_id = '{c}') OR (scope = 'contest_problem' \
-                     AND ref_id IN (SELECT '{c}:' || id FROM ({}) p))",
-                    s.problems
-                ));
-            }
-            Some(rows)
-        },
+        rows: resource_settings,
         restore: Restore::Merge {
             key: &["scope", "ref_id", "namespace"],
+            update: true,
+        },
+    },
+    // Whether each plugin runs for them, at the same scopes: never the
+    // plugin-wide record, each server's own.
+    Table {
+        name: "plugin_enablement",
+        rows: resource_settings,
+        restore: Restore::Merge {
+            key: &["scope", "ref_id", "plugin_id"],
             update: true,
         },
     },
@@ -382,6 +379,71 @@ const TABLES: &[Table] = &[
         },
     },
 ];
+
+/// The rows of the bundle's problems, contest and contest problems in a
+/// table of settings keyed by `scope` and `ref_id`
+/// (`models::plugin_config::config_key` names them).
+fn resource_settings(s: &Scope) -> Option<String> {
+    let mut rows = format!(
+        "(scope = 'problem' AND ref_id IN (SELECT id::text FROM ({}) p))",
+        s.problems
+    );
+    if let Some(c) = s.contest {
+        rows.push_str(&format!(
+            " OR (scope = 'contest' AND ref_id = '{c}') OR (scope = 'contest_problem' \
+             AND ref_id IN (SELECT '{c}:' || id FROM ({}) p))",
+            s.problems
+        ));
+    }
+    Some(rows)
+}
+
+/// Columns a bundle from an older schema carries that this build moved
+/// elsewhere: the import stages them, brings what they held to where it
+/// lives now ([`restore_moved`]), and restores the rest of the row.
+///
+/// - `plugin_config.enabled`: whether the config's plugin runs at its scope,
+///   now one `plugin_enablement` record per plugin and scope (m0027).
+const MOVED: &[(&str, &str, &str)] = &[("plugin_config", "enabled", "boolean")];
+
+/// The tables of settings a problem or contest names by id in text, with no
+/// foreign key, so an import that replaces it clears them itself.
+const RESOURCE_SETTINGS: [&str; 2] = ["plugin_config", "plugin_enablement"];
+
+fn moved(table: &str, column: &str) -> bool {
+    MOVED.iter().any(|(t, c, _)| (*t, *c) == (table, column))
+}
+
+/// Brings each [`MOVED`] column a loaded table carried to where this build
+/// keeps it, in the migration's rule: a scope's record is on where any of
+/// the plugin's configs there was switched on, off where they were only
+/// switched off, and absent where none said.
+async fn restore_moved(
+    tx: &mut Transaction<'_, Postgres>,
+    loaded: &[(&Table, &Vec<String>)],
+) -> anyhow::Result<()> {
+    let carried = |table: &str, column: &str| {
+        loaded
+            .iter()
+            .any(|(t, columns)| t.name == table && columns.iter().any(|c| c == column))
+    };
+    if carried("plugin_config", "enabled") {
+        sqlx::query(AssertSqlSafe(format!(
+            "INSERT INTO plugin_enablement (scope, ref_id, plugin_id, enabled) \
+             SELECT scope, ref_id, \
+                    CASE WHEN scope = 'plugin' THEN ref_id \
+                         ELSE split_part(namespace, ':', 1) END, \
+                    bool_or(enabled) \
+               FROM {} WHERE enabled IS NOT NULL GROUP BY 1, 2, 3 \
+             ON CONFLICT (scope, ref_id, plugin_id) DO UPDATE SET enabled = EXCLUDED.enabled",
+            staging("plugin_config")
+        )))
+        .execute(&mut **tx)
+        .await
+        .context("restore plugin_config.enabled as enablement records")?;
+    }
+    Ok(())
+}
 
 /// Columns a bundle never carries and an import never restores: what the
 /// target works out for itself. Whether a problem's configs have issues
@@ -1069,7 +1131,7 @@ pub async fn import(
     for (table, columns) in &loaded {
         let columns: Vec<String> = columns
             .iter()
-            .filter(|c| !derived(table.name, c))
+            .filter(|c| !derived(table.name, c) && !moved(table.name, c))
             .cloned()
             .collect();
         for statement in restore_statements(table, &columns) {
@@ -1096,6 +1158,7 @@ pub async fn import(
             }
         }
     }
+    restore_moved(&mut tx, &loaded).await?;
     let restored: Vec<&str> = loaded.iter().map(|(table, _)| table.name).collect();
     mark_for_recheck(&mut tx, &restored).await?;
     tx.commit().await?;
@@ -1183,24 +1246,29 @@ async fn prepare_problem_tables(
     if !existing.is_empty() {
         replace_problems(tx, options, existing.len()).await?;
     }
-    // The bundle's problems keep the ids they had on the source. A config
-    // names its problem by id in text, with no foreign key, so every problem
-    // and contest-problem config the target holds goes with the problems it
-    // had: none stays to configure the imported problem that takes its id.
-    sqlx::query("DELETE FROM plugin_config WHERE scope = ANY($1)")
+    // The bundle's problems keep the ids they had on the source. A config or
+    // enablement names its problem by id in text, with no foreign key, so
+    // every problem and contest-problem one the target holds goes with the
+    // problems it had: none stays to configure the imported problem that
+    // takes its id.
+    for table in RESOURCE_SETTINGS {
+        sqlx::query(AssertSqlSafe(format!(
+            "DELETE FROM {table} WHERE scope = ANY($1)"
+        )))
         .bind([
             ConfigScope::Problem.as_str(),
             ConfigScope::ContestProblem.as_str(),
         ])
         .execute(&mut **tx)
         .await?;
+    }
     Ok(existing)
 }
 
 /// Clear the target's contest that has the bundle's contest id. A contest
 /// bundle restores the contest as it was exported, so a target contest
 /// holding that id is replaced, never merged with: refused unless asked to
-/// replace it. Then its roster, problem links and contest-scope configs go,
+/// replace it. Then its roster, problem links and contest-scope configs and enablements go,
 /// and so does every other row that references it (its clarifications,
 /// submissions, code runs), which is refused unless asked to delete that
 /// too. The contest row itself is overwritten by the bundle's.
@@ -1254,11 +1322,15 @@ async fn prepare_contest(
         )
         .await?;
     }
-    sqlx::query("DELETE FROM plugin_config WHERE scope = $1 AND ref_id = $2")
+    for table in RESOURCE_SETTINGS {
+        sqlx::query(AssertSqlSafe(format!(
+            "DELETE FROM {table} WHERE scope = $1 AND ref_id = $2"
+        )))
         .bind(ConfigScope::Contest.as_str())
         .bind(contest.to_string())
         .execute(&mut **tx)
         .await?;
+    }
     Ok(())
 }
 
@@ -1382,6 +1454,17 @@ async fn load(
     )))
     .execute(&mut **tx)
     .await?;
+    for (_, column, ty) in MOVED
+        .iter()
+        .filter(|(t, c, _)| *t == table.name && columns.iter().any(|name| name == c))
+    {
+        sqlx::query(AssertSqlSafe(format!(
+            "ALTER TABLE {staging} ADD COLUMN {} {ty}",
+            ident(column)
+        )))
+        .execute(&mut **tx)
+        .await?;
+    }
     let mut copy = tx
         .copy_in_raw(&format!("COPY {staging} ({}) FROM STDIN", idents(columns)))
         .await

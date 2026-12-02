@@ -150,8 +150,12 @@ fn config_get_fn(
     let namespace = resolve_namespace(&input.scope, plugin_id, &raw_namespace);
     validate_config_input(&input.scope, &ref_id, &namespace)?;
 
-    let result = tokio::runtime::Handle::current()
-        .block_on(async { cache.get(db, &input.scope, &ref_id, &namespace).await })
+    let read = tokio::runtime::Handle::current()
+        .block_on(async {
+            cache
+                .get(db, &input.scope, &ref_id, plugin_id, &namespace)
+                .await
+        })
         .map_err(super::host_db::failed)?;
 
     // The plugin reads its config with every default its schema declares
@@ -161,7 +165,7 @@ fn config_get_fn(
             .and_then(|entry| entry.manifest.config.get(&raw_namespace))
             .cloned()
     });
-    let output = config_result(ns.as_ref(), result.as_deref());
+    let output = config_result(ns.as_ref(), read.row.as_deref(), read.enabled);
 
     super::write_json(plugin, outputs, &output, "config_get output")
 }
