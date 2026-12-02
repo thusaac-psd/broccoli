@@ -59,7 +59,7 @@ mod m0024_plugin_names;
 mod m0025_plugin_governs_declarations;
 mod m0026_task_cache_removed;
 mod m0027_apply_when_final;
-mod m0028_refresh_tokens_user_index;
+mod m0032_refresh_tokens_user_index;
 
 pub use m0001_baseline::{PLUGIN_READABLE, PLUGIN_READABLE_COLUMNS};
 
@@ -218,7 +218,7 @@ impl MigratorTrait for Migrator {
             Box::new(m0025_plugin_governs_declarations::Migration),
             Box::new(m0026_task_cache_removed::Migration),
             Box::new(m0027_apply_when_final::Migration),
-            Box::new(m0028_refresh_tokens_user_index::Migration),
+            Box::new(m0032_refresh_tokens_user_index::Migration),
         ]
     }
 }
