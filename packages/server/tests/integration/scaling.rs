@@ -189,6 +189,7 @@ async fn operation_result_burst_has_no_missing_waiters() {
         judgement: None,
         dispatch: None,
         worker_slots: Default::default(),
+        stored_blobs: Default::default(),
     };
 
     let batch_id = start_operation_batch(
