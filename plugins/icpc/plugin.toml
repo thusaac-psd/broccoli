@@ -54,6 +54,15 @@ contest = "{contest_id}"
 contest_type = "icpc"
 handler = "api_reveal"
 
+# The awards-ceremony reveal: every frozen result, so organizers only.
+[[server.routes]]
+method = "GET"
+path = "/api/plugins/icpc/contests/{contest_id}/resolver"
+permission = "contest:manage"
+contest = "{contest_id}"
+contest_type = "icpc"
+handler = "api_resolver"
+
 [[server.queries]]
 topic = "visibility"
 function = "decide_visibility"
@@ -105,6 +114,14 @@ css = ["styles.css"]
 [web.components]
 IcpcScoreboard = "IcpcScoreboard"
 IcpcContestInfo = "IcpcContestInfo"
+ResultsPresentationPage = "ResultsPresentationPage"
+ResultsPresentationAction = "ResultsPresentationAction"
+
+# The awards-ceremony reveal of a frozen board, for organizers.
+[[web.routes]]
+path = "/contests/:contestId/results-presentation"
+component = "ResultsPresentationPage"
+title = "icpc.results.title"
 
 # Contestant-facing slots
 [[web.slots]]
@@ -117,4 +134,19 @@ contest_type = "icpc"
 name = "contest-overview.content"
 position = "prepend"
 component = "IcpcContestInfo"
+contest_type = "icpc"
+
+# Organizer-facing slots
+[[web.slots]]
+name = "contest.admin.actions"
+position = "append"
+component = "ResultsPresentationAction"
+permission = "contest:manage"
+contest_type = "icpc"
+
+[[web.slots]]
+name = "contest.admin.menu"
+position = "append"
+component = "ResultsPresentationAction"
+permission = "contest:manage"
 contest_type = "icpc"

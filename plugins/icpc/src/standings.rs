@@ -95,12 +95,65 @@ pub fn counts_as_live(
     sub.elapsed_ms < freeze_start_ms || Some(sub.user_id) == own_user_id
 }
 
+/// How a team stands on the board: what ranks it among the others. The
+/// better score sorts first; equal scores share a rank.
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize)]
+pub struct Score {
+    pub solved: i32,
+    pub penalty: i32,
+}
+
+impl Score {
+    /// The score of one team's problem states.
+    pub fn from_states<'a>(
+        states: impl IntoIterator<Item = &'a ProblemState>,
+        penalty_minutes: i32,
+    ) -> Self {
+        let mut score = Self::default();
+        for state in states.into_iter().filter(|state| state.solved) {
+            score.solved += 1;
+            score.penalty += state.penalty_minutes(penalty_minutes);
+        }
+        score
+    }
+
+    /// The score of `user_id` among every team's problem states.
+    pub fn of(
+        states: &HashMap<(i32, i32), ProblemState>,
+        user_id: i32,
+        penalty_minutes: i32,
+    ) -> Self {
+        Self::from_states(
+            states
+                .iter()
+                .filter(|((uid, _), _)| *uid == user_id)
+                .map(|(_, state)| state),
+            penalty_minutes,
+        )
+    }
+}
+
+impl Ord for Score {
+    /// Better first: more solved, then less penalty.
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        other
+            .solved
+            .cmp(&self.solved)
+            .then(self.penalty.cmp(&other.penalty))
+    }
+}
+
+impl PartialOrd for Score {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
 /// Each team's rank on the board every viewer of it may see, keyed by user
 /// id: submissions made before `freeze_start_ms` (`i64::MAX` when the board
 /// is not frozen) only, so a contestant's own frozen-window results, which
-/// only they see, never move a rank. Teams with more solved problems rank
-/// higher, then those with less penalty; equal teams share a rank and the
-/// next rank skips past them.
+/// only they see, never move a rank. A better [`Score`] ranks higher; equal
+/// scores share a rank and the next rank skips past them.
 pub fn shared_board_ranks(
     submissions: &[StandingsSubmission],
     user_ids: &[i32],
@@ -114,26 +167,72 @@ pub fn shared_board_ranks(
         .cloned()
         .collect();
     let states = compute_problem_states(&visible_to_all, count_compile_error);
-    let mut totals: HashMap<i32, (i32, i32)> = user_ids.iter().map(|&uid| (uid, (0, 0))).collect();
+    let mut per_team: HashMap<i32, Vec<&ProblemState>> =
+        user_ids.iter().map(|&uid| (uid, Vec::new())).collect();
     for (&(user_id, _), state) in &states {
-        if let Some((solved, penalty)) = totals.get_mut(&user_id)
-            && state.solved
-        {
-            *solved += 1;
-            *penalty += state.penalty_minutes(penalty_minutes);
+        if let Some(team) = per_team.get_mut(&user_id) {
+            team.push(state);
         }
     }
-    // Better first: more solved, then less penalty.
-    let key = |&(solved, penalty): &(i32, i32)| (std::cmp::Reverse(solved), penalty);
-    let mut ordered: Vec<(i32, i32)> = totals.values().copied().collect();
-    ordered.sort_by_key(key);
-    totals
+    let totals: HashMap<i32, Score> = per_team
         .into_iter()
-        .map(|(user_id, total)| {
-            let better = ordered.partition_point(|other| key(other) < key(&total));
+        .map(|(user_id, team)| (user_id, Score::from_states(team, penalty_minutes)))
+        .collect();
+    let mut ordered: Vec<&Score> = totals.values().collect();
+    ordered.sort();
+    totals
+        .iter()
+        .map(|(&user_id, total)| {
+            let better = ordered.partition_point(|other| *other < total);
             (user_id, better + 1)
         })
         .collect()
+}
+
+/// One team's cell for one problem, as a board draws it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct ProblemCell {
+    pub attempts: i32,
+    pub solved: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub time: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub penalty: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub first_solve: Option<bool>,
+    /// Submissions made during the freeze on a not-yet-solved problem; the
+    /// board shows "?" instead of the verdict. Absent when not frozen.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pending: Option<i32>,
+}
+
+/// The cell a team's state on a problem draws: solved (with its time and
+/// penalty), attempted, pending, or `None` for a problem never tried.
+/// `first_solve` marks the problem's first solver; it counts only on a solve.
+pub fn problem_cell(
+    state: &ProblemState,
+    pending: Option<i32>,
+    first_solve: bool,
+    penalty_minutes: i32,
+) -> Option<ProblemCell> {
+    if state.solved {
+        return Some(ProblemCell {
+            attempts: state.attempts,
+            solved: true,
+            time: Some(state.solve_time_ms.unwrap_or(0).div_euclid(60_000) as i32),
+            penalty: Some(state.penalty_minutes(penalty_minutes)),
+            first_solve: first_solve.then_some(true),
+            pending: None,
+        });
+    }
+    (state.attempts > 0 || pending.is_some()).then_some(ProblemCell {
+        attempts: state.attempts,
+        solved: false,
+        time: None,
+        penalty: None,
+        first_solve: None,
+        pending,
+    })
 }
 
 /// Owner of the "first to solve" balloon per problem: the contestant with the
