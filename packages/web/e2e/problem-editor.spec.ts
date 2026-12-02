@@ -359,9 +359,7 @@ test("a plugin's file input lists its files and takes new ones", async ({
   const name = dialog.getByRole('textbox', { name: 'File name' });
   await expect(name).toHaveValue('untitled.txt');
   await name.fill('testlib.h');
-  await expect(
-    dialog.getByText('Another file already has this name.'),
-  ).toBeVisible();
+  await expect(dialog.getByText('Name already in use')).toBeVisible();
   await name.fill('notes.txt');
   await dialog
     .getByRole('textbox', { name: 'Content of notes.txt' })
