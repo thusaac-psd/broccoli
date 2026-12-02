@@ -105,9 +105,27 @@ function zip(name: string) {
   return { name, mimeType: 'application/zip', buffer: Buffer.from('PK') };
 }
 
+/**
+ * Opens a package's details: the pane beside the table on a wide screen,
+ * a sheet on a phone. Answers the details.
+ */
+async function openPackage(page: Page, title: string) {
+  await page.getByRole('button', { name: `Show ${title}` }).click();
+  return page.getByRole('region', { name: title });
+}
+
+/** Closes the details sheet on a phone; the pane stays on a wide screen. */
+async function closePackage(page: Page) {
+  if (await page.getByRole('dialog').isVisible()) {
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+  }
+}
+
 // A setter imports a round's packages: the list page leads to the import
-// page, each package is reviewed on its own card, the one that cannot import
-// says why and stays out, and the other is created with the batch's choices.
+// page, the batch is one table, the package that cannot import says why in
+// its row and its details, and the other is created with the batch's
+// choices.
 test('packages are reviewed, then the importable ones are created', async ({
   page,
 }) => {
@@ -129,36 +147,47 @@ test('packages are reviewed, then the importable ones are created', async ({
     .locator('input[type=file]')
     .setInputFiles([zip('sum.zip'), zip('broken.zip')]);
 
-  const good = page.getByRole('article', { name: 'Sum of Two' });
-  const broken = page.getByRole('article', { name: 'Broken' });
-  await expect(good.getByText('12 tests, 2 samples')).toBeVisible();
-  await expect(good.getByText('Ready')).toBeVisible();
-  await expect(broken.getByText("Can't import")).toBeVisible();
-  await expect(
-    broken.getByText('The package has no tests/01.a, which the import needs.'),
-  ).toBeVisible();
+  const rows = page.getByRole('row');
+  await expect(rows.filter({ hasText: 'Sum of Two' })).toContainText('Ready');
+  const brokenRow = rows.filter({ hasText: 'Broken' });
+  await expect(brokenRow).toContainText("Can't import");
+  // The row says why without being opened.
+  await expect(brokenRow).toContainText(
+    'The package has no tests/01.a, which the import needs.',
+  );
+  await expect(page.getByRole('status').last()).toHaveText(
+    "1 ready, 1 can't import",
+  );
+
+  const broken = await openPackage(page, 'Broken');
   await expect(
     broken.getByText('The package sets no time limit.'),
   ).toBeVisible();
-  await expect(page.getByRole('status').last()).toHaveText(
-    "1 problem ready, 1 can't be imported",
-  );
+  await closePackage(page);
 
-  await good.getByRole('button', { name: 'Show details' }).click();
+  const good = await openPackage(page, 'Sum of Two');
+  await expect(good.getByText('12 tests, 2 samples').first()).toBeVisible();
   await expect(
     good.getByText('The checker check.cpp runs as a testlib checker.'),
   ).toBeVisible();
+  await good.getByRole('tab', { name: 'Tests (12)' }).click();
+  await expect(good.getByRole('cell', { name: '100' })).toBeVisible();
+  await good.getByRole('tab', { name: 'Files (2)' }).click();
+  await expect(good.getByRole('cell', { name: 'testlib.h' })).toBeVisible();
   await page.screenshot({
     path: test.info().outputPath('review.png'),
     fullPage: true,
   });
+  await closePackage(page);
 
   await page.getByRole('button', { name: 'Import 1 problem' }).click();
-  await expect(good.getByText('Imported')).toBeVisible();
-  await expect(good.getByRole('link', { name: 'Open editor' })).toHaveAttribute(
-    'href',
-    '/problems/42?tab=edit',
+  await expect(rows.filter({ hasText: 'Sum of Two' })).toContainText(
+    'Imported',
   );
+  const imported = await openPackage(page, 'Sum of Two');
+  await expect(
+    imported.getByRole('link', { name: 'Open editor' }),
+  ).toHaveAttribute('href', '/problems/42?tab=edit');
   expect(imports).toEqual([
     {
       format: 'pkg-fixture/classic',
@@ -185,9 +214,9 @@ test('the list offers no import when nothing reads packages', async ({
   );
 });
 
-// A whole round, one package missing hundreds of files: the missing files
-// read as one row, the batch can be searched and filtered, and nothing on
-// the page grows without bound.
+// A whole round, one package missing hundreds of files and others with
+// dozens of groups and files: every list pages, the missing files read as
+// one row, and the batch can be searched and filtered.
 test('a long round stays readable', async ({ page }) => {
   await mockApi(page, 'admin', { translations: TRANSLATIONS });
   await page.route(/\/api\/v1\/problem-packages\/formats$/, (route) =>
@@ -233,30 +262,43 @@ test('a long round stays readable', async ({ page }) => {
     .getByRole('button', { name: 'Add problem packages' })
     .locator('input[type=file]')
     .setInputFiles(Array.from({ length: 8 }, (_, i) => zip(`p${i + 1}.zip`)));
+  await expect(page.getByRole('status').last()).toHaveText(
+    "7 ready, 1 can't import",
+  );
 
-  const gaps = page.getByRole('article', { name: 'Gaps' });
-  await expect(
-    gaps.getByText('The package has no tests/1.a, which the import needs.'),
-  ).toBeVisible();
-  await expect(gaps.getByText(/^The package has no /)).toHaveCount(1);
-  await gaps.getByRole('button', { name: 'and 299 more like this' }).click();
-  await expect(gaps.getByText('tests/300.a', { exact: false })).toBeVisible();
+  const gaps = await openPackage(page, 'Gaps');
+  await expect(gaps.getByText(/^The package has no tests\/\d+\.a/)).toHaveCount(
+    1,
+  );
+  await gaps.getByRole('button', { name: 'and 299 more' }).click();
+  await expect(gaps.getByText('1–10 of 299')).toBeVisible();
+  await gaps.getByRole('button', { name: 'Next' }).click();
+  await expect(gaps.getByText('tests/12.a', { exact: false })).toBeVisible();
+  await closePackage(page);
 
-  const two = page.getByRole('article', { name: 'Problem 2' });
-  await two.getByRole('button', { name: 'Show details' }).click();
-  await expect(two.getByRole('button', { name: 'and 22 more' })).toBeVisible();
-
+  const two = await openPackage(page, 'Problem 2');
+  await two.getByRole('tab', { name: 'Tests (12)' }).click();
+  await expect(two.getByText('1–20 of 60')).toBeVisible();
+  await two.getByRole('tab', { name: 'Files (32)' }).click();
+  await expect(two.getByText('1–20 of 32')).toBeVisible();
   await page.screenshot({
     path: test.info().outputPath('long-round.png'),
     fullPage: true,
   });
+  await expect(two.getByRole('tab', { name: 'Files (32)' })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await closePackage(page);
 
-  await page.getByRole('button', { name: /All packages \(8\)/ }).click();
+  await page.getByRole('button', { name: /All \(8\)/ }).click();
   await page.getByRole('menuitem', { name: 'Needs a look (1)' }).click();
-  await expect(page.getByRole('article')).toHaveCount(1);
+  await expect(page.getByRole('button', { name: /^Show / })).toHaveCount(1);
   await page.getByRole('button', { name: /Needs a look/ }).click();
-  await page.getByRole('menuitem', { name: 'All packages (8)' }).click();
+  await page.getByRole('menuitem', { name: 'All (8)' }).click();
   await page.getByRole('searchbox').fill('problem 7');
-  await expect(page.getByRole('article')).toHaveCount(1);
-  await expect(page.getByRole('article', { name: 'Problem 7' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Show / })).toHaveCount(1);
+  await expect(
+    page.getByRole('button', { name: 'Show Problem 7' }),
+  ).toBeVisible();
 });

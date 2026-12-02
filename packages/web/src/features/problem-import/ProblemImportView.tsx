@@ -5,6 +5,7 @@ import {
   isAlreadyDone,
   loadedData,
   useIdempotentRequest,
+  useIsMobile,
   useQueryState,
   useRegistries,
 } from '@broccoli/web-sdk/hooks';
@@ -28,6 +29,10 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetTitle,
 } from '@broccoli/web-sdk/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Filter, PackageOpen, Search, Upload } from 'lucide-react';
@@ -62,7 +67,8 @@ import {
   packageTitle,
   statementLanguage,
 } from '@/features/problem-import/package-import';
-import { PackageCard } from '@/features/problem-import/PackageCard';
+import { PackageDetail } from '@/features/problem-import/PackageDetail';
+import { PackageTable } from '@/features/problem-import/PackageTable';
 
 /** One package the setter added, and what has happened to it. */
 export interface PackageEntry {
@@ -184,6 +190,10 @@ function ImportWorkspace({ contestId }: { contestId?: number }) {
   const [importing, setImporting] = useState(false);
   const [query, setQuery] = useState('');
   const [shelf, setShelf] = useState<PackageShelf | 'all'>('all');
+  const [selectedId, setSelectedId] = useState<number>();
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [detailTab, setDetailTab] = useState('overview');
+  const isMobile = useIsMobile();
   const nextId = useRef(1);
   const uploads = useRef<Promise<void>>(Promise.resolve());
 
@@ -471,201 +481,251 @@ function ImportWorkspace({ contestId }: { contestId?: number }) {
       )
     : entries;
 
+  // The package the detail pane shows: the setter's pick, else the first
+  // that needs a look, else the first.
+  const selected =
+    entries.find((e) => e.id === selectedId) ??
+    entries.find((e) => shelfOf(e) === 'needsLook') ??
+    entries[0];
+  const select = (id: number) => {
+    // A newly opened package starts on its overview, where its warnings are.
+    if (id !== selected?.id) setDetailTab('overview');
+    setSelectedId(id);
+    if (isMobile) setSheetOpen(true);
+  };
+  const retry = (entry: PackageEntry) => {
+    update(entry.id, (e) => ({ ...e, stage: { kind: 'uploading' } }));
+    uploads.current = uploads.current.then(() => upload(entry));
+  };
+  const detail = selected && (
+    <PackageDetail
+      key={selected.id}
+      entry={selected}
+      language={languageOf(selected)}
+      locked={importing}
+      onLanguage={(language) =>
+        update(selected.id, (e) => ({ ...e, language }))
+      }
+      onFormat={(format) => void changeFormat(selected, format)}
+      onRetry={() => retry(selected)}
+      tab={detailTab}
+      onTab={setDetailTab}
+    />
+  );
+
+  if (entries.length === 0) {
+    return (
+      <div className="flex flex-col gap-4">
+        <FileDropZone
+          multiple
+          accept=".zip,application/zip"
+          onFilesSelected={addFiles}
+          aria-label={t('packageImport.dropLabel')}
+          className="py-10"
+        >
+          <Upload className="h-5 w-5" />
+          <span className="font-medium text-foreground">
+            {t('packageImport.dropPrompt')}
+          </span>
+          <span className="text-xs">
+            {t('packageImport.reads', {
+              formats: list(formatList.map(formatTitle)),
+            })}
+          </span>
+        </FileDropZone>
+        <FormatGuide formats={formatList} />
+      </div>
+    );
+  }
+
   return (
     <div className="flex flex-col gap-4">
-      <FileDropZone
-        multiple
-        accept=".zip,application/zip"
-        onFilesSelected={addFiles}
-        aria-label={t('packageImport.dropLabel')}
-        className={entries.length === 0 ? 'py-10' : 'py-4'}
-      >
-        <Upload className="h-5 w-5" />
-        <span className="font-medium text-foreground">
-          {entries.length === 0
-            ? t('packageImport.dropPrompt')
-            : t('packageImport.dropMore')}
-        </span>
-        <span className="text-xs">
-          {t('packageImport.reads', {
-            formats: list(formatList.map(formatTitle)),
-          })}
-        </span>
-      </FileDropZone>
-
-      {entries.length === 0 && <FormatGuide formats={formatList} />}
-
-      {entries.length > 0 && (
-        <div className="grid gap-4 rounded-lg border bg-muted/30 p-4 sm:grid-cols-2">
-          <div className="space-y-1.5">
-            <Label htmlFor="import-contest-type">
-              {t('packageImport.practiceType')}
+      <div className="flex flex-wrap items-start gap-x-4 gap-y-3">
+        <div className="min-w-56 flex-1 space-y-1">
+          <Label htmlFor="import-contest-type">
+            {t('packageImport.practiceType')}
+          </Label>
+          <Select
+            value={contestType ?? ''}
+            onValueChange={setChosenContestType}
+            disabled={!practiceTypes || practiceTypes.length === 0 || importing}
+          >
+            <SelectTrigger id="import-contest-type" className="h-9">
+              <SelectValue placeholder={t('admin.field.selectPlaceholder')} />
+            </SelectTrigger>
+            <SelectContent>
+              {(practiceTypes ?? []).map((type) => (
+                <SelectItem key={type} value={type}>
+                  {label('contestType', type)}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <p className="text-xs text-muted-foreground">
+            {t('packageImport.practiceTypeHint')}
+          </p>
+        </div>
+        {languages.length > 1 && (
+          <div className="min-w-56 flex-1 space-y-1">
+            <Label htmlFor="import-language">
+              {t('packageImport.statementLanguage')}
             </Label>
             <Select
-              value={contestType ?? ''}
-              onValueChange={setChosenContestType}
-              disabled={
-                !practiceTypes || practiceTypes.length === 0 || importing
-              }
+              value={statementLanguage(languages, chosenLanguage, locale) ?? ''}
+              onValueChange={(value) => {
+                setChosenLanguage(value);
+                // The batch's language replaces the picks made one by one.
+                setEntries((all) =>
+                  all.map((e) => ({ ...e, language: undefined })),
+                );
+              }}
+              disabled={importing}
             >
-              <SelectTrigger id="import-contest-type">
-                <SelectValue placeholder={t('admin.field.selectPlaceholder')} />
+              <SelectTrigger id="import-language" className="h-9">
+                <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {(practiceTypes ?? []).map((type) => (
-                  <SelectItem key={type} value={type}>
-                    {label('contestType', type)}
+                {languages.map((language) => (
+                  <SelectItem key={language} value={language}>
+                    {languageName(language)}
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
-            <p className="text-xs text-muted-foreground">
-              {t('packageImport.practiceTypeHint')}
-            </p>
           </div>
-          {languages.length > 1 && (
-            <div className="space-y-1.5">
-              <Label htmlFor="import-language">
-                {t('packageImport.statementLanguage')}
-              </Label>
-              <Select
-                value={
-                  statementLanguage(languages, chosenLanguage, locale) ?? ''
-                }
-                onValueChange={(value) => {
-                  setChosenLanguage(value);
-                  // The batch's language replaces the picks made one by one.
-                  setEntries((all) =>
-                    all.map((e) => ({ ...e, language: undefined })),
-                  );
-                }}
-                disabled={importing}
-              >
-                <SelectTrigger id="import-language">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {languages.map((language) => (
-                    <SelectItem key={language} value={language}>
-                      {languageName(language)}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <p className="text-xs text-muted-foreground">
-                {t('packageImport.statementLanguageHint')}
-              </p>
+        )}
+        <FileDropZone
+          multiple
+          accept=".zip,application/zip"
+          onFilesSelected={addFiles}
+          aria-label={t('packageImport.dropLabel')}
+          className="w-full flex-row gap-2 py-2 sm:mt-6 sm:w-auto sm:px-6"
+        >
+          <Upload className="h-4 w-4" />
+          <span className="font-medium text-foreground">
+            {t('packageImport.dropMore')}
+          </span>
+        </FileDropZone>
+      </div>
+
+      <div className="grid items-start gap-4 md:grid-cols-[minmax(0,1fr)_20rem] xl:grid-cols-[minmax(0,1fr)_26rem]">
+        <div className="min-w-0 space-y-3">
+          {filtering && (
+            <div className="flex flex-wrap gap-2">
+              <div className="relative min-w-48 flex-1">
+                <Search
+                  className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+                  aria-hidden
+                />
+                <Input
+                  type="search"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder={t('packageImport.search')}
+                  aria-label={t('packageImport.search')}
+                  className="h-9 pl-8"
+                />
+              </div>
+              <FilterDropdown
+                icon={<Filter className="h-4 w-4" />}
+                value={shelf}
+                onChange={(value) => setShelf(value as PackageShelf | 'all')}
+                className="w-full sm:w-56"
+                options={[
+                  {
+                    value: 'all',
+                    label: t('packageImport.shelf.all', {
+                      count: entries.length,
+                    }),
+                  },
+                  {
+                    value: 'needsLook',
+                    label: t('packageImport.shelf.needsLook', {
+                      count: shelfCount('needsLook'),
+                    }),
+                  },
+                  {
+                    value: 'ready',
+                    label: t('packageImport.shelf.ready', {
+                      count: shelfCount('ready'),
+                    }),
+                  },
+                  {
+                    value: 'imported',
+                    label: t('packageImport.shelf.imported', {
+                      count: shelfCount('imported'),
+                    }),
+                  },
+                ]}
+              />
             </div>
           )}
-        </div>
-      )}
 
-      {filtering && (
-        <div className="flex flex-wrap gap-2">
-          <div className="relative min-w-48 flex-1">
-            <Search
-              className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
-              aria-hidden
-            />
-            <Input
-              type="search"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder={t('packageImport.search')}
-              aria-label={t('packageImport.search')}
-              className="h-9 pl-8"
-            />
-          </div>
-          <FilterDropdown
-            icon={<Filter className="h-4 w-4" />}
-            value={shelf}
-            onChange={(value) => setShelf(value as PackageShelf | 'all')}
-            className="w-full sm:w-56"
-            options={[
-              {
-                value: 'all',
-                label: t('packageImport.shelf.all', { count: entries.length }),
-              },
-              {
-                value: 'needsLook',
-                label: t('packageImport.shelf.needsLook', {
-                  count: shelfCount('needsLook'),
-                }),
-              },
-              {
-                value: 'ready',
-                label: t('packageImport.shelf.ready', {
-                  count: shelfCount('ready'),
-                }),
-              },
-              {
-                value: 'imported',
-                label: t('packageImport.shelf.imported', {
-                  count: shelfCount('imported'),
-                }),
-              },
-            ]}
-          />
-        </div>
-      )}
-
-      {filtering && shown.length === 0 ? (
-        <div className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
-          <p>{t('packageImport.noMatch')}</p>
-          <Button
-            variant="link"
-            size="sm"
-            onClick={() => {
-              setQuery('');
-              setShelf('all');
-            }}
-          >
-            {t('packageImport.clearFilter')}
-          </Button>
-        </div>
-      ) : (
-        <PaginatedList items={shown} pageSize={PAGE_SIZE}>
-          {(page) => (
-            <ul
-              className="flex flex-col gap-3"
-              aria-label={t('packageImport.packages')}
-            >
-              {page.map((entry) => (
-                <li key={entry.id}>
-                  <PackageCard
-                    entry={entry}
-                    contestId={contestId}
-                    language={languageOf(entry)}
-                    labelClash={clashes.has(entry.label.trim())}
-                    locked={importing}
-                    onSkip={(skipped) =>
-                      update(entry.id, (e) => ({ ...e, skipped }))
-                    }
-                    onRemove={() =>
-                      setEntries((all) => all.filter((e) => e.id !== entry.id))
-                    }
-                    onLanguage={(language) =>
-                      update(entry.id, (e) => ({ ...e, language }))
-                    }
-                    onLabel={(value) =>
-                      update(entry.id, (e) => ({ ...e, label: value }))
-                    }
-                    onFormat={(format) => void changeFormat(entry, format)}
-                    onRetry={() => {
-                      update(entry.id, (e) => ({
-                        ...e,
-                        stage: { kind: 'uploading' },
-                      }));
-                      uploads.current = uploads.current.then(() =>
-                        upload(entry),
-                      );
-                    }}
-                  />
-                </li>
-              ))}
-            </ul>
+          {filtering && shown.length === 0 ? (
+            <div className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
+              <p>{t('packageImport.noMatch')}</p>
+              <Button
+                variant="link"
+                size="sm"
+                onClick={() => {
+                  setQuery('');
+                  setShelf('all');
+                }}
+              >
+                {t('packageImport.clearFilter')}
+              </Button>
+            </div>
+          ) : (
+            <PaginatedList items={shown} pageSize={PAGE_SIZE}>
+              {(page) => (
+                <PackageTable
+                  entries={page}
+                  selected={selected?.id}
+                  contestId={contestId}
+                  languageOf={languageOf}
+                  clashes={clashes}
+                  locked={importing}
+                  onSelect={select}
+                  onSkip={(id, skipped) =>
+                    update(id, (e) => ({ ...e, skipped }))
+                  }
+                  onRemove={(id) =>
+                    setEntries((all) => all.filter((e) => e.id !== id))
+                  }
+                  onLabel={(id, value) =>
+                    update(id, (e) => ({ ...e, label: value }))
+                  }
+                />
+              )}
+            </PaginatedList>
           )}
-        </PaginatedList>
+        </div>
+
+        {!isMobile && detail && (
+          <aside
+            aria-label={t('packageImport.detailPane')}
+            className="sticky top-4 max-h-[calc(100dvh-10rem)] overflow-y-auto rounded-lg border bg-card p-4"
+          >
+            {detail}
+          </aside>
+        )}
+      </div>
+
+      {isMobile && (
+        <Sheet open={sheetOpen && !!detail} onOpenChange={setSheetOpen}>
+          <SheetContent
+            side="bottom"
+            className="max-h-[85dvh] overflow-y-auto rounded-t-xl p-4"
+          >
+            <SheetTitle className="sr-only">
+              {t('packageImport.detailPane')}
+            </SheetTitle>
+            <SheetDescription className="sr-only">
+              {t('packageImport.detailPaneHint')}
+            </SheetDescription>
+            {detail}
+          </SheetContent>
+        </Sheet>
       )}
 
       {entries.length > 0 && (
