@@ -158,13 +158,6 @@ export function UserPicker({ value, onChange, className }: PickerProps) {
     if (error) throw error;
     return data;
   };
-  // The picked user's name, by their id.
-  const picked = useQuery({
-    queryKey: ['users', 'lookup', value, 'picker-label'],
-    enabled: value !== null,
-    queryFn: async () =>
-      (await lookUp(`#${value}`)).find((u) => u.id === value) ?? null,
-  });
   const option = (u: {
     id: number;
     username: string;
@@ -177,6 +170,15 @@ export function UserPicker({ value, onChange, className }: PickerProps) {
         ? u.display_name
         : idDetail(u.id),
   });
+  // The picked user's name, by their id.
+  const picked = useQuery({
+    queryKey: ['users', 'lookup', value, 'picker-label'],
+    enabled: value !== null,
+    queryFn: async () => {
+      const user = (await lookUp(`#${value}`)).find((u) => u.id === value);
+      return user ? option(user) : null;
+    },
+  });
 
   return (
     <RecordPicker
@@ -186,10 +188,7 @@ export function UserPicker({ value, onChange, className }: PickerProps) {
       searchPlaceholder={t('picker.searchUsers')}
       queryKey={['users', 'lookup']}
       load={async (search) => (await lookUp(search)).map(option)}
-      selected={selectedOption(
-        value,
-        picked.data ? option(picked.data) : undefined,
-      )}
+      selected={selectedOption(value, picked.data)}
       onChange={(next) => onChange(next ? Number(next.value) : null)}
       className={className}
     />
@@ -202,7 +201,7 @@ export function UserPicker({ value, onChange, className }: PickerProps) {
  */
 function selectedOption(
   value: number | null,
-  loaded: RecordOption | undefined,
+  loaded: RecordOption | null | undefined,
 ): RecordOption | null {
   if (value === null) return null;
   return loaded ?? { value, label: idDetail(value) };
