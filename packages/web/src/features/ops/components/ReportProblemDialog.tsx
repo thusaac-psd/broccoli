@@ -1,4 +1,4 @@
-import { useApiClient } from '@broccoli/web-sdk/api';
+import { errorKind, useApiClient } from '@broccoli/web-sdk/api';
 import { useAsyncDialog } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import {
@@ -62,7 +62,11 @@ export function ReportProblemDialog({
       },
     });
     if (error) {
-      toast.error(t('report.failed'));
+      toast.error(
+        errorKind(error) === 'rateLimited'
+          ? t('report.tooMany')
+          : t('report.failed'),
+      );
       throw error;
     }
     toast.success(t('report.sent'));

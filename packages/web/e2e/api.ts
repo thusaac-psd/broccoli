@@ -445,7 +445,7 @@ export const SYSTEM_OVERVIEW = {
     trend: [],
   },
   holds: [],
-  offline_workers: [],
+  offline_workers: 0,
   client_issues: {
     window_minutes: 10,
     kinds: [],
@@ -558,12 +558,28 @@ const ROUTES: [string, RegExp, Handler][] = [
   [
     'GET',
     /^\/admin\/system\/client-issues$/,
-    () => ({ issues: [], truncated: false }),
+    () => ({ issues: [], kinds: [], pagination: { page: 1, per_page: 50, total: 0, total_pages: 0 } }),
   ],
   [
     'GET',
     /^\/admin\/system\/system-errors$/,
-    () => ({ errors: [], truncated: false }),
+    () => ({ errors: [], codes: [], pagination: { page: 1, per_page: 50, total: 0, total_pages: 0 } }),
+  ],
+  [
+    'GET',
+    /^\/admin\/system\/fleet$/,
+    () => ({
+      entries: SYSTEM_OVERVIEW.workers.map((live) => ({
+        id: live.id,
+        state: 'refusing',
+        hostname: live.hostname,
+        ip_addresses: live.ip_addresses,
+        seconds_since_last_seen: live.seconds_since_last_seen,
+        live,
+      })),
+      counts: { offline: 0, refusing: 1, stale: 0, busy: 0, idle: 0 },
+      pagination: { page: 1, per_page: 50, total: 1, total_pages: 1 },
+    }),
   ],
   ['POST', /^\/telemetry\/issues$/, () => ({})],
   [

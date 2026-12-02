@@ -5,16 +5,11 @@ import { SUBMISSION_REJUDGE } from '@broccoli/web-sdk/permissions';
 import { Button, useConfirmDialog } from '@broccoli/web-sdk/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { PauseCircle } from 'lucide-react';
-import { useState } from 'react';
 import { Link } from 'react-router';
 import { toast } from 'sonner';
 
 import { systemOverviewKey } from '@/features/system/hooks/useSystemOverview';
 import type { JudgingHold } from '@/features/system/types';
-
-/** Holds shown before the rest fold away, so a page under many holds still
- * shows its own content. */
-const FOLDED = 2;
 
 /**
  * The judging holds in force, impossible to miss and to forget: shown on
@@ -36,7 +31,6 @@ export function HoldBanners({
   const [confirm, confirmDialog] = useConfirmDialog();
   const canRelease = !!user?.permissions.includes(SUBMISSION_REJUDGE);
 
-  const [expanded, setExpanded] = useState(false);
   if (holds.length === 0) return null;
 
   const release = (hold: JudgingHold) =>
@@ -58,65 +52,59 @@ export function HoldBanners({
 
   return (
     <div
-      className="flex flex-col gap-2"
       role="region"
       aria-label={t('ops.hold.held')}
+      className="rounded-lg border border-amber-500/50 bg-amber-50 text-amber-950 dark:bg-amber-950/40 dark:text-amber-100"
     >
       {confirmDialog}
-      {(expanded ? holds : holds.slice(0, FOLDED)).map((hold) => (
-        <div
-          key={hold.id}
-          role="status"
-          className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-amber-500/50 bg-amber-50 px-4 py-3 text-amber-950 dark:bg-amber-950/40 dark:text-amber-100"
-        >
-          <PauseCircle
-            className="h-5 w-5 shrink-0 text-amber-600 dark:text-amber-400"
-            aria-hidden
-          />
-          <div className="min-w-0 flex-1">
-            <p className="font-semibold">
-              {hold.problem_id == null
-                ? t('ops.hold.banner.everything')
-                : t('ops.hold.banner.problem', {
-                    problem: hold.problem_title ?? `#${hold.problem_id}`,
-                  })}
-            </p>
-            <p className="mt-0.5 text-sm break-words">{hold.reason}</p>
-            <p className="mt-0.5 text-xs opacity-80">
-              {t('ops.hold.banner.meta', {
-                who: hold.held_by ?? t('ops.hold.banner.someone'),
-                time: format.relative(hold.held_at),
-                count: hold.waiting,
-              })}
-            </p>
-          </div>
-          <div className="flex w-full shrink-0 gap-2 pl-9 sm:w-auto sm:pl-0">
-            {showOpsLink && (
-              <Button variant="ghost" size="sm" asChild>
-                <Link to="/admin/system">{t('ops.hold.openOps')}</Link>
-              </Button>
-            )}
-            {canRelease && (
-              <Button size="sm" onClick={() => release(hold)}>
-                {t('ops.hold.release')}
-              </Button>
-            )}
-          </div>
-        </div>
-      ))}
-      {holds.length > FOLDED && (
-        <Button
-          variant="ghost"
-          size="sm"
-          className="self-start text-amber-800 dark:text-amber-300"
-          aria-expanded={expanded}
-          onClick={() => setExpanded(!expanded)}
-        >
-          {expanded
-            ? t('ops.hold.banner.fewer')
-            : t('ops.hold.banner.more', { count: holds.length - FOLDED })}
-        </Button>
-      )}
+      {/* Many holds scroll in place, so a page under them still shows its
+          own content. */}
+      <ul className="max-h-44 divide-y divide-amber-500/30 overflow-y-auto">
+        {holds.map((hold) => (
+          <li
+            key={hold.id}
+            role="status"
+            className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-2.5"
+          >
+            <PauseCircle
+              className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400"
+              aria-hidden
+            />
+            <div className="min-w-0 flex-1">
+              <p className="text-sm">
+                <span className="font-semibold">
+                  {hold.problem_id == null
+                    ? t('ops.hold.banner.everything')
+                    : t('ops.hold.banner.problem', {
+                        problem: hold.problem_title ?? `#${hold.problem_id}`,
+                      })}
+                </span>
+                <span className="mx-1.5 opacity-50">·</span>
+                <span className="break-words">{hold.reason}</span>
+              </p>
+              <p className="text-xs opacity-80">
+                {t('ops.hold.banner.meta', {
+                  who: hold.held_by ?? t('ops.hold.banner.someone'),
+                  time: format.relative(hold.held_at),
+                  count: hold.waiting,
+                })}
+              </p>
+            </div>
+            <div className="flex shrink-0 gap-2">
+              {showOpsLink && (
+                <Button variant="ghost" size="sm" asChild>
+                  <Link to="/admin/system">{t('ops.hold.openOps')}</Link>
+                </Button>
+              )}
+              {canRelease && (
+                <Button size="sm" onClick={() => release(hold)}>
+                  {t('ops.hold.release')}
+                </Button>
+              )}
+            </div>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

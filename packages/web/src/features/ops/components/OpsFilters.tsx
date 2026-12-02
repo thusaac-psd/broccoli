@@ -1,6 +1,5 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import {
-  Button,
   Input,
   Select,
   SelectContent,
@@ -8,8 +7,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@broccoli/web-sdk/ui';
-import { ChevronDown, Search } from 'lucide-react';
-import { useState } from 'react';
+import { Search } from 'lucide-react';
 
 /** The windows a drill-down looks back over, in minutes. */
 export const WINDOWS = [15, 60, 360, 1440] as const;
@@ -112,47 +110,4 @@ export function Chip({
       )}
     </button>
   );
-}
-
-/**
- * The first `step` of a list that can run long, and a way to show more:
- * a contest day can bring hundreds of rows, and a page that draws them all
- * at once buries the next thing an admin needs.
- */
-export function useShowMore<T>(items: readonly T[], step: number) {
-  const [limit, setLimit] = useState(step);
-  return {
-    visible: items.slice(0, limit),
-    hidden: Math.max(0, items.length - limit),
-    more: () => setLimit((l) => l + step),
-    step,
-  };
-}
-
-export function ShowMore({
-  hidden,
-  step,
-  onClick,
-}: {
-  hidden: number;
-  step: number;
-  onClick: () => void;
-}) {
-  const { t } = useTranslation();
-  if (hidden <= 0) return null;
-  return (
-    <Button variant="ghost" size="sm" className="mt-2 w-full" onClick={onClick}>
-      {t('ops.showMore', { count: Math.min(hidden, step), total: hidden })}
-      <ChevronDown className="ml-1 h-3.5 w-3.5" aria-hidden />
-    </Button>
-  );
-}
-
-/** Filters a list by what an admin types: any of `fields`, case ignored. */
-export function matches(
-  query: string,
-  ...fields: (string | null | undefined)[]
-) {
-  const q = query.trim().toLowerCase();
-  return q === '' || fields.some((f) => f?.toLowerCase().includes(q));
 }

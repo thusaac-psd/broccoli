@@ -7,7 +7,12 @@ import {
 } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { SUBMISSION_VIEW_ALL } from '@broccoli/web-sdk/permissions';
-import { EmptyState, QueryView, Timestamp } from '@broccoli/web-sdk/ui';
+import {
+  EmptyState,
+  PaginatedList,
+  QueryView,
+  Timestamp,
+} from '@broccoli/web-sdk/ui';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowUpRight, CheckCircle2, Lock } from 'lucide-react';
 import { useState } from 'react';
@@ -15,15 +20,9 @@ import { Link } from 'react-router';
 
 import type { SystemErrorEntry } from '@/features/system/types';
 
+import { PAGE_SIZE, usePageInRange } from '../paging';
 import { useDebounced } from '../use-debounced';
-import {
-  Chip,
-  SearchBox,
-  ShowMore,
-  useShowMore,
-  type Window,
-  WindowSelect,
-} from './OpsFilters';
+import { Chip, SearchBox, type Window, WindowSelect } from './OpsFilters';
 
 /** The code an error that recorded none is listed under (as the server
  * filters it). */
@@ -53,50 +52,49 @@ function Errors() {
   const [search, setSearch] = useState('');
   const [code, setCode] = useState<string | null>(null);
   const [since, setSince] = useState<Window>(60);
+  const [page, setPage] = useState(1);
   const q = useDebounced(search.trim());
+  // A new filter starts from its first page.
+  const refilter =
+    <T,>(set: (value: T) => void) =>
+    (value: T) => {
+      set(value);
+      setPage(1);
+    };
 
-  // Every code, for the chips; and, once a chip is pressed, that code
-  // alone from the server, so it is never lost behind the newest 200.
-  const all = useSystemErrors(q, since, null);
-  const one = useSystemErrors(q, since, code);
-  const allState = useQueryState(all);
-  const query = code === null ? all : one;
-
-  const codes = new Map<string, number>();
-  for (const e of loadedData(allState)?.errors ?? []) {
-    const c = e.error_code ?? UNKNOWN;
-    codes.set(c, (codes.get(c) ?? 0) + 1);
-  }
+  const query = useSystemErrors({ q, since, code, page });
+  const loaded = loadedData(useQueryState(query));
+  usePageInRange(page, loaded?.pagination.total_pages, setPage);
+  // The server counts every code, whichever is picked, the most first.
+  const codes = loaded?.codes ?? [];
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-3">
-        <SearchBox value={search} onChange={setSearch} />
-        <WindowSelect value={since} onChange={setSince} />
+        <SearchBox value={search} onChange={refilter(setSearch)} />
+        <WindowSelect value={since} onChange={refilter(setSince)} />
       </div>
-      {codes.size > 0 && (
+      {codes.length > 0 && (
         <div className="flex flex-wrap gap-2">
           <Chip
             pressed={code === null}
-            onClick={() => setCode(null)}
+            onClick={() => refilter(setCode)(null)}
             label={t('ops.errors.allCodes')}
           />
-          {[...codes]
-            .sort((a, b) => b[1] - a[1])
-            .map(([c, n]) => (
-              <Chip
-                key={c}
-                pressed={code === c}
-                onClick={() => setCode(code === c ? null : c)}
-                label={c}
-                figure={String(n)}
-              />
-            ))}
+          {codes.map((c) => (
+            <Chip
+              key={c.code}
+              pressed={code === c.code}
+              onClick={() => refilter(setCode)(code === c.code ? null : c.code)}
+              label={c.code}
+              figure={String(c.count)}
+            />
+          ))}
         </div>
       )}
       <QueryView
         query={query}
-        isEmpty={(data) => data.errors.length === 0}
+        isEmpty={(data) => data.pagination.total === 0}
         empty={
           <EmptyState
             icon={
@@ -111,24 +109,36 @@ function Errors() {
         }
       >
         {(data) => (
-          <>
-            <ErrorList key={code ?? 'all'} errors={data.errors} />
-            {data.truncated && (
-              <p className="mt-2 text-xs text-muted-foreground">
-                {t('ops.truncated')}
-              </p>
+          <PaginatedList
+            items={data.errors}
+            pagination={data.pagination}
+            onPageChange={setPage}
+            loading={query.isFetching}
+          >
+            {(errors) => (
+              <ul className="divide-y rounded-lg border bg-card">
+                {errors.map((e) => (
+                  <ErrorRow key={e.judgement_id} entry={e} />
+                ))}
+              </ul>
             )}
-          </>
+          </PaginatedList>
         )}
       </QueryView>
     </div>
   );
 }
 
-function useSystemErrors(q: string, since: Window, code: string | null) {
+function useSystemErrors(filter: {
+  q: string;
+  since: Window;
+  code: string | null;
+  page: number;
+}) {
   const apiClient = useApiClient();
+  const { q, since, code, page } = filter;
   return useQuery({
-    queryKey: ['ops', 'system-errors', { q, since, code }],
+    queryKey: ['ops', 'system-errors', { q, since, code, page }],
     refetchInterval: pollInterval(10_000),
     placeholderData: (previous) => previous,
     queryFn: async () => {
@@ -140,6 +150,8 @@ function useSystemErrors(q: string, since: Window, code: string | null) {
               q: q || undefined,
               since_minutes: since,
               code: code ?? undefined,
+              page,
+              per_page: PAGE_SIZE,
             },
           },
         },
@@ -148,20 +160,6 @@ function useSystemErrors(q: string, since: Window, code: string | null) {
       return data;
     },
   });
-}
-
-function ErrorList({ errors }: { errors: readonly SystemErrorEntry[] }) {
-  const { visible, hidden, more, step } = useShowMore(errors, 50);
-  return (
-    <>
-      <ul className="divide-y rounded-lg border bg-card">
-        {visible.map((e) => (
-          <ErrorRow key={e.judgement_id} entry={e} />
-        ))}
-      </ul>
-      <ShowMore hidden={hidden} step={step} onClick={more} />
-    </>
-  );
 }
 
 function ErrorRow({ entry: e }: { entry: SystemErrorEntry }) {

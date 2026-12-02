@@ -296,7 +296,7 @@ export interface paths {
     };
     /**
      * What users' browsers ran into
-     * @description Issues signed-in browsers reported in the window (page crashes, failed requests, lost connections, outdated copies of the app) and technical problems users reported themselves, the latest first, each with the user, the contest, what the browser knew, and the user's latest submission. Repeats of one issue are folded into one entry that counts them. At most 200; `truncated` says more matched. Requires `system:view` permission.
+     * @description Issues signed-in browsers reported in the window (page crashes, failed requests, lost connections, outdated copies of the app) and technical problems users reported themselves, the latest first, each with the user, the contest, what the browser knew, and the user's latest submission (only for `submission:view_all`). Repeats of one issue are folded into one entry that counts them. Paged, 50 per page by default; `kinds` counts users and issues per kind in the window and search, whatever `kind` picks. Requires `system:view` permission.
      */
     get: operations['listClientIssues'];
     put?: never;
@@ -318,9 +318,29 @@ export interface paths {
     put?: never;
     /**
      * Mark a client issue resolved
-     * @description Marks an issue, typically a user's report, as handled; it leaves the open count. Requires `system:view` permission.
+     * @description Marks an issue, typically a user's report, as handled; it leaves the open count. Requires `submission:rejudge` permission, as judging staff act on the contest-day view.
      */
     post: operations['resolveClientIssue'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/admin/system/fleet': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Every judging machine, live or gone silent
+     * @description One row per machine: the live workers and those seen in the last 12 hours that stopped sending heartbeats, offline first, then those taking no work, then busy, then idle, each by name. `q` matches the id, hostname or an address. Paged, 50 per page by default; `counts` counts every machine by state, whatever the search. Requires `system:view` permission.
+     */
+    get: operations['listFleet'];
+    put?: never;
+    post?: never;
     delete?: never;
     options?: never;
     head?: never;
@@ -416,7 +436,7 @@ export interface paths {
     };
     /**
      * Recent system errors, with who they hit
-     * @description Each judgement that ended as a system error in the window, the latest first: the contestant, the contest and problem, the error code and message, and whether it stands (the contestant sees it) or the retry may still take it back. At most 200; `truncated` says more matched. Requires `submission:view_all` permission.
+     * @description Each judgement that ended as a system error in the window, the latest first: the contestant, the contest and problem, the error code and message, and whether it stands (the contestant sees it) or the retry may still take it back. Paged, 50 per page by default; `codes` counts every code in the window and search, whatever `code` picks. Requires `submission:view_all` permission.
      */
     get: operations['listSystemErrors'];
     put?: never;
@@ -2308,7 +2328,7 @@ export interface paths {
     put?: never;
     /**
      * Report what the browser ran into, or a user's technical problem
-     * @description The web app reports a page crash, a request the server failed or never answered, a lost connection (once it is back) or an outdated copy of the app, and a technical problem the user describes themselves (`report`), for the operations view. Repeats fold into one entry; a user opens at most 30 entries per 10 minutes, and reports past that are dropped with 204 like any other. Requires a signed-in user.
+     * @description The web app reports a page crash, a request the server failed or never answered, a lost connection (once it is back) or an outdated copy of the app, and a technical problem the user describes themselves (`report`), for the operations view. Repeats fold into one entry, and a user's browser opens at most 30 entries per 10 minutes; past that, issues are dropped with 204. A user reports their own problems apart from that: every report is kept. A user sends at most 60 issues and 5 reports a minute (429 `RATE_LIMITED` past that). Requires a signed-in user.
      */
     post: operations['reportClientIssue'];
     delete?: never;
@@ -2955,10 +2975,26 @@ export interface components {
       /** Format: int64 */
       users: number;
     };
+    /**
+     * @description One kind's share of a client-issue listing: the users it reached and the
+     *     issues listed under it (repeats of one issue count once).
+     */
+    ClientIssueKindTally: {
+      /** Format: int64 */
+      issues: number;
+      kind: components['schemas']['ClientIssueKind'];
+      /** Format: int64 */
+      users: number;
+    };
     ClientIssuesResponse: {
-      /** @description The latest first, at most 200. */
+      /** @description This page, the latest first. */
       issues: components['schemas']['ClientIssueEntry'][];
-      truncated: boolean;
+      /**
+       * @description Users and issues per kind over the whole window and search, whatever
+       *     `kind` picks.
+       */
+      kinds: components['schemas']['ClientIssueKindTally'][];
+      pagination: components['schemas']['Pagination'];
     };
     /**
      * @description What signed-in browsers ran into recently, for the overview
@@ -3914,6 +3950,28 @@ export interface components {
             [key: string]: unknown;
           };
         };
+    FleetCounts: {
+      /** Format: int64 */
+      busy: number;
+      /** Format: int64 */
+      idle: number;
+      /** Format: int64 */
+      offline: number;
+      /** Format: int64 */
+      refusing: number;
+      /** Format: int64 */
+      stale: number;
+    };
+    /** @description One machine of the fleet. */
+    FleetEntry: {
+      hostname?: string | null;
+      id: string;
+      ip_addresses: string[];
+      live?: components['schemas']['WorkerInfo'] | null;
+      /** Format: int64 */
+      seconds_since_last_seen: number;
+      state: components['schemas']['FleetState'];
+    };
     /**
      * @description Whether the live workers take work, as the claim gate decides it.
      * @enum {string}
@@ -3924,6 +3982,22 @@ export interface components {
      * @enum {string}
      */
     FleetPluginState: 'loaded' | 'failed' | 'pending' | 'disabled';
+    FleetResponse: {
+      /** @description Every machine by state, whatever the search. */
+      counts: components['schemas']['FleetCounts'];
+      /**
+       * @description This page: offline machines first, then those taking no work, then
+       *     busy, then idle, each by name.
+       */
+      entries: components['schemas']['FleetEntry'][];
+      pagination: components['schemas']['Pagination'];
+    };
+    /**
+     * @description What a machine of the fleet is doing, in the order an operator reads
+     *     them: what needs walking to first.
+     * @enum {string}
+     */
+    FleetState: 'offline' | 'refusing' | 'stale' | 'busy' | 'idle';
     HealthResponse: {
       /**
        * @description Database probe result: `"ok"`, `"busy"` when every pooled connection
@@ -4333,20 +4407,6 @@ export interface components {
        * @example 1
        */
       stuck_submission_judgement: number;
-    };
-    /**
-     * @description A worker seen recently that sends no heartbeat now
-     *     (`services::worker_sightings`).
-     */
-    OfflineWorker: {
-      hostname?: string | null;
-      /** @example lab-pc-17 */
-      id: string;
-      ip_addresses: string[];
-      /** Format: date-time */
-      last_seen: string;
-      /** Format: int64 */
-      seconds_since_last_seen: number;
     };
     /**
      * @description Something that needs an administrator now, decided by the server from
@@ -5545,10 +5605,14 @@ export interface components {
       version: number;
     };
     SystemErrorsResponse: {
-      /** @description The latest first, at most 200. */
+      /**
+       * @description Errors per code over the whole window and search, whatever `code`
+       *     picks, the most first.
+       */
+      codes: components['schemas']['SystemErrorCount'][];
+      /** @description This page, the latest first. */
       errors: components['schemas']['SystemErrorEntry'][];
-      /** @description More matched than `errors` holds. */
-      truncated: boolean;
+      pagination: components['schemas']['Pagination'];
     };
     SystemOverviewResponse: {
       /** @description Critical alerts first. */
@@ -5569,7 +5633,13 @@ export interface components {
       /** @description Whether the fleet takes work, as this server's claim gate sees it. */
       intake: components['schemas']['FleetIntake'];
       judging: components['schemas']['JudgingPulse'];
-      offline_workers: components['schemas']['OfflineWorker'][];
+      /**
+       * Format: int64
+       * @description Workers seen in the last 12 hours that stopped sending heartbeats;
+       *     `GET /admin/system/fleet` lists them.
+       * @example 0
+       */
+      offline_workers: number;
       /** @description Whether the worker list and queue depths below were read just now. */
       queue_state: components['schemas']['QueueState'];
       /** @description Queue depths; empty while the queue is unreachable. */
@@ -7155,6 +7225,9 @@ export interface operations {
          *     1440.
          */
         since_minutes?: number;
+        page?: number;
+        /** @description 50 by default, at most 100. */
+        per_page?: number;
       };
       header?: never;
       path?: never;
@@ -7230,6 +7303,59 @@ export interface operations {
       };
       /** @description No such issue (NOT_FOUND) */
       404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  listFleet: {
+    parameters: {
+      query?: {
+        /** @description Worker id, hostname or address, matched anywhere. */
+        q?: string;
+        page?: number;
+        /** @description 50 by default, at most 100. */
+        per_page?: number;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The fleet */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['FleetResponse'];
+        };
+      };
+      /** @description Invalid page (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
         headers: {
           [name: string]: unknown;
         };
@@ -7434,6 +7560,9 @@ export interface operations {
         problem_id?: number;
         /** @description Errors in the last this many minutes; 60 by default, at most 1440. */
         since_minutes?: number;
+        page?: number;
+        /** @description 50 by default, at most 100. */
+        per_page?: number;
       };
       header?: never;
       path?: never;
@@ -7547,6 +7676,15 @@ export interface operations {
       };
       /** @description No such offline worker (NOT_FOUND) */
       404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description The worker is live (CONFLICT) */
+      409: {
         headers: {
           [name: string]: unknown;
         };
@@ -15001,6 +15139,15 @@ export interface operations {
       };
       /** @description Payload too large (PAYLOAD_TOO_LARGE) */
       413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Too many issues or reports this minute (RATE_LIMITED) */
+      429: {
         headers: {
           [name: string]: unknown;
         };

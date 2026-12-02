@@ -125,7 +125,7 @@ export function PulseTiles({
       value: String(accepting),
       detail: t('ops.tile.workersDetail', {
         live: data.workers.length,
-        offline: data.offline_workers.length,
+        offline: data.offline_workers,
       }),
       icon: Server,
       tone: toneOf(alerts, [

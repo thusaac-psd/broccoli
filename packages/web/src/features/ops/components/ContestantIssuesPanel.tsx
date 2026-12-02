@@ -1,4 +1,5 @@
 import { useApiClient, useErrorMessage } from '@broccoli/web-sdk/api';
+import { useAuth } from '@broccoli/web-sdk/auth';
 import {
   loadedData,
   pollInterval,
@@ -6,9 +7,14 @@ import {
 } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import {
+  SUBMISSION_REJUDGE,
+  SUBMISSION_VIEW_ALL,
+} from '@broccoli/web-sdk/permissions';
+import {
   Button,
   EmptyState,
   Label,
+  PaginatedList,
   QueryView,
   Switch,
   Timestamp,
@@ -34,16 +40,10 @@ import type {
   ClientIssueKind,
 } from '@/features/system/types';
 
+import { PAGE_SIZE, usePageInRange } from '../paging';
 import { useDebounced } from '../use-debounced';
 import { useDuration } from '../use-duration';
-import {
-  Chip,
-  SearchBox,
-  ShowMore,
-  useShowMore,
-  type Window,
-  WindowSelect,
-} from './OpsFilters';
+import { Chip, SearchBox, type Window, WindowSelect } from './OpsFilters';
 
 const KINDS: readonly ClientIssueKind[] = [
   'report',
@@ -69,7 +69,7 @@ const KIND_LABEL = {
   outdated: 'ops.issues.kind.outdated',
 } as const;
 
-export const clientIssuesKey = ['ops', 'client-issues'] as const;
+const clientIssuesKey = ['ops', 'client-issues'] as const;
 
 /**
  * What contestants' browsers ran into and what they reported, so an admin
@@ -82,36 +82,34 @@ export function ContestantIssuesPanel() {
   const [kind, setKind] = useState<ClientIssueKind | null>(null);
   const [openOnly, setOpenOnly] = useState(false);
   const [since, setSince] = useState<Window>(60);
+  const [page, setPage] = useState(1);
   const q = useDebounced(search.trim());
+  // A new filter starts from its first page.
+  const refilter =
+    <T,>(set: (value: T) => void) =>
+    (value: T) => {
+      set(value);
+      setPage(1);
+    };
 
-  const filter = { q, openOnly, since };
-  // Every kind, for the chips; and, once a chip is pressed, that kind alone
-  // from the server, so a kind is never lost behind the newest 200 of others.
-  const all = useClientIssues(filter, null);
-  const one = useClientIssues(filter, kind);
-  const allState = useQueryState(all);
-  const query = kind === null ? all : one;
-
-  // The chips count contestants, not events: ten crashes on one machine
-  // are one contestant's problem.
-  const usersByKind = new Map<ClientIssueKind, Set<number>>();
-  for (const issue of loadedData(allState)?.issues ?? []) {
-    const users = usersByKind.get(issue.kind) ?? new Set();
-    users.add(issue.user.id);
-    usersByKind.set(issue.kind, users);
-  }
+  const query = useClientIssues({ q, openOnly, since, kind, page });
+  const loaded = loadedData(useQueryState(query));
+  usePageInRange(page, loaded?.pagination.total_pages, setPage);
+  // The chips count contestants, not events: ten crashes on one machine are
+  // one contestant's problem. The server counts every kind, whichever is
+  // picked.
+  const users = new Map(loaded?.kinds.map((k) => [k.kind, k.users]));
 
   return (
-    <div className="space-y-4">
-      <p className="text-sm text-muted-foreground">{t('ops.issues.hint')}</p>
+    <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-3">
-        <SearchBox value={search} onChange={setSearch} />
-        <WindowSelect value={since} onChange={setSince} />
+        <SearchBox value={search} onChange={refilter(setSearch)} />
+        <WindowSelect value={since} onChange={refilter(setSince)} />
         <div className="flex items-center gap-2 text-sm">
           <Switch
             id="ops-issues-open"
             checked={openOnly}
-            onCheckedChange={setOpenOnly}
+            onCheckedChange={refilter(setOpenOnly)}
           />
           <Label htmlFor="ops-issues-open">{t('ops.issues.openOnly')}</Label>
         </div>
@@ -119,23 +117,23 @@ export function ContestantIssuesPanel() {
       <div className="flex flex-wrap gap-2">
         <Chip
           pressed={kind === null}
-          onClick={() => setKind(null)}
+          onClick={() => refilter(setKind)(null)}
           label={t('ops.issues.allKinds')}
         />
         {KINDS.map((k) => (
           <Chip
             key={k}
             pressed={kind === k}
-            onClick={() => setKind(kind === k ? null : k)}
+            onClick={() => refilter(setKind)(kind === k ? null : k)}
             label={t(KIND_LABEL[k])}
-            figure={String(usersByKind.get(k)?.size ?? 0)}
+            figure={String(users.get(k) ?? 0)}
           />
         ))}
       </div>
 
       <QueryView
         query={query}
-        isEmpty={(data) => data.issues.length === 0}
+        isEmpty={(data) => data.pagination.total === 0}
         empty={
           <EmptyState
             icon={
@@ -150,28 +148,37 @@ export function ContestantIssuesPanel() {
         }
       >
         {(data) => (
-          <>
-            <IssueList key={kind ?? 'all'} issues={data.issues} />
-            {data.truncated && (
-              <p className="mt-2 text-xs text-muted-foreground">
-                {t('ops.truncated')}
-              </p>
+          <PaginatedList
+            items={data.issues}
+            pagination={data.pagination}
+            onPageChange={setPage}
+            loading={query.isFetching}
+          >
+            {(issues) => (
+              <ul className="divide-y rounded-lg border bg-card">
+                {issues.map((issue) => (
+                  <IssueRow key={issue.id} issue={issue} />
+                ))}
+              </ul>
             )}
-          </>
+          </PaginatedList>
         )}
       </QueryView>
     </div>
   );
 }
 
-function useClientIssues(
-  filter: { q: string; openOnly: boolean; since: Window },
-  kind: ClientIssueKind | null,
-) {
+function useClientIssues(filter: {
+  q: string;
+  openOnly: boolean;
+  since: Window;
+  kind: ClientIssueKind | null;
+  page: number;
+}) {
   const apiClient = useApiClient();
-  const { q, openOnly, since } = filter;
+  const { q, openOnly, since, kind, page } = filter;
   return useQuery({
-    queryKey: [...clientIssuesKey, { q, openOnly, since, kind }],
+    queryKey: [...clientIssuesKey, { q, openOnly, since, kind, page }],
     refetchInterval: pollInterval(10_000),
     placeholderData: (previous) => previous,
     queryFn: async () => {
@@ -184,6 +191,8 @@ function useClientIssues(
               open_only: openOnly || undefined,
               since_minutes: since,
               kind: kind ?? undefined,
+              page,
+              per_page: PAGE_SIZE,
             },
           },
         },
@@ -194,26 +203,15 @@ function useClientIssues(
   });
 }
 
-function IssueList({ issues }: { issues: readonly ClientIssueEntry[] }) {
-  const { visible, hidden, more, step } = useShowMore(issues, 50);
-  return (
-    <>
-      <ul className="divide-y rounded-lg border bg-card">
-        {visible.map((issue) => (
-          <IssueRow key={issue.id} issue={issue} />
-        ))}
-      </ul>
-      <ShowMore hidden={hidden} step={step} onClick={more} />
-    </>
-  );
-}
-
 function IssueRow({ issue }: { issue: ClientIssueEntry }) {
   const { t } = useTranslation();
   const duration = useDuration();
   const apiClient = useApiClient();
   const queryClient = useQueryClient();
   const errorMessage = useErrorMessage();
+  const { user } = useAuth();
+  const canResolve = !!user?.permissions.includes(SUBMISSION_REJUDGE);
+  const canSeeSubmissions = !!user?.permissions.includes(SUBMISSION_VIEW_ALL);
   const [open, setOpen] = useState(false);
   const [resolving, setResolving] = useState(false);
   const Icon = KIND_ICON[issue.kind];
@@ -272,7 +270,7 @@ function IssueRow({ issue }: { issue: ClientIssueEntry }) {
         label: t('ops.issues.detail.contest'),
         value: issue.contest_title,
       },
-      {
+      canSeeSubmissions && {
         label: t('ops.issues.detail.lastSubmission'),
         value: issue.last_submission ? (
           <Link
@@ -340,7 +338,7 @@ function IssueRow({ issue }: { issue: ClientIssueEntry }) {
           </p>
         </div>
         <div className="flex w-full shrink-0 items-center gap-2 pl-8 sm:w-auto sm:pl-0">
-          {!resolved && (
+          {!resolved && canResolve && (
             <Button
               variant="outline"
               size="sm"

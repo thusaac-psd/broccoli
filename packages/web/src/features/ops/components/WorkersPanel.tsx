@@ -1,48 +1,101 @@
 import { useApiClient } from '@broccoli/web-sdk/api';
 import { useAuth } from '@broccoli/web-sdk/auth';
-import { useFormat, useTranslation } from '@broccoli/web-sdk/i18n';
+import {
+  loadedData,
+  pollInterval,
+  useQueryState,
+} from '@broccoli/web-sdk/hooks';
+import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { SYSTEM_ADMIN } from '@broccoli/web-sdk/permissions';
 import {
-  Button,
   EmptyState,
   Input,
+  PaginatedList,
+  QueryView,
   useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
-import { useQueryClient } from '@tanstack/react-query';
-import { AlertCircle, PowerOff, Search } from 'lucide-react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { AlertCircle, Search } from 'lucide-react';
 import { useState } from 'react';
 
-import { WorkersGrid } from '@/features/system/components/WorkersGrid';
 import { systemOverviewKey } from '@/features/system/hooks/useSystemOverview';
 import type {
-  OfflineWorker,
+  FleetEntry,
+  FleetState,
   SystemOverviewResponse,
 } from '@/features/system/types';
 
-import { matches, ShowMore, useShowMore } from './OpsFilters';
+import { STATE_DOT, STATE_LABEL } from '../fleet-state';
+import { PAGE_SIZE, usePageInRange } from '../paging';
+import { useDebounced } from '../use-debounced';
+import { WorkersTable } from './WorkersTable';
 
-/** A fleet this big gets a search box: past a classroom, nobody scans by eye. */
-const SEARCH_FROM = 8;
+const fleetKey = ['ops', 'fleet'] as const;
 
-/** The judging fleet: the machines gone silent first (that is what an admin
- * walks to), then what does not run this release, then the live ones. */
+/** The states in the order the counts line reads them. */
+const STATES: readonly FleetState[] = [
+  'offline',
+  'refusing',
+  'stale',
+  'busy',
+  'idle',
+];
+
+/** The judging fleet as one server-paged table, the machines that need
+ * walking to first. */
 export function WorkersPanel({ data }: { data: SystemOverviewResponse }) {
   const { t } = useTranslation();
+  const { user } = useAuth();
+  const apiClient = useApiClient();
+  const queryClient = useQueryClient();
+  const [confirm, confirmDialog] = useConfirmDialog();
+  const canForget = !!user?.permissions.includes(SYSTEM_ADMIN);
   const [search, setSearch] = useState('');
-  const offline = data.offline_workers.filter((w) =>
-    matches(search, w.id, w.hostname, ...w.ip_addresses),
-  );
-  // The ones that take no work first: those are the ones to look at.
-  const live = data.workers
-    .filter((w) => matches(search, w.id, w.hostname, ...(w.ip_addresses ?? [])))
-    .sort((a, b) => Number(a.accepting_work) - Number(b.accepting_work));
-  const fleet = data.workers.length + data.offline_workers.length;
-  const { visible, hidden, more, step } = useShowMore(live, 24);
+  const [page, setPage] = useState(1);
+  const q = useDebounced(search.trim());
+
+  const query = useQuery({
+    queryKey: [...fleetKey, { q, page }],
+    refetchInterval: pollInterval(5_000),
+    placeholderData: (previous) => previous,
+    queryFn: async () => {
+      const { data, error } = await apiClient.GET('/admin/system/fleet', {
+        params: { query: { q: q || undefined, page, per_page: PAGE_SIZE } },
+      });
+      if (error) throw error;
+      return data;
+    },
+  });
+  const loaded = loadedData(useQueryState(query));
+  usePageInRange(page, loaded?.pagination.total_pages, setPage);
+  const counts = loaded?.counts;
+
+  const forget = (entry: FleetEntry) =>
+    confirm({
+      title: t('ops.workers.forgetTitle', {
+        worker: entry.hostname ?? entry.id,
+      }),
+      description: t('ops.workers.forgetDescription'),
+      confirmLabel: t('ops.workers.forget'),
+      failureMessage: t('ops.workers.forgetFailed'),
+      onConfirm: async () => {
+        const { error } = await apiClient.DELETE(
+          '/admin/system/workers/{id}/sighting',
+          { params: { path: { id: entry.id } } },
+        );
+        if (error) throw error;
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: fleetKey }),
+          queryClient.invalidateQueries({ queryKey: systemOverviewKey }),
+        ]);
+      },
+    });
 
   return (
-    <div className="space-y-6">
-      {fleet > SEARCH_FROM && (
-        <div className="relative max-w-sm">
+    <div className="space-y-3">
+      {confirmDialog}
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <div className="relative min-w-48 flex-1 sm:max-w-xs">
           <Search
             className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
             aria-hidden
@@ -50,15 +103,38 @@ export function WorkersPanel({ data }: { data: SystemOverviewResponse }) {
           <Input
             type="search"
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setPage(1);
+            }}
             placeholder={t('ops.workers.search')}
             aria-label={t('ops.workers.search')}
             className="pl-8"
           />
         </div>
-      )}
+        {counts && (
+          <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+            {STATES.filter((s) => counts[s] > 0).map((s) => (
+              <li key={s} className="inline-flex items-center gap-1.5">
+                <span
+                  className={`h-2 w-2 rounded-full ${STATE_DOT[s]}`}
+                  aria-hidden
+                />
+                {t(STATE_LABEL[s])}
+                <span className="font-medium tabular-nums text-foreground">
+                  {counts[s]}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
 
-      {offline.length > 0 && <OfflineWorkers key={search} workers={offline} />}
+      {data.workers_stale && (
+        <p className="text-xs text-amber-700 dark:text-amber-400">
+          {t('system.workers.stale')}
+        </p>
+      )}
 
       {data.incompatible_workers.length > 0 && (
         <div
@@ -69,10 +145,7 @@ export function WorkersPanel({ data }: { data: SystemOverviewResponse }) {
             <AlertCircle className="h-4 w-4" aria-hidden />
             {t('system.workers.incompatible.title')}
           </p>
-          <p className="mt-1 text-muted-foreground">
-            {t('system.workers.incompatible.hint')}
-          </p>
-          <ul className="mt-2 max-h-40 space-y-1 overflow-y-auto">
+          <ul className="mt-2 max-h-32 space-y-1 overflow-y-auto">
             {data.incompatible_workers.map((worker) => (
               <li key={worker.id} className="font-mono text-xs">
                 {worker.id}:{' '}
@@ -87,99 +160,31 @@ export function WorkersPanel({ data }: { data: SystemOverviewResponse }) {
         </div>
       )}
 
-      <section>
-        <h3 className="text-sm font-semibold">
-          {t('ops.workers.live.title')}
-          <span className="ml-2 font-normal text-muted-foreground tabular-nums">
-            {live.length}
-          </span>
-        </h3>
-        <p className="mb-3 text-xs text-muted-foreground">
-          {data.workers_stale
-            ? t('system.workers.stale')
-            : t('system.workers.description')}
-        </p>
-        {live.length === 0 && data.workers.length > 0 ? (
-          <EmptyState>{t('ops.workers.noMatch')}</EmptyState>
-        ) : (
-          <WorkersGrid workers={visible} stale={data.workers_stale} />
-        )}
-        <ShowMore hidden={hidden} step={step} onClick={more} />
-      </section>
-    </div>
-  );
-}
-
-function OfflineWorkers({ workers }: { workers: readonly OfflineWorker[] }) {
-  const { t } = useTranslation();
-  const { visible, hidden, more, step } = useShowMore(workers, 10);
-  const format = useFormat();
-  const { user } = useAuth();
-  const apiClient = useApiClient();
-  const queryClient = useQueryClient();
-  const [confirm, confirmDialog] = useConfirmDialog();
-  const canForget = !!user?.permissions.includes(SYSTEM_ADMIN);
-
-  const forget = (worker: OfflineWorker) =>
-    confirm({
-      title: t('ops.workers.offline.forgetTitle', {
-        worker: worker.hostname ?? worker.id,
-      }),
-      description: t('ops.workers.offline.forgetDescription'),
-      confirmLabel: t('ops.workers.offline.forget'),
-      failureMessage: t('ops.workers.offline.forgetFailed'),
-      onConfirm: async () => {
-        const { error } = await apiClient.DELETE(
-          '/admin/system/workers/{id}/sighting',
-          { params: { path: { id: worker.id } } },
-        );
-        if (error) throw error;
-        await queryClient.invalidateQueries({ queryKey: systemOverviewKey });
-      },
-    });
-
-  return (
-    <section>
-      {confirmDialog}
-      <h3 className="text-sm font-semibold text-destructive">
-        {t('ops.workers.offline.title')}
-        <span className="ml-2 font-normal tabular-nums">{workers.length}</span>
-      </h3>
-      <p className="mb-3 text-xs text-muted-foreground">
-        {t('ops.workers.offline.description')}
-      </p>
-      <ul className="divide-y rounded-lg border border-destructive/40 bg-card">
-        {visible.map((w) => (
-          <li
-            key={w.id}
-            className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5"
+      <QueryView
+        query={query}
+        isEmpty={(fleet) => fleet.pagination.total === 0}
+        empty={
+          <EmptyState>
+            {q ? t('ops.workers.noMatch') : t('system.workers.empty.title')}
+          </EmptyState>
+        }
+      >
+        {(fleet) => (
+          <PaginatedList
+            items={fleet.entries}
+            pagination={fleet.pagination}
+            onPageChange={setPage}
+            loading={query.isFetching}
           >
-            <PowerOff
-              className="h-4 w-4 shrink-0 text-destructive"
-              aria-hidden
-            />
-            <div className="min-w-0 flex-1">
-              <p className="font-medium break-words">{w.hostname ?? w.id}</p>
-              <p className="text-xs text-muted-foreground break-words">
-                {[w.hostname ? w.id : null, ...w.ip_addresses]
-                  .filter(Boolean)
-                  .join(' · ')}
-              </p>
-            </div>
-            <span className="text-xs text-muted-foreground">
-              {t('ops.workers.offline.lastSeen', {
-                time: format.relative(w.last_seen),
-              })}
-            </span>
-            {canForget && (
-              <Button variant="ghost" size="sm" onClick={() => forget(w)}>
-                {t('ops.workers.offline.forget')}
-              </Button>
+            {(entries) => (
+              <WorkersTable
+                entries={entries}
+                onForget={canForget ? forget : undefined}
+              />
             )}
-          </li>
-        ))}
-      </ul>
-      <ShowMore hidden={hidden} step={step} onClick={more} />
-    </section>
+          </PaginatedList>
+        )}
+      </QueryView>
+    </div>
   );
 }

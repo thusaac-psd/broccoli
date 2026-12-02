@@ -91,7 +91,6 @@ export default function OperationsPage() {
     <PageLayout
       pageId="admin-system"
       title={t('ops.title')}
-      subtitle={t('ops.subtitle')}
       icon={<Gauge className="h-6 w-6 text-primary" />}
       actions={
         <div className="flex items-center gap-2">
@@ -189,7 +188,7 @@ function Drilldown({
   const figure: Record<OpsTab, number> = {
     issues: affected,
     errors,
-    workers: data.offline_workers.length,
+    workers: data.offline_workers,
     infra: data.servers.filter((s) => !s.ready).length,
   };
 
