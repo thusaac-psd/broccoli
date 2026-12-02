@@ -92,7 +92,6 @@
 'icpc.results.award.silver' = "Silver medal"
 'icpc.results.award.bronze' = "Bronze medal"
 'icpc.results.award.firstSolve' = "First solve"
-'icpc.results.award.firstBadge' = "1st"
 'icpc.results.award.summary' = "#{rank} · {solved} solved · {penalty} min"
 'icpc.results.award.firstTo' = "First to solve {labels}"
 'icpc.results.hud.label' = "Presenter controls"

@@ -106,7 +106,6 @@
 'icpc.results.award.silver' = "银牌"
 'icpc.results.award.bronze' = "铜牌"
 'icpc.results.award.firstSolve' = "一血"
-'icpc.results.award.firstBadge' = "一血"
 'icpc.results.award.summary' = "第 {rank} 名 · {solved} 题 · 罚时 {penalty}"
 'icpc.results.award.firstTo' = "{labels} 一血"
 'icpc.results.hud.label' = "控制栏"

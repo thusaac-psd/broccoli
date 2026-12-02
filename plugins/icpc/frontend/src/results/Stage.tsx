@@ -10,6 +10,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react';
 
 import type { ProblemCell } from '../types';
@@ -87,7 +88,7 @@ export interface ShowControls {
   current: Beat | null;
   next: () => void;
   back: () => void;
-  go: (beat: number, animated: boolean) => void;
+  go: (beat: number, animated: boolean, resting?: boolean) => void;
   setPlaying: (playing: boolean | ((on: boolean) => boolean)) => void;
   setSpeed: (speed: Speed) => void;
   /** Runs a command that moves the show; false for one it leaves alone. */
@@ -127,24 +128,40 @@ export function useShow({
   const step = current ? data.steps[current.step] : null;
 
   const go = useCallback(
-    (target: number, animated: boolean) =>
+    (target: number, animated: boolean, rest = false) =>
       setState((s) => ({
         ...s,
         beat: Math.max(-1, Math.min(total, target)),
-        resting: false,
+        resting: rest,
         animate: animated,
       })),
     [total],
   );
-  const next = useCallback(() => {
-    if (blackout) setState((s) => ({ ...s, blackout: false }));
-    else go(beat + 1, true);
-  }, [blackout, go, beat]);
+  // Both read the latest state, so presses that land in one frame all count.
+  const next = useCallback(
+    () =>
+      setState((s) =>
+        s.blackout
+          ? { ...s, blackout: false }
+          : {
+              ...s,
+              beat: Math.min(total, s.beat + 1),
+              resting: false,
+              animate: true,
+            },
+      ),
+    [total],
+  );
   const back = useCallback(() => {
     setPlaying(false);
     // Resting, back shows the beat the board rests on.
-    go(resting ? beat : beat - 1, false);
-  }, [go, beat, resting]);
+    setState((s) => ({
+      ...s,
+      beat: Math.max(-1, s.resting ? s.beat : s.beat - 1),
+      resting: false,
+      animate: false,
+    }));
+  }, []);
   const setSpeed = useCallback(
     (value: Speed) => setState((s) => ({ ...s, speed: value })),
     [],
@@ -236,6 +253,16 @@ export function useCommandKeys(
     if (!enabled) return;
     const listener = (event: KeyboardEvent) => {
       if (event.altKey || event.ctrlKey || event.metaKey) return;
+      // Enter and Space on a focused control press that control.
+      if (
+        (event.key === 'Enter' || event.key === ' ') &&
+        event.target instanceof Element &&
+        event.target.closest(
+          'button, a, input, select, textarea, [role="button"]',
+        )
+      ) {
+        return;
+      }
       const command = commandOf(event.key);
       if (command === 'next' || command === 'back' || command === 'jump') {
         event.preventDefault();
@@ -296,6 +323,21 @@ export interface StageViewProps {
   children?: ReactNode;
 }
 
+const REDUCED_MOTION = '(prefers-reduced-motion: reduce)';
+
+/** Whether the viewer asks for less motion: the board then cuts, not glides. */
+function useReducedMotion(): boolean {
+  return useSyncExternalStore(
+    (onChange) => {
+      const query = window.matchMedia(REDUCED_MOTION);
+      query.addEventListener('change', onChange);
+      return () => query.removeEventListener('change', onChange);
+    },
+    () => window.matchMedia(REDUCED_MOTION).matches,
+    () => false,
+  );
+}
+
 /**
  * What the audience sees: the board at the show's state, the latest result
  * in words, and the award card. It sizes everything by its own box, so the
@@ -320,7 +362,9 @@ export function StageView({
     boardRef.current = { data, board: createBoard(data) };
   }
   const board = boardRef.current.board;
-  const { beat, resting, animate, speed } = state;
+  const { beat, resting, speed } = state;
+  const reduced = useReducedMotion();
+  const animate = state.animate && !reduced;
   const total = beats.length;
 
   // The board follows the beat; seeking to where it already is is free.
@@ -432,7 +476,7 @@ export function StageView({
           <div
             key={beat}
             className={cn(
-              'icpc-rise whitespace-nowrap rounded-full px-[1.2em] py-[0.45em] text-[clamp(11px,1.5cqw,24px)] font-semibold shadow-2xl ring-1',
+              'icpc-rise max-w-[90cqw] truncate rounded-full px-[1.2em] py-[0.45em] text-[clamp(11px,1.5cqw,24px)] font-semibold shadow-2xl ring-1',
               lastEvent.solved
                 ? 'bg-emerald-950/95 text-emerald-100 ring-emerald-400/40'
                 : 'bg-zinc-900/95 text-zinc-200 ring-white/15',
@@ -465,7 +509,7 @@ export function StageView({
           board={board}
           team={step.team}
           rank={step.rank}
-          medal={medalFor(step.rank, medals)}
+          medal={medalFor(step.rank, board.score[step.team].solved, medals)}
         />
       )}
 
@@ -514,7 +558,13 @@ export function Stage({
   const [jumpOpen, setJumpOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const idle = useIdle(2500);
-  const show = useShow({ data, beats, initialBeat, onBeat, hold: jumpOpen });
+  const show = useShow({
+    data,
+    beats,
+    initialBeat,
+    onBeat,
+    hold: jumpOpen || helpOpen,
+  });
   const { run, setPlaying } = show;
 
   const openJump = useCallback(() => {
@@ -572,7 +622,7 @@ export function Stage({
             onClose={() => setJumpOpen(false)}
             onTeam={(team) => {
               setJumpOpen(false);
-              show.go(beatOfTeam(beats, data.steps, team) - 1, false);
+              show.go(beatOfTeam(beats, data.steps, team) - 1, false, true);
             }}
           />
         )}
@@ -687,21 +737,26 @@ function BoardView({
     climb.from - climb.to <= MAX_GLIDE_ROWS;
   const top = follow ? topFor(climb.to, 0.4) : resting;
 
-  // Where the camera was when its last pan ended: the rows between there
-  // and here stay in the page while it glides.
-  const [settled, setSettled] = useState(top);
-  const panRows = Math.abs(top - settled) / rowHeight;
+  // Where the camera was when its last pan ended, and every place it has
+  // headed for since: a pan that cuts into another starts wherever the
+  // sheet is, so all the rows in that span stay in the page while it glides.
+  const [span, setSpan] = useState({ lo: top, hi: top });
+  if (top < span.lo || top > span.hi) {
+    setSpan({ lo: Math.min(span.lo, top), hi: Math.max(span.hi, top) });
+  }
+  const panRows = Math.max(top - span.lo, span.hi - top) / rowHeight;
   const glide = animate && panRows > 0 && panRows <= MAX_GLIDE_ROWS;
   const panMs = glide ? moveDuration(panRows, speed) : 0;
+  const still = span.lo === span.hi;
   useEffect(() => {
-    if (top === settled) return;
-    const id = setTimeout(() => setSettled(top), panMs + 80);
+    if (still) return;
+    const id = setTimeout(() => setSpan({ lo: top, hi: top }), panMs + 80);
     return () => clearTimeout(id);
-  }, [top, settled, panMs]);
+  }, [top, still, panMs]);
 
   const climbMs = climb ? moveDuration(climb.from - climb.to, speed) : 0;
-  const lo = glide ? Math.min(top, settled) : top;
-  const hi = (glide ? Math.max(top, settled) : top) + size.height;
+  const lo = glide ? span.lo : top;
+  const hi = (glide ? span.hi : top) + size.height;
   const first = Math.max(0, Math.floor(lo / rowHeight) - OVERSCAN);
   const last = Math.min(count - 1, Math.ceil(hi / rowHeight) + OVERSCAN);
   const visible: number[] = [];
@@ -768,7 +823,11 @@ function BoardView({
                 name={data.teams[team].display_name}
                 username={data.teams[team].username}
                 rank={ranks[position]}
-                medal={finalRank === null ? null : medalFor(finalRank, medals)}
+                medal={
+                  finalRank === null
+                    ? null
+                    : medalFor(finalRank, board.score[team].solved, medals)
+                }
                 final={finalRank !== null}
                 score={board.score[team]}
                 cells={board.cells[team]}
@@ -1103,7 +1162,7 @@ function AwardCard({
             className="relative flex aspect-square h-[11cqh] items-center justify-center rounded-full bg-gradient-to-br from-emerald-200 to-emerald-400 text-[4cqh] font-black text-emerald-950 shadow-[0_1cqh_4cqh_rgba(0,0,0,0.5)]"
             aria-hidden="true"
           >
-            {t('icpc.results.award.firstBadge')}
+            <Bolt />
           </span>
         )}
         <p
@@ -1131,6 +1190,20 @@ function AwardCard({
         )}
       </div>
     </div>
+  );
+}
+
+/** The mark of a first solve. */
+function Bolt() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className="h-[55%] w-[55%]"
+      fill="currentColor"
+      aria-hidden="true"
+    >
+      <path d="M13.5 2 4 14h6.5L9.5 22 20 9.5h-6.6L13.5 2Z" />
+    </svg>
   );
 }
 

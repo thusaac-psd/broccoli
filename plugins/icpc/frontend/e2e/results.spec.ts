@@ -40,6 +40,21 @@ test('each press reveals one result, never one ahead', async ({ page }) => {
   await expect(stage.getByText(/Carol solves B/)).toHaveCount(0);
 });
 
+test('Enter on a focused control presses only that control', async ({
+  page,
+}) => {
+  await mockApi(page, 'admin', { plugins: ['icpc'], contestType: 'icpc' });
+  await page.goto(PAGE);
+  await page.getByRole('button', { name: 'Present on this screen' }).click();
+  const stage = page.getByRole('application', { name: 'Results presentation' });
+  const toolbar = stage.getByRole('toolbar', { name: 'Presenter controls' });
+  await toolbar.getByRole('button', { name: 'Start' }).focus();
+  await page.keyboard.press('Enter'); // opens Carol's cell, no more
+  await expect(stage.getByText(/Carol solves B/)).toHaveCount(0);
+  await page.keyboard.press('Enter');
+  await expect(stage.getByText('Carol solves B, up 1 to #2')).toBeVisible();
+});
+
 test('the champion is honoured before the final standings', async ({
   page,
 }) => {
