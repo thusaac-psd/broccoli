@@ -90,10 +90,13 @@ pub async fn place(
 ) -> Result<Placed, DbErr> {
     let txn = db.begin().await?;
     if let Some(problem_id) = problem_id {
+        // The key-share lock keeps the problem until the hold is in, so a
+        // problem deleted meanwhile answers "no such problem", never a
+        // foreign-key error.
         let exists = txn
             .query_one_raw(Statement::from_sql_and_values(
                 DbBackend::Postgres,
-                "SELECT 1 FROM problem WHERE id = $1",
+                "SELECT 1 FROM problem WHERE id = $1 FOR KEY SHARE",
                 [problem_id.into()],
             ))
             .await?

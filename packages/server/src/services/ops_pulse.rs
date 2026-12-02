@@ -108,7 +108,7 @@ pub async fn read<C: ConnectionTrait>(db: &C) -> Result<Pulse, DbErr> {
         .query_all_raw(Statement::from_string(
             DbBackend::Postgres,
             format!(
-                "SELECT COALESCE(j.error_code, 'UNKNOWN') AS code, COUNT(*)::bigint AS count \
+                "SELECT COALESCE(j.error_code, '{UNKNOWN_CODE}') AS code, COUNT(*)::bigint AS count \
                  FROM submission_judgement j \
                  WHERE j.finalized_at IS NOT NULL \
                    AND j.finalized_at >= NOW() - interval '{ERROR_WINDOW_MINUTES} minutes' \
@@ -203,15 +203,15 @@ pub struct SystemErrorFilter {
     pub contest_id: Option<i32>,
     pub problem_id: Option<i32>,
     pub since_minutes: i64,
-    pub limit: u64,
 }
 
-/// The system errors `filter` selects, the latest first. Rows the
-/// visibility kernel governs: the caller requires staff permission.
-pub async fn list_system_errors<C: ConnectionTrait>(
-    db: &C,
+/// The `WHERE` of `filter`, over `submission_judgement j` joined to its
+/// `submission s` and `"user" u`, with its bind values; the code left out
+/// when `with_code` is false.
+fn system_error_conditions(
     filter: &SystemErrorFilter,
-) -> Result<Vec<SystemErrorRow>, DbErr> {
+    with_code: bool,
+) -> (Vec<sea_orm::Value>, String) {
     let mut values: Vec<sea_orm::Value> = vec![filter.since_minutes.into()];
     let mut clauses = vec![
         "j.finalized_at IS NOT NULL".to_string(),
@@ -230,10 +230,10 @@ pub async fn list_system_errors<C: ConnectionTrait>(
             "(u.username ILIKE ${n} ESCAPE '\\' OR u.display_name ILIKE ${n} ESCAPE '\\')"
         ));
     }
-    if let Some(code) = &filter.code {
+    if let (true, Some(code)) = (with_code, &filter.code) {
         values.push(code.clone().into());
         clauses.push(format!(
-            "COALESCE(j.error_code, 'UNKNOWN') = ${}",
+            "COALESCE(j.error_code, '{UNKNOWN_CODE}') = ${}",
             values.len()
         ));
     }
@@ -245,8 +245,51 @@ pub async fn list_system_errors<C: ConnectionTrait>(
         values.push(problem_id.into());
         clauses.push(format!("s.problem_id = ${}", values.len()));
     }
-    values.push((filter.limit as i64).into());
+    (values, clauses.join(" AND "))
+}
+
+/// The code an error that recorded none is listed and filtered under.
+pub const UNKNOWN_CODE: &str = "UNKNOWN";
+
+/// Errors per code among what `filter` selects, whatever code it picks, the
+/// most first: the figures a code filter shows.
+pub async fn system_error_codes<C: ConnectionTrait>(
+    db: &C,
+    filter: &SystemErrorFilter,
+) -> Result<Vec<(String, i64)>, DbErr> {
+    let (values, where_) = system_error_conditions(filter, false);
+    let rows = db
+        .query_all_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            format!(
+                "SELECT COALESCE(j.error_code, '{UNKNOWN_CODE}') AS code, COUNT(*) AS n \
+                 FROM submission_judgement j \
+                 JOIN submission s ON s.id = j.submission_id \
+                 JOIN \"user\" u ON u.id = s.user_id \
+                 WHERE {where_} GROUP BY 1 ORDER BY n DESC, code"
+            ),
+            values,
+        ))
+        .await?;
+    rows.iter()
+        .map(|row| Ok((row.try_get("", "code")?, row.try_get("", "n")?)))
+        .collect()
+}
+
+/// The page of system errors `filter` selects, the latest first: `limit`
+/// of them after skipping `offset`. Rows the visibility kernel governs: the
+/// caller requires staff permission.
+pub async fn list_system_errors<C: ConnectionTrait>(
+    db: &C,
+    filter: &SystemErrorFilter,
+    limit: u64,
+    offset: u64,
+) -> Result<Vec<SystemErrorRow>, DbErr> {
+    let (mut values, where_) = system_error_conditions(filter, true);
+    values.push((limit as i64).into());
     let limit = values.len();
+    values.push((offset as i64).into());
+    let offset = values.len();
     let rows = db
         .query_all_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
@@ -266,9 +309,8 @@ pub async fn list_system_errors<C: ConnectionTrait>(
                  LEFT JOIN contest_problem cp \
                         ON cp.contest_id = s.contest_id AND cp.problem_id = s.problem_id \
                  WHERE {where_} \
-                 ORDER BY j.finalized_at DESC, j.id DESC LIMIT ${limit}",
+                 ORDER BY j.finalized_at DESC, j.id DESC LIMIT ${limit} OFFSET ${offset}",
                 terminal = common::StatusPhase::Terminal.sql_list(),
-                where_ = clauses.join(" AND "),
             ),
             values,
         ))

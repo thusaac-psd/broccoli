@@ -154,7 +154,10 @@ pub struct SystemOverviewResponse {
     pub submissions_held: u64,
     pub judging: JudgingPulse,
     pub holds: Vec<JudgingHold>,
-    pub offline_workers: Vec<OfflineWorker>,
+    /// Workers seen in the last 12 hours that stopped sending heartbeats;
+    /// `GET /admin/system/fleet` lists them.
+    #[schema(example = 0)]
+    pub offline_workers: u64,
     pub client_issues: ClientIssuesSummary,
     /// Critical alerts first.
     pub alerts: Vec<OpsAlert>,
@@ -345,6 +348,15 @@ pub struct ClientIssueKindCount {
     pub occurrences: u64,
 }
 
+/// One kind's share of a client-issue listing: the users it reached and the
+/// issues listed under it (repeats of one issue count once).
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct ClientIssueKindTally {
+    pub kind: crate::services::client_issues::ClientIssueKind,
+    pub users: u64,
+    pub issues: u64,
+}
+
 /// `GET /admin/system/system-errors`.
 #[derive(Debug, Deserialize, utoipa::IntoParams)]
 #[into_params(parameter_in = Query)]
@@ -357,6 +369,9 @@ pub struct ListSystemErrorsParams {
     pub problem_id: Option<i32>,
     /// Errors in the last this many minutes; 60 by default, at most 1440.
     pub since_minutes: Option<u32>,
+    pub page: Option<u64>,
+    /// 50 by default, at most 100.
+    pub per_page: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
@@ -388,10 +403,12 @@ pub struct OpsUser {
 
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct SystemErrorsResponse {
-    /// The latest first, at most 200.
+    /// This page, the latest first.
     pub errors: Vec<SystemErrorEntry>,
-    /// More matched than `errors` holds.
-    pub truncated: bool,
+    pub pagination: crate::models::shared::Pagination,
+    /// Errors per code over the whole window and search, whatever `code`
+    /// picks, the most first.
+    pub codes: Vec<SystemErrorCount>,
 }
 
 /// `GET /admin/system/client-issues`.
@@ -407,6 +424,9 @@ pub struct ListClientIssuesParams {
     /// Issues seen in the last this many minutes; 60 by default, at most
     /// 1440.
     pub since_minutes: Option<u32>,
+    pub page: Option<u64>,
+    /// 50 by default, at most 100.
+    pub per_page: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
@@ -437,9 +457,70 @@ pub struct LastSubmission {
 
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct ClientIssuesResponse {
-    /// The latest first, at most 200.
+    /// This page, the latest first.
     pub issues: Vec<ClientIssueEntry>,
-    pub truncated: bool,
+    pub pagination: crate::models::shared::Pagination,
+    /// Users and issues per kind over the whole window and search, whatever
+    /// `kind` picks.
+    pub kinds: Vec<ClientIssueKindTally>,
+}
+
+/// `GET /admin/system/fleet`.
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct ListFleetParams {
+    /// Worker id, hostname or address, matched anywhere.
+    pub q: Option<String>,
+    pub page: Option<u64>,
+    /// 50 by default, at most 100.
+    pub per_page: Option<u64>,
+}
+
+/// What a machine of the fleet is doing, in the order an operator reads
+/// them: what needs walking to first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FleetState {
+    /// Seen in the last 12 hours, silent now.
+    Offline,
+    /// Live, but lacks a platform tool and takes no work.
+    Refusing,
+    /// Last known before the message queue became unreachable.
+    Stale,
+    /// Judging now.
+    Busy,
+    Idle,
+}
+
+/// One machine of the fleet.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct FleetEntry {
+    pub id: String,
+    pub state: FleetState,
+    pub hostname: Option<String>,
+    pub ip_addresses: Vec<String>,
+    pub seconds_since_last_seen: u64,
+    /// Its heartbeat, while it is live.
+    pub live: Option<WorkerInfo>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, utoipa::ToSchema)]
+pub struct FleetCounts {
+    pub offline: u64,
+    pub refusing: u64,
+    pub stale: u64,
+    pub busy: u64,
+    pub idle: u64,
+}
+
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct FleetResponse {
+    /// This page: offline machines first, then those taking no work, then
+    /// busy, then idle, each by name.
+    pub entries: Vec<FleetEntry>,
+    pub pagination: crate::models::shared::Pagination,
+    /// Every machine by state, whatever the search.
+    pub counts: FleetCounts,
 }
 
 /// What the browser knew when it ran into an issue. Every field is the

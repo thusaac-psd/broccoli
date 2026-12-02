@@ -17,8 +17,9 @@ use crate::extractors::json::AppJson;
 use crate::extractors::path::AppPath;
 use crate::extractors::query::AppQuery;
 use crate::models::system::{
-    ClientIssueEntry, ClientIssueKindCount, ClientIssuesResponse, ClientIssuesSummary,
-    IncompatibleWorker, JudgingHold, JudgingPulse, LastSubmission, ListClientIssuesParams,
+    ClientIssueEntry, ClientIssueKindCount, ClientIssueKindTally, ClientIssuesResponse,
+    ClientIssuesSummary, FleetCounts, FleetEntry, FleetResponse, FleetState, IncompatibleWorker,
+    JudgingHold, JudgingPulse, LastSubmission, ListClientIssuesParams, ListFleetParams,
     ListSystemErrorsParams, OfflineWorker, OpsUser, PlaceHoldRequest, QueueInfo, QueueState,
     QueuesResponse, ServerReadiness, SystemErrorCount, SystemErrorEntry, SystemErrorsResponse,
     SystemOverviewResponse, TrendMinute, WorkerInfo, WorkersResponse,
@@ -47,6 +48,131 @@ pub async fn list_workers(
     auth_user.require_permission(perm::SYSTEM_VIEW)?;
 
     Ok(Json(worker_list(&state).await))
+}
+
+/// The workers seen in the last 12 hours that are not live now. While the
+/// queue is unreachable nobody can tell which workers are live: none.
+async fn offline_workers(
+    state: &AppState,
+    queue_state: QueueState,
+    workers: &[WorkerInfo],
+    incompatible: &[IncompatibleWorker],
+) -> Result<Vec<OfflineWorker>, AppError> {
+    if queue_state == QueueState::Unreachable {
+        return Ok(Vec::new());
+    }
+    let live: Vec<String> = workers
+        .iter()
+        .map(|w| w.id.clone())
+        .chain(incompatible.iter().map(|w| w.id.clone()))
+        .collect();
+    Ok(crate::services::worker_sightings::offline(&state.db, &live)
+        .await?
+        .into_iter()
+        .map(offline_worker)
+        .collect())
+}
+
+#[utoipa::path(
+    get,
+    path = "/fleet",
+    tag = "System",
+    operation_id = "listFleet",
+    summary = "Every judging machine, live or gone silent",
+    description = "One row per machine: the live workers and those seen in the last 12 hours that stopped sending heartbeats, offline first, then those taking no work, then busy, then idle, each by name. `q` matches the id, hostname or an address. Paged, 50 per page by default; `counts` counts every machine by state, whatever the search. Requires `system:view` permission.",
+    params(ListFleetParams),
+    responses(
+        (status = 200, description = "The fleet", body = FleetResponse),
+        (status = 400, description = "Invalid page (VALIDATION_ERROR)", body = ErrorBody),
+        (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
+        (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
+    ),
+    security(("jwt" = [])),
+)]
+#[instrument(skip(state, auth_user, params), fields(user_id = auth_user.user_id))]
+pub async fn list_fleet(
+    auth_user: AuthUser,
+    State(state): State<AppState>,
+    AppQuery(params): AppQuery<ListFleetParams>,
+) -> Result<Json<FleetResponse>, AppError> {
+    auth_user.require_permission(perm::SYSTEM_VIEW)?;
+    let window = drill_down_window(params.page, params.per_page)?;
+    let workers = worker_list(&state).await;
+    let offline = offline_workers(
+        &state,
+        workers.queue_state,
+        &workers.workers,
+        &workers.incompatible_workers,
+    )
+    .await?;
+    let mut entries: Vec<FleetEntry> = offline
+        .into_iter()
+        .map(|w| FleetEntry {
+            id: w.id,
+            state: FleetState::Offline,
+            hostname: w.hostname,
+            ip_addresses: w.ip_addresses,
+            seconds_since_last_seen: w.seconds_since_last_seen,
+            live: None,
+        })
+        .chain(workers.workers.into_iter().map(|w| FleetEntry {
+            id: w.id.clone(),
+            state: if workers.workers_stale {
+                FleetState::Stale
+            } else if !w.accepting_work {
+                FleetState::Refusing
+            } else if w.in_flight > 0 {
+                FleetState::Busy
+            } else {
+                FleetState::Idle
+            },
+            hostname: w.hostname.clone(),
+            ip_addresses: w.ip_addresses.clone(),
+            seconds_since_last_seen: w.seconds_since_last_seen,
+            live: Some(w),
+        }))
+        .collect();
+    let mut counts = FleetCounts::default();
+    for e in &entries {
+        *match e.state {
+            FleetState::Offline => &mut counts.offline,
+            FleetState::Refusing => &mut counts.refusing,
+            FleetState::Stale => &mut counts.stale,
+            FleetState::Busy => &mut counts.busy,
+            FleetState::Idle => &mut counts.idle,
+        } += 1;
+    }
+    let query = params
+        .q
+        .as_deref()
+        .map(|q| q.trim().to_lowercase())
+        .filter(|q| !q.is_empty());
+    if let Some(q) = &query {
+        entries.retain(|e| {
+            e.id.to_lowercase().contains(q)
+                || e.hostname
+                    .as_deref()
+                    .is_some_and(|h| h.to_lowercase().contains(q))
+                || e.ip_addresses.iter().any(|ip| ip.contains(q.as_str()))
+        });
+    }
+    entries.sort_by(|a, b| {
+        a.state.cmp(&b.state).then_with(|| {
+            let name = |e: &FleetEntry| e.hostname.clone().unwrap_or_else(|| e.id.clone());
+            name(a).cmp(&name(b)).then_with(|| a.id.cmp(&b.id))
+        })
+    });
+    let total = entries.len() as u64;
+    let entries = entries
+        .into_iter()
+        .skip(usize::try_from(window.offset()).unwrap_or(usize::MAX))
+        .take(usize::try_from(window.limit()).unwrap_or(usize::MAX))
+        .collect();
+    Ok(Json(FleetResponse {
+        entries,
+        pagination: window.pagination(total),
+        counts,
+    }))
 }
 
 /// The live workers as this server can tell them: read just now, or, while
@@ -145,20 +271,8 @@ pub async fn system_overview(
     let (servers, servers_mixed) = read_server_readiness(&state).await?;
     let pulse = crate::services::ops_pulse::read(&state.db).await?;
     let holds = crate::services::judging_holds::list(&state.db).await?;
-    let live: Vec<String> = workers
-        .iter()
-        .map(|w| w.id.clone())
-        .chain(incompatible_workers.iter().map(|w| w.id.clone()))
-        .collect();
-    // While the queue is unreachable nobody can tell which workers are live.
-    let offline_workers = match queue_state {
-        QueueState::Reachable => crate::services::worker_sightings::offline(&state.db, &live)
-            .await?
-            .into_iter()
-            .map(offline_worker)
-            .collect(),
-        QueueState::Unreachable => Vec::new(),
-    };
+    let offline_workers =
+        offline_workers(&state, queue_state, &workers, &incompatible_workers).await?;
     let intake = state.worker_slots.intake();
     let client_issues = crate::services::client_issues::recent(&state.db).await?;
 
@@ -176,7 +290,7 @@ pub async fn system_overview(
         dead_letters: count(backlog.dlq_unresolved),
         servers_not_ready: servers.iter().filter(|s| !s.ready).count() as u64,
         servers_mixed,
-        everything_held: holds.iter().any(|h| h.problem_id.is_none()),
+        held: !holds.is_empty(),
         unreachable_users: count(client_issues.unreachable_users),
         open_reports: count(client_issues.open_reports),
     });
@@ -197,7 +311,7 @@ pub async fn system_overview(
         submissions_held: count(backlog.held),
         judging: judging_pulse(pulse, backlog.oldest_waiting_secs),
         holds: holds.into_iter().map(judging_hold).collect(),
-        offline_workers,
+        offline_workers: offline_workers.len() as u64,
         client_issues: client_issues_summary(client_issues),
         alerts,
     }))
@@ -377,6 +491,7 @@ pub async fn release_judging_hold(
         (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
         (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
         (status = 404, description = "No such offline worker (NOT_FOUND)", body = ErrorBody),
+        (status = 409, description = "The worker is live (CONFLICT)", body = ErrorBody),
     ),
     security(("jwt" = [])),
 )]
@@ -387,14 +502,24 @@ pub async fn forget_offline_worker(
     AppPath(id): AppPath<String>,
 ) -> Result<axum::http::StatusCode, AppError> {
     auth_user.require_permission(perm::SYSTEM_ADMIN)?;
+    if let Ok((live, incompatible)) = try_read_workers(&state).await
+        && (live.iter().any(|w| w.id == id) || incompatible.iter().any(|w| w.id == id))
+    {
+        return Err(AppError::Conflict(format!("worker {id} is live")));
+    }
     if !crate::services::worker_sightings::forget(&state.db, &id).await? {
         return Err(AppError::NotFound(format!("offline worker {id} not found")));
     }
     Ok(axum::http::StatusCode::NO_CONTENT)
 }
 
-/// Most rows a drill-down list returns.
-const DRILL_DOWN_LIMIT: u64 = 200;
+/// The page of a drill-down list: 50 rows by default, at most 100.
+fn drill_down_window(
+    page: Option<u64>,
+    per_page: Option<u64>,
+) -> Result<crate::models::shared::PageWindow, AppError> {
+    crate::models::shared::PageWindow::with_bounds(page, per_page, 50, 100)
+}
 
 /// A drill-down window in minutes: 60 by default, at most a day.
 fn since_minutes(requested: Option<u32>) -> i64 {
@@ -407,7 +532,7 @@ fn since_minutes(requested: Option<u32>) -> i64 {
     tag = "System",
     operation_id = "listSystemErrors",
     summary = "Recent system errors, with who they hit",
-    description = "Each judgement that ended as a system error in the window, the latest first: the contestant, the contest and problem, the error code and message, and whether it stands (the contestant sees it) or the retry may still take it back. At most 200; `truncated` says more matched. Requires `submission:view_all` permission.",
+    description = "Each judgement that ended as a system error in the window, the latest first: the contestant, the contest and problem, the error code and message, and whether it stands (the contestant sees it) or the retry may still take it back. Paged, 50 per page by default; `codes` counts every code in the window and search, whatever `code` picks. Requires `submission:view_all` permission.",
     params(ListSystemErrorsParams),
     responses(
         (status = 200, description = "System errors", body = SystemErrorsResponse),
@@ -425,21 +550,36 @@ pub async fn list_system_errors(
     // Staff see every contestant's submissions as the host stores them
     // (`permissions::STAFF`): these rows are submissions.
     auth_user.require_permission(perm::SUBMISSION_VIEW_ALL)?;
-    let mut rows = crate::services::ops_pulse::list_system_errors(
+    let window = drill_down_window(params.page, params.per_page)?;
+    let filter = crate::services::ops_pulse::SystemErrorFilter {
+        search: params.q,
+        code: params.code,
+        contest_id: params.contest_id,
+        problem_id: params.problem_id,
+        since_minutes: since_minutes(params.since_minutes),
+    };
+    let codes = crate::services::ops_pulse::system_error_codes(&state.db, &filter).await?;
+    let total: i64 = codes
+        .iter()
+        .filter(|(code, _)| filter.code.as_deref().is_none_or(|c| c == code))
+        .map(|(_, n)| n)
+        .sum();
+    let rows = crate::services::ops_pulse::list_system_errors(
         &state.db,
-        &crate::services::ops_pulse::SystemErrorFilter {
-            search: params.q,
-            code: params.code,
-            contest_id: params.contest_id,
-            problem_id: params.problem_id,
-            since_minutes: since_minutes(params.since_minutes),
-            limit: DRILL_DOWN_LIMIT + 1,
-        },
+        &filter,
+        window.limit(),
+        window.offset(),
     )
     .await?;
-    let truncated = rows.len() as u64 > DRILL_DOWN_LIMIT;
-    rows.truncate(DRILL_DOWN_LIMIT as usize);
     Ok(Json(SystemErrorsResponse {
+        pagination: window.pagination(u64::try_from(total).unwrap_or(0)),
+        codes: codes
+            .into_iter()
+            .map(|(code, count)| SystemErrorCount {
+                code,
+                count: u64::try_from(count).unwrap_or(0),
+            })
+            .collect(),
         errors: rows
             .into_iter()
             .map(|r| SystemErrorEntry {
@@ -462,7 +602,6 @@ pub async fn list_system_errors(
                 problem_label: r.problem_label,
             })
             .collect(),
-        truncated,
     }))
 }
 
@@ -472,7 +611,7 @@ pub async fn list_system_errors(
     tag = "System",
     operation_id = "listClientIssues",
     summary = "What users' browsers ran into",
-    description = "Issues signed-in browsers reported in the window (page crashes, failed requests, lost connections, outdated copies of the app) and technical problems users reported themselves, the latest first, each with the user, the contest, what the browser knew, and the user's latest submission. Repeats of one issue are folded into one entry that counts them. At most 200; `truncated` says more matched. Requires `system:view` permission.",
+    description = "Issues signed-in browsers reported in the window (page crashes, failed requests, lost connections, outdated copies of the app) and technical problems users reported themselves, the latest first, each with the user, the contest, what the browser knew, and the user's latest submission (only for `submission:view_all`). Repeats of one issue are folded into one entry that counts them. Paged, 50 per page by default; `kinds` counts users and issues per kind in the window and search, whatever `kind` picks. Requires `system:view` permission.",
     params(ListClientIssuesParams),
     responses(
         (status = 200, description = "Client issues", body = ClientIssuesResponse),
@@ -488,20 +627,38 @@ pub async fn list_client_issues(
     AppQuery(params): AppQuery<ListClientIssuesParams>,
 ) -> Result<Json<ClientIssuesResponse>, AppError> {
     auth_user.require_permission(perm::SYSTEM_VIEW)?;
-    let mut rows = crate::services::client_issues::list(
-        &state.db,
-        &crate::services::client_issues::Filter {
-            search: params.q,
-            kind: params.kind,
-            user_id: params.user_id,
-            open_only: params.open_only.unwrap_or(false),
-            since_minutes: since_minutes(params.since_minutes),
-            limit: DRILL_DOWN_LIMIT + 1,
-        },
-    )
-    .await?;
-    let truncated = rows.len() as u64 > DRILL_DOWN_LIMIT;
-    rows.truncate(DRILL_DOWN_LIMIT as usize);
+    // A user's submissions are `submission:view_all`'s to show, not
+    // `system:view`'s.
+    let can_view_submissions = auth_user.has_permission(perm::SUBMISSION_VIEW_ALL);
+    let window = drill_down_window(params.page, params.per_page)?;
+    let filter = crate::services::client_issues::Filter {
+        search: params.q,
+        kind: params.kind,
+        user_id: params.user_id,
+        open_only: params.open_only.unwrap_or(false),
+        since_minutes: since_minutes(params.since_minutes),
+    };
+    let counts = crate::services::client_issues::kind_counts(&state.db, &filter).await?;
+    let kinds = counts
+        .into_iter()
+        .map(|c| {
+            let kind = crate::services::client_issues::ClientIssueKind::parse(&c.kind)
+                .ok_or_else(|| AppError::Internal(format!("client issue kind {:?}", c.kind)))?;
+            Ok(ClientIssueKindTally {
+                kind,
+                users: u64::try_from(c.users).unwrap_or(0),
+                issues: u64::try_from(c.issues).unwrap_or(0),
+            })
+        })
+        .collect::<Result<Vec<_>, AppError>>()?;
+    let total: u64 = kinds
+        .iter()
+        .filter(|k| filter.kind.is_none_or(|kind| kind == k.kind))
+        .map(|k| k.issues)
+        .sum();
+    let rows =
+        crate::services::client_issues::list(&state.db, &filter, window.limit(), window.offset())
+            .await?;
     let issues = rows
         .into_iter()
         .map(|r| {
@@ -514,7 +671,9 @@ pub async fn list_client_issues(
                 r.last_submission_status,
                 r.last_submission_at,
             ) {
-                (Some(id), Some(status), Some(at)) => Some(LastSubmission { id, status, at }),
+                (Some(id), Some(status), Some(at)) if can_view_submissions => {
+                    Some(LastSubmission { id, status, at })
+                }
                 _ => None,
             };
             Ok(ClientIssueEntry {
@@ -539,7 +698,11 @@ pub async fn list_client_issues(
             })
         })
         .collect::<Result<Vec<_>, AppError>>()?;
-    Ok(Json(ClientIssuesResponse { issues, truncated }))
+    Ok(Json(ClientIssuesResponse {
+        issues,
+        pagination: window.pagination(total),
+        kinds,
+    }))
 }
 
 #[utoipa::path(
@@ -548,7 +711,7 @@ pub async fn list_client_issues(
     tag = "System",
     operation_id = "resolveClientIssue",
     summary = "Mark a client issue resolved",
-    description = "Marks an issue, typically a user's report, as handled; it leaves the open count. Requires `system:view` permission.",
+    description = "Marks an issue, typically a user's report, as handled; it leaves the open count. Requires `submission:rejudge` permission, as judging staff act on the contest-day view.",
     params(("id" = i64, Path, description = "Issue id")),
     responses(
         (status = 204, description = "Resolved"),
@@ -564,7 +727,7 @@ pub async fn resolve_client_issue(
     State(state): State<AppState>,
     AppPath(id): AppPath<i64>,
 ) -> Result<axum::http::StatusCode, AppError> {
-    auth_user.require_permission(perm::SYSTEM_VIEW)?;
+    auth_user.require_permission(perm::SUBMISSION_REJUDGE)?;
     if !crate::services::client_issues::resolve(&state.db, id, auth_user.user_id).await? {
         return Err(AppError::NotFound(format!("client issue {id} not found")));
     }
@@ -622,8 +785,8 @@ struct Backlog {
 /// (and of those, parked: a plugin they need has no enabled provider,
 /// `providers::runnable`; and held: an administrator holds their judging,
 /// `services::judging_holds`), unresolved dead letters, and how long the
-/// oldest submission waiting for its first verdict, and not held, has
-/// waited.
+/// oldest submission waiting for its first verdict, neither held nor parked,
+/// has waited.
 /// Aggregate operator telemetry behind `system:view` (pinned by
 /// `contestant_cannot_view_system_overview`): counts only, never a row the
 /// visibility kernel governs.
@@ -640,7 +803,13 @@ async fn read_backlog(db: &common::db::DatabaseConnection) -> Result<Backlog, se
                                   FROM submission s \
                                   WHERE s.status IN {queued} OR s.status IN {in_flight} \
                                   GROUP BY 1, 2, 3, 4), \
-                      typed AS (SELECT queued, {open} AS open, {held} AS held, n FROM waiting) \
+                      typed AS (SELECT queued, {open} AS open, {held} AS held, n FROM waiting), \
+                      first_waits AS (SELECT s.contest_type, s.language, s.problem_id, \
+                                             MIN(j.queued_at) AS since \
+                                      FROM submission_judgement j \
+                                      JOIN submission s ON s.id = j.submission_id \
+                                      WHERE j.{queued_predicate} AND j.version = 1 \
+                                      GROUP BY 1, 2, 3) \
                  SELECT COALESCE(SUM(n) FILTER (WHERE NOT queued), 0)::bigint AS in_progress, \
                         COALESCE(SUM(n) FILTER (WHERE queued AND open AND NOT held), 0)::bigint \
                             AS queued, \
@@ -649,15 +818,23 @@ async fn read_backlog(db: &common::db::DatabaseConnection) -> Result<Backlog, se
                             AS held, \
                         (SELECT COUNT(*) FROM dead_letter_message WHERE NOT resolved)::bigint \
                             AS dlq_unresolved, \
-                        (SELECT GREATEST(EXTRACT(EPOCH FROM NOW() - MIN(j.queued_at)), 0)::float8 \
-                         FROM submission_judgement j JOIN submission s ON s.id = j.submission_id \
-                         WHERE j.{queued_predicate} AND j.version = 1 \
-                           AND NOT {held_here}) AS oldest_waiting_secs \
+                        (SELECT GREATEST(EXTRACT(EPOCH FROM NOW() - MIN(since)), 0)::float8 \
+                         FROM first_waits \
+                         WHERE {first_open} AND NOT {first_held}) AS oldest_waiting_secs \
                  FROM typed",
                 queued = StatusPhase::Queued.sql_list(),
                 in_flight = StatusPhase::InFlight.sql_list(),
                 held = crate::services::judging_holds::held_judgement("waiting"),
-                held_here = crate::services::judging_holds::held_judgement("s"),
+                first_held = crate::services::judging_holds::held_judgement("first_waits"),
+                first_open = crate::providers::runnable(
+                    &crate::providers::NeedsOf {
+                        contest_type: "first_waits.contest_type",
+                        language: "first_waits.language",
+                        problem_id: "first_waits.problem_id",
+                        problems: "SELECT problem_id FROM first_waits",
+                    },
+                    &jit
+                ),
                 queued_predicate = crate::dispatcher::QUEUED_PREDICATE,
                 open = crate::providers::runnable(
                     &crate::providers::NeedsOf {
@@ -718,21 +895,39 @@ pub fn spawn_queue_depth_sampler(state: AppState, interval: Duration) {
     });
 }
 
-/// Records the workers live now as seen (`services::worker_sightings`), so
-/// one that stops heartbeating shows as offline. Nothing is recorded while
-/// the queue is unreachable: which workers are live is unknown.
+/// Records the workers live now, of this version or another, as seen
+/// (`services::worker_sightings`), so one that stops heartbeating shows as
+/// offline. Nothing is recorded while the queue is unreachable: which workers
+/// are live is unknown. Also prunes old client issues
+/// (`services::client_issues::prune`).
 async fn record_worker_sightings(state: &AppState) {
-    let Ok((workers, _)) = try_read_workers(state).await else {
+    if let Err(error) = crate::services::client_issues::prune(&state.db).await {
+        warn!(%error, "Pruning client issues failed");
+    }
+    let Ok((workers, incompatible)) = try_read_workers(state).await else {
         return;
     };
-    let seen: Vec<_> = workers
+    let mut seen: Vec<_> = workers
         .into_iter()
         .map(|w| crate::services::worker_sightings::Seen {
             worker_id: w.id,
             hostname: w.hostname,
             ip_addresses: w.ip_addresses,
         })
+        .chain(
+            incompatible
+                .into_iter()
+                .map(|w| crate::services::worker_sightings::Seen {
+                    worker_id: w.id,
+                    hostname: None,
+                    ip_addresses: Vec::new(),
+                }),
+        )
         .collect();
+    // One upsert in a stable order, so servers recording together never
+    // deadlock on each other's rows.
+    seen.sort_by(|a, b| a.worker_id.cmp(&b.worker_id));
+    seen.dedup_by(|a, b| a.worker_id == b.worker_id);
     if let Err(error) = crate::services::worker_sightings::record(&state.db, &seen).await {
         warn!(%error, "Recording worker sightings failed");
     }

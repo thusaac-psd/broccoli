@@ -119,6 +119,121 @@ mod holds {
             .await;
         assert_eq!(res.status, 404);
     }
+
+    /// Held work waits on purpose, so it leaves the queue cap to the work
+    /// that is actually being judged: a contest keeps submitting through a
+    /// hold.
+    #[tokio::test]
+    async fn held_work_does_not_fill_the_queue_cap() {
+        use crate::common::SpawnOptions;
+        let app = TestApp::spawn_with_options(SpawnOptions {
+            max_queued_submissions: Some(1),
+            disable_claim_fiber: true,
+            ..Default::default()
+        })
+        .await;
+        let admin = app
+            .create_user_with_role("ops_hold_cap_a", "pass1234", "admin")
+            .await;
+        let contestant = app
+            .create_authenticated_user("ops_hold_cap_c", "pass1234")
+            .await;
+        let admin_id = user_id(&app, &admin).await;
+        let held = app.insert_public_problem("Held").await;
+        let open = app.insert_public_problem("Open").await;
+        queued_submission(&app, admin_id, held).await;
+        let res = app
+            .post_with_token(
+                routes::SYSTEM_HOLDS,
+                &json!({"problem_id": held, "reason": "x"}),
+                &admin,
+            )
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        let body = json!({
+            "files": [{"filename": "main.cpp", "content": "int main() {}"}],
+            "language": "cpp",
+        });
+
+        let res = app
+            .post_with_token(&routes::problem_submissions(held), &body, &contestant)
+            .await;
+        assert_eq!(res.status, 201, "a held queue admits: {}", res.text);
+        let res = app
+            .post_with_token(&routes::problem_submissions(open), &body, &contestant)
+            .await;
+        assert_eq!(res.status, 201, "{}", res.text);
+        // The open problem's queued submission is judged work: the cap holds.
+        let res = app
+            .post_with_token(&routes::problem_submissions(open), &body, &contestant)
+            .await;
+        assert_eq!(res.status, 503, "{}", res.text);
+        assert_eq!(res.body["code"], "QUEUE_OVERLOADED");
+
+        // Holding everything holds that one too.
+        let res = app
+            .post_with_token(routes::SYSTEM_HOLDS, &json!({"reason": "x"}), &admin)
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        let res = app
+            .post_with_token(&routes::problem_submissions(open), &body, &contestant)
+            .await;
+        assert_eq!(res.status, 201, "{}", res.text);
+    }
+}
+
+mod backlog {
+    use super::*;
+
+    /// Parked work (no enabled plugin judges it) has its own alert; it never
+    /// makes the oldest wait look like judging fell behind.
+    #[tokio::test]
+    async fn parked_work_is_not_the_oldest_waiting() {
+        let app = TestApp::spawn().await;
+        let admin = app
+            .create_user_with_role("ops_bl_a", "pass1234", "admin")
+            .await;
+        let admin_id = user_id(&app, &admin).await;
+        let problem = app.insert_public_problem("Parked").await;
+        exec(
+            &app,
+            "INSERT INTO plugin (id, is_enabled, governs) VALUES \
+             ('ops-parked', false, '{\"visibility\": false, \"contest_types\": [\"ops-parked-x\"], \"problem_types\": [], \"checker_formats\": [], \"languages\": [], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": [], \"practice_contest_types\": [], \"config_namespaces\": [], \"outside_contest\": []}')"
+                .into(),
+        )
+        .await;
+        let id = queued_submission(&app, admin_id, problem).await;
+        exec(
+            &app,
+            format!("UPDATE submission SET contest_type = 'ops-parked-x' WHERE id = {id}"),
+        )
+        .await;
+        exec(
+            &app,
+            format!(
+                "UPDATE submission_judgement SET queued_at = NOW() - interval '1 hour' \
+                 WHERE submission_id = {id}"
+            ),
+        )
+        .await;
+
+        let res = app.get_with_token(routes::SYSTEM_OVERVIEW, &admin).await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        assert_eq!(res.body["submissions_parked"], 1, "{}", res.text);
+        let oldest = res.body["judging"]["oldest_waiting_secs"]
+            .as_f64()
+            .unwrap_or(0.0);
+        assert!(oldest < 60.0, "{oldest}");
+        assert!(
+            res.body["alerts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|a| a["kind"] != "oldest_waiting"),
+            "{}",
+            res.text
+        );
+    }
 }
 
 mod system_errors {
@@ -180,6 +295,73 @@ mod system_errors {
                 .iter()
                 .any(|a| a["kind"] == "system_errors" && a["count"] == 1),
             "{alerts:?}"
+        );
+    }
+    #[tokio::test]
+    async fn system_errors_page_on_the_server_and_count_every_code() {
+        let app = TestApp::spawn().await;
+        let admin = app
+            .create_user_with_role("ops_sp_a", "pass1234", "admin")
+            .await;
+        let contestant = app
+            .create_user_with_role("ops_sp_c", "pass1234", "contestant")
+            .await;
+        let contestant_id = user_id(&app, &contestant).await;
+        let problem = app.insert_public_problem("Paged").await;
+        for code in ["CHECKER_FAILED", "CHECKER_FAILED", "NULL"] {
+            let submission = queued_submission(&app, contestant_id, problem).await;
+            let code = if code == "NULL" {
+                "NULL".to_string()
+            } else {
+                format!("'{code}'")
+            };
+            exec(
+                &app,
+                format!(
+                    "UPDATE submission_judgement SET status = 'SystemError', is_finalized = TRUE, \
+                         finalized_at = NOW(), error_stands = TRUE, error_code = {code} \
+                     WHERE submission_id = {submission}"
+                ),
+            )
+            .await;
+        }
+
+        let res = app
+            .get_with_token(&format!("{}?per_page=2", routes::SYSTEM_ERRORS), &admin)
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        assert_eq!(res.body["errors"].as_array().unwrap().len(), 2);
+        assert_eq!(res.body["pagination"]["total"], 3);
+        assert_eq!(res.body["pagination"]["total_pages"], 2);
+        let page2 = app
+            .get_with_token(
+                &format!("{}?per_page=2&page=2", routes::SYSTEM_ERRORS),
+                &admin,
+            )
+            .await;
+        let first: Vec<_> = res.body["errors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["judgement_id"].clone())
+            .collect();
+        let second = page2.body["errors"].as_array().unwrap();
+        assert_eq!(second.len(), 1);
+        assert!(
+            !first.contains(&second[0]["judgement_id"]),
+            "pages do not overlap"
+        );
+
+        // The codes count the whole window, whatever code is picked, so the
+        // chips keep their figures while one filters.
+        let res = app
+            .get_with_token(&format!("{}?code=UNKNOWN", routes::SYSTEM_ERRORS), &admin)
+            .await;
+        assert_eq!(res.body["errors"].as_array().unwrap().len(), 1);
+        assert_eq!(res.body["pagination"]["total"], 1);
+        assert_eq!(
+            res.body["codes"],
+            json!([{"code": "CHECKER_FAILED", "count": 2}, {"code": "UNKNOWN", "count": 1}])
         );
     }
 }
@@ -287,6 +469,59 @@ mod client_issues {
     }
 
     #[tokio::test]
+    async fn client_issues_page_on_the_server_and_count_every_kind() {
+        let app = TestApp::spawn().await;
+        let admin = app
+            .create_user_with_role("ops_cp_a", "pass1234", "admin")
+            .await;
+        for (i, kind) in ["crash", "crash", "report"].iter().enumerate() {
+            let user = app
+                .create_user_with_role(&format!("ops_cp_{i}"), "pass1234", "contestant")
+                .await;
+            let res = app
+                .post_with_token(
+                    routes::TELEMETRY_ISSUES,
+                    &json!({"kind": kind, "summary": format!("issue {i}")}),
+                    &user,
+                )
+                .await;
+            assert_eq!(res.status, 204, "{}", res.text);
+        }
+
+        let res = app
+            .get_with_token(
+                &format!("{}?per_page=2", routes::SYSTEM_CLIENT_ISSUES),
+                &admin,
+            )
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        assert_eq!(res.body["issues"].as_array().unwrap().len(), 2);
+        assert_eq!(res.body["pagination"]["total"], 3);
+        let page2 = app
+            .get_with_token(
+                &format!("{}?per_page=2&page=2", routes::SYSTEM_CLIENT_ISSUES),
+                &admin,
+            )
+            .await;
+        assert_eq!(page2.body["issues"].as_array().unwrap().len(), 1);
+
+        let res = app
+            .get_with_token(
+                &format!("{}?kind=report", routes::SYSTEM_CLIENT_ISSUES),
+                &admin,
+            )
+            .await;
+        assert_eq!(res.body["pagination"]["total"], 1);
+        assert_eq!(
+            res.body["kinds"],
+            json!([
+                {"kind": "crash", "users": 2, "issues": 2},
+                {"kind": "report", "users": 1, "issues": 1},
+            ])
+        );
+    }
+
+    #[tokio::test]
     async fn a_user_opens_only_so_many_issues_per_window() {
         let app = TestApp::spawn().await;
         let contestant = app
@@ -316,6 +551,210 @@ mod client_issues {
             .unwrap();
         assert_eq!(kept, quota);
     }
+
+    async fn count_issues(app: &TestApp, kind: &str) -> i64 {
+        app.db
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                format!("SELECT COUNT(*)::bigint AS n FROM client_issue WHERE kind = '{kind}'"),
+            ))
+            .await
+            .unwrap()
+            .unwrap()
+            .try_get::<i64>("", "n")
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn issues_older_than_the_retention_are_pruned() {
+        let app = TestApp::spawn().await;
+        let contestant = app
+            .create_user_with_role("ops_ci_pr", "pass1234", "contestant")
+            .await;
+        for summary in ["old", "new"] {
+            let res = app
+                .post_with_token(
+                    routes::TELEMETRY_ISSUES,
+                    &json!({"kind": "crash", "summary": summary}),
+                    &contestant,
+                )
+                .await;
+            assert_eq!(res.status, 204, "{}", res.text);
+        }
+        let days = server::services::client_issues::RETAIN_DAYS + 1;
+        exec(
+            &app,
+            format!(
+                "UPDATE client_issue SET first_at = NOW() - interval '{days} days', \
+                     last_at = NOW() - interval '{days} days' WHERE summary = 'old'"
+            ),
+        )
+        .await;
+        let pruned = server::services::client_issues::prune(&app.db)
+            .await
+            .unwrap();
+        assert_eq!(pruned, 1);
+        assert_eq!(count_issues(&app, "crash").await, 1);
+    }
+
+    /// A broken page that fills a user's quota with crashes leaves their own
+    /// report standing: a report is never dropped in silence.
+    #[tokio::test]
+    async fn a_report_is_kept_when_crashes_fill_the_quota() {
+        let app = TestApp::spawn().await;
+        let contestant = app
+            .create_user_with_role("ops_ci_r", "pass1234", "contestant")
+            .await;
+        let quota = server::services::client_issues::USER_QUOTA;
+        for n in 0..quota {
+            let res = app
+                .post_with_token(
+                    routes::TELEMETRY_ISSUES,
+                    &json!({"kind": "crash", "summary": format!("crash {n}")}),
+                    &contestant,
+                )
+                .await;
+            assert_eq!(res.status, 204, "{}", res.text);
+        }
+        let res = app
+            .post_with_token(
+                routes::TELEMETRY_ISSUES,
+                &json!({"kind": "report", "summary": "The page keeps crashing"}),
+                &contestant,
+            )
+            .await;
+        assert_eq!(res.status, 204, "{}", res.text);
+        assert_eq!(count_issues(&app, "report").await, 1);
+    }
+
+    /// Reports past a few a minute are refused out loud, so the user knows.
+    #[tokio::test]
+    async fn reports_past_the_rate_are_refused() {
+        let app = TestApp::spawn().await;
+        let contestant = app
+            .create_user_with_role("ops_ci_rr", "pass1234", "contestant")
+            .await;
+        let rate = server::utils::rate_limit::REPORTS_PER_MINUTE;
+        for n in 0..rate {
+            let res = app
+                .post_with_token(
+                    routes::TELEMETRY_ISSUES,
+                    &json!({"kind": "report", "summary": format!("report {n}")}),
+                    &contestant,
+                )
+                .await;
+            assert_eq!(res.status, 204, "{}", res.text);
+        }
+        let res = app
+            .post_with_token(
+                routes::TELEMETRY_ISSUES,
+                &json!({"kind": "report", "summary": "one more"}),
+                &contestant,
+            )
+            .await;
+        assert_eq!(res.status, 429, "{}", res.text);
+        assert_eq!(res.body["code"], "RATE_LIMITED");
+    }
+
+    /// Every request counts against a per-user rate, repeats that only fold
+    /// included, so no browser loop drives unbounded writes.
+    #[tokio::test]
+    async fn repeats_past_the_rate_are_refused() {
+        let app = TestApp::spawn().await;
+        let contestant = app
+            .create_user_with_role("ops_ci_rp", "pass1234", "contestant")
+            .await;
+        let rate = server::utils::rate_limit::CLIENT_ISSUES_PER_MINUTE;
+        let body = json!({"kind": "crash", "summary": "same crash"});
+        for _ in 0..rate {
+            let res = app
+                .post_with_token(routes::TELEMETRY_ISSUES, &body, &contestant)
+                .await;
+            assert_eq!(res.status, 204, "{}", res.text);
+        }
+        let res = app
+            .post_with_token(routes::TELEMETRY_ISSUES, &body, &contestant)
+            .await;
+        assert_eq!(res.status, 429, "{}", res.text);
+    }
+
+    /// The row quota holds when a browser sends its issues all at once.
+    #[tokio::test]
+    async fn the_quota_holds_under_parallel_reports() {
+        let app = TestApp::spawn().await;
+        let contestant = app
+            .create_user_with_role("ops_ci_par", "pass1234", "contestant")
+            .await;
+        let quota = server::services::client_issues::USER_QUOTA;
+        let sends = (0..quota + 10).map(|n| {
+            let app = &app;
+            let contestant = &contestant;
+            async move {
+                app.post_with_token(
+                    routes::TELEMETRY_ISSUES,
+                    &json!({"kind": "crash", "summary": format!("parallel {n}")}),
+                    contestant,
+                )
+                .await
+                .status
+            }
+        });
+        let statuses = futures::future::join_all(sends).await;
+        assert!(statuses.iter().all(|s| *s == 204), "{statuses:?}");
+        assert_eq!(count_issues(&app, "crash").await, quota);
+    }
+
+    /// `system:view` reads the issues but not a user's submissions, which
+    /// `submission:view_all` governs; marking one handled is a write.
+    #[tokio::test]
+    async fn system_view_alone_sees_no_submission_and_handles_nothing() {
+        let app = TestApp::spawn().await;
+        let viewer = app
+            .create_user_with_permissions("ops_ci_sv", "pass1234", &["system:view"])
+            .await;
+        let admin = app
+            .create_user_with_role("ops_ci_sva", "pass1234", "admin")
+            .await;
+        let contestant = app
+            .create_user_with_role("ops_ci_svc", "pass1234", "contestant")
+            .await;
+        let contestant_id = user_id(&app, &contestant).await;
+        let problem = app.insert_public_problem("Seen").await;
+        queued_submission(&app, contestant_id, problem).await;
+        let res = app
+            .post_with_token(
+                routes::TELEMETRY_ISSUES,
+                &json!({"kind": "report", "summary": "help"}),
+                &contestant,
+            )
+            .await;
+        assert_eq!(res.status, 204, "{}", res.text);
+
+        let res = app
+            .get_with_token(routes::SYSTEM_CLIENT_ISSUES, &viewer)
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        assert_eq!(
+            res.body["issues"][0]["last_submission"],
+            serde_json::Value::Null
+        );
+        let id = res.body["issues"][0]["id"].as_i64().unwrap();
+        let res = app
+            .get_with_token(routes::SYSTEM_CLIENT_ISSUES, &admin)
+            .await;
+        assert_eq!(res.body["issues"][0]["last_submission"]["status"], "Queued");
+
+        let res = app
+            .post_with_token(
+                &routes::system_client_issue_resolve(id),
+                &json!({}),
+                &viewer,
+            )
+            .await;
+        assert_eq!(res.status, 403, "{}", res.text);
+        let res = app.get_with_token(routes::SYSTEM_ERRORS, &viewer).await;
+        assert_eq!(res.status, 403, "{}", res.text);
+    }
 }
 
 mod offline_workers {
@@ -339,10 +778,29 @@ mod offline_workers {
         .unwrap();
 
         let overview = app.get_with_token(routes::SYSTEM_OVERVIEW, &admin).await;
-        let offline = overview.body["offline_workers"].as_array().unwrap();
-        assert_eq!(offline.len(), 1, "{}", overview.text);
-        assert_eq!(offline[0]["id"], "lab-pc-17");
-        assert_eq!(offline[0]["ip_addresses"], json!(["10.0.3.17"]));
+        assert_eq!(overview.body["offline_workers"], 1, "{}", overview.text);
+        let fleet = app.get_with_token(routes::SYSTEM_FLEET, &admin).await;
+        assert_eq!(fleet.status, 200, "{}", fleet.text);
+        let entries = fleet.body["entries"].as_array().unwrap();
+        assert_eq!(entries.len(), 1, "{}", fleet.text);
+        assert_eq!(entries[0]["id"], "lab-pc-17");
+        assert_eq!(entries[0]["state"], "offline");
+        assert_eq!(entries[0]["ip_addresses"], json!(["10.0.3.17"]));
+        assert_eq!(fleet.body["counts"]["offline"], 1);
+        assert_eq!(fleet.body["pagination"]["total"], 1);
+        let res = app
+            .get_with_token(&format!("{}?q=10.0.3", routes::SYSTEM_FLEET), &admin)
+            .await;
+        assert_eq!(
+            res.body["entries"].as_array().unwrap().len(),
+            1,
+            "found by address"
+        );
+        let res = app
+            .get_with_token(&format!("{}?q=nothing", routes::SYSTEM_FLEET), &admin)
+            .await;
+        assert!(res.body["entries"].as_array().unwrap().is_empty());
+        assert_eq!(res.body["counts"]["offline"], 1, "counts ignore the search");
         assert!(
             overview.body["alerts"]
                 .as_array()
@@ -357,11 +815,6 @@ mod offline_workers {
         let res = app.delete_with_token(forget, &admin).await;
         assert_eq!(res.status, 404);
         let overview = app.get_with_token(routes::SYSTEM_OVERVIEW, &admin).await;
-        assert!(
-            overview.body["offline_workers"]
-                .as_array()
-                .unwrap()
-                .is_empty()
-        );
+        assert_eq!(overview.body["offline_workers"], 0);
     }
 }

@@ -106,6 +106,7 @@ fn admin_routes() -> OpenApiRouter<AppState> {
 fn system_routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(handlers::system::list_workers))
+        .routes(routes!(handlers::system::list_fleet))
         .routes(routes!(handlers::system::list_queues))
         .routes(routes!(handlers::system::system_overview))
         .routes(routes!(handlers::system::place_judging_hold))

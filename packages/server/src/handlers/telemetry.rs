@@ -156,12 +156,13 @@ fn fingerprint(
     tag = "Telemetry",
     operation_id = "reportClientIssue",
     summary = "Report what the browser ran into, or a user's technical problem",
-    description = "The web app reports a page crash, a request the server failed or never answered, a lost connection (once it is back) or an outdated copy of the app, and a technical problem the user describes themselves (`report`), for the operations view. Repeats fold into one entry; a user opens at most 30 entries per 10 minutes, and reports past that are dropped with 204 like any other. Requires a signed-in user.",
+    description = "The web app reports a page crash, a request the server failed or never answered, a lost connection (once it is back) or an outdated copy of the app, and a technical problem the user describes themselves (`report`), for the operations view. Repeats fold into one entry, and a user's browser opens at most 30 entries per 10 minutes; past that, issues are dropped with 204. A user reports their own problems apart from that: every report is kept. A user sends at most 60 issues and 5 reports a minute (429 `RATE_LIMITED` past that). Requires a signed-in user.",
     request_body = crate::models::system::ReportClientIssueRequest,
     responses(
         (status = 204, description = "Recorded, folded or dropped by the quota"),
         (status = 400, description = "Validation error (VALIDATION_ERROR)", body = ErrorBody),
         (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
+        (status = 429, description = "Too many issues or reports this minute (RATE_LIMITED)", body = ErrorBody),
         (status = 413, description = "Payload too large (PAYLOAD_TOO_LARGE)", body = ErrorBody),
     ),
     security(("jwt" = [])),
@@ -178,6 +179,12 @@ pub async fn report_client_issue(
     if summary.is_empty() {
         return Err(AppError::Validation("summary must not be empty".into()));
     }
+    crate::utils::rate_limit::admit_client_issue(
+        &state.mq,
+        auth_user.user_id,
+        payload.kind == crate::services::client_issues::ClientIssueKind::Report,
+    )
+    .await?;
     let raw = payload.detail;
     let detail = crate::models::system::ClientIssueDetail {
         page: clip_opt(raw.page, ISSUE_FIELD_CHARS),

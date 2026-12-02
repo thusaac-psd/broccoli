@@ -363,6 +363,7 @@ pub mod routes {
     pub const SYSTEM_HOLDS: &str = "/api/v1/admin/system/holds";
     pub const SYSTEM_ERRORS: &str = "/api/v1/admin/system/system-errors";
     pub const SYSTEM_CLIENT_ISSUES: &str = "/api/v1/admin/system/client-issues";
+    pub const SYSTEM_FLEET: &str = "/api/v1/admin/system/fleet";
     pub const TELEMETRY_ISSUES: &str = "/api/v1/telemetry/issues";
 
     pub fn system_hold(id: i64) -> String {

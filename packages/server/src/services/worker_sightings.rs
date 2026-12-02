@@ -36,8 +36,12 @@ pub async fn record<C: ConnectionTrait>(db: &C, seen: &[Seen]) -> Result<(), DbE
                                   AND worker_id NOT IN (SELECT worker_id FROM seen)) \
              INSERT INTO worker_sighting (worker_id, hostname, ip_addresses) \
              SELECT worker_id, hostname, COALESCE(ip_addresses, '[]'::jsonb) FROM seen \
-             ON CONFLICT (worker_id) DO UPDATE SET hostname = EXCLUDED.hostname, \
-                 ip_addresses = EXCLUDED.ip_addresses, last_seen_at = NOW()"
+             ON CONFLICT (worker_id) DO UPDATE \
+                 SET hostname = COALESCE(EXCLUDED.hostname, worker_sighting.hostname), \
+                     ip_addresses = CASE WHEN EXCLUDED.ip_addresses = '[]'::jsonb \
+                                         THEN worker_sighting.ip_addresses \
+                                         ELSE EXCLUDED.ip_addresses END, \
+                     last_seen_at = NOW()"
         ),
         [rows.into()],
     ))

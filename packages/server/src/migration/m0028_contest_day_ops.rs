@@ -77,6 +77,7 @@ CREATE TABLE public.client_issue (
 );
 CREATE INDEX idx_client_issue_last ON public.client_issue (last_at);
 CREATE INDEX idx_client_issue_group ON public.client_issue (user_id, kind, fingerprint, last_at);
+CREATE INDEX idx_client_issue_user_first ON public.client_issue (user_id, first_at);
 CREATE INDEX idx_submission_judgement_finalized ON public.submission_judgement (finalized_at)
     WHERE finalized_at IS NOT NULL;
 CREATE INDEX idx_submission_created ON public.submission (created_at);

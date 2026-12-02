@@ -44,8 +44,10 @@ pub struct Inputs<'a> {
     pub dead_letters: u64,
     pub servers_not_ready: u64,
     pub servers_mixed: bool,
-    /// Every problem is held: a growing backlog is what the hold does.
-    pub everything_held: bool,
+    /// A hold is in place. The trend counts held submissions as arriving
+    /// and never judges them, so its growth says nothing; the oldest wait,
+    /// which leaves held work out, still tells falling behind.
+    pub held: bool,
     /// Users whose browsers could not reach the server, or got server
     /// errors, recently.
     pub unreachable_users: u64,
@@ -112,7 +114,7 @@ pub fn assess(inputs: &Inputs<'_>) -> Vec<OpsAlert> {
         };
         push(K::OldestWaiting, severity, None, Some(oldest));
     }
-    if !inputs.everything_held
+    if !inputs.held
         && let Some(growth) = backlog_growth(inputs.trend)
         && growth >= BEHIND_GROWTH
         && inputs.queued >= BEHIND_GROWTH
@@ -279,11 +281,11 @@ mod tests {
         );
         assert!(
             assess(&Inputs {
-                everything_held: true,
+                held: true,
                 ..behind.clone()
             })
             .is_empty(),
-            "a hold on everything grows the backlog by design"
+            "a hold grows the backlog by design"
         );
         assert!(
             assess(&Inputs {

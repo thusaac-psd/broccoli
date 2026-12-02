@@ -11,16 +11,19 @@
 //! operator to resolve.
 
 use chrono::{DateTime, Utc};
-use sea_orm::{ConnectionTrait, DbBackend, DbErr, FromQueryResult, Statement};
+use common::db::DatabaseConnection;
+use sea_orm::{ConnectionTrait, DbBackend, DbErr, FromQueryResult, Statement, TransactionTrait};
 use serde::{Deserialize, Serialize};
 
 /// Minutes within which a repeat folds into its issue's row, and over which
 /// a user's new rows are counted against [`USER_QUOTA`].
 pub const GROUP_MINUTES: i64 = 10;
-/// New rows a user may open per [`GROUP_MINUTES`].
+/// New rows a user's browser may open per [`GROUP_MINUTES`], reports aside.
 pub const USER_QUOTA: i64 = 30;
 /// Minutes the overview's per-kind counts cover.
 pub const RECENT_MINUTES: i64 = 10;
+/// Days an issue is kept after it last happened.
+pub const RETAIN_DAYS: i64 = 30;
 /// Hours an unresolved report stays in the overview's open count.
 pub const OPEN_REPORT_HOURS: i64 = 12;
 
@@ -80,11 +83,23 @@ pub struct NewIssue<'a> {
 }
 
 /// Records `issue`: folded into its open row when it repeats, otherwise a
-/// new row within the user's quota. A contest that does not exist is left
-/// out. `false` when the quota dropped it.
-pub async fn record<C: ConnectionTrait>(db: &C, issue: NewIssue<'_>) -> Result<bool, DbErr> {
+/// new row within the user's quota (a report is always a new row, outside
+/// the quota). A contest that does not exist is left out. `false` when the
+/// quota dropped it.
+///
+/// The user's issues are recorded one at a time, under a transaction-scoped
+/// advisory lock on the user, so parallel requests neither pass the quota
+/// together nor open one issue twice.
+pub async fn record(db: &DatabaseConnection, issue: NewIssue<'_>) -> Result<bool, DbErr> {
     let kind = issue.kind.as_str();
-    let row = db
+    let txn = db.begin().await?;
+    txn.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "SELECT pg_advisory_xact_lock(hashtext('client_issue'), $1)",
+        [issue.user_id.into()],
+    ))
+    .await?;
+    let row = txn
         .query_one_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
             format!(
@@ -103,10 +118,11 @@ pub async fn record<C: ConnectionTrait>(db: &C, issue: NewIssue<'_>) -> Result<b
                                       client_addr) \
                                  SELECT $1, (SELECT id FROM contest WHERE id = $2), $3, $4, $5, $6, $7 \
                                  WHERE NOT EXISTS (SELECT 1 FROM bumped) \
-                                   AND (SELECT COUNT(*) FROM client_issue \
-                                        WHERE user_id = $1 \
-                                          AND first_at > NOW() - interval '{GROUP_MINUTES} minutes') \
-                                       < {USER_QUOTA} \
+                                   AND ($3 = 'report' \
+                                        OR (SELECT COUNT(*) FROM client_issue \
+                                            WHERE user_id = $1 AND kind <> 'report' \
+                                              AND first_at > NOW() - interval '{GROUP_MINUTES} minutes') \
+                                           < {USER_QUOTA}) \
                                  RETURNING id) \
                  SELECT (SELECT COUNT(*) FROM bumped) + (SELECT COUNT(*) FROM opened) AS kept"
             ),
@@ -125,7 +141,21 @@ pub async fn record<C: ConnectionTrait>(db: &C, issue: NewIssue<'_>) -> Result<b
         Some(row) => row.try_get("", "kept")?,
         None => 0,
     };
+    txn.commit().await?;
     Ok(kept > 0)
+}
+
+/// Deletes the issues that last happened over [`RETAIN_DAYS`] ago.
+pub async fn prune<C: ConnectionTrait>(db: &C) -> Result<u64, DbErr> {
+    let res = db
+        .execute_raw(Statement::from_string(
+            DbBackend::Postgres,
+            format!(
+                "DELETE FROM client_issue WHERE last_at < NOW() - interval '{RETAIN_DAYS} days'"
+            ),
+        ))
+        .await?;
+    Ok(res.rows_affected())
 }
 
 /// Users affected by one kind of issue in the last [`RECENT_MINUTES`].
@@ -221,11 +251,11 @@ pub struct Filter {
     pub open_only: bool,
     /// Issues seen in the last this many minutes.
     pub since_minutes: i64,
-    pub limit: u64,
 }
 
-/// The issues `filter` selects, the latest first.
-pub async fn list<C: ConnectionTrait>(db: &C, filter: &Filter) -> Result<Vec<Listed>, DbErr> {
+/// The `WHERE` of `filter`, over `client_issue c` joined to its `"user" u`,
+/// with its bind values; the kind left out when `with_kind` is false.
+fn conditions(filter: &Filter, with_kind: bool) -> (Vec<sea_orm::Value>, String) {
     let mut values: Vec<sea_orm::Value> = vec![filter.since_minutes.into()];
     let mut clauses = vec!["c.last_at >= NOW() - make_interval(mins => $1::int)".to_string()];
     if let Some(search) = filter
@@ -240,7 +270,7 @@ pub async fn list<C: ConnectionTrait>(db: &C, filter: &Filter) -> Result<Vec<Lis
             "(u.username ILIKE ${n} ESCAPE '\\' OR u.display_name ILIKE ${n} ESCAPE '\\')"
         ));
     }
-    if let Some(kind) = filter.kind {
+    if let (true, Some(kind)) = (with_kind, filter.kind) {
         values.push(kind.as_str().into());
         clauses.push(format!("c.kind = ${}", values.len()));
     }
@@ -251,8 +281,54 @@ pub async fn list<C: ConnectionTrait>(db: &C, filter: &Filter) -> Result<Vec<Lis
     if filter.open_only {
         clauses.push("c.resolved_at IS NULL".into());
     }
-    values.push((filter.limit as i64).into());
+    (values, clauses.join(" AND "))
+}
+
+/// One kind's share of what a filter selects: the users it reached and the
+/// issues (rows, not repeats) listed under it.
+#[derive(Debug, Clone, PartialEq, FromQueryResult)]
+pub struct KindTally {
+    pub kind: String,
+    pub users: i64,
+    pub issues: i64,
+}
+
+/// Users and issues per kind among what `filter` selects, whatever kind it
+/// picks, the most users first: the figures a kind filter shows.
+pub async fn kind_counts<C: ConnectionTrait>(
+    db: &C,
+    filter: &Filter,
+) -> Result<Vec<KindTally>, DbErr> {
+    let (values, where_) = conditions(filter, false);
+    let rows = db
+        .query_all_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            format!(
+                "SELECT c.kind, COUNT(DISTINCT c.user_id) AS users, COUNT(*) AS issues \
+                 FROM client_issue c JOIN \"user\" u ON u.id = c.user_id \
+                 WHERE {where_} GROUP BY c.kind ORDER BY users DESC, c.kind"
+            ),
+            values,
+        ))
+        .await?;
+    rows.iter()
+        .map(|row| KindTally::from_query_result(row, ""))
+        .collect()
+}
+
+/// The page of issues `filter` selects, the latest first: `limit` of them
+/// after skipping `offset`.
+pub async fn list<C: ConnectionTrait>(
+    db: &C,
+    filter: &Filter,
+    limit: u64,
+    offset: u64,
+) -> Result<Vec<Listed>, DbErr> {
+    let (mut values, where_) = conditions(filter, true);
+    values.push((limit as i64).into());
     let limit = values.len();
+    values.push((offset as i64).into());
+    let offset = values.len();
     let rows = db
         .query_all_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
@@ -273,8 +349,7 @@ pub async fn list<C: ConnectionTrait>(db: &C, filter: &Filter) -> Result<Vec<Lis
                                       AND (c.contest_id IS NULL OR s.contest_id = c.contest_id) \
                                     ORDER BY s.created_at DESC LIMIT 1) ls ON TRUE \
                  WHERE {where_} \
-                 ORDER BY c.last_at DESC, c.id DESC LIMIT ${limit}",
-                where_ = clauses.join(" AND "),
+                 ORDER BY c.last_at DESC, c.id DESC LIMIT ${limit} OFFSET ${offset}"
             ),
             values,
         ))
