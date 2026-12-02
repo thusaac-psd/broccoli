@@ -232,17 +232,12 @@ impl PluginAnswers {
     }
 
     /// How many answers are kept.
-    pub fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         self.kept().answers.len()
     }
 
-    /// Whether no answer is kept.
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
-
     /// The bytes the kept answers weigh: keys, decisions and masked paths.
-    pub fn bytes(&self) -> usize {
+    pub(crate) fn bytes(&self) -> usize {
         self.kept().bytes
     }
 }

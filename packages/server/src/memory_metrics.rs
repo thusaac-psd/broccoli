@@ -4,14 +4,14 @@
 //! - `broccoli_server_resident_bytes`: the process's resident set, the
 //!   number the plugin memory budget is compared with
 //!   (`plugin.memory_budget`, see `plugin_core::memory`).
-//! - `broccoli_server_jemalloc_{allocated,active,resident,retained}_bytes`:
-//!   the allocator's own counters. `allocated` is what the server's native
-//!   code holds live, `active` the pages those allocations occupy,
-//!   `resident` what the allocator keeps resident (its metadata and the
-//!   dirty pages it has not returned yet included), and `retained` address
-//!   space it has unmapped from RAM but kept reserved. The resident set minus
-//!   jemalloc's `resident` is roughly the plugins' wasm linear memories plus
-//!   code and stacks.
+//! - `broccoli_server_jemalloc_bytes{stat}`: the allocator's own counters,
+//!   all four read from one snapshot per scrape. `allocated` is what the
+//!   server's native code holds live, `active` the pages those allocations
+//!   occupy, `resident` what the allocator keeps resident (its metadata and
+//!   the dirty pages it has not returned yet included), and `retained`
+//!   address space it has unmapped from RAM but kept reserved. The resident
+//!   set minus jemalloc's `resident` is roughly the plugins' wasm linear
+//!   memories plus compiled code and thread stacks.
 //! - `broccoli_server_cache_bytes{cache}` and
 //!   `broccoli_server_cache_entries{cache}`: what each bounded cache holds,
 //!   for `shared_reads` (plugin route answers shared per viewer class,
@@ -19,116 +19,84 @@
 //!   `visibility_answers` (visibility plugin answers, 64 MiB at most).
 //!
 //! Every value is read when `/metrics` is scraped, so a server nobody
-//! scrapes pays nothing for them.
+//! scrapes pays nothing for them. The callbacks, and the cache handles they
+//! hold, live as long as the meter provider.
 
 use opentelemetry::KeyValue;
-use opentelemetry::metrics::{Meter, ObservableGauge};
+use opentelemetry::metrics::Meter;
 
 use crate::services::shared_reads::SharedReads;
 use crate::visibility::PluginAnswers;
 
-/// The gauges [`register`] made. Keep it alive as long as the server runs:
-/// the gauges report while it is held.
-pub struct MemoryGauges {
-    _gauges: Vec<ObservableGauge<u64>>,
-}
-
 /// Register the memory gauges on `meter`, reading the caches of
 /// `shared_reads` and `visibility_answers`.
-pub fn register(
-    meter: &Meter,
-    shared_reads: SharedReads,
-    visibility_answers: PluginAnswers,
-) -> MemoryGauges {
-    let mut gauges = vec![
-        meter
-            .u64_observable_gauge("broccoli.server.resident")
-            .with_unit("By")
-            .with_description("Resident set of the server process")
-            .with_callback(|observer| {
-                observer.observe(plugin_core::memory::resident_set_bytes(), &[]);
-            })
-            .build(),
-    ];
-    for (name, description, read) in JEMALLOC_STATS {
-        gauges.push(
-            meter
-                .u64_observable_gauge(format!("broccoli.server.jemalloc.{name}"))
-                .with_unit("By")
-                .with_description(*description)
-                .with_callback(move |observer| {
-                    // The counters are a snapshot taken at the last epoch:
-                    // move it so this scrape reads current values.
-                    if tikv_jemalloc_ctl::epoch::advance().is_ok()
-                        && let Ok(bytes) = read()
-                    {
-                        observer.observe(bytes as u64, &[]);
-                    }
-                })
-                .build(),
-        );
-    }
+pub fn register(meter: &Meter, shared_reads: SharedReads, visibility_answers: PluginAnswers) {
+    meter
+        .u64_observable_gauge("broccoli.server.resident")
+        .with_unit("By")
+        .with_description("Resident set of the server process")
+        .with_callback(|observer| {
+            observer.observe(plugin_core::memory::resident_set_bytes(), &[]);
+        })
+        .build();
+    meter
+        .u64_observable_gauge("broccoli.server.jemalloc")
+        .with_unit("By")
+        .with_description("The allocator's counters, by stat, from one snapshot")
+        .with_callback(|observer| {
+            // The counters are a snapshot taken at the last epoch: move it
+            // once so this scrape reads current values, all from one
+            // snapshot.
+            if tikv_jemalloc_ctl::epoch::advance().is_err() {
+                return;
+            }
+            for (name, read) in JEMALLOC_STATS {
+                if let Ok(bytes) = read() {
+                    observer.observe(bytes as u64, &[KeyValue::new("stat", *name)]);
+                }
+            }
+        })
+        .build();
     let (reads, answers) = (shared_reads.clone(), visibility_answers.clone());
-    gauges.push(
-        meter
-            .u64_observable_gauge("broccoli.server.cache")
-            .with_unit("By")
-            .with_description("Bytes a bounded server cache holds")
-            .with_callback(move |observer| {
-                observer.observe(
-                    reads.bytes() as u64,
-                    &[KeyValue::new("cache", "shared_reads")],
-                );
-                observer.observe(
-                    answers.bytes() as u64,
-                    &[KeyValue::new("cache", "visibility_answers")],
-                );
-            })
-            .build(),
-    );
-    gauges.push(
-        meter
-            .u64_observable_gauge("broccoli.server.cache.entries")
-            .with_description("Entries a bounded server cache holds")
-            .with_callback(move |observer| {
-                observer.observe(
-                    shared_reads.keys() as u64,
-                    &[KeyValue::new("cache", "shared_reads")],
-                );
-                observer.observe(
-                    visibility_answers.len() as u64,
-                    &[KeyValue::new("cache", "visibility_answers")],
-                );
-            })
-            .build(),
-    );
-    MemoryGauges { _gauges: gauges }
+    meter
+        .u64_observable_gauge("broccoli.server.cache")
+        .with_unit("By")
+        .with_description("Bytes a bounded server cache holds")
+        .with_callback(move |observer| {
+            observer.observe(
+                reads.bytes() as u64,
+                &[KeyValue::new("cache", "shared_reads")],
+            );
+            observer.observe(
+                answers.bytes() as u64,
+                &[KeyValue::new("cache", "visibility_answers")],
+            );
+        })
+        .build();
+    meter
+        .u64_observable_gauge("broccoli.server.cache.entries")
+        .with_description("Entries a bounded server cache holds")
+        .with_callback(move |observer| {
+            observer.observe(
+                shared_reads.keys() as u64,
+                &[KeyValue::new("cache", "shared_reads")],
+            );
+            observer.observe(
+                visibility_answers.len() as u64,
+                &[KeyValue::new("cache", "visibility_answers")],
+            );
+        })
+        .build();
 }
 
 type StatReader = fn() -> tikv_jemalloc_ctl::Result<usize>;
 
-/// The allocator counters reported, by name suffix.
-const JEMALLOC_STATS: &[(&str, &str, StatReader)] = &[
-    (
-        "allocated",
-        "Bytes the server's native code holds allocated",
-        tikv_jemalloc_ctl::stats::allocated::read,
-    ),
-    (
-        "active",
-        "Bytes of the pages holding live allocations",
-        tikv_jemalloc_ctl::stats::active::read,
-    ),
-    (
-        "resident",
-        "Bytes the allocator keeps resident, dirty pages not yet returned included",
-        tikv_jemalloc_ctl::stats::resident::read,
-    ),
-    (
-        "retained",
-        "Bytes of address space the allocator returned to the OS but keeps reserved",
-        tikv_jemalloc_ctl::stats::retained::read,
-    ),
+/// The allocator counters reported, by `stat` label.
+const JEMALLOC_STATS: &[(&str, StatReader)] = &[
+    ("allocated", tikv_jemalloc_ctl::stats::allocated::read),
+    ("active", tikv_jemalloc_ctl::stats::active::read),
+    ("resident", tikv_jemalloc_ctl::stats::resident::read),
+    ("retained", tikv_jemalloc_ctl::stats::retained::read),
 ];
 
 #[cfg(test)]
@@ -160,7 +128,8 @@ mod tests {
         (registry, provider)
     }
 
-    /// Every sample of the gauges, by family name and `cache` label.
+    /// Every sample of the gauges, by family name and `cache` or `stat`
+    /// label.
     fn samples(registry: &prometheus::Registry) -> HashMap<(String, String), f64> {
         let mut out = HashMap::new();
         for family in registry.gather() {
@@ -168,7 +137,7 @@ mod tests {
                 let cache = metric
                     .get_label()
                     .iter()
-                    .find(|l| l.name() == "cache")
+                    .find(|l| l.name() == "cache" || l.name() == "stat")
                     .map(|l| l.value().to_owned())
                     .unwrap_or_default();
                 out.insert(
@@ -205,7 +174,7 @@ mod tests {
         let (registry, provider) = registry();
         let reads = SharedReads::default();
         let answers = PluginAnswers::default();
-        let _gauges = register(
+        register(
             &provider.meter("broccoli-server"),
             reads.clone(),
             answers.clone(),
@@ -271,18 +240,18 @@ mod tests {
             1.0
         );
 
-        // This test binary allocates through jemalloc too.
-        let stat = |name: &str| {
-            full[&(
-                format!("broccoli_server_jemalloc_{name}_bytes"),
-                String::new(),
-            )]
-        };
+        // This test binary allocates through jemalloc too. The four counters
+        // come from one snapshot, so they order whatever other tests allocate.
+        let stat =
+            |name: &str| full[&("broccoli_server_jemalloc_bytes".to_owned(), name.to_owned())];
         assert!(stat("allocated") > 0.0);
         assert!(stat("active") >= stat("allocated"));
         assert!(stat("resident") >= stat("active"));
         // Reported, whatever its value: a fresh process may have retained none.
-        assert!(stat("retained") >= 0.0);
+        assert!(full.contains_key(&(
+            "broccoli_server_jemalloc_bytes".to_owned(),
+            "retained".to_owned()
+        )));
         assert!(full[&("broccoli_server_resident_bytes".to_owned(), String::new())] > 0.0);
     }
 }
