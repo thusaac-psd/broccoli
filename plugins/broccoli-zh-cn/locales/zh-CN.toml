@@ -178,6 +178,7 @@
 'problem.sampleLoadFailed' = "无法加载此样例。"
 'problem.notAvailableNow' = "当前无法查看此题目。"
 'problem.contestEnded' = "比赛已结束。"
+'problem.contestTimeNotStarted' = "你的比赛时间尚未开始。"
 'problem.loadError' = "加载题目失败。"
 'problem.copy' = "复制"
 'problem.copied' = "已复制 {file}"

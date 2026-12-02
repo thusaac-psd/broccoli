@@ -443,6 +443,12 @@ export default function ProblemView({
     contest && !user?.permissions.includes(CONTEST_MANAGE)
       ? submitClosesAt(contest, myWindow)
       : null;
+  // A contestant who starts late sees the problems from the contest's
+  // start, but the server refuses their submissions until their own.
+  const submitOpensAt =
+    myWindow && !user?.permissions.includes(CONTEST_MANAGE)
+      ? Date.parse(myWindow.starts_at)
+      : null;
   const canEdit = !!user && user.permissions.includes(PROBLEM_EDIT);
 
   useEffect(() => {
@@ -514,6 +520,7 @@ export default function ProblemView({
   return (
     <SubmitGatingProvider>
       <ProblemLoadedGate loaded={!!problem} />
+      <ContestTimeNotStartedGate opensAt={submitOpensAt} />
       <ContestEndedGate endsAt={submitEndsAt} />
       <SubmitInFlightGate
         inFlight={submitInFlight(submissions.submissionEntries)}
@@ -616,6 +623,22 @@ function ContestEndedGate({ endsAt }: { endsAt: number | null }) {
     'contest-ended',
     ended,
     ended ? t('problem.contestEnded') : undefined,
+  );
+  return null;
+}
+
+/**
+ * Holds Submit back until a late starter's own start by the server's clock,
+ * saying why.
+ */
+function ContestTimeNotStartedGate({ opensAt }: { opensAt: number | null }) {
+  const { t } = useTranslation();
+  const reached = useServerTimeReached(opensAt);
+  const waiting = opensAt !== null && !reached;
+  useSubmitGate(
+    'contest-time-not-started',
+    waiting,
+    waiting ? t('problem.contestTimeNotStarted') : undefined,
   );
   return null;
 }
