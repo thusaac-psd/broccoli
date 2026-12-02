@@ -629,6 +629,7 @@ impl PluginSqlPools {
         let pools = Arc::downgrade(&self.inner);
         let options = spec.pool_options().after_release(move |conn, _| {
             let pools = pools.clone();
+            let late = pools.clone();
             let keeps = move || Weak::upgrade(&pools).is_none_or(|p| p.keeps_released());
             let keep = keeps();
             Box::pin(async move {
@@ -642,7 +643,21 @@ impl PluginSqlPools {
                 // trim finds this connection busy and skips it, so ask again
                 // rather than keep a connection past the budget with no call
                 // left to trim it.
-                Ok(keeps())
+                let keep = keeps();
+                // Kept, it can still miss a trim from a permit given back
+                // between this check and sqlx putting it on the idle list:
+                // trim again once that release has finished.
+                if let Some(p) = Weak::upgrade(&late)
+                    && keep
+                    && p.idle_budget()
+                    && p.open() > p.budget
+                {
+                    tokio::spawn(async move {
+                        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                        p.trim().await;
+                    });
+                }
+                Ok(keep)
             })
         });
         tracing::info!(
