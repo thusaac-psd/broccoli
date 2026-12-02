@@ -32,6 +32,17 @@ fn format_when(epoch: Option<f64>) -> String {
     }
 }
 
+/// "B10 · Hall B", the seat first because that is what a runner reads.
+fn seat_label(job: &Job) -> String {
+    let parts: Vec<&str> = [job.seat.as_deref(), job.room.as_deref()]
+        .into_iter()
+        .flatten()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    parts.join(" \u{b7} ")
+}
+
 fn render_job(cfg: &Config, job: &Job) -> Result<render::Rendered> {
     let meta = DocMeta {
         banner: cfg.banner.clone(),
@@ -41,6 +52,7 @@ fn render_job(cfg: &Config, job: &Job) -> Result<render::Rendered> {
             .clone()
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| job.username.clone()),
+        seat: seat_label(job),
         filename: if job.filename.is_empty() {
             "print.txt".to_string()
         } else {
@@ -287,7 +299,19 @@ mod tests {
             source: "x".into(),
             target_printer: target.map(String::from),
             created_at: None,
+            room: None,
+            seat: None,
         }
+    }
+
+    #[test]
+    fn seat_label_reads_seat_then_room() {
+        let mut j = job(None);
+        assert_eq!(seat_label(&j), "");
+        j.room = Some("Hall B".into());
+        assert_eq!(seat_label(&j), "Hall B");
+        j.seat = Some(" B10 ".into());
+        assert_eq!(seat_label(&j), "B10 \u{b7} Hall B");
     }
 
     fn printer(name: &str, os_id: Option<&str>) -> PrinterCfg {
