@@ -5,13 +5,14 @@ import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { QueryErrorState, QueryLoading } from '@broccoli/web-sdk/ui';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Trophy } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import { Navigate } from 'react-router';
 
 import { ListSkeleton } from '@/components/ListSkeleton';
 import { GuestWelcome } from '@/features/auth/components/GuestWelcome';
 import { ContestSelector } from '@/features/contest/components/ContestSelector';
 import { useContest } from '@/features/contest/contexts/contest-context';
+import { useTableSearchParams } from '@/hooks/use-table-search-params';
 import { type RouteHandle } from '@/lib/route-title';
 
 /** The home page is the app itself: the tab shows just its name. */
@@ -26,9 +27,14 @@ export default function Index() {
   const { contestId, setContest } = useContest();
 
   // The contests a contestant may enter, a page at a time from the server.
-  const [page, setPage] = useState(1);
+  // The page and the search live in the URL, so Back returns to them.
+  const {
+    state: { page, search },
+    setPage,
+    setSearch,
+  } = useTableSearchParams({ defaultSortBy: 'start_time' });
   const contestsQuery = useQuery({
-    queryKey: ['dashboard-contests', page],
+    queryKey: ['dashboard-contests', page, search],
     enabled: !!user,
     placeholderData: keepPreviousData,
     queryFn: async () => {
@@ -39,6 +45,7 @@ export default function Index() {
             per_page: CONTESTS_PER_PAGE,
             sort_by: 'start_time',
             sort_order: 'desc',
+            search: search || undefined,
           },
         },
       });
@@ -47,16 +54,18 @@ export default function Index() {
     },
   });
 
+  // Empty means no contest at all; a search that matches none still shows
+  // the list, so the search can be changed.
   const list = useQueryState(
     contestsQuery,
-    (result) => result.pagination.total === 0,
+    (result) => !search && result.pagination.total === 0,
   );
   const contestPage = list.status === 'data' ? list.data : undefined;
 
   // FIX: check permissions instead of roles
   const isAdmin = !!user?.roles.includes('admin');
   const onlyContest =
-    !isAdmin && contestPage?.pagination.total === 1
+    !isAdmin && !search && contestPage?.pagination.total === 1
       ? contestPage.data[0]
       : null;
 
@@ -135,6 +144,8 @@ export default function Index() {
         contests={contestPage.data}
         pagination={contestPage.pagination}
         onPageChange={setPage}
+        search={search}
+        onSearchChange={setSearch}
         loading={contestsQuery.isFetching}
       />
     </div>

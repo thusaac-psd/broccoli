@@ -137,7 +137,6 @@
 'homepage.welcome' = "欢迎来到 Broccoli"
 'homepage.welcomeDesc' = "一个面向编程竞赛的在线评测平台。登录后可查看你的比赛并开始解题。"
 'homepage.selectContest' = "选择比赛"
-'homepage.selectContestDesc' = "选择一个比赛以查看其详情和题目。"
 'homepage.noContests' = "当前没有可参加的比赛，请稍后再试或联系管理员。"
 
 # Sidebar (contest-specific)

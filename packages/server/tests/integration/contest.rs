@@ -411,6 +411,50 @@ mod contest_listing {
         assert_eq!(res.body["pagination"]["total_pages"], 3);
     }
 
+    /// Contests that share a start time page in id order, so walking the
+    /// pages lists each exactly once, for a manager (paged in SQL) and for a
+    /// contestant (paged after the activation filter).
+    #[tokio::test]
+    async fn pages_through_contests_with_one_start_time_listing_each_once() {
+        let app = TestApp::spawn().await;
+        let admin = app
+            .create_user_with_role("admin1", "pass1234", "admin")
+            .await;
+        let user = app
+            .create_user_with_role("user1", "pass1234", "contestant")
+            .await;
+
+        let mut ids = Vec::new();
+        for i in 0..25 {
+            ids.push(create_contest_as_admin(&app, &admin, &format!("Round {i}"), true).await);
+        }
+        ids.sort_unstable_by(|a, b| b.cmp(a));
+
+        for token in [&admin, &user] {
+            let mut listed = Vec::new();
+            for page in 1..=2 {
+                let res = app
+                    .get_with_token(
+                        &format!(
+                            "{}?sort_by=start_time&sort_order=desc&per_page=20&page={page}",
+                            routes::CONTESTS
+                        ),
+                        token,
+                    )
+                    .await;
+                assert_eq!(res.status, 200, "{}", res.text);
+                listed.extend(
+                    res.body["data"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|c| c["id"].as_i64().unwrap() as i32),
+                );
+            }
+            assert_eq!(listed, ids);
+        }
+    }
+
     #[tokio::test]
     async fn supports_search_by_title() {
         let app = TestApp::spawn().await;
