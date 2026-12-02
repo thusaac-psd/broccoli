@@ -217,7 +217,7 @@ function Presentation({
         </div>
         {resolver.isSuccess && !revealed && (
           <Button variant="outline" size="sm" onClick={publish}>
-            {t('icpc.results.publish.action')}
+            {t('icpc.scoreboard.reveal')}
           </Button>
         )}
       </div>

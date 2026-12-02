@@ -1333,7 +1333,7 @@ export function Hud({
             className="rounded-md bg-emerald-400 px-3 py-1.5 text-sm font-semibold text-emerald-950 hover:bg-emerald-300"
             onClick={onPublish}
           >
-            {t('icpc.results.publish.action')}
+            {t('icpc.scoreboard.reveal')}
           </button>
         </>
       )}

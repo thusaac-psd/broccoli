@@ -75,7 +75,7 @@ test('the champion is honoured before the final standings', async ({
     stage.getByText('Final standings', { exact: true }),
   ).toBeVisible();
   await expect(
-    stage.getByRole('button', { name: 'Publish final standings' }),
+    stage.getByRole('button', { name: 'Reveal final board' }),
   ).toBeVisible();
 });
 

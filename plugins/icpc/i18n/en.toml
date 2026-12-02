@@ -73,7 +73,6 @@
 'icpc.results.options.startAt' = "Reveal live from place"
 'icpc.results.options.ofTeams' = "of {teams}"
 'icpc.results.options.firstSolves' = "Pause on first solves"
-'icpc.results.publish.action' = "Publish final standings"
 'icpc.results.stage.label' = "Results presentation"
 'icpc.results.stage.roleDescription' = "presentation"
 'icpc.results.stage.kicker' = "Results"

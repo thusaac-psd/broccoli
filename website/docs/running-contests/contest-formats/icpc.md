@@ -107,5 +107,5 @@ out the screen. The presentation remembers where it was, so a reload resumes
 it.
 
 Presenting reveals nothing to contestants: their board stays frozen until you
-choose **Publish final standings** at the end, which is the same reveal as on
+choose **Reveal final board** at the end, which is the same reveal as on
 the standings page.
