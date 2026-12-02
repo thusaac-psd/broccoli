@@ -572,7 +572,9 @@ function LeftoverBatches({ batches }: { batches: ImportBatch[] }) {
           </li>
         ))}
       </ul>
-      {leftover.some((batch) => batch.state.kind !== 'createdEarlier') && (
+      {/* Only a batch whose answer was lost can have been created behind a
+          retry's "username already taken". */}
+      {leftover.some((batch) => batch.state.kind === 'unknown') && (
         <p className="text-sm text-muted-foreground">
           {t('users.create.retryHint')}
         </p>

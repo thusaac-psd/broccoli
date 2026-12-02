@@ -102,6 +102,7 @@ test('a roster whose second batch is refused keeps the first batch’s credentia
     page.getByText('Users 501–700 (seat_500 to seat_699):'),
   ).toBeVisible();
   await expect(page.getByText(/not created\./)).toBeVisible();
+  await expect(page.getByText(/A retry sends each batch/)).toHaveCount(0);
   await expect(
     page.getByRole('cell', { name: 'seat_499' }).first(),
   ).toBeVisible();
@@ -170,7 +171,7 @@ test('a batch whose answer is lost is never reported as created, and a retry sen
   await expect(
     page.getByText('Users 1001–1200 (seat_1000 to seat_1199):'),
   ).toBeVisible();
-  await expect(page.getByText(/already taken/)).toBeVisible();
+  await expect(page.getByText(/A retry sends each batch/)).toBeVisible();
   expect(sent).toEqual(['seat_0+500', 'seat_500+500']);
 
   await page
