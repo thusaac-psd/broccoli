@@ -28,6 +28,7 @@ const sidebars: SidebarsConfig = {
           ],
         },
         'running-contests/accounts',
+        'running-contests/admin-lists',
         'running-contests/plugin-settings',
         'running-contests/checking-output',
       ],
