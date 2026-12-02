@@ -123,7 +123,7 @@ function Members({
       ? cluster.members
       : cluster.members.slice(0, MEMBERS_SHOWN);
   return (
-    <div className="flex min-w-0 flex-1 basis-64 flex-wrap gap-1 max-h-40 overflow-y-auto">
+    <div className="flex min-w-0 grow basis-64 flex-wrap gap-1 max-h-40 overflow-y-auto">
       {members.map((member) => (
         <button
           type="button"

@@ -7,6 +7,7 @@ import {
   lineFragments,
   orderedFragments,
   percent,
+  sourceLines,
   tone,
 } from './format.ts';
 import { keys } from './keys.ts';
@@ -106,4 +107,12 @@ test('every query key starts with the contest key, so one invalidation refreshes
     assert.deepEqual(key.slice(0, all.length), all);
     for (const part of key) assert.equal(typeof part, 'string');
   }
+});
+
+test('the newline that ends a file does not add an empty last line', () => {
+  assert.deepEqual(sourceLines('a\nb\n'), ['a', 'b']);
+  assert.deepEqual(sourceLines('a\r\nb\r\n'), ['a', 'b']);
+  assert.deepEqual(sourceLines('a\n\n'), ['a', '']);
+  assert.deepEqual(sourceLines('a'), ['a']);
+  assert.deepEqual(sourceLines(''), ['']);
 });

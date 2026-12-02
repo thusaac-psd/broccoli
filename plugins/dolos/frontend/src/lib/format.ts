@@ -23,6 +23,16 @@ export function personName(
   return displayName?.trim() ? displayName : username;
 }
 
+/**
+ * A source's lines as an editor shows them: a CRLF line keeps no `\r`, and
+ * the newline that ends the file starts no empty last line.
+ */
+export function sourceLines(source: string): string[] {
+  const lines = source.split('\n').map((line) => line.replace(/\r$/, ''));
+  if (lines.length > 1 && lines[lines.length - 1] === '') lines.pop();
+  return lines;
+}
+
 /** Fragments in the order they are coloured and listed: longest first. */
 export function orderedFragments(fragments: Fragment[]): Fragment[] {
   return [...fragments].sort(

@@ -66,7 +66,7 @@ export function CheckBar({
   );
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border px-4 py-2.5">
-      <p className="min-w-0 flex-1 basis-80 text-xs text-muted-foreground">
+      <p className="min-w-0 grow basis-80 text-xs text-muted-foreground">
         {overview.auto_check
           ? t('dolos.problems.autoOn')
           : t('dolos.problems.autoOff')}

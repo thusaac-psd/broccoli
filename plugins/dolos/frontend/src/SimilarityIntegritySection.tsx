@@ -34,7 +34,7 @@ function Section({ contestId }: { contestId: number }) {
     <section className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border px-4 py-2.5">
       <ScanSearch className="h-4 w-4 shrink-0 text-primary" />
       <h2 className="text-sm font-semibold">{t('dolos.integrity.title')}</h2>
-      <div className="min-w-0 flex-1 basis-60 text-sm text-muted-foreground">
+      <div className="min-w-0 grow basis-60 text-sm text-muted-foreground">
         <QueryView query={overview} failure={t('dolos.page.loadFailed')}>
           {(o) => {
             const checked = o.problems.filter((p) => p.has_results);

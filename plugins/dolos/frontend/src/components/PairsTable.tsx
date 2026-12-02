@@ -151,7 +151,7 @@ export function PairsTable({
         cell: ({ row }) => (
           <button
             type="button"
-            className="flex flex-wrap items-center gap-1.5 text-left font-medium text-foreground hover:text-primary"
+            className="flex min-w-44 flex-wrap items-center gap-1.5 text-left font-medium text-foreground hover:text-primary"
             onClick={() => setOpenPair(row.original.id)}
           >
             <span>
@@ -280,7 +280,9 @@ export function PairsTable({
     filters.userId != null;
 
   const toolbar = (
-    <div className="flex flex-wrap items-center gap-2">
+    // On a phone the filters wrap onto their own rows, so search keeps its
+    // width.
+    <div className="flex flex-wrap items-center gap-2 max-sm:w-full">
       <FilterDropdown
         icon={<ListChecks className="h-4 w-4" />}
         value={filters.problemId == null ? 'all' : String(filters.problemId)}
@@ -303,7 +305,7 @@ export function PairsTable({
             review: v === 'all' ? undefined : (v as Review),
           })
         }
-        className="w-40"
+        className="w-44"
       />
       <FilterDropdown
         icon={<Gauge className="h-4 w-4" />}
@@ -317,7 +319,7 @@ export function PairsTable({
             minSimilarity: v === 'all' ? undefined : Number(v),
           })
         }
-        className="w-44"
+        className="w-52"
       />
       {active && (
         <Button

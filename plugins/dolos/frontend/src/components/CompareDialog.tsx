@@ -35,6 +35,7 @@ import {
   lineFragments,
   orderedFragments,
   personName,
+  sourceLines,
 } from '../lib/format';
 import { integrityPairPath, submissionPath } from '../lib/links';
 import { settled } from '../lib/settle';
@@ -295,7 +296,7 @@ function ReviewControls({
         onChange={(e) => setNote(e.target.value)}
         maxLength={2000}
         rows={1}
-        className="min-h-8 min-w-48 flex-1 basis-64 resize-y py-1.5 text-sm"
+        className="min-h-8 min-w-48 grow basis-64 resize-y py-1.5 text-sm"
       />
       <div className="flex flex-wrap gap-2">
         <Button
@@ -418,7 +419,7 @@ function CodePane({
   onSelect: (index: number) => void;
 }) {
   const { t } = useTranslation();
-  const lines = useMemo(() => source.split('\n'), [source]);
+  const lines = useMemo(() => sourceLines(source), [source]);
   const owners = useMemo(
     () => lineFragments(fragments, side, lines.length),
     [fragments, side, lines.length],
