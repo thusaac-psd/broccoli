@@ -118,6 +118,40 @@ impl SandboxBackend {
         }
     }
 
+    /// The host's box ids, taken as a worker takes them:
+    /// `BROCCOLI__WORKER__BOX_ID_LOCK_DIR` and `BROCCOLI__WORKER__ISOLATE_CONFIG`
+    /// set them as they set a worker's `[worker] box_id_lock_dir` and
+    /// `isolate_config` (see [`Self::box_ids_at`]).
+    fn box_ids(self) -> Arc<worker::models::operation::handler::BoxIds> {
+        static REPORTED: std::sync::Once = std::sync::Once::new();
+        REPORTED.call_once(|| {
+            let chosen_by = std::env::var("E2E_SANDBOX_BACKEND")
+                .map_or_else(|_| "unset".to_string(), |value| format!("{value:?}"));
+            eprintln!(
+                "e2e: the in-process workers judge on the {self:?} sandbox \
+                 (E2E_SANDBOX_BACKEND is {chosen_by})"
+            );
+        });
+        let lock_dir = std::env::var_os("BROCCOLI__WORKER__BOX_ID_LOCK_DIR").map(PathBuf::from);
+        let isolate_config = std::env::var("BROCCOLI__WORKER__ISOLATE_CONFIG")
+            .unwrap_or_else(|_| worker::config::WorkerConfig::default().isolate_config);
+        self.box_ids_at(lock_dir.as_deref(), &isolate_config)
+    }
+
+    /// The host's box ids locked in `lock_dir`, numbered from the isolate
+    /// config at `isolate_config` on isolate, through the worker's own check:
+    /// on isolate in a container, a lock dir the host's other containers do
+    /// not share fails the test, saying what to set, instead of judging in
+    /// boxes another container may be using.
+    fn box_ids_at(
+        self,
+        lock_dir: Option<&Path>,
+        isolate_config: &str,
+    ) -> Arc<worker::models::operation::handler::BoxIds> {
+        OperationTaskExecutor::host_box_ids(self == Self::Mock, lock_dir, isolate_config)
+            .unwrap_or_else(|e| panic!("the e2e workers' box ids: {e:#}"))
+    }
+
     fn manager(self) -> Box<dyn worker::models::operation::sandbox::SandboxManager + Send + Sync> {
         match self {
             Self::Mock => Box::new(MockSandboxManager::default()),
@@ -556,7 +590,8 @@ async fn spawn_worker(
             tools_dir,
         )
         .await
-        .expect("Failed to initialize e2e operation executor"),
+        .expect("Failed to initialize e2e operation executor")
+        .with_box_ids(sandbox.box_ids()),
     );
     let clock = common::clock::PlatformClock::connect(db_url)
         .await
@@ -2027,4 +2062,19 @@ pub async fn assert_provided_keys_named(app: &E2eTestApp, plugin_id: &str) {
     }
     assert!(keys > 0, "{plugin_id} registers no named key");
     assert!(missing.is_empty(), "{}", missing.join("\n"));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An in-process worker locks its box ids where a worker is told to, not
+    /// in a temp dir of its own.
+    #[test]
+    fn an_e2e_worker_locks_its_box_ids_where_a_worker_is_told_to() {
+        let dir = tempfile::tempdir().unwrap();
+        let lock_dir = dir.path().join("box-ids");
+        SandboxBackend::Mock.box_ids_at(Some(&lock_dir), "/nonexistent/isolate");
+        assert!(lock_dir.join("probe.lock").is_file());
+    }
 }
