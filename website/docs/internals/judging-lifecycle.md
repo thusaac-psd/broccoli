@@ -533,7 +533,7 @@ never retried as a system error, so every other failure stands.
 
 A missing platform tool is the worker's fault, never the submission's. A worker
 that lacks one reads no task at all: it stays live, and its heartbeat lists the
-missing tools, so the System page shows it as not taking work and does not
+missing tools, so the Operations page shows it as not taking work and does not
 count it among the workers taking work; while no live worker takes work, the
 page says so, and its queued count shows the backlog waiting for one. A task reaches
 it only if a tool goes missing while the worker holds it; the attempt is handed
