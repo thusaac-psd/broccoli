@@ -1531,3 +1531,111 @@ async fn icpc_standings_are_served_a_page_at_a_time_with_the_viewers_row() {
     assert_eq!(rows[0]["username"], "icpc_page_c");
     assert_eq!(rows[0]["rank"], 2, "a search keeps the board's ranks");
 }
+
+/// The board ranks by the ICPC order through the API: solved, penalty, the
+/// earlier last solve, then the earlier solve before it, then a shared rank
+/// (ICPC World Finals rules; CCS scoreboard; DOMjudge). Each team below ties
+/// the next on solved and penalty, so only the solve times order them; the
+/// usernames run against the expected order, so a board that broke ties by
+/// name would fail.
+#[tokio::test(flavor = "multi_thread")]
+async fn icpc_standings_break_a_penalty_tie_by_the_earlier_last_solve() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let admin = app
+        .create_user_with_role("icpc_tie_admin", "password", "admin")
+        .await;
+    let problem_a = app.create_problem(&admin, "ICPC Tie A").await;
+    let problem_b = app.create_problem(&admin, "ICPC Tie B").await;
+    let contest_id = app
+        .create_typed_contest(&admin, "ICPC Tie Contest", "icpc", true, true)
+        .await;
+    app.add_problem_to_contest_with_label(contest_id, problem_a, "A", &admin)
+        .await;
+    app.add_problem_to_contest_with_label(contest_id, problem_b, "B", &admin)
+        .await;
+
+    let start = Utc.with_ymd_and_hms(2020, 1, 1, 0, 0, 0).unwrap();
+    // (username, [(problem, minute, verdict)]); every team solves both
+    // problems for a penalty of 60 minutes.
+    type Team<'a> = (&'a str, &'a [(i32, i64, Verdict)]);
+    let teams: [Team; 4] = [
+        // Last solve at 50, the one before at 10.
+        (
+            "icpc_tie_a",
+            &[
+                (problem_a, 10, Verdict::Accepted),
+                (problem_b, 50, Verdict::Accepted),
+            ],
+        ),
+        // Last solve at 40, the one before at 0, after a wrong try.
+        (
+            "icpc_tie_b",
+            &[
+                (problem_a, 0, Verdict::WrongAnswer),
+                (problem_a, 0, Verdict::Accepted),
+                (problem_b, 40, Verdict::Accepted),
+            ],
+        ),
+        // Last solve at 40, the one before at 20: behind icpc_tie_b.
+        (
+            "icpc_tie_c",
+            &[
+                (problem_a, 20, Verdict::Accepted),
+                (problem_b, 40, Verdict::Accepted),
+            ],
+        ),
+        // The same solve times as icpc_tie_c: they share a rank.
+        (
+            "icpc_tie_d",
+            &[
+                (problem_b, 20, Verdict::Accepted),
+                (problem_a, 40, Verdict::Accepted),
+            ],
+        ),
+    ];
+    for (username, submissions) in teams {
+        let token = app.create_authenticated_user(username, "password").await;
+        app.register_for_contest(contest_id, &token).await;
+        let user_id = user_id_by_username(&app, username).await;
+        for (offset, (problem_id, minute, verdict)) in submissions.iter().enumerate() {
+            seed_current_icpc_submission(
+                &app,
+                user_id,
+                *problem_id,
+                contest_id,
+                verdict.clone(),
+                start + Duration::minutes(*minute) + Duration::seconds(offset as i64),
+                1,
+            )
+            .await;
+        }
+    }
+
+    let standings_path = format!("/api/v1/p/icpc/api/plugins/icpc/contests/{contest_id}/standings");
+    let res = app.get_with_token(&standings_path, &admin).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let board: Vec<(Option<i64>, &str, i64, i64)> = res.body["rows"]
+        .as_array()
+        .expect("rows")
+        .iter()
+        .map(|row| {
+            (
+                row["rank"].as_i64(),
+                row["username"].as_str().unwrap(),
+                row["solved"].as_i64().unwrap(),
+                row["penalty"].as_i64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        board,
+        vec![
+            (Some(1), "icpc_tie_b", 2, 60),
+            (Some(2), "icpc_tie_c", 2, 60),
+            (Some(2), "icpc_tie_d", 2, 60),
+            (Some(4), "icpc_tie_a", 2, 60),
+        ],
+        "{}",
+        res.text
+    );
+}
