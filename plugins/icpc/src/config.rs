@@ -23,8 +23,9 @@ pub struct ContestConfig {
     /// Scoreboard freeze window in minutes before the contest end (0 = disabled).
     /// Like real ICPC: in the final N minutes, a contestant's view stops updating
     /// rank/solved/penalty, and submissions made during the freeze show as PENDING
-    /// ("?") instead of AC/WA. Organizers (contest:manage) always see the real
-    /// board; the board unfreezes for everyone once the contest ends.
+    /// ("?") instead of AC/WA on every row, the viewer's own too; a team reads
+    /// its own verdicts in its submission list. Organizers (contest:manage)
+    /// always see the real board; the board unfreezes for everyone once revealed.
     pub freeze_minutes: i32,
 }
 
