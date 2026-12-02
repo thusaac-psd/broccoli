@@ -6,10 +6,15 @@ import { Check, Inbox, RotateCcw, Undo2 } from 'lucide-react';
 import { itemOf } from '../lib/board';
 import type { Balloon, Board, Item, Move, Problem } from '../types';
 import { BalloonDot } from './BalloonChip';
+import { Capped } from './ShowMore';
 import { minutesSince } from './TeamCard';
 
 /** Minutes a runner may hold a balloon before the desk is told. */
 const STALE_CLAIM_MINUTES = 10;
+/** One runner's balloons shown before "Show more". */
+const RUNNER_STEP = 5;
+/** Recent deliveries shown before "Show more". */
+const DELIVERED_STEP = 10;
 
 interface Props {
   board: Board;
@@ -117,70 +122,78 @@ export function DeskPanel({ board, problems, now, busy, move }: Props) {
                     )}
                   </span>
                 </div>
-                <ul className="divide-y">
-                  {group.balloons.map((balloon) =>
-                    row(
-                      balloon,
-                      <>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          disabled={busy}
-                          aria-label={t('balloons.action.putBack')}
-                          title={t('balloons.action.putBack')}
-                          onClick={() =>
-                            mine
-                              ? void move('release', [itemOf(balloon)])
-                              : confirm({
-                                  title: t('balloons.desk.putBackTitle', {
-                                    runner: group.name,
-                                  }),
-                                  description: t(
-                                    'balloons.desk.putBackDescription',
-                                  ),
-                                  confirmLabel: t('balloons.action.putBack'),
-                                  onConfirm: () =>
-                                    move('release', [itemOf(balloon)]),
-                                })
-                          }
-                        >
-                          <RotateCcw className="h-4 w-4" aria-hidden />
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          disabled={busy}
-                          aria-label={t('balloons.action.markDelivered')}
-                          title={t('balloons.action.markDelivered')}
-                          onClick={() =>
-                            mine
-                              ? void move('deliver', [itemOf(balloon)])
-                              : confirm({
-                                  title: t('balloons.desk.deliverTitle', {
-                                    runner: group.name,
-                                  }),
-                                  description: t(
-                                    'balloons.desk.deliverDescription',
-                                  ),
-                                  confirmLabel: t(
-                                    'balloons.action.markDelivered',
-                                  ),
-                                  onConfirm: () =>
-                                    move('deliver', [itemOf(balloon)], {
-                                      force: true,
-                                    }),
-                                })
-                          }
-                        >
-                          <Check className="h-4 w-4" aria-hidden />
-                        </Button>
-                      </>,
-                      t('balloons.desk.takenAgo', {
-                        minutes: String(minutesSince(balloon.claimed_at, now)),
-                      }),
-                    ),
+                <Capped items={group.balloons} step={RUNNER_STEP}>
+                  {(visible) => (
+                    <ul className="divide-y">
+                      {visible.map((balloon) =>
+                        row(
+                          balloon,
+                          <>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              disabled={busy}
+                              aria-label={t('balloons.action.putBack')}
+                              title={t('balloons.action.putBack')}
+                              onClick={() =>
+                                mine
+                                  ? void move('release', [itemOf(balloon)])
+                                  : confirm({
+                                      title: t('balloons.desk.putBackTitle', {
+                                        runner: group.name,
+                                      }),
+                                      description: t(
+                                        'balloons.desk.putBackDescription',
+                                      ),
+                                      confirmLabel: t(
+                                        'balloons.action.putBack',
+                                      ),
+                                      onConfirm: () =>
+                                        move('release', [itemOf(balloon)]),
+                                    })
+                              }
+                            >
+                              <RotateCcw className="h-4 w-4" aria-hidden />
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              disabled={busy}
+                              aria-label={t('balloons.action.markDelivered')}
+                              title={t('balloons.action.markDelivered')}
+                              onClick={() =>
+                                mine
+                                  ? void move('deliver', [itemOf(balloon)])
+                                  : confirm({
+                                      title: t('balloons.desk.deliverTitle', {
+                                        runner: group.name,
+                                      }),
+                                      description: t(
+                                        'balloons.desk.deliverDescription',
+                                      ),
+                                      confirmLabel: t(
+                                        'balloons.action.markDelivered',
+                                      ),
+                                      onConfirm: () =>
+                                        move('deliver', [itemOf(balloon)], {
+                                          force: true,
+                                        }),
+                                    })
+                              }
+                            >
+                              <Check className="h-4 w-4" aria-hidden />
+                            </Button>
+                          </>,
+                          t('balloons.desk.takenAgo', {
+                            minutes: String(
+                              minutesSince(balloon.claimed_at, now),
+                            ),
+                          }),
+                        ),
+                      )}
+                    </ul>
                   )}
-                </ul>
+                </Capped>
               </div>
             );
           })
@@ -201,26 +214,36 @@ export function DeskPanel({ board, problems, now, busy, move }: Props) {
             {t('balloons.desk.deliveredEmpty')}
           </EmptyState>
         ) : (
-          <ul className="divide-y rounded-xl border bg-card">
-            {board.recent_delivered.map((balloon) =>
-              row(
-                balloon,
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={busy}
-                  onClick={() => void move('undeliver', [itemOf(balloon)])}
-                >
-                  <Undo2 className="mr-1 h-4 w-4" aria-hidden />
-                  {t('balloons.action.undo')}
-                </Button>,
-                t('balloons.desk.deliveredBy', {
-                  runner: balloon.runner_name ?? '',
-                  minutes: String(minutesSince(balloon.delivered_at, now)),
-                }),
-              ),
-            )}
-          </ul>
+          <div className="rounded-xl border bg-card">
+            <Capped items={board.recent_delivered} step={DELIVERED_STEP}>
+              {(visible) => (
+                <ul className="divide-y">
+                  {visible.map((balloon) =>
+                    row(
+                      balloon,
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={busy}
+                        onClick={() =>
+                          void move('undeliver', [itemOf(balloon)])
+                        }
+                      >
+                        <Undo2 className="mr-1 h-4 w-4" aria-hidden />
+                        {t('balloons.action.undo')}
+                      </Button>,
+                      t('balloons.desk.deliveredBy', {
+                        runner: balloon.runner_name ?? '',
+                        minutes: String(
+                          minutesSince(balloon.delivered_at, now),
+                        ),
+                      }),
+                    ),
+                  )}
+                </ul>
+              )}
+            </Capped>
+          </div>
         )}
       </section>
       {confirmDialog}

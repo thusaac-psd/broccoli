@@ -97,6 +97,12 @@
 'balloons.toast.someoneElse' = '有 {count} 个气球已被 {runner} 领取。'
 'balloons.toast.moved' = '有 {count} 个气球的状态已变化。'
 
+# Long lists
+'balloons.showMore' = '再显示 {count} 个（剩余 {total} 个）'
+'balloons.search.label' = '查找座位或队伍'
+'balloons.search.placeholder' = '座位、队伍或用户名'
+'balloons.search.noMatch' = '没有与“{query}”匹配的队伍。'
+
 # Setup
 'balloons.setup.needsAttention' = '需要处理'
 'balloons.setup.settingsTitle' = '本场比赛的气球'

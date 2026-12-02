@@ -71,6 +71,10 @@ can check you are bringing the right ones.
 
 If you cover one room, pick it under **Room**. The page remembers your choice.
 
+When many teams are waiting, a search box appears above the cards. Type a
+seat, a team name or a username to find one team. Each list shows 12 cards at
+a time, and **Show more** brings up the next ones.
+
 Tap **Take** on a card. The card moves to your **Mine** tab and no other runner
 can take it. If someone took it a moment before you, the page tells you who.
 

@@ -607,6 +607,7 @@
 'admin.participants.tabCsv' = "CSV 名单"
 'admin.csvEnroll.label' = "CSV 名单"
 'admin.csvEnroll.description' = "即用户导入所用的名单。username 列用于报名（账号须已存在），可选的 room 和 seat 列用于设置考场和座位。无法报名的行会按行号列出。"
+'admin.csvEnroll.showMoreRows' = "再显示 {count} 行（剩余 {total} 行）"
 'admin.csvEnroll.placeholder' = "username,display_name,password\nteam001,第一队,\nteam002,第二队,"
 'admin.csvEnroll.row' = "行号"
 'admin.csvEnroll.note' = "说明"

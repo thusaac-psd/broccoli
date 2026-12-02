@@ -6,6 +6,7 @@ import { CONTEST_MANAGE } from '@broccoli/web-sdk/permissions';
 import {
   Button,
   EmptyState,
+  Input,
   QueryView,
   Select,
   SelectContent,
@@ -26,13 +27,15 @@ import {
   MapPin,
   PackageOpen,
   Palette,
+  Search,
 } from 'lucide-react';
-import { useMemo } from 'react';
+import { type ReactNode, useMemo, useState } from 'react';
 import { Link, useLocation } from 'react-router';
 
 import { BalloonDot } from './components/BalloonChip';
 import { DeskPanel } from './components/DeskPanel';
 import { SetupPanel } from './components/SetupPanel';
+import { ShowMoreButton, useShowMore } from './components/ShowMore';
 import {
   DeliverButton,
   GiveBackButton,
@@ -45,6 +48,7 @@ import { balloonKeys, useBalloonsApi } from './lib/api';
 import {
   byRoom,
   itemOf,
+  matchesCard,
   pickupList,
   roomsOf,
   type TeamCard as Card,
@@ -57,6 +61,13 @@ import type { Board, Problem } from './types';
 const BOARD_POLL_MS = 4_000;
 
 const ALL_ROOMS = '__all__';
+
+/** Cards a list shows before "Show more": about two phone screens. */
+const CARD_STEP = 12;
+/** Rows of balloons to fetch back shown before "Show more". */
+const REVOKED_STEP = 5;
+/** Teams in the queue and in hand above which runners get a search box. */
+const SEARCH_FROM = 12;
 
 type Tab = 'queue' | 'mine' | 'desk' | 'setup';
 
@@ -132,20 +143,30 @@ function BoardView({ board }: { board: Board }) {
   );
   const has = (userId: number) => board.delivered_by_team[String(userId)] ?? [];
 
-  const queue = teamCards(board, (b) => b.state === 'waiting', 'oldest').filter(
-    inRoom,
-  );
-  const held = teamCards(board, (b) => b.state === 'held', 'seat').filter(
-    inRoom,
-  );
-  const mine = teamCards(
+  const [query, setQuery] = useState('');
+  const found = (card: Card) => matchesCard(card, query);
+
+  const roomQueue = teamCards(
+    board,
+    (b) => b.state === 'waiting',
+    'oldest',
+  ).filter(inRoom);
+  const queue = roomQueue.filter(found);
+  const held = teamCards(board, (b) => b.state === 'held', 'seat')
+    .filter(inRoom)
+    .filter(found);
+  const allMine = teamCards(
     board,
     (b) => b.state === 'claimed' && b.runner_id === board.me,
     'seat',
   );
+  const mine = allMine.filter(found);
   const revoked = board.active.filter((b) => b.state === 'revoked');
-  const waitingCount = queue.reduce((n, c) => n + c.balloons.length, 0);
-  const mineBalloons = mine.flatMap((c) => c.balloons);
+  const waitingCount = roomQueue.reduce((n, c) => n + c.balloons.length, 0);
+  const mineBalloons = allMine.flatMap((c) => c.balloons);
+  // A search box only once there are more teams than a screen holds.
+  const searchable =
+    query !== '' || roomQueue.length + allMine.length > SEARCH_FROM;
   const heldCount = board.active.filter((b) => b.state === 'held').length;
   const uncolored = board.problems.filter((p) => !p.color);
 
@@ -252,8 +273,9 @@ function BoardView({ board }: { board: Board }) {
           <p className="mt-1 text-xs text-red-800/80 dark:text-red-300/80">
             {t('balloons.revoked.description')}
           </p>
-          <ul className="mt-3 flex flex-col gap-2">
-            {revoked.map((b) => {
+          <RevokedList
+            revoked={revoked}
+            render={(b) => {
               const team = board.teams[String(b.user_id)];
               const problem = problems.get(b.problem_id);
               return (
@@ -287,8 +309,8 @@ function BoardView({ board }: { board: Board }) {
                   </Button>
                 </li>
               );
-            })}
-          </ul>
+            }}
+          />
         </section>
       )}
 
@@ -333,55 +355,38 @@ function BoardView({ board }: { board: Board }) {
               </button>
             </Notice>
           )}
+          {searchable && <SearchBox value={query} onChange={setQuery} />}
           {queue.length === 0 ? (
             <EmptyState icon={<PackageOpen className="h-8 w-8" />}>
-              {t(
-                room === ALL_ROOMS
-                  ? 'balloons.queue.empty'
-                  : 'balloons.queue.emptyRoom',
-                { room },
-              )}
+              {query
+                ? t('balloons.search.noMatch', { query })
+                : t(
+                    room === ALL_ROOMS
+                      ? 'balloons.queue.empty'
+                      : 'balloons.queue.emptyRoom',
+                    { room },
+                  )}
             </EmptyState>
           ) : (
             byRoom(queue).map((group) => (
-              <section key={group.room ?? ''} className="flex flex-col gap-3">
-                {(rooms.length > 1 || group.room === null) && (
-                  <div className="flex items-center justify-between gap-2">
-                    <h2 className="text-sm font-semibold text-muted-foreground">
-                      {group.room ?? t('balloons.room.none')}
-                      <span className="ml-2 font-normal">
-                        {t('balloons.room.teams', {
-                          count: group.cards.length,
-                        })}
-                      </span>
-                    </h2>
-                    {group.cards.length > 1 && (
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        disabled={busy}
-                        onClick={() => take(group.cards)}
-                      >
-                        {t('balloons.action.takeAll', {
-                          count: group.cards.length,
-                        })}
-                      </Button>
-                    )}
-                  </div>
+              <RoomGroup
+                key={group.room ?? ''}
+                room={group.room}
+                cards={group.cards}
+                showHeading={rooms.length > 1 || group.room === null}
+                busy={busy}
+                onTakeAll={() => take(group.cards)}
+                render={(card) => (
+                  <TeamCard
+                    key={card.userId}
+                    card={card}
+                    problems={problems}
+                    has={has(card.userId)}
+                    now={now}
+                    actions={<TakeButton onClick={() => take([card])} />}
+                  />
                 )}
-                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                  {group.cards.map((card) => (
-                    <TeamCard
-                      key={card.userId}
-                      card={card}
-                      problems={problems}
-                      has={has(card.userId)}
-                      now={now}
-                      actions={<TakeButton onClick={() => take([card])} />}
-                    />
-                  ))}
-                </div>
-              </section>
+              />
             ))
           )}
 
@@ -397,8 +402,10 @@ function BoardView({ board }: { board: Board }) {
               <p className="mt-2 text-xs text-muted-foreground">
                 {t('balloons.held.description')}
               </p>
-              <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                {held.map((card) => (
+              <CardList
+                className="mt-3"
+                cards={held}
+                render={(card) => (
                   <TeamCard
                     key={card.userId}
                     card={card}
@@ -407,22 +414,29 @@ function BoardView({ board }: { board: Board }) {
                     now={now}
                     held
                   />
-                ))}
-              </div>
+                )}
+              />
             </details>
           )}
         </TabsContent>
 
         <TabsContent value="mine" className="mt-4 flex flex-col gap-4">
-          {mine.length === 0 ? (
+          {allMine.length === 0 ? (
             <EmptyState icon={<BalloonIcon className="h-8 w-8" />}>
               {t('balloons.mine.empty')}
             </EmptyState>
           ) : (
             <>
               <PickupList items={pickupList(mineBalloons, board.problems)} />
-              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                {mine.map((card) => (
+              {searchable && <SearchBox value={query} onChange={setQuery} />}
+              {mine.length === 0 && (
+                <EmptyState icon={<BalloonIcon className="h-8 w-8" />}>
+                  {t('balloons.search.noMatch', { query })}
+                </EmptyState>
+              )}
+              <CardList
+                cards={mine}
+                render={(card) => (
                   <TeamCard
                     key={card.userId}
                     card={card}
@@ -440,8 +454,8 @@ function BoardView({ board }: { board: Board }) {
                       </>
                     }
                   />
-                ))}
-              </div>
+                )}
+              />
             </>
           )}
         </TabsContent>
@@ -556,5 +570,125 @@ function PickupList({
         ))}
       </ul>
     </section>
+  );
+}
+
+/** Finds a team by seat, name or username across the runner's lists. */
+function SearchBox({
+  value,
+  onChange,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div className="relative">
+      <Search
+        className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+        aria-hidden
+      />
+      <Input
+        type="search"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        aria-label={t('balloons.search.label')}
+        placeholder={t('balloons.search.placeholder')}
+        className="h-11 text-base"
+        // The host's input padding outranks a plugin's utility class, so the
+        // room for the icon is set inline.
+        style={{ paddingLeft: '2.25rem' }}
+      />
+    </div>
+  );
+}
+
+/** Team cards in a grid, a screenful at a time. */
+function CardList({
+  cards,
+  render,
+  className,
+}: {
+  cards: Card[];
+  render: (card: Card) => ReactNode;
+  className?: string;
+}) {
+  const { visible, hidden, more } = useShowMore(cards, CARD_STEP);
+  return (
+    <div className={className}>
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        {visible.map(render)}
+      </div>
+      {hidden > 0 && (
+        <div className="mt-3">
+          <ShowMoreButton hidden={hidden} step={CARD_STEP} onClick={more} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** One room's waiting cards, with a way to take the whole room at once. */
+function RoomGroup({
+  room,
+  cards,
+  showHeading,
+  busy,
+  onTakeAll,
+  render,
+}: {
+  room: string | null;
+  cards: Card[];
+  showHeading: boolean;
+  busy: boolean;
+  onTakeAll: () => void;
+  render: (card: Card) => ReactNode;
+}) {
+  const { t } = useTranslation();
+  return (
+    <section className="flex flex-col gap-3">
+      {showHeading && (
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold text-muted-foreground">
+            {room ?? t('balloons.room.none')}
+            <span className="ml-2 font-normal">
+              {t('balloons.room.teams', { count: cards.length })}
+            </span>
+          </h2>
+          {cards.length > 1 && (
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={busy}
+              onClick={onTakeAll}
+            >
+              {t('balloons.action.takeAll', { count: cards.length })}
+            </Button>
+          )}
+        </div>
+      )}
+      <CardList cards={cards} render={render} />
+    </section>
+  );
+}
+
+/** Balloons to fetch back, a few at a time. */
+function RevokedList({
+  revoked,
+  render,
+}: {
+  revoked: Board['active'];
+  render: (balloon: Board['active'][number]) => ReactNode;
+}) {
+  const { visible, hidden, more } = useShowMore(revoked, REVOKED_STEP);
+  return (
+    <>
+      <ul className="mt-3 flex flex-col gap-2">{visible.map(render)}</ul>
+      {hidden > 0 && (
+        <div className="mt-2">
+          <ShowMoreButton hidden={hidden} step={REVOKED_STEP} onClick={more} />
+        </div>
+      )}
+    </>
   );
 }

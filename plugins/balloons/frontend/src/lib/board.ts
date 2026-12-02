@@ -97,6 +97,19 @@ export function teamCards(
   return list;
 }
 
+/**
+ * Whether `card` is the team a runner typed: `query` found, ignoring case,
+ * in its seat, team name or username. A blank query matches every card.
+ */
+export function matchesCard(card: TeamCard, query: string): boolean {
+  const q = query.trim().toLocaleLowerCase();
+  if (!q) return true;
+  const team = card.team;
+  return [team?.seat, team?.display_name, team?.username].some(
+    (field) => field?.toLocaleLowerCase().includes(q) ?? false,
+  );
+}
+
 /** Cards grouped by room, rooms in walking order, keeping each room's order. */
 export function byRoom(
   cards: TeamCard[],

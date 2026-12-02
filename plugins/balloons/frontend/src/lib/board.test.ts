@@ -10,6 +10,7 @@ import {
   colorClashes,
   compareSeats,
   expectedOutcomes,
+  matchesCard,
   missedOutcomes,
   pickupList,
   teamCards,
@@ -103,6 +104,20 @@ test('the queue serves the longest wait first; a runner walks by room and seat',
     byRoom(teamCards(b, () => true, 'seat')).map((g) => g.room),
     ['Hall A', 'Hall B'],
   );
+});
+
+test('a runner finds a team by seat, name or username, whatever the case', () => {
+  const cards = teamCards(
+    board([balloon(1, 1), balloon(2, 1), balloon(3, 1)]),
+    () => true,
+    'seat',
+  );
+  const found = (q: string) =>
+    cards.filter((c) => matchesCard(c, q)).map((c) => c.userId);
+  assert.deepEqual(found('b1'), [1], 'B10 by its seat');
+  assert.deepEqual(found('THREE'), [3]);
+  assert.deepEqual(found('t2'), [2], 'by username');
+  assert.deepEqual(found('  '), [3, 2, 1], 'a blank query keeps every card');
 });
 
 test('the desk list counts each color a runner fetches', () => {

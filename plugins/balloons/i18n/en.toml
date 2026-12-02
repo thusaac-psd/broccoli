@@ -97,6 +97,12 @@
 'balloons.toast.someoneElse' = '{count, plural, one {# balloon was} other {# balloons were}} already taken by {runner}.'
 'balloons.toast.moved' = '{count, plural, one {# balloon had} other {# balloons had}} already moved on.'
 
+# Long lists
+'balloons.showMore' = 'Show {count} more ({total} left)'
+'balloons.search.label' = 'Find a seat or team'
+'balloons.search.placeholder' = 'Seat, team or username'
+'balloons.search.noMatch' = 'No team matches “{query}”.'
+
 # Setup
 'balloons.setup.needsAttention' = 'Needs attention'
 'balloons.setup.settingsTitle' = 'Balloons in this contest'
