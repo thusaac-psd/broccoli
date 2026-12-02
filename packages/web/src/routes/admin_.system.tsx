@@ -1,213 +1,270 @@
 import { useAuth } from '@broccoli/web-sdk/auth';
-import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { SYSTEM_VIEW } from '@broccoli/web-sdk/permissions';
+import { useQueryState } from '@broccoli/web-sdk/hooks';
+import { useFormat, useTranslation } from '@broccoli/web-sdk/i18n';
 import {
+  DLQ_MANAGE,
+  SUBMISSION_REJUDGE,
+  SYSTEM_VIEW,
+} from '@broccoli/web-sdk/permissions';
+import {
+  Button,
   Card,
   CardContent,
   CardDescription,
   CardHeader,
   CardTitle,
+  QueryErrorState,
   Skeleton,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
 } from '@broccoli/web-sdk/ui';
-import { AlertCircle, Inbox, Network, Server } from 'lucide-react';
+import { AlertCircle, Gauge, Inbox, Network, PauseCircle } from 'lucide-react';
+import { useState } from 'react';
+import { Link, useSearchParams } from 'react-router';
 
 import { PageLayout } from '@/components/PageLayout';
 import { Unauthorized } from '@/components/Unauthorized';
+import type { OpsTab } from '@/features/ops/alerts';
+import { ContestantIssuesPanel } from '@/features/ops/components/ContestantIssuesPanel';
+import { HoldBanners } from '@/features/ops/components/HoldBanner';
+import { HoldDialog } from '@/features/ops/components/HoldDialog';
+import { NotifyMenu } from '@/features/ops/components/NotifyMenu';
+import { OpsStatus } from '@/features/ops/components/OpsStatus';
+import { PulseTiles } from '@/features/ops/components/PulseTiles';
+import { SystemErrorsPanel } from '@/features/ops/components/SystemErrorsPanel';
+import { TrendCharts } from '@/features/ops/components/TrendCharts';
+import { WorkersPanel } from '@/features/ops/components/WorkersPanel';
 import { QueueDepthList } from '@/features/system/components/QueueDepthList';
 import { ServerReadinessList } from '@/features/system/components/ServerReadinessList';
-import { SystemHealthSummary } from '@/features/system/components/SystemHealthSummary';
-import { WorkersGrid } from '@/features/system/components/WorkersGrid';
 import { useSystemOverview } from '@/features/system/hooks/useSystemOverview';
+import type { SystemOverviewResponse } from '@/features/system/types';
 import { pageTitle, type RouteHandle } from '@/lib/route-title';
 
-const STAT_SKELETONS = [
-  'workers',
-  'inflight',
-  'submissions',
-  'queued',
-  'parked',
-  'dlq',
-];
+export const handle: RouteHandle = pageTitle('ops.title');
 
-export const handle: RouteHandle = pageTitle('system.title');
+const TABS: readonly OpsTab[] = ['issues', 'errors', 'workers', 'infra'];
+const TAB_LABEL = {
+  issues: 'ops.tab.issues',
+  errors: 'ops.tab.errors',
+  workers: 'ops.tab.workers',
+  infra: 'ops.tab.infra',
+} as const;
 
-export default function AdminSystemPage() {
+const PULSE_SKELETONS = ['a', 'b', 'c', 'd', 'e', 'f'];
+
+/**
+ * The view an admin keeps open on contest day: whether anything needs
+ * them, what contestants feel (verdict wait, failures), the last hour, and
+ * the place to drill into who ran into what. Holding judging starts here.
+ */
+export default function OperationsPage() {
   const { t } = useTranslation();
   const { user } = useAuth();
-  // Gate the poll on the same permission as the render guard below: hooks run
-  // before the early Unauthorized return, so without this an unauthorized
-  // viewer would 403-loop /admin/system/overview.
-  const canViewSystem = !!user?.permissions.includes(SYSTEM_VIEW);
-  const { data, isLoading, error } = useSystemOverview({
-    enabled: canViewSystem,
-  });
+  // Gate the poll on the same permission as the render guard below: hooks
+  // run before the early return, so an unauthorized viewer would otherwise
+  // poll into 403s.
+  const canView = !!user?.permissions.includes(SYSTEM_VIEW);
+  const canHold = !!user?.permissions.includes(SUBMISSION_REJUDGE);
+  const query = useSystemOverview({ enabled: canView });
+  const state = useQueryState(query);
+  const [holding, setHolding] = useState(false);
+  const [params, setParams] = useSearchParams();
+  const requested = params.get('tab');
+  const tab: OpsTab = TABS.includes(requested as OpsTab)
+    ? (requested as OpsTab)
+    : 'issues';
 
-  if (!canViewSystem) {
-    return <Unauthorized />;
-  }
+  if (!canView) return <Unauthorized />;
 
-  const totalInFlight = data?.workers.reduce((s, w) => s + w.in_flight, 0) ?? 0;
-  // A worker that lacks a platform tool is live but no capacity.
-  const acceptingWorkers =
-    data?.workers.filter((w) => w.accepting_work).length ?? 0;
+  const openTab = (next: OpsTab) => {
+    const nextParams = new URLSearchParams(params);
+    nextParams.set('tab', next);
+    setParams(nextParams, { replace: true, preventScrollReset: true });
+    document
+      .getElementById('ops-drilldown')
+      ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+  const data =
+    state.status === 'data' || state.status === 'empty'
+      ? state.data
+      : undefined;
 
   return (
     <PageLayout
       pageId="admin-system"
-      title={t('system.title')}
-      subtitle={t('system.subtitle')}
-      icon={<Server className="h-6 w-6 text-primary" />}
+      title={t('ops.title')}
+      icon={<Gauge className="h-6 w-6 text-primary" />}
+      actions={
+        <div className="flex items-center gap-2">
+          <NotifyMenu />
+          {canHold && (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={!data}
+              onClick={() => setHolding(true)}
+              className="border-amber-500/60 text-amber-800 hover:bg-amber-50 dark:text-amber-300 dark:hover:bg-amber-950/40"
+            >
+              <PauseCircle className="mr-1.5 h-4 w-4" aria-hidden />
+              {t('ops.hold.button')}
+            </Button>
+          )}
+        </div>
+      }
     >
-      {error && (
-        <Card className="border-destructive">
-          <CardContent className="pt-6 flex items-start gap-3">
-            <AlertCircle className="h-5 w-5 text-destructive shrink-0" />
-            <div>
-              <p className="text-destructive font-medium">
-                {t('system.error.title')}
-              </p>
-              <p className="text-sm text-muted-foreground mt-1">
-                {t('system.error.hint')}
-              </p>
-            </div>
-          </CardContent>
-        </Card>
-      )}
-
-      {isLoading && !data && (
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {STAT_SKELETONS.map((k) => (
-            <Skeleton key={k} className="h-24 w-full" />
-          ))}
+      {state.status === 'loading' && (
+        <div className="space-y-4">
+          <Skeleton className="h-14 w-full" />
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+            {PULSE_SKELETONS.map((k) => (
+              <Skeleton key={k} className="h-24 w-full" />
+            ))}
+          </div>
+          <Skeleton className="h-48 w-full" />
         </div>
       )}
-
-      {data?.queue_state === 'unreachable' && (
-        <Card className="mb-6 border-destructive">
-          <CardContent className="pt-6 flex items-start gap-3">
-            <AlertCircle className="h-5 w-5 text-destructive shrink-0" />
-            <div>
-              <p className="text-destructive font-medium">
-                {t('system.queueUnreachable.title')}
-              </p>
-              <p className="text-sm text-muted-foreground mt-1">
-                {t('system.queueUnreachable.hint')}
-              </p>
-            </div>
-          </CardContent>
-        </Card>
-      )}
-
-      {data?.queue_state === 'reachable' &&
-        data.intake === 'none_accepting' && (
-          <Card className="mb-6 border-destructive">
-            <CardContent className="pt-6 flex items-start gap-3">
-              <AlertCircle className="h-5 w-5 text-destructive shrink-0" />
-              <div>
-                <p className="text-destructive font-medium">
-                  {t('system.noneAccepting.title')}
-                </p>
-                <p className="text-sm text-muted-foreground mt-1">
-                  {t('system.noneAccepting.hint')}
-                </p>
-              </div>
-            </CardContent>
-          </Card>
-        )}
+      {state.status === 'error' && <QueryErrorState state={state} />}
 
       {data && (
-        <>
-          <SystemHealthSummary
-            workersAccepting={acceptingWorkers}
-            totalInFlight={totalInFlight}
-            submissionsInProgress={data.submissions_in_progress}
-            submissionsQueued={data.submissions_queued}
-            submissionsParked={data.submissions_parked}
-            dlqUnresolved={data.dlq_unresolved_count}
-          />
-
-          <div className="mt-6 grid gap-6 lg:grid-cols-3">
-            <Card className="lg:col-span-2">
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2 text-base">
-                  <Server className="h-4 w-4" />
-                  {t('system.workers.title')}
-                </CardTitle>
-                <CardDescription>
-                  {data.workers_stale
-                    ? t('system.workers.stale')
-                    : t('system.workers.description')}
-                </CardDescription>
-              </CardHeader>
-              <CardContent>
-                {data.incompatible_workers.length > 0 && (
-                  <div
-                    role="alert"
-                    className="mb-4 rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm"
-                  >
-                    <p className="flex items-center gap-2 font-medium text-destructive">
-                      <AlertCircle className="h-4 w-4" />
-                      {t('system.workers.incompatible.title')}
-                    </p>
-                    <p className="mt-1 text-muted-foreground">
-                      {t('system.workers.incompatible.hint')}
-                    </p>
-                    <ul className="mt-2 space-y-1">
-                      {data.incompatible_workers.map((worker) => (
-                        <li key={worker.id} className="font-mono text-xs">
-                          {worker.id}:{' '}
-                          {worker.version
-                            ? t('system.workers.incompatible.version', {
-                                version: worker.version,
-                              })
-                            : t('system.workers.incompatible.unknownVersion')}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-                <WorkersGrid
-                  workers={data.workers}
-                  stale={data.workers_stale}
-                />
-              </CardContent>
-            </Card>
-
-            <Card>
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2 text-base">
-                  <Inbox className="h-4 w-4" />
-                  {t('system.queues.title')}
-                </CardTitle>
-                <CardDescription>
-                  {t('system.queues.description')}
-                </CardDescription>
-              </CardHeader>
-              <CardContent>
-                <QueueDepthList queues={data.queues} />
-              </CardContent>
-            </Card>
-
-            <Card className="lg:col-span-3">
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2 text-base">
-                  <Network className="h-4 w-4" />
-                  {t('system.servers.title')}
-                </CardTitle>
-                <CardDescription>
-                  {t('system.servers.description')}
-                </CardDescription>
-              </CardHeader>
-              <CardContent>
-                <ServerReadinessList
-                  servers={data.servers}
-                  mixed={data.servers_mixed}
-                />
-              </CardContent>
-            </Card>
-          </div>
-        </>
+        <div className="space-y-6">
+          {state.status !== 'loading' &&
+            state.status !== 'error' &&
+            state.status !== 'idle' &&
+            state.refreshError != null && (
+              <RefreshFailed at={query.dataUpdatedAt} retry={state.retry} />
+            )}
+          <HoldBanners holds={data.holds} showOpsLink={false} />
+          <OpsStatus alerts={data.alerts} onOpenTab={openTab} />
+          <PulseTiles data={data} onOpenTab={openTab} />
+          <TrendCharts trend={data.judging.trend} />
+          <Drilldown data={data} tab={tab} onOpenTab={openTab} />
+          {canHold && (
+            <HoldDialog
+              open={holding}
+              onOpenChange={setHolding}
+              holds={data.holds}
+            />
+          )}
+        </div>
       )}
     </PageLayout>
+  );
+}
+
+/** Stale figures read as "all clear", so a failed refresh says so loudly
+ * and says how old they are. */
+function RefreshFailed({ at, retry }: { at: number; retry: () => void }) {
+  const { t } = useTranslation();
+  const format = useFormat();
+  return (
+    <div
+      role="alert"
+      className="flex flex-wrap items-center gap-3 rounded-lg border border-destructive/50 bg-destructive/5 px-4 py-2 text-sm"
+    >
+      <AlertCircle className="h-4 w-4 shrink-0 text-destructive" aria-hidden />
+      <span className="flex-1">
+        {t('ops.refreshFailed', { time: format.time(at) })}
+      </span>
+      <Button variant="ghost" size="sm" onClick={retry}>
+        {t('common.retry')}
+      </Button>
+    </div>
+  );
+}
+
+function Drilldown({
+  data,
+  tab,
+  onOpenTab,
+}: {
+  data: SystemOverviewResponse;
+  tab: OpsTab;
+  onOpenTab: (tab: OpsTab) => void;
+}) {
+  const { t } = useTranslation();
+  const errors = data.judging.system_errors.reduce((n, e) => n + e.count, 0);
+  const figure: Record<OpsTab, number> = {
+    issues: data.client_issues.users,
+    errors,
+    workers: data.offline_workers,
+    infra: data.servers.filter((s) => !s.ready).length,
+  };
+
+  return (
+    <Tabs
+      id="ops-drilldown"
+      value={tab}
+      onValueChange={(v) => onOpenTab(v as OpsTab)}
+      className="scroll-mt-4"
+    >
+      <TabsList className="h-auto flex-wrap justify-start">
+        {TABS.map((id) => (
+          <TabsTrigger key={id} value={id} className="gap-1.5">
+            {t(TAB_LABEL[id])}
+            {figure[id] > 0 && (
+              <span className="rounded-full bg-destructive/10 px-1.5 text-xs tabular-nums text-destructive">
+                {figure[id]}
+              </span>
+            )}
+          </TabsTrigger>
+        ))}
+      </TabsList>
+      <TabsContent value="issues" className="mt-4">
+        <ContestantIssuesPanel />
+      </TabsContent>
+      <TabsContent value="errors" className="mt-4">
+        <SystemErrorsPanel />
+      </TabsContent>
+      <TabsContent value="workers" className="mt-4">
+        <WorkersPanel data={data} />
+      </TabsContent>
+      <TabsContent value="infra" className="mt-4">
+        <Infrastructure data={data} />
+      </TabsContent>
+    </Tabs>
+  );
+}
+
+function Infrastructure({ data }: { data: SystemOverviewResponse }) {
+  const { t } = useTranslation();
+  const { user } = useAuth();
+  const canManageDlq = !!user?.permissions.includes(DLQ_MANAGE);
+  return (
+    <div className="grid gap-6 lg:grid-cols-2">
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2 text-base">
+            <Inbox className="h-4 w-4" aria-hidden />
+            {t('system.queues.title')}
+          </CardTitle>
+          <CardDescription>{t('system.queues.description')}</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <QueueDepthList queues={data.queues} />
+          {data.dlq_unresolved_count > 0 && canManageDlq && (
+            <Button variant="outline" size="sm" asChild>
+              <Link to="/admin/dlq">{t('ops.action.openDlq')}</Link>
+            </Button>
+          )}
+        </CardContent>
+      </Card>
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2 text-base">
+            <Network className="h-4 w-4" aria-hidden />
+            {t('system.servers.title')}
+          </CardTitle>
+          <CardDescription>{t('system.servers.description')}</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <ServerReadinessList
+            servers={data.servers}
+            mixed={data.servers_mixed}
+          />
+        </CardContent>
+      </Card>
+    </div>
   );
 }

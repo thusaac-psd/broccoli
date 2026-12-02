@@ -153,12 +153,20 @@ pub const NOT_ARCHIVED_TABLES: &[(&str, &str)] = &[
         "blob_data",
         "blob storage; the rows that name a blob carry it",
     ),
+    (
+        "client_issue",
+        "browser errors per user with addresses; operational, not contest data",
+    ),
     ("contest_archive", "the archives themselves"),
     ("dead_letter_message", "the judging queue's failures"),
     ("device_authorization", "sign-in codes"),
     ("hook_event", "hook deliveries"),
     ("hook_event_delivery", "hook deliveries"),
     ("idempotency_key", "request replay"),
+    (
+        "judging_hold",
+        "a live switch that pauses judging; nothing once the contest is over",
+    ),
     ("platform_setting", "server settings"),
     ("plugin", "installed plugins"),
     (
@@ -179,6 +187,7 @@ pub const NOT_ARCHIVED_TABLES: &[(&str, &str)] = &[
         "seeded_role_permission",
         "server roles, not contest records",
     ),
+    ("worker_sighting", "the judging machines seen lately"),
 ];
 
 #[cfg(test)]

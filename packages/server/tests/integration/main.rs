@@ -31,6 +31,7 @@ mod idempotency;
 mod login_quota;
 mod meta;
 mod nul_text;
+mod ops;
 mod permission_fixture;
 mod platform_clock;
 mod plugin;
