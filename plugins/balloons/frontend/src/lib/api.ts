@@ -25,17 +25,31 @@ export interface ListParams {
   page: number;
 }
 
-/** The query keys of one contest's balloons; `all` covers every one. */
+/**
+ * The query keys of one contest's balloons; `all` covers every one. Every
+ * part is a string, as the SDK's `useServerTable` takes them.
+ */
 export const balloonKeys = {
-  all: (contestId: number) => ['balloons', contestId] as const,
-  board: (contestId: number, room = '') =>
-    ['balloons', contestId, 'board', room] as const,
-  lists: (contestId: number) => ['balloons', contestId, 'list'] as const,
-  teams: (contestId: number, view: TeamView, params: ListParams) =>
-    ['balloons', contestId, 'list', 'teams', view, params] as const,
-  lines: (contestId: number, view: LineView, params: ListParams) =>
-    ['balloons', contestId, 'list', 'lines', view, params] as const,
-  summary: (contestId: number) => ['balloons', contestId, 'summary'] as const,
+  all: (contestId: number) => ['balloons', String(contestId)],
+  board: (contestId: number, room = '') => [
+    ...balloonKeys.all(contestId),
+    'board',
+    room,
+  ],
+  lists: (contestId: number) => [...balloonKeys.all(contestId), 'list'],
+  teams: (contestId: number, view: TeamView, room = '') => [
+    ...balloonKeys.lists(contestId),
+    'teams',
+    view,
+    room,
+  ],
+  lines: (contestId: number, view: LineView, room = '') => [
+    ...balloonKeys.lists(contestId),
+    'lines',
+    view,
+    room,
+  ],
+  summary: (contestId: number) => [...balloonKeys.all(contestId), 'summary'],
 };
 
 /** Rows a list page holds. */

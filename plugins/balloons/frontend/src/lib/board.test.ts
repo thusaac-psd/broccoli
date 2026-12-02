@@ -153,3 +153,30 @@ test('palette colors are named, and light ones get an outline', () => {
   assert.equal(isLight('#212121'), false);
   assert.equal(isLight('#1e88e5'), false);
 });
+
+test('undoing a delivery made by another runner is not reported as missed', () => {
+  const missed = missedOutcomes(
+    'undeliver',
+    [
+      {
+        user_id: 1,
+        problem_id: 1,
+        state: 'claimed',
+        runner_id: 4,
+        runner_name: 'Ann',
+      },
+      {
+        user_id: 2,
+        problem_id: 1,
+        state: null,
+        runner_id: null,
+        runner_name: null,
+      },
+    ],
+    9,
+  );
+  assert.deepEqual(
+    missed.map((o) => o.user_id),
+    [2],
+  );
+});

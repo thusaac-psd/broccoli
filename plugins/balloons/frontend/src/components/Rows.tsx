@@ -163,10 +163,7 @@ export function TeamRow({
       </div>
     </>
   );
-  const label = t('balloons.row.label', {
-    seat: team?.seat ?? t('balloons.row.noSeat'),
-    team: team?.display_name ?? '',
-  });
+  const label = rowLabel(t, team);
   return (
     <li
       className={cn(
@@ -187,16 +184,24 @@ export function TeamRow({
           {body}
         </button>
       ) : (
-        <div
-          className="flex min-w-0 flex-1 items-center gap-3 py-2 pl-2.5"
-          aria-label={label}
-        >
+        <div className="flex min-w-0 flex-1 items-center gap-3 py-2 pl-2.5">
           {body}
         </div>
       )}
       {end}
     </li>
   );
+}
+
+/** "Seat C34, Team" or "Team, no seat": how a row is named to a reader. */
+export function rowLabel(
+  t: ReturnType<typeof useTranslation>['t'],
+  team: Team | null,
+): string {
+  const name = team?.display_name ?? t('balloons.row.unknownTeam');
+  return team?.seat
+    ? t('balloons.row.label', { seat: team.seat, team: name })
+    : t('balloons.row.labelNoSeat', { team: name });
 }
 
 /** One balloon on one line, for the desk and for fetching back. */
@@ -220,7 +225,16 @@ export function LineRow({
         alert && 'bg-amber-50 dark:bg-amber-950/30',
       )}
     >
-      {problem && <BalloonDot problem={problem} />}
+      {problem ? (
+        <BalloonDot problem={problem} />
+      ) : (
+        <span
+          aria-hidden
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border-2 border-dashed text-xs text-muted-foreground"
+        >
+          ?
+        </span>
+      )}
       <Seat team={team} />
       <div className="min-w-0 flex-1">
         <Who team={team} room />

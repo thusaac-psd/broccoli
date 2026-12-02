@@ -97,7 +97,7 @@ export interface Page<T> {
   pagination: Pagination;
 }
 
-export type TeamView = 'queue' | 'held' | 'mine';
+export type TeamView = 'queue' | 'mine';
 export type LineView = 'out' | 'fetch' | 'delivered';
 
 export interface Summary {

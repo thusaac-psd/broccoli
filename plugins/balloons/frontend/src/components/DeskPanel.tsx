@@ -1,7 +1,5 @@
-import { pollInterval } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { Button, useConfirmDialog } from '@broccoli/web-sdk/ui';
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Check, RotateCcw, Undo2 } from 'lucide-react';
 import { useState } from 'react';
 
@@ -14,10 +12,9 @@ import {
   searchable,
   SearchBox,
   Segmented,
-  useListState,
+  useBalloonList,
 } from './List';
-import { LIST_POLL_MS } from './QueueView';
-import { LineRow } from './Rows';
+import { LineRow, rowLabel } from './Rows';
 
 /** Minutes a runner may hold a balloon before the desk is told. */
 const STALE_CLAIM_MINUTES = 10;
@@ -44,14 +41,11 @@ export function DeskPanel({ board, problems, now, busy, move }: Props) {
   const api = useBalloonsApi(board.contest.id);
   const [confirm, confirmDialog] = useConfirmDialog();
   const [view, setView] = useState<Exclude<LineView, 'fetch'>>('out');
-  const list = useListState(view);
-  const params = { room: '', q: list.q, page: list.page };
-  const query = useQuery({
-    queryKey: balloonKeys.lines(board.contest.id, view, params),
-    queryFn: () => api.lines(view, params),
-    refetchInterval: pollInterval(LIST_POLL_MS),
-    placeholderData: keepPreviousData,
-  });
+  const list = useBalloonList(
+    balloonKeys.lines(board.contest.id, view),
+    (p) => api.lines(view, { room: '', ...p }),
+    view,
+  );
 
   const runner = (line: Line) =>
     line.runner_id === board.me
@@ -81,11 +75,11 @@ export function DeskPanel({ board, problems, now, busy, move }: Props) {
       <div className="flex flex-wrap items-center gap-2">
         {searchable(
           view === 'out' ? board.counts.out : board.counts.delivered,
-          list.text,
+          list.search,
         ) && (
           <SearchBox
-            value={list.text}
-            onChange={list.setText}
+            value={list.search}
+            onChange={list.setSearch}
             placeholder={t('balloons.desk.search')}
           />
         )}
@@ -116,11 +110,10 @@ export function DeskPanel({ board, problems, now, busy, move }: Props) {
         />
       </div>
       <PagedRows
-        query={query}
-        onPageChange={list.setPage}
+        list={list}
         empty={
-          list.q
-            ? t('balloons.search.noMatch', { query: list.q })
+          list.search.trim()
+            ? t('balloons.search.noMatch', { query: list.search.trim() })
             : view === 'out'
               ? t('balloons.desk.outEmpty')
               : t('balloons.desk.deliveredEmpty')
@@ -145,6 +138,10 @@ export function DeskPanel({ board, problems, now, busy, move }: Props) {
                     variant="ghost"
                     className="h-9"
                     disabled={busy}
+                    aria-label={t('balloons.row.action', {
+                      action: t('balloons.action.undo'),
+                      row: rowLabel(t, line.team),
+                    })}
                     onClick={() => void move('undeliver', [itemOf(line)])}
                   >
                     <Undo2 className="mr-1 h-4 w-4" aria-hidden />
@@ -172,7 +169,10 @@ export function DeskPanel({ board, problems, now, busy, move }: Props) {
                     variant="ghost"
                     className="h-9 w-9"
                     disabled={busy}
-                    aria-label={t('balloons.action.putBack')}
+                    aria-label={t('balloons.row.action', {
+                      action: t('balloons.action.putBack'),
+                      row: rowLabel(t, line.team),
+                    })}
                     title={t('balloons.action.putBack')}
                     onClick={() => putBack(line)}
                   >
@@ -183,7 +183,10 @@ export function DeskPanel({ board, problems, now, busy, move }: Props) {
                     variant="ghost"
                     className="h-9 w-9"
                     disabled={busy}
-                    aria-label={t('balloons.action.markDelivered')}
+                    aria-label={t('balloons.row.action', {
+                      action: t('balloons.action.markDelivered'),
+                      row: rowLabel(t, line.team),
+                    })}
                     title={t('balloons.action.markDelivered')}
                     onClick={() => markDelivered(line)}
                   >

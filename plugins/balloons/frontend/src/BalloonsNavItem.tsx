@@ -24,7 +24,9 @@ interface Props {
 /**
  * The contest's Balloons page in its sidebar, with how many balloons wait.
  * Runners see it only where the contest uses balloons; organizers always do,
- * since that page is where they turn balloons on.
+ * since that page is where they turn balloons on. The page itself needs
+ * `contest:assist` too, which the seeded admin role has; a custom organizer
+ * role needs both.
  */
 export function BalloonsNavItem({ contestId }: Props) {
   const { t } = useTranslation();

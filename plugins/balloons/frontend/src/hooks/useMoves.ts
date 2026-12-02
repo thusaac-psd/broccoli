@@ -22,7 +22,7 @@ interface MoveOptions {
  * first. A move that fails or whose outcome is unknown puts the board back
  * as the server has it.
  */
-export function useMoves(contestId: number, me: { id: number; name: string }) {
+export function useMoves(contestId: number, me: number) {
   const { t } = useTranslation();
   const format = useFormat();
   const errorMessage = useErrorMessage();
@@ -54,11 +54,14 @@ export function useMoves(contestId: number, me: { id: number; name: string }) {
           return;
         }
         const outcomes = result.data?.items ?? [];
-        const missed = missedOutcomes(kind, outcomes, me.id);
+        const missed = missedOutcomes(kind, outcomes, me);
         if (missed.length > 0) {
           const names = [
             ...new Set(
-              missed.map((o) => o.runner_name).filter((n): n is string => !!n),
+              missed
+                .filter((o) => o.runner_id !== me)
+                .map((o) => o.runner_name)
+                .filter((n): n is string => !!n),
             ),
           ];
           toast.warning(

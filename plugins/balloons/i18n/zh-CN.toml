@@ -2,7 +2,7 @@
 'plugin.balloons.description' = '现场赛气球派送，按座位分配'
 'balloons.apiError.INVALID_REQUEST_BODY' = '请求格式有误。'
 'balloons.apiError.CONTEST_NOT_FOUND' = '比赛不存在。'
-'balloons.apiError.TOO_MANY_BALLOONS' = '一次最多领取 {max} 个气球。'
+'balloons.apiError.TOO_MANY_BALLOONS' = '一次最多处理 {max} 个气球。'
 'balloons.apiError.INVALID_COLOR' = '“{color}”不是有效的颜色。'
 'balloons.apiError.COLOR_NAME_TOO_LONG' = '颜色名称最多 {max} 个字符。'
 'balloons.apiError.BALLOONS_OFF' = '本场比赛未启用气球。'
@@ -29,7 +29,9 @@
 'balloons.notice.offManager' = '气球未启用，志愿者暂时看不到此页面。可在“设置”中开启。'
 
 # Rows
-'balloons.row.label' = '{seat} 号座位，{team}'
+'balloons.row.label' = '座位 {seat}，{team}'
+'balloons.row.labelNoSeat' = '{team}，无座位'
+'balloons.row.action' = '{action}：{row}'
 'balloons.row.noSeat' = '无座位'
 'balloons.row.unknownTeam' = '未知队伍'
 'balloons.row.minutes' = '{minutes} 分钟'
@@ -52,14 +54,10 @@
 'balloons.search.noMatch' = '没有与“{query}”匹配的结果。'
 
 # Queue
-'balloons.queue.views' = '显示的气球'
-'balloons.queue.waiting' = '可领取'
-'balloons.queue.held' = '封榜暂缓'
+'balloons.queue.held' = '{time} 后通过的 {count} 个气球封榜暂缓，赛后再发。'
 'balloons.queue.empty' = '暂无待送气球。'
 'balloons.queue.picked' = '已选 {teams} 队 · {balloons} 个气球'
 'balloons.queue.clear' = '取消选择'
-'balloons.held.hint' = '{time} 之后通过的题目，比赛结束后自动进入待送队列。'
-'balloons.held.empty' = '暂无封榜暂缓的气球。'
 
 # Mine
 'balloons.mine.pickup' = '去气球台领取'

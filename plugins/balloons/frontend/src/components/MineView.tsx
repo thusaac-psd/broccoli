@@ -1,16 +1,13 @@
-import { pollInterval } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { Button } from '@broccoli/web-sdk/ui';
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Check, Undo2 } from 'lucide-react';
 
 import { balloonKeys, useBalloonsApi } from '../lib/api';
 import { itemOf } from '../lib/board';
 import type { Board, Problem, TeamCard } from '../types';
 import { BalloonDot } from './BalloonChip';
-import { PagedRows, searchable, SearchBox, useListState } from './List';
-import { LIST_POLL_MS } from './QueueView';
-import { TeamRow } from './Rows';
+import { PagedRows, searchable, SearchBox, useBalloonList } from './List';
+import { rowLabel, TeamRow } from './Rows';
 
 interface Props {
   board: Board;
@@ -27,14 +24,10 @@ interface Props {
 export function MineView({ board, problems, busy, deliver, giveBack }: Props) {
   const { t } = useTranslation();
   const api = useBalloonsApi(board.contest.id);
-  const list = useListState('');
-  const params = { room: '', q: list.q, page: list.page };
-  const query = useQuery({
-    queryKey: balloonKeys.teams(board.contest.id, 'mine', params),
-    queryFn: () => api.teams('mine', params),
-    refetchInterval: pollInterval(LIST_POLL_MS),
-    placeholderData: keepPreviousData,
-  });
+  const list = useBalloonList(
+    balloonKeys.teams(board.contest.id, 'mine'),
+    (p) => api.teams('mine', { room: '', ...p }),
+  );
 
   return (
     <div className="flex flex-col gap-3">
@@ -60,15 +53,14 @@ export function MineView({ board, problems, busy, deliver, giveBack }: Props) {
           })}
         </section>
       )}
-      {searchable(board.counts.mine, list.text) && (
-        <SearchBox value={list.text} onChange={list.setText} />
+      {searchable(board.counts.mine, list.search) && (
+        <SearchBox value={list.search} onChange={list.setSearch} />
       )}
       <PagedRows
-        query={query}
-        onPageChange={list.setPage}
+        list={list}
         empty={
-          list.q
-            ? t('balloons.search.noMatch', { query: list.q })
+          list.search.trim()
+            ? t('balloons.search.noMatch', { query: list.search.trim() })
             : t('balloons.mine.empty')
         }
       >
@@ -87,7 +79,10 @@ export function MineView({ board, problems, busy, deliver, giveBack }: Props) {
                   size="icon"
                   className="h-10 w-10"
                   disabled={busy}
-                  aria-label={t('balloons.action.giveBack')}
+                  aria-label={t('balloons.row.action', {
+                    action: t('balloons.action.giveBack'),
+                    row: rowLabel(t, card.team),
+                  })}
                   title={t('balloons.action.giveBack')}
                   onClick={() => giveBack(card)}
                 >
@@ -96,7 +91,10 @@ export function MineView({ board, problems, busy, deliver, giveBack }: Props) {
                 <Button
                   className="h-10 bg-emerald-600 px-3 text-white hover:bg-emerald-700"
                   disabled={busy}
-                  aria-label={t('balloons.action.delivered')}
+                  aria-label={t('balloons.row.action', {
+                    action: t('balloons.action.delivered'),
+                    row: rowLabel(t, card.team),
+                  })}
                   onClick={() => deliver(card)}
                 >
                   <Check className="h-5 w-5" aria-hidden />

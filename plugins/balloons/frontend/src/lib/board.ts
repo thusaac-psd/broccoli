@@ -102,7 +102,8 @@ export function missedOutcomes(
       case 'deliver':
         return outcome.state !== 'delivered' || outcome.runner_id !== me;
       case 'undeliver':
-        return !(outcome.state === 'claimed' && outcome.runner_id === me);
+        // Undo hands the balloon back to whoever delivered it.
+        return outcome.state !== 'claimed';
       case 'release':
       case 'retrieved':
         return outcome.state !== null;

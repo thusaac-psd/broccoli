@@ -1,25 +1,13 @@
-import { pollInterval } from '@broccoli/web-sdk/hooks';
 import { useFormat, useTranslation } from '@broccoli/web-sdk/i18n';
 import { Button } from '@broccoli/web-sdk/ui';
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Lock, X } from 'lucide-react';
 import { useState } from 'react';
 
 import { balloonKeys, useBalloonsApi } from '../lib/api';
 import { itemOf } from '../lib/board';
-import type { Board, Item, Problem, TeamView } from '../types';
-import {
-  Count,
-  PagedRows,
-  searchable,
-  SearchBox,
-  Segmented,
-  useListState,
-} from './List';
+import type { Board, Item, Problem } from '../types';
+import { PagedRows, searchable, SearchBox, useBalloonList } from './List';
 import { TeamRow, Wait } from './Rows';
-
-/** How often a list asks for news: balloons wait seconds, not minutes. */
-export const LIST_POLL_MS = 4_000;
 
 interface Props {
   board: Board;
@@ -39,16 +27,11 @@ export function QueueView({ board, room, problems, now, busy, take }: Props) {
   const { t } = useTranslation();
   const format = useFormat();
   const api = useBalloonsApi(board.contest.id);
-  const [view, setView] = useState<TeamView>('queue');
-  const shown = board.counts.held > 0 ? view : 'queue';
-  const list = useListState(`${room}|${shown}`);
-  const params = { room, q: list.q, page: list.page };
-  const query = useQuery({
-    queryKey: balloonKeys.teams(board.contest.id, shown, params),
-    queryFn: () => api.teams(shown, params),
-    refetchInterval: pollInterval(LIST_POLL_MS),
-    placeholderData: keepPreviousData,
-  });
+  const list = useBalloonList(
+    balloonKeys.teams(board.contest.id, 'queue', room),
+    (p) => api.teams('queue', { room, ...p }),
+    room,
+  );
 
   // Ticked teams, with the balloons they had when ticked.
   const [picked, setPicked] = useState<Map<number, Item[]>>(new Map());
@@ -66,7 +49,7 @@ export function QueueView({ board, room, problems, now, busy, take }: Props) {
     });
   // A ticked team on this page brings whatever it is owed now.
   const current = new Map(
-    (query.data?.data ?? []).map((c) => [c.user_id, c.balloons.map(itemOf)]),
+    list.data.map((c) => [c.user_id, c.balloons.map(itemOf)]),
   );
   const pickedItems = [...picked.entries()].flatMap(
     ([userId, items]) => current.get(userId) ?? items,
@@ -80,58 +63,26 @@ export function QueueView({ board, room, problems, now, busy, take }: Props) {
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center gap-2">
-        {searchable(
-          shown === 'queue' ? board.counts.waiting_teams : board.counts.held,
-          list.text,
-        ) && <SearchBox value={list.text} onChange={list.setText} />}
-        {board.counts.held > 0 && (
-          <Segmented
-            label={t('balloons.queue.views')}
-            value={shown}
-            onChange={setView}
-            options={[
-              {
-                value: 'queue',
-                label: (
-                  <>
-                    {t('balloons.queue.waiting')}
-                    <Count count={board.counts.waiting} />
-                  </>
-                ),
-              },
-              {
-                value: 'held',
-                label: (
-                  <>
-                    <Lock className="h-3.5 w-3.5" aria-hidden />
-                    {t('balloons.queue.held')}
-                    <Count count={board.counts.held} />
-                  </>
-                ),
-              },
-            ]}
-          />
-        )}
-      </div>
+      {searchable(board.counts.waiting_teams, list.search) && (
+        <SearchBox value={list.search} onChange={list.setSearch} />
+      )}
 
-      {shown === 'held' && board.hold_from !== null && (
-        <p className="text-xs text-muted-foreground">
-          {t('balloons.held.hint', {
+      {board.counts.held > 0 && board.hold_from !== null && (
+        <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden />
+          {t('balloons.queue.held', {
+            count: board.counts.held,
             time: format.time(board.hold_from * 1000),
           })}
         </p>
       )}
 
       <PagedRows
-        query={query}
-        onPageChange={list.setPage}
+        list={list}
         empty={
-          list.q
-            ? t('balloons.search.noMatch', { query: list.q })
-            : shown === 'held'
-              ? t('balloons.held.empty')
-              : t('balloons.queue.empty')
+          list.search.trim()
+            ? t('balloons.search.noMatch', { query: list.search.trim() })
+            : t('balloons.queue.empty')
         }
       >
         {(card) => {
@@ -145,27 +96,14 @@ export function QueueView({ board, room, problems, now, busy, take }: Props) {
               problems={problems}
               room={room === ''}
               selected={picked.has(card.user_id)}
-              onToggle={
-                shown === 'queue'
-                  ? () => toggle(card.user_id, items)
-                  : undefined
-              }
-              end={
-                shown === 'queue' ? (
-                  <Wait since={card.oldest} now={now} />
-                ) : (
-                  <Lock
-                    className="h-4 w-4 shrink-0 text-muted-foreground"
-                    aria-label={t('balloons.queue.held')}
-                  />
-                )
-              }
+              onToggle={() => toggle(card.user_id, items)}
+              end={<Wait since={card.oldest} now={now} />}
             />
           );
         }}
       </PagedRows>
 
-      {picked.size > 0 && shown === 'queue' && (
+      {picked.size > 0 && (
         <div className="sticky bottom-3 z-10 flex items-center gap-2 rounded-xl border bg-background p-2 shadow-lg">
           <Button
             variant="ghost"

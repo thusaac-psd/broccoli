@@ -2,7 +2,7 @@
 'plugin.balloons.description' = 'Balloon delivery for onsite contests, routed by seat'
 'balloons.apiError.INVALID_REQUEST_BODY' = 'The balloon request is malformed.'
 'balloons.apiError.CONTEST_NOT_FOUND' = 'This contest does not exist.'
-'balloons.apiError.TOO_MANY_BALLOONS' = 'Take at most {max} balloons at once.'
+'balloons.apiError.TOO_MANY_BALLOONS' = 'At most {max} balloons at once.'
 'balloons.apiError.INVALID_COLOR' = '“{color}” is not a color.'
 'balloons.apiError.COLOR_NAME_TOO_LONG' = 'Color names are at most {max} characters.'
 'balloons.apiError.BALLOONS_OFF' = 'Balloons are off for this contest.'
@@ -30,6 +30,8 @@
 
 # Rows
 'balloons.row.label' = 'Seat {seat}, {team}'
+'balloons.row.labelNoSeat' = '{team}, no seat'
+'balloons.row.action' = '{action}: {row}'
 'balloons.row.noSeat' = 'No seat'
 'balloons.row.unknownTeam' = 'Unknown team'
 'balloons.row.minutes' = '{minutes} min'
@@ -52,14 +54,10 @@
 'balloons.search.noMatch' = 'Nothing matches “{query}”.'
 
 # Queue
-'balloons.queue.views' = 'Balloons to show'
-'balloons.queue.waiting' = 'Waiting'
-'balloons.queue.held' = 'On hold'
+'balloons.queue.held' = 'On hold until the contest ends: {count, plural, one {# balloon} other {# balloons}} solved after {time}.'
 'balloons.queue.empty' = 'No balloons waiting.'
 'balloons.queue.picked' = '{teams, plural, one {# team} other {# teams}} · {balloons, plural, one {# balloon} other {# balloons}}'
 'balloons.queue.clear' = 'Clear selection'
-'balloons.held.hint' = 'Solved after {time}. These go to the queue when the contest ends.'
-'balloons.held.empty' = 'No balloons on hold.'
 
 # Mine
 'balloons.mine.pickup' = 'Pick up'

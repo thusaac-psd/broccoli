@@ -101,10 +101,7 @@ function BoardView({
   const { user } = useAuth();
   const isManager = user?.permissions?.includes(CONTEST_MANAGE) ?? false;
   const contestId = board.contest.id;
-  const me = useMemo(
-    () => ({ id: board.me, name: user?.username ?? '' }),
-    [board.me, user?.username],
-  );
+  const me = board.me;
   const { move, busy } = useMoves(contestId, me);
   // Ages tick with the server's clock, not the page's.
   const now = useServerNow(15_000) / 1000;
@@ -120,8 +117,13 @@ function BoardView({
       v === 'desk' ||
       (v === 'setup' && isManager),
   );
-  // Fetching back is a tab only while there is something to fetch.
-  const tab = tabChoice === 'fetch' && counts.fetch === 0 ? 'queue' : tabChoice;
+  // Fetching back is a tab only while there is something to fetch; once it
+  // empties the queue is shown, and stays chosen when fetching comes back.
+  const fetchGone = tabChoice === 'fetch' && counts.fetch === 0;
+  const tab = fetchGone ? 'queue' : tabChoice;
+  useEffect(() => {
+    if (fetchGone) setTab('queue');
+  }, [fetchGone, setTab]);
 
   const problems = useMemo(
     () => new Map(board.problems.map((p) => [p.problem_id, p])),
@@ -133,18 +135,19 @@ function BoardView({
   const take = (items: Item[]) =>
     move('claim', items, {
       onDone: (outcomes) => {
-        if (
-          outcomes.some((o) => o.state === 'claimed' && o.runner_id === me.id)
-        )
+        if (outcomes.some((o) => o.state === 'claimed' && o.runner_id === me))
           setTab('mine');
       },
     });
 
   const deliver = (card: TeamCard) => {
-    const items = itemsOf(card);
-    void move('deliver', items, {
+    void move('deliver', itemsOf(card), {
       onDone: (outcomes) => {
-        if (!outcomes.some((o) => o.state === 'delivered')) return;
+        // Undo only what this tap delivered, not what another runner did.
+        const mine = outcomes
+          .filter((o) => o.state === 'delivered' && o.runner_id === me)
+          .map(({ user_id, problem_id }) => ({ user_id, problem_id }));
+        if (mine.length === 0) return;
         toast.success(
           t('balloons.toast.delivered', {
             seat: card.team?.seat ?? card.team?.display_name ?? '',
@@ -152,7 +155,7 @@ function BoardView({
           {
             action: {
               label: t('balloons.action.undo'),
-              onClick: () => void move('undeliver', items),
+              onClick: () => void move('undeliver', mine),
             },
           },
         );
@@ -166,7 +169,7 @@ function BoardView({
         <h1 className="truncate text-xl font-semibold tracking-tight">
           {t('balloons.page.title')}
         </h1>
-        {board.rooms.length > 1 && (
+        {(board.rooms.length > 1 || room !== '') && (
           <Select
             value={room === '' ? ALL_ROOMS : room}
             onValueChange={(v) => setRoom(v === ALL_ROOMS ? '' : v)}
@@ -265,7 +268,6 @@ function BoardView({
           <TabsContent value="fetch" className="mt-3">
             <FetchView
               board={board}
-              room={room}
               problems={problems}
               busy={busy}
               retrieved={(items) => void move('retrieved', items)}
