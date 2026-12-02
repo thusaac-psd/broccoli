@@ -323,6 +323,18 @@ on it right now is polled on. The summary counts both, next to the throughput,
 the verdict latency and how late submissions went out, over the run and per
 phase of `[arrivals]`, and the `SystemError` verdicts among the mismatches.
 
+`--live-streams` has every viewer also hold its contest's live event stream
+(`GET /api/v1/contests/{id}/events`) open through the replay, as the web app
+does while live updates are on; an admin turns them on first. A stream the
+server ends with `reauth` is opened again at once with a renewed token and the
+`Last-Event-ID` it last heard; one that drops, or that the server refuses, is
+opened again a second later, or after the `Retry-After` of a 503. `off` ends it.
+`--announce-every <SECS>` posts an announcement to every contest at that pace
+through the replay. The summary's `live` counts the streams opened, refused and
+dropped, the `reauth`, `reset` and `off` events, the reopens that lost their
+place, and, per stream, how long each announcement took from its post to its
+`change` event. The page polls keep their pace while a stream is open.
+
 `--time-scale` is real seconds per modeled second (`0` submits as fast as
 `--concurrency` allows). `--max-contestants`, `--max-arrivals` and
 `--unreliable <VERDICT>` cut a smaller run from the same data: the cut keeps the
@@ -349,6 +361,7 @@ src/
 ├── scenarios.rs      # scenario.toml loader and the embedded built-in scenario
 ├── bootstrap.rs      # registry resolution + problem creation
 ├── correctness.rs    # phase 1 runner
+├── live.rs           # workload live event streams + announcement latency
 ├── load.rs           # phase 2 runner (rate limiter + hdrhistogram)
 ├── passthrough.rs    # phase 3 runner (sample-echo + liveness + determinism)
 ├── cleanup.rs        # best-effort delete of created resources
