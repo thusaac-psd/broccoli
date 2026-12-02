@@ -8,7 +8,7 @@ import {
 } from '@broccoli/web-sdk/ui';
 import { formatBytes } from '@broccoli/web-sdk/utils';
 import { ChevronDown, FileCode, FilePlus, Upload, X } from 'lucide-react';
-import { useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 
 import { FieldError } from './FieldError';
 import {
@@ -16,6 +16,7 @@ import {
   renamedTextFiles,
   type TextFile,
   textFiles,
+  textOf,
   withTextFiles,
 } from './text-files';
 import type { FieldProblem } from './types';
@@ -53,25 +54,39 @@ export function TextFilesField({
   const [unreadable, setUnreadable] = useState<string[]>([]);
   // The file open for editing, by its place in the list (a rename keeps it).
   const [open, setOpen] = useState<number | null>(null);
-  const [nameTaken, setNameTaken] = useState<number | null>(null);
+  // A name being typed that another file holds: kept here, unsaved, so the
+  // typing goes on through it, and dropped (the file keeping its name) when
+  // the field is left on it.
+  const [taken, setTaken] = useState<{ index: number; name: string } | null>(
+    null,
+  );
   const id = useId();
+
+  // The files as last rendered: a pick adds to these once its reads end, so
+  // an edit made while they ran is kept.
+  const latest = useRef(files);
+  useEffect(() => {
+    latest.current = files;
+  });
 
   async function pick(picked: File[]) {
     const read = await Promise.allSettled(
       picked.map(async (file) => ({
         filename: file.name,
-        content: await file.text(),
+        content: textOf(new Uint8Array(await file.arrayBuffer())),
       })),
     );
-    setUnreadable(
-      read.flatMap((result, i) =>
-        result.status === 'rejected' ? [picked[i].name] : [],
-      ),
-    );
-    const contents = read.flatMap((result) =>
-      result.status === 'fulfilled' ? [result.value] : [],
-    );
-    if (contents.length > 0) onChange(withTextFiles(files, contents));
+    const contents: TextFile[] = [];
+    const failed: string[] = [];
+    read.forEach((result, i) => {
+      if (result.status === 'fulfilled' && result.value.content !== null) {
+        contents.push({ ...result.value, content: result.value.content });
+      } else {
+        failed.push(picked[i].name);
+      }
+    });
+    setUnreadable(failed);
+    if (contents.length > 0) onChange(withTextFiles(latest.current, contents));
   }
 
   return (
@@ -121,6 +136,7 @@ export function TextFilesField({
                   aria-label={t('config.files.remove', { name: file.filename })}
                   onClick={() => {
                     setOpen(null);
+                    setTaken(null);
                     onChange(files.filter((_, j) => j !== i));
                   }}
                 >
@@ -135,20 +151,19 @@ export function TextFilesField({
                     </Label>
                     <Input
                       id={`${id}-${i}-name`}
-                      value={file.filename}
+                      value={taken?.index === i ? taken.name : file.filename}
                       spellCheck={false}
+                      aria-invalid={taken?.index === i}
                       className="h-8 font-mono text-xs md:text-xs"
                       onChange={(e) => {
-                        const renamed = renamedTextFiles(
-                          files,
-                          i,
-                          e.currentTarget.value,
-                        );
-                        setNameTaken(renamed ? null : i);
+                        const name = e.currentTarget.value;
+                        const renamed = renamedTextFiles(files, i, name);
+                        setTaken(renamed ? null : { index: i, name });
                         if (renamed) onChange(renamed);
                       }}
+                      onBlur={() => setTaken(null)}
                     />
-                    {nameTaken === i && (
+                    {taken?.index === i && (
                       <p role="alert" className="text-xs text-destructive">
                         {t('config.files.nameTaken')}
                       </p>

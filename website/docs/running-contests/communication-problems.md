@@ -26,7 +26,7 @@ Create the problem with the problem type **Communication**, then open its
 | Manager Time Limit and Manager Memory Limit | The manager's own limits, 30 seconds and 512 MiB by default |
 
 The problem's time and memory limits apply to each copy of the contestant's
-program. Files you add under **Additional Files** for a language, such as a
+program. Files you add under **Grader and header files** for a language, such as a
 grader that defines `main`, are compiled together with every contestant's
 submission in that language.
 

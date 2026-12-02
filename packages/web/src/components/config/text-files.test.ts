@@ -6,6 +6,7 @@ import {
   newTextFileName,
   renamedTextFiles,
   textFiles,
+  textOf,
   withTextFiles,
 } from './text-files.ts';
 
@@ -67,4 +68,12 @@ test('a new file takes a name no listed file has', () => {
     ]),
     'untitled-3.txt',
   );
+});
+
+test('a file reads as text only when it is UTF-8 without NUL bytes', () => {
+  const bytes = (s: string) => new TextEncoder().encode(s);
+  assert.equal(textOf(bytes('int main() {}\n')), 'int main() {}\n');
+  assert.equal(textOf(bytes('// 检查器\n')), '// 检查器\n');
+  assert.equal(textOf(new Uint8Array([0x7f, 0x45, 0x4c, 0x46, 0x00])), null);
+  assert.equal(textOf(new Uint8Array([0x61, 0xff, 0x62])), null);
 });
