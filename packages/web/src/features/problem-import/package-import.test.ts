@@ -4,7 +4,6 @@ import { test } from 'node:test';
 import {
   batchLabels,
   clashingLabels,
-  fileSize,
   groupNotes,
   packageMatches,
   packageShelf,
@@ -37,12 +36,6 @@ test('a batch takes the next free labels and clashes are found', () => {
   );
 });
 
-test('sizes read short', () => {
-  assert.equal(fileSize(512), '512 B');
-  assert.equal(fileSize(3.4 * 1024 * 1024), '3.4 MB');
-  assert.equal(fileSize(42 * 1024), '42 KB');
-});
-
 test('notes of one kind group together, in first-seen order', () => {
   const note = (level: 'error' | 'warning', key: string) => ({ level, key });
   const groups = groupNotes([
@@ -70,7 +63,15 @@ test('a long batch sorts into what needs a look, what is ready and what is done'
     'needsLook',
   );
   assert.equal(packageShelf({ kind: 'reviewing' }, true, [], false), 'ready');
-  assert.equal(packageShelf({ kind: 'reviewing' }, true, [], true), 'other');
+  assert.equal(packageShelf({ kind: 'reviewing' }, true, [], true), 'ready');
+  assert.equal(
+    packageShelf({ kind: 'reviewing' }, false, [], true),
+    'needsLook',
+  );
+  assert.equal(
+    packageShelf({ kind: 'unsettled', message: 'x' }, true, [], false),
+    'needsLook',
+  );
   assert.equal(
     packageShelf({ kind: 'importFailed', message: 'x' }, true, [], false),
     'needsLook',

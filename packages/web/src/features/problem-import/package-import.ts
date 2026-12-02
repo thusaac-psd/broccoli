@@ -39,7 +39,9 @@ export type PackageStage =
   | { kind: 'reviewing' }
   | { kind: 'importing' }
   | { kind: 'imported'; problemId: number; warning?: string }
-  | { kind: 'importFailed'; message: string };
+  | { kind: 'importFailed'; message: string }
+  /** An earlier attempt may have created it; a retry could duplicate it. */
+  | { kind: 'unsettled'; message: string };
 
 /** How a reviewed package reads at a glance. */
 export type Readiness = 'blocked' | 'attention' | 'clean';
@@ -91,20 +93,6 @@ export function clashingLabels(
   return clashes;
 }
 
-/** `bytes` as a short size: `512 B`, `3.4 MB`. */
-export function fileSize(bytes: number): string {
-  const units = ['B', 'KB', 'MB', 'GB'];
-  let value = bytes;
-  let unit = 0;
-  while (value >= 1024 && unit < units.length - 1) {
-    value /= 1024;
-    unit += 1;
-  }
-  const shown =
-    unit === 0 || value >= 10 ? Math.round(value) : value.toFixed(1);
-  return `${shown} ${units[unit]}`;
-}
-
 /**
  * Notes of the same kind, in the order their first one came: a package
  * missing three hundred files reads as one row, not three hundred.
@@ -140,12 +128,15 @@ export function packageShelf(
       return 'imported';
     case 'unreadable':
     case 'importFailed':
+    case 'unsettled':
       return 'needsLook';
-    case 'reviewing':
-      if (skipped) return 'other';
-      return readiness(importable ?? false, notes) === 'clean'
-        ? 'ready'
-        : 'needsLook';
+    case 'reviewing': {
+      const state = readiness(importable ?? false, notes);
+      // A package left out stays where its notes put it, so turning it off
+      // under a filter does not hide it.
+      if (skipped && state !== 'blocked') return 'ready';
+      return state === 'clean' ? 'ready' : 'needsLook';
+    }
     case 'uploading':
     case 'importing':
       return 'other';

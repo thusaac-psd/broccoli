@@ -2,8 +2,9 @@ import { useApiClient, useErrorMessage } from '@broccoli/web-sdk/api';
 import { useAuth } from '@broccoli/web-sdk/auth';
 import type { ContestProblem } from '@broccoli/web-sdk/contest';
 import {
-  isAlreadyDone,
+  idempotencyOutcome,
   loadedData,
+  unsettledMessageKey,
   useIdempotentRequest,
   useIsMobile,
   useQueryState,
@@ -14,7 +15,7 @@ import {
   useIdentifierLabel,
   useTranslation,
 } from '@broccoli/web-sdk/i18n';
-import { PROBLEM_CREATE } from '@broccoli/web-sdk/permissions';
+import { CONTEST_MANAGE, PROBLEM_CREATE } from '@broccoli/web-sdk/permissions';
 import {
   Button,
   FileDropZone,
@@ -97,6 +98,18 @@ const FILTER_FROM = 6;
 /** Cards on one page of a long batch. */
 const PAGE_SIZE = 20;
 
+/**
+ * Whether the next import takes this package: included, importable, and
+ * reviewed or failed in a way a retry cannot duplicate.
+ */
+function willImport(e: PackageEntry): boolean {
+  return (
+    !e.skipped &&
+    !!e.preview?.importable &&
+    (e.stage.kind === 'reviewing' || e.stage.kind === 'importFailed')
+  );
+}
+
 /** Where the setter came from: the contest's problems or all problems. */
 function listPath(contestId?: number) {
   return contestId ? `/contests/${contestId}/problems` : '/problems';
@@ -106,7 +119,12 @@ export function ProblemImportView({ contestId }: { contestId?: number }) {
   const { t } = useTranslation();
   const { user } = useAuth();
 
-  if (!user || !user.permissions.includes(PROBLEM_CREATE)) {
+  // Importing into a contest also adds each problem to it.
+  if (
+    !user ||
+    !user.permissions.includes(PROBLEM_CREATE) ||
+    (contestId && !user.permissions.includes(CONTEST_MANAGE))
+  ) {
     return <Unauthorized />;
   }
 
@@ -176,9 +194,11 @@ function ImportWorkspace({ contestId }: { contestId?: number }) {
       return new Set(data.map((p: ContestProblem) => p.label));
     },
   });
-  // Until the contest's labels load, the batch's labels are checked only
-  // against each other; the server refuses a label the contest holds.
-  const loadedLabels = loadedData(useQueryState(contestLabels));
+  // In a contest the page waits for the contest and its labels, so the
+  // batch's labels are picked and checked against the labels it holds.
+  const contestState = useQueryState(contest);
+  const contestLabelsState = useQueryState(contestLabels);
+  const loadedLabels = loadedData(contestLabelsState);
   const usedLabels = useMemo(
     () => loadedLabels ?? new Set<string>(),
     [loadedLabels],
@@ -196,14 +216,21 @@ function ImportWorkspace({ contestId }: { contestId?: number }) {
   const isMobile = useIsMobile();
   const nextId = useRef(1);
   const uploads = useRef<Promise<void>>(Promise.resolve());
+  // The entries as last rendered, for work that runs between renders.
+  const entriesRef = useRef(entries);
+  entriesRef.current = entries;
+  // The latest format request of each package: an answer to an earlier one
+  // is dropped.
+  const formatRequests = useRef(new Map<number, number>());
 
   // A problem's practice rules: the setter's pick, else the contest's own
   // type when it judges practice, else the first that does.
   const contestType =
     chosenContestType ??
-    (contest.data?.contest_type &&
-    practiceTypes?.includes(contest.data.contest_type)
-      ? contest.data.contest_type
+    (contestState.status === 'data' &&
+    contestState.data.contest_type &&
+    practiceTypes?.includes(contestState.data.contest_type)
+      ? contestState.data.contest_type
       : practiceTypes?.[0]);
 
   const update = useCallback(
@@ -216,20 +243,21 @@ function ImportWorkspace({ contestId }: { contestId?: number }) {
     async (entry: PackageEntry) => {
       try {
         const preview = await stagePackage(apiClient, entry.file);
-        setEntries((all) => {
-          const twin = all.find(
-            (e) => e.id !== entry.id && e.preview?.package === preview.package,
-          );
-          if (twin) {
-            toast.info(t('packageImport.duplicate', { file: entry.file.name }));
-            return all.filter((e) => e.id !== entry.id);
-          }
-          return all.map((e) =>
-            e.id === entry.id
-              ? { ...e, preview, stage: { kind: 'reviewing' } }
-              : e,
-          );
-        });
+        // Uploads run one at a time, so the entries read here are current
+        // for every package staged before this one.
+        const twin = entriesRef.current.some(
+          (e) => e.id !== entry.id && e.preview?.package === preview.package,
+        );
+        if (twin) {
+          toast.info(t('packageImport.duplicate', { file: entry.file.name }));
+          setEntries((all) => all.filter((e) => e.id !== entry.id));
+          return;
+        }
+        update(entry.id, (e) => ({
+          ...e,
+          preview,
+          stage: { kind: 'reviewing' },
+        }));
       } catch (error) {
         update(entry.id, (e) => ({
           ...e,
@@ -252,46 +280,54 @@ function ImportWorkspace({ contestId }: { contestId?: number }) {
       );
     }
     if (zips.length === 0) return;
-    setEntries((all) => {
-      const labels = batchLabels(
-        new Set([...usedLabels, ...all.map((e) => e.label)]),
-        zips.length,
-      );
-      const added = zips.map(
-        (file, i): PackageEntry => ({
-          id: nextId.current++,
-          file,
-          stage: { kind: 'uploading' },
-          skipped: false,
-          label: labels[i],
-        }),
-      );
-      // Packages upload one at a time, in the order they were added, so a
-      // large one does not starve the rest of the connection.
-      for (const entry of added) {
-        uploads.current = uploads.current.then(() => upload(entry));
-      }
-      return [...all, ...added];
-    });
+    const labels = batchLabels(
+      new Set([...usedLabels, ...entriesRef.current.map((e) => e.label)]),
+      zips.length,
+    );
+    const added = zips.map(
+      (file, i): PackageEntry => ({
+        id: nextId.current++,
+        file,
+        stage: { kind: 'uploading' },
+        skipped: false,
+        label: labels[i],
+      }),
+    );
+    entriesRef.current = [...entriesRef.current, ...added];
+    setEntries((all) => [...all, ...added]);
+    // Packages upload one at a time, in the order they were added, so a
+    // large one does not starve the rest of the connection.
+    for (const entry of added) {
+      uploads.current = uploads.current.then(() => upload(entry));
+    }
   }
 
   async function changeFormat(entry: PackageEntry, format: PackageFormatRef) {
-    if (!entry.preview) return;
+    if (!entry.preview || entry.stage.kind !== 'reviewing') return;
+    const request = (formatRequests.current.get(entry.id) ?? 0) + 1;
+    formatRequests.current.set(entry.id, request);
     update(entry.id, (e) => ({ ...e, stage: { kind: 'uploading' } }));
+    // Only the latest request's answer lands, and only on a package still
+    // waiting for it.
+    const settle = (change: (e: PackageEntry) => PackageEntry) =>
+      update(entry.id, (e) =>
+        formatRequests.current.get(entry.id) === request &&
+        e.stage.kind === 'uploading'
+          ? change(e)
+          : e,
+      );
     try {
       const preview = await previewPackage(
         apiClient,
         entry.preview.package,
         formatName(format),
       );
-      update(entry.id, (e) => ({
-        ...e,
-        preview,
-        stage: { kind: 'reviewing' },
-      }));
+      settle((e) => ({ ...e, preview, stage: { kind: 'reviewing' } }));
     } catch (error) {
-      toast.error(errorMessage(error, t('packageImport.uploadFailed')));
-      update(entry.id, (e) => ({ ...e, stage: { kind: 'reviewing' } }));
+      if (formatRequests.current.get(entry.id) === request) {
+        toast.error(errorMessage(error, t('packageImport.uploadFailed')));
+      }
+      settle((e) => ({ ...e, stage: { kind: 'reviewing' } }));
     }
   }
 
@@ -320,18 +356,11 @@ function ImportWorkspace({ contestId }: { contestId?: number }) {
   const clashes = contestId
     ? clashingLabels(
         usedLabels,
-        entries
-          .filter((e) => !e.skipped && e.stage.kind !== 'imported')
-          .map((e) => e.label),
+        entries.filter((e) => willImport(e)).map((e) => e.label),
       )
     : new Set<string>();
 
-  const toImport = entries.filter(
-    (e) =>
-      !e.skipped &&
-      e.preview?.importable &&
-      (e.stage.kind === 'reviewing' || e.stage.kind === 'importFailed'),
-  );
+  const toImport = entries.filter(willImport);
   const blocked = entries.filter(
     (e) => e.stage.kind === 'reviewing' && !e.preview?.importable,
   ).length;
@@ -356,7 +385,9 @@ function ImportWorkspace({ contestId }: { contestId?: number }) {
     }
   };
 
-  async function importOne(entry: PackageEntry): Promise<number | undefined> {
+  async function importOne(
+    entry: PackageEntry,
+  ): Promise<{ problemId: number; warning?: string } | undefined> {
     const preview = entry.preview!;
     update(entry.id, (e) => ({ ...e, stage: { kind: 'importing' } }));
     const body = {
@@ -373,28 +404,37 @@ function ImportWorkspace({ contestId }: { contestId?: number }) {
           body,
         }),
     );
-    if (result.error && !isAlreadyDone(result.error)) {
+    const outcome = result.error ? idempotencyOutcome(result.error) : null;
+    if (
+      outcome === 'outcome-unknown' ||
+      (!result.data && (outcome === 'already-done' || !result.error))
+    ) {
+      // An earlier attempt may have created the problem, and a retry would
+      // run under a fresh key and create it again: the package leaves the
+      // import, and the setter checks the problem list.
+      refetchLists();
+      update(entry.id, (e) => ({
+        ...e,
+        stage: { kind: 'unsettled', message: t('packageImport.importUnknown') },
+      }));
+      return undefined;
+    }
+    if (result.error && outcome !== 'already-done') {
+      // A plain failure created nothing, and one still in progress keeps
+      // its key, so a retry is safe in both.
       update(entry.id, (e) => ({
         ...e,
         stage: {
           kind: 'importFailed',
-          message: errorMessage(result.error, t('packageImport.importFailed')),
+          message:
+            outcome === 'in-progress'
+              ? t(unsettledMessageKey('in-progress'))
+              : errorMessage(result.error, t('packageImport.importFailed')),
         },
       }));
       return undefined;
     }
-    if (!result.data) {
-      // An earlier attempt created it, but its id was lost with the
-      // response: it is in the problem list, not here.
-      update(entry.id, (e) => ({
-        ...e,
-        stage: {
-          kind: 'importFailed',
-          message: t('packageImport.importUnknown'),
-        },
-      }));
-      return undefined;
-    }
+    if (!result.data) return undefined;
     const problemId = result.data.id;
     let warning: string | undefined;
     if (contestId) {
@@ -412,26 +452,32 @@ function ImportWorkspace({ contestId }: { contestId?: number }) {
       ...e,
       stage: { kind: 'imported', problemId, warning },
     }));
-    return problemId;
+    return { problemId, warning };
   }
 
-  async function importAll() {
+  async function importAll(queued: PackageEntry[] = toImport) {
     setImporting(true);
-    const queued = [...toImport];
-    const imported: number[] = [];
+    const imported: { problemId: number; warning?: string }[] = [];
     try {
       for (const entry of queued) {
-        const id = await importOne(entry);
-        if (id !== undefined) imported.push(id);
+        const done = await importOne(entry);
+        if (done) imported.push(done);
       }
     } finally {
       setImporting(false);
       refetchLists();
     }
     const failed = queued.length - imported.length;
-    if (imported.length === 1 && failed === 0 && entries.length === 1) {
+    // A lone package opens its editor, unless it came with a warning the
+    // setter must read here first.
+    if (
+      imported.length === 1 &&
+      failed === 0 &&
+      entries.length === 1 &&
+      !imported[0].warning
+    ) {
       toast.success(t('packageImport.importedOne'));
-      navigate(`/problems/${imported[0]}?tab=edit`);
+      navigate(`/problems/${imported[0].problemId}?tab=edit`);
       return;
     }
     if (failed === 0) {
@@ -447,6 +493,17 @@ function ImportWorkspace({ contestId }: { contestId?: number }) {
 
   if (formats.status === 'loading') return <QueryLoading />;
   if (formats.status === 'error') return <QueryErrorState state={formats} />;
+  if (contestId) {
+    if (
+      contestState.status === 'loading' ||
+      contestLabelsState.status === 'loading'
+    )
+      return <QueryLoading />;
+    if (contestState.status === 'error')
+      return <QueryErrorState state={contestState} />;
+    if (contestLabelsState.status === 'error')
+      return <QueryErrorState state={contestLabelsState} />;
+  }
   const formatList = formats.status === 'data' ? formats.data : [];
   if (formatList.length === 0) {
     return (
@@ -485,15 +542,23 @@ function ImportWorkspace({ contestId }: { contestId?: number }) {
   // that needs a look, else the first.
   const selected =
     entries.find((e) => e.id === selectedId) ??
-    entries.find((e) => shelfOf(e) === 'needsLook') ??
-    entries[0];
+    shown.find((e) => shelfOf(e) === 'needsLook') ??
+    shown[0];
   const select = (id: number) => {
     // A newly opened package starts on its overview, where its warnings are.
     if (id !== selected?.id) setDetailTab('overview');
     setSelectedId(id);
     if (isMobile) setSheetOpen(true);
   };
+  // A package that could not be read is read again; one whose import
+  // failed is imported again, as it was read.
   const retry = (entry: PackageEntry) => {
+    if (entry.stage.kind === 'importFailed') {
+      if (willImport(entry) && contestType && !importing && !busy) {
+        void importAll([entry]);
+      }
+      return;
+    }
     update(entry.id, (e) => ({ ...e, stage: { kind: 'uploading' } }));
     uploads.current = uploads.current.then(() => upload(entry));
   };
@@ -676,7 +741,12 @@ function ImportWorkspace({ contestId }: { contestId?: number }) {
               </Button>
             </div>
           ) : (
-            <PaginatedList items={shown} pageSize={PAGE_SIZE}>
+            <PaginatedList
+              // A new search or filter starts on its first page.
+              key={`${shelf}\n${query}`}
+              items={shown}
+              pageSize={PAGE_SIZE}
+            >
               {(page) => (
                 <PackageTable
                   entries={page}

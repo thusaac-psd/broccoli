@@ -302,3 +302,102 @@ test('a long round stays readable', async ({ page }) => {
     page.getByRole('button', { name: 'Show Problem 7' }),
   ).toBeVisible();
 });
+
+// An import whose outcome is unknown may have created the problem: the
+// package leaves the import, so no second click can create it again.
+test('an import of unknown outcome is not offered again', async ({ page }) => {
+  await mockApi(page, 'admin', { translations: TRANSLATIONS });
+  await serveImports(page);
+  const keys: string[] = [];
+  await page.route(/\/api\/v1\/problem-packages\/a+\/import$/, (route) => {
+    keys.push(route.request().headers()['idempotency-key']);
+    return route.fulfill({
+      status: 409,
+      json: { code: 'IDEMPOTENCY_OUTCOME_UNKNOWN', message: 'unknown' },
+    });
+  });
+
+  await page.goto('/problems/import');
+  await page
+    .getByRole('button', { name: 'Add problem packages' })
+    .locator('input[type=file]')
+    .setInputFiles([zip('sum.zip')]);
+  await page.getByRole('button', { name: 'Import 1 problem' }).click();
+  const sum = await openPackage(page, 'Sum of Two');
+  await expect(
+    sum.getByText('An earlier attempt may have created it.', { exact: false }),
+  ).toBeVisible();
+  await closePackage(page);
+  await expect(
+    page.getByRole('button', { name: 'Import', exact: true }),
+  ).toBeDisabled();
+  expect(keys).toHaveLength(1);
+});
+
+// A failed import is tried again as it was read, without reading the
+// package again.
+test('a failed import is retried as it was', async ({ page }) => {
+  await mockApi(page, 'admin', { translations: TRANSLATIONS });
+  await serveImports(page);
+  let stages = 0;
+  page.on('request', (r) => {
+    if (r.method() === 'POST' && /\/problem-packages$/.test(r.url()))
+      stages += 1;
+  });
+  const bodies: unknown[] = [];
+  await page.route(/\/api\/v1\/problem-packages\/a+\/import$/, (route) => {
+    bodies.push(route.request().postDataJSON());
+    return bodies.length === 1
+      ? route.fulfill({
+          status: 422,
+          json: { code: 'VALIDATION_ERROR', message: 'Refused' },
+        })
+      : route.fulfill({ status: 201, json: { id: 42, title: 'Sum of Two' } });
+  });
+
+  await page.goto('/problems/import');
+  await page
+    .getByRole('button', { name: 'Add problem packages' })
+    .locator('input[type=file]')
+    .setInputFiles([zip('sum.zip'), zip('broken.zip')]);
+  await expect(page.getByRole('status').last()).toHaveText(
+    "1 ready, 1 can't import",
+  );
+  await page.getByRole('button', { name: 'Import 1 problem' }).click();
+  const sum = await openPackage(page, 'Sum of Two');
+  await sum.getByRole('button', { name: 'Try again' }).click();
+  await expect(sum.getByRole('link', { name: 'Open editor' })).toBeVisible();
+  expect(stages).toBe(2);
+  expect(bodies).toHaveLength(2);
+  expect(bodies[1]).toEqual(bodies[0]);
+});
+
+// Importing one package into a contest stays on the page when adding it to
+// the contest failed, so the setter reads why.
+test('a problem that could not join the contest says so', async ({ page }) => {
+  await mockApi(page, 'admin', { translations: TRANSLATIONS });
+  await serveImports(page);
+  await page.route(/\/api\/v1\/contests\/1\/problems$/, (route) =>
+    route.request().method() === 'POST'
+      ? route.fulfill({
+          status: 409,
+          json: { code: 'CONFLICT', message: 'Label taken' },
+        })
+      : route.fallback(),
+  );
+
+  await page.goto('/contests/1/problems/import');
+  await page
+    .getByRole('button', { name: 'Add problem packages' })
+    .locator('input[type=file]')
+    .setInputFiles([zip('sum.zip')]);
+  // The contest holds A, B and C, so the package takes D.
+  await expect(
+    page.getByRole('textbox', { name: 'Label for Sum of Two' }),
+  ).toHaveValue('D');
+  await page.getByRole('button', { name: 'Import 1 problem' }).click();
+  await expect(page).toHaveURL(/\/contests\/1\/problems\/import$/);
+  const sum = await openPackage(page, 'Sum of Two');
+  await expect(sum.getByRole('link', { name: 'Open editor' })).toBeVisible();
+  await expect(sum.getByText(/contest/i).first()).toBeVisible();
+});
