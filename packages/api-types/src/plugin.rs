@@ -388,6 +388,10 @@ pub struct IncompatibleConfig {
     /// scope.
     #[schema(example = "A")]
     pub label: Option<String>,
+    /// The title of the contest the config belongs to, at the contest and
+    /// contest problem scopes.
+    #[schema(example = "Spring Cup")]
+    pub contest_title: Option<String>,
     #[schema(example = "contest")]
     pub namespace: String,
     /// The namespace's JSON schema as this server knows it, which names the
@@ -404,7 +408,7 @@ pub struct IncompatibleConfig {
 impl IncompatibleConfig {
     /// The issue of the config stored at `scope` and `ref_id`, with the ids
     /// `ref_id` names, named by `json_schema` (see [`Self::json_schema`]).
-    /// The label is the server's to fill in.
+    /// The label and the contest title are the server's to fill in.
     pub fn new(
         plugin_id: String,
         scope: broccoli_types::manifest::ConfigScope,
@@ -431,6 +435,7 @@ impl IncompatibleConfig {
             contest_id,
             problem_id,
             label: None,
+            contest_title: None,
             namespace,
             json_schema,
             errors,

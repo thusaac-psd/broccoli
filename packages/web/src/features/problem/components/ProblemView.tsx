@@ -43,8 +43,8 @@ import { SubmitClosureNotice } from '@/features/contest/components/PluginOutageN
 import { useContestInfo } from '@/features/contest/hooks/use-contest-info';
 import { useContestProblems } from '@/features/contest/hooks/use-contest-problems';
 import { useProblemLanguages } from '@/features/problem/hooks/use-supported-languages';
-import { useRestoreSubmissionScroll } from '@/features/submission/hooks/use-submission-navigation';
 import { submitInFlight } from '@/features/submission/hooks/submission-entries';
+import { useRestoreSubmissionScroll } from '@/features/submission/hooks/use-submission-navigation';
 import { useSubmissions } from '@/features/submission/hooks/use-submissions';
 
 import { fetchProblem, fetchSampleCase } from '../api/problem-scope';
