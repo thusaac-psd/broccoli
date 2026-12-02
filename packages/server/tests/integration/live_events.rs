@@ -244,6 +244,39 @@ async fn a_page_naming_an_event_the_stream_does_not_hold_reads_everything_again(
     // Past the stream's end, as after Redis came back empty.
     let mut ahead = Stream::open(&c.app, c.id, &c.alice, Some("99999999999999-0")).await;
     assert_eq!(ahead.expect("ready").await.data["reset"], true);
+    // The id it named is forgotten: what is published next is heard.
+    announce(&c, "After").await;
+    ahead.expect("change").await;
+}
+
+#[tokio::test]
+async fn a_page_that_heard_nothing_reconnects_from_where_its_stream_opened() {
+    let c = live_contest().await;
+    announce(&c, "Before").await;
+    let mut first = Stream::open(&c.app, c.id, &c.alice, None).await;
+    let ready = first.expect("ready").await;
+    assert_eq!(ready.data["reset"], true);
+    let opened_at = ready.id.expect("ready names where the stream stands");
+    drop(first);
+
+    let mut back = Stream::open(&c.app, c.id, &c.alice, Some(&opened_at)).await;
+    let ready = back.expect("ready").await;
+    assert_eq!(ready.data["reset"], false);
+    assert_eq!(ready.id.as_deref(), Some(opened_at.as_str()));
+}
+
+#[tokio::test]
+async fn turning_live_updates_off_and_straight_back_on_serves_again() {
+    let c = live_contest().await;
+    switch(&c.app, &c.admin, false).await;
+    switch(&c.app, &c.admin, true).await;
+    tokio::time::timeout(Duration::from_secs(30), c.app.state.live.serving())
+        .await
+        .expect("the server serves live updates again");
+    let mut alice = Stream::open(&c.app, c.id, &c.alice, None).await;
+    alice.expect("ready").await;
+    announce(&c, "Back").await;
+    alice.expect("change").await;
 }
 
 #[tokio::test]

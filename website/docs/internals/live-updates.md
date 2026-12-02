@@ -42,9 +42,10 @@ every replica. The Redis entry id is the SSE `id`.
 
 A page that reconnects sends `Last-Event-ID` and is replayed what it missed,
 up to 1,000 events. When those are gone (trimmed, or Redis came back empty)
-the page is told `ready {reset: true}` and reads everything again. A server
-whose reader falls behind or loses Redis sends its streams `reset` the same
-way.
+the page is told `ready {reset: true}` and reads everything again. A stream that falls behind its server's buffer is sent `reset` the same way.
+A server that cannot read Redis ends its streams, and answers new ones
+`503 QUEUE_UNAVAILABLE` until it can, so its pages poll at their usual paces
+meanwhile.
 
 Identical events from one server within 250 ms are coalesced, and the last of
 a burst is always sent, so a board announced after every judgement costs a
@@ -58,8 +59,16 @@ few events per burst.
 - It ends with `reauth` when the access token that opened it expires; the
   page reconnects with a fresh token at a random moment within 2 seconds.
 - It ends with `off` when an admin turns live updates off.
-- A contest the viewer may not read answers 404, and the page never asks
-  again.
+- It ends with `reauth` too when the server shuts down, so its pages move to
+  another server at once.
+- A contest the viewer may not read answers 404, and the page does not ask
+  again while it stays shown.
+
+The page counts a stream silent for 45 seconds as dead and asks again. A tab
+in the background holds no stream: it closes it when hidden and reconnects,
+replaying what it missed, when shown again. So a contestant with many tabs
+open holds one or two connections, not one per tab, which matters over
+HTTP/1.1, where a browser opens at most six connections to one server.
 
 The response sets `Cache-Control: no-cache, no-transform` and
 `X-Accel-Buffering: no`, which nginx honours as `proxy_buffering off` for this
@@ -75,4 +84,5 @@ on or off on the System Health page, or with
 `platform_setting.live_updates` and applies to every server: each rereads it
 every 5 seconds. While off, nothing is published, the stream route answers
 `503 LIVE_UPDATES_OFF` with `Retry-After: 600`, and pages poll at their usual
-paces. Turning it off ends every open stream within 5 seconds.
+paces. Turning it off ends every open stream on the server that took the
+change at once, and on the others within about 10 seconds.

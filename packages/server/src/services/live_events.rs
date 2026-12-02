@@ -33,8 +33,9 @@
 //! Live updates are off until an admin turns them on (`platform_setting`,
 //! `live_updates`), fleet-wide and at runtime. While they are off nothing is
 //! published, the stream route answers `LIVE_UPDATES_OFF`, and pages poll at
-//! their usual paces. Turning them off ends every open stream within
-//! [`SETTING_REFRESH`].
+//! their usual paces. Turning them off ends the open streams of the server
+//! that took the change at once, and of the others once their readers see
+//! it (within about two [`SETTING_REFRESH`]s).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -164,6 +165,12 @@ pub enum Signal {
     Reset,
     /// The switch was turned off: every stream ends.
     Off,
+    /// This server cannot read the stream: every stream on it ends, so its
+    /// pages poll at their usual paces and ask again.
+    Down,
+    /// This server is shutting down: every stream on it ends, and its pages
+    /// reconnect (to another server) at once.
+    ShuttingDown,
 }
 
 /// A stream entry id, ordered as Redis orders them.
@@ -177,6 +184,10 @@ impl EntryId {
     /// Parses `<ms>-<seq>`, the form Redis writes and a page echoes back.
     pub fn parse(id: &str) -> Option<Self> {
         let (ms, seq) = id.trim().split_once('-')?;
+        let digits = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+        if !digits(ms) || !digits(seq) {
+            return None;
+        }
         Some(Self {
             ms: ms.parse().ok()?,
             seq: seq.parse().ok()?,
@@ -280,6 +291,32 @@ impl LiveEvents {
         }
     }
 
+    /// End every stream on this server, as it shuts down: its pages
+    /// reconnect to another.
+    pub fn shut_down(&self) {
+        self.0.attached.send_replace(false);
+        let _ = self.0.tx.send(Signal::ShuttingDown);
+    }
+
+    /// Where the stream ends now: the id of its last event (`0-0` while it
+    /// is empty), or `None` when Redis does not answer.
+    pub async fn last_id(&self) -> Option<EntryId> {
+        let publisher = self.0.publisher.as_ref()?;
+        let key = &self.0.key;
+        let bounds: Option<String> = publisher
+            .run(|mut c| async move {
+                redis::cmd("EVAL")
+                    .arg(FIRST_AND_LAST)
+                    .arg(1)
+                    .arg(key)
+                    .query_async(&mut c)
+                    .await
+            })
+            .await
+            .ok()?;
+        parse_bounds(bounds.as_deref()).map(|(_, last)| last)
+    }
+
     /// Resolves once this server serves live updates ([`Self::is_on`]).
     pub async fn serving(&self) {
         let mut attached = self.0.attached.subscribe();
@@ -304,7 +341,9 @@ impl LiveEvents {
     /// within [`COALESCE`] waits for the gap to end. A failure is logged and
     /// dropped; pages still poll (see the module docs).
     pub fn publish(&self, event: LiveEvent) {
-        if !self.is_on() {
+        // The switch alone decides: a page on another server hears this
+        // even while this server's own reader is catching up.
+        if !self.switched_on() {
             return;
         }
         let wait = match self.admit(&event) {
@@ -317,7 +356,7 @@ impl LiveEvents {
             if let Some(wait) = wait {
                 tokio::time::sleep(wait).await;
                 this.sent_later(&event);
-                if !this.is_on() {
+                if !this.switched_on() {
                     return;
                 }
             }
@@ -592,6 +631,11 @@ pub async fn run(live: LiveEvents, db: common::db::DatabaseConnection) {
             }
             continue;
         }
+        // Turned off and on again before this loop saw it off: the streams
+        // were ended, so attach afresh.
+        if cursor.is_some() && !*live.0.attached.borrow() {
+            cursor = None;
+        }
         let key = &key;
         let step: Result<(), redis::RedisError> = async {
             let Some(from) = cursor else {
@@ -661,13 +705,13 @@ pub async fn run(live: LiveEvents, db: common::db::DatabaseConnection) {
                 failures += 1;
                 if failures == 1 {
                     tracing::warn!(%error, "Could not read live events; pages poll until it is back");
-                    // Pages read everything now, and again once the reader
-                    // is back, for what was published meanwhile.
-                    let _ = live.0.tx.send(Signal::Reset);
                 }
+                // The streams end, so their pages poll at their usual paces
+                // until this server can read again.
                 cursor = None;
                 lost = true;
                 live.0.attached.send_replace(false);
+                let _ = live.0.tx.send(Signal::Down);
                 let wait = Duration::from_millis(500 * 2u64.pow(failures.min(6)));
                 tokio::time::sleep(wait.min(Duration::from_secs(30))).await;
             }

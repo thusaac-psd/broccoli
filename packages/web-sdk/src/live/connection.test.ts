@@ -62,6 +62,9 @@ function harness() {
   const answers: (() => Response | Promise<Response>)[] = [];
   const sleeps: number[] = [];
   let wake: (() => void) | null = null;
+  let breakSilence: (() => void) | null = null;
+  let shown = true;
+  const visibilityListeners = new Set<() => void>();
   const connection = new LiveConnection('http://x/api/v1/contests/4/events', {
     fetch: async (url, init) => {
       opened.push({ url, init });
@@ -76,6 +79,18 @@ function harness() {
       });
     },
     random: () => 0,
+    silence: (_ms, signal) =>
+      new Promise<void>((resolve) => {
+        breakSilence = resolve;
+        signal.addEventListener('abort', () => resolve());
+      }),
+    visibility: {
+      shown: () => shown,
+      onChange: (listener) => {
+        visibilityListeners.add(listener);
+        return () => visibilityListeners.delete(listener);
+      },
+    },
   });
   return {
     connection,
@@ -83,6 +98,12 @@ function harness() {
     answers,
     sleeps,
     wake: () => wake?.(),
+    /** The open stream has been silent too long. */
+    silent: () => breakSilence?.(),
+    show: (value: boolean) => {
+      shown = value;
+      visibilityListeners.forEach((listener) => listener());
+    },
   };
 }
 
@@ -245,4 +266,54 @@ test('a change waits at least the least delay, so a cached read has turned over'
   );
   t.call(undefined);
   assert.deepEqual(waits, [3_000]);
+});
+
+test('a stream silent past its heartbeats is counted dead and asked for again', async () => {
+  const h = harness();
+  const first = streamResponse();
+  h.answers.push(() => first.response);
+  h.connection.subscribe('contest', () => {});
+  await settle();
+  first.send('ready', { reset: false }, '3-0');
+  await settle();
+  assert.equal(h.connection.getState(), 'live');
+  h.silent();
+  await settle();
+  assert.equal(h.connection.getState(), 'polling');
+  // It was serving, so it asks again after the first wait, not a longer one.
+  assert.deepEqual(h.sleeps, [2_000]);
+  h.wake();
+  await settle();
+  const headers = h.opened[1]?.init.headers as Record<string, string>;
+  // `ready` named where the stream stood.
+  assert.equal(headers['Last-Event-ID'], '3-0');
+});
+
+test('a hidden page holds no stream, and asks again once shown', async () => {
+  const h = harness();
+  const first = streamResponse();
+  h.answers.push(() => first.response);
+  h.connection.subscribe('contest', () => {});
+  await settle();
+  first.send('ready', { reset: false }, '5-0');
+  await settle();
+  h.show(false);
+  assert.equal(h.connection.getState(), 'polling');
+  assert.equal(h.opened[0]?.init.signal?.aborted, true);
+  h.show(true);
+  await settle();
+  assert.equal(h.opened.length, 2);
+  const headers = h.opened[1]?.init.headers as Record<string, string>;
+  assert.equal(headers['Last-Event-ID'], '5-0');
+});
+
+test('a page hidden when it subscribes opens nothing until shown', async () => {
+  const h = harness();
+  h.show(false);
+  h.connection.subscribe('contest', () => {});
+  await settle();
+  assert.equal(h.opened.length, 0);
+  h.show(true);
+  await settle();
+  assert.equal(h.opened.length, 1);
 });

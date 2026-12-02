@@ -94,7 +94,9 @@ pub async fn stream_contest_events(
     let listener = Listener {
         contest_id,
         user_id: auth_user.user_id,
-        staff: perm::is_staff(&auth_user.permissions),
+        // Staff hear what only staff may read: private clarification
+        // threads, which only a contest manager reads.
+        staff: auth_user.has_permission(perm::CONTEST_MANAGE),
     };
     // The stream lasts as long as the token that opened it: a role or a
     // contest it no longer may see takes effect at the next reconnect, as
@@ -113,12 +115,19 @@ pub async fn stream_contest_events(
         None => None,
     };
     let reset = replayed.is_none();
-    let sent_through = replayed
-        .as_ref()
-        .and_then(|events| events.last().map(|d| d.id))
-        .or(last_heard);
+    // Where the page stands once the opening is sent: after what was
+    // replayed, or (reading everything again) at the stream's end. Sent
+    // with `ready`, so a page that hears nothing more reconnects from here.
+    let sent_through = match &replayed {
+        Some(events) => events.last().map(|d| d.id).or(last_heard),
+        None => state.live.last_id().await,
+    };
+    let mut ready = json_event("ready", &LiveReady { reset });
+    if let Some(id) = sent_through {
+        ready = ready.id(id.to_string());
+    }
 
-    let opening = std::iter::once(json_event("ready", &LiveReady { reset })).chain(
+    let opening = std::iter::once(ready).chain(
         replayed
             .iter()
             .flatten()
@@ -188,11 +197,19 @@ impl LiveStream {
                     // This stream fell behind the server's buffer, or the
                     // server may have missed events: read everything again.
                     Ok(Signal::Reset) | Err(RecvError::Lagged(_)) => {
+                        self.sent_through = None;
                         Event::default().event("reset").data("{}")
                     }
                     Ok(Signal::Off) | Err(RecvError::Closed) => {
                         self.ended = true;
                         Event::default().event("off").data("{}")
+                    }
+                    // The page reconnects with backoff, and polls meanwhile.
+                    Ok(Signal::Down) => return None,
+                    // The page reconnects at once, to another server.
+                    Ok(Signal::ShuttingDown) => {
+                        self.ended = true;
+                        Event::default().event("reauth").data("{}")
                     }
                 },
             };

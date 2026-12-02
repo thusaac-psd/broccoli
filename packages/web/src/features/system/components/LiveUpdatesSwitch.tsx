@@ -3,6 +3,7 @@ import { loadedData, useQueryState } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { QueryErrorState } from '@broccoli/web-sdk/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
 import { toast } from 'sonner';
 
 import { SwitchField } from '@/features/admin/components/SwitchField';
@@ -37,11 +38,13 @@ export function LiveUpdatesSwitch() {
   const queryClient = useQueryClient();
   const status = useQueryState(useLiveUpdatesStatus());
   const on = loadedData(status)?.on;
+  const [saving, setSaving] = useState(false);
 
   const setOn = async (on: boolean) => {
-    const { error } = await apiClient.PUT('/admin/settings/live-updates', {
-      body: { on },
-    });
+    setSaving(true);
+    const { error } = await apiClient
+      .PUT('/admin/settings/live-updates', { body: { on } })
+      .finally(() => setSaving(false));
     if (error) {
       toast.error(errorMessage(error, t('system.liveUpdates.saveFailed')));
       return;
@@ -58,7 +61,7 @@ export function LiveUpdatesSwitch() {
       label={t('system.liveUpdates.label')}
       description={t('system.liveUpdates.description')}
       checked={on === true}
-      disabled={on === undefined}
+      disabled={on === undefined || saving}
       onCheckedChange={(next) => void setOn(next)}
     />
   );

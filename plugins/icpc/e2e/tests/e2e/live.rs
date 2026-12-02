@@ -6,8 +6,9 @@ use serde_json::{Value, json};
 
 use crate::common::E2eTestApp;
 
-/// The topics of the `change` events on `response`, until `topic` arrives.
-async fn hear(response: &mut reqwest::Response, topic: &str) -> Vec<String> {
+/// The topics of the `change` events on `response`, until every one of
+/// `topics` has arrived, in whatever order.
+async fn hear(response: &mut reqwest::Response, topics: &[&str]) -> Vec<String> {
     let mut heard = Vec::new();
     let mut buffer = String::new();
     tokio::time::timeout(Duration::from_secs(60), async {
@@ -22,8 +23,8 @@ async fn hear(response: &mut reqwest::Response, topic: &str) -> Vec<String> {
                 }
                 let data: Value = serde_json::from_str(data).unwrap();
                 let heard_topic = data["topic"].as_str().unwrap().to_string();
-                heard.push(heard_topic.clone());
-                if heard_topic == topic {
+                heard.push(heard_topic);
+                if topics.iter().all(|t| heard.iter().any(|h| h == t)) {
                     return;
                 }
             }
@@ -32,12 +33,12 @@ async fn hear(response: &mut reqwest::Response, topic: &str) -> Vec<String> {
         }
     })
     .await
-    .unwrap_or_else(|_| panic!("{topic} is heard; heard only {heard:?}"));
+    .unwrap_or_else(|_| panic!("{topics:?} are heard; heard only {heard:?}"));
     heard
 }
 
 /// Every contestant's page hears that the board changed once a result is
-/// in, after its author hears of the result itself.
+/// in, and its author also hears of the result itself.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_result_tells_every_page_of_the_contest_that_its_board_changed() {
     let app = E2eTestApp::start(crate::common::stack()).await;
@@ -81,14 +82,10 @@ async fn a_result_tells_every_page_of_the_contest_that_its_board_changed() {
         app.create_contest_submission(contest, problem, &admin, "cpp", "int main( {")
             .await;
         let board = format!("{contest_type}.board");
-        let by_author = hear(&mut author, &board).await;
-        assert!(
-            by_author.contains(&"submission".to_string()),
-            "{by_author:?}"
-        );
+        hear(&mut author, &[&board, "submission"]).await;
         // Someone else's result: the watcher hears of the board, never of
         // the submission.
-        let by_other = hear(&mut other, &board).await;
+        let by_other = hear(&mut other, &[&board]).await;
         assert_eq!(by_other, vec![board.clone()]);
     }
 }

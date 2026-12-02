@@ -1,5 +1,11 @@
 import { type QueryKey, useQueryClient } from '@tanstack/react-query';
-import { use, useEffect, useRef, useSyncExternalStore } from 'react';
+import {
+  use,
+  useCallback,
+  useEffect,
+  useRef,
+  useSyncExternalStore,
+} from 'react';
 
 import { ApiClientContext } from '../api/api-client-context.ts';
 import { sleep, untilVisible } from '../utils/backoff.ts';
@@ -90,8 +96,12 @@ export function useLiveTopic(
     };
   }, [connection, topic, spreadMs, minIntervalMs, minDelayMs]);
 
+  const subscribeState = useCallback(
+    (listener: () => void) => connection?.onState(listener) ?? (() => {}),
+    [connection],
+  );
   const state = useSyncExternalStore<LiveState>(
-    (listener) => connection?.onState(listener) ?? (() => {}),
+    subscribeState,
     () => connection?.getState() ?? 'polling',
     () => 'polling',
   );

@@ -180,14 +180,15 @@ pub fn api_token_status(input: String) -> FnResult<String> {
     run_api_handler(&input, api::handle_token_status)
 }
 
-#[cfg(target_arch = "wasm32")]
 /// Tells the contest's pages, after each result, that the board may have
 /// changed (`ioi.board`).
+#[cfg(target_arch = "wasm32")]
 #[plugin_fn]
 pub fn announce_board(input: String) -> FnResult<String> {
     Ok(Host::new().live.announce_after_judging(&input, "board")?)
 }
 
+#[cfg(target_arch = "wasm32")]
 #[plugin_fn]
 pub fn api_scoreboard(input: String) -> FnResult<String> {
     run_api_handler(&input, api::handle_scoreboard)

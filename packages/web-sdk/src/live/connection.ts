@@ -10,6 +10,14 @@ import { nextPollDelay } from '../hooks/poll.ts';
 /** The first wait before asking for a stream again after it failed. */
 export const LIVE_RETRY_MS = 2_000;
 
+/**
+ * How long a stream may send nothing before the page counts it dead and
+ * asks again: the server sends a comment every 15 seconds, so silence this
+ * long means a connection lost without a close (a host gone, a NAT that
+ * forgot it).
+ */
+export const LIVE_IDLE_MS = 45_000;
+
 /** A stream event as the server sends it. */
 export interface LiveFrame {
   event: string;
@@ -64,6 +72,39 @@ export interface LiveConnectionDeps {
   fetch: (url: string, init: RequestInit) => Promise<Response>;
   sleep: (ms: number, signal: AbortSignal) => Promise<void>;
   random?: () => number;
+  /**
+   * Resolves once a stream has been silent `ms` long, unless `signal`
+   * aborts first (`sleep` by default).
+   */
+  silence?: (ms: number, signal: AbortSignal) => Promise<void>;
+  /**
+   * Whether the page is shown, and hearing when that changes (the
+   * document's visibility by default, always shown without a document). A
+   * hidden page holds no stream, so a browser's few connections per server
+   * are not all taken by tabs in the background.
+   */
+  visibility?: Visibility;
+}
+
+/** Whether the page is shown, and when that changes. */
+export interface Visibility {
+  shown: () => boolean;
+  /** Hear every change; returns the unsubscribe. */
+  onChange: (listener: () => void) => () => void;
+}
+
+/** The document's visibility, or always shown where there is none. */
+export function documentVisibility(): Visibility {
+  if (typeof document === 'undefined') {
+    return { shown: () => true, onChange: () => () => {} };
+  }
+  return {
+    shown: () => document.visibilityState !== 'hidden',
+    onChange: (listener) => {
+      document.addEventListener('visibilitychange', listener);
+      return () => document.removeEventListener('visibilitychange', listener);
+    },
+  };
 }
 
 /** Hears every change of one topic (`subject` when the event names one). */
@@ -79,7 +120,12 @@ export class LiveConnection {
   private state: LiveState = 'polling';
   private lastEventId: string | null = null;
   private controller: AbortController | null = null;
+  /** Whether the current connection reached `ready`. */
+  private heardReady = false;
+  private stopWatchingVisibility: (() => void) | null = null;
   private readonly random: () => number;
+  private readonly silence: (ms: number, signal: AbortSignal) => Promise<void>;
+  private readonly visibility: Visibility;
   private readonly url: string;
   private readonly deps: LiveConnectionDeps;
 
@@ -87,6 +133,8 @@ export class LiveConnection {
     this.url = url;
     this.deps = deps;
     this.random = deps.random ?? Math.random;
+    this.silence = deps.silence ?? deps.sleep;
+    this.visibility = deps.visibility ?? documentVisibility();
   }
 
   /** Whether views of this contest hear of changes now. */
@@ -104,8 +152,8 @@ export class LiveConnection {
 
   /**
    * Hear every change of `topic`, and every `reset` (read everything
-   * again). The stream starts with the first listener and stops with the
-   * last. Returns the unsubscribe.
+   * again). The stream runs while anyone listens and the page is shown.
+   * Returns the unsubscribe.
    */
   subscribe(topic: string, listener: TopicListener): () => void {
     let set = this.listeners.get(topic);
@@ -114,13 +162,29 @@ export class LiveConnection {
       this.listeners.set(topic, set);
     }
     set.add(listener);
-    if (!this.controller) this.start();
+    if (!this.stopWatchingVisibility) {
+      this.stopWatchingVisibility = this.visibility.onChange(() =>
+        this.follow(),
+      );
+    }
+    this.follow();
     return () => {
       const current = this.listeners.get(topic);
       current?.delete(listener);
       if (current?.size === 0) this.listeners.delete(topic);
-      if (this.listeners.size === 0) this.stop();
+      if (this.listeners.size === 0) {
+        this.stopWatchingVisibility?.();
+        this.stopWatchingVisibility = null;
+      }
+      this.follow();
     };
+  }
+
+  /** Run the stream while anyone listens and the page is shown. */
+  private follow(): void {
+    const wanted = this.listeners.size > 0 && this.visibility.shown();
+    if (wanted && !this.controller) this.start();
+    if (!wanted && this.controller) this.stop();
   }
 
   private start(): void {
@@ -166,9 +230,12 @@ export class LiveConnection {
         );
         if (signal.aborted) return;
       }
+      this.heardReady = false;
       const outcome = await this.connectOnce(signal);
       if (signal.aborted) return;
       this.setState('polling');
+      // A connection that was serving counts no failure before it.
+      if (this.heardReady) failures = 0;
       switch (outcome.kind) {
         case 'reauth':
           // The token that opened it expired: reconnect with a fresh one,
@@ -217,7 +284,23 @@ export class LiveConnection {
     let buffer = '';
     try {
       for (;;) {
-        const { value, done } = await reader.read();
+        const quiet = new AbortController();
+        const abortQuiet = () => quiet.abort();
+        signal.addEventListener('abort', abortQuiet);
+        const read = await Promise.race([
+          reader.read(),
+          this.silence(LIVE_IDLE_MS, quiet.signal).then(
+            () => 'silent' as const,
+          ),
+        ]).finally(() => {
+          quiet.abort();
+          signal.removeEventListener('abort', abortQuiet);
+        });
+        if (read === 'silent') {
+          if (signal.aborted) break;
+          return { kind: 'failed', error: null, final: false };
+        }
+        const { value, done } = read;
         if (done) break;
         buffer += decoder.decode(value, { stream: true });
         const { frames, rest } = parseFrames(buffer);
@@ -246,6 +329,8 @@ export class LiveConnection {
     | null {
     switch (frame.event) {
       case 'ready': {
+        if (frame.id) this.lastEventId = frame.id;
+        this.heardReady = true;
         this.setState('live');
         if (parseJson(frame.data)?.reset === true) this.notifyAll();
         return null;

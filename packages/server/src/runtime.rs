@@ -421,7 +421,8 @@ impl ServerRuntime {
     }
 
     pub async fn serve(mut self) -> anyhow::Result<()> {
-        let serve_result = serve_with_shutdown(self.listener, self.app)
+        let live = self.state.live.clone();
+        let serve_result = serve_with_shutdown(self.listener, self.app, move || live.shut_down())
             .await
             .with_context(|| format!("Server runtime error at http://{}", self.addr));
         self.dispatcher.shutdown().await;
