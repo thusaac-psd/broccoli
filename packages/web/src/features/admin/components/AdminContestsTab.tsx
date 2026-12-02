@@ -1149,14 +1149,16 @@ function BulkDeleteContests({
             destructive: true,
             failureMessage: t('toast.contest.deleteError'),
             onConfirm: async () => {
-              const { data, error } = await apiClient.DELETE('/contests/bulk', {
-                body: { contest_ids: ids },
-              });
-              // Refreshed however the request ended: one the server failed partway
-              // may have changed records before it stopped.
-              await queryClient.invalidateQueries({
-                queryKey: ['admin-contests'],
-              });
+              // Refreshed however the request ended, a dropped one included:
+              // one the server failed partway may have changed records before
+              // it stopped.
+              const { data, error } = await apiClient
+                .DELETE('/contests/bulk', { body: { contest_ids: ids } })
+                .finally(() =>
+                  queryClient.invalidateQueries({
+                    queryKey: ['admin-contests'],
+                  }),
+                );
               if (error) throw error;
               if (data.done.length > 0) {
                 toast.success(

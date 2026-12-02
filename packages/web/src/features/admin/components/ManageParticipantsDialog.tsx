@@ -647,9 +647,6 @@ function BulkImportTab({
         queryKey: ['contest-participants', contest.id],
       });
       queryClient.invalidateQueries({ queryKey: ['admin-users'] });
-      queryClient.invalidateQueries({
-        queryKey: ['all-users-for-participants'],
-      });
     };
 
     const unsettled = unsettledMessage(error, t, {

@@ -82,12 +82,13 @@ export function ProblemLibraryBulkActions({
       destructive: true,
       failureMessage: t('toast.problem.deleteError'),
       onConfirm: async () => {
-        const { data, error } = await apiClient.DELETE('/problems/bulk', {
-          body: { problem_ids: ids },
-        });
-        // Refreshed however the request ended: one the server failed partway
-        // may have changed records before it stopped.
-        await queryClient.invalidateQueries({ queryKey: ['admin-problems'] });
+        // Refreshed however the request ended, a dropped one included: one
+        // the server failed partway may have changed records before it stopped.
+        const { data, error } = await apiClient
+          .DELETE('/problems/bulk', { body: { problem_ids: ids } })
+          .finally(() =>
+            queryClient.invalidateQueries({ queryKey: ['admin-problems'] }),
+          );
         if (error) throw error;
         announce(
           data,
@@ -251,21 +252,24 @@ export function ContestProblemsBulkActions({
             destructive: true,
             failureMessage: t('toast.problem.removeError'),
             onConfirm: async () => {
-              const { data, error } = await apiClient.DELETE(
-                '/contests/{id}/problems/bulk',
-                {
+              // Refreshed however the request ended, a dropped one included:
+              // one the server failed partway may have changed records before
+              // it stopped.
+              const { data, error } = await apiClient
+                .DELETE('/contests/{id}/problems/bulk', {
                   params: { path: { id: contestId } },
                   body: { problem_ids: ids },
-                },
-              );
-              // Refreshed however the request ended: one the server failed partway
-              // may have changed records before it stopped.
-              await Promise.all([
-                queryClient.invalidateQueries({ queryKey: ['admin-problems'] }),
-                queryClient.invalidateQueries({
-                  queryKey: ['contest-problems', contestId],
-                }),
-              ]);
+                })
+                .finally(() =>
+                  Promise.all([
+                    queryClient.invalidateQueries({
+                      queryKey: ['admin-problems'],
+                    }),
+                    queryClient.invalidateQueries({
+                      queryKey: ['contest-problems', contestId],
+                    }),
+                  ]),
+                );
               if (error) throw error;
               toast.success(t('admin.bulk.removed', { count: data.removed }));
               onDone(ids);

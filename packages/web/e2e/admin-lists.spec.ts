@@ -260,3 +260,28 @@ test('a pick is dropped when the list shows other problems, and a failed bulk ac
   await expect(page).toHaveURL(/visibility=hidden/);
   await expect(bar).toBeHidden();
 });
+
+test('a bulk delete whose connection drops still refreshes the list', async ({
+  page,
+}) => {
+  await mockApi(page, 'admin');
+  let reads = 0;
+  await page.route(/\/api\/v1\/problems\?/, (route) => {
+    reads++;
+    return route.fulfill({ json: numberedPage([3, 2, 1].map(problem)) });
+  });
+  // The server may have deleted before the connection dropped.
+  await page.route(/\/api\/v1\/problems\/bulk$/, (route) =>
+    route.abort('connectionreset'),
+  );
+  await page.goto('/problems');
+  await page.getByLabel('Select Matrix').check();
+  const bar = page.getByRole('region', { name: 'Selection' });
+  const before = reads;
+  await bar.getByRole('button', { name: 'Delete' }).click();
+  await page
+    .getByRole('dialog')
+    .getByRole('button', { name: 'Delete 1 problem' })
+    .click();
+  await expect.poll(() => reads).toBeGreaterThan(before);
+});

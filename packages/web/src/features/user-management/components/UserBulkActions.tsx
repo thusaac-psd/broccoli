@@ -95,12 +95,15 @@ export function UserBulkActions({
           : t('users.bulk.removeRoleAction', { role: name }),
       failureMessage: t('users.bulk.roleError'),
       onConfirm: async () => {
-        const { data, error } = await apiClient.POST('/users/bulk/roles', {
-          body: { user_ids: ids, role, action },
-        });
-        // Refreshed however the request ended: one the server failed partway
-        // may have changed records before it stopped.
-        await queryClient.invalidateQueries({ queryKey: ['admin-users'] });
+        // Refreshed however the request ended, a dropped one included: one
+        // the server failed partway may have changed records before it stopped.
+        const { data, error } = await apiClient
+          .POST('/users/bulk/roles', {
+            body: { user_ids: ids, role, action },
+          })
+          .finally(() =>
+            queryClient.invalidateQueries({ queryKey: ['admin-users'] }),
+          );
         if (error) throw error;
         announce(
           data,
@@ -125,12 +128,13 @@ export function UserBulkActions({
       destructive: true,
       failureMessage: t('users.users.deleteUserError'),
       onConfirm: async () => {
-        const { data, error } = await apiClient.DELETE('/users/bulk', {
-          body: { user_ids: ids },
-        });
-        // Refreshed however the request ended: one the server failed partway
-        // may have changed records before it stopped.
-        await queryClient.invalidateQueries({ queryKey: ['admin-users'] });
+        // Refreshed however the request ended, a dropped one included: one
+        // the server failed partway may have changed records before it stopped.
+        const { data, error } = await apiClient
+          .DELETE('/users/bulk', { body: { user_ids: ids } })
+          .finally(() =>
+            queryClient.invalidateQueries({ queryKey: ['admin-users'] }),
+          );
         if (error) throw error;
         announce(data, t('users.bulk.deleted', { count: data.done.length }));
         onDone(data.done);
