@@ -1,4 +1,5 @@
 import { appConfig } from '@/config';
+import { clientIssues } from '@/features/ops/client-issue-store';
 
 const TELEMETRY_BASE = `${appConfig.api.baseUrl}/telemetry`;
 
@@ -8,6 +9,13 @@ export function reportError(error: {
   url?: string;
   requestId?: string;
 }) {
+  // Signed in, operators see it too, with who it hit (`ClientIssueWatcher`).
+  clientIssues.crashed(
+    error.message,
+    error.stack,
+    window.location.pathname,
+    performance.now(),
+  );
   const body = JSON.stringify({
     message: error.message,
     stack: error.stack,

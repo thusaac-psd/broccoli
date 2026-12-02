@@ -214,6 +214,52 @@ pub fn shared_board_ranks(
         .collect()
 }
 
+/// One team's cell for one problem, as a board draws it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct ProblemCell {
+    pub attempts: i32,
+    pub solved: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub time: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub penalty: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub first_solve: Option<bool>,
+    /// Submissions made during the freeze on a not-yet-solved problem; the
+    /// board shows "?" instead of the verdict. Absent when not frozen.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pending: Option<i32>,
+}
+
+/// The cell a team's state on a problem draws: solved (with its time and
+/// penalty), attempted, pending, or `None` for a problem never tried.
+/// `first_solve` marks the problem's first solver; it counts only on a solve.
+pub fn problem_cell(
+    state: &ProblemState,
+    pending: Option<i32>,
+    first_solve: bool,
+    penalty_minutes: i32,
+) -> Option<ProblemCell> {
+    if state.solved {
+        return Some(ProblemCell {
+            attempts: state.attempts,
+            solved: true,
+            time: Some(state.solve_time_ms.unwrap_or(0).div_euclid(60_000) as i32),
+            penalty: Some(state.penalty_minutes(penalty_minutes)),
+            first_solve: first_solve.then_some(true),
+            pending: None,
+        });
+    }
+    (state.attempts > 0 || pending.is_some()).then_some(ProblemCell {
+        attempts: state.attempts,
+        solved: false,
+        time: None,
+        penalty: None,
+        first_solve: None,
+        pending,
+    })
+}
+
 /// Owner of the "first to solve" balloon per problem: the contestant with the
 /// earliest accepted solve among submissions made before `freeze_start_ms`
 /// (`i64::MAX` when the board is not frozen), ties broken by the smaller
