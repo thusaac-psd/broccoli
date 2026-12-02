@@ -1581,9 +1581,10 @@ async fn seed_icpc_submission_at(
 }
 
 /// A frozen board counts every other team's try after the freeze as
-/// pending, those still being judged included (CCS `num_pending`), but not
-/// a compile error while compile errors cost nothing (DOMjudge
-/// `compile_penalty` off). A first solve waits while another team's earlier
+/// pending, those still being judged and a compile error included, even
+/// while compile errors cost nothing (CCS `num_pending`; DOMjudge shows them
+/// "to not leak any info"), and a try from before the freeze that is still
+/// being judged. A first solve waits while another team's earlier
 /// submission on the problem is still being judged (DOMjudge).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_frozen_board_counts_tries_still_being_judged_and_a_first_solve_waits_for_them() {
@@ -1682,7 +1683,7 @@ async fn a_frozen_board_counts_tries_still_being_judged_and_a_first_solve_waits_
     };
     assert_eq!(cell(bob_id, "A")["pending"], 2, "{}", board.text);
     assert_eq!(cell(bob_id, "A")["attempts"], 0, "{}", board.text);
-    assert_eq!(cell(carol_id, "A"), Value::Null, "{}", board.text);
+    assert_eq!(cell(carol_id, "A")["pending"], 1, "{}", board.text);
     assert_eq!(cell(alice_id, "B")["solved"], true, "{}", board.text);
     assert_eq!(
         cell(alice_id, "B")["first_solve"],
@@ -1691,5 +1692,6 @@ async fn a_frozen_board_counts_tries_still_being_judged_and_a_first_solve_waits_
         board.text
     );
     assert_eq!(cell(alice_id, "C")["first_solve"], true, "{}", board.text);
-    assert_eq!(cell(bob_id, "B"), Value::Null, "{}", board.text);
+    assert_eq!(cell(bob_id, "B")["pending"], 1, "{}", board.text);
+    assert_eq!(cell(bob_id, "C")["pending"], 1, "{}", board.text);
 }

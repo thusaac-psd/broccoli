@@ -64,9 +64,11 @@ no rank on it, since one row cannot be placed among the others.
 With `freeze_minutes` set, the standings a contestant sees stop updating that
 many minutes before the contest ends. A submission made during that window
 shows as pending rather than its real verdict, until the board is revealed.
-The pending count covers every such submission, judged or still being judged,
-except a compile error while `count_compile_error` is off: that costs nothing
-and stays off the board, as in DOMjudge.
+The pending count covers every such submission, whatever its result: a
+compile error counts even while `count_compile_error` is off, as in DOMjudge,
+so the frozen board never tells one result from another. Whether it cost a try
+shows at the reveal. A submission still being judged also shows as pending,
+whenever it was made.
 In the submission list another team's frozen submission shows only when it
 was submitted: it reads as running, with no verdict or compile result, and a
 list filtered or sorted by status leaves it out. A team always sees its own

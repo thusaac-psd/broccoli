@@ -76,8 +76,8 @@ pub(crate) fn standings_restriction(
 /// row: the host's projection of its current judgement, which keeps a
 /// result that may still change at a status that is not terminal (see
 /// `SubmissionLifecycle::result_may_change`). Submissions still being judged
-/// are read too: they are no try yet, but a frozen board counts them as
-/// pending and a first solve waits for them
+/// are read too: they are no try yet, but a board counts them as pending
+/// and a first solve waits for them
 /// (`StandingsSubmission::awaits_result`).
 #[cfg(any(target_arch = "wasm32", test))]
 fn board_submissions_sql(contest_id_placeholder: &str, user_filter: &str) -> String {
@@ -720,8 +720,8 @@ mod sql_tests {
     }
 
     /// The board reads submissions still being judged as well as those with
-    /// a result: a frozen board counts them as pending, and a first solve
-    /// waits for them.
+    /// a result: a board counts them as pending, and a first solve waits
+    /// for them.
     #[test]
     fn the_board_query_reads_submissions_still_being_judged() {
         let sql = board_submissions_sql("$1", "");
@@ -1350,7 +1350,7 @@ fn handle_standings(
             .into_iter()
             .partition(|s| counts_as_live(s, freeze_start_ms, own_uid));
     let all_states = compute_problem_states(&pre_freeze, config.count_compile_error);
-    let pending_map = compute_pending(&during_freeze, &all_states, config.count_compile_error);
+    let pending_map = compute_pending(&pre_freeze, &during_freeze, &all_states);
     let first_solvers = compute_first_solvers(
         &pre_freeze,
         freeze_start_ms,
@@ -1369,8 +1369,10 @@ fn handle_standings(
         penalty: Option<i32>,
         #[serde(skip_serializing_if = "Option::is_none")]
         first_solve: Option<bool>,
-        /// Submissions made during the freeze on a not-yet-solved problem; the
-        /// frontend shows "?" instead of the verdict. Absent when not frozen.
+        /// Tries on a not-yet-solved problem whose result the viewer is not
+        /// shown: other teams' tries made during the freeze, whatever their
+        /// result, and any try still awaiting one (`compute_pending`). The
+        /// frontend shows "?". Absent when there are none.
         #[serde(skip_serializing_if = "Option::is_none")]
         pending: Option<i32>,
     }
@@ -1421,7 +1423,7 @@ fn handle_standings(
                 );
             } else if state.attempts > 0 || pending.is_some() {
                 // Not solved before the freeze: show pre-freeze wrong attempts, plus
-                // a pending "?" marker if there are frozen submissions.
+                // a pending "?" marker for tries whose result is not shown.
                 problem_cells.insert(
                     label.clone(),
                     ProblemCell {
