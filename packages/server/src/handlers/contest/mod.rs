@@ -60,10 +60,12 @@ use crate::utils::contest::find_contest;
 use crate::utils::soft_delete::SoftDeletable;
 use crate::visibility::{Action, Resource, Subject, VisibilityKernel};
 
+mod activity;
 mod participants;
 mod problems;
 mod samples;
 
+pub use activity::*;
 pub use participants::*;
 pub use problems::*;
 pub use samples::*;

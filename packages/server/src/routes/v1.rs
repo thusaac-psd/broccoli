@@ -267,6 +267,7 @@ fn contest_routes(submission_max_size: usize) -> OpenApiRouter<AppState> {
             contest_problem_routes(submission_max_size),
         )
         .nest("/{id}/participants", contest_participant_routes())
+        .nest("/{id}/activity", contest_activity_routes())
         .nest("/{id}/submissions", contest_submission_routes())
         .nest("/{id}/config", contest_config_routes())
         .nest("/{id}/clarifications", clarification_routes())
@@ -285,6 +286,15 @@ fn clarification_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::clarification::reply_clarification))
         .routes(routes!(handlers::clarification::toggle_reply_public))
         .routes(routes!(handlers::clarification::resolve_clarification))
+}
+
+fn contest_activity_routes() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(handlers::contest::get_contest_activity_review))
+        .routes(routes!(
+            handlers::contest::search_contest_activity_participants
+        ))
+        .routes(routes!(handlers::contest::get_contestant_activity))
 }
 
 fn contest_submission_routes() -> OpenApiRouter<AppState> {

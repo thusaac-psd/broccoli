@@ -34,6 +34,7 @@ use crate::models::problem::validate_key;
 use crate::models::shared::{PageWindow, escape_like};
 use crate::models::submission::*;
 use crate::providers::Provided;
+use crate::services::account_activity::RequestClient;
 use crate::services::judging;
 use crate::state::AppState;
 use crate::utils::contest::{
@@ -94,6 +95,7 @@ use response::{
 #[instrument(skip(state, auth_user, payload), fields(problem_id = %problem_id))]
 pub async fn create_submission(
     auth_user: AuthUser,
+    client: RequestClient,
     State(state): State<AppState>,
     AppPath(problem_id): AppPath<i32>,
     AppJson(payload): AppJson<CreateSubmissionRequest>,
@@ -217,6 +219,8 @@ pub async fn create_submission(
         contest_id: Set(None),
         contest_type: Set(contest_type),
         attempt_id: Set(Some(attempt_id)),
+        client_addr: Set(client.addr),
+        session_id: Set(Some(auth_user.session_id)),
         ..Default::default()
     };
 
@@ -704,6 +708,7 @@ pub async fn get_submission_judgement(
 #[instrument(skip(state, auth_user, payload), fields(id = %id, problem_id = %problem_id))]
 pub async fn create_contest_submission(
     auth_user: AuthUser,
+    client: RequestClient,
     State(state): State<AppState>,
     AppPath((id, problem_id)): AppPath<(i32, i32)>,
     AppJson(payload): AppJson<CreateSubmissionRequest>,
@@ -830,6 +835,8 @@ pub async fn create_contest_submission(
         contest_id: Set(Some(contest_id)),
         contest_type: Set(contest_type),
         attempt_id: Set(Some(attempt_id)),
+        client_addr: Set(client.addr),
+        session_id: Set(Some(auth_user.session_id)),
         // Timed when its window was checked open, not when the row is
         // written after the hooks: a submission accepted before the end is
         // never recorded after it, however long the rush holds it.
