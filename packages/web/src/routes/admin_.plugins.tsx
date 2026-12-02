@@ -57,6 +57,7 @@ import {
 } from '@/features/plugin/filter';
 import type { MessageKey } from '@/lib/i18n/catalog';
 import { pageTitle, type RouteHandle } from '@/lib/route-title';
+import { useSelection } from '@/hooks/use-selection';
 
 type BulkPluginAction = 'enable' | 'disable' | 'reload';
 
@@ -292,9 +293,7 @@ export default function PluginsPage() {
     }
     setSearchParams(nextParams, { replace: true });
   };
-  const [selected, setSelected] = useState<ReadonlySet<string>>(
-    () => new Set(),
-  );
+  const [selected, setSelected] = useSelection<string>([search, status]);
   const [bulkRunning, setBulkRunning] = useState<BulkPluginAction | null>(null);
   const shownName = (plugin: PluginDetail) =>
     pluginText(pluginKeys.name(plugin.id), plugin.name);
@@ -307,14 +306,21 @@ export default function PluginsPage() {
     const failed: { name: string; reason: string }[] = [];
     try {
       for (const plugin of picked) {
-        const { error } = await apiClient.POST(
-          action === 'enable'
-            ? '/admin/plugins/{id}/enable'
-            : action === 'disable'
-              ? '/admin/plugins/{id}/disable'
-              : '/admin/plugins/{id}/reload',
-          { params: { path: { id: plugin.id } } },
-        );
+        // A request that never got an answer counts against its plugin
+        // alone: the rest still run, and the summary still shows.
+        const error = await apiClient
+          .POST(
+            action === 'enable'
+              ? '/admin/plugins/{id}/enable'
+              : action === 'disable'
+                ? '/admin/plugins/{id}/disable'
+                : '/admin/plugins/{id}/reload',
+            { params: { path: { id: plugin.id } } },
+          )
+          .then(
+            (result) => result.error,
+            (thrown: unknown) => thrown,
+          );
         if (error) {
           failed.push({
             name: shownName(plugin),
@@ -322,9 +328,23 @@ export default function PluginsPage() {
           });
           continue;
         }
-        done.push(plugin.id);
         if (action === 'disable' && plugin.has_web) unloadPlugin(plugin.id);
-        if (action === 'reload') await reloadPlugin(plugin.id);
+        if (action === 'reload') {
+          // Reloaded on the server; this page still shows the old version
+          // until it loads the new one.
+          const loaded = await reloadPlugin(plugin.id).then(
+            () => true,
+            () => false,
+          );
+          if (!loaded) {
+            failed.push({
+              name: shownName(plugin),
+              reason: t('plugins.bulk.pageNotRefreshed'),
+            });
+            continue;
+          }
+        }
+        done.push(plugin.id);
       }
     } finally {
       invalidatePluginQueries();

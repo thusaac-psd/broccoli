@@ -1,10 +1,10 @@
 import { useApiClient } from '@broccoli/web-sdk/api';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { type RecordOption, RecordPicker } from '@broccoli/web-sdk/ui';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { BookOpen, Trophy, User } from 'lucide-react';
 
-import { matchContestProblems, matchUsers } from '@/lib/record-match';
+import { matchContestProblems } from '@/lib/record-match';
 
 /** How many matches a picker offers at once. */
 const MATCHES = 20;
@@ -146,21 +146,25 @@ export function ProblemPicker({
 }
 
 /**
- * Picks a user by username, display name or id.
+ * Picks a user by username, display name or id, found on the server.
  */
 export function UserPicker({ value, onChange, className }: PickerProps) {
   const { t } = useTranslation();
   const apiClient = useApiClient();
-  const queryClient = useQueryClient();
-  const allUsers = {
-    queryKey: ['users', 'picker'],
-    queryFn: async () => {
-      const { data, error } = await apiClient.GET('/users');
-      if (error) throw error;
-      return data;
-    },
+  const lookUp = async (search: string) => {
+    const { data, error } = await apiClient.GET('/users/lookup', {
+      params: { query: { search, per_page: MATCHES } },
+    });
+    if (error) throw error;
+    return data;
   };
-  const users = useQuery({ ...allUsers, enabled: value !== null });
+  // The picked user's name, by their id.
+  const picked = useQuery({
+    queryKey: ['users', 'lookup', value, 'picker-label'],
+    enabled: value !== null,
+    queryFn: async () =>
+      (await lookUp(`#${value}`)).find((u) => u.id === value) ?? null,
+  });
   const option = (u: {
     id: number;
     username: string;
@@ -173,7 +177,6 @@ export function UserPicker({ value, onChange, className }: PickerProps) {
         ? u.display_name
         : idDetail(u.id),
   });
-  const found = users.data?.find((u) => u.id === value);
 
   return (
     <RecordPicker
@@ -181,12 +184,9 @@ export function UserPicker({ value, onChange, className }: PickerProps) {
       icon={<User className="h-4 w-4" />}
       placeholder={t('picker.anyUser')}
       searchPlaceholder={t('picker.searchUsers')}
-      queryKey={['users']}
-      load={async (search) => {
-        const all = await queryClient.fetchQuery(allUsers);
-        return matchUsers(all, search).slice(0, MATCHES).map(option);
-      }}
-      selected={selectedOption(value, found && option(found))}
+      queryKey={['users', 'lookup']}
+      load={async (search) => (await lookUp(search)).map(option)}
+      selected={selectedOption(value, picked.data ? option(picked.data) : undefined)}
       onChange={(next) => onChange(next ? Number(next.value) : null)}
       className={className}
     />

@@ -47,23 +47,31 @@ export function UserBulkActions({
   const ids = [...selected];
   const count = ids.length;
 
-  const reasonOf = (code: string) =>
+  // Giving a role is refused when the role grants what you don't hold;
+  // anything else, when the user holds it.
+  const reasonOf = (code: string, action?: 'add' | 'remove') =>
     code === 'NOT_FOUND'
       ? t('admin.bulk.reason.gone')
       : code === 'CONFLICT'
         ? t('users.bulk.reason.conflict')
         : code === 'PERMISSION_DENIED'
-          ? t('users.bulk.reason.aboveYou')
+          ? action === 'add'
+            ? t('users.bulk.reason.roleAboveYou')
+            : t('users.bulk.reason.aboveYou')
           : t('admin.bulk.reason.refused');
 
-  const announce = (outcome: BulkOutcome, done: string) => {
+  const announce = (
+    outcome: BulkOutcome,
+    done: string,
+    action?: 'add' | 'remove',
+  ) => {
     if (outcome.done.length > 0) toast.success(done);
     if (outcome.refused.length > 0) {
       toast.warning(
         t('admin.bulk.kept', {
           count: outcome.refused.length,
           names: keptLine(
-            keptRecords(outcome, nameOf, reasonOf),
+            keptRecords(outcome, nameOf, (code) => reasonOf(code, action)),
             (k) => t('admin.bulk.keptItem', { name: k.name, reason: k.reason }),
             format.list,
             (count) => t('admin.bulk.keptMore', { count }),
@@ -90,6 +98,9 @@ export function UserBulkActions({
         const { data, error } = await apiClient.POST('/users/bulk/roles', {
           body: { user_ids: ids, role, action },
         });
+        // Refreshed however the request ended: one the server failed partway
+        // may have changed records before it stopped.
+        await queryClient.invalidateQueries({ queryKey: ['admin-users'] });
         if (error) throw error;
         announce(
           data,
@@ -99,8 +110,8 @@ export function UserBulkActions({
                 count: data.done.length,
                 role: name,
               }),
+          action,
         );
-        await queryClient.invalidateQueries({ queryKey: ['admin-users'] });
         onDone(data.done);
       },
     });
@@ -117,9 +128,11 @@ export function UserBulkActions({
         const { data, error } = await apiClient.DELETE('/users/bulk', {
           body: { user_ids: ids },
         });
+        // Refreshed however the request ended: one the server failed partway
+        // may have changed records before it stopped.
+        await queryClient.invalidateQueries({ queryKey: ['admin-users'] });
         if (error) throw error;
         announce(data, t('users.bulk.deleted', { count: data.done.length }));
-        await queryClient.invalidateQueries({ queryKey: ['admin-users'] });
         onDone(data.done);
       },
     });

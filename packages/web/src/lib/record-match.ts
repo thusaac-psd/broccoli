@@ -21,17 +21,3 @@ export function matchContestProblems<P extends RecordOption>(
   );
 }
 
-/** Users matching `search` by username, display name or id. */
-export function matchUsers<
-  U extends { id: number; username: string; display_name: string },
->(users: U[], search: string): U[] {
-  const text = search.trim().toLowerCase();
-  if (!text) return users;
-  const id = numberOf(text);
-  return users.filter(
-    (u) =>
-      u.username.toLowerCase().includes(text) ||
-      u.display_name.toLowerCase().includes(text) ||
-      (id !== null && u.id === id),
-  );
-}

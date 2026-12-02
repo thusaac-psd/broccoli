@@ -3,7 +3,7 @@ import { test } from 'node:test';
 
 import {
   dlqApiFilter,
-  narrowsBeyondStatus,
+  picksAllMatching,
   readDlqFilter,
   writeDlqFilter,
 } from './filter.ts';
@@ -12,7 +12,7 @@ test('an address with no filters reads as the open messages', () => {
   const state = readDlqFilter(new URLSearchParams());
   assert.equal(state.resolved, 'unresolved');
   assert.deepEqual(dlqApiFilter(state), { resolved: false });
-  assert.equal(narrowsBeyondStatus(dlqApiFilter(state)), false);
+  assert.equal(picksAllMatching(dlqApiFilter(state)), false);
 });
 
 test('filters round-trip through the address, leaving other parameters', () => {
@@ -46,5 +46,15 @@ test('the server filter leaves out unset and unreadable fields', () => {
   assert.equal(filter.contest_id, undefined);
   assert.equal(filter.failed_until, undefined);
   assert.equal(typeof filter.failed_since, 'string');
-  assert.equal(narrowsBeyondStatus(filter), true);
+});
+
+// A bulk action on a filter takes only the open messages it matches, so the
+// list offers all its matches only while it shows open messages alone: then
+// the count it shows is the count the action takes.
+test('all matches are offered only while the list shows open messages', () => {
+  const narrowed = { problem_id: 12 };
+  assert.equal(picksAllMatching({ ...narrowed, resolved: false }), true);
+  assert.equal(picksAllMatching({ ...narrowed, resolved: true }), false);
+  assert.equal(picksAllMatching(narrowed), false);
+  assert.equal(picksAllMatching({ resolved: false }), false);
 });

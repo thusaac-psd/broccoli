@@ -6,6 +6,7 @@ import {
 import type { ContestSummary } from '@broccoli/web-sdk/contest';
 import {
   isAlreadyDone,
+  useDebouncedValue,
   useIdempotentRequest,
   useQueryState,
 } from '@broccoli/web-sdk/hooks';
@@ -35,7 +36,11 @@ import {
   Timestamp,
   useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  keepPreviousData,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
 import {
   Download,
   FileSpreadsheet,
@@ -89,12 +94,44 @@ async function fetchParticipants(apiClient: ApiClient, contestId: number) {
   return data;
 }
 
-const NO_USERS: Awaited<ReturnType<typeof fetchAllUsers>> = [];
+/** How many users the add tab lists at once: typing narrows the rest. */
+const ADDABLE_PAGE = 50;
 
-async function fetchAllUsers(apiClient: ApiClient) {
-  const { data, error } = await apiClient.GET('/users');
+/** The users `contest` does not have yet, found by name or id. */
+async function fetchAddableUsers(
+  apiClient: ApiClient,
+  contestId: number,
+  search: string,
+) {
+  const { data, error } = await apiClient.GET('/users', {
+    params: {
+      query: {
+        not_in_contest: contestId,
+        search: search || undefined,
+        sort_by: 'username',
+        sort_order: 'asc',
+        per_page: ADDABLE_PAGE,
+      },
+    },
+  });
   if (error) throw error;
   return data;
+}
+
+/** The users named in `usernames`, asked for a page's worth at a time. */
+async function fetchUsersNamed(apiClient: ApiClient, usernames: string[]) {
+  const pages = [];
+  for (let at = 0; at < usernames.length; at += ADDABLE_PAGE) {
+    const names = usernames.slice(at, at + ADDABLE_PAGE);
+    const { data, error } = await apiClient.GET('/users', {
+      params: {
+        query: { usernames: names.join(','), per_page: names.length },
+      },
+    });
+    if (error) throw error;
+    pages.push(...data.data);
+  }
+  return pages;
 }
 
 // -- Enrolled Participants Tab --
@@ -241,13 +278,7 @@ function EnrolledTab({
 
 // -- Add Participants Tab --
 
-function AddParticipantsTab({
-  contest,
-  participants,
-}: {
-  contest: ContestSummary;
-  participants: ParticipantItem[];
-}) {
+function AddParticipantsTab({ contest }: { contest: ContestSummary }) {
   const { t, locale } = useTranslation();
   const label = useIdentifierLabel();
   const errorMessage = useErrorMessage();
@@ -257,32 +288,17 @@ function AddParticipantsTab({
   const [search, setSearch] = useState('');
   const [addingId, setAddingId] = useState<number | null>(null);
 
+  const debouncedSearch = useDebouncedValue(search.trim(), 250);
   const usersQuery = useQuery({
-    queryKey: ['all-users-for-participants'],
-    queryFn: () => fetchAllUsers(apiClient),
+    // Under the contest's participants, so whatever changes them refreshes
+    // who is left to add.
+    queryKey: ['contest-participants', contest.id, 'addable', debouncedSearch],
+    queryFn: () => fetchAddableUsers(apiClient, contest.id, debouncedSearch),
+    placeholderData: keepPreviousData,
   });
   const usersState = useQueryState(usersQuery);
-  const allUsers = usersQuery.data ?? NO_USERS;
-
-  const enrolledIds = useMemo(
-    () => new Set(participants.map((p) => p.user_id)),
-    [participants],
-  );
-
-  const unenrolledUsers = useMemo(() => {
-    return allUsers.filter((u) => !enrolledIds.has(u.id));
-  }, [allUsers, enrolledIds]);
-
-  const filteredUsers = useMemo(() => {
-    if (!search) return unenrolledUsers;
-    const q = search.toLowerCase();
-    return unenrolledUsers.filter(
-      (u) =>
-        u.username.toLowerCase().includes(q) ||
-        u.display_name.toLowerCase().includes(q) ||
-        String(u.id).includes(q),
-    );
-  }, [unenrolledUsers, search]);
+  const filteredUsers = usersQuery.data?.data ?? [];
+  const matching = usersQuery.data?.pagination.total ?? 0;
 
   async function handleAdd(userId: number) {
     setAddingId(userId);
@@ -314,6 +330,7 @@ function AddParticipantsTab({
       queryClient.invalidateQueries({
         queryKey: ['contest-participants', contest.id],
       });
+
     }
   }
 
@@ -336,7 +353,7 @@ function AddParticipantsTab({
         </div>
         <Badge variant="secondary" className="text-xs whitespace-nowrap">
           {t('admin.participants.unenrolledCount', {
-            count: String(unenrolledUsers.length),
+            count: String(matching),
           })}
         </Badge>
       </div>
@@ -353,7 +370,7 @@ function AddParticipantsTab({
           </div>
         ) : filteredUsers.length === 0 ? (
           <div className="py-8 text-center text-sm text-muted-foreground">
-            {unenrolledUsers.length === 0
+            {debouncedSearch === ''
               ? t('admin.participants.allEnrolled')
               : t('admin.participants.noSearchResults')}
           </div>
@@ -411,6 +428,14 @@ function AddParticipantsTab({
           </table>
         )}
       </div>
+      {matching > filteredUsers.length && (
+        <p className="text-xs text-muted-foreground">
+          {t('admin.participants.narrow', {
+            shown: String(filteredUsers.length),
+            count: String(matching),
+          })}
+        </p>
+      )}
     </div>
   );
 }
@@ -524,11 +549,12 @@ function BulkImportTab({
     setResult(null);
     try {
       const parsed = normalizeBulkUsers(JSON.parse(jsonText));
-      const { data: users, error: usersError } = await apiClient.GET('/users');
-
-      if (usersError || !users) {
+      const users = await fetchUsersNamed(
+        apiClient,
+        parsed.map((item) => item.username),
+      ).catch(() => {
         throw new BulkUsersError('admin.bulkParticipantsError');
-      }
+      });
 
       const allUsersMap = new Map<string, UserPreviewItem>();
       for (const user of users) {
@@ -1309,10 +1335,7 @@ export function ManageParticipantsDialog({
               </TabsContent>
 
               <TabsContent value="add" className="flex-1 min-h-0 mt-4">
-                <AddParticipantsTab
-                  contest={contest}
-                  participants={participants}
-                />
+                <AddParticipantsTab contest={contest} />
               </TabsContent>
 
               <TabsContent

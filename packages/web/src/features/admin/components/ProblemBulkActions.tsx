@@ -85,6 +85,9 @@ export function ProblemLibraryBulkActions({
         const { data, error } = await apiClient.DELETE('/problems/bulk', {
           body: { problem_ids: ids },
         });
+        // Refreshed however the request ended: one the server failed partway
+        // may have changed records before it stopped.
+        await queryClient.invalidateQueries({ queryKey: ['admin-problems'] });
         if (error) throw error;
         announce(
           data,
@@ -96,7 +99,6 @@ export function ProblemLibraryBulkActions({
                 ? t('admin.bulk.reason.gone')
                 : t('admin.bulk.reason.refused'),
         );
-        await queryClient.invalidateQueries({ queryKey: ['admin-problems'] });
         onDone(data.done);
       },
     });
@@ -169,13 +171,16 @@ function AddToContestDialog({
       if (error) throw error;
       return data;
     },
-    onSuccess: async (outcome, contest) => {
-      await Promise.all([
+    // Refreshed however the request ended: one the server failed partway may
+    // have added problems before it stopped.
+    onSettled: (_outcome, _error, contest) =>
+      Promise.all([
         queryClient.invalidateQueries({ queryKey: ['admin-problems'] }),
         queryClient.invalidateQueries({
           queryKey: ['contest-problems', contest],
         }),
-      ]);
+      ]),
+    onSuccess: (outcome) => {
       onOpenChange(false);
       setContestId(null);
       onAdded(outcome);
@@ -253,14 +258,16 @@ export function ContestProblemsBulkActions({
                   body: { problem_ids: ids },
                 },
               );
-              if (error) throw error;
-              toast.success(t('admin.bulk.removed', { count: data.removed }));
+              // Refreshed however the request ended: one the server failed partway
+              // may have changed records before it stopped.
               await Promise.all([
                 queryClient.invalidateQueries({ queryKey: ['admin-problems'] }),
                 queryClient.invalidateQueries({
                   queryKey: ['contest-problems', contestId],
                 }),
               ]);
+              if (error) throw error;
+              toast.success(t('admin.bulk.removed', { count: data.removed }));
               onDone(ids);
             },
           })

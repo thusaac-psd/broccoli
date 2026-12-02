@@ -51,7 +51,7 @@ test('the problem library filters by visibility and deletes or adds picked probl
   await expect(page.getByText('Deleted 1 problem.')).toBeVisible();
   await expect(
     page.getByText(
-      'Kept 1: Shortest Path on a Very Long Named Grid Problem (part of a contest)',
+      'Skipped 1: Shortest Path on a Very Long Named Grid Problem (part of a contest)',
     ),
   ).toBeVisible();
   expect(deleted).toEqual([{ problem_ids: [3, 2] }]);
@@ -220,4 +220,43 @@ test('plugins filter by name and status and enable picked plugins together', asy
   ).toBeVisible();
   expect(enabled).toEqual(['theta-checks', 'omega-lang']);
   await expect(bar).toContainText('1 selected');
+});
+
+// A pick lasts while the list shows the same problems: another filter or a
+// search shows others, and drops the pick, so an action never reaches a
+// problem out of sight. A delete the server fails partway still refreshes
+// the list, which then shows what it took.
+test('a pick is dropped when the list shows other problems, and a failed bulk action still refreshes it', async ({
+  page,
+}) => {
+  await mockApi(page, 'admin');
+  let reads = 0;
+  await page.route(/\/api\/v1\/problems\?/, (route) => {
+    reads++;
+    return route.fulfill({ json: numberedPage([3, 2, 1].map(problem)) });
+  });
+  await page.route(/\/api\/v1\/problems\/bulk$/, (route) =>
+    route.fulfill({
+      status: 503,
+      json: { code: 'DATABASE_UNAVAILABLE', message: 'down' },
+    }),
+  );
+  await page.goto('/problems');
+  await page.getByLabel('Select Matrix').check();
+  const bar = page.getByRole('region', { name: 'Selection' });
+  await expect(bar).toContainText('1 selected');
+
+  const before = reads;
+  await bar.getByRole('button', { name: 'Delete' }).click();
+  await page
+    .getByRole('dialog')
+    .getByRole('button', { name: 'Delete 1 problem' })
+    .click();
+  await expect.poll(() => reads).toBeGreaterThan(before);
+
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Any visibility' }).click();
+  await page.getByRole('menuitem', { name: 'Hidden' }).click();
+  await expect(page).toHaveURL(/visibility=hidden/);
+  await expect(bar).toBeHidden();
 });

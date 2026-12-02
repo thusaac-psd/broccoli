@@ -37,6 +37,7 @@ import { RegistrationSwitch } from '@/features/user-management/components/Regist
 import { UserBulkActions } from '@/features/user-management/components/UserBulkActions';
 import type { ManagedUserRow } from '@/features/user-management/types';
 import { useTableSearchParams } from '@/hooks/use-table-search-params';
+import { useSelection } from '@/hooks/use-selection';
 
 function useUserColumns({
   onEdit,
@@ -82,7 +83,6 @@ function useUserColumns({
       {
         accessorKey: 'roles',
         header: t('users.users.roles'),
-        sortKey: 'roles',
         cell: ({ row }) => {
           const roles = row.original.roles;
           if (roles.length === 0) {
@@ -225,9 +225,10 @@ export function UsersManagementTab() {
   });
   const roles = rolesQuery.isSuccess ? rolesQuery.data : NO_ROLES;
   const usersQueryKey = ['admin-users', role];
-  const [selected, setSelected] = useState<ReadonlySet<number>>(
-    () => new Set(),
-  );
+  const [selected, setSelected] = useSelection<number>([
+    role,
+    searchParams.get('query'),
+  ]);
   const nameOf = (id: number) => {
     for (const [, page] of queryClient.getQueriesData<{
       data: ManagedUserRow[];

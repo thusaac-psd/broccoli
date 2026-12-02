@@ -83,6 +83,7 @@ import { fetchProblems } from '@/features/problem/api/fetch-problems';
 import { useTableSearchParams } from '@/hooks/use-table-search-params';
 import { changedFields } from '@/lib/changed-fields';
 import { toastUnsettled } from '@/lib/idempotency-feedback';
+import { useSelection } from '@/hooks/use-selection';
 
 /** Offered to the content editor until the attachments load. */
 const NO_ATTACHMENTS: Attachment[] = [];
@@ -630,10 +631,13 @@ export function AdminProblemsTab({ contestId }: { contestId?: number }) {
     ? ['admin-problems', 'contest', String(contestId)]
     : ['admin-problems', visibility];
 
-  // Picked problems, kept across pages until an action takes them.
-  const [selected, setSelected] = useState<ReadonlySet<number>>(
-    () => new Set(),
-  );
+  // Picked problems, kept across pages until an action takes them or the
+  // list shows other problems.
+  const [selected, setSelected] = useSelection<number>([
+    contestId,
+    visibility,
+    searchParams.get('query'),
+  ]);
   const dropFromSelection = (ids: number[]) =>
     setSelected((prev) => {
       const next = new Set(prev);

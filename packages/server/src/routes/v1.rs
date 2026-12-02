@@ -60,6 +60,7 @@ fn auth_routes() -> OpenApiRouter<AppState> {
 fn user_routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(handlers::user::list_users))
+        .routes(routes!(handlers::user::look_up_users))
         .routes(routes!(handlers::user::create_user))
         .routes(routes!(
             handlers::user::bulk_create_users,

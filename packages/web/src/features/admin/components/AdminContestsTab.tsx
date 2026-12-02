@@ -86,6 +86,7 @@ import { useTableSearchParams } from '@/hooks/use-table-search-params';
 import { changedFields } from '@/lib/changed-fields';
 import type { MessageKey } from '@/lib/i18n/catalog';
 import { toastUnsettled } from '@/lib/idempotency-feedback';
+import { useSelection } from '@/hooks/use-selection';
 
 const NO_CONTEST_PROBLEMS: ContestProblem[] = [];
 const NO_PROBLEMS: ProblemSummary[] = [];
@@ -1151,6 +1152,11 @@ function BulkDeleteContests({
               const { data, error } = await apiClient.DELETE('/contests/bulk', {
                 body: { contest_ids: ids },
               });
+              // Refreshed however the request ended: one the server failed partway
+              // may have changed records before it stopped.
+              await queryClient.invalidateQueries({
+                queryKey: ['admin-contests'],
+              });
               if (error) throw error;
               if (data.done.length > 0) {
                 toast.success(
@@ -1178,9 +1184,6 @@ function BulkDeleteContests({
                   }),
                 );
               }
-              await queryClient.invalidateQueries({
-                queryKey: ['admin-contests'],
-              });
               onDone(data.done);
             },
           })
@@ -1257,9 +1260,10 @@ export function AdminContestsTab() {
     else params.set('phase', next);
     setSearchParams(params, { replace: true });
   };
-  const [selected, setSelected] = useState<ReadonlySet<number>>(
-    () => new Set(),
-  );
+  const [selected, setSelected] = useSelection<number>([
+    phase,
+    searchParams.get('query'),
+  ]);
   const contestsQueryKey = ['admin-contests', phase];
   const nameOf = (id: number) => {
     for (const [, page] of queryClient.getQueriesData<{

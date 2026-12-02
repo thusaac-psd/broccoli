@@ -2249,8 +2249,8 @@ export interface paths {
       cookie?: never;
     };
     /**
-     * List all users
-     * @description Returns all users with full stored fields. Requires `user:manage` permission.
+     * List users with pagination, search and a role filter
+     * @description Returns a page of users with full stored fields, found by username, display name or id and narrowed to a role. Sorts by `created_at` (the default), `id`, `username` or `display_name`. Requires `user:manage` permission.
      */
     get: operations['listUsers'];
     put?: never;
@@ -2303,6 +2303,26 @@ export interface paths {
      * @description Gives (`add`) or takes (`remove`) one role for each named user, as `POST /users/{id}/roles` and `DELETE /users/{id}/roles/{role}` would, each on its own: a user it cannot change is listed in `refused` with the code changing them alone would answer, and the rest are still changed. Giving a role a user already holds, or taking one they do not hold, counts as done. Requires `user:manage` permission. Accepts 1-1000 distinct IDs.
      */
     post: operations['bulkChangeUserRoles'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/users/lookup': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Find users by name or id
+     * @description Returns the first users, by username, whose username or display name contains `search`, or of that id: their names only, for a filter to pick from. Requires `user:manage` or `submission:view_all` permission.
+     */
+    get: operations['lookUpUsers'];
+    put?: never;
+    post?: never;
     delete?: never;
     options?: never;
     head?: never;
@@ -5660,6 +5680,21 @@ export interface components {
        *     new row gets 0.
        */
       position?: number | null;
+    };
+    UserListResponse: {
+      data: components['schemas']['UserResponse'][];
+      pagination: components['schemas']['Pagination'];
+    };
+    /** @description A user as a picker names them. */
+    UserLookupItem: {
+      display_name: string;
+      /**
+       * Format: int32
+       * @example 1
+       */
+      id: number;
+      /** @example alice */
+      username: string;
     };
     UserResponse: {
       /**
@@ -14617,20 +14652,63 @@ export interface operations {
   };
   listUsers: {
     parameters: {
-      query?: never;
+      query?: {
+        /** @example 1 */
+        page?: number;
+        /** @example 20 */
+        per_page?: number;
+        /**
+         * @description Matches a username or display name containing the text, or the user
+         *     of that id.
+         * @example alice
+         */
+        search?: string;
+        /**
+         * @description Only users who hold this role.
+         * @example contestant
+         */
+        role?: string;
+        /**
+         * @description Only users not taking part in this contest.
+         * @example 3
+         */
+        not_in_contest?: number;
+        /**
+         * @description Only users with these usernames, comma-separated and matched in any
+         *     case: at most 100, as a page holds.
+         * @example alice,bob
+         */
+        usernames?: string;
+        /**
+         * @description `created_at` (the default), `id`, `username` or `display_name`.
+         * @example username
+         */
+        sort_by?: string;
+        /** @example asc */
+        sort_order?: string;
+      };
       header?: never;
       path?: never;
       cookie?: never;
     };
     requestBody?: never;
     responses: {
-      /** @description List of users */
+      /** @description A page of users */
       200: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          'application/json': components['schemas']['UserResponse'][];
+          'application/json': components['schemas']['UserListResponse'];
+        };
+      };
+      /** @description Validation error (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
         };
       };
       /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
@@ -14853,6 +14931,52 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  lookUpUsers: {
+    parameters: {
+      query?: {
+        /** @example ali */
+        search?: string;
+        /**
+         * @description How many to answer: 20 by default, at most 100.
+         * @example 20
+         */
+        per_page?: number;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The users found */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UserLookupItem'][];
         };
       };
       /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */

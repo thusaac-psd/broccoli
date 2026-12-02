@@ -323,8 +323,7 @@ mod users {
             .await;
         let users = app.get_with_token(routes::USERS, &admin).await;
         let id_of = |name: &str| {
-            users
-                .body
+            users.body["data"]
                 .as_array()
                 .unwrap()
                 .iter()
@@ -392,8 +391,7 @@ mod users {
             .await;
         let users = app.get_with_token(routes::USERS, &admin).await;
         let id_of = |name: &str| {
-            users
-                .body
+            users.body["data"]
                 .as_array()
                 .unwrap()
                 .iter()
@@ -415,8 +413,7 @@ mod users {
         assert_eq!(res.body["done"], json!([carol]));
         assert_eq!(res.body["refused"][0]["id"], me);
         let left = app.get_with_token(routes::USERS, &admin).await;
-        let names: Vec<&str> = left
-            .body
+        let names: Vec<&str> = left.body["data"]
             .as_array()
             .unwrap()
             .iter()

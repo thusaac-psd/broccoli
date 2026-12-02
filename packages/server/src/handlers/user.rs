@@ -7,7 +7,10 @@ use sea_orm::sea_query::LockType;
 use sea_orm::*;
 use tracing::instrument;
 
-// visibility-bypass-audited: `list_users`/`get_user`/`update_user`/
+// visibility-bypass-audited: `look_up_users` answers names only, to
+// `user:manage` or `submission:view_all`, who see every submission's author
+// already, pinned by `a_submission_viewer_finds_users_by_name`
+// (tests/integration/user.rs). `list_users`/`get_user`/`update_user`/
 // `delete_user`/`assign_role`/`revoke_role`/`create_user`/`bulk_create_users`
 // all require perm::USER_MANAGE,
 // pinned by `non_admin_cannot_list_all_users` and
@@ -20,8 +23,10 @@ use crate::error::{AppError, ErrorBody};
 use crate::extractors::auth::AuthUser;
 use crate::extractors::json::AppJson;
 use crate::extractors::path::AppPath;
+use crate::extractors::query::AppQuery;
 use crate::middleware::idempotency::NoStore;
 use crate::models::bulk::{BulkOutcome, each_record};
+use crate::models::shared::PageWindow;
 use crate::models::shared::validate_bulk_ids;
 use crate::models::user::{
     BulkCreateUsersRequest, CreateUserRequest, CreatedUserResponse, normalize_display_name,
@@ -29,7 +34,7 @@ use crate::models::user::{
 };
 use crate::models::user::{
     BulkRoleChangeRequest, BulkUsersRequest, RoleAssignmentRequest, RoleChange, UpdateUserRequest,
-    UserResponse,
+    UserListQuery, UserListResponse, UserLookupItem, UserLookupQuery, UserResponse,
 };
 use crate::services::privileges::{
     AdminSetChange, CeilingTarget, SystemAdminLock, require_within_ceiling,
@@ -44,33 +49,172 @@ use crate::utils::soft_delete::SoftDeletable;
     path = "/",
     tag = "Users",
     operation_id = "listUsers",
-    summary = "List all users",
-    description = "Returns all users with full stored fields. Requires `user:manage` permission.",
+    summary = "List users with pagination, search and a role filter",
+    description = "Returns a page of users with full stored fields, found by username, display name or id and narrowed to a role. Sorts by `created_at` (the default), `id`, `username` or `display_name`. Requires `user:manage` permission.",
+    params(UserListQuery),
     responses(
-        (status = 200, description = "List of users", body = Vec<UserResponse>),
+        (status = 200, description = "A page of users", body = UserListResponse),
+        (status = 400, description = "Validation error (VALIDATION_ERROR)", body = ErrorBody),
         (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
         (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
     ),
     security(("jwt" = [])),
 )]
-#[instrument(skip(state, auth_user), fields(user_id = auth_user.user_id))]
+#[instrument(skip(state, auth_user, query), fields(user_id = auth_user.user_id))]
 pub async fn list_users(
     auth_user: AuthUser,
     State(state): State<AppState>,
-) -> Result<Json<Vec<UserResponse>>, AppError> {
+    AppQuery(query): AppQuery<UserListQuery>,
+) -> Result<Json<UserListResponse>, AppError> {
     auth_user.require_permission(perm::USER_MANAGE)?;
+    let window = PageWindow::new(query.page, query.per_page)?;
 
-    let users = user::Entity::load()
-        .filter(user::Column::DeletedAt.is_null())
-        .order_by_asc(user::Column::Id)
+    let mut select = user::Entity::find().filter(user::Column::DeletedAt.is_null());
+    if let Some(search) = &query.search {
+        select = select.filter(crate::utils::query::names_or_id(
+            search,
+            [user::Column::Username, user::Column::DisplayName],
+            user::Column::Id,
+        ));
+    }
+    if let Some(role) = query.role.as_deref().filter(|r| !r.is_empty()) {
+        select = select.filter(
+            user::Column::Id.in_subquery(
+                sea_orm::sea_query::Query::select()
+                    .column(user_role::Column::UserId)
+                    .from(user_role::Entity)
+                    .and_where(user_role::Column::Role.eq(role))
+                    .to_owned(),
+            ),
+        );
+    }
+    if let Some(contest_id) = query.not_in_contest {
+        select = select.filter(
+            user::Column::Id.not_in_subquery(
+                sea_orm::sea_query::Query::select()
+                    .column(contest_user::Column::UserId)
+                    .from(contest_user::Entity)
+                    .and_where(contest_user::Column::ContestId.eq(contest_id))
+                    .to_owned(),
+            ),
+        );
+    }
+    if let Some(usernames) = &query.usernames {
+        let names: Vec<String> = usernames
+            .split(',')
+            .map(|name| name.trim().to_lowercase())
+            .filter(|name| !name.is_empty())
+            .collect();
+        if names.len() > PageWindow::MAX_PER_PAGE as usize {
+            return Err(AppError::Validation(format!(
+                "usernames names at most {} users",
+                PageWindow::MAX_PER_PAGE
+            )));
+        }
+        use sea_orm::ExprTrait;
+        use sea_orm::prelude::Expr;
+        select = select.filter(
+            Expr::expr(sea_orm::sea_query::Func::lower(Expr::col(
+                user::Column::Username,
+            )))
+            .is_in(names),
+        );
+    }
+    let order = if query.sort_order.as_deref() == Some("asc") {
+        Order::Asc
+    } else {
+        Order::Desc
+    };
+    let column = match query.sort_by.as_deref().unwrap_or("created_at") {
+        "created_at" => user::Column::CreatedAt,
+        "id" => user::Column::Id,
+        "username" => user::Column::Username,
+        "display_name" => user::Column::DisplayName,
+        _ => {
+            return Err(AppError::Validation(
+                "sort_by must be one of: created_at, id, username, display_name".into(),
+            ));
+        }
+    };
+    // The id breaks ties, so a page never repeats or skips a user.
+    select = select
+        .order_by(column, order.clone())
+        .order_by(user::Column::Id, order);
+
+    let total = select.clone().count(&state.db).await?;
+    let ids: Vec<i32> = select
+        .select_only()
+        .column(user::Column::Id)
+        .offset(Some(window.offset()))
+        .limit(Some(window.limit()))
+        .into_tuple()
+        .all(&state.db)
+        .await?;
+    let mut by_id: std::collections::HashMap<i32, UserResponse> = user::Entity::load()
+        .filter(user::Column::Id.is_in(ids.clone()))
         .with(role::Entity)
         .all(&state.db)
         .await?
         .into_iter()
-        .map(UserResponse::from)
+        .map(|u| (u.id, UserResponse::from(u)))
         .collect();
+    let data = ids.iter().filter_map(|id| by_id.remove(id)).collect();
 
-    Ok(Json(users))
+    Ok(Json(UserListResponse {
+        data,
+        pagination: window.pagination(total),
+    }))
+}
+
+#[utoipa::path(
+    get,
+    path = "/lookup",
+    tag = "Users",
+    operation_id = "lookUpUsers",
+    summary = "Find users by name or id",
+    description = "Returns the first users, by username, whose username or display name contains `search`, or of that id: their names only, for a filter to pick from. Requires `user:manage` or `submission:view_all` permission.",
+    params(UserLookupQuery),
+    responses(
+        (status = 200, description = "The users found", body = Vec<UserLookupItem>),
+        (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
+        (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
+    ),
+    security(("jwt" = [])),
+)]
+#[instrument(skip(state, auth_user, query), fields(user_id = auth_user.user_id))]
+pub async fn look_up_users(
+    auth_user: AuthUser,
+    State(state): State<AppState>,
+    AppQuery(query): AppQuery<UserLookupQuery>,
+) -> Result<Json<Vec<UserLookupItem>>, AppError> {
+    auth_user.require_any_permission(&[perm::USER_MANAGE, perm::SUBMISSION_VIEW_ALL])?;
+    let rows: Vec<(i32, String, String)> = user::Entity::find()
+        .filter(user::Column::DeletedAt.is_null())
+        .filter(crate::utils::query::names_or_id(
+            query.search.as_deref().unwrap_or(""),
+            [user::Column::Username, user::Column::DisplayName],
+            user::Column::Id,
+        ))
+        .order_by_asc(user::Column::Username)
+        .select_only()
+        .columns([
+            user::Column::Id,
+            user::Column::Username,
+            user::Column::DisplayName,
+        ])
+        .limit(PageWindow::page_size(query.per_page))
+        .into_tuple()
+        .all(&state.db)
+        .await?;
+    Ok(Json(
+        rows.into_iter()
+            .map(|(id, username, display_name)| UserLookupItem {
+                id,
+                username,
+                display_name,
+            })
+            .collect(),
+    ))
 }
 
 #[utoipa::path(

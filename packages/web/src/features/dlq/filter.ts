@@ -105,12 +105,16 @@ export function dlqApiFilter(state: DlqFilterState): DlqApiFilter {
 }
 
 /**
- * Whether a bulk action may take every message `filter` matches: it narrows
- * by more than the open/resolved status, which a bulk action on a filter
- * always reads as open.
+ * Whether the list may offer every message `filter` matches to a bulk
+ * action: it narrows by more than the status, and shows open messages
+ * alone, as a bulk action on a filter takes only the open ones. So the
+ * count the list shows is the count the action takes.
  */
-export function narrowsBeyondStatus(filter: DlqApiFilter): boolean {
-  return Object.entries(filter).some(
-    ([key, value]) => key !== 'resolved' && value != null,
+export function picksAllMatching(filter: DlqApiFilter): boolean {
+  return (
+    filter.resolved === false &&
+    Object.entries(filter).some(
+      ([key, value]) => key !== 'resolved' && value != null,
+    )
   );
 }

@@ -23,7 +23,7 @@ import { DlqStatsSummary } from '@/features/dlq/components/DlqStatsSummary';
 import {
   dlqApiFilter,
   type DlqFilterState,
-  narrowsBeyondStatus,
+  picksAllMatching,
   readDlqFilter,
   writeDlqFilter,
 } from '@/features/dlq/filter';
@@ -122,6 +122,8 @@ export default function AdminDlqPage() {
           : t('dlq.bulk.resolveConfirm'),
       confirmLabel:
         action === 'retry' ? t('dlq.bulk.retry') : t('dlq.bulk.resolve'),
+      // Resolving deletes the messages.
+      destructive: action === 'resolve',
       onConfirm: async () => {
         const done = await (action === 'retry'
           ? bulk.retry(selection)
@@ -193,7 +195,7 @@ export default function AdminDlqPage() {
             allMatching={allMatching}
             matchingCount={matchingCount}
             pageFullyPicked={pageFullyPicked}
-            canPickAllMatching={narrowsBeyondStatus(filter)}
+            canPickAllMatching={picksAllMatching(filter)}
             pending={bulk.pending}
             onPickAllMatching={() => setAllMatching(true)}
             onClear={clearPicked}

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { matchContestProblems, matchUsers } from './record-match.ts';
+import { matchContestProblems } from './record-match.ts';
 
 const problems = [
   { value: 12, label: 'Two Sum', detail: 'A' },
@@ -33,26 +33,3 @@ test('a contest problem is found by its label, its title or its id', () => {
   assert.equal(matchContestProblems(problems, '  ').length, 3);
 });
 
-const users = [
-  { id: 3, username: 'alice', display_name: 'Alice Wong' },
-  { id: 31, username: 'bob', display_name: 'Robert' },
-];
-
-test('a user is found by username, display name or id', () => {
-  assert.deepEqual(
-    matchUsers(users, 'WONG').map((u) => u.id),
-    [3],
-  );
-  assert.deepEqual(
-    matchUsers(users, 'rob').map((u) => u.id),
-    [31],
-  );
-  assert.deepEqual(
-    matchUsers(users, '3').map((u) => u.id),
-    [3],
-  );
-  assert.deepEqual(
-    matchUsers(users, '#31').map((u) => u.id),
-    [31],
-  );
-});
