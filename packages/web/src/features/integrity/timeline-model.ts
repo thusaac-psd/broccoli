@@ -1,306 +1,93 @@
 import type { ApiSchemas } from '@broccoli/web-sdk/api';
 
 /**
- * The integrity review's timeline, worked out from one or two contestants'
- * activity: their sign-in sessions as devices, every event, submission and
- * question merged in time order around the contest's start and end, and what
- * two contestants have in common. Pure, so it is tested without a browser.
+ * The integrity review's timeline as the page shows it: one page of entries
+ * from the server, with the contest's start and end placed where they fall,
+ * and how to read an entry's address, session and client. Pure, so it is
+ * tested without a browser.
  */
 
-export type ContestantActivity = ApiSchemas['ContestantActivity'];
-export type ActivityEvent = ApiSchemas['ActivityEvent'];
-export type ActivitySubmission = ApiSchemas['ActivitySubmission'];
-export type ActivityQuestion = ApiSchemas['ActivityQuestion'];
 export type ActivityFlag = ApiSchemas['Flag'];
+export type ApiEntry = ApiSchemas['TimelineEntry'];
+export type ActivityDevice = ApiSchemas['ActivityDevice'];
 
-/** Which of the (at most two) contestants on the page an entry is about. */
+/** Which of the (at most two) people an entry or device belongs to. */
 export type Person = 0 | 1;
 
-export type TimelineEntry =
-  | { type: 'event'; at: number; person: Person; event: ActivityEvent }
-  | {
-      type: 'submission';
-      at: number;
-      person: Person;
-      submission: ActivitySubmission;
-    }
-  | { type: 'question'; at: number; person: Person; question: ActivityQuestion }
-  | { type: 'marker'; at: number; marker: 'start' | 'end' };
+export interface Device extends ActivityDevice {
+  person: Person;
+}
 
+/** The kinds of entry the timeline can show or hide. */
 export type EntryFilter = 'access' | 'submissions' | 'questions';
 
-/** A sign-in session as the page shows it: one device or client. */
-export interface Device {
-  /** The session id, or `null` for activity no session is recorded for. */
-  sessionId: number | null;
-  person: Person;
-  /** 1-based, in the order the person's sessions were first seen. */
-  number: number;
-  via: ActivityEvent['via'];
-  userAgent: string | null;
-  signedInAt: number | null;
-  ended: { at: number; how: 'signed_out' | 'session_revoked' } | null;
-  /** Every address the session was seen at, first seen first. */
-  addresses: string[];
-  submissions: number;
-  firstSeen: number;
-  lastSeen: number;
-}
+export const ALL_FILTERS: readonly EntryFilter[] = [
+  'access',
+  'submissions',
+  'questions',
+];
+
+export type TimelineRow =
+  | { kind: 'entry'; entry: ApiEntry; at: number; person: Person }
+  | { kind: 'marker'; marker: 'start' | 'end'; at: number };
 
 const ms = (iso: string) => new Date(iso).getTime();
 
-/** The devices (sign-in sessions) of `activity`, in the order first seen. */
-export function devicesOf(
-  activity: ContestantActivity,
-  person: Person,
-): Device[] {
-  const byId = new Map<number | null, Device>();
-  const touch = (
-    sessionId: number | null,
-    at: number,
-    addr: string | null | undefined,
-  ) => {
-    let device = byId.get(sessionId);
-    if (!device) {
-      device = {
-        sessionId,
-        person,
-        number: 0,
-        via: null,
-        userAgent: null,
-        signedInAt: null,
-        ended: null,
-        addresses: [],
-        submissions: 0,
-        firstSeen: at,
-        lastSeen: at,
-      };
-      byId.set(sessionId, device);
-    }
-    device.firstSeen = Math.min(device.firstSeen, at);
-    device.lastSeen = Math.max(device.lastSeen, at);
-    if (addr && !device.addresses.includes(addr)) device.addresses.push(addr);
-    return device;
-  };
-
-  for (const event of activity.events) {
-    // A failed sign-in belongs to no session: it is shown on its own.
-    if (event.session_id == null) continue;
-    const at = ms(event.at);
-    const device = touch(event.session_id, at, event.client_addr);
-    switch (event.kind) {
-      case 'signed_in':
-        device.signedInAt = at;
-        device.via = event.via ?? null;
-        device.userAgent = event.user_agent ?? device.userAgent;
-        break;
-      case 'signed_out':
-      case 'session_revoked':
-        device.ended = { at, how: event.kind };
-        break;
-      case 'address_changed':
-        device.userAgent ??= event.user_agent ?? null;
-        break;
-      case 'sign_in_failed':
-        break;
-      default:
-        event.kind satisfies never;
-    }
+/**
+ * One timeline page as rows, with the contest's start and end placed where
+ * they fall. A moment belongs to the page holding the first entry at or after
+ * it (the last page when none is): it shows here when the entry before this
+ * page (`previousAt`) is earlier than it and an entry here, or the end of the
+ * timeline, comes at or after it.
+ */
+export function pageRows(
+  entries: readonly ApiEntry[],
+  users: readonly number[],
+  page: { previousAt: string | null; last: boolean },
+  contest: { start: string; end: string } | null,
+): TimelineRow[] {
+  const rows: TimelineRow[] = entries.map((entry) => ({
+    kind: 'entry',
+    entry,
+    at: ms(entry.at),
+    person: entry.user_id === users[1] ? 1 : 0,
+  }));
+  if (!contest) return rows;
+  const previous = page.previousAt === null ? null : ms(page.previousAt);
+  for (const marker of ['start', 'end'] as const) {
+    const at = ms(contest[marker]);
+    if (previous !== null && previous >= at) continue;
+    const index = rows.findIndex((r) => r.kind === 'entry' && r.at >= at);
+    if (index === -1 && !page.last) continue;
+    const row: TimelineRow = { kind: 'marker', marker, at };
+    if (index === -1) rows.push(row);
+    else rows.splice(index, 0, row);
   }
-  for (const submission of activity.submissions) {
-    const device = touch(
-      submission.session_id ?? null,
-      ms(submission.at),
-      submission.client_addr,
-    );
-    device.submissions += 1;
-  }
-
-  const devices = [...byId.values()].sort((a, b) => a.firstSeen - b.firstSeen);
-  devices.forEach((device, i) => {
-    device.number = i + 1;
-  });
-  return devices;
+  return rows;
 }
 
-const TYPE_ORDER: Record<TimelineEntry['type'], number> = {
-  marker: 0,
-  event: 1,
-  question: 2,
-  submission: 3,
-};
+/** Where an entry happened, if it says. */
+export function addressOf(entry: ApiEntry): string | null {
+  return entry.type === 'question' ? null : (entry.client_addr ?? null);
+}
 
-/**
- * Every entry of `people` (one or two contestants) and the contest's start
- * and end, oldest first. Entries at the same moment keep a stable order:
- * markers, then sign-in events, questions, submissions, then by person.
- */
-export function mergeTimeline(
-  people: readonly ContestantActivity[],
-  contest: { start: string; end: string } | null,
-): TimelineEntry[] {
-  const entries: TimelineEntry[] = [];
-  people.forEach((activity, index) => {
-    const person = index as Person;
-    for (const event of activity.events) {
-      entries.push({ type: 'event', at: ms(event.at), person, event });
-    }
-    for (const submission of activity.submissions) {
-      entries.push({
-        type: 'submission',
-        at: ms(submission.at),
-        person,
-        submission,
-      });
-    }
-    for (const question of activity.questions) {
-      entries.push({ type: 'question', at: ms(question.at), person, question });
-    }
-  });
-  if (contest) {
-    entries.push({ type: 'marker', at: ms(contest.start), marker: 'start' });
-    entries.push({ type: 'marker', at: ms(contest.end), marker: 'end' });
-  }
-  const personOf = (e: TimelineEntry) => (e.type === 'marker' ? -1 : e.person);
-  return entries.sort(
-    (a, b) =>
-      a.at - b.at ||
-      TYPE_ORDER[a.type] - TYPE_ORDER[b.type] ||
-      personOf(a) - personOf(b),
+/** The session an entry came from, if it says. */
+export function sessionOf(entry: ApiEntry): number | null {
+  return entry.type === 'question' ? null : (entry.session_id ?? null);
+}
+
+/** The devices of one or two people, each marked with whose it is. */
+export function devicesOf(
+  lists: readonly (readonly ActivityDevice[])[],
+): Device[] {
+  return lists.flatMap((devices, person) =>
+    devices.map((d) => ({ ...d, person: person as Person })),
   );
 }
 
-/** The filter an entry is shown under; markers always show. */
-export function filterOf(entry: TimelineEntry): EntryFilter | null {
-  switch (entry.type) {
-    case 'event':
-      return 'access';
-    case 'submission':
-      return 'submissions';
-    case 'question':
-      return 'questions';
-    case 'marker':
-      return null;
-    default:
-      return entry satisfies never;
-  }
-}
-
-/** The address an entry was seen at, if it has one. */
-export function addressOf(entry: TimelineEntry): string | null {
-  switch (entry.type) {
-    case 'event':
-      return entry.event.client_addr ?? null;
-    case 'submission':
-      return entry.submission.client_addr ?? null;
-    case 'question':
-    case 'marker':
-      return null;
-    default:
-      return entry satisfies never;
-  }
-}
-
-/** The session an entry belongs to, if it belongs to one. */
-export function sessionOf(entry: TimelineEntry): number | null {
-  switch (entry.type) {
-    case 'event':
-      return entry.event.session_id ?? null;
-    case 'submission':
-      return entry.submission.session_id ?? null;
-    case 'question':
-    case 'marker':
-      return null;
-    default:
-      return entry satisfies never;
-  }
-}
-
-/**
- * The entries `filters` shows, narrowed to one address when `address` is
- * set. The contest's start and end always show, so the reader keeps their
- * bearings.
- */
-export function visibleEntries(
-  entries: readonly TimelineEntry[],
-  filters: ReadonlySet<EntryFilter>,
-  address: string | null,
-): TimelineEntry[] {
-  return entries.filter((entry) => {
-    const filter = filterOf(entry);
-    if (filter === null) return true;
-    if (!filters.has(filter)) return false;
-    return address === null || addressOf(entry) === address;
-  });
-}
-
-/** Every address `activity` was seen at, first seen first. */
-export function addressesOf(activity: ContestantActivity): string[] {
-  const seen = new Set<string>();
-  const timed: { at: number; addr: string }[] = [];
-  for (const e of activity.events) {
-    if (e.client_addr) timed.push({ at: ms(e.at), addr: e.client_addr });
-  }
-  for (const s of activity.submissions) {
-    if (s.client_addr) timed.push({ at: ms(s.at), addr: s.client_addr });
-  }
-  timed.sort((a, b) => a.at - b.at);
-  for (const { addr } of timed) seen.add(addr);
-  return [...seen];
-}
-
-/** The addresses both contestants were seen at. */
-export function commonAddresses(
-  a: ContestantActivity,
-  b: ContestantActivity,
-): string[] {
-  const theirs = new Set(addressesOf(b));
-  return addressesOf(a).filter((addr) => theirs.has(addr));
-}
-
-/** A problem both contestants solved, and when each first did. */
-export interface SharedSolve {
-  problemId: number;
-  label: string | null;
-  title: string;
-  at: [number, number];
-  /** Milliseconds between the two first accepted submissions. */
-  gap: number;
-}
-
-function firstAccepted(activity: ContestantActivity) {
-  const first = new Map<number, ActivitySubmission>();
-  for (const s of activity.submissions) {
-    if (s.verdict !== 'Accepted') continue;
-    const known = first.get(s.problem_id);
-    if (!known || ms(s.at) < ms(known.at)) first.set(s.problem_id, s);
-  }
-  return first;
-}
-
-/**
- * The problems both contestants got accepted, closest in time first: two
- * solutions minutes apart are what a similarity report asks about.
- */
-export function sharedSolves(
-  a: ContestantActivity,
-  b: ContestantActivity,
-): SharedSolve[] {
-  const theirs = firstAccepted(b);
-  const solves: SharedSolve[] = [];
-  for (const [problemId, mine] of firstAccepted(a)) {
-    const other = theirs.get(problemId);
-    if (!other) continue;
-    const at: [number, number] = [ms(mine.at), ms(other.at)];
-    solves.push({
-      problemId,
-      label: mine.problem_label ?? null,
-      title: mine.problem_title,
-      at,
-      gap: Math.abs(at[0] - at[1]),
-    });
-  }
-  return solves.sort((x, y) => x.gap - y.gap || x.problemId - y.problemId);
+/** A key that finds the device an entry came from. */
+export function deviceKey(person: Person, sessionId: number | null): string {
+  return `${person}:${sessionId ?? 'none'}`;
 }
 
 /**

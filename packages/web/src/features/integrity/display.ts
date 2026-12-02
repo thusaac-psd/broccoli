@@ -2,6 +2,7 @@ import type { useTranslation } from '@broccoli/web-sdk/i18n';
 
 import type {
   ActivityFlag,
+  ApiEntry,
   ClientSummary,
   Device,
   Person,
@@ -116,5 +117,38 @@ export function flagKey(flag: ActivityFlag): string {
       return `${flag.kind}-${flag.at}`;
     default:
       return flag satisfies never;
+  }
+}
+
+/** What an entry is, in one line: "Submitted A. Sum", "Signed in". */
+export function entryTitle(t: T, entry: ApiEntry): string {
+  switch (entry.type) {
+    case 'submission':
+      return t('integrity.timeline.submitted', {
+        problem: entry.problem_label
+          ? `${entry.problem_label}. ${entry.problem_title}`
+          : entry.problem_title,
+      });
+    case 'question':
+      return t('integrity.timeline.asked');
+    case 'event':
+      switch (entry.kind) {
+        case 'signed_in':
+          return entry.via === 'device'
+            ? t('integrity.timeline.signedInDevice')
+            : t('integrity.timeline.signedInPassword');
+        case 'sign_in_failed':
+          return t('integrity.timeline.signInFailed');
+        case 'signed_out':
+          return t('integrity.timeline.signedOut');
+        case 'session_revoked':
+          return t('integrity.timeline.revoked');
+        case 'address_changed':
+          return t('integrity.timeline.addressChanged');
+        default:
+          return entry.kind satisfies never;
+      }
+    default:
+      return entry satisfies never;
   }
 }

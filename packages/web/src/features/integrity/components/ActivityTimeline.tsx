@@ -1,18 +1,10 @@
+import type { ApiSchemas } from '@broccoli/web-sdk/api';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import {
   getVerdictBadge,
   type VerdictOutcome,
 } from '@broccoli/web-sdk/submission';
-import {
-  Badge,
-  Button,
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-  Timestamp,
-} from '@broccoli/web-sdk/ui';
+import { Badge, PaginatedList, Timestamp } from '@broccoli/web-sdk/ui';
 import { cn } from '@broccoli/web-sdk/utils';
 import {
   Flag,
@@ -29,104 +21,90 @@ import {
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 
-import { clientText, deviceLabel, PERSON_TONES } from '../display';
-import type { ActivityScope } from '../hooks';
-import { useShowMore } from '../show-more';
+import { clientText, deviceLabel, entryTitle, PERSON_TONES } from '../display';
 import {
   addressOf,
+  ALL_FILTERS,
+  type ApiEntry,
   contestOffset,
   type Device,
+  deviceKey,
   type EntryFilter,
+  type Person,
   sessionOf,
   summarizeClient,
-  type TimelineEntry,
-  visibleEntries,
+  type TimelineRow,
 } from '../timeline-model';
-import { AddressChip, ClockTime, DeviceDot, ShowMore } from './parts';
-
-/** Entries rendered at a time: a long history is up to 2,000. */
-const PAGE = 200;
-
-const ALL_FILTERS: EntryFilter[] = ['access', 'submissions', 'questions'];
+import { AddressChip, ClockTime, DeviceDot } from './parts';
 
 /**
- * Everything the contestant (or both, when comparing) did, oldest first,
- * with the contest's start and end in place. Each row says when (the time of
- * day and how far into the contest), what, from which device and address.
+ * One page of what the contestant (or both, when comparing) did, oldest
+ * first, with the contest's start and end in place. Each row says when (the
+ * time of day and how far into the contest), what, from which device and IP.
+ * The kinds and the IP filter run on the server, so the page count is true.
  */
 export function ActivityTimeline({
   contestId,
-  entries,
+  rows,
+  pagination,
+  onPage,
+  fetching,
   devices,
   names,
   sharedAddresses,
   contestStart,
   address,
   onAddress,
-  focusAt,
-  truncated,
-  scope,
+  filters,
+  onFilters,
+  focusEntry,
 }: {
   contestId: number;
-  entries: TimelineEntry[];
+  rows: TimelineRow[];
+  pagination: Pagination | undefined;
+  onPage: (page: number) => void;
+  fetching: boolean;
   devices: Device[];
   names: string[] | null;
   sharedAddresses: ReadonlySet<string>;
   contestStart: number | null;
   address: string | null;
   onAddress: (address: string) => void;
-  focusAt: number | null;
-  truncated: boolean;
-  scope: ActivityScope;
+  filters: ReadonlySet<EntryFilter>;
+  onFilters: (next: ReadonlySet<EntryFilter>) => void;
+  /** The entry a jump landed on, to scroll to and mark. */
+  focusEntry: ApiEntry | null;
 }) {
   const { t, lookup } = useTranslation();
-  const [filters, setFilters] = useState<ReadonlySet<EntryFilter>>(
-    () => new Set(ALL_FILTERS),
-  );
-  const shown = useMemo(
-    () => visibleEntries(entries, filters, address),
-    [entries, filters, address],
-  );
-  const page = useShowMore(shown, PAGE);
   const deviceOf = useMemo(() => {
     const map = new Map<string, Device>();
-    for (const d of devices) map.set(`${d.person}:${d.sessionId}`, d);
-    return (entry: TimelineEntry) =>
-      entry.type === 'marker'
-        ? undefined
-        : map.get(`${entry.person}:${sessionOf(entry)}`);
+    for (const d of devices)
+      map.set(deviceKey(d.person, d.session_id ?? null), d);
+    return (person: Person, entry: ApiEntry) =>
+      map.get(deviceKey(person, sessionOf(entry)));
   }, [devices]);
 
-  // Scroll the first entry at or after `focusAt` into view and mark it.
   const listRef = useRef<HTMLOListElement>(null);
-  const [marked, setMarked] = useState<number | null>(null);
+  const [marked, setMarked] = useState<ApiEntry | null>(null);
   useEffect(() => {
-    if (focusAt === null) return;
-    const target = shown.findIndex((e) => e.at >= focusAt);
-    const index = target === -1 ? shown.length - 1 : target;
-    if (index < 0) return;
-    page.reveal(index);
-    setMarked(index);
+    if (!focusEntry) return;
+    setMarked(focusEntry);
     const timer = setTimeout(() => setMarked(null), 2500);
     return () => clearTimeout(timer);
-    // Only a new focus request moves the view, not a filter change.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [focusAt]);
-  // Scroll once the marked entry is rendered, which a reveal can delay.
+  }, [focusEntry]);
   useEffect(() => {
-    if (marked === null) return;
+    if (!marked) return;
     listRef.current
-      ?.querySelector<HTMLElement>(`[data-index="${marked}"]`)
+      ?.querySelector<HTMLElement>(`[data-key="${entryKey(marked)}"]`)
       ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  }, [marked, focusAt]);
+  }, [marked]);
 
-  const toggle = (filter: EntryFilter) =>
-    setFilters((current) => {
-      const next = new Set(current);
-      if (next.has(filter)) next.delete(filter);
-      else next.add(filter);
-      return next;
-    });
+  const toggle = (filter: EntryFilter) => {
+    const next = new Set(filters);
+    if (next.has(filter)) next.delete(filter);
+    else next.add(filter);
+    onFilters(next);
+  };
   const filterLabel: Record<EntryFilter, string> = {
     access: t('integrity.timeline.filter.access'),
     submissions: t('integrity.timeline.filter.submissions'),
@@ -136,123 +114,123 @@ export function ActivityTimeline({
   let lastDay = '';
 
   return (
-    <Card>
-      <CardHeader className="pb-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <CardTitle className="text-base">
-            {t('integrity.timeline.title')}
-          </CardTitle>
-          <div
-            className="ml-auto flex flex-wrap gap-1.5"
-            role="group"
-            aria-label={t('integrity.timeline.filter.label')}
-          >
-            {ALL_FILTERS.map((filter) => (
-              <button
-                key={filter}
-                type="button"
-                aria-pressed={filters.has(filter)}
-                onClick={() => toggle(filter)}
-                className={cn(
-                  'rounded-full border px-3 py-1 text-xs font-medium transition-colors',
-                  filters.has(filter)
-                    ? 'border-primary bg-primary/10 text-foreground'
-                    : 'text-muted-foreground hover:bg-accent',
-                )}
-              >
-                {filterLabel[filter]}
-              </button>
-            ))}
-          </div>
-        </div>
-        <CardDescription>
-          {scope === 'contest'
-            ? t('integrity.timeline.descriptionContest')
-            : t('integrity.timeline.descriptionAll')}
-        </CardDescription>
+    <section className="rounded-lg border bg-card">
+      <header className="flex flex-wrap items-center gap-2 border-b px-4 py-2.5">
+        <h2 className="text-sm font-semibold">
+          {t('integrity.timeline.title')}
+        </h2>
+        {pagination && (
+          <span className="text-xs tabular-nums text-muted-foreground">
+            {pagination.total}
+          </span>
+        )}
         {address && (
-          <div className="mt-2 flex items-center gap-2 rounded-md bg-muted px-3 py-2 text-sm">
-            <span>{t('integrity.timeline.onlyAddress')}</span>
+          <span className="flex items-center gap-1.5 rounded-md bg-muted px-2 py-0.5 text-xs">
+            {t('integrity.timeline.onlyAddress')}
             <AddressChip
               address={address}
               shared={sharedAddresses.has(address)}
             />
-            <Button
-              variant="ghost"
-              size="sm"
-              className="ml-auto h-7 px-2"
+            <button
+              type="button"
+              className="inline-flex items-center gap-0.5 text-muted-foreground hover:text-foreground"
               onClick={() => onAddress(address)}
             >
-              <X className="size-3.5" aria-hidden />
+              <X className="size-3" aria-hidden />
               {t('integrity.timeline.showAll')}
-            </Button>
-          </div>
+            </button>
+          </span>
         )}
-      </CardHeader>
-      <CardContent>
-        {truncated && (
-          <p className="mb-3 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs">
-            {t('integrity.timeline.truncated')}
-          </p>
-        )}
-        {shown.every((e) => e.type === 'marker') ? (
+        <div
+          className="ml-auto flex flex-wrap gap-1"
+          role="group"
+          aria-label={t('integrity.timeline.filter.label')}
+        >
+          {ALL_FILTERS.map((filter) => (
+            <button
+              key={filter}
+              type="button"
+              aria-pressed={filters.has(filter)}
+              onClick={() => toggle(filter)}
+              className={cn(
+                'rounded-full border px-2.5 py-0.5 text-xs font-medium transition-colors',
+                filters.has(filter)
+                  ? 'border-primary bg-primary/10 text-foreground'
+                  : 'text-muted-foreground hover:bg-accent',
+              )}
+            >
+              {filterLabel[filter]}
+            </button>
+          ))}
+        </div>
+      </header>
+      <div className={cn('px-4 py-2', fetching && 'opacity-60')}>
+        {rows.every((r) => r.kind === 'marker') ? (
           <p className="py-6 text-center text-sm text-muted-foreground">
             {t('integrity.timeline.empty')}
           </p>
         ) : (
-          <>
-            <ol
-              ref={listRef}
-              className="relative -mx-2 max-h-[75vh] overflow-y-auto px-2"
-            >
-              {page.visible.map((entry, index) => {
-                const day = new Date(entry.at).toDateString();
-                const newDay = day !== lastDay;
-                lastDay = day;
-                const device = deviceOf(entry);
-                const addr = addressOf(entry);
-                return (
-                  <li key={entryKey(entry)} data-index={index}>
-                    {newDay && (
-                      <div className="sticky top-0 z-[1] -mx-2 bg-card/95 px-2 py-1 text-xs font-semibold text-muted-foreground backdrop-blur">
-                        <Timestamp value={entry.at} format="longDate" />
-                      </div>
-                    )}
-                    {entry.type === 'marker' ? (
-                      <div className="flex items-center gap-3 py-2">
-                        <div className="w-20 shrink-0 text-right text-xs sm:w-28">
-                          <ClockTime at={entry.at} />
+          <PaginatedList
+            items={rows}
+            pagination={pagination}
+            onPageChange={onPage}
+            loading={fetching}
+          >
+            {(pageRows) => (
+              <ol ref={listRef}>
+                {pageRows.map((row) => {
+                  const day = new Date(row.at).toDateString();
+                  const newDay = day !== lastDay;
+                  lastDay = day;
+                  if (row.kind === 'marker') {
+                    return (
+                      <li key={`m-${row.marker}`}>
+                        {newDay && <DayHeader at={row.at} />}
+                        <div className="flex items-center gap-3 py-1.5">
+                          <div className="w-20 shrink-0 text-right text-xs sm:w-24">
+                            <ClockTime at={row.at} />
+                          </div>
+                          <div className="flex flex-1 items-center gap-2 text-xs font-semibold text-primary">
+                            <span className="h-px flex-1 bg-primary/30" />
+                            {row.marker === 'start' ? (
+                              <Flag className="size-3.5" aria-hidden />
+                            ) : (
+                              <FlagTriangleRight
+                                className="size-3.5"
+                                aria-hidden
+                              />
+                            )}
+                            {row.marker === 'start'
+                              ? t('integrity.timeline.contestStarted')
+                              : t('integrity.timeline.contestEnded')}
+                            <span className="h-px flex-1 bg-primary/30" />
+                          </div>
                         </div>
-                        <div className="flex flex-1 items-center gap-2 text-xs font-semibold uppercase tracking-wide text-primary">
-                          <span className="h-px flex-1 bg-primary/30" />
-                          {entry.marker === 'start' ? (
-                            <Flag className="size-3.5" aria-hidden />
-                          ) : (
-                            <FlagTriangleRight
-                              className="size-3.5"
-                              aria-hidden
-                            />
-                          )}
-                          {entry.marker === 'start'
-                            ? t('integrity.timeline.contestStarted')
-                            : t('integrity.timeline.contestEnded')}
-                          <span className="h-px flex-1 bg-primary/30" />
-                        </div>
-                      </div>
-                    ) : (
+                      </li>
+                    );
+                  }
+                  const { entry, person } = row;
+                  const device = deviceOf(person, entry);
+                  const addr = addressOf(entry);
+                  const key = entryKey(entry);
+                  return (
+                    <li key={key} data-key={key}>
+                      {newDay && <DayHeader at={row.at} />}
                       <div
                         className={cn(
-                          'flex gap-3 rounded-md px-2 py-2 transition-colors',
-                          marked === index && 'bg-amber-500/15',
-                          names && PERSON_TONES[entry.person].bg,
+                          'flex gap-3 rounded-md px-2 py-1.5 transition-colors',
+                          names && PERSON_TONES[person].bg,
                           names && 'my-0.5',
+                          marked &&
+                            entryKey(marked) === key &&
+                            'bg-amber-500/20',
                         )}
                       >
-                        <div className="w-20 shrink-0 text-right sm:w-28">
-                          <ClockTime at={entry.at} className="text-xs" />
+                        <div className="w-20 shrink-0 text-right sm:w-24">
+                          <ClockTime at={row.at} className="text-xs" />
                           {contestStart !== null && (
                             <div className="font-mono text-[10px] tabular-nums text-muted-foreground">
-                              {contestOffset(entry.at - contestStart)}
+                              {contestOffset(row.at - contestStart)}
                             </div>
                           )}
                         </div>
@@ -265,10 +243,10 @@ export function ActivityTimeline({
                               <span
                                 className={cn(
                                   'text-xs font-semibold',
-                                  PERSON_TONES[entry.person].text,
+                                  PERSON_TONES[person].text,
                                 )}
                               >
-                                {names[entry.person]}
+                                {names[person]}
                               </span>
                             )}
                             <EntryText
@@ -279,7 +257,7 @@ export function ActivityTimeline({
                             />
                           </div>
                           {(addr || device) && (
-                            <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                            <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                               {addr && (
                                 <AddressChip
                                   address={addr}
@@ -298,11 +276,11 @@ export function ActivityTimeline({
                                 </span>
                               )}
                               {entry.type === 'event' &&
-                                entry.event.kind === 'signed_in' && (
+                                entry.kind === 'signed_in' && (
                                   <span>
                                     {clientText(
                                       t,
-                                      summarizeClient(entry.event.user_agent),
+                                      summarizeClient(entry.user_agent),
                                     )}
                                   </span>
                                 )}
@@ -310,39 +288,33 @@ export function ActivityTimeline({
                           )}
                         </div>
                       </div>
-                    )}
-                  </li>
-                );
-              })}
-            </ol>
-            <ShowMore state={page} className="mt-3 border-t pt-3" />
-          </>
+                    </li>
+                  );
+                })}
+              </ol>
+            )}
+          </PaginatedList>
         )}
-      </CardContent>
-    </Card>
+      </div>
+    </section>
   );
 }
 
-function entryKey(entry: TimelineEntry): string {
-  switch (entry.type) {
-    case 'event':
-      return `e${entry.person}-${entry.event.id}`;
-    case 'submission':
-      return `s${entry.person}-${entry.submission.id}`;
-    case 'question':
-      return `q${entry.person}-${entry.question.id}`;
-    case 'marker':
-      return `m-${entry.marker}`;
-    default:
-      return entry satisfies never;
-  }
+function DayHeader({ at }: { at: number }) {
+  return (
+    <div className="py-1 text-xs font-semibold text-muted-foreground">
+      <Timestamp value={new Date(at).toISOString()} format="longDate" />
+    </div>
+  );
 }
 
-function EntryIcon({
-  entry,
-}: {
-  entry: Exclude<TimelineEntry, { type: 'marker' }>;
-}) {
+type Pagination = ApiSchemas['Pagination'];
+
+function entryKey(entry: ApiEntry): string {
+  return `${entry.type}-${entry.user_id}-${entry.id}`;
+}
+
+function EntryIcon({ entry }: { entry: ApiEntry }) {
   const base = 'size-4';
   switch (entry.type) {
     case 'submission':
@@ -355,7 +327,7 @@ function EntryIcon({
         />
       );
     case 'event':
-      switch (entry.event.kind) {
+      switch (entry.kind) {
         case 'signed_in':
           return <LogIn className={cn(base, 'text-emerald-600')} aria-hidden />;
         case 'signed_out':
@@ -373,7 +345,7 @@ function EntryIcon({
         case 'address_changed':
           return <MapPin className={cn(base, 'text-amber-600')} aria-hidden />;
         default:
-          return entry.event.kind satisfies never;
+          return entry.kind satisfies never;
       }
     default:
       return entry satisfies never;
@@ -386,14 +358,14 @@ function EntryText({
   t,
   lookup,
 }: {
-  entry: Exclude<TimelineEntry, { type: 'marker' }>;
+  entry: ApiEntry;
   contestId: number;
   t: ReturnType<typeof useTranslation>['t'];
   lookup: ReturnType<typeof useTranslation>['lookup'];
 }): ReactNode {
   switch (entry.type) {
     case 'submission': {
-      const s = entry.submission;
+      const s = entry;
       const badge = getVerdictBadge(
         { verdict: s.verdict, status: s.status } as VerdictOutcome,
         { t, lookup },
@@ -404,11 +376,7 @@ function EntryText({
             to={`/contests/${contestId}/submissions/${s.id}`}
             className="font-medium hover:text-primary hover:underline"
           >
-            {t('integrity.timeline.submitted', {
-              problem: s.problem_label
-                ? `${s.problem_label}. ${s.problem_title}`
-                : s.problem_title,
-            })}
+            {entryTitle(t, entry)}
           </Link>
           <span className="font-mono text-xs text-muted-foreground">
             {s.language}
@@ -424,50 +392,22 @@ function EntryText({
             to={`/contests/${contestId}/qa`}
             className="font-medium hover:text-primary hover:underline"
           >
-            {t('integrity.timeline.asked')}
+            {entryTitle(t, entry)}
           </Link>
           <span className="min-w-0 truncate text-muted-foreground">
-            {t('integrity.timeline.quoted', { text: entry.question.excerpt })}
+            {t('integrity.timeline.quoted', { text: entry.excerpt })}
           </span>
         </>
       );
-    case 'event':
-      switch (entry.event.kind) {
-        case 'signed_in':
-          return (
-            <span className="font-medium">
-              {entry.event.via === 'device'
-                ? t('integrity.timeline.signedInDevice')
-                : t('integrity.timeline.signedInPassword')}
-            </span>
-          );
-        case 'sign_in_failed':
-          return (
-            <span className="font-medium text-destructive">
-              {t('integrity.timeline.signInFailed')}
-            </span>
-          );
-        case 'signed_out':
-          return (
-            <span className="font-medium">
-              {t('integrity.timeline.signedOut')}
-            </span>
-          );
-        case 'session_revoked':
-          return (
-            <span className="font-medium text-destructive">
-              {t('integrity.timeline.revoked')}
-            </span>
-          );
-        case 'address_changed':
-          return (
-            <span className="font-medium">
-              {t('integrity.timeline.addressChanged')}
-            </span>
-          );
-        default:
-          return entry.event.kind satisfies never;
-      }
+    case 'event': {
+      const alarming =
+        entry.kind === 'sign_in_failed' || entry.kind === 'session_revoked';
+      return (
+        <span className={cn('font-medium', alarming && 'text-destructive')}>
+          {entryTitle(t, entry)}
+        </span>
+      );
+    }
     default:
       return entry satisfies never;
   }

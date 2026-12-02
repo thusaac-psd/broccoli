@@ -1,4 +1,4 @@
-import { useApiClient } from '@broccoli/web-sdk/api';
+import { type ApiSchemas, useApiClient } from '@broccoli/web-sdk/api';
 import { useAuth, useAuthReady } from '@broccoli/web-sdk/auth';
 import { CONTEST_REVIEW_ACTIVITY } from '@broccoli/web-sdk/permissions';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
@@ -13,21 +13,55 @@ export function useCanReviewActivity(): boolean {
 }
 
 export const integrityKeys = {
-  review: (contestId: number) => ['integrity', contestId, 'review'] as const,
+  all: (contestId: number) => ['integrity', contestId] as const,
+  summary: (contestId: number) => ['integrity', contestId, 'summary'] as const,
+  flagged: (contestId: number, kind: FlagKind | null, page: number) =>
+    ['integrity', contestId, 'flagged', kind, page] as const,
+  addresses: (contestId: number, networks: boolean, page: number) =>
+    ['integrity', contestId, 'addresses', networks, page] as const,
   contestant: (contestId: number, userId: number, scope: ActivityScope) =>
     ['integrity', contestId, 'contestant', userId, scope] as const,
+  timeline: (contestId: number, query: TimelineQuery) =>
+    ['integrity', contestId, 'timeline', query] as const,
+  overlap: (
+    contestId: number,
+    first: number,
+    second: number,
+    scope: ActivityScope,
+  ) => ['integrity', contestId, 'overlap', first, second, scope] as const,
   search: (contestId: number, q: string) =>
     ['integrity', contestId, 'search', q] as const,
 };
 
-/** The contest's review: who has leads and which addresses were shared. */
-export function useActivityReview(contestId: number) {
-  const apiClient = useApiClient();
+export type FlagKind = ApiSchemas['Flag']['kind'];
+
+/** What one timeline page asks for (`GET /contests/{id}/activity/timeline`). */
+export interface TimelineQuery {
+  user: number;
+  with?: number;
+  scope?: ActivityScope;
+  access?: boolean;
+  submissions?: boolean;
+  questions?: boolean;
+  address?: string;
+  page?: number;
+  per_page?: number;
+  around?: string;
+}
+
+/** A query only a reviewer runs, once auth is known. */
+function useReviewEnabled(contestId: number): boolean {
   const authReady = useAuthReady();
   const allowed = useCanReviewActivity();
+  return authReady && allowed && Number.isFinite(contestId);
+}
+
+/** How many leads and shared addresses the contest's review has. */
+export function useActivitySummary(contestId: number) {
+  const apiClient = useApiClient();
   return useQuery({
-    queryKey: integrityKeys.review(contestId),
-    enabled: authReady && allowed && Number.isFinite(contestId),
+    queryKey: integrityKeys.summary(contestId),
+    enabled: useReviewEnabled(contestId),
     queryFn: async ({ signal }) => {
       const { data, error } = await apiClient.GET('/contests/{id}/activity', {
         params: { path: { id: contestId } },
@@ -39,20 +73,78 @@ export function useActivityReview(contestId: number) {
   });
 }
 
-/** One contestant's activity in the contest; disabled while `userId` is null. */
+/** One page of the participants with leads, of one kind or all. */
+export function useFlaggedPage(
+  contestId: number,
+  kind: FlagKind | null,
+  page: number,
+) {
+  const apiClient = useApiClient();
+  return useQuery({
+    queryKey: integrityKeys.flagged(contestId, kind, page),
+    enabled: useReviewEnabled(contestId),
+    placeholderData: keepPreviousData,
+    queryFn: async ({ signal }) => {
+      const { data, error } = await apiClient.GET(
+        '/contests/{id}/activity/flagged',
+        {
+          params: {
+            path: { id: contestId },
+            query: { kind: kind ?? undefined, page, per_page: PAGE_SIZE },
+          },
+          signal,
+        },
+      );
+      if (error) throw error;
+      return data;
+    },
+  });
+}
+
+/** One page of shared addresses: small groups, or shared networks. */
+export function useSharedAddressPage(
+  contestId: number,
+  networks: boolean,
+  page: number,
+  enabled = true,
+) {
+  const apiClient = useApiClient();
+  const allowed = useReviewEnabled(contestId);
+  return useQuery({
+    queryKey: integrityKeys.addresses(contestId, networks, page),
+    enabled: allowed && enabled,
+    placeholderData: keepPreviousData,
+    queryFn: async ({ signal }) => {
+      const { data, error } = await apiClient.GET(
+        '/contests/{id}/activity/addresses',
+        {
+          params: {
+            path: { id: contestId },
+            query: { networks, page, per_page: PAGE_SIZE },
+          },
+          signal,
+        },
+      );
+      if (error) throw error;
+      return data;
+    },
+  });
+}
+
+/** Rows on one page of the overview's lists. */
+export const PAGE_SIZE = 25;
+
+/** One contestant: their leads and devices; disabled while `userId` is null. */
 export function useContestantActivity(
   contestId: number,
   userId: number | null,
   scope: ActivityScope,
 ) {
   const apiClient = useApiClient();
-  const authReady = useAuthReady();
-  const allowed = useCanReviewActivity();
+  const allowed = useReviewEnabled(contestId);
   return useQuery({
     queryKey: integrityKeys.contestant(contestId, userId ?? 0, scope),
-    enabled:
-      authReady && allowed && Number.isFinite(contestId) && userId !== null,
-    placeholderData: keepPreviousData,
+    enabled: allowed && userId !== null,
     queryFn: async ({ signal }) => {
       const { data, error } = await apiClient.GET(
         '/contests/{id}/activity/{user_id}',
@@ -60,6 +152,75 @@ export function useContestantActivity(
           params: {
             path: { id: contestId, user_id: userId ?? 0 },
             query: { scope },
+          },
+          signal,
+        },
+      );
+      if (error) throw error;
+      return data;
+    },
+  });
+}
+
+/** One page of a timeline. */
+export function useTimelinePage(contestId: number, query: TimelineQuery) {
+  const apiClient = useApiClient();
+  return useQuery({
+    queryKey: integrityKeys.timeline(contestId, query),
+    enabled: useReviewEnabled(contestId),
+    placeholderData: keepPreviousData,
+    queryFn: async ({ signal }) => {
+      const { data, error } = await apiClient.GET(
+        '/contests/{id}/activity/timeline',
+        { params: { path: { id: contestId }, query }, signal },
+      );
+      if (error) throw error;
+      return data;
+    },
+  });
+}
+
+/** Every entry of a timeline, page by page, for the export. */
+export function useTimelineExport(contestId: number) {
+  const apiClient = useApiClient();
+  return async (query: TimelineQuery) => {
+    const entries = [];
+    for (let page = 1; ; page += 1) {
+      const { data, error } = await apiClient.GET(
+        '/contests/{id}/activity/timeline',
+        {
+          params: {
+            path: { id: contestId },
+            query: { ...query, around: undefined, page, per_page: 500 },
+          },
+        },
+      );
+      if (error) throw error;
+      entries.push(...data.data);
+      if (page >= data.pagination.total_pages) return entries;
+    }
+  };
+}
+
+/** What two contestants have in common; disabled until both are known. */
+export function useOverlap(
+  contestId: number,
+  first: number,
+  second: number | null,
+  scope: ActivityScope,
+) {
+  const apiClient = useApiClient();
+  const allowed = useReviewEnabled(contestId);
+  return useQuery({
+    queryKey: integrityKeys.overlap(contestId, first, second ?? 0, scope),
+    enabled: allowed && second !== null,
+    queryFn: async ({ signal }) => {
+      const { data, error } = await apiClient.GET(
+        '/contests/{id}/activity/overlap',
+        {
+          params: {
+            path: { id: contestId },
+            query: { first, second: second ?? 0, scope },
           },
           signal,
         },
@@ -83,12 +244,11 @@ function useDebounced<T>(value: T, delayMs: number): T {
 /** Participants whose name contains `text`, as the reviewer types. */
 export function useParticipantSearch(contestId: number, text: string) {
   const apiClient = useApiClient();
-  const authReady = useAuthReady();
-  const allowed = useCanReviewActivity();
+  const allowed = useReviewEnabled(contestId);
   const q = useDebounced(text.trim(), 150);
   return useQuery({
     queryKey: integrityKeys.search(contestId, q),
-    enabled: authReady && allowed && q.length > 0,
+    enabled: allowed && q.length > 0,
     placeholderData: keepPreviousData,
     staleTime: 30_000,
     queryFn: async ({ signal }) => {

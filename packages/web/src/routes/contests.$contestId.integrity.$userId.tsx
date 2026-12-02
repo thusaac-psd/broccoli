@@ -3,15 +3,11 @@ import { Slot } from '@broccoli/web-sdk/slot';
 import {
   Badge,
   Button,
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
   Popover,
   PopoverContent,
   PopoverTrigger,
   QueryView,
+  ShowMoreList,
   Skeleton,
 } from '@broccoli/web-sdk/ui';
 import { cn } from '@broccoli/web-sdk/utils';
@@ -19,6 +15,7 @@ import {
   ArrowLeft,
   Download,
   GitCompareArrows,
+  Loader2,
   ShieldCheck,
   X,
 } from 'lucide-react';
@@ -36,23 +33,25 @@ import {
   type ActivityUser,
   AddressChip,
   ClockTime,
-  ShowMore,
 } from '@/features/integrity/components/parts';
 import { flagKey, PERSON_TONES } from '@/features/integrity/display';
 import {
   type ActivityScope,
+  type TimelineQuery,
   useCanReviewActivity,
   useContestantActivity,
+  useOverlap,
+  useTimelineExport,
+  useTimelinePage,
 } from '@/features/integrity/hooks';
-import { useShowMore } from '@/features/integrity/show-more';
 import { timelineCsv } from '@/features/integrity/timeline-csv';
 import {
-  commonAddresses,
-  type ContestantActivity,
+  ALL_FILTERS,
   devicesOf,
+  type EntryFilter,
   gapParts,
-  mergeTimeline,
-  sharedSolves,
+  pageRows,
+  type Person,
 } from '@/features/integrity/timeline-model';
 import { downloadCsv } from '@/lib/csv';
 import { contestPageTitle, type RouteHandle } from '@/lib/route-title';
@@ -60,6 +59,9 @@ import { contestPageTitle, type RouteHandle } from '@/lib/route-title';
 export const handle: RouteHandle = contestPageTitle(
   'integrity.contestant.title',
 );
+
+/** Timeline entries on one page. */
+const TIMELINE_PAGE = 100;
 
 function parseId(value: string | null | undefined): number | null {
   const n = Number(value);
@@ -72,21 +74,50 @@ export default function ContestantActivityPage() {
   const contestId = Number(params.contestId);
   const userId = parseId(params.userId);
   const [search, setSearch] = useSearchParams();
-  const withId = parseId(search.get('with'));
+  const rawWith = parseId(search.get('with'));
+  const withId = rawWith !== null && rawWith !== userId ? rawWith : null;
   const scope: ActivityScope =
     search.get('scope') === 'all' ? 'all' : 'contest';
   const allowed = useCanReviewActivity();
 
   const first = useContestantActivity(contestId, userId, scope);
-  const second = useContestantActivity(
-    contestId,
-    withId !== userId ? withId : null,
-    scope,
-  );
+  const second = useContestantActivity(contestId, withId, scope);
+  const overlap = useOverlap(contestId, userId ?? 0, withId, scope);
   const { contest } = useContestInfo(contestId);
 
+  // The timeline's view: which page (or the moment a jump asked for), which
+  // kinds, and which IP. Changing whose timeline it is starts again.
+  const [page, setPage] = useState(1);
+  const [around, setAround] = useState<string | null>(null);
+  const [filters, setFilters] = useState<ReadonlySet<EntryFilter>>(
+    () => new Set(ALL_FILTERS),
+  );
   const [address, setAddress] = useState<string | null>(null);
-  const [focusAt, setFocusAt] = useState<number | null>(null);
+  const view = `${userId}-${withId}-${scope}`;
+  const [viewKey, setViewKey] = useState(view);
+  if (viewKey !== view) {
+    setViewKey(view);
+    setPage(1);
+    setAround(null);
+    setAddress(null);
+  }
+
+  const query: TimelineQuery = {
+    user: userId ?? 0,
+    with: withId ?? undefined,
+    scope,
+    access: filters.has('access'),
+    submissions: filters.has('submissions'),
+    questions: filters.has('questions'),
+    address: address ?? undefined,
+    page: around ? undefined : page,
+    per_page: TIMELINE_PAGE,
+    around: around ?? undefined,
+  };
+  const timeline = useTimelinePage(contestId, query);
+  const exportTimeline = useTimelineExport(contestId);
+  const [exporting, setExporting] = useState(false);
+
   const timelineRef = useRef<HTMLDivElement>(null);
   const [compareOpen, setCompareOpen] = useState(false);
 
@@ -105,15 +136,16 @@ export default function ContestantActivityPage() {
     [setSearch],
   );
 
-  const toggleAddress = useCallback(
-    (value: string) =>
-      setAddress((current) => (current === value ? null : value)),
-    [],
-  );
+  const toggleAddress = useCallback((value: string) => {
+    setAddress((current) => (current === value ? null : value));
+    setPage(1);
+    setAround(null);
+  }, []);
 
-  const jumpTo = useCallback((at: number) => {
+  const jumpTo = useCallback((at: string) => {
     setAddress(null);
-    setFocusAt(at);
+    setFilters(new Set(ALL_FILTERS));
+    setAround(at);
     timelineRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }, []);
 
@@ -122,7 +154,7 @@ export default function ContestantActivityPage() {
     return <Navigate to={`/contests/${contestId}/integrity`} replace />;
   }
 
-  const comparing = withId !== null && withId !== userId;
+  const comparing = withId !== null;
 
   return (
     <QueryView
@@ -131,29 +163,63 @@ export default function ContestantActivityPage() {
       loading={
         <div className="space-y-4 p-4 md:p-6">
           <Skeleton className="h-8 w-64" />
-          <Skeleton className="h-40 w-full" />
           <Skeleton className="h-96 w-full" />
         </div>
       }
     >
       {(a) => {
-        const b: ContestantActivity | undefined = comparing
-          ? second.data
-          : undefined;
+        const b = comparing ? second.data : undefined;
         const people = b ? [a, b] : [a];
-        const names = people.map((p) => p.user.display_name || p.user.username);
+        const users = people.map((p) => p.user);
+        const names = users.map((u) => u.display_name || u.username);
         const window = contest
           ? { start: contest.start_time, end: contest.end_time }
           : null;
-        const entries = mergeTimeline(people, window);
-        const devices = people.flatMap((p, i) => devicesOf(p, i as 0 | 1));
-        const shared = b ? new Set(commonAddresses(a, b)) : new Set<string>();
-        const solves = b ? sharedSolves(a, b) : [];
+        const devices = devicesOf(people.map((p) => p.devices));
+        // What both used marks their rows; a failed comparison shows in its
+        // own section.
+        const shared = new Set<string>(
+          b && overlap.data ? overlap.data.addresses : undefined,
+        );
         const lookup = new Map<number, ActivityUser>();
         for (const p of people) {
           lookup.set(p.user.id, p.user);
           for (const other of p.people) lookup.set(other.id, other);
         }
+
+        const pageData = timeline.data;
+        const rows = pageData
+          ? pageRows(
+              pageData.data,
+              users.map((u) => u.id),
+              {
+                previousAt: pageData.previous_at ?? null,
+                last:
+                  pageData.pagination.page >= pageData.pagination.total_pages,
+              },
+              window,
+            )
+          : [];
+        const focusEntry =
+          around &&
+          pageData &&
+          !timeline.isPlaceholderData &&
+          pageData.focus_index != null
+            ? (pageData.data[pageData.focus_index] ?? null)
+            : null;
+
+        const exportCsv = async () => {
+          setExporting(true);
+          try {
+            const entries = await exportTimeline(query);
+            downloadCsv(
+              timelineCsv(entries, users, devices, window, t),
+              exportName(contestId, users),
+            );
+          } finally {
+            setExporting(false);
+          }
+        };
 
         return (
           <PageLayout
@@ -209,14 +275,14 @@ export default function ContestantActivityPage() {
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={() =>
-                    downloadCsv(
-                      timelineCsv(entries, people, devices, window, t),
-                      `activity-${contestId}-${people.map((p) => p.user.username).join('-')}.csv`,
-                    )
-                  }
+                  disabled={exporting || (comparing && !b)}
+                  onClick={() => void exportCsv()}
                 >
-                  <Download className="size-4" aria-hidden />
+                  {exporting ? (
+                    <Loader2 className="size-4 animate-spin" aria-hidden />
+                  ) : (
+                    <Download className="size-4" aria-hidden />
+                  )}
                   {t('integrity.export')}
                 </Button>
               </div>
@@ -230,28 +296,25 @@ export default function ContestantActivityPage() {
                 <ArrowLeft className="size-3.5" aria-hidden />
                 {t('integrity.title')}
               </Link>
-              {people.map((p, i) => (
-                <span
-                  key={p.user.id}
-                  className="inline-flex items-center gap-1.5"
-                >
+              {users.map((u, i) => (
+                <span key={u.id} className="inline-flex items-center gap-1.5">
                   <span aria-hidden>·</span>
                   {b && (
                     <span
                       aria-hidden
                       className={cn(
                         'size-2 rounded-full',
-                        PERSON_TONES[i as 0 | 1].dot,
+                        PERSON_TONES[i as Person].dot,
                       )}
                     />
                   )}
-                  <span>@{p.user.username}</span>
-                  {!p.user.is_participant && (
+                  <span>@{u.username}</span>
+                  {!u.is_participant && (
                     <Badge variant="outline">
                       {t('integrity.contestant.notParticipant')}
                     </Badge>
                   )}
-                  {p.user.is_deleted && (
+                  {u.is_deleted && (
                     <Badge variant="outline">
                       {t('integrity.contestant.deleted')}
                     </Badge>
@@ -260,209 +323,137 @@ export default function ContestantActivityPage() {
               ))}
             </div>
 
-            {comparing && second.isPending && (
-              <Skeleton className="h-24 w-full" />
-            )}
-
-            {b && (
-              <Card>
-                <CardHeader className="pb-3">
-                  <CardTitle className="text-base">
-                    {t('integrity.compare.common')}
-                  </CardTitle>
-                  <CardDescription>
-                    {t('integrity.compare.commonDescription')}
-                  </CardDescription>
-                </CardHeader>
-                <CardContent className="grid gap-6 md:grid-cols-2">
-                  <div className="space-y-2">
-                    <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                      {t('integrity.compare.addresses')}
-                    </p>
-                    {shared.size === 0 ? (
-                      <p className="text-sm text-muted-foreground">
-                        {t('integrity.compare.noAddresses')}
-                      </p>
-                    ) : (
-                      <AddressChips
-                        addresses={[...shared]}
-                        active={address}
-                        onSelect={toggleAddress}
-                      />
-                    )}
-                  </div>
-                  <div className="space-y-2">
-                    <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                      {t('integrity.compare.solves')}
-                    </p>
-                    {solves.length === 0 ? (
-                      <p className="text-sm text-muted-foreground">
-                        {t('integrity.compare.noSolves')}
-                      </p>
-                    ) : (
-                      <table className="w-full text-sm">
-                        <thead>
-                          <tr className="text-left text-xs text-muted-foreground">
-                            <th className="py-1 pr-2 font-medium">
-                              {t('integrity.compare.problem')}
-                            </th>
-                            <th
-                              className={cn(
-                                'py-1 pr-2 font-medium',
-                                PERSON_TONES[0].text,
-                              )}
-                            >
-                              {names[0]}
-                            </th>
-                            <th
-                              className={cn(
-                                'py-1 pr-2 font-medium',
-                                PERSON_TONES[1].text,
-                              )}
-                            >
-                              {names[1]}
-                            </th>
-                            <th className="py-1 font-medium">
-                              {t('integrity.compare.apart')}
-                            </th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {solves.map((s) => {
-                            const gap = gapParts(s.gap);
-                            return (
-                              <tr key={s.problemId} className="border-t">
-                                <td className="py-1.5 pr-2">
-                                  {s.label ? `${s.label}. ` : ''}
-                                  {s.title}
-                                </td>
-                                <td className="py-1.5 pr-2">
-                                  <button
-                                    type="button"
-                                    className="hover:underline"
-                                    aria-label={t('integrity.compare.jump', {
-                                      name: names[0],
-                                    })}
-                                    onClick={() => jumpTo(s.at[0])}
-                                  >
-                                    <ClockTime at={s.at[0]} />
-                                  </button>
-                                </td>
-                                <td className="py-1.5 pr-2">
-                                  <button
-                                    type="button"
-                                    className="hover:underline"
-                                    aria-label={t('integrity.compare.jump', {
-                                      name: names[1],
-                                    })}
-                                    onClick={() => jumpTo(s.at[1])}
-                                  >
-                                    <ClockTime at={s.at[1]} />
-                                  </button>
-                                </td>
-                                <td
-                                  className={cn(
-                                    'py-1.5 tabular-nums',
-                                    s.gap < 10 * 60_000 &&
-                                      'font-semibold text-amber-600 dark:text-amber-400',
-                                  )}
-                                >
-                                  {t('integrity.compare.gap', {
-                                    hours: gap.hours,
-                                    minutes: gap.minutes,
-                                  })}
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    )}
-                  </div>
-                </CardContent>
-              </Card>
-            )}
-
-            {people.some((p) => p.flags.length > 0) && (
-              <Card>
-                <CardHeader className="pb-3">
-                  <CardTitle className="text-base">
-                    {t('integrity.leads.title')}
-                  </CardTitle>
-                  <CardDescription>
-                    {t('integrity.leads.description')}
-                  </CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-3">
-                  {people.map((p, i) =>
-                    p.flags.length === 0 ? null : (
-                      <div key={p.user.id} className="space-y-2">
-                        {b && (
-                          <p
-                            className={cn(
-                              'text-xs font-semibold',
-                              PERSON_TONES[i as 0 | 1].text,
-                            )}
-                          >
-                            {names[i]}
-                          </p>
+            <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
+              <aside className="space-y-5 lg:sticky lg:top-20 lg:col-start-2 lg:row-start-1 lg:max-h-[calc(100vh-6rem)] lg:overflow-y-auto lg:pr-1">
+                {comparing && (
+                  <Section title={t('integrity.compare.common')}>
+                    {b ? (
+                      <QueryView
+                        query={overlap}
+                        loading={<Skeleton className="h-16 w-full" />}
+                      >
+                        {(common) => (
+                          <Common
+                            addresses={common.addresses}
+                            solves={common.solves}
+                            names={names}
+                            activeAddress={address}
+                            onAddress={toggleAddress}
+                            onJump={jumpTo}
+                          />
                         )}
-                        <PagedList items={p.flags} step={5}>
-                          {(flag) => (
-                            <FlagLine
-                              key={flagKey(flag)}
-                              flag={flag}
-                              contestId={contestId}
-                              subjectId={p.user.id}
-                              people={lookup}
-                              onAddress={toggleAddress}
-                              activeAddress={address}
-                              onJump={jumpTo}
-                              compact={!!b}
-                            />
-                          )}
-                        </PagedList>
-                      </div>
-                    ),
+                      </QueryView>
+                    ) : (
+                      <Skeleton className="h-16 w-full" />
+                    )}
+                  </Section>
+                )}
+
+                {people.some((p) => p.flags.length > 0) && (
+                  <Section title={t('integrity.leads.title')}>
+                    <div className="space-y-3">
+                      {people.map((p, i) =>
+                        p.flags.length === 0 ? null : (
+                          <div key={p.user.id} className="space-y-1.5">
+                            {b && (
+                              <p
+                                className={cn(
+                                  'text-xs font-semibold',
+                                  PERSON_TONES[i as Person].text,
+                                )}
+                              >
+                                {names[i]}
+                              </p>
+                            )}
+                            <ShowMoreList items={p.flags} limit={5} step={10}>
+                              {(shown) => (
+                                <div className="space-y-1.5">
+                                  {shown.map((flag) => (
+                                    <FlagLine
+                                      key={flagKey(flag)}
+                                      flag={flag}
+                                      contestId={contestId}
+                                      subjectId={p.user.id}
+                                      people={lookup}
+                                      onAddress={toggleAddress}
+                                      activeAddress={address}
+                                      onJump={jumpTo}
+                                      compact
+                                    />
+                                  ))}
+                                </div>
+                              )}
+                            </ShowMoreList>
+                          </div>
+                        ),
+                      )}
+                    </div>
+                  </Section>
+                )}
+
+                <Section title={t('integrity.device.title')}>
+                  <DeviceList
+                    devices={devices}
+                    names={b ? names : null}
+                    sharedAddresses={shared}
+                    activeAddress={address}
+                    onAddress={toggleAddress}
+                    onJump={jumpTo}
+                  />
+                </Section>
+
+                <Slot
+                  name="contest.integrity.contestant"
+                  className="flex flex-col gap-4"
+                  slotProps={{
+                    contestId,
+                    userId,
+                    withUserId: comparing ? withId : null,
+                  }}
+                />
+              </aside>
+
+              <div
+                ref={timelineRef}
+                className="min-w-0 scroll-mt-28 lg:col-start-1 lg:row-start-1"
+              >
+                <QueryView
+                  query={timeline}
+                  loading={<Skeleton className="h-96 w-full" />}
+                >
+                  {() => (
+                    <ActivityTimeline
+                      contestId={contestId}
+                      rows={rows}
+                      pagination={pageData?.pagination}
+                      onPage={(next) => {
+                        setAround(null);
+                        setPage(next);
+                        timelineRef.current?.scrollIntoView({
+                          block: 'start',
+                        });
+                      }}
+                      fetching={timeline.isFetching}
+                      devices={devices}
+                      names={b ? names : null}
+                      sharedAddresses={shared}
+                      contestStart={
+                        window ? new Date(window.start).getTime() : null
+                      }
+                      address={address}
+                      onAddress={toggleAddress}
+                      filters={filters}
+                      onFilters={(next) => {
+                        setFilters(next);
+                        setPage(1);
+                        setAround(null);
+                      }}
+                      focusEntry={focusEntry}
+                    />
                   )}
-                </CardContent>
-              </Card>
-            )}
-
-            <DeviceList
-              devices={devices}
-              names={b ? names : null}
-              sharedAddresses={shared}
-              activeAddress={address}
-              onAddress={toggleAddress}
-              onJump={jumpTo}
-            />
-
-            <div ref={timelineRef} className="scroll-mt-28">
-              <ActivityTimeline
-                contestId={contestId}
-                entries={entries}
-                devices={devices}
-                names={b ? names : null}
-                sharedAddresses={shared}
-                contestStart={window ? new Date(window.start).getTime() : null}
-                address={address}
-                onAddress={toggleAddress}
-                focusAt={focusAt}
-                truncated={people.some((p) => p.truncated)}
-                scope={scope}
-              />
+                </QueryView>
+              </div>
             </div>
-
-            <Slot
-              name="contest.integrity.contestant"
-              className="flex flex-col gap-4"
-              slotProps={{
-                contestId,
-                userId,
-                withUserId: comparing ? withId : undefined,
-              }}
-            />
 
             <p className="text-xs text-muted-foreground">
               {t('integrity.privacy')}
@@ -471,6 +462,184 @@ export default function ContestantActivityPage() {
         );
       }}
     </QueryView>
+  );
+}
+
+/** The export's file name: the contest and whose timeline it is. */
+function exportName(
+  contestId: number,
+  users: readonly { username: string }[],
+): string {
+  const who = users.map((u) => u.username).join('-');
+  return `activity-${contestId}-${who}.csv`;
+}
+
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="space-y-2">
+      <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+        {title}
+      </h2>
+      {children}
+    </section>
+  );
+}
+
+type SharedSolve = {
+  problem_id: number;
+  problem_label?: string | null;
+  problem_title: string;
+  first_at: string;
+  second_at: string;
+};
+
+/** The IPs both used and the problems both solved, with how far apart. */
+function Common({
+  addresses,
+  solves,
+  names,
+  activeAddress,
+  onAddress,
+  onJump,
+}: {
+  addresses: string[];
+  solves: SharedSolve[];
+  names: string[];
+  activeAddress: string | null;
+  onAddress: (address: string) => void;
+  onJump: (at: string) => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div className="space-y-3 text-sm">
+      <div className="space-y-1">
+        <p className="text-xs text-muted-foreground">
+          {t('integrity.compare.addresses')}
+        </p>
+        {addresses.length === 0 ? (
+          <p className="text-muted-foreground">{t('integrity.compare.none')}</p>
+        ) : (
+          <ShowMoreList items={addresses} limit={8} step={24}>
+            {(shown) => (
+              <div className="flex flex-wrap gap-1.5">
+                {shown.map((addr) => (
+                  <AddressChip
+                    key={addr}
+                    address={addr}
+                    shared
+                    active={activeAddress === addr}
+                    onSelect={onAddress}
+                  />
+                ))}
+              </div>
+            )}
+          </ShowMoreList>
+        )}
+      </div>
+      <div className="space-y-1">
+        <p className="text-xs text-muted-foreground">
+          {t('integrity.compare.solves')}
+        </p>
+        {solves.length === 0 ? (
+          <p className="text-muted-foreground">{t('integrity.compare.none')}</p>
+        ) : (
+          <ShowMoreList items={solves} limit={6} step={20}>
+            {(shown) => (
+              <table className="w-full table-fixed text-xs">
+                <thead>
+                  <tr className="text-left text-muted-foreground">
+                    <th className="w-[30%] py-1 pr-2 font-medium">
+                      {t('integrity.compare.problem')}
+                    </th>
+                    <th
+                      className={cn(
+                        'truncate py-1 pr-2 font-medium',
+                        PERSON_TONES[0].text,
+                      )}
+                    >
+                      {names[0]}
+                    </th>
+                    <th
+                      className={cn(
+                        'truncate py-1 pr-2 font-medium',
+                        PERSON_TONES[1].text,
+                      )}
+                    >
+                      {names[1]}
+                    </th>
+                    <th className="w-[24%] py-1 text-right font-medium">
+                      {t('integrity.compare.apart')}
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {shown.map((s) => (
+                    <SolveRow
+                      key={s.problem_id}
+                      solve={s}
+                      names={names}
+                      onJump={onJump}
+                    />
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </ShowMoreList>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function SolveRow({
+  solve,
+  names,
+  onJump,
+}: {
+  solve: SharedSolve;
+  names: string[];
+  onJump: (at: string) => void;
+}) {
+  const { t } = useTranslation();
+  const firstAt = new Date(solve.first_at).getTime();
+  const secondAt = new Date(solve.second_at).getTime();
+  const apart = Math.abs(secondAt - firstAt);
+  const gap = gapParts(apart);
+  return (
+    <tr className="border-t">
+      <td className="truncate py-1.5 pr-2" title={solve.problem_title}>
+        {solve.problem_label ?? solve.problem_title}
+      </td>
+      {(
+        [
+          [solve.first_at, firstAt, names[0]],
+          [solve.second_at, secondAt, names[1]],
+        ] as const
+      ).map(([iso, at, name]) => (
+        <td key={iso + name} className="py-1.5 pr-2">
+          <button
+            type="button"
+            className="hover:underline"
+            aria-label={t('integrity.compare.jump', { name })}
+            onClick={() => onJump(iso)}
+          >
+            <ClockTime at={at} />
+          </button>
+        </td>
+      ))}
+      <td
+        className={cn(
+          'py-1.5 text-right tabular-nums',
+          apart < 10 * 60_000 &&
+            'font-semibold text-amber-600 dark:text-amber-400',
+        )}
+      >
+        {t('integrity.compare.gap', {
+          hours: gap.hours,
+          minutes: gap.minutes,
+        })}
+      </td>
+    </tr>
   );
 }
 
@@ -509,54 +678,6 @@ function ScopeToggle({
           {option.label}
         </button>
       ))}
-    </div>
-  );
-}
-
-/** A list of rows shown `step` at a time. */
-function PagedList<T>({
-  items,
-  step,
-  children,
-}: {
-  items: readonly T[];
-  step: number;
-  children: (item: T) => ReactNode;
-}) {
-  const page = useShowMore(items, step);
-  return (
-    <>
-      {page.visible.map(children)}
-      <ShowMore state={page} />
-    </>
-  );
-}
-
-/** Addresses as chips, a dozen at a time. */
-function AddressChips({
-  addresses,
-  active,
-  onSelect,
-}: {
-  addresses: string[];
-  active: string | null;
-  onSelect: (address: string) => void;
-}) {
-  const page = useShowMore(addresses, 12);
-  return (
-    <div className="space-y-2">
-      <div className="flex flex-wrap gap-1.5">
-        {page.visible.map((addr) => (
-          <AddressChip
-            key={addr}
-            address={addr}
-            shared
-            active={active === addr}
-            onSelect={onSelect}
-          />
-        ))}
-      </div>
-      <ShowMore state={page} />
     </div>
   );
 }

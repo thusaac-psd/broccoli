@@ -22,10 +22,9 @@ const ICONS: Record<FlagKind, typeof Users> = {
 };
 
 /**
- * One flag as a sentence with its evidence: the addresses (which narrow the
- * timeline when `onAddress` is given), the people (linked, with a
- * side-by-side comparison), and when it happened (`onJump` scrolls the
- * timeline there).
+ * One lead with its evidence: the IPs (which narrow the timeline when
+ * `onAddress` is given), the people (linked, with a comparison), and when it
+ * happened (`onJump` opens the timeline there).
  */
 export function FlagLine({
   flag,
@@ -44,7 +43,7 @@ export function FlagLine({
   people: ReadonlyMap<number, ActivityUser>;
   onAddress?: (address: string) => void;
   activeAddress?: string | null;
-  onJump?: (at: number) => void;
+  onJump?: (at: string) => void;
   /** One line, for a list of many contestants. */
   compact?: boolean;
 }) {
@@ -52,10 +51,10 @@ export function FlagLine({
   const Icon = ICONS[flag.kind];
 
   let body: ReactNode;
-  let jumpTo: number | null = null;
+  let jumpTo: string | null = null;
   switch (flag.kind) {
     case 'concurrent_addresses': {
-      jumpTo = new Date(flag.from).getTime();
+      jumpTo = flag.from;
       body = (
         <>
           <span>
@@ -86,16 +85,15 @@ export function FlagLine({
       const others = flag.others.map((id) => people.get(id));
       body = (
         <>
-          <span>{t('integrity.flag.shared.text')}</span>{' '}
           <AddressChip
             address={flag.address}
             onSelect={onAddress}
             active={activeAddress === flag.address}
           />{' '}
-          <span>{t('integrity.flag.shared.with')}</span>{' '}
+          <span>{t('integrity.flag.shared.before')}</span>{' '}
           {others.map((person, i) => (
             <Fragment key={flag.others[i]}>
-              {i > 0 && ', '}
+              {i > 0 && t('integrity.list.separator')}
               <PersonLink contestId={contestId} person={person} />
               {!compact && person && (
                 <Button
@@ -114,12 +112,15 @@ export function FlagLine({
               )}
             </Fragment>
           ))}
+          {t('integrity.flag.shared.after') && (
+            <span> {t('integrity.flag.shared.after')}</span>
+          )}
         </>
       );
       break;
     }
     case 'failed_sign_ins':
-      jumpTo = new Date(flag.last_at).getTime();
+      jumpTo = flag.last_at;
       body = (
         <>
           <span>{t('integrity.flag.failed.text', { count: flag.count })}</span>{' '}
@@ -131,7 +132,7 @@ export function FlagLine({
       );
       break;
     case 'session_revoked':
-      jumpTo = new Date(flag.at).getTime();
+      jumpTo = flag.at;
       body = (
         <>
           <span>{t('integrity.flag.revoked.text')}</span>{' '}

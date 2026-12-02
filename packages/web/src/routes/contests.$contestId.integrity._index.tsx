@@ -3,14 +3,14 @@ import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { Slot } from '@broccoli/web-sdk/slot';
 import {
   Badge,
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
   EmptyState,
+  PaginatedList,
   QueryView,
   Skeleton,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
 } from '@broccoli/web-sdk/ui';
 import { cn } from '@broccoli/web-sdk/utils';
 import { ChevronRight, Network, ShieldCheck, Sparkles } from 'lucide-react';
@@ -25,7 +25,6 @@ import {
   type ActivityUser,
   AddressChip,
   PersonLink,
-  ShowMore,
 } from '@/features/integrity/components/parts';
 import {
   flagKey,
@@ -34,10 +33,11 @@ import {
   flagTone,
 } from '@/features/integrity/display';
 import {
-  useActivityReview,
+  useActivitySummary,
   useCanReviewActivity,
+  useFlaggedPage,
+  useSharedAddressPage,
 } from '@/features/integrity/hooks';
-import { useShowMore } from '@/features/integrity/show-more';
 import { contestPageTitle, type RouteHandle } from '@/lib/route-title';
 
 export const handle: RouteHandle = contestPageTitle('integrity.title');
@@ -56,16 +56,8 @@ export default function IntegrityReviewPage() {
   const navigate = useNavigate();
   const contestId = Number(useParams().contestId);
   const allowed = useCanReviewActivity();
-  const review = useActivityReview(contestId);
+  const summary = useActivitySummary(contestId);
   const [kind, setKind] = useState<FlagKind | null>(null);
-
-  const people = useMemo(
-    () =>
-      new Map<number, ActivityUser>(
-        (review.data?.people ?? []).map((p) => [p.id, p]),
-      ),
-    [review.data],
-  );
 
   if (!allowed) return <Unauthorized />;
 
@@ -76,14 +68,10 @@ export default function IntegrityReviewPage() {
       subtitle={t('integrity.subtitle')}
       icon={<ShieldCheck className="h-6 w-6 text-primary" />}
     >
-      <Card>
-        <CardHeader className="pb-3">
-          <CardTitle className="text-base">
-            {t('integrity.search.title')}
-          </CardTitle>
-          <CardDescription>{t('integrity.search.description')}</CardDescription>
-        </CardHeader>
-        <CardContent>
+      {/* A reviewer arrives with a name (an appeal, a report) or to triage:
+          the search comes first, the leads right under it. */}
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <div className="w-full sm:max-w-md">
           <ParticipantSearch
             contestId={contestId}
             autoFocus
@@ -92,157 +80,120 @@ export default function IntegrityReviewPage() {
               navigate(`/contests/${contestId}/integrity/${person.id}`)
             }
           />
-        </CardContent>
-      </Card>
+        </div>
+        {summary.data && (
+          <span className="text-xs text-muted-foreground sm:ml-auto">
+            {t('integrity.leads.ofParticipants', {
+              count: summary.data.participant_count,
+            })}
+          </span>
+        )}
+      </div>
 
       <QueryView
-        query={review}
+        query={summary}
         loading={
-          <Card>
-            <CardContent className="space-y-3 pt-6">
-              {SKELETON_ROWS.map((k) => (
-                <Skeleton key={k} className="h-10 w-full" />
-              ))}
-            </CardContent>
-          </Card>
+          <div className="space-y-3">
+            {SKELETON_ROWS.map((k) => (
+              <Skeleton key={k} className="h-10 w-full" />
+            ))}
+          </div>
         }
       >
-        {(data) => {
-          const counts = new Map<FlagKind, number>();
-          for (const p of data.flagged) {
-            for (const k of new Set(p.flags.map((f) => f.kind))) {
-              counts.set(k, (counts.get(k) ?? 0) + 1);
-            }
-          }
-          const shown = kind
-            ? data.flagged.filter((p) => p.flags.some((f) => f.kind === kind))
-            : data.flagged;
-          const small = data.shared_addresses.filter((a) => !a.shared_network);
-          const networks = data.shared_addresses.filter(
-            (a) => a.shared_network,
-          );
-          return (
-            <>
-              <Card>
-                <CardHeader className="pb-3">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <CardTitle className="text-base">
-                      {t('integrity.leads.title')}
-                    </CardTitle>
-                    <Badge variant="secondary">{data.flagged.length}</Badge>
-                    <span className="ml-auto text-xs text-muted-foreground">
-                      {t('integrity.leads.ofParticipants', {
-                        count: data.participant_count,
-                      })}
-                    </span>
-                  </div>
-                  <CardDescription>
-                    {t('integrity.leads.description')}
-                  </CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-3">
-                  {data.flagged.length > 0 && (
-                    <div
-                      className="flex flex-wrap gap-1.5"
-                      role="group"
-                      aria-label={t('integrity.leads.filter')}
-                    >
-                      <FilterChip
-                        active={kind === null}
-                        onClick={() => setKind(null)}
-                        label={t('integrity.leads.all')}
-                        count={data.flagged.length}
-                      />
-                      {FLAG_KINDS.filter((k) => counts.has(k)).map((k) => (
+        {(data) => (
+          <Tabs defaultValue="leads" className="space-y-3">
+            <TabsList>
+              <TabsTrigger value="leads" className="gap-1.5">
+                {t('integrity.leads.title')}
+                <Badge variant="secondary">{data.flagged_count}</Badge>
+              </TabsTrigger>
+              <TabsTrigger value="shared" className="gap-1.5">
+                <Network className="size-3.5" aria-hidden />
+                {t('integrity.shared.title')}
+                <Badge variant="secondary">{data.shared_address_count}</Badge>
+              </TabsTrigger>
+              {data.shared_network_count > 0 && (
+                <TabsTrigger value="networks" className="gap-1.5">
+                  {t('integrity.shared.networksTab')}
+                  <Badge variant="secondary">{data.shared_network_count}</Badge>
+                </TabsTrigger>
+              )}
+            </TabsList>
+
+            <TabsContent value="leads" className="mt-0 space-y-3">
+              {data.flagged_count === 0 ? (
+                <EmptyState icon={<Sparkles className="size-5" />}>
+                  {t('integrity.leads.none')}
+                </EmptyState>
+              ) : (
+                <>
+                  <div
+                    className="flex flex-wrap gap-1.5"
+                    role="group"
+                    aria-label={t('integrity.leads.filter')}
+                  >
+                    <FilterChip
+                      active={kind === null}
+                      onClick={() => setKind(null)}
+                      label={t('integrity.leads.all')}
+                      count={data.flagged_count}
+                    />
+                    {FLAG_KINDS.filter((k) => data.flag_counts[k] > 0).map(
+                      (k) => (
                         <FilterChip
                           key={k}
                           active={kind === k}
                           onClick={() => setKind(kind === k ? null : k)}
                           label={flagLabel(t, k)}
-                          count={counts.get(k) ?? 0}
+                          count={data.flag_counts[k]}
                           tone={flagTone(k)}
                         />
-                      ))}
-                    </div>
-                  )}
-                  {data.flagged.length === 0 ? (
-                    <EmptyState icon={<Sparkles className="size-5" />}>
-                      {t('integrity.leads.none', {
-                        count: data.participant_count,
-                      })}
-                    </EmptyState>
-                  ) : (
-                    <FlaggedList
-                      key={kind ?? 'all'}
-                      contestId={contestId}
-                      flagged={shown}
-                      people={people}
-                    />
-                  )}
-                </CardContent>
-              </Card>
+                      ),
+                    )}
+                  </div>
+                  <FlaggedList
+                    key={kind ?? 'all'}
+                    contestId={contestId}
+                    kind={kind}
+                  />
+                </>
+              )}
+            </TabsContent>
 
-              <Slot
-                name="contest.integrity.sections"
-                className="flex flex-col gap-4"
-                slotProps={{ contestId }}
-              />
+            <TabsContent value="shared" className="mt-0 space-y-3">
+              <p className="text-sm text-muted-foreground">
+                {t('integrity.shared.description', {
+                  max: data.small_group_max,
+                })}
+              </p>
+              {data.shared_address_count === 0 ? (
+                <p className="text-sm text-muted-foreground">
+                  {t('integrity.shared.none')}
+                </p>
+              ) : (
+                <AddressList contestId={contestId} networks={false} />
+              )}
+            </TabsContent>
 
-              <Card>
-                <CardHeader className="pb-3">
-                  <CardTitle className="flex items-center gap-2 text-base">
-                    <Network className="size-4" aria-hidden />
-                    {t('integrity.shared.title')}
-                  </CardTitle>
-                  <CardDescription>
-                    {t('integrity.shared.description', {
-                      max: data.small_group_max,
-                    })}
-                  </CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                  {data.shared_addresses.length === 0 ? (
-                    <p className="text-sm text-muted-foreground">
-                      {t('integrity.shared.none')}
-                    </p>
-                  ) : (
-                    <>
-                      {small.length > 0 && (
-                        <AddressList
-                          contestId={contestId}
-                          groups={small}
-                          people={people}
-                          className="rounded-md border"
-                        />
-                      )}
-                      {networks.length > 0 && (
-                        <details className="rounded-md border">
-                          <summary className="cursor-pointer select-none px-3 py-2 text-sm font-medium">
-                            {t('integrity.shared.networks', {
-                              count: networks.length,
-                            })}
-                            <span className="ml-2 font-normal text-muted-foreground">
-                              {t('integrity.shared.networksHint', {
-                                max: data.small_group_max,
-                              })}
-                            </span>
-                          </summary>
-                          <AddressList
-                            contestId={contestId}
-                            groups={networks}
-                            people={people}
-                            className="max-h-96 overflow-y-auto border-t"
-                          />
-                        </details>
-                      )}
-                    </>
-                  )}
-                </CardContent>
-              </Card>
-            </>
-          );
-        }}
+            {data.shared_network_count > 0 && (
+              <TabsContent value="networks" className="mt-0 space-y-3">
+                <p className="text-sm text-muted-foreground">
+                  {t('integrity.shared.networksHint', {
+                    max: data.small_group_max,
+                  })}
+                </p>
+                <AddressList contestId={contestId} networks />
+              </TabsContent>
+            )}
+          </Tabs>
+        )}
       </QueryView>
+
+      <Slot
+        name="contest.integrity.sections"
+        className="flex flex-col gap-4"
+        slotProps={{ contestId }}
+      />
 
       <p className="text-xs text-muted-foreground">{t('integrity.privacy')}</p>
     </PageLayout>
@@ -252,107 +203,137 @@ export default function IntegrityReviewPage() {
 /** Flags shown on one row of the leads list before "N more leads". */
 const ROW_FLAGS = 3;
 
-/**
- * The participants with leads, a page at a time: a contest with thousands of
- * participants can have hundreds, and the filter chips and the search above
- * narrow it further.
- */
+/** The participants with leads of `kind` (or any), a page at a time. */
 function FlaggedList({
   contestId,
-  flagged,
-  people,
+  kind,
 }: {
   contestId: number;
-  flagged: ApiSchemas['ContestActivityReview']['flagged'];
-  people: ReadonlyMap<number, ActivityUser>;
+  kind: FlagKind | null;
 }) {
   const { t } = useTranslation();
-  const page = useShowMore(flagged, 25);
+  const [page, setPage] = useState(1);
+  const query = useFlaggedPage(contestId, kind, page);
+  const people = usePeople(query.data?.people);
+  return (
+    <QueryView query={query} loading={<ListSkeleton />}>
+      {(data) => (
+        <PaginatedList
+          items={data.data}
+          pagination={data.pagination}
+          onPageChange={setPage}
+          loading={query.isFetching}
+        >
+          {(rows) => (
+            <ul className="divide-y rounded-md border">
+              {rows.map((p) => {
+                const person = people.get(p.user_id);
+                const extra = p.flags.length - ROW_FLAGS;
+                return (
+                  <li
+                    key={p.user_id}
+                    className="group flex flex-col gap-2 p-3 sm:flex-row sm:items-start"
+                  >
+                    <div className="min-w-0 sm:w-48 sm:shrink-0">
+                      <PersonLink contestId={contestId} person={person} />
+                      {person && (
+                        <p className="truncate text-xs text-muted-foreground">
+                          @{person.username}
+                        </p>
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1 space-y-1.5">
+                      {p.flags.slice(0, ROW_FLAGS).map((flag) => (
+                        <FlagLine
+                          key={flagKey(flag)}
+                          flag={flag}
+                          contestId={contestId}
+                          subjectId={p.user_id}
+                          people={people}
+                          compact
+                        />
+                      ))}
+                      {extra > 0 && (
+                        <Link
+                          to={`/contests/${contestId}/integrity/${p.user_id}`}
+                          className="block text-xs text-muted-foreground hover:text-foreground hover:underline"
+                        >
+                          {t('integrity.leads.moreFlags', { count: extra })}
+                        </Link>
+                      )}
+                    </div>
+                    <Link
+                      to={`/contests/${contestId}/integrity/${p.user_id}`}
+                      className="inline-flex shrink-0 items-center gap-1 self-start text-xs font-medium text-primary hover:underline"
+                    >
+                      {t('integrity.leads.open')}
+                      <ChevronRight className="size-3" aria-hidden />
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </PaginatedList>
+      )}
+    </QueryView>
+  );
+}
+
+/** The people a page names, by id. */
+function usePeople(
+  list: readonly ActivityUser[] | undefined,
+): ReadonlyMap<number, ActivityUser> {
+  return useMemo(() => new Map((list ?? []).map((p) => [p.id, p])), [list]);
+}
+
+function ListSkeleton() {
   return (
     <div className="space-y-2">
-      <ul className="divide-y rounded-md border">
-        {page.visible.map((p) => {
-          const person = people.get(p.user_id);
-          const extra = p.flags.length - ROW_FLAGS;
-          return (
-            <li
-              key={p.user_id}
-              className="group flex flex-col gap-2 p-3 sm:flex-row sm:items-start"
-            >
-              <div className="min-w-0 sm:w-48 sm:shrink-0">
-                <PersonLink contestId={contestId} person={person} />
-                {person && (
-                  <p className="truncate text-xs text-muted-foreground">
-                    @{person.username}
-                  </p>
-                )}
-              </div>
-              <div className="min-w-0 flex-1 space-y-1.5">
-                {p.flags.slice(0, ROW_FLAGS).map((flag) => (
-                  <FlagLine
-                    key={flagKey(flag)}
-                    flag={flag}
-                    contestId={contestId}
-                    subjectId={p.user_id}
-                    people={people}
-                    compact
-                  />
-                ))}
-                {extra > 0 && (
-                  <Link
-                    to={`/contests/${contestId}/integrity/${p.user_id}`}
-                    className="block text-xs text-muted-foreground hover:text-foreground hover:underline"
-                  >
-                    {t('integrity.leads.moreFlags', { count: extra })}
-                  </Link>
-                )}
-              </div>
-              <Link
-                to={`/contests/${contestId}/integrity/${p.user_id}`}
-                className="inline-flex shrink-0 items-center gap-1 self-start text-xs font-medium text-primary hover:underline"
-              >
-                {t('integrity.leads.open')}
-                <ChevronRight className="size-3" aria-hidden />
-              </Link>
-            </li>
-          );
-        })}
-      </ul>
-      <ShowMore state={page} />
+      {SKELETON_ROWS.map((k) => (
+        <Skeleton key={k} className="h-12 w-full" />
+      ))}
     </div>
   );
 }
 
-type AddressGroup =
-  ApiSchemas['ContestActivityReview']['shared_addresses'][number];
+type AddressGroup = ApiSchemas['SharedAddress'];
 
-/** Shared addresses, ten at a time. */
+/** Shared IPs (or shared networks), a page at a time. */
 function AddressList({
   contestId,
-  groups,
-  people,
-  className,
+  networks,
 }: {
   contestId: number;
-  groups: AddressGroup[];
-  people: ReadonlyMap<number, ActivityUser>;
-  className?: string;
+  networks: boolean;
 }) {
-  const page = useShowMore(groups, 10);
+  const [page, setPage] = useState(1);
+  const query = useSharedAddressPage(contestId, networks, page);
+  const people = usePeople(query.data?.people);
   return (
-    <div className={className}>
-      <ul className="divide-y">
-        {page.visible.map((group) => (
-          <AddressRow
-            key={group.address}
-            contestId={contestId}
-            group={group}
-            people={people}
-          />
-        ))}
-      </ul>
-      <ShowMore state={page} className="border-t px-3 py-2" />
-    </div>
+    <QueryView query={query} loading={<ListSkeleton />}>
+      {(data) => (
+        <PaginatedList
+          items={data.data}
+          pagination={data.pagination}
+          onPageChange={setPage}
+          loading={query.isFetching}
+        >
+          {(rows) => (
+            <ul className="divide-y rounded-md border">
+              {rows.map((group) => (
+                <AddressRow
+                  key={group.address}
+                  contestId={contestId}
+                  group={group}
+                  people={people}
+                />
+              ))}
+            </ul>
+          )}
+        </PaginatedList>
+      )}
+    </QueryView>
   );
 }
 
@@ -447,7 +428,7 @@ function AddressRow({
           to={`/contests/${contestId}/integrity/${a}?with=${b}`}
           className="shrink-0 text-xs font-medium text-primary hover:underline"
         >
-          {t('integrity.compare.pair')}
+          {t('integrity.compare.short')}
         </Link>
       )}
     </li>

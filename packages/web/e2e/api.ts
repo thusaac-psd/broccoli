@@ -373,6 +373,73 @@ const ACTIVITY_FLAGS = [
   { kind: 'shared_address', address: '10.0.0.5', others: [3] },
 ];
 
+/**
+ * One page of `items` as a paged list endpoint answers it, from the request's
+ * `page` and `per_page`.
+ */
+export function pageOf<T>(items: readonly T[], url: URL, perPage = 25) {
+  const per_page = Number(url.searchParams.get('per_page') ?? perPage);
+  const page = Number(url.searchParams.get('page') ?? 1);
+  const total = items.length;
+  return {
+    data: items.slice((page - 1) * per_page, page * per_page),
+    pagination: {
+      page,
+      per_page,
+      total,
+      total_pages: Math.max(1, Math.ceil(total / per_page)),
+    },
+  };
+}
+
+const ACTIVITY_TIMELINE = [
+  {
+    type: 'event',
+    user_id: 2,
+    id: 1,
+    kind: 'signed_in',
+    session_id: 1,
+    via: 'password',
+    client_addr: '10.0.0.5',
+    user_agent:
+      'Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0',
+    at: at(-70),
+  },
+  {
+    type: 'event',
+    user_id: 2,
+    id: 2,
+    kind: 'signed_in',
+    session_id: 2,
+    via: 'device',
+    client_addr: '198.51.100.7',
+    user_agent: 'broccoli-cli/0.1.0',
+    at: at(-50),
+  },
+  {
+    type: 'submission',
+    user_id: 2,
+    id: 1,
+    problem_id: 1,
+    problem_label: 'A',
+    problem_title: 'Apples',
+    language: 'cpp',
+    status: 'Judged',
+    verdict: 'Accepted',
+    score: null,
+    client_addr: '198.51.100.7',
+    session_id: 2,
+    at: at(-45),
+  },
+  {
+    type: 'question',
+    user_id: 2,
+    id: 1,
+    excerpt: 'Is n at least 1?',
+    at: at(-30),
+  },
+];
+
 const ACTIVITY_ROUTES: MockRoute[] = [
   [
     'GET',
@@ -382,20 +449,61 @@ const ACTIVITY_ROUTES: MockRoute[] = [
       window_from: at(-180),
       window_to: at(180),
       participant_count: 2,
-      flagged: [{ user_id: 2, flags: ACTIVITY_FLAGS }],
-      shared_addresses: [
-        {
-          address: '10.0.0.5',
-          user_ids: [2, 3],
-          user_count: 2,
-          shared_network: false,
-        },
-      ],
-      people: ACTIVITY_PEOPLE,
+      flagged_count: 1,
+      flag_counts: {
+        concurrent_addresses: 1,
+        shared_address: 1,
+        failed_sign_ins: 0,
+        session_revoked: 0,
+      },
+      shared_address_count: 1,
+      shared_network_count: 0,
       small_group_max: 4,
     }),
   ],
+  [
+    'GET',
+    /^\/contests\/1\/activity\/flagged$/,
+    (url) => ({
+      ...pageOf([{ user_id: 2, flags: ACTIVITY_FLAGS }], url),
+      people: ACTIVITY_PEOPLE,
+    }),
+  ],
+  [
+    'GET',
+    /^\/contests\/1\/activity\/addresses$/,
+    (url) => ({
+      ...pageOf(
+        url.searchParams.get('networks') === 'true'
+          ? []
+          : [
+              {
+                address: '10.0.0.5',
+                user_ids: [2, 3],
+                user_count: 2,
+                shared_network: false,
+              },
+            ],
+        url,
+      ),
+      people: ACTIVITY_PEOPLE,
+    }),
+  ],
   ['GET', /^\/contests\/1\/activity\/search$/, () => ACTIVITY_PEOPLE],
+  [
+    'GET',
+    /^\/contests\/1\/activity\/timeline$/,
+    (url) => ({
+      ...pageOf(ACTIVITY_TIMELINE, url, 100),
+      previous_at: null,
+      focus_index: null,
+    }),
+  ],
+  [
+    'GET',
+    /^\/contests\/1\/activity\/overlap$/,
+    () => ({ addresses: ['10.0.0.5'], solves: [] }),
+  ],
   [
     'GET',
     /^\/contests\/1\/activity\/2$/,
@@ -404,46 +512,33 @@ const ACTIVITY_ROUTES: MockRoute[] = [
       user: ACTIVITY_PEOPLE[0],
       window_from: at(-180),
       window_to: at(180),
-      events: [
-        {
-          id: 1,
-          kind: 'signed_in',
-          session_id: 1,
-          via: 'password',
-          client_addr: '10.0.0.5',
-          user_agent:
-            'Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0',
-          at: at(-70),
-        },
-        {
-          id: 2,
-          kind: 'signed_in',
-          session_id: 2,
-          via: 'device',
-          client_addr: '198.51.100.7',
-          user_agent: 'broccoli-cli/0.1.0',
-          at: at(-50),
-        },
-      ],
-      submissions: [
-        {
-          id: 1,
-          problem_id: 1,
-          problem_label: 'A',
-          problem_title: 'Apples',
-          language: 'cpp',
-          status: 'Judged',
-          verdict: 'Accepted',
-          score: null,
-          client_addr: '198.51.100.7',
-          session_id: 2,
-          at: at(-45),
-        },
-      ],
-      questions: [{ id: 1, excerpt: 'Is n at least 1?', at: at(-30) }],
-      truncated: false,
       flags: ACTIVITY_FLAGS,
       people: [ACTIVITY_PEOPLE[1]],
+      devices: [
+        {
+          number: 1,
+          session_id: 1,
+          via: 'password',
+          user_agent:
+            'Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0',
+          signed_in_at: at(-70),
+          ended_at: null,
+          ended_how: null,
+          addresses: ['10.0.0.5'],
+          submissions: 0,
+        },
+        {
+          number: 2,
+          session_id: 2,
+          via: 'device',
+          user_agent: 'broccoli-cli/0.1.0',
+          signed_in_at: at(-50),
+          ended_at: null,
+          ended_how: null,
+          addresses: ['198.51.100.7'],
+          submissions: 1,
+        },
+      ],
     }),
   ],
 ];
