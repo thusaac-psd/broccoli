@@ -1021,44 +1021,6 @@ pub fn submission_body_limit(max_size: usize) -> usize {
     crate::upload_limits::source_request_limit_bytes(max_size)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::response::submission_score_for_status;
-    use common::SubmissionStatus;
-
-    #[test]
-    fn submission_score_is_visible_only_for_judged_status() {
-        assert_eq!(
-            submission_score_for_status(&SubmissionStatus::Judged, Some(98.0)),
-            Some(98.0)
-        );
-        assert_eq!(
-            submission_score_for_status(&SubmissionStatus::CompilationError, Some(98.0)),
-            None
-        );
-        assert_eq!(
-            submission_score_for_status(&SubmissionStatus::SystemError, Some(98.0)),
-            None
-        );
-        assert_eq!(
-            submission_score_for_status(&SubmissionStatus::Running, Some(98.0)),
-            None
-        );
-        assert_eq!(
-            submission_score_for_status(&SubmissionStatus::Compiling, Some(98.0)),
-            None
-        );
-        assert_eq!(
-            submission_score_for_status(&SubmissionStatus::Pending, Some(98.0)),
-            None
-        );
-        assert_eq!(
-            submission_score_for_status(&SubmissionStatus::Queued, Some(98.0)),
-            None
-        );
-    }
-}
-
 /// What a submission list's search text `raw` matches: submissions whose
 /// user's username, problem's title or contest's title contains it (any
 /// case); `None` for blank text.
@@ -1101,4 +1063,42 @@ fn text_match(raw: &str) -> Option<Condition> {
             .add(submission::Column::ProblemId.in_subquery(problem_subq))
             .add(submission::Column::ContestId.in_subquery(contest_subq)),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::response::submission_score_for_status;
+    use common::SubmissionStatus;
+
+    #[test]
+    fn submission_score_is_visible_only_for_judged_status() {
+        assert_eq!(
+            submission_score_for_status(&SubmissionStatus::Judged, Some(98.0)),
+            Some(98.0)
+        );
+        assert_eq!(
+            submission_score_for_status(&SubmissionStatus::CompilationError, Some(98.0)),
+            None
+        );
+        assert_eq!(
+            submission_score_for_status(&SubmissionStatus::SystemError, Some(98.0)),
+            None
+        );
+        assert_eq!(
+            submission_score_for_status(&SubmissionStatus::Running, Some(98.0)),
+            None
+        );
+        assert_eq!(
+            submission_score_for_status(&SubmissionStatus::Compiling, Some(98.0)),
+            None
+        );
+        assert_eq!(
+            submission_score_for_status(&SubmissionStatus::Pending, Some(98.0)),
+            None
+        );
+        assert_eq!(
+            submission_score_for_status(&SubmissionStatus::Queued, Some(98.0)),
+            None
+        );
+    }
 }
