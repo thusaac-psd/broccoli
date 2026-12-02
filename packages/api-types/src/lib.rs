@@ -15,6 +15,7 @@ pub mod error;
 pub mod plugin;
 pub mod plugin_id;
 pub mod problem;
+pub mod readiness;
 pub mod shared;
 pub mod status;
 pub mod submission;

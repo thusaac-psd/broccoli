@@ -365,7 +365,14 @@ fn java_uses_glob_output() {
     assert_eq!(compile.outputs, vec![OutputSpec::Glob("*.class".into())]);
     assert_eq!(
         result.run.command,
-        vec!["java", "-XX:ActiveProcessorCount=1", "-cp", ".", "Solver"]
+        vec![
+            "java",
+            "-XX:ActiveProcessorCount=1",
+            "-Xss64m",
+            "-cp",
+            ".",
+            "Solver"
+        ]
     );
     assert_eq!(compile.min_process_limit, Some(64));
 }
@@ -468,6 +475,7 @@ fn kotlin_builds_a_self_contained_jar_and_runs_it_on_the_jvm() {
         vec![
             "/usr/bin/java",
             "-XX:ActiveProcessorCount=1",
+            "-Xss64m",
             "-jar",
             "solution.jar"
         ]
