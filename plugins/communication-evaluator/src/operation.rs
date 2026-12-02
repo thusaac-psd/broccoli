@@ -8,6 +8,13 @@ use crate::config::{
     CommConfig, CommunicationMode, ManagerProtocol, ManagerSourceEntry, manager_limits,
 };
 
+/// The testlib.h this plugin provides (github.com/MikeMirzayanov/testlib,
+/// unmodified, MIT): a testlib interactor includes it without uploading it,
+/// as on Codeforces/Polygon.
+pub(crate) const BUNDLED_TESTLIB_H: &str = include_str!("../vendor/testlib.h");
+
+const TESTLIB_HEADER: &str = "testlib.h";
+
 /// Build the communication operation for one test case.
 pub fn build_operation(
     req: &BuildEvalOpsInput,
@@ -64,6 +71,19 @@ pub fn build_operation(
             )
         })
         .collect();
+    // A testlib interactor gets the bundled testlib.h unless its setter
+    // uploaded their own. It is mounted for `#include` and keyed into the
+    // compile cache, never compiled.
+    let bundles_testlib = comm_config.manager_protocol == ManagerProtocol::Testlib
+        && !manager_files.iter().any(|f| f.filename == TESTLIB_HEADER);
+    if bundles_testlib {
+        manager_files_in.push((
+            TESTLIB_HEADER.to_string(),
+            SessionFile::Content {
+                content: BUNDLED_TESTLIB_H.to_string(),
+            },
+        ));
+    }
     manager_files_in.push(("input.txt".to_string(), req.test_input.to_session_file()));
 
     environments.push(Environment {
@@ -110,7 +130,11 @@ pub fn build_operation(
     let mut steps = Vec::new();
 
     if let Some(compile) = &manager_lang.compile {
-        steps.push(sandbox_config.compile_step("compile_manager", "manager_env", compile));
+        let mut compile = compile.clone();
+        if bundles_testlib {
+            compile.cache_inputs.push(TESTLIB_HEADER.to_string());
+        }
+        steps.push(sandbox_config.compile_step("compile_manager", "manager_env", &compile));
     }
     if let Some(compile) = &contestant_lang.compile {
         for i in 0..n {
@@ -432,6 +456,74 @@ mod tests {
             .unwrap();
         assert!(matches!(&contestant.io.stdin, IOTarget::Pipe { name } if name == "m_to_c0"));
         assert!(matches!(&contestant.io.stdout, IOTarget::Pipe { name } if name == "c0_to_m"));
+    }
+
+    fn testlib_comm() -> CommConfig {
+        CommConfig {
+            manager_protocol: ManagerProtocol::Testlib,
+            ..default_comm()
+        }
+    }
+
+    fn manager_file<'a>(ops: &'a [OperationTask], name: &str) -> Option<&'a SessionFile> {
+        ops[0].environments[0]
+            .files_in
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, f)| f)
+    }
+
+    /// A testlib interactor uploaded without testlib.h compiles against the
+    /// bundled one, as on Codeforces/Polygon, and the header is part of the
+    /// compile's cache key.
+    #[test]
+    fn a_testlib_interactor_without_testlib_h_gets_the_bundled_one() {
+        let ops = build(&make_req(), &testlib_comm());
+        match manager_file(&ops, "testlib.h") {
+            Some(SessionFile::Content { content }) => assert_eq!(content, BUNDLED_TESTLIB_H),
+            other => panic!("expected the bundled testlib.h, got {other:?}"),
+        }
+        assert!(BUNDLED_TESTLIB_H.contains("registerInteraction"));
+        let compile = ops[0]
+            .tasks
+            .iter()
+            .find(|s| s.id == "compile_manager")
+            .unwrap();
+        let key = &compile.cache.as_ref().unwrap().key_inputs;
+        assert!(key.contains(&"testlib.h".to_string()), "{key:?}");
+        assert!(
+            !compile.argv.iter().any(|a| a == "testlib.h"),
+            "a header is never compiled: {:?}",
+            compile.argv
+        );
+    }
+
+    #[test]
+    fn a_setters_own_testlib_h_wins_and_cms_managers_get_none() {
+        let mut files = mgr_files();
+        files.push(ManagerSourceEntry {
+            filename: "testlib.h".to_string(),
+            hash: "own_testlib".to_string(),
+        });
+        let ops = build_operation(
+            &make_req(),
+            &compiled_lang(),
+            &manager_lang(),
+            &files,
+            &testlib_comm(),
+            &default_sandbox(),
+        )
+        .unwrap();
+        let mounted: Vec<_> = ops[0].environments[0]
+            .files_in
+            .iter()
+            .filter(|(n, _)| n == "testlib.h")
+            .collect();
+        assert_eq!(mounted.len(), 1);
+        assert!(matches!(&mounted[0].1, SessionFile::Blob { hash } if hash == "own_testlib"));
+
+        let ops = build(&make_req(), &default_comm());
+        assert!(manager_file(&ops, "testlib.h").is_none());
     }
 
     #[test]

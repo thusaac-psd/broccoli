@@ -1,0 +1,1516 @@
+import { useFormat, useTranslation } from '@broccoli/web-sdk/i18n';
+import { cn } from '@broccoli/web-sdk/utils';
+import {
+  type CSSProperties,
+  memo,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
+
+import type { ProblemCell } from '../types';
+import {
+  appliedAt,
+  type Beat,
+  beatOfTeam,
+  type Board,
+  createBoard,
+  cursorOf,
+  displayRanks,
+  type Medal,
+  medalFor,
+  type Medals,
+  type ResolverResponse,
+  seek,
+} from './board';
+import {
+  type Command,
+  commandOf,
+  type ShowState,
+  type Speed,
+  SPEEDS,
+} from './show';
+
+/** How long auto-play holds each beat at 1x, in ms. */
+const HOLD_MS: Record<Beat['kind'], number> = {
+  arm: 900,
+  resolve: 1500,
+  finalize: 700,
+  award: 0,
+};
+
+/**
+ * How long a move across `rows` rows takes at `speed`: long climbs take a
+ * little longer, so the eye can follow them, but never drag.
+ */
+export function moveDuration(rows: number, speed: number): number {
+  return (700 + Math.min(1500, 28 * Math.abs(rows))) / speed;
+}
+
+/** How far ahead of the camera's window rows are kept in the page. */
+const OVERSCAN = 4;
+
+/** Above this many rows, a pan jumps instead of gliding past every row. */
+const MAX_GLIDE_ROWS = 200;
+
+export const MEDAL_STYLE: Record<
+  Medal,
+  { disc: string; edge: string; glow: string }
+> = {
+  gold: {
+    disc: 'linear-gradient(140deg, #FFF1BF 0%, #F2C94C 38%, #C8921E 72%, #FFE08A 100%)',
+    edge: 'border-l-[#E5B83B]',
+    glow: 'rgba(242, 201, 76, 0.55)',
+  },
+  silver: {
+    disc: 'linear-gradient(140deg, #FFFFFF 0%, #D5DBE3 38%, #8F99A6 72%, #EEF2F6 100%)',
+    edge: 'border-l-[#C3CAD3]',
+    glow: 'rgba(213, 219, 227, 0.45)',
+  },
+  bronze: {
+    disc: 'linear-gradient(140deg, #FFD9B5 0%, #D9925A 38%, #8E5428 72%, #F0B98A 100%)',
+    edge: 'border-l-[#CD8A4E]',
+    glow: 'rgba(217, 146, 90, 0.5)',
+  },
+};
+
+export interface ShowControls {
+  state: ShowState;
+  playing: boolean;
+  total: number;
+  finished: boolean;
+  /** The beat shown, unless the board rests before the first press. */
+  current: Beat | null;
+  next: () => void;
+  back: () => void;
+  go: (beat: number, animated: boolean, resting?: boolean) => void;
+  setPlaying: (playing: boolean | ((on: boolean) => boolean)) => void;
+  setSpeed: (speed: Speed) => void;
+  /** Runs a command that moves the show; false for one it leaves alone. */
+  run: (command: Command) => boolean;
+}
+
+/**
+ * Where the show stands and the presses that move it. Auto-play holds each
+ * beat, then presses on; it waits on an award, which the presenter
+ * announces, and stops at the end. `hold` pauses it (a dialog is open).
+ */
+export function useShow({
+  data,
+  beats,
+  initialBeat,
+  onBeat,
+  hold,
+}: {
+  data: ResolverResponse;
+  beats: Beat[];
+  initialBeat: number;
+  onBeat: (beat: number) => void;
+  hold: boolean;
+}): ShowControls {
+  const [state, setState] = useState<ShowState>({
+    beat: initialBeat,
+    resting: true,
+    animate: false,
+    blackout: false,
+    speed: 1,
+  });
+  const [playing, setPlaying] = useState(false);
+  const total = beats.length;
+  const { beat, resting, blackout, speed } = state;
+  const finished = beat >= total;
+  const current = !resting && beat >= 0 && beat < total ? beats[beat] : null;
+  const step = current ? data.steps[current.step] : null;
+
+  const go = useCallback(
+    (target: number, animated: boolean, rest = false) =>
+      setState((s) => ({
+        ...s,
+        beat: Math.max(-1, Math.min(total, target)),
+        resting: rest,
+        animate: animated,
+      })),
+    [total],
+  );
+  // Both read the latest state, so presses that land in one frame all count.
+  const next = useCallback(
+    () =>
+      setState((s) =>
+        s.blackout
+          ? { ...s, blackout: false }
+          : {
+              ...s,
+              beat: Math.min(total, s.beat + 1),
+              resting: false,
+              animate: true,
+            },
+      ),
+    [total],
+  );
+  const back = useCallback(() => {
+    setPlaying(false);
+    // Resting, back shows the beat the board rests on.
+    setState((s) => ({
+      ...s,
+      beat: Math.max(-1, s.resting ? s.beat : s.beat - 1),
+      resting: false,
+      animate: false,
+    }));
+  }, []);
+  const setSpeed = useCallback(
+    (value: Speed) => setState((s) => ({ ...s, speed: value })),
+    [],
+  );
+  const run = useCallback(
+    (command: Command) => {
+      switch (command) {
+        case 'next':
+          next();
+          return true;
+        case 'back':
+          back();
+          return true;
+        case 'play':
+          setPlaying((on) => !on);
+          return true;
+        case 'faster':
+          setState((s) => ({
+            ...s,
+            speed:
+              SPEEDS[Math.min(SPEEDS.length - 1, SPEEDS.indexOf(s.speed) + 1)],
+          }));
+          return true;
+        case 'slower':
+          setState((s) => ({
+            ...s,
+            speed: SPEEDS[Math.max(0, SPEEDS.indexOf(s.speed) - 1)],
+          }));
+          return true;
+        case 'blackout':
+          setState((s) => ({ ...s, blackout: !s.blackout }));
+          return true;
+        case 'jump':
+        case 'fullscreen':
+        case 'hud':
+        case 'help':
+          return false;
+        default:
+          return command satisfies never;
+      }
+    },
+    [next, back],
+  );
+
+  useEffect(() => onBeat(beat), [beat, onBeat]);
+
+  useEffect(() => {
+    if (!playing || hold || blackout) return;
+    if (finished) {
+      setPlaying(false);
+      return;
+    }
+    const kind = current?.kind ?? 'finalize';
+    if (kind === 'award') return;
+    const moved =
+      step?.kind === 'reveal' && current?.kind === 'resolve'
+        ? step.from !== step.to
+        : false;
+    const wait =
+      HOLD_MS[kind] / speed +
+      (moved && step?.kind === 'reveal'
+        ? moveDuration(step.from - step.to, speed)
+        : 0);
+    const id = setTimeout(() => go(beat + 1, true), wait);
+    return () => clearTimeout(id);
+  }, [playing, hold, blackout, finished, current, step, speed, beat, go]);
+
+  return {
+    state,
+    playing,
+    total,
+    finished,
+    current,
+    next,
+    back,
+    go,
+    setPlaying,
+    setSpeed,
+    run,
+  };
+}
+
+/** Calls `onKey` with each key's command while `enabled`. */
+export function useCommandKeys(
+  onKey: (command: Command | null, event: KeyboardEvent) => void,
+  enabled: boolean,
+) {
+  useEffect(() => {
+    if (!enabled) return;
+    const listener = (event: KeyboardEvent) => {
+      if (event.altKey || event.ctrlKey || event.metaKey) return;
+      // Enter and Space on a focused control press that control.
+      if (
+        (event.key === 'Enter' || event.key === ' ') &&
+        event.target instanceof Element &&
+        event.target.closest(
+          'button, a, input, select, textarea, [role="button"]',
+        )
+      ) {
+        return;
+      }
+      const command = commandOf(event.key);
+      if (command === 'next' || command === 'back' || command === 'jump') {
+        event.preventDefault();
+      }
+      onKey(command, event);
+    };
+    window.addEventListener('keydown', listener);
+    return () => window.removeEventListener('keydown', listener);
+  }, [onKey, enabled]);
+}
+
+/** Whether the pointer has rested for `ms`. */
+export function useIdle(ms: number): boolean {
+  const [idle, setIdle] = useState(false);
+  useEffect(() => {
+    let id: ReturnType<typeof setTimeout> | undefined;
+    const wake = () => {
+      setIdle(false);
+      clearTimeout(id);
+      id = setTimeout(() => setIdle(true), ms);
+    };
+    wake();
+    window.addEventListener('pointermove', wake);
+    window.addEventListener('pointerdown', wake);
+    return () => {
+      clearTimeout(id);
+      window.removeEventListener('pointermove', wake);
+      window.removeEventListener('pointerdown', wake);
+    };
+  }, [ms]);
+  return idle;
+}
+
+/** Leaving the page leaves full screen too. */
+export function useLeaveFullscreenOnExit() {
+  useEffect(
+    () => () => {
+      if (document.fullscreenElement) void document.exitFullscreen();
+    },
+    [],
+  );
+}
+
+export function toggleFullscreen() {
+  // Full screen is a nicety: a browser that refuses still presents in the
+  // window.
+  if (document.fullscreenElement) void document.exitFullscreen();
+  else void document.documentElement.requestFullscreen?.().catch(() => {});
+}
+
+export interface StageViewProps {
+  data: ResolverResponse;
+  beats: Beat[];
+  medals: Medals;
+  title: string;
+  state: ShowState;
+  /** Overlays above the board: controls, dialogs. */
+  children?: ReactNode;
+}
+
+const REDUCED_MOTION = '(prefers-reduced-motion: reduce)';
+
+/** Whether the viewer asks for less motion: the board then cuts, not glides. */
+function useReducedMotion(): boolean {
+  return useSyncExternalStore(
+    (onChange) => {
+      const query = window.matchMedia(REDUCED_MOTION);
+      query.addEventListener('change', onChange);
+      return () => query.removeEventListener('change', onChange);
+    },
+    () => window.matchMedia(REDUCED_MOTION).matches,
+    () => false,
+  );
+}
+
+/**
+ * What the audience sees: the board at the show's state, the latest result
+ * in words, and the award card. It sizes everything by its own box, so the
+ * same view fills a projector or a preview on the presenter's screen. It
+ * renders only the rows in view, so a board of thousands of teams moves as
+ * smoothly as one of ten, and it never shows a result before the press that
+ * reveals it.
+ */
+export function StageView({
+  data,
+  beats,
+  medals,
+  title,
+  state,
+  children,
+}: StageViewProps) {
+  const { t } = useTranslation();
+  const boardRef = useRef<{ data: ResolverResponse; board: Board } | null>(
+    null,
+  );
+  if (boardRef.current?.data !== data) {
+    boardRef.current = { data, board: createBoard(data) };
+  }
+  const board = boardRef.current.board;
+  const { beat, resting, speed } = state;
+  const reduced = useReducedMotion();
+  const animate = state.animate && !reduced;
+  const total = beats.length;
+
+  // The board follows the beat; seeking to where it already is is free.
+  seek(board, data.steps, appliedAt(beats, beat, data.steps.length));
+  const ranks = displayRanks(board);
+
+  const current = !resting && beat >= 0 && beat < total ? beats[beat] : null;
+  const step = current ? data.steps[current.step] : null;
+  const finished = beat >= total;
+
+  // The camera follows the cursor: the team of the beat shown, the place a
+  // climbing team left, or, resting, where the next press happens.
+  const upcoming = beat + 1 < total ? data.steps[beats[beat + 1].step] : null;
+  const position = finished
+    ? 0
+    : step
+      ? current?.kind === 'resolve' && step.kind === 'reveal'
+        ? step.from
+        : board.position[step.team]
+      : upcoming
+        ? cursorOf(upcoming)
+        : 0;
+
+  const lastEvent =
+    current?.kind === 'resolve' && step?.kind === 'reveal'
+      ? {
+          name: data.teams[step.team].display_name,
+          label: data.problem_labels[step.problem],
+          solved: step.cell?.solved ?? false,
+          rank: ranks[step.to],
+          climbed: step.from - step.to,
+        }
+      : null;
+
+  const progress =
+    total === 0 ? 1 : Math.max(0, Math.min(1, (beat + 1) / total));
+
+  return (
+    <div
+      className="relative h-full w-full overflow-hidden bg-[#0b0d12] text-white select-none"
+      style={{ containerType: 'size' }}
+    >
+      <div className="icpc-aurora pointer-events-none absolute inset-[-25%]" />
+      <div className="absolute inset-0 flex flex-col">
+        <header className="flex items-end justify-between gap-6 px-[3cqw] pt-[2.2cqh] pb-[1.4cqh]">
+          <div className="min-w-0">
+            <p className="text-[clamp(9px,1.1cqw,16px)] font-semibold uppercase tracking-[0.25em] text-sky-300/80">
+              {finished
+                ? t('icpc.results.stage.final')
+                : t('icpc.results.stage.kicker')}
+            </p>
+            <h1 className="truncate text-[clamp(14px,2.6cqw,44px)] font-bold leading-tight">
+              {title}
+            </h1>
+          </div>
+          <div className="flex shrink-0 items-center gap-4 pb-1 text-[clamp(9px,1cqw,15px)] text-white/60">
+            <Legend />
+          </div>
+        </header>
+
+        <BoardView
+          data={data}
+          board={board}
+          ranks={ranks}
+          medals={medals}
+          cursor={finished ? null : position}
+          armed={
+            current?.kind === 'arm' && step?.kind === 'reveal'
+              ? { team: step.team, problem: step.problem }
+              : null
+          }
+          resolved={
+            current?.kind === 'resolve' && step?.kind === 'reveal'
+              ? { team: step.team, problem: step.problem, beat }
+              : null
+          }
+          movingTeam={
+            animate && current?.kind === 'resolve' && step?.kind === 'reveal'
+              ? step.team
+              : null
+          }
+          cameraAt={position}
+          climb={
+            animate &&
+            current?.kind === 'resolve' &&
+            step?.kind === 'reveal' &&
+            step.to < step.from
+              ? { from: step.from, to: step.to }
+              : null
+          }
+          animate={animate}
+          speed={speed}
+        />
+
+        <div className="h-[0.5cqh] w-full bg-white/5" aria-hidden="true">
+          <div
+            className="h-full bg-sky-400/70 transition-[width] duration-500"
+            style={{ width: `${progress * 100}%` }}
+          />
+        </div>
+      </div>
+
+      {/* The latest result, in words, for teams that climb off screen. */}
+      <div
+        aria-live="polite"
+        className="pointer-events-none absolute left-1/2 bottom-[11cqh] -translate-x-1/2"
+      >
+        {lastEvent && (
+          <div
+            key={beat}
+            className={cn(
+              'icpc-rise max-w-[90cqw] truncate rounded-full px-[1.2em] py-[0.45em] text-[clamp(11px,1.5cqw,24px)] font-semibold shadow-2xl ring-1',
+              lastEvent.solved
+                ? 'bg-emerald-950/95 text-emerald-100 ring-emerald-400/40'
+                : 'bg-zinc-900/95 text-zinc-200 ring-white/15',
+            )}
+          >
+            {lastEvent.solved
+              ? lastEvent.climbed > 0
+                ? t('icpc.results.stage.solvedClimbs', {
+                    team: lastEvent.name,
+                    label: lastEvent.label,
+                    rank: lastEvent.rank,
+                    places: lastEvent.climbed,
+                  })
+                : t('icpc.results.stage.solvedStays', {
+                    team: lastEvent.name,
+                    label: lastEvent.label,
+                  })
+              : t('icpc.results.stage.notSolved', {
+                  team: lastEvent.name,
+                  label: lastEvent.label,
+                })}
+          </div>
+        )}
+      </div>
+
+      {current?.kind === 'award' && step?.kind === 'finalize' && (
+        <AwardCard
+          key={beat}
+          data={data}
+          board={board}
+          team={step.team}
+          rank={step.rank}
+          medal={medalFor(step.rank, board.score[step.team].solved, medals)}
+        />
+      )}
+
+      {finished && animate && <Confetti key="final" pieces={90} />}
+      {state.blackout && (
+        <div className="absolute inset-0 z-10 bg-black" aria-hidden="true" />
+      )}
+      {children}
+    </div>
+  );
+}
+
+export interface StageProps {
+  data: ResolverResponse;
+  beats: Beat[];
+  medals: Medals;
+  title: string;
+  /** The beat to open at: -1 is the frozen board, before the first press. */
+  initialBeat: number;
+  /** Whether contestants already see the final board. */
+  revealed: boolean;
+  onBeat: (beat: number) => void;
+  onExit: () => void;
+  onPublish: () => void;
+}
+
+/**
+ * The presentation on one screen: the board full screen, with the
+ * presenter's controls docked at the bottom. The controls step aside while
+ * the mouse rests, so the projector shows only the board; a clicker or the
+ * keyboard drives it either way.
+ */
+export function Stage({
+  data,
+  beats,
+  medals,
+  title,
+  initialBeat,
+  revealed,
+  onBeat,
+  onExit,
+  onPublish,
+}: StageProps) {
+  const { t } = useTranslation();
+  const [hudHidden, setHudHidden] = useState(false);
+  const [jumpOpen, setJumpOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const idle = useIdle(2500);
+  const show = useShow({
+    data,
+    beats,
+    initialBeat,
+    onBeat,
+    hold: jumpOpen || helpOpen,
+  });
+  const { run, setPlaying } = show;
+
+  const openJump = useCallback(() => {
+    setPlaying(false);
+    setJumpOpen(true);
+  }, [setPlaying]);
+  const onKey = useCallback(
+    (command: Command | null, event: KeyboardEvent) => {
+      if (helpOpen && event.key === 'Escape') setHelpOpen(false);
+      else if (command === 'jump') openJump();
+      else if (command === 'fullscreen') toggleFullscreen();
+      else if (command === 'hud') setHudHidden((on) => !on);
+      else if (command === 'help') setHelpOpen((on) => !on);
+      else if (command) run(command);
+    },
+    [helpOpen, openJump, run],
+  );
+  useCommandKeys(onKey, !jumpOpen);
+  useLeaveFullscreenOnExit();
+
+  return (
+    <div
+      className="fixed inset-0 z-40"
+      role="application"
+      aria-label={t('icpc.results.stage.label')}
+      aria-roledescription={t('icpc.results.stage.roleDescription')}
+    >
+      <StageView
+        data={data}
+        beats={beats}
+        medals={medals}
+        title={title}
+        state={show.state}
+      >
+        <div
+          className={cn(
+            'absolute inset-x-0 bottom-0 z-[6] flex justify-center pb-4 transition-opacity duration-300',
+            hudHidden || (idle && !show.finished && !show.state.resting)
+              ? 'pointer-events-none opacity-0'
+              : 'opacity-100',
+          )}
+        >
+          <Hud
+            show={show}
+            revealed={revealed}
+            onJump={openJump}
+            onHelp={() => setHelpOpen((on) => !on)}
+            onExit={onExit}
+            onPublish={onPublish}
+          />
+        </div>
+        {jumpOpen && (
+          <JumpDialog
+            data={data}
+            onClose={() => setJumpOpen(false)}
+            onTeam={(team) => {
+              setJumpOpen(false);
+              show.go(beatOfTeam(beats, data.steps, team) - 1, false, true);
+            }}
+          />
+        )}
+        {helpOpen && <ShortcutHelp onClose={() => setHelpOpen(false)} />}
+        {show.state.blackout && (
+          <button
+            type="button"
+            className="absolute inset-0 z-10"
+            aria-label={t('icpc.results.stage.blackout')}
+            onClick={() => run('blackout')}
+          />
+        )}
+      </StageView>
+    </div>
+  );
+}
+
+const LEGEND = [
+  ['bg-emerald-500', 'icpc.results.legend.solved'],
+  ['bg-emerald-300 ring-2 ring-emerald-100', 'icpc.results.legend.first'],
+  ['bg-red-500/80', 'icpc.results.legend.failed'],
+  ['bg-amber-400', 'icpc.results.legend.pending'],
+] as const;
+
+function Legend() {
+  const { t } = useTranslation();
+  return (
+    <>
+      {LEGEND.map(([swatch, label]) => (
+        <span key={label} className="flex items-center gap-1.5">
+          <span className={cn('inline-block h-3 w-3 rounded-sm', swatch)} />
+          {t(label)}
+        </span>
+      ))}
+    </>
+  );
+}
+
+interface BoardViewProps {
+  data: ResolverResponse;
+  board: Board;
+  ranks: number[];
+  medals: Medals;
+  /** The place being decided, which the cursor band marks; none at the end. */
+  cursor: number | null;
+  armed: { team: number; problem: number } | null;
+  resolved: { team: number; problem: number; beat: number } | null;
+  movingTeam: number | null;
+  /** The cursor's position: where the camera rests. */
+  cameraAt: number;
+  /** A team climbing on this press, from one position to another. */
+  climb: { from: number; to: number } | null;
+  animate: boolean;
+  speed: number;
+}
+
+/**
+ * The board: absolutely placed rows on a sheet the camera moves, so every
+ * motion is a transform with one easing: rows sliding, a team climbing and
+ * the camera panning glide together. Only the rows in or near view are in
+ * the page, plus those the camera passes on its way.
+ */
+function BoardView({
+  data,
+  board,
+  ranks,
+  medals,
+  cursor,
+  armed,
+  resolved,
+  movingTeam,
+  cameraAt,
+  climb,
+  animate,
+  speed,
+}: BoardViewProps) {
+  const { t } = useTranslation();
+  const frame = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState({ width: 1000, height: 600 });
+  const count = board.order.length;
+  const problems = data.problem_labels.length;
+
+  useLayoutEffect(() => {
+    const el = frame.current;
+    if (!el) return;
+    const measure = () =>
+      setSize({ width: el.clientWidth, height: el.clientHeight });
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  // About thirteen rows fill a projector, whatever its resolution.
+  const rowHeight = Math.round(Math.max(16, Math.min(84, size.height / 13)));
+  const maxTop = Math.max(0, count * rowHeight - size.height);
+  const topFor = (position: number, anchor: number) =>
+    Math.max(
+      0,
+      Math.min(
+        maxTop,
+        position * rowHeight - size.height * anchor + rowHeight / 2,
+      ),
+    );
+
+  // The camera keeps the cursor a little below the middle, so the places
+  // still to be decided fill the screen above it. It stays there while a
+  // team climbs: the team slides up out of view and the line under the
+  // board says where it lands, so the camera never darts up and back.
+  const top = topFor(cameraAt, 0.62);
+
+  // Where the camera was when its last pan ended, and every place it has
+  // headed for since: a pan that cuts into another starts wherever the
+  // sheet is, so all the rows in that span stay in the page while it glides.
+  const [span, setSpan] = useState({ lo: top, hi: top });
+  if (top < span.lo || top > span.hi) {
+    setSpan({ lo: Math.min(span.lo, top), hi: Math.max(span.hi, top) });
+  }
+  const panRows = Math.max(top - span.lo, span.hi - top) / rowHeight;
+  const glide = animate && panRows > 0 && panRows <= MAX_GLIDE_ROWS;
+  const panMs = glide ? moveDuration(panRows, speed) : 0;
+  const still = span.lo === span.hi;
+  useEffect(() => {
+    if (still) return;
+    const id = setTimeout(() => setSpan({ lo: top, hi: top }), panMs + 80);
+    return () => clearTimeout(id);
+  }, [top, still, panMs]);
+
+  const climbMs = climb ? moveDuration(climb.from - climb.to, speed) : 0;
+  const lo = glide ? span.lo : top;
+  const hi = (glide ? span.hi : top) + size.height;
+  const first = Math.max(0, Math.floor(lo / rowHeight) - OVERSCAN);
+  const last = Math.min(count - 1, Math.ceil(hi / rowHeight) + OVERSCAN);
+  const visible: number[] = [];
+  for (let p = first; p <= last; p++) visible.push(board.order[p]);
+  // A climbing team stays in the page all the way up, even off screen.
+  if (movingTeam !== null && !visible.includes(movingTeam)) {
+    visible.push(movingTeam);
+  }
+
+  // The type fits the row's height and, with every problem's column at its
+  // narrowest, the board's width (in ems: rank, team, solved, penalty, the
+  // problems, and the gaps between them).
+  const widthEms = 21 + problems * 2.55;
+  const fontSize = Math.round(
+    Math.min(rowHeight * 0.36, size.width / widthEms),
+  );
+  // In pixels of the rows' type, so the header lines up with the rows
+  // whatever its own size; the team's name takes what the problems leave.
+  const em = (n: number) => `${Math.round(n * fontSize)}px`;
+  const columns: CSSProperties = {
+    gridTemplateColumns: `${em(3.4)} minmax(${em(10)}, 1fr) ${em(3.2)} ${em(4.4)} repeat(${problems}, minmax(${em(2.2)}, ${em(3.3)}))`,
+  };
+  const label: CSSProperties = { fontSize: Math.max(8, fontSize * 0.6) };
+  const ease = 'cubic-bezier(0.25, 0.8, 0.25, 1)';
+  const rowTransition =
+    animate && climb ? `transform ${climbMs}ms ${ease}` : 'none';
+
+  return (
+    // Isolated, so a climbing row never rises above the award card.
+    <div className="relative isolate flex min-h-0 flex-1 flex-col px-[3cqw]">
+      <div
+        className="grid items-end gap-x-[0.35em] border-b border-l-[0.3em] border-white/10 border-l-transparent px-1 pb-2 font-semibold uppercase text-white/50"
+        // The rows' type size and padding, so its columns are theirs to
+        // the pixel; the labels shrink inside them.
+        style={{ ...columns, fontSize }}
+      >
+        <span className="text-center" style={label}>
+          {t('icpc.scoreboard.header.rank')}
+        </span>
+        <span style={label}>{t('icpc.scoreboard.header.team')}</span>
+        <span className="text-center" style={label}>
+          {t('icpc.results.header.solved')}
+        </span>
+        <span className="text-center" style={label}>
+          {t('icpc.scoreboard.header.penalty')}
+        </span>
+        {data.problem_labels.map((name) => (
+          <span key={name} className="text-center" style={label}>
+            {name}
+          </span>
+        ))}
+      </div>
+      <div ref={frame} className="relative min-h-0 flex-1 overflow-hidden">
+        <div
+          className="relative will-change-transform"
+          style={{
+            height: count * rowHeight,
+            transform: `translate3d(0, ${-top}px, 0)`,
+            transition: glide ? `transform ${panMs}ms ${ease}` : 'none',
+            // Stripes belong to the places, not the teams: rows slide over
+            // them.
+            backgroundImage: `repeating-linear-gradient(to bottom, rgba(255,255,255,0.028) 0 ${rowHeight}px, transparent ${rowHeight}px ${2 * rowHeight}px)`,
+          }}
+        >
+          {/* The cursor is a place, not a team: a climbing team leaves the
+              band and the next one slides into it, so the band never jumps. */}
+          {cursor !== null && (
+            <div
+              className="pointer-events-none absolute inset-x-0 border-l-[0.3em] border-l-sky-400 bg-sky-400/[0.16]"
+              style={{
+                height: rowHeight,
+                transform: `translate3d(0, ${cursor * rowHeight}px, 0)`,
+                transition: animate
+                  ? `transform ${moveDuration(1, speed)}ms ${ease}`
+                  : 'none',
+              }}
+              aria-hidden="true"
+            />
+          )}
+          {visible.map((team) => {
+            const position = board.position[team];
+            const finalRank = board.finalRank[team];
+            return (
+              <Row
+                key={team}
+                name={data.teams[team].display_name}
+                username={data.teams[team].username}
+                rank={ranks[position]}
+                medal={
+                  finalRank === null
+                    ? null
+                    : medalFor(finalRank, board.score[team].solved, medals)
+                }
+                final={finalRank !== null}
+                score={board.score[team]}
+                cells={board.cells[team]}
+                columns={columns}
+                fontSize={fontSize}
+                height={rowHeight}
+                top={position * rowHeight}
+                lifting={team === movingTeam}
+                armedProblem={armed?.team === team ? armed.problem : null}
+                resolvedProblem={
+                  resolved?.team === team ? resolved.problem : null
+                }
+                resolvedKey={resolved?.team === team ? resolved.beat : null}
+                transition={rowTransition}
+              />
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+interface RowProps {
+  name: string;
+  username: string;
+  rank: number;
+  medal: Medal | null;
+  final: boolean;
+  score: { solved: number; penalty: number };
+  cells: (ProblemCell | null)[];
+  columns: CSSProperties;
+  fontSize: number;
+  height: number;
+  top: number;
+  lifting: boolean;
+  armedProblem: number | null;
+  resolvedProblem: number | null;
+  resolvedKey: number | null;
+  transition: string;
+}
+
+const Row = memo(function Row({
+  name,
+  username,
+  rank,
+  medal,
+  final,
+  score,
+  cells,
+  columns,
+  fontSize,
+  height,
+  top,
+  lifting,
+  armedProblem,
+  resolvedProblem,
+  resolvedKey,
+  transition,
+}: RowProps) {
+  const solved =
+    resolvedProblem !== null && (cells[resolvedProblem]?.solved ?? false);
+  return (
+    <div
+      className={cn(
+        'absolute inset-x-0 grid items-center gap-x-[0.35em] border-l-[0.3em] border-l-transparent px-1 transition-colors duration-300',
+        medal && MEDAL_STYLE[medal].edge,
+        lifting &&
+          'z-20 bg-[#10283a] shadow-[0_0_0_1px_rgba(56,189,248,0.45),0_0.3em_1.2em_rgba(56,189,248,0.25)]',
+      )}
+      style={{
+        ...columns,
+        height,
+        fontSize,
+        transform: `translate3d(0, ${top}px, 0)`,
+        // The lift's colours fade in and out instead of snapping, whatever
+        // the move's own transition.
+        transition: `${transition === 'none' ? '' : `${transition}, `}background-color 500ms ease, box-shadow 500ms ease`,
+      }}
+    >
+      {resolvedKey !== null && (
+        <span
+          className="pointer-events-none absolute inset-0 overflow-hidden"
+          aria-hidden="true"
+        >
+          <span
+            key={resolvedKey}
+            className={cn(
+              'icpc-sweep absolute inset-y-0 w-[40%]',
+              solved
+                ? 'bg-gradient-to-r from-transparent via-emerald-300/25 to-transparent'
+                : 'bg-gradient-to-r from-transparent via-red-400/15 to-transparent',
+            )}
+          />
+        </span>
+      )}
+      <span className="flex justify-center">
+        {medal ? (
+          <span
+            className="icpc-medal flex aspect-square h-[1.6em] items-center justify-center rounded-full font-bold text-[#1a1408] shadow-[inset_0_-0.12em_0_rgba(0,0,0,0.25)]"
+            style={{ background: MEDAL_STYLE[medal].disc }}
+          >
+            {rank}
+          </span>
+        ) : (
+          <span
+            className={cn(
+              'font-mono tabular-nums',
+              final ? 'font-semibold text-white' : 'text-white/55',
+            )}
+          >
+            {rank}
+          </span>
+        )}
+      </span>
+      <span className="min-w-0 truncate font-semibold" title={username}>
+        {name}
+      </span>
+      <span className="text-center font-mono text-[1.1em] font-bold tabular-nums">
+        {score.solved}
+      </span>
+      <span className="text-center font-mono tabular-nums text-white/60">
+        {score.penalty}
+      </span>
+      {cells.map((cell, i) => (
+        <Cell
+          key={i}
+          cell={cell}
+          armed={armedProblem === i}
+          flashKey={resolvedProblem === i ? resolvedKey : null}
+        />
+      ))}
+    </div>
+  );
+});
+
+/** Where each spark of a solve flies, in ems from the cell's centre. */
+const SPARKS = Array.from({ length: 10 }, (_, i) => {
+  const angle = (i / 10) * Math.PI * 2 + 0.3;
+  const reach = 1.6 + (i % 3) * 0.45;
+  return {
+    '--dx': `${(Math.cos(angle) * reach).toFixed(2)}em`,
+    '--dy': `${(Math.sin(angle) * reach).toFixed(2)}em`,
+  } as CSSProperties;
+});
+
+function Cell({
+  cell,
+  armed,
+  flashKey,
+}: {
+  cell: ProblemCell | null;
+  armed: boolean;
+  flashKey: number | null;
+}) {
+  const base =
+    'relative flex h-[82%] flex-col items-center justify-center rounded-[0.3em] font-mono leading-none tabular-nums';
+  if (!cell) return <span className={cn(base, 'bg-white/[0.03]')} />;
+  if (cell.solved) {
+    return (
+      <span
+        key={flashKey ?? 'solved'}
+        className={cn(
+          base,
+          flashKey !== null && 'icpc-flip',
+          cell.first_solve
+            ? 'bg-gradient-to-br from-emerald-200 to-emerald-400 text-emerald-950 ring-2 ring-emerald-100'
+            : 'bg-gradient-to-br from-emerald-400 to-emerald-600 text-emerald-950',
+        )}
+      >
+        <span className="text-[0.85em] font-bold">
+          {cell.attempts > 0 ? `+${cell.attempts}` : '+'}
+        </span>
+        <span className="mt-[0.15em] text-[0.6em] opacity-80">{cell.time}</span>
+        {flashKey !== null && (
+          <span
+            className="pointer-events-none absolute inset-0"
+            aria-hidden="true"
+          >
+            {SPARKS.map((style, i) => (
+              <span
+                key={i}
+                className="icpc-spark absolute left-1/2 top-1/2 h-[0.32em] w-[0.32em] rounded-full bg-emerald-200"
+                style={style}
+              />
+            ))}
+          </span>
+        )}
+      </span>
+    );
+  }
+  if (cell.pending) {
+    return (
+      <span
+        className={cn(
+          base,
+          'icpc-pending overflow-hidden bg-amber-400 text-amber-950',
+          armed && 'icpc-armed ring-[0.15em] ring-white',
+        )}
+      >
+        <span className="text-[0.9em] font-bold">?</span>
+        <span className="mt-[0.15em] text-[0.55em] opacity-80">
+          {cell.attempts > 0 ? `-${cell.attempts} ` : ''}({cell.pending})
+        </span>
+      </span>
+    );
+  }
+  return (
+    <span
+      key={flashKey ?? 'failed'}
+      className={cn(
+        base,
+        flashKey !== null && 'icpc-shake',
+        'bg-gradient-to-br from-red-500 to-red-700 text-white',
+      )}
+    >
+      <span className="text-[0.85em] font-bold">-{cell.attempts}</span>
+    </span>
+  );
+}
+
+/** A deterministic scatter in [0, 1): the same confetti every time. */
+const scatter = (n: number) => {
+  const x = Math.sin(n * 12.9898) * 43758.5453;
+  return x - Math.floor(x);
+};
+
+const CONFETTI_COLORS = [
+  '#F2C94C',
+  '#7DD3FC',
+  '#6EE7B7',
+  '#F9A8D4',
+  '#FFFFFF',
+  '#C4B5FD',
+];
+
+/** Confetti falling once over the stage, for the moments that earn it. */
+function Confetti({ pieces }: { pieces: number }) {
+  const items = useMemo(
+    () =>
+      Array.from({ length: pieces }, (_, i) => ({
+        left: `${(scatter(i + 1) * 100).toFixed(2)}%`,
+        '--delay': `${(scatter(i + 101) * 0.9).toFixed(2)}s`,
+        '--dur': `${(2.6 + scatter(i + 201) * 1.8).toFixed(2)}s`,
+        '--drift': `${((scatter(i + 301) - 0.5) * 18).toFixed(1)}cqw`,
+        '--spin': `${Math.round(360 + scatter(i + 401) * 720)}deg`,
+        background: CONFETTI_COLORS[i % CONFETTI_COLORS.length],
+        width: `${(0.5 + scatter(i + 501) * 0.6).toFixed(2)}cqw`,
+      })),
+    [pieces],
+  );
+  return (
+    <div
+      className="icpc-confetti pointer-events-none absolute inset-0 z-[5] overflow-hidden"
+      aria-hidden="true"
+    >
+      {items.map((style, i) => (
+        <span
+          key={i}
+          className="icpc-confetti-piece absolute top-[-4cqh] aspect-[1/2.2] rounded-[0.1cqw]"
+          style={style as CSSProperties}
+        />
+      ))}
+    </div>
+  );
+}
+
+function AwardCard({
+  data,
+  board,
+  team,
+  rank,
+  medal,
+}: {
+  data: ResolverResponse;
+  board: Board;
+  team: number;
+  rank: number;
+  medal: Medal | null;
+}) {
+  const { t } = useTranslation();
+  const { list } = useFormat();
+  const firsts = board.cells[team]
+    .map((cell, i) => (cell?.solved && cell.first_solve ? i : -1))
+    .filter((i) => i >= 0)
+    .map((i) => data.problem_labels[i]);
+  const score = board.score[team];
+  const heading =
+    rank === 1
+      ? t('icpc.results.award.champion')
+      : medal
+        ? t(`icpc.results.award.${medal}`)
+        : t('icpc.results.award.firstSolve');
+  const champion = rank === 1;
+  const glow = medal ? MEDAL_STYLE[medal].glow : 'rgba(110, 231, 183, 0.45)';
+  return (
+    <div className="absolute inset-0 z-[5] flex items-center justify-center bg-black/60 backdrop-blur-[3px]">
+      {(champion || medal === 'gold') && (
+        <Confetti pieces={champion ? 140 : 70} />
+      )}
+      <div
+        className="icpc-award relative z-[6] flex w-[min(80cqw,62rem)] flex-col items-center gap-[2.2cqh] overflow-hidden rounded-[2.4cqh] bg-[#0f141c]/95 px-[4cqw] py-[5cqh] text-center ring-1 ring-white/10"
+        style={{
+          boxShadow: `0 0 0 1px ${glow}, 0 2cqh 10cqh rgba(0,0,0,0.65), 0 0 14cqh ${glow}`,
+        }}
+      >
+        {/* The rays turn about the medal's centre, wherever it sits. */}
+        <span className="relative flex items-center justify-center">
+          <span
+            className="icpc-rays pointer-events-none absolute left-1/2 top-1/2 aspect-square w-[70cqh]"
+            style={{
+              background: `repeating-conic-gradient(from 0deg, ${glow} 0deg 6deg, transparent 6deg 18deg)`,
+            }}
+            aria-hidden="true"
+          />
+          {medal ? (
+            <span
+              className="icpc-medal relative flex aspect-square h-[13cqh] items-center justify-center rounded-full text-[5.4cqh] font-black text-[#1a1408] shadow-[inset_0_-0.7cqh_0_rgba(0,0,0,0.22),0_1cqh_4cqh_rgba(0,0,0,0.5)]"
+              style={{ background: MEDAL_STYLE[medal].disc }}
+              aria-hidden="true"
+            >
+              {champion ? <Trophy /> : rank}
+            </span>
+          ) : (
+            <span
+              className="relative flex aspect-square h-[11cqh] items-center justify-center rounded-full bg-gradient-to-br from-emerald-200 to-emerald-400 text-[4cqh] font-black text-emerald-950 shadow-[0_1cqh_4cqh_rgba(0,0,0,0.5)]"
+              aria-hidden="true"
+            >
+              <Bolt />
+            </span>
+          )}
+        </span>
+        <p
+          className={cn(
+            'relative pl-[0.3em] text-[clamp(14px,1.8cqw,30px)] font-semibold uppercase tracking-[0.3em]',
+            champion ? 'icpc-shimmer' : 'text-sky-300',
+          )}
+        >
+          {heading}
+        </p>
+        <h2 className="relative max-w-full break-words text-[clamp(28px,5cqw,84px)] font-black leading-[1.05]">
+          {data.teams[team].display_name}
+        </h2>
+        <p className="relative text-[clamp(14px,1.6cqw,28px)] text-white/70">
+          {t('icpc.results.award.summary', {
+            rank,
+            solved: score.solved,
+            penalty: score.penalty,
+          })}
+        </p>
+        {firsts.length > 0 && (
+          <p className="relative rounded-full bg-emerald-400/15 px-5 py-1.5 text-[clamp(13px,1.4cqw,24px)] font-semibold text-emerald-200">
+            {t('icpc.results.award.firstTo', { labels: list(firsts) })}
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** The mark of a first solve. */
+function Bolt() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className="h-[55%] w-[55%]"
+      fill="currentColor"
+      aria-hidden="true"
+    >
+      <path d="M13.5 2 4 14h6.5L9.5 22 20 9.5h-6.6L13.5 2Z" />
+    </svg>
+  );
+}
+
+/** The champion's cup, drawn in the medal's own colour. */
+function Trophy() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className="h-[58%] w-[58%]"
+      fill="currentColor"
+      aria-hidden="true"
+    >
+      <path d="M7 3h10v2h3v2.5A4.5 4.5 0 0 1 16.3 12a5.5 5.5 0 0 1-3.3 2.9V17h2.5a1.5 1.5 0 0 1 1.5 1.5V21H7v-2.5A1.5 1.5 0 0 1 8.5 17H11v-2.1A5.5 5.5 0 0 1 7.7 12 4.5 4.5 0 0 1 4 7.5V5h3V3Zm10 4v3.2A2.5 2.5 0 0 0 18 7.5V7h-1ZM6 7v.5a2.5 2.5 0 0 0 1 2.7V7H6Z" />
+    </svg>
+  );
+}
+
+interface HudProps {
+  show: ShowControls;
+  revealed: boolean;
+  onJump: () => void;
+  onHelp: () => void;
+  onExit: () => void;
+  onPublish: () => void;
+}
+
+/** The presenter's controls. */
+export function Hud({
+  show,
+  revealed,
+  onJump,
+  onHelp,
+  onExit,
+  onPublish,
+}: HudProps) {
+  const { t } = useTranslation();
+  const { state, total, playing, finished, current } = show;
+  const { beat, resting, speed } = state;
+  const awaitingAward = playing && current?.kind === 'award';
+  const onBack = show.back;
+  const onNext = show.next;
+  const onPlay = () => show.setPlaying((on) => !on);
+  const onSpeed = show.setSpeed;
+  const button =
+    'rounded-md px-3 py-1.5 text-sm font-medium text-white/85 hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-sky-400 disabled:opacity-40';
+  return (
+    <div
+      role="toolbar"
+      aria-label={t('icpc.results.hud.label')}
+      className="flex flex-wrap items-center gap-1 rounded-xl bg-zinc-900/95 p-1.5 shadow-2xl ring-1 ring-white/10"
+    >
+      <button type="button" className={button} onClick={onExit}>
+        {t('icpc.results.hud.exit')}
+      </button>
+      <span className="mx-1 h-5 w-px bg-white/10" />
+      <button
+        type="button"
+        className={button}
+        onClick={onBack}
+        disabled={beat < 0}
+        aria-keyshortcuts="ArrowLeft PageUp"
+      >
+        {t('icpc.results.hud.back')}
+      </button>
+      <button
+        type="button"
+        className="rounded-md bg-sky-400 px-4 py-1.5 text-sm font-semibold text-[#0b0d12] hover:bg-sky-300 focus-visible:outline-2 focus-visible:outline-white disabled:opacity-40"
+        onClick={onNext}
+        disabled={finished}
+        aria-keyshortcuts="ArrowRight PageDown Space"
+      >
+        {resting ? t('icpc.results.hud.begin') : t('icpc.results.hud.next')}
+      </button>
+      <button
+        type="button"
+        className={button}
+        onClick={onPlay}
+        disabled={finished}
+        aria-pressed={playing}
+        aria-keyshortcuts="P"
+      >
+        {playing ? t('icpc.results.hud.pause') : t('icpc.results.hud.play')}
+      </button>
+      <div
+        role="radiogroup"
+        aria-label={t('icpc.results.hud.speed')}
+        className="flex rounded-md bg-white/5 p-0.5"
+      >
+        {SPEEDS.map((s) => (
+          <button
+            key={s}
+            type="button"
+            role="radio"
+            aria-checked={speed === s}
+            className={cn(
+              'rounded px-2 py-1 font-mono text-xs',
+              speed === s ? 'bg-white/15 text-white' : 'text-white/55',
+            )}
+            onClick={() => onSpeed(s)}
+          >
+            {s}×
+          </button>
+        ))}
+      </div>
+      <button
+        type="button"
+        className={button}
+        onClick={onJump}
+        aria-keyshortcuts="J"
+      >
+        {t('icpc.results.hud.jump')}
+      </button>
+      <button
+        type="button"
+        className={button}
+        onClick={onHelp}
+        aria-keyshortcuts="?"
+        aria-label={t('icpc.results.hud.shortcuts')}
+      >
+        ?
+      </button>
+      {finished && !revealed && (
+        <>
+          <span className="mx-1 h-5 w-px bg-white/10" />
+          <button
+            type="button"
+            className="rounded-md bg-emerald-400 px-3 py-1.5 text-sm font-semibold text-emerald-950 hover:bg-emerald-300"
+            onClick={onPublish}
+          >
+            {t('icpc.scoreboard.reveal')}
+          </button>
+        </>
+      )}
+      <span className="ml-2 mr-1 font-mono text-xs tabular-nums text-white/50">
+        {awaitingAward
+          ? t('icpc.results.hud.awaitingAward')
+          : t('icpc.results.hud.left', {
+              count: Math.max(0, total - beat - 1),
+            })}
+      </span>
+    </div>
+  );
+}
+
+/** How many teams the jump list shows before asking to narrow it. */
+const JUMP_LIMIT = 50;
+
+/**
+ * Jumps to a team by name. It lists teams alphabetically, never by result,
+ * so the list itself gives nothing away on the projector.
+ */
+export function JumpDialog({
+  data,
+  onClose,
+  onTeam,
+}: {
+  data: ResolverResponse;
+  onClose: () => void;
+  onTeam: (team: number) => void;
+}) {
+  const { t, locale } = useTranslation();
+  const [query, setQuery] = useState('');
+  const [active, setActive] = useState(0);
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => input.current?.focus(), []);
+  const sorted = useMemo(() => {
+    const collator = new Intl.Collator(locale, { sensitivity: 'base' });
+    return data.teams
+      .map((team, index) => ({ ...team, index }))
+      .sort((a, b) => collator.compare(a.display_name, b.display_name));
+  }, [data.teams, locale]);
+  const needle = query.trim().toLocaleLowerCase(locale);
+  const found = needle
+    ? sorted.filter(
+        (team) =>
+          team.display_name.toLocaleLowerCase(locale).includes(needle) ||
+          team.username.toLocaleLowerCase(locale).includes(needle),
+      )
+    : sorted;
+  const matches = found.slice(0, JUMP_LIMIT);
+  const pick = matches[Math.min(active, matches.length - 1)];
+  return (
+    <div
+      className="absolute inset-0 z-20 flex items-start justify-center bg-black/60 pt-[14cqh]"
+      onClick={onClose}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={t('icpc.results.jump.title')}
+        className="w-[min(92cqw,34rem)] overflow-hidden rounded-xl bg-zinc-900 text-white shadow-2xl ring-1 ring-white/10"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <input
+          ref={input}
+          value={query}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setActive(0);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') onClose();
+            else if (e.key === 'ArrowDown') {
+              e.preventDefault();
+              setActive((a) => Math.min(a + 1, matches.length - 1));
+            } else if (e.key === 'ArrowUp') {
+              e.preventDefault();
+              setActive((a) => Math.max(a - 1, 0));
+            } else if (e.key === 'Enter' && pick) onTeam(pick.index);
+          }}
+          placeholder={t('icpc.results.jump.placeholder')}
+          aria-label={t('icpc.results.jump.placeholder')}
+          className="w-full border-b border-white/10 bg-transparent px-4 py-3 text-base outline-none placeholder:text-white/40"
+        />
+        <p className="px-4 pt-2 text-xs text-white/50">
+          {t('icpc.results.jump.hint')}
+        </p>
+        <ul className="max-h-[50cqh] overflow-y-auto p-1.5" role="listbox">
+          {matches.length === 0 && (
+            <li className="px-3 py-2 text-sm text-white/50">
+              {t('icpc.results.jump.none')}
+            </li>
+          )}
+          {matches.map((team, i) => (
+            <li key={team.index} role="option" aria-selected={pick === team}>
+              <button
+                type="button"
+                className={cn(
+                  'flex w-full items-baseline justify-between gap-3 rounded-md px-3 py-2 text-left text-sm',
+                  pick === team ? 'bg-sky-400/20' : 'hover:bg-white/5',
+                )}
+                onMouseEnter={() => setActive(i)}
+                onClick={() => onTeam(team.index)}
+              >
+                <span className="truncate font-medium">
+                  {team.display_name}
+                </span>
+                <span className="shrink-0 font-mono text-xs text-white/40">
+                  {team.username}
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+        {found.length > matches.length && (
+          <p className="border-t border-white/10 px-4 py-2 text-xs text-white/50">
+            {t('icpc.results.jump.more', {
+              shown: matches.length,
+              total: found.length,
+            })}
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function ShortcutHelp({ onClose }: { onClose: () => void }) {
+  const { t } = useTranslation();
+  const rows: [string, string][] = [
+    ['→  PageDown  Space', t('icpc.results.keys.next')],
+    ['←  PageUp', t('icpc.results.keys.back')],
+    ['P', t('icpc.results.keys.play')],
+    ['+  −', t('icpc.results.keys.speed')],
+    ['J', t('icpc.results.keys.jump')],
+    ['B  .', t('icpc.results.keys.blackout')],
+    ['F', t('icpc.results.keys.fullscreen')],
+    ['H', t('icpc.results.keys.hud')],
+  ];
+  return (
+    <div
+      className="absolute inset-0 z-20 flex items-center justify-center bg-black/60"
+      onClick={onClose}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={t('icpc.results.keys.title')}
+        className="w-[min(92cqw,28rem)] rounded-xl bg-zinc-900 p-5 text-white shadow-2xl ring-1 ring-white/10"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <h2 className="mb-3 text-base font-semibold">
+          {t('icpc.results.keys.title')}
+        </h2>
+        <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-sm">
+          {rows.map(([keys, label]) => (
+            <div key={keys} className="contents">
+              <dt className="font-mono text-white/70">{keys}</dt>
+              <dd>{label}</dd>
+            </div>
+          ))}
+        </dl>
+      </div>
+    </div>
+  );
+}

@@ -1255,6 +1255,90 @@ async fn icpc_a_frozen_board_stays_live_after_the_end_until_it_is_revealed() {
     assert_eq!(board.body["live"], json!(false), "final: {}", board.text);
 }
 
+/// The results presentation carries every frozen result, so only an
+/// organizer reads it, and only once the contest has ended. Reading it
+/// reveals nothing: contestants keep the frozen board until the reveal.
+#[tokio::test(flavor = "multi_thread")]
+async fn icpc_the_results_presentation_is_for_organizers_after_the_end() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let admin = app
+        .create_user_with_role("icpc_present_admin", "password", "admin")
+        .await;
+    let team = app
+        .create_authenticated_user("icpc_present_team", "password")
+        .await;
+    let problem_id = app.create_problem(&admin, "ICPC Present Problem").await;
+    app.create_test_case(problem_id, &admin).await;
+    let contest_id = app
+        .create_typed_contest(&admin, "ICPC Present Contest", "icpc", true, true)
+        .await;
+    app.add_problem_to_contest(contest_id, problem_id, &admin)
+        .await;
+    app.register_for_contest(contest_id, &team).await;
+    open_icpc_freeze_window(&app, contest_id, &admin).await;
+
+    let base = format!("/api/v1/p/icpc/api/plugins/icpc/contests/{contest_id}");
+    let running = app
+        .get_with_token(&format!("{base}/resolver"), &admin)
+        .await;
+    assert_eq!(running.status, 409, "{}", running.text);
+    assert_eq!(
+        running.body["code"],
+        json!("icpc.REVEAL_BEFORE_END"),
+        "{}",
+        running.text
+    );
+
+    let mut ended: contest::ActiveModel = contest::Entity::find_by_id(contest_id)
+        .one(&app.db)
+        .await
+        .expect("query contest")
+        .expect("contest should exist")
+        .into();
+    ended.end_time = Set(Utc::now() - Duration::minutes(1));
+    ended.update(&app.db).await.expect("end the contest");
+
+    let contestant = app.get_with_token(&format!("{base}/resolver"), &team).await;
+    assert_eq!(contestant.status, 403, "{}", contestant.text);
+
+    let presented = app
+        .get_with_token(&format!("{base}/resolver"), &admin)
+        .await;
+    assert_eq!(presented.status, 200, "{}", presented.text);
+    assert_eq!(
+        presented.body["revealed"],
+        json!(false),
+        "{}",
+        presented.text
+    );
+    assert_eq!(
+        presented.body["teams"].as_array().map(Vec::len),
+        Some(1),
+        "{}",
+        presented.text
+    );
+    assert_eq!(
+        presented.body["steps"],
+        json!([{ "kind": "finalize", "team": 0, "position": 0, "rank": 1 }]),
+        "{}",
+        presented.text
+    );
+    let board = app
+        .get_with_token(&format!("{base}/standings"), &team)
+        .await;
+    assert_eq!(board.body["frozen"], json!(true), "{}", board.text);
+
+    let revealed = app
+        .post_with_token(&format!("{base}/reveal"), &json!({}), &admin)
+        .await;
+    assert_eq!(revealed.status, 200, "{}", revealed.text);
+    let replay = app
+        .get_with_token(&format!("{base}/resolver"), &admin)
+        .await;
+    assert_eq!(replay.status, 200, "{}", replay.text);
+    assert_eq!(replay.body["revealed"], json!(true), "{}", replay.text);
+}
+
 /// While contestants read a frozen board, an organizer's board stays live and
 /// says since when contestants see it frozen, so the organizer knows this view
 /// and its export must not be shown to them. A contestant's board, and every
