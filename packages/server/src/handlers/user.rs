@@ -185,6 +185,10 @@ pub async fn update_user(
             ))?;
 
     txn.commit().await?;
+    if renamed_to.is_some() {
+        // A clarification thread shows its authors by name.
+        state.clarification_reads.clear();
+    }
 
     let user_with_roles = user::Entity::load()
         .filter(user::Column::Id.eq(updated_user.id))

@@ -66,7 +66,20 @@ function = "decide_visibility"
 outside_contest = ["problem", "sample", "attachment"]
 ```
 
-种类为 `problem`、`sample`、`attachment` 和 `submission`。未声明的种类在那里遵循宿主的规则。可见性查询从不会被问到管理人员（`contest:manage` 或 `submission:view_all`），他们看到的是主机规则所显示的内容。向管理人员展示比参赛者更多内容的路由也以同样的方式判断管理人员：后端用 `req.is_staff()`，插件前端用 `@broccoli/web-sdk/permissions` 中的 `isStaff`。
+种类为 `problem`、`sample`、`attachment` 和 `submission`。未声明的种类在那里遵循宿主的规则。
+
+用 `decides` 声明你的可见性查询究竟判断哪些种类。宿主从不就其他种类的资源询问它，这些资源只遵循宿主的规则。只隐藏提交结果的插件这样声明：
+
+```toml
+[[server.queries]]
+topic = "visibility"
+function = "decide_visibility"
+decides = ["submission"]
+```
+
+可选种类为 `outside_contest` 的种类加上 `contest` 和 `clarification`。不声明 `decides` 时，你的查询会被问到每一种类，宿主因此要通过你的插件为每位查看者判断比赛页面和答疑，无法让多位查看者共用一次读取。
+
+可见性查询从不会被问到管理人员（`contest:manage` 或 `submission:view_all`），他们看到的是主机规则所显示的内容。向管理人员展示比参赛者更多内容的路由也以同样的方式判断管理人员：后端用 `req.is_staff()`，插件前端用 `@broccoli/web-sdk/permissions` 中的 `isStaff`。
 
 在宿主能看到的内容都没有变化时，宿主会在最多 3 秒内复用你的可见性查询对同一查询的答复。宿主能看到的内容包括：提交的行、其比赛和阶段、查看者的报名、你的插件配置、你的某个路由接受的写入（`GET` 以外的任何方法，且答复成功），以及你的插件运行过的定时器。路由写入或定时器会在其运行的服务器上立即使你此前的答复失效；其他服务器在 3 秒内体现该变化。你的插件从其他地方（评测回调、钩子）进行的写入在所有服务器上都在 3 秒内体现；对于已经答复过的资源，插件内部时钟把决策从显示变为隐藏的情况也是如此。你的查询未能及时答复时，它管辖的内容被暂扣；它过去一分钟内对同一查询的上一次答复只会隐藏更多，绝不会显示更多，也绝不会把故障变成“未找到”。
 

@@ -351,6 +351,7 @@ impl ServerRuntime {
             plugin_sql,
             last_workers: Default::default(),
             shared_reads: Default::default(),
+            clarification_reads: Default::default(),
         });
 
         crate::handlers::system::spawn_queue_depth_sampler(state.clone(), Duration::from_secs(5));

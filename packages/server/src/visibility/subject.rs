@@ -123,15 +123,22 @@ pub enum Resource {
 }
 
 impl Resource {
-    pub fn wire_kind(&self) -> &'static str {
+    /// The resource's kind.
+    pub fn kind(&self) -> plugin_core::manifest::VisibilityKind {
+        use plugin_core::manifest::VisibilityKind;
         match self {
-            Resource::Contest(_) => "contest",
-            Resource::Problem { .. } => "problem",
-            Resource::Sample { .. } => "sample",
-            Resource::Attachment { .. } => "attachment",
-            Resource::Submission(_) => "submission",
-            Resource::Clarification(_) => "clarification",
+            Resource::Contest(_) => VisibilityKind::Contest,
+            Resource::Problem { .. } => VisibilityKind::Problem,
+            Resource::Sample { .. } => VisibilityKind::Sample,
+            Resource::Attachment { .. } => VisibilityKind::Attachment,
+            Resource::Submission(_) => VisibilityKind::Submission,
+            Resource::Clarification(_) => VisibilityKind::Clarification,
         }
+    }
+
+    /// The resource's kind as a visibility query names it.
+    pub fn wire_kind(&self) -> &'static str {
+        self.kind().as_str()
     }
 
     /// The resource's one authoritative wire identifier, always a lossless
@@ -168,13 +175,7 @@ impl Resource {
     /// show them; whether a problem part may be read, and a submission's
     /// outcome, are the contest plugin's to decide.
     pub fn degrades_in_outage(&self) -> bool {
-        match self {
-            Resource::Contest(_) | Resource::Clarification(_) => false,
-            Resource::Problem { .. }
-            | Resource::Sample { .. }
-            | Resource::Attachment { .. }
-            | Resource::Submission(_) => true,
-        }
+        degrades_in_outage(self.kind())
     }
 
     /// The `(contest scope, problem)` pair of a problem part: the problem
@@ -244,5 +245,17 @@ impl ProblemScope {
             problem_id: self.problem_id,
             attachment_id,
         }
+    }
+}
+
+/// [`Resource::degrades_in_outage`] of every resource of `kind`.
+pub(crate) fn degrades_in_outage(kind: plugin_core::manifest::VisibilityKind) -> bool {
+    use plugin_core::manifest::VisibilityKind;
+    match kind {
+        VisibilityKind::Contest | VisibilityKind::Clarification => false,
+        VisibilityKind::Problem
+        | VisibilityKind::Sample
+        | VisibilityKind::Attachment
+        | VisibilityKind::Submission => true,
     }
 }

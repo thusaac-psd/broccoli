@@ -21,7 +21,7 @@
 //! private stops being served at once. A write a plugin's own route accepts
 //! here (an organizer revealing a frozen board), or a timer of it that runs
 //! here, forgets that plugin's answers on this replica
-//! ([`SharedReads::forget_plugin`]); other replicas serve theirs until they
+//! ([`SharedReads::forget`]); other replicas serve theirs until they
 //! are `max_age_ms` old.
 //!
 //! Concurrent requests for one key wait for one computation instead of each
@@ -115,8 +115,15 @@ impl Answer {
             body: body.into(),
         }
     }
+}
 
+/// An answer the cache keeps: what it costs to keep, beside its slot.
+pub trait Kept: Clone {
     /// The memory it holds.
+    fn bytes(&self) -> usize;
+}
+
+impl Kept for Answer {
     fn bytes(&self) -> usize {
         ENTRY_OVERHEAD
             + match self {
@@ -148,8 +155,8 @@ pub enum Unserved<E> {
     Waited,
 }
 
-struct Cached {
-    answer: Answer,
+struct Cached<A> {
+    answer: A,
     /// When it stops being served fresh.
     until: Instant,
     /// The plugin config cache generation it was computed in.
@@ -158,7 +165,7 @@ struct Cached {
     epoch: u64,
 }
 
-impl Cached {
+impl<A> Cached<A> {
     /// Whether it still shows what the plugin's config and writes left, aged
     /// or not.
     fn current(&self, generation: u64, epoch: u64) -> bool {
@@ -173,9 +180,8 @@ impl Cached {
 
 /// One key's answer, the lock its one computation at a time holds, and how
 /// its computations went.
-#[derive(Default)]
-struct SlotState {
-    answer: std::sync::Mutex<Option<Cached>>,
+struct SlotState<A> {
+    answer: std::sync::Mutex<Option<Cached<A>>>,
     computing: tokio::sync::Mutex<()>,
     /// Computations finished, and whether the last of them failed.
     outcome: std::sync::Mutex<(u64, bool)>,
@@ -183,10 +189,21 @@ struct SlotState {
     last_used: AtomicU64,
 }
 
-impl SlotState {
+impl<A> Default for SlotState<A> {
+    fn default() -> Self {
+        Self {
+            answer: Default::default(),
+            computing: Default::default(),
+            outcome: Default::default(),
+            last_used: Default::default(),
+        }
+    }
+}
+
+impl<A: Kept> SlotState<A> {
     /// The held answer if it is `current` and younger than its age or, when
     /// `aged` is allowed, than its age plus [`AGED_GRACE`].
-    fn held(&self, generation: u64, epoch: u64, aged: bool) -> Option<Answer> {
+    fn held(&self, generation: u64, epoch: u64, aged: bool) -> Option<A> {
         let now = Instant::now();
         let held = self
             .answer
@@ -243,18 +260,27 @@ impl SlotState {
     }
 }
 
-type Slot = Arc<SlotState>;
+type Slot<A> = Arc<SlotState<A>>;
 
 /// Every key's slot, the bytes their answers hold, and the clock of
 /// requests that orders them by use.
-#[derive(Default)]
-struct Slots {
-    slots: HashMap<[u8; 32], Slot>,
+struct Slots<A> {
+    slots: HashMap<[u8; 32], Slot<A>>,
     bytes: usize,
     clock: u64,
 }
 
-impl Slots {
+impl<A> Default for Slots<A> {
+    fn default() -> Self {
+        Self {
+            slots: HashMap::new(),
+            bytes: 0,
+            clock: 0,
+        }
+    }
+}
+
+impl<A: Kept> Slots<A> {
     /// Drop the slot of `key`, unless a request holds it.
     fn drop_idle(&mut self, key: &[u8; 32]) -> bool {
         let idle = self
@@ -284,22 +310,34 @@ struct Limits {
     keys: usize,
 }
 
-/// See the module docs. Cheap to clone; clones share entries.
-#[derive(Clone)]
-pub struct SharedReads {
-    slots: Arc<std::sync::Mutex<Slots>>,
-    /// Per plugin, how many writes its routes accepted here.
+/// See the module docs. Cheap to clone; clones share entries. The answers
+/// it keeps are plugin routes' ([`Answer`]) unless it is made for another
+/// shared read of the host's.
+pub struct SharedReads<A = Answer> {
+    slots: Arc<std::sync::Mutex<Slots<A>>>,
+    /// Per owner of answers (a plugin, for a plugin's routes), how many
+    /// writes here changed what its answers show.
     epochs: Arc<std::sync::Mutex<HashMap<String, u64>>>,
     limits: Limits,
 }
 
-impl Default for SharedReads {
+impl<A> Clone for SharedReads<A> {
+    fn clone(&self) -> Self {
+        Self {
+            slots: self.slots.clone(),
+            epochs: self.epochs.clone(),
+            limits: self.limits,
+        }
+    }
+}
+
+impl<A: Kept> Default for SharedReads<A> {
     fn default() -> Self {
         Self::with_limits(MAX_BYTES, MAX_KEYS)
     }
 }
 
-impl SharedReads {
+impl<A: Kept> SharedReads<A> {
     fn with_limits(bytes: usize, keys: usize) -> Self {
         Self {
             slots: Default::default(),
@@ -324,16 +362,41 @@ impl SharedReads {
         max_age: Duration,
         generation: Option<u64>,
         compute: F,
-    ) -> Result<Answer, Unserved<E>>
+    ) -> Result<A, Unserved<E>>
     where
-        F: AsyncFnOnce() -> Result<Answer, E>,
+        F: AsyncFnOnce() -> Result<A, E>,
     {
         let Some(generation) = generation else {
             return compute().await.map_err(Unserved::Failed);
         };
-        let key = key(plugin, handler, request);
+        self.get_or_compute_keyed(
+            plugin,
+            key(plugin, handler, request),
+            max_age,
+            generation,
+            compute,
+        )
+        .await
+    }
+
+    /// The answer kept under `key`, owned by `owner` (whose
+    /// [`Self::forget`] retires it): the cached one while it is younger
+    /// than `max_age` and from generation `generation`, else what `compute`
+    /// answers, cached unless it is an error, with the same one computation
+    /// for concurrent callers as [`Self::get_or_compute`].
+    pub async fn get_or_compute_keyed<E, F>(
+        &self,
+        owner: &str,
+        key: [u8; 32],
+        max_age: Duration,
+        generation: u64,
+        compute: F,
+    ) -> Result<A, Unserved<E>>
+    where
+        F: AsyncFnOnce() -> Result<A, E>,
+    {
         let slot = self.slot(key);
-        let epoch = self.write_epoch(plugin);
+        let epoch = self.write_epoch(owner);
         if let Some(fresh) = slot.held(generation, epoch, false) {
             return Ok(fresh);
         }
@@ -367,27 +430,28 @@ impl SharedReads {
         Ok(answer)
     }
 
-    /// Forget `plugin`'s answers: a route of it accepted a write, or a timer
-    /// of it ran, which may change what they show. A computation already running when it is
-    /// forgotten is not served afterwards either.
-    pub fn forget_plugin(&self, plugin: &str) {
+    /// Forget `owner`'s answers: for a plugin, a route of it accepted a
+    /// write, or a timer of it ran, which may change what they show. A
+    /// computation already running when it is forgotten is not served
+    /// afterwards either.
+    pub fn forget(&self, owner: &str) {
         *self
             .epochs
             .lock()
             .expect("shared read epochs are never poisoned")
-            .entry(plugin.to_owned())
+            .entry(owner.to_owned())
             .or_default() += 1;
     }
 
-    /// How many times `plugin`'s answers were forgotten here; what else is
-    /// computed from the plugin's data (its visibility answers,
+    /// How many times `owner`'s answers were forgotten here; what else is
+    /// computed from a plugin's data (its visibility answers,
     /// [`crate::visibility::PluginAnswers`]) is filed under it, so one
     /// forget retires both.
-    pub fn write_epoch(&self, plugin: &str) -> u64 {
+    pub fn write_epoch(&self, owner: &str) -> u64 {
         self.epochs
             .lock()
             .expect("shared read epochs are never poisoned")
-            .get(plugin)
+            .get(owner)
             .copied()
             .unwrap_or(0)
     }
@@ -409,7 +473,7 @@ impl SharedReads {
         self.lock().slots.len()
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, Slots> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Slots<A>> {
         self.slots
             .lock()
             .expect("shared read slots are never poisoned")
@@ -418,7 +482,7 @@ impl SharedReads {
     /// The slot of `key`, made if it is new. A new key first drops the
     /// entries past [`AGED_GRACE`], then the least recently used while the
     /// keys are at their bound.
-    fn slot(&self, key: [u8; 32]) -> Slot {
+    fn slot(&self, key: [u8; 32]) -> Slot<A> {
         let mut slots = self.lock();
         slots.clock += 1;
         let now = slots.clock;
@@ -452,8 +516,8 @@ impl SharedReads {
     fn store(
         &self,
         key: &[u8; 32],
-        slot: &Slot,
-        answer: &Answer,
+        slot: &Slot<A>,
+        answer: &A,
         max_age: Duration,
         generation: u64,
         epoch: u64,
@@ -662,7 +726,7 @@ mod tests {
     /// `max_age` old, or until a config change moves the generation.
     #[tokio::test(start_paused = true)]
     async fn an_answer_is_served_until_it_is_old_or_a_config_changes() {
-        let reads = SharedReads::default();
+        let reads: SharedReads = SharedReads::default();
         let request = shared_request(&full_request(None), &[]);
         let calls = AtomicUsize::new(0);
         let read = |generation: Option<u64>| {
@@ -699,7 +763,7 @@ mod tests {
     /// no other's.
     #[tokio::test(start_paused = true)]
     async fn a_plugins_write_forgets_its_answers_alone() {
-        let reads = SharedReads::default();
+        let reads: SharedReads = SharedReads::default();
         let request = shared_request(&full_request(None), &[]);
         let calls = AtomicUsize::new(0);
         let read = |plugin: &'static str| {
@@ -724,7 +788,7 @@ mod tests {
             }
         };
         let (a, b) = (read("plugin-a").await, read("plugin-b").await);
-        reads.forget_plugin("plugin-a");
+        reads.forget("plugin-a");
         assert_ne!(read("plugin-a").await, a);
         assert_eq!(read("plugin-b").await, b);
     }
@@ -734,7 +798,7 @@ mod tests {
     /// out of date is never served so: requests wait for the new one.
     #[tokio::test(start_paused = true)]
     async fn an_aged_answer_is_served_while_its_successor_is_computed() {
-        let reads = SharedReads::default();
+        let reads: SharedReads = SharedReads::default();
         let request = shared_request(&full_request(None), &[]);
         let answer = |n: &str| Answer::shared(200, n.as_bytes().to_vec());
         let read = |generation: u64,
@@ -792,7 +856,7 @@ mod tests {
     /// Requests that arrive while an answer is computed wait for it.
     #[tokio::test(start_paused = true)]
     async fn concurrent_requests_of_one_key_share_one_computation() {
-        let reads = SharedReads::default();
+        let reads: SharedReads = SharedReads::default();
         let request = shared_request(&full_request(None), &[]);
         let calls = Arc::new(AtomicUsize::new(0));
         let (release, released) = tokio::sync::watch::channel(false);
@@ -833,7 +897,7 @@ mod tests {
     /// A failed computation is not cached: the next request computes again.
     #[tokio::test(start_paused = true)]
     async fn an_error_is_not_served_to_the_next_request() {
-        let reads = SharedReads::default();
+        let reads: SharedReads = SharedReads::default();
         let request = shared_request(&full_request(None), &[]);
         let failed = reads
             .get_or_compute(
@@ -906,7 +970,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn distinct_keys_keep_the_cache_within_its_bytes() {
         let limit = 64 << 10;
-        let reads = SharedReads::with_limits(limit, usize::MAX);
+        let reads: SharedReads = SharedReads::with_limits(limit, usize::MAX);
         let hour = Duration::from_secs(3600);
         for n in 0..1000 {
             put(&reads, n, 4 << 10, hour).await;
@@ -934,7 +998,7 @@ mod tests {
     /// The keys are bounded too, whatever their answers weigh.
     #[tokio::test(start_paused = true)]
     async fn distinct_keys_keep_the_cache_within_its_keys() {
-        let reads = SharedReads::with_limits(usize::MAX, 16);
+        let reads: SharedReads = SharedReads::with_limits(usize::MAX, 16);
         for n in 0..1000 {
             put(&reads, n, 1, Duration::from_secs(3600)).await;
             assert!(reads.keys() <= 16, "{} keys kept", reads.keys());
@@ -944,7 +1008,7 @@ mod tests {
     /// An answer larger than the whole cache is served and not kept.
     #[tokio::test(start_paused = true)]
     async fn an_answer_larger_than_the_cache_is_not_kept() {
-        let reads = SharedReads::with_limits(1 << 10, usize::MAX);
+        let reads: SharedReads = SharedReads::with_limits(1 << 10, usize::MAX);
         put(&reads, 0, 4 << 10, Duration::from_secs(60)).await;
         assert_eq!(reads.bytes(), 0);
     }
@@ -953,7 +1017,7 @@ mod tests {
     /// comes, not kept until the bounds force it out.
     #[tokio::test(start_paused = true)]
     async fn an_expired_entry_is_dropped() {
-        let reads = SharedReads::default();
+        let reads: SharedReads = SharedReads::default();
         put(&reads, 0, 1, Duration::from_secs(1)).await;
         tokio::time::advance(Duration::from_secs(1) + AGED_GRACE).await;
         put(&reads, 1, 1, Duration::from_secs(60)).await;
@@ -965,7 +1029,7 @@ mod tests {
     /// answered at once: none computes again behind the others.
     #[tokio::test(start_paused = true)]
     async fn a_failed_computation_answers_every_request_that_waited_for_it() {
-        let reads = SharedReads::default();
+        let reads: SharedReads = SharedReads::default();
         let request = shared_request(&full_request(None), &[]);
         let calls = Arc::new(AtomicUsize::new(0));
         let (release, released) = tokio::sync::watch::channel(false);
@@ -1018,7 +1082,7 @@ mod tests {
     /// served until it is old instead of computed on every request.
     #[tokio::test(start_paused = true)]
     async fn a_refusal_is_shared_with_the_requests_that_waited_for_it() {
-        let reads = SharedReads::default();
+        let reads: SharedReads = SharedReads::default();
         let request = shared_request(&full_request(None), &[]);
         let calls = Arc::new(AtomicUsize::new(0));
         let refused = Answer::Refused {
@@ -1064,7 +1128,7 @@ mod tests {
     /// A request waits for another's computation at most [`WAIT_CAP`].
     #[tokio::test(start_paused = true)]
     async fn a_request_waits_for_another_computation_at_most_the_cap() {
-        let reads = SharedReads::default();
+        let reads: SharedReads = SharedReads::default();
         let request = shared_request(&full_request(None), &[]);
         let leader = {
             let (reads, request) = (reads.clone(), request.clone());
@@ -1106,7 +1170,7 @@ mod tests {
     /// that keeps failing never leaves an old answer served without end.
     #[tokio::test(start_paused = true)]
     async fn an_aged_answer_is_served_for_the_grace_alone() {
-        let reads = SharedReads::default();
+        let reads: SharedReads = SharedReads::default();
         let request = shared_request(&full_request(None), &[]);
         let max_age = Duration::from_secs(2);
         reads

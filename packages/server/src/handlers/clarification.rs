@@ -1,12 +1,18 @@
 use crate::extractors::query::AppQuery;
 use axum::Json;
 use axum::extract::State;
+use axum::http::HeaderMap;
 use axum::http::StatusCode;
-use axum::response::IntoResponse;
+use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, ETAG, IF_NONE_MATCH};
+use axum::response::{IntoResponse, Response};
 use broccoli_server_sdk::permissions as perm;
 use common::db::DatabaseConnection;
+use plugin_core::manifest::VisibilityKind;
 use sea_orm::*;
+use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use std::time::Duration;
 use tracing::instrument;
 
 // visibility-bypass-audited: `list_clarifications`/`create_clarification`/
@@ -33,11 +39,12 @@ use crate::extractors::auth::AuthUser;
 use crate::extractors::json::AppJson;
 use crate::extractors::path::AppPath;
 use crate::models::clarification::*;
+use crate::services::shared_reads::{self, Kept, Unserved};
 use crate::state::AppState;
 use crate::utils::contest::{find_contest, require_contest_participant};
 use crate::utils::rate_limit;
 use crate::utils::soft_delete::{SoftDeletable, find_active_child};
-use crate::visibility::{Action, Resource, Subject, VisibilityKernel};
+use crate::visibility::{Action, Resource, ResourceScope, Subject, VisibilityKernel};
 
 async fn resolve_usernames(
     db: &DatabaseConnection,
@@ -55,18 +62,35 @@ async fn resolve_usernames(
     Ok(users.into_iter().map(|u| (u.id, u.username)).collect())
 }
 
+/// Whose replies a render shows beside the public ones.
+#[derive(Clone, Copy)]
+enum Replies<'a> {
+    /// Those this caller may read: every reply for the staff, and every
+    /// reply in a thread the caller asked or was sent.
+    Of(&'a AuthUser),
+    /// The public replies alone, as a viewer party to none of the threads
+    /// reads them.
+    PublicOnly,
+}
+
 /// `rows` as the caller of `kernel` is shown them, in order: each with the
-/// replies the caller may read, decided and masked by the kernel, and `None`
+/// replies `replies` names, decided and masked by the kernel, and `None`
 /// where the kernel denies the row. Every clarification a handler returns is
 /// rendered here, so a plugin's rule on `Resource::Clarification` holds for
 /// reads and writes alike.
 async fn render_threads(
     state: &AppState,
     kernel: &VisibilityKernel<'_>,
-    auth_user: &AuthUser,
+    replies: Replies<'_>,
     rows: Vec<clarification::Model>,
 ) -> Result<Vec<Option<serde_json::Value>>, AppError> {
-    let is_admin = auth_user.has_permission(perm::CONTEST_MANAGE);
+    let (is_admin, caller) = match replies {
+        Replies::Of(auth_user) => (
+            auth_user.has_permission(perm::CONTEST_MANAGE),
+            Some(auth_user.user_id),
+        ),
+        Replies::PublicOnly => (false, None),
+    };
     let clarification_ids: Vec<i32> = rows.iter().map(|r| r.id).collect();
 
     let all_replies = if clarification_ids.is_empty() {
@@ -119,8 +143,7 @@ async fn render_threads(
             // "Deliberately not ported"). Whether THIS ROW is shown at all is
             // the kernel's job via `Resource::Clarification` below.
             let is_participant = is_admin
-                || r.author_id == auth_user.user_id
-                || r.recipient_id == Some(auth_user.user_id);
+                || caller.is_some_and(|me| r.author_id == me || r.recipient_id == Some(me));
 
             let all_replies = replies_map.remove(&r.id).unwrap_or_default();
             let replies = all_replies
@@ -184,7 +207,7 @@ async fn render_written(
     model: clarification::Model,
 ) -> Result<serde_json::Value, AppError> {
     let id = model.id;
-    let rendered = render_threads(state, kernel, auth_user, vec![model]).await?;
+    let rendered = render_threads(state, kernel, Replies::Of(auth_user), vec![model]).await?;
     Ok(rendered
         .into_iter()
         .next()
@@ -213,22 +236,28 @@ async fn render_written(
     ),
     security(("jwt" = [])),
 )]
-#[instrument(skip(state, auth_user, query))]
+#[instrument(skip(state, auth_user, query, headers))]
 pub async fn list_clarifications(
     auth_user: AuthUser,
     State(state): State<AppState>,
     AppPath(contest_id): AppPath<i32>,
     AppQuery(query): AppQuery<ClarificationListQuery>,
-) -> Result<Json<serde_json::Value>, AppError> {
+    headers: HeaderMap,
+) -> Result<Response, AppError> {
     // The kernel OWNS the subject: one kernel per request per subject.
     let kernel = VisibilityKernel::new(&state, Subject::from_auth_user(&auth_user));
+    let if_none_match = headers.get(IF_NONE_MATCH).and_then(|v| v.to_str().ok());
 
     // Fail fast, before reading any clarification rows below, on a contest
     // the kernel knows is unreachable (missing, outside its activation
     // window, or private to a non-member - see
     // `visibility::host_rules::decide_contest`). This is a pure
     // reachability gate: the contest itself is never rendered from this
-    // decision, so a `Redact` counts as `Allow` here.
+    // decision, so a `Redact` counts as `Allow` here. A missing contest is
+    // the same 404 as an unreachable one.
+    let contest = find_contest(&state.db, contest_id).await?;
+    let scope = ResourceScope::ContestType(contest.contest_type.clone());
+    kernel.know_contest(contest);
     if kernel
         .decide(Action::Read, Resource::Contest(contest_id))
         .await?
@@ -237,9 +266,31 @@ pub async fn list_clarifications(
         return Err(AppError::NotFound("Contest not found".into()));
     }
 
+    // Every participant polls this list. Where no plugin may narrow what a
+    // clarification shows this viewer, rule 10 alone decides, and it shows
+    // a public thread to every viewer party to none of it alike: those
+    // threads are rendered once for every viewer of the contest (the staff,
+    // shown every thread, aside) and only the viewer's own are rendered per
+    // request.
+    if query.r#type.is_none()
+        && !auth_user.has_permission(perm::CONTEST_MANAGE)
+        && !kernel.plugins_may_narrow(&scope, VisibilityKind::Clarification)
+    {
+        let public = public_threads(&state, &kernel, contest_id).await?;
+        return own_and_public(
+            &state,
+            &kernel,
+            &auth_user,
+            contest_id,
+            &public,
+            if_none_match,
+        )
+        .await;
+    }
+
     // Only the rows rule 10 can show this viewer are read; the kernel then
-    // decides each. Every participant polls this list, so it reads the
-    // public rows and the viewer's own, not every question in the contest.
+    // decides each. A participant reads the public rows and its own, not
+    // every question in the contest.
     let subject = Subject::from_auth_user(&auth_user);
     let mut select = clarification::Entity::find()
         .filter(clarification::Column::ContestId.eq(contest_id))
@@ -253,17 +304,239 @@ pub async fn list_clarifications(
     // (`visibility::host_rules::decide_clarification`, rule 10, narrowed by
     // plugins): a row it denies comes back `None` from `render_threads` and
     // is dropped from `data`.
-    let rows = select
-        .order_by_desc(clarification::Column::CreatedAt)
-        .all(&state.db)
-        .await?;
-    let data: Vec<serde_json::Value> = render_threads(&state, &kernel, &auth_user, rows)
+    let rows = newest_first(select).all(&state.db).await?;
+    let threads: Vec<Vec<u8>> = render_threads(&state, &kernel, Replies::Of(&auth_user), rows)
         .await?
         .into_iter()
         .flatten()
-        .collect();
+        .map(|thread| serde_json::to_vec(&thread))
+        .collect::<Result<_, _>>()
+        .map_err(|e| AppError::Internal(format!("Failed to encode a clarification: {e}")))?;
+    let etag = list_etag(auth_user.user_id, |hasher| {
+        for thread in &threads {
+            hash_part(hasher, thread);
+        }
+    });
+    Ok(tagged_list(
+        &etag,
+        if_none_match,
+        threads.iter().map(Vec::as_slice),
+    ))
+}
 
-    Ok(Json(serde_json::json!({ "data": data })))
+/// How long the public threads of a contest are served to every viewer
+/// once rendered, at most: a write on this replica forgets them at once, and
+/// one on another replica shows here this much later.
+pub const PUBLIC_THREADS_MAX_AGE: Duration = Duration::from_secs(2);
+
+/// The public threads of one contest as a viewer party to none of them is
+/// shown them, newest first, each encoded once for every viewer it is
+/// served to ([`AppState::clarification_reads`]).
+#[derive(Clone)]
+pub struct PublicThreads(Arc<[PublicThread]>);
+
+struct PublicThread {
+    id: i32,
+    created_at: chrono::DateTime<chrono::Utc>,
+    json: Box<[u8]>,
+}
+
+impl Kept for PublicThreads {
+    fn bytes(&self) -> usize {
+        self.0
+            .iter()
+            .map(|thread| std::mem::size_of::<PublicThread>() + thread.json.len())
+            .sum()
+    }
+}
+
+/// The owner every shared answer of contest `contest_id`'s clarifications is
+/// kept under: a write to one of them forgets it.
+fn public_threads_owner(contest_id: i32) -> String {
+    contest_id.to_string()
+}
+
+/// Forget what the public threads of `contest_id` showed: a write changed a
+/// clarification of it.
+fn forget_public_threads(state: &AppState, contest_id: i32) {
+    state
+        .clarification_reads
+        .forget(&public_threads_owner(contest_id));
+}
+
+/// The public threads of `contest_id`, rendered through `kernel` at most
+/// once per [`PUBLIC_THREADS_MAX_AGE`] for every viewer of the contest. Only
+/// called where rule 10 alone decides a clarification for the viewer, so
+/// the kernel of whichever viewer renders them decides them as it would for
+/// any other.
+async fn public_threads(
+    state: &AppState,
+    kernel: &VisibilityKernel<'_>,
+    contest_id: i32,
+) -> Result<PublicThreads, AppError> {
+    let key: [u8; 32] = Sha256::new()
+        .chain_update(b"clarifications.public\0")
+        .chain_update(contest_id.to_le_bytes())
+        .finalize()
+        .into();
+    state
+        .clarification_reads
+        .get_or_compute_keyed(
+            &public_threads_owner(contest_id),
+            key,
+            PUBLIC_THREADS_MAX_AGE,
+            // No plugin configuration shapes what rule 10 shows.
+            0,
+            async || {
+                let rows = newest_first(
+                    clarification::Entity::find()
+                        .filter(clarification::Column::ContestId.eq(contest_id))
+                        .filter(clarification::Column::IsPublic.eq(true)),
+                )
+                .all(&state.db)
+                .await?;
+                let ids: Vec<_> = rows.iter().map(|r| (r.id, r.created_at)).collect();
+                let rendered = render_threads(state, kernel, Replies::PublicOnly, rows).await?;
+                let threads = ids
+                    .into_iter()
+                    .zip(rendered)
+                    .filter_map(|((id, created_at), thread)| {
+                        thread.map(|thread| {
+                            serde_json::to_vec(&thread).map(|json| PublicThread {
+                                id,
+                                created_at,
+                                json: json.into(),
+                            })
+                        })
+                    })
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|e| {
+                        AppError::Internal(format!("Failed to encode a clarification: {e}"))
+                    })?;
+                Ok(PublicThreads(threads.into()))
+            },
+        )
+        .await
+        .map_err(|unserved| match unserved {
+            Unserved::Failed(e) => e,
+            // The render reads the database alone: one that failed or ran
+            // past the wait for every request behind it is a saturated one.
+            Unserved::LeaderFailed | Unserved::Waited => AppError::DatabaseBusy,
+        })
+}
+
+/// The list of a viewer neither staff nor narrowed by a plugin: `public`,
+/// with each thread the viewer asked or was sent rendered for the viewer in
+/// its place (with the private replies it may read), newest first.
+async fn own_and_public(
+    state: &AppState,
+    kernel: &VisibilityKernel<'_>,
+    auth_user: &AuthUser,
+    contest_id: i32,
+    public: &PublicThreads,
+    if_none_match: Option<&str>,
+) -> Result<Response, AppError> {
+    let me = auth_user.user_id;
+    let rows = newest_first(
+        clarification::Entity::find()
+            .filter(clarification::Column::ContestId.eq(contest_id))
+            .filter(
+                Condition::any()
+                    .add(clarification::Column::AuthorId.eq(me))
+                    .add(clarification::Column::RecipientId.eq(me)),
+            ),
+    )
+    .all(&state.db)
+    .await?;
+    let keys: Vec<_> = rows.iter().map(|r| (r.created_at, r.id)).collect();
+    let own: Vec<(Newest, Vec<u8>)> = keys
+        .iter()
+        .copied()
+        .zip(render_threads(state, kernel, Replies::Of(auth_user), rows).await?)
+        .filter_map(|(key, thread)| {
+            thread.map(|thread| serde_json::to_vec(&thread).map(|json| (key, json)))
+        })
+        .collect::<Result<_, _>>()
+        .map_err(|e| AppError::Internal(format!("Failed to encode a clarification: {e}")))?;
+
+    // Every row read here is the viewer's, shown or not: none of them is
+    // served from `public` in its place.
+    let mine: HashSet<i32> = keys.iter().map(|(_, id)| *id).collect();
+    let mut threads: Vec<(Newest, &[u8])> = public
+        .0
+        .iter()
+        .filter(|thread| !mine.contains(&thread.id))
+        .map(|thread| ((thread.created_at, thread.id), &*thread.json))
+        .chain(own.iter().map(|(key, json)| (*key, json.as_slice())))
+        .collect();
+    threads.sort_by_key(|(newest, _)| std::cmp::Reverse(*newest));
+
+    let etag = list_etag(me, |hasher| {
+        for (_, thread) in &threads {
+            hash_part(hasher, thread);
+        }
+    });
+    Ok(tagged_list(
+        &etag,
+        if_none_match,
+        threads.iter().map(|(_, json)| *json),
+    ))
+}
+
+/// Where a thread sorts in a list, newest last: when it was asked, then its
+/// id.
+type Newest = (chrono::DateTime<chrono::Utc>, i32);
+
+/// `select` newest first, by when each was asked, then by id.
+fn newest_first(select: Select<clarification::Entity>) -> Select<clarification::Entity> {
+    select
+        .order_by_desc(clarification::Column::CreatedAt)
+        .order_by_desc(clarification::Column::Id)
+}
+
+/// The entity tag of the list `parts` hashes, for `user_id` alone.
+fn list_etag(user_id: i32, parts: impl FnOnce(&mut Sha256)) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(user_id.to_le_bytes());
+    parts(&mut hasher);
+    format!("\"{}\"", hex::encode(&hasher.finalize()[..16]))
+}
+
+fn hash_part(hasher: &mut Sha256, part: &[u8]) {
+    hasher.update((part.len() as u64).to_le_bytes());
+    hasher.update(part);
+}
+
+/// The list of `threads` (each encoded JSON) tagged `etag`, or a bodiless
+/// 304 when the client already holds it (`if_none_match` names the tag).
+/// Every client revalidates before it reuses the list (`no-cache`), and no
+/// cache between the server and the client keeps it (`private`).
+fn tagged_list<'a>(
+    etag: &str,
+    if_none_match: Option<&str>,
+    threads: impl Iterator<Item = &'a [u8]>,
+) -> Response {
+    let headers = [
+        (ETAG, etag.to_string()),
+        (CACHE_CONTROL, "private, no-cache".to_string()),
+    ];
+    if shared_reads::matches(if_none_match, etag) {
+        return (StatusCode::NOT_MODIFIED, headers).into_response();
+    }
+    let mut body = b"{\"data\":[".to_vec();
+    for (i, thread) in threads.enumerate() {
+        if i > 0 {
+            body.push(b',');
+        }
+        body.extend_from_slice(thread);
+    }
+    body.extend_from_slice(b"]}");
+    (
+        headers,
+        [(CONTENT_TYPE, "application/json".to_string())],
+        body,
+    )
+        .into_response()
 }
 
 #[utoipa::path(
@@ -374,6 +647,7 @@ pub async fn create_clarification(
     };
 
     let model = new.insert(&state.db).await?;
+    forget_public_threads(&state, contest_id);
 
     let resp = render_written(&state, &kernel, &auth_user, model).await?;
     Ok((StatusCode::CREATED, Json(resp)))
@@ -483,6 +757,7 @@ pub async fn reply_clarification(
     let model = active.update(&txn).await?;
 
     txn.commit().await?;
+    forget_public_threads(&state, contest_id);
 
     Ok(Json(
         render_written(&state, &kernel, &auth_user, model).await?,
@@ -549,6 +824,7 @@ pub async fn toggle_reply_public(
     }
 
     txn.commit().await?;
+    forget_public_threads(&state, contest_id);
 
     let author_name = user::Entity::find_by_id(updated.author_id)
         .one(&state.db)
@@ -637,6 +913,7 @@ pub async fn resolve_clarification(
     });
     active.updated_at = Set(now);
     let model = active.update(&state.db).await?;
+    forget_public_threads(&state, contest_id);
 
     Ok(Json(
         render_written(&state, &kernel, &auth_user, model).await?,

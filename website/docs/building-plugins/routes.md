@@ -89,7 +89,23 @@ outside_contest = ["problem", "sample", "attachment"]
 ```
 
 The kinds are `problem`, `sample`, `attachment` and `submission`. A kind you do
-not declare follows the host's rules there. A visibility query is never asked about staff
+not declare follows the host's rules there.
+
+Declare the kinds your visibility query decides at all with `decides`. The host
+never asks it about a resource of another kind, and that resource follows the
+host's rules alone. A plugin that only hides submissions' outcomes declares:
+
+```toml
+[[server.queries]]
+topic = "visibility"
+function = "decide_visibility"
+decides = ["submission"]
+```
+
+The kinds are those of `outside_contest` plus `contest` and `clarification`.
+Without `decides`, your query is asked about every kind, so the host decides
+each viewer's contest pages and clarifications through your plugin and cannot
+share one read of them between viewers. A visibility query is never asked about staff
 (`contest:manage` or `submission:view_all`); they see what the host rules show.
 A route that shows staff more than a contestant decides staff the same way,
 with `req.is_staff()`, and a plugin frontend with `isStaff` from

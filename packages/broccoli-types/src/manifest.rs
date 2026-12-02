@@ -266,12 +266,39 @@ pub struct ServerQuery {
     /// of a problem one of its contests holds, a submission made outside a
     /// contest). While the plugin cannot answer, such a read of a declared
     /// kind is withheld, failing closed; a read of a kind it does not declare
-    /// follows the host's rules alone.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    /// follows the host's rules alone. Contests and clarifications are only
+    /// ever read in a contest, so they are refused here.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "kinds_read_outside_a_contest"
+    )]
     pub outside_contest: Vec<VisibilityKind>,
+    /// For a `visibility` query: the only kinds of resource it decides. A
+    /// resource of any other kind is never sent to it and follows the host's
+    /// rules alone, so a read of that kind is shared by every viewer the
+    /// host rules show alike. Empty: it decides every kind.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub decides: Vec<VisibilityKind>,
 }
 
-/// A kind of resource the visibility kernel decides ([`ServerQuery::outside_contest`]).
+/// `outside_contest`, refusing the kinds only ever read in a contest.
+fn kinds_read_outside_a_contest<'de, D>(deserializer: D) -> Result<Vec<VisibilityKind>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let kinds = Vec::<VisibilityKind>::deserialize(deserializer)?;
+    match kinds.iter().find(|kind| kind.only_in_a_contest()) {
+        Some(kind) => Err(serde::de::Error::custom(format!(
+            "outside_contest names '{}', which is only ever read in a contest",
+            kind.as_str()
+        ))),
+        None => Ok(kinds),
+    }
+}
+
+/// A kind of resource the visibility kernel decides ([`ServerQuery::decides`],
+/// [`ServerQuery::outside_contest`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum VisibilityKind {
@@ -279,20 +306,24 @@ pub enum VisibilityKind {
     Sample,
     Attachment,
     Submission,
+    Contest,
+    Clarification,
 }
 
 impl VisibilityKind {
     /// Every kind, in declaration order.
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 6] = [
         Self::Problem,
         Self::Sample,
         Self::Attachment,
         Self::Submission,
+        Self::Contest,
+        Self::Clarification,
     ];
 
-    /// The kind a visibility query names `kind`, if it names one.
-    pub fn of(kind: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|k| k.as_str() == kind)
+    /// Whether a resource of this kind is only ever read in a contest.
+    pub fn only_in_a_contest(self) -> bool {
+        matches!(self, Self::Contest | Self::Clarification)
     }
 
     /// The kind as the visibility query names a resource's `kind`.
@@ -302,6 +333,8 @@ impl VisibilityKind {
             Self::Sample => "sample",
             Self::Attachment => "attachment",
             Self::Submission => "submission",
+            Self::Contest => "contest",
+            Self::Clarification => "clarification",
         }
     }
 }
@@ -2357,6 +2390,38 @@ function = "decide_visibility"
         assert_eq!(queries.len(), 1);
         assert_eq!(queries[0].topic, "visibility");
         assert_eq!(queries[0].function, "decide_visibility");
+    }
+
+    /// A visibility query names the kinds it decides; one that names none
+    /// decides every kind. Contests and clarifications are only ever read in
+    /// a contest, so a query that declares deciding them outside one is
+    /// refused.
+    #[test]
+    fn a_visibility_query_declares_the_kinds_it_decides() {
+        let query = |lines: &str| {
+            toml::from_str::<PluginManifest>(&format!(
+                "name = \"t\"\nversion = \"0.1.0\"\n[server]\nentry = \"t.wasm\"\n\
+                 [[server.queries]]\ntopic = \"visibility\"\nfunction = \"f\"\n{lines}"
+            ))
+            .map(|manifest| manifest.server.unwrap().queries.remove(0))
+        };
+        assert_eq!(
+            query(r#"decides = ["submission", "clarification", "contest"]"#)
+                .expect("manifest parses")
+                .decides,
+            [
+                VisibilityKind::Submission,
+                VisibilityKind::Clarification,
+                VisibilityKind::Contest
+            ]
+        );
+        assert!(query("").expect("manifest parses").decides.is_empty());
+        for host in ["contest", "clarification"] {
+            let refused = query(&format!("outside_contest = [\"{host}\"]"))
+                .expect_err("only read in a contest")
+                .to_string();
+            assert!(refused.contains(host), "{refused}");
+        }
     }
 
     #[test]

@@ -1166,6 +1166,7 @@ async fn governs_declarations_withhold_every_read_outside_a_contest_of_a_visibil
     .await;
     let every: Vec<String> = plugin_core::manifest::VisibilityKind::ALL
         .iter()
+        .filter(|k| !k.only_in_a_contest())
         .map(|k| format!("\"{}\"", k.as_str()))
         .collect();
     assert_eq!(

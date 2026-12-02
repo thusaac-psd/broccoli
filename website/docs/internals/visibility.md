@@ -47,6 +47,21 @@ path of each shape and withholds it for each reason, and parses what is served.
 Decisions are memoized per kernel. `know_submission` and `know_contest` hand
 the kernel rows the request already read, so it does not read them again.
 
+A visibility query is asked only about the kinds its manifest declares it
+decides (`[[server.queries]] decides`, every kind when it declares none;
+`VisibilityQuerier::asked`). `VisibilityKernel::plugins_may_narrow` answers
+per kind whether any querier, or a missing plugin for a kind that degrades in
+an outage, may narrow the host rules under a contest type. Where none may,
+every viewer the host rules show a resource alike is shown it alike, which is
+what lets a list share one read between viewers. The clarification list does:
+a viewer that is not staff, in a contest where no plugin decides
+clarifications, is served the contest's public threads as one shared render
+(`PublicThreads` in `SharedReads`, at most `PUBLIC_THREADS_MAX_AGE`, 2 s, old,
+forgotten here on every clarification write and on a rename), with the
+threads the viewer asked or was sent rendered for it in their place. The list
+carries an `ETag` of the viewer's own list and answers a matching
+`If-None-Match` with `304`.
+
 A visibility plugin's answer outlives the request, in `PluginAnswers`
 (`visibility/memo.rs`), so a submission its author polls while it is judged
 costs one plugin call every few seconds, not one per read. An answer is filed

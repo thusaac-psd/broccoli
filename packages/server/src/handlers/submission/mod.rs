@@ -391,7 +391,7 @@ async fn list_total(
     select: &Select<submission::Entity>,
     scope: &ResourceScope,
 ) -> Result<Option<u64>, AppError> {
-    if kernel.plugins_may_narrow(scope) {
+    if kernel.plugins_may_narrow(scope, plugin_core::manifest::VisibilityKind::Submission) {
         return Ok(None);
     }
     Ok(Some(select.clone().count(&state.db).await?))
