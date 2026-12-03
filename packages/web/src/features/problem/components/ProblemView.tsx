@@ -44,6 +44,7 @@ import { ContestRegisterGate } from '@/features/contest/components/ContestRegist
 import { SubmitClosureNotice } from '@/features/contest/components/PluginOutageNotice';
 import { useContestInfo } from '@/features/contest/hooks/use-contest-info';
 import { useContestProblems } from '@/features/contest/hooks/use-contest-problems';
+import { useMyContestWindow } from '@/features/contest/hooks/use-my-contest-window';
 import { useProblemLanguages } from '@/features/problem/hooks/use-supported-languages';
 import { submitInFlight } from '@/features/submission/hooks/submission-entries';
 import { useRestoreSubmissionScroll } from '@/features/submission/hooks/use-submission-navigation';
@@ -83,6 +84,7 @@ export default function ProblemView({
   // unavailable and submissions are refused, so the page says so in place
   // of both.
   const { contest } = useContestInfo(contestId ?? Number.NaN);
+  const myWindow = useMyContestWindow(contest);
   const allowed =
     presentation.allowedProblemIds === null ||
     presentation.allowedProblemIds.includes(problemId);
@@ -436,11 +438,19 @@ export default function ProblemView({
   const latestEntry = submissions.submissionEntries[0] ?? null;
   const latestSubmission = latestEntry?.submission ?? null;
   const isSubmitting = submissions.isAnySubmitting;
-  // The server refuses a contest submission after the contest's end unless
-  // the viewer manages the contest.
+  // The server refuses a contest submission or test run after the
+  // contest's end, or the viewer's own when they start late, unless they
+  // manage the contest.
   const submitEndsAt =
     contest && !user?.permissions.includes(CONTEST_MANAGE)
-      ? submitClosesAt(contest)
+      ? submitClosesAt(contest, myWindow)
+      : null;
+  // A contestant who starts late sees the problems from the contest's
+  // start, but the server refuses their submissions and test runs until
+  // their own.
+  const submitOpensAt =
+    myWindow && !user?.permissions.includes(CONTEST_MANAGE)
+      ? Date.parse(myWindow.starts_at)
       : null;
   const canEdit = !!user && user.permissions.includes(PROBLEM_EDIT);
 
@@ -515,6 +525,7 @@ export default function ProblemView({
   return (
     <SubmitGatingProvider>
       <ProblemLoadedGate loaded={!!problem} />
+      <ContestTimeNotStartedGate opensAt={submitOpensAt} />
       <ContestEndedGate endsAt={submitEndsAt} />
       <SubmitInFlightGate
         inFlight={submitInFlight(submissions.submissionEntries)}
@@ -613,9 +624,9 @@ export default function ProblemView({
 }
 
 /**
- * Closes Submit once the contest has ended by the server's clock, for a
- * viewer the server would refuse then (one who does not manage the contest),
- * saying why.
+ * Closes Submit and Run once the contest has ended by the server's clock,
+ * for a viewer the server would refuse then (one who does not manage the
+ * contest), saying why.
  */
 function ContestEndedGate({ endsAt }: { endsAt: number | null }) {
   const { t } = useTranslation();
@@ -624,6 +635,24 @@ function ContestEndedGate({ endsAt }: { endsAt: number | null }) {
     'contest-ended',
     ended,
     ended ? t('problem.contestEnded') : undefined,
+    { blocksRun: true },
+  );
+  return null;
+}
+
+/**
+ * Holds Submit and Run back until a late starter's own start by the server's
+ * clock, saying why: the server refuses both until then.
+ */
+function ContestTimeNotStartedGate({ opensAt }: { opensAt: number | null }) {
+  const { t } = useTranslation();
+  const reached = useServerTimeReached(opensAt);
+  const waiting = opensAt !== null && !reached;
+  useSubmitGate(
+    'contest-time-not-started',
+    waiting,
+    waiting ? t('problem.contestTimeNotStarted') : undefined,
+    { blocksRun: true },
   );
   return null;
 }

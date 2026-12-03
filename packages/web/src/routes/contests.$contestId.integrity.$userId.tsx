@@ -1,4 +1,4 @@
-import { useErrorMessage } from '@broccoli/web-sdk/api';
+import { serverNow, useErrorMessage } from '@broccoli/web-sdk/api';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { Slot } from '@broccoli/web-sdk/slot';
 import {
@@ -48,6 +48,7 @@ import {
 import { timelineCsv } from '@/features/integrity/timeline-csv';
 import {
   ALL_FILTERS,
+  contestSpan,
   devicesOf,
   type EntryFilter,
   gapParts,
@@ -175,9 +176,7 @@ export default function ContestantActivityPage() {
         const people = b ? [a, b] : [a];
         const users = people.map((p) => p.user);
         const names = users.map((u) => u.display_name || u.username);
-        const window = contest
-          ? { start: contest.start_time, end: contest.timeline.ends_at }
-          : null;
+        const window = contest ? contestSpan(contest, serverNow()) : null;
         const devices = devicesOf(people.map((p) => p.devices));
         // What both used marks their rows; a failed comparison shows in its
         // own section.

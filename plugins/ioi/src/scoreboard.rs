@@ -127,14 +127,17 @@ pub(crate) fn competition_ranks(
     ranks
 }
 
-/// The contest time, in whole seconds and never negative, of a submission
-/// made at `created_ms` (epoch ms): the clock's elapsed milliseconds rounded
-/// half to even, as a `float8` to `bigint` cast in SQL rounds them.
+/// The time, in whole seconds and never negative, of a submission made at
+/// `created_ms` (epoch ms) on the clock of a contestant who started
+/// `start_offset_seconds` late: the elapsed milliseconds rounded half to
+/// even, as a `float8` to `bigint` cast in SQL rounds them.
 #[cfg(any(target_arch = "wasm32", test))]
 pub(crate) fn elapsed_seconds(
     clock: &broccoli_server_sdk::types::ContestClock,
+    start_offset_seconds: i64,
     created_ms: i64,
 ) -> i64 {
+    let clock = clock.with_offset(start_offset_seconds * 1000);
     ((clock.elapsed_ms(created_ms) as f64 / 1000.0).round_ties_even() as i64).max(0)
 }
 
@@ -147,6 +150,7 @@ struct MaxSubmissionScoreboardRow {
     problem_id: i32,
     score: f64,
     score_created_ms: Option<i64>,
+    start_offset_seconds: i64,
     max_score: Option<f64>,
 }
 
@@ -172,6 +176,7 @@ struct ScoreboardSubmissionRow {
     problem_id: i32,
     score: f64,
     created_ms: i64,
+    start_offset_seconds: i64,
     max_score: Option<f64>,
 }
 
@@ -184,6 +189,7 @@ struct ScoreboardRatiosRow {
     problem_id: i32,
     ratios: CaseRatios,
     created_ms: i64,
+    start_offset_seconds: i64,
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -206,8 +212,10 @@ fn load_max_submission_scoreboard_cells(
         "WITH scored AS ( \
              SELECT s.user_id, s.problem_id, sj.score as score, \
                     {created} as created_ms, \
+                    COALESCE(cu.start_offset_seconds, 0) as start_offset_seconds, \
                     {JUDGED_MAX_SCORE} as max_score, s.id \
              FROM submission s \
+             LEFT JOIN contest_user cu ON cu.contest_id = s.contest_id AND cu.user_id = s.user_id \
              JOIN submission_judgement sj \
                ON sj.submission_id = s.id \
               AND sj.is_current = TRUE \
@@ -224,6 +232,7 @@ fn load_max_submission_scoreboard_cells(
              GROUP BY user_id, problem_id \
          ) \
          SELECT m.user_id, m.problem_id, m.score, \
+                MIN(s.start_offset_seconds) as start_offset_seconds, \
                 MIN(s.created_ms) FILTER \
                     (WHERE m.score > 0.0 AND s.score >= m.score - {eps}) \
                     as score_created_ms, \
@@ -250,7 +259,7 @@ fn load_max_submission_scoreboard_cells(
                     score: r.score,
                     score_time_seconds: r
                         .score_created_ms
-                        .map_or(0, |ms| elapsed_seconds(&clock, ms)),
+                        .map_or(0, |ms| elapsed_seconds(&clock, r.start_offset_seconds, ms)),
                     judged_max_score: r.max_score,
                 },
             )
@@ -302,8 +311,10 @@ fn load_best_tokened_or_last_scoreboard_cells(
                 s.user_id, s.problem_id, \
                 COALESCE(sj.score, 0.0) as score, \
                 {created} as created_ms, \
+                    COALESCE(cu.start_offset_seconds, 0) as start_offset_seconds, \
                 {JUDGED_MAX_SCORE} as max_score \
          FROM submission s \
+         LEFT JOIN contest_user cu ON cu.contest_id = s.contest_id AND cu.user_id = s.user_id \
          JOIN submission_judgement sj \
            ON sj.submission_id = s.id \
           AND sj.is_current = TRUE \
@@ -339,8 +350,10 @@ fn load_best_tokened_or_last_scoreboard_cells(
             "SELECT s.user_id, s.problem_id, \
                     COALESCE(sj.score, 0.0) as score, \
                     {created} as created_ms, \
+                    COALESCE(cu.start_offset_seconds, 0) as start_offset_seconds, \
                     {JUDGED_MAX_SCORE} as max_score \
              FROM submission s \
+             LEFT JOIN contest_user cu ON cu.contest_id = s.contest_id AND cu.user_id = s.user_id \
              JOIN submission_judgement sj \
                ON sj.submission_id = s.id \
               AND sj.is_current = TRUE \
@@ -399,9 +412,9 @@ fn load_best_tokened_or_last_scoreboard_cells(
                 key,
                 ScoreboardCell {
                     score,
-                    score_time_seconds: holder
-                        .filter(|_| score > 0.0)
-                        .map_or(0, |row| elapsed_seconds(&clock, row.created_ms)),
+                    score_time_seconds: holder.filter(|_| score > 0.0).map_or(0, |row| {
+                        elapsed_seconds(&clock, row.start_offset_seconds, row.created_ms)
+                    }),
                     judged_max_score: holder.and_then(|row| row.max_score),
                 },
             );
@@ -442,8 +455,10 @@ fn load_sum_best_subtask_scoreboard_cells(
     let problem_placeholders: Vec<String> = problem_ids.iter().map(|id| p.bind(*id)).collect();
     let sql = format!(
         "SELECT s.user_id, s.problem_id, cr.ratios, \
-                {created} as created_ms \
+                {created} as created_ms, \
+                COALESCE(cu.start_offset_seconds, 0) as start_offset_seconds \
          FROM submission s \
+         LEFT JOIN contest_user cu ON cu.contest_id = s.contest_id AND cu.user_id = s.user_id \
          JOIN submission_judgement sj ON sj.submission_id = s.id \
          {JOIN_JUDGED_RATIOS} \
          WHERE s.contest_id = {} \
@@ -465,7 +480,10 @@ fn load_sum_best_subtask_scoreboard_cells(
         submissions_by_cell
             .entry((row.user_id, row.problem_id))
             .or_default()
-            .push((elapsed_seconds(&clock, row.created_ms), row.ratios));
+            .push((
+                elapsed_seconds(&clock, row.start_offset_seconds, row.created_ms),
+                row.ratios,
+            ));
     }
 
     let mut cells = HashMap::new();
@@ -594,13 +612,17 @@ mod tests {
             }],
         );
         // Twenty minutes after the start, ten of them paused.
-        assert_eq!(elapsed_seconds(&clock, start + 1_200_000), 600);
+        assert_eq!(elapsed_seconds(&clock, 0, start + 1_200_000), 600);
         // 1.5 s and 2.5 s round to 2 s, as a float8 to bigint cast does.
-        assert_eq!(elapsed_seconds(&clock, start + 1_500), 2);
-        assert_eq!(elapsed_seconds(&clock, start + 2_500), 2);
-        assert_eq!(elapsed_seconds(&clock, start + 2_501), 3);
+        assert_eq!(elapsed_seconds(&clock, 0, start + 1_500), 2);
+        assert_eq!(elapsed_seconds(&clock, 0, start + 2_500), 2);
+        assert_eq!(elapsed_seconds(&clock, 0, start + 2_501), 3);
         // Before the start, never negative.
-        assert_eq!(elapsed_seconds(&clock, start - 5_000), 0);
+        assert_eq!(elapsed_seconds(&clock, 0, start - 5_000), 0);
+        // Thirty minutes late, so the pause before their start moves nothing:
+        // forty minutes after the contest's start is ten of theirs.
+        assert_eq!(elapsed_seconds(&clock, 1_800, start + 2_400_000), 600);
+        assert_eq!(elapsed_seconds(&clock, 1_800, start + 1_000_000), 0);
     }
 
     #[test]

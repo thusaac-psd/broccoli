@@ -36,15 +36,20 @@ pub struct SubmissionRow {
     pub user_id: i32,
     pub problem_id: i32,
     pub created_ms: i64,
+    /// The contestant's start offset, in seconds.
+    #[serde(default)]
+    pub start_offset_seconds: i64,
     pub status: SubmissionLifecycle,
     pub verdict: Option<Verdict>,
 }
 
 impl SubmissionRow {
-    /// The submission on `clock`, or `None` for one made outside the
-    /// contest's length in contest time: before the start, or after the end
-    /// however far a pause moved it.
+    /// The submission on its contestant's clock (the contest's `clock` moved
+    /// by their start offset), or `None` for one made outside the contest's
+    /// length in that time: before their start, or after their end however
+    /// far a pause moved it.
     pub fn on_clock(self, clock: &broccoli_server_sdk::types::ContestClock) -> Option<Submission> {
+        let clock = clock.with_offset(self.start_offset_seconds * 1000);
         let elapsed_ms = clock.elapsed_ms(self.created_ms);
         (0..=clock.duration_ms())
             .contains(&elapsed_ms)
@@ -492,6 +497,7 @@ mod clock_tests {
             user_id: 2,
             problem_id: 3,
             created_ms,
+            start_offset_seconds: 0,
             status: SubmissionLifecycle::Judged,
             verdict: Some(Verdict::Accepted),
         }
@@ -528,6 +534,26 @@ mod clock_tests {
         );
         assert!(row(moved_end).on_clock(&clock).is_some());
         assert!(row(moved_end + 1).on_clock(&clock).is_none());
+    }
+
+    #[test]
+    fn a_late_contestant_counts_from_their_own_start_and_only_later_pauses() {
+        // 30 minutes late: the pause from minute 10 to 30 came before their
+        // start, so it moves nothing for them.
+        let late = |created_ms| SubmissionRow {
+            start_offset_seconds: 30 * 60,
+            ..row(created_ms)
+        };
+        let clock = paused_clock();
+        assert_eq!(
+            late(START + 70 * MINUTE)
+                .on_clock(&clock)
+                .map(|s| s.submitted_at_us),
+            Some(40 * MINUTE * 1000)
+        );
+        assert!(late(START + 29 * MINUTE).on_clock(&clock).is_none());
+        assert!(late(START + 90 * MINUTE).on_clock(&clock).is_some());
+        assert!(late(START + 90 * MINUTE + 1).on_clock(&clock).is_none());
     }
 
     #[test]

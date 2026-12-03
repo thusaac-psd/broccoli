@@ -67,11 +67,10 @@ async fn opaque_admission_is_atomic_plugin_scoped_and_invalidates_decision_snaps
         created_at: Set(Utc::now()),
         ..Default::default()
     };
-    let requests =
-        futures::future::join_all((0..8).map(|_| {
-            submission_feedback::insert_admitted(&app.state, new.clone(), &admission, owner)
-        }))
-        .await;
+    let requests = futures::future::join_all((0..8).map(|_| {
+        submission_feedback::insert_admitted(&app.state, new.clone(), &admission, owner, None)
+    }))
+    .await;
     assert_eq!(requests.iter().filter(|r| r.is_ok()).count(), 1);
     let admitted = requests.into_iter().find_map(Result::ok).unwrap();
     let stored = plugin_storage::Entity::find_by_id((owner.into(), "default".into(), key.into()))
@@ -183,7 +182,7 @@ async fn opaque_admission_is_atomic_plugin_scoped_and_invalidates_decision_snaps
     assert_eq!(value["result"]["verdict"], "CustomOutcome");
     assert_eq!(value["result"]["score"], 17.0);
     assert!(
-        submission_feedback::insert_admitted(&app.state, new.clone(), &admission, owner)
+        submission_feedback::insert_admitted(&app.state, new.clone(), &admission, owner, None)
             .await
             .is_err(),
         "released slots must still reject stale admission hooks"
@@ -195,7 +194,7 @@ async fn opaque_admission_is_atomic_plugin_scoped_and_invalidates_decision_snaps
             .unwrap()
             .token,
     );
-    submission_feedback::insert_admitted(&app.state, new.clone(), &next, owner)
+    submission_feedback::insert_admitted(&app.state, new.clone(), &next, owner, None)
         .await
         .unwrap();
     // The same contestant may hold another slot when their format requests it.
@@ -205,7 +204,7 @@ async fn opaque_admission_is_atomic_plugin_scoped_and_invalidates_decision_snaps
             .unwrap()
             .token,
     );
-    submission_feedback::insert_admitted(&app.state, new.clone(), &next, owner)
+    submission_feedback::insert_admitted(&app.state, new.clone(), &next, owner, None)
         .await
         .unwrap();
     // Independent slots may use the same document observation; admissions
@@ -217,7 +216,7 @@ async fn opaque_admission_is_atomic_plugin_scoped_and_invalidates_decision_snaps
             .unwrap()
             .token,
     );
-    submission_feedback::insert_admitted(&app.state, new.clone(), &opponent, owner)
+    submission_feedback::insert_admitted(&app.state, new.clone(), &opponent, owner, None)
         .await
         .unwrap();
     let mut page_query = SubmissionFeedbackQuery {
@@ -240,7 +239,7 @@ async fn opaque_admission_is_atomic_plugin_scoped_and_invalidates_decision_snaps
     expired.slot = None;
     expired.latest_arrival_ms = Some(0);
     assert!(
-        submission_feedback::insert_admitted(&app.state, new, &expired, owner)
+        submission_feedback::insert_admitted(&app.state, new, &expired, owner, None)
             .await
             .is_err()
     );

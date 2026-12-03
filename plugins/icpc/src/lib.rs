@@ -80,16 +80,18 @@ pub(crate) fn standings_restriction(
 /// are read too: they are no try yet, but a board counts them as pending
 /// and a first solve waits for them
 /// (`StandingsSubmission::awaits_result`). Each submission's instant is read
-/// raw, in epoch ms, and placed on the contest's clock in Rust
-/// (`ContestClock::elapsed_ms`), so the query costs the same however often
-/// the contest paused.
+/// raw, in epoch ms, with its contestant's start offset, and placed on that
+/// contestant's clock in Rust (`ContestClock::with_offset`), so the query
+/// costs the same however often the contest paused.
 #[cfg(any(target_arch = "wasm32", test))]
 fn board_submissions_sql(contest_id_placeholder: &str, user_filter: &str) -> String {
     format!(
         "SELECT s.id AS submission_id, s.user_id, s.problem_id, \
                 s.status::text AS status, s.verdict::text AS verdict, \
-                {created} AS created_ms \
+                {created} AS created_ms, \
+                COALESCE(cu.start_offset_seconds, 0) AS start_offset_seconds \
          FROM submission s \
+         LEFT JOIN contest_user cu ON cu.contest_id = s.contest_id AND cu.user_id = s.user_id \
          JOIN contest_problem cp ON cp.contest_id = s.contest_id \
           AND cp.problem_id = s.problem_id \
          WHERE s.contest_id = {contest_id_placeholder}{user_filter}",
@@ -917,10 +919,12 @@ struct SubmissionFreezeRow {
 }
 
 /// The columns of [`SubmissionFreezeRow`]: elapsed times on the contest's
-/// clock, so a pause moves them as it moves the board's.
+/// clock, so a pause moves them as it moves the board's. A submission's is
+/// on its contestant's own clock, as on the board, so a late starter's
+/// submissions freeze at the same contest time as everyone's.
 #[cfg(any(target_arch = "wasm32", test))]
 fn submission_freeze_columns() -> String {
-    use broccoli_server_sdk::contest::elapsed_ms_sql;
+    use broccoli_server_sdk::contest::{elapsed_ms_sql, participant_elapsed_ms_sql};
     format!(
         // raw-contest-time: the freeze window's fixed key in the reveal record, which a pause must not move; the cut itself reads the clock.
         "EXTRACT(EPOCH FROM c.start_time) * 1000 AS start_epoch_ms, \
@@ -928,7 +932,14 @@ fn submission_freeze_columns() -> String {
          {} AS now_elapsed_ms, \
          {} AS submission_elapsed_ms",
         elapsed_ms_sql("c", "NOW()"),
-        elapsed_ms_sql("c", "s.created_at"),
+        // The host's batch query joins no registration, so the offset is
+        // read per row; the batch is one page of submissions.
+        participant_elapsed_ms_sql(
+            "c",
+            "(SELECT cu.start_offset_seconds FROM contest_user cu \
+              WHERE cu.contest_id = c.id AND cu.user_id = s.user_id)",
+            "s.created_at"
+        ),
     )
 }
 
@@ -1326,8 +1337,9 @@ fn load_participants(
 }
 
 /// Every contest submission, or only `only_user`'s, including those still
-/// being judged (`board_submissions_sql`), each placed on `clock`, the
-/// contest's clock read once by the caller.
+/// being judged (`board_submissions_sql`), each placed on its contestant's
+/// own clock: `clock`, the contest's clock read once by the caller, moved by
+/// the contestant's start offset.
 #[cfg(target_arch = "wasm32")]
 fn load_submissions(
     host: &Host,
@@ -1343,6 +1355,7 @@ fn load_submissions(
         status: SubmissionLifecycle,
         verdict: Option<Verdict>,
         created_ms: i64,
+        start_offset_seconds: i64,
     }
     let mut p = Params::new();
     let contest_id_placeholder = p.bind(contest_id);
@@ -1361,7 +1374,10 @@ fn load_submissions(
             problem_id: row.problem_id,
             verdict: row.verdict,
             status: row.status.as_str().to_owned(),
-            elapsed_ms: clock.elapsed_ms(row.created_ms).max(0),
+            elapsed_ms: clock
+                .with_offset(row.start_offset_seconds * 1000)
+                .elapsed_ms(row.created_ms)
+                .max(0),
         })
         .collect())
 }
@@ -1438,6 +1454,10 @@ fn handle_resolver(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRes
             // judged or rejudged, so the ceremony would not end on the
             // final board.
             "judging": contest::results_may_change(host, contest_id, info.phase)?,
+            // The freeze window's key, not an instant to show: the window's
+            // scheduled start, unmoved by pauses or start offsets. The
+            // ceremony fingerprints its steps with it, so a changed window
+            // starts a new ceremony.
             "frozen_since_ms": window.from_ms,
             "penalty_minutes": config.penalty_minutes,
             "problem_labels": problems.iter().map(|p| p.label.clone()).collect::<Vec<_>>(),
@@ -1529,11 +1549,12 @@ fn handle_standings(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
     let frozen = fview.frozen;
     let participants = load_participants(host, contest_id, restricted_user_id)?;
     // One read of the contest's clock places every submission on it.
-    let clock = match &time {
-        Some(time) => time.clock.clone(),
-        None => contest::clock(host, contest_id)?.clock,
+    let time = match time {
+        Some(time) => time,
+        None => contest::clock(host, contest_id)?,
     };
-    let standings_submissions = load_submissions(host, contest_id, restricted_user_id, &clock)?;
+    let standings_submissions =
+        load_submissions(host, contest_id, restricted_user_id, &time.clock)?;
     // Freeze split: rank, solved and penalty come from the submissions made
     // before the freeze only, and every team's frozen-window submissions,
     // the viewer's own too, become pending markers (`counts_as_live`). When
@@ -1557,9 +1578,12 @@ fn handle_standings(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
             .partition(|s| counts_as_live(s, freeze_start_ms));
     let all_states = compute_problem_states(&pre_freeze, config.count_compile_error);
     let pending_map = compute_pending(&pre_freeze, &during_freeze, &all_states);
+    // A late starter can still beat a solve their own clock has not reached,
+    // so a first solve stands only once every contestant's clock passed it.
     let first_solvers = compute_first_solvers(
         &pre_freeze,
         freeze_start_ms,
+        time.settled_elapsed_ms(),
         config.count_compile_error,
         restricted_user_id.is_some(),
     );
@@ -1632,7 +1656,7 @@ fn handle_standings(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
             // On an organizer's live board while contestants read a frozen
             // one: when (epoch milliseconds) their board froze.
             // On the contest's clock: a pause before the freeze moves it.
-            "contestants_frozen_since_ms": time.filter(|_| fview.live_over_freeze).map(|time| {
+            "contestants_frozen_since_ms": fview.live_over_freeze.then(|| {
                 time.wall_ms(freeze_window_start_ms(config.freeze_minutes_for(duration_ms), duration_ms))
             }),
             "penalty_minutes": config.penalty_minutes,

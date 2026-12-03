@@ -11,7 +11,8 @@ pub use broccoli_api_types::contest::{
     AddContestProblemRequest, BulkAddParticipantsRequest, BulkAddParticipantsResponse,
     BulkParticipantAdded, BulkParticipantCreated, ContestListItem, ContestListResponse,
     ContestPauseResponse, ContestProblemResponse, ContestResponse, ContestTimeline,
-    ContestUserContextResponse, CreateContestRequest, CreateUserEntry, PauseContestRequest,
+    ContestUserContextResponse, ContestWindow, CreateContestRequest, CreateUserEntry,
+    PauseContestRequest,
 };
 
 #[derive(Deserialize, Default, PartialEq, utoipa::ToSchema)]
@@ -94,12 +95,52 @@ pub struct ContestParticipantResponse {
     pub is_deleted: bool,
     #[schema(example = "2025-09-30T12:00:00Z")]
     pub registered_at: DateTime<Utc>,
+    /// How late this contestant starts, in seconds. Only organizers
+    /// (`contest:manage`) read it.
+    #[schema(example = 0)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start_offset_seconds: Option<i32>,
     /// The room the contestant sits in. Shown only to contest managers.
     #[schema(example = "Hall B")]
     pub room: Option<String>,
     /// The contestant's seat. Shown only to contest managers.
     #[schema(example = "B12")]
     pub seat: Option<String>,
+}
+
+/// A page of a contest's participants, for organizers.
+#[derive(Serialize, utoipa::ToSchema)]
+pub struct ContestRosterResponse {
+    pub data: Vec<ContestParticipantResponse>,
+    pub pagination: broccoli_api_types::shared::Pagination,
+}
+
+#[derive(Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct ContestRosterQuery {
+    #[param(example = 1)]
+    pub page: Option<u64>,
+    #[param(example = 20)]
+    pub per_page: Option<u64>,
+    /// Matches the username, the display name, the room or the seat.
+    #[param(example = "alice")]
+    pub search: Option<String>,
+    /// `registered_at` (the default), `username` or `start_offset_seconds`.
+    #[param(example = "registered_at")]
+    pub sort_by: Option<String>,
+    #[param(example = "asc")]
+    pub sort_order: Option<String>,
+}
+
+/// The largest start offset a contestant may have: a day.
+pub const MAX_START_OFFSET_SECONDS: i32 = 86_400;
+
+#[derive(Deserialize, utoipa::ToSchema)]
+pub struct SetStartOffsetRequest {
+    /// How late the contestant starts, in seconds, from 0 to 86400. They get
+    /// the contest's full length from their own start.
+    #[schema(example = 900)]
+    pub start_offset_seconds: i32,
 }
 
 /// The longest room or seat name a participant may be given.
@@ -223,6 +264,7 @@ pub struct ContestListRow {
     pub show_participants_list: bool,
     pub contest_type: Option<String>,
     pub pauses: broccoli_server_sdk::types::ContestPauses,
+    pub max_start_offset_seconds: i32,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -236,6 +278,7 @@ impl ContestListRow {
             self.end_time,
             self.deactivate_time,
             &self.pauses,
+            self.max_start_offset_seconds,
             now,
         )
     }
@@ -261,6 +304,7 @@ impl ContestListRow {
             show_participants_list,
             contest_type,
             pauses: _,
+            max_start_offset_seconds: _,
             created_at,
             updated_at,
         } = self;
@@ -325,13 +369,38 @@ pub async fn contest_response(
 pub fn contest_timeline(m: &crate::entity::contest::Model) -> ContestTimeline {
     let clock = crate::utils::contest::clock(m);
     let paused_since = clock.open_pause().map(|p| p.started_ms);
-    // The finished pauses alone: as of the open pause's start, it adds
-    // nothing yet.
-    let shift_ms = clock.paused_total_ms(paused_since.unwrap_or(i64::MIN));
+    let ends_at = ends_at_ms(&clock);
+    let latest_ms = i64::from(m.max_start_offset_seconds) * 1000;
     ContestTimeline {
-        ends_at: m.end_time + chrono::Duration::milliseconds(shift_ms),
-        paused_since: paused_since.and_then(DateTime::<Utc>::from_timestamp_millis),
+        ends_at: from_ms(ends_at),
+        paused_since: paused_since.map(from_ms),
+        closes_at: from_ms(ends_at + latest_ms),
     }
+}
+
+/// The window of a contestant in `m` who starts `start_offset_seconds` late
+/// (`crate::utils::contest::participant_window` is its rule).
+pub fn contest_window(
+    m: &crate::entity::contest::Model,
+    start_offset_seconds: i32,
+) -> ContestWindow {
+    let clock = crate::utils::contest::participant_clock(m, start_offset_seconds);
+    ContestWindow {
+        starts_at: from_ms(clock.start_ms),
+        ends_at: from_ms(ends_at_ms(&clock)),
+    }
+}
+
+/// When `clock` ends unless it is paused again: its end moved by the
+/// finished pauses alone, since as of the open pause's start that one adds
+/// nothing yet.
+fn ends_at_ms(clock: &broccoli_server_sdk::types::ContestClock) -> i64 {
+    let paused_since = clock.open_pause().map(|p| p.started_ms);
+    clock.end_ms + clock.paused_total_ms(paused_since.unwrap_or(i64::MIN))
+}
+
+fn from_ms(ms: i64) -> DateTime<Utc> {
+    DateTime::<Utc>::from_timestamp_millis(ms).unwrap_or_default()
 }
 
 pub fn validate_contest_timeline(

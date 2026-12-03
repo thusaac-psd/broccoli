@@ -10,7 +10,11 @@ import type { ContestPhase } from './types.ts';
 export interface ContestPaceInputs {
   phase: ContestPhase;
   start_time: string;
-  timeline: { ends_at: string; paused_since?: string | null };
+  timeline: {
+    ends_at: string;
+    paused_since?: string | null;
+    closes_at?: string;
+  };
   plugin_outage?: PluginOutage | null;
 }
 
@@ -23,7 +27,8 @@ export interface ContestPaceInputs {
 export function nextPhaseChange(contest: ContestPaceInputs): number | null {
   if (contest.phase === 'upcoming') return Date.parse(contest.start_time);
   if (contest.phase === 'running' && !contest.timeline.paused_since) {
-    return Date.parse(contest.timeline.ends_at);
+    // It runs until its latest contestant is done.
+    return Date.parse(contest.timeline.closes_at ?? contest.timeline.ends_at);
   }
   return null;
 }

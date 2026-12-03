@@ -524,6 +524,72 @@ async fn an_address_pages_through_everyone_seen_at_it() {
     assert_eq!(contestant.status, 403, "{}", contestant.text);
 }
 
+/// Alice's timeline in `cid` after the contest is moved by `statements`,
+/// with one failed sign-in half an hour ago, past the scheduled end and its
+/// margin.
+async fn late_event_kinds(statements: &[&str]) -> Vec<String> {
+    let app = TestApp::spawn().await;
+    let (admin, cid, people) = contest_with(&app, &["alice"]).await;
+    let alice_id = people[0].1;
+    let mut all = vec![
+        format!(
+            "UPDATE contest SET start_time = now() - interval '2 days', \
+               end_time = now() - interval '3 hours' WHERE id = {cid}"
+        ),
+        format!(
+            "INSERT INTO account_event (user_id, kind, client_addr, at) VALUES \
+             ({alice_id}, 'sign_in_failed', '192.0.2.7', now() - interval '30 minutes')"
+        ),
+    ];
+    all.extend(
+        statements
+            .iter()
+            .map(|s| s.replace("{cid}", &cid.to_string())),
+    );
+    for stmt in all {
+        app.db.execute_unprepared(&stmt).await.unwrap();
+    }
+    let res = app
+        .get_with_token(
+            &activity(cid, &format!("/timeline?user={alice_id}")),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    kinds(&res.body["data"])
+}
+
+#[tokio::test]
+async fn the_timeline_runs_to_the_end_a_pause_moved() {
+    assert!(
+        !late_event_kinds(&[])
+            .await
+            .contains(&"sign_in_failed".to_owned())
+    );
+    let moved = late_event_kinds(&[
+        "INSERT INTO contest_pause (contest_id, started_at, ended_at, reason) \
+         VALUES ({cid}, date_trunc('milliseconds', now() - interval '47 hours'), \
+                 date_trunc('milliseconds', now() - interval '43 hours'), '')",
+    ])
+    .await;
+    assert!(
+        moved.contains(&"sign_in_failed".to_owned()),
+        "four hours of pause end it an hour from now: {moved:?}"
+    );
+}
+
+#[tokio::test]
+async fn the_timeline_runs_until_the_latest_starter_is_done() {
+    let late = late_event_kinds(&[
+        "UPDATE contest_user SET start_offset_seconds = 14400 WHERE contest_id = {cid}",
+    ])
+    .await;
+    assert!(
+        late.contains(&"sign_in_failed".to_owned()),
+        "a contestant four hours late runs until an hour from now: {late:?}"
+    );
+}
+
 #[tokio::test]
 async fn the_sweep_drops_events_past_retention_for_accounts_that_never_return() {
     let app = TestApp::spawn().await;

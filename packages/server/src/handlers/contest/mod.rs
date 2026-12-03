@@ -333,7 +333,7 @@ pub async fn get_contest_my_info(
     // `find_contest` resolves via `find_active_by_id`, so a soft-deleted
     // contest 404s here first, before the kernel gate below - see the
     // module-level comment.
-    find_contest(&state.db, id).await?;
+    let contest = find_contest(&state.db, id).await?;
 
     // The kernel OWNS the subject: one kernel per request per subject.
     let kernel = VisibilityKernel::new(&state, Subject::from_auth_user(&auth_user));
@@ -348,12 +348,17 @@ pub async fn get_contest_my_info(
     let registration = contest_user::Entity::find_by_id((id, auth_user.user_id))
         .one(&state.db)
         .await?;
+    let start_offset_seconds = registration.as_ref().map_or(0, |r| r.start_offset_seconds);
 
     Ok(Json(ContestUserContextResponse {
         contest_id: id,
         user_id: auth_user.user_id,
         is_registered: registration.is_some(),
+        window: registration
+            .as_ref()
+            .map(|_| contest_window(&contest, start_offset_seconds)),
         registered_at: registration.map(|m| m.registered_at),
+        start_offset_seconds,
     }))
 }
 #[utoipa::path(

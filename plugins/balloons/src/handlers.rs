@@ -627,7 +627,7 @@ pub fn handle_board(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
     let counts = board::counts(
         host,
         contest.id,
-        contest.window(cfg.hold_last_minutes),
+        &contest.windows(cfg.hold_last_minutes),
         me,
         filter.room.as_deref(),
     )?;
@@ -651,7 +651,7 @@ pub fn handle_board(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
 fn snapshot(
     host: &Host,
     contest: &ContestRow,
-    window: board::Window,
+    window: &board::Windows,
     scope: board::Scope,
     in_hand: bool,
 ) -> Result<Snapshot, ApiError> {
@@ -690,7 +690,7 @@ pub fn handle_teams(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
     let snap = snapshot(
         host,
         &contest,
-        contest.window(cfg.hold_last_minutes),
+        &contest.windows(cfg.hold_last_minutes),
         scope,
         true,
     )?;
@@ -722,7 +722,7 @@ pub fn handle_lines(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
     let snap = snapshot(
         host,
         &contest,
-        contest.window(cfg.hold_last_minutes),
+        &contest.windows(cfg.hold_last_minutes),
         scope,
         false,
     )?;
@@ -757,7 +757,12 @@ pub fn handle_summary(
             mine: 0,
         });
     }
-    let counts = board::summary(host, contest.id, contest.window(cfg.hold_last_minutes), me)?;
+    let counts = board::summary(
+        host,
+        contest.id,
+        &contest.windows(cfg.hold_last_minutes),
+        me,
+    )?;
     ok(Summary {
         enabled: true,
         waiting: counts.waiting,
@@ -819,7 +824,7 @@ fn handle_move(
     let outcomes = board::apply(
         host,
         contest.id,
-        contest.window(cfg.hold_last_minutes),
+        &contest.windows(cfg.hold_last_minutes),
         me,
         mv,
         &items,
@@ -952,10 +957,8 @@ mod tests {
         ContestRow {
             id: 1,
             title: "Regional".into(),
-            time: ContestTime {
-                clock: ContestClock::new(0, 1_000_000, Vec::new()),
-                now_ms: 500_000,
-            },
+            time: ContestTime::new(ContestClock::new(0, 1_000_000, Vec::new()), 500_000, 0),
+            start_offsets: vec![0],
         }
     }
 
@@ -1352,24 +1355,77 @@ mod tests {
             "the last five minutes of contest time"
         );
 
-        let w = paused.window(5);
+        let w = board::Window::of(&paused.time, 0, 5);
         assert_eq!(w.from_ms, 0);
         assert_eq!(w.until_ms, 1_100_000);
         assert_eq!(w.hold_from_ms, Some(800_000));
 
         paused.time.now_ms = 1_050_000;
         assert_eq!(
-            paused.window(5).hold_from_ms,
+            board::Window::of(&paused.time, 0, 5).hold_from_ms,
             Some(800_000),
             "past the scheduled end, the paused contest still runs"
         );
         paused.time.now_ms = 1_100_000;
         assert_eq!(
-            paused.window(5).hold_from_ms,
+            board::Window::of(&paused.time, 0, 5).hold_from_ms,
             None,
             "nothing is held once it ends"
         );
-        assert_eq!(paused.window(0).hold_from_ms, None);
+        assert_eq!(board::Window::of(&paused.time, 0, 0).hold_from_ms, None);
+    }
+
+    #[test]
+    fn a_pause_still_going_holds_the_end_open() {
+        let mut paused = contest();
+        paused.time.clock = ContestClock::new(
+            0,
+            1_000_000,
+            vec![ContestPause {
+                started_ms: 900_000,
+                ended_ms: None,
+            }],
+        );
+        paused.time.now_ms = 1_200_000;
+        let w = board::Window::of(&paused.time, 0, 5);
+        assert_eq!(
+            w.until_ms, 1_300_000,
+            "the open pause counts until now, past the scheduled end"
+        );
+        assert_eq!(w.hold_from_ms, Some(700_000), "and still holds");
+    }
+
+    #[test]
+    fn a_late_starter_has_their_own_window_and_holds_wait_for_the_last() {
+        let mut late = contest();
+        late.time.latest_start_offset_ms = 120_000;
+        late.start_offsets = vec![0, 120];
+        late.time.now_ms = 1_050_000;
+        let on_time = board::Window::of(&late.time, 0, 5);
+        assert_eq!(on_time.until_ms, 1_000_000);
+        assert_eq!(
+            on_time.hold_from_ms,
+            Some(700_000),
+            "held until the latest starter is done"
+        );
+        let own = board::Window::of(&late.time, 120, 5);
+        assert_eq!(own.from_ms, 120_000);
+        assert_eq!(own.until_ms, 1_120_000);
+        assert_eq!(own.hold_from_ms, Some(820_000));
+        late.time.now_ms = 1_120_000;
+        assert_eq!(board::Window::of(&late.time, 0, 5).hold_from_ms, None);
+        let json = late.windows(5).json();
+        assert_eq!(json["windows"]["120"]["until_ms"], 1_120_000);
+        assert_eq!(
+            json["settled_ms"], 1_000_000,
+            "every clock has passed the contest time now less the latest start"
+        );
+        late.time.now_ms = 500_000;
+        assert_eq!(
+            late.windows(5).json()["settled_ms"],
+            380_000,
+            "a first solve after it could still be beaten by the late starter"
+        );
     }
 
     #[test]

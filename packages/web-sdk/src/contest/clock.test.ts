@@ -65,3 +65,59 @@ test('a pause never closes Submit, and a resume reopens it until the moved end',
   // Resumed after 30 minutes: open until minute 330, with no wait.
   assert.equal(submitClosesAt(contest('running', 30)), start + 330 * MIN);
 });
+
+test('a late contestant counts down to their own start, then their own end', () => {
+  // Starts 30 minutes late; a pause from minute 100 to 110 is theirs too.
+  const own = { starts_at: at(30), ends_at: at(340) };
+  const running = {
+    ...contest('running', 10),
+    timeline: { ...contest('running', 10).timeline, closes_at: at(340) },
+  };
+  assert.deepEqual(contestCountdown(running, start + 10 * MIN, own), {
+    kind: 'upcoming',
+    remainingMs: 20 * MIN,
+  });
+  assert.deepEqual(contestCountdown(running, start + 190 * MIN, own), {
+    kind: 'running',
+    remainingMs: 150 * MIN,
+    progress: 0.5,
+  });
+  // Everyone else is done; they are not.
+  assert.equal(contestCountdown(running, start + 320 * MIN).kind, 'ended');
+  assert.equal(
+    contestCountdown(running, start + 320 * MIN, own).kind,
+    'running',
+  );
+  assert.deepEqual(contestCountdown(running, start + 340 * MIN, own), {
+    kind: 'ended',
+  });
+  assert.equal(submitClosesAt(running, own), start + 340 * MIN);
+  // A pause stops their clock at their time left.
+  const paused = contest('running', 10, 200);
+  assert.deepEqual(contestCountdown(paused, start + 250 * MIN, own), {
+    kind: 'paused',
+    remainingMs: 140 * MIN,
+    progress: 160 / 300,
+  });
+  assert.equal(submitClosesAt(paused, own), null);
+  // Before the contest starts, theirs has not either.
+  assert.equal(
+    contestCountdown(contest('upcoming', 0), start - MIN, own).kind,
+    'upcoming',
+  );
+});
+
+test('an on-time contestant past their own end reads ended while a later starter runs', () => {
+  const late = {
+    ...contest('running', 0),
+    timeline: { ends_at: at(300), closes_at: at(330), paused_since: null },
+  };
+  assert.deepEqual(contestCountdown(late, start + 310 * MIN), {
+    kind: 'ended',
+  });
+  assert.deepEqual(contestCountdown(late, start + 290 * MIN), {
+    kind: 'running',
+    remainingMs: 10 * MIN,
+    progress: 290 / 300,
+  });
+});

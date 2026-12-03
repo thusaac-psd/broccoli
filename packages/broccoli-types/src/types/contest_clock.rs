@@ -68,6 +68,18 @@ impl ContestClock {
         }
     }
 
+    /// The clock of a contestant who starts `offset_ms` late: the same
+    /// length and pauses from a start and an end moved later by the offset,
+    /// so they get the full length, and only the pauses after their own
+    /// start move their end.
+    pub fn with_offset(&self, offset_ms: i64) -> Self {
+        Self {
+            start_ms: self.start_ms + offset_ms,
+            end_ms: self.end_ms + offset_ms,
+            pauses: self.pauses.clone(),
+        }
+    }
+
     /// The contest time it runs for.
     pub fn duration_ms(&self) -> i64 {
         self.end_ms - self.start_ms
@@ -235,6 +247,24 @@ mod tests {
                 "minute {minute}"
             );
         }
+    }
+
+    #[test]
+    fn a_late_start_gets_the_full_length_and_only_its_own_pauses() {
+        // Starts 20 minutes late. A pause at minute 10 to 15 came before
+        // their start; one at minute 100 to 130 stops their clock too.
+        let c = clock(vec![pause(10, Some(15)), pause(100, Some(130))]);
+        let late = c.with_offset(20 * MIN);
+        assert_eq!(late.duration_ms(), 300 * MIN);
+        assert_eq!(late.elapsed_ms(at(20)), 0);
+        assert_eq!(late.elapsed_ms(at(10)), -10 * MIN);
+        assert_eq!(late.elapsed_ms(at(100)), 80 * MIN);
+        assert_eq!(late.elapsed_ms(at(140)), 90 * MIN);
+        assert_eq!(late.end_at_ms(at(200)), at(350));
+        assert_eq!(late.elapsed_ms(at(350)), 300 * MIN);
+        // The contest's own end moves by both pauses.
+        assert_eq!(c.end_at_ms(at(200)), at(335));
+        assert_eq!(c.with_offset(0), c);
     }
 
     #[test]

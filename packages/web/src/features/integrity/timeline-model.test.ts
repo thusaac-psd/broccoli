@@ -4,6 +4,7 @@ import { describe, it } from 'node:test';
 import {
   type ApiEntry,
   contestOffset,
+  contestSpan,
   devicesOf,
   pageRows,
   summarizeClient,
@@ -142,5 +143,27 @@ describe('summarizeClient', () => {
       { kind: 'browser', name: 'Firefox', version: '133', os: 'Linux' },
     );
     assert.equal(summarizeClient(null).kind, 'unknown');
+  });
+});
+
+describe('contestSpan', () => {
+  const contest = {
+    start_time: T(0),
+    timeline: { ends_at: T(30), closes_at: T(33), paused_since: null },
+  };
+
+  it('ends at the close', () => {
+    assert.deepEqual(contestSpan(contest, Date.parse(T(10))), {
+      start: T(0),
+      end: T(33),
+    });
+  });
+
+  it('counts a pause still going until now', () => {
+    const paused = {
+      ...contest,
+      timeline: { ...contest.timeline, paused_since: T(20) },
+    };
+    assert.equal(contestSpan(paused, Date.parse(T(25))).end, T(38));
   });
 });
