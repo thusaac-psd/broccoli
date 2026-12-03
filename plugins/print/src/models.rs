@@ -89,6 +89,11 @@ pub struct JobRow {
     pub claimed_by: Option<String>,
     pub claimed_printer: Option<String>,
     pub error: Option<String>,
+    /// Where the contestant sits in the job's contest, if staff set it.
+    #[serde(default)]
+    pub room: Option<String>,
+    #[serde(default)]
+    pub seat: Option<String>,
     pub created_at: Option<f64>,
     pub claimed_at: Option<f64>,
     pub printed_at: Option<f64>,
@@ -106,6 +111,12 @@ pub struct StationJob {
     pub filename: String,
     pub source: String,
     pub target_printer: Option<String>,
+    /// Where the contestant sits, printed large in the header so a runner
+    /// takes the pages straight to the desk.
+    #[serde(default)]
+    pub room: Option<String>,
+    #[serde(default)]
+    pub seat: Option<String>,
     pub created_at: Option<f64>,
 }
 
