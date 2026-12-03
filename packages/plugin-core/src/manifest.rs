@@ -256,8 +256,9 @@ mod tests {
             resolve_schema_includes_with(&mut manifest, |_| Err("no files".into()))
         };
         let header = "[config.sources]\nscopes = [\"problem\"]\nchecker_source = true\n";
-        let files = "[config.sources.properties.files]\ntype = \"array\"\n\
+        let files = "[config.sources.properties.files]\ntype = \"array\"\nkey = \"filename\"\n\
                      [config.sources.properties.files.items]\ntype = \"object\"\n\
+                     format = \"text-file\"\n\
                      required = [\"filename\", \"content\"]\n\
                      [config.sources.properties.files.items.properties.filename]\ntype = \"string\"\n";
         let content =
@@ -280,6 +281,21 @@ mod tests {
                 files.replace("required = [\"filename\", \"content\"]\n", "")
             ),
             "do not require `filename`",
+        );
+        // The settings form edits it as files, each named once.
+        refused(
+            format!(
+                "{header}{}{content}",
+                files.replace("format = \"text-file\"\n", "")
+            ),
+            "items are not `text-file`",
+        );
+        refused(
+            format!(
+                "{header}{}{content}",
+                files.replace("key = \"filename\"\n", "")
+            ),
+            "not keyed by `filename`",
         );
     }
 

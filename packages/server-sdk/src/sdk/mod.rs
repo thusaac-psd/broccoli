@@ -4,6 +4,7 @@ mod config;
 mod db;
 mod eval;
 mod language;
+mod live;
 mod logger;
 mod operations;
 mod registry;
@@ -18,6 +19,7 @@ pub use config::Config;
 pub use db::{Db, Transaction};
 pub use eval::Eval;
 pub use language::Language;
+pub use live::Live;
 pub use logger::Logger;
 pub use operations::Operations;
 pub use registry::Registry;
@@ -41,6 +43,7 @@ pub struct Host {
     pub language: Language,
     pub registry: Registry,
     pub timer: Timer,
+    pub live: Live,
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -59,6 +62,7 @@ impl Host {
             language: Language {},
             registry: Registry {},
             timer: Timer {},
+            live: Live {},
         }
     }
 }
@@ -97,6 +101,7 @@ impl Host {
             timer: Timer {
                 inner: timer::TimerMock::new(),
             },
+            live: Live::new(),
         }
     }
 }

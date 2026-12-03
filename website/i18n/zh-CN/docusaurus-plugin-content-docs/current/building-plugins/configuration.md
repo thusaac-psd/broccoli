@@ -42,6 +42,38 @@ min = 0
 
 默认值不符合自身 schema 的清单，或者使用了未知类型的清单，无法加载。
 
+## 接收文件
+
+带 `format = "text-file"` 的对象保存一个文本文件：它必须要求字符串 `filename` 和字符串 `content`，
+否则清单无法加载。设置表单把这种对象组成的数组当作文件来编辑，可以拖入或选择文件：每个文件按文本
+读取，并随配置内联保存；与已列出文件同名的文件会替换它。请用 `filename` 作为数组的键，让每个文件名
+只保存一次，并用常规的字符串规则限制文件名和大小：
+
+```toml
+[config.task.properties.graders]
+type = "array"
+title = "Grader files"
+default = []
+key = "filename"
+
+[config.task.properties.graders.items]
+type = "object"
+format = "text-file"
+required = ["filename", "content"]
+
+[config.task.properties.graders.items.properties.filename]
+type = "string"
+max_length = 255
+pattern = "^[A-Za-z0-9_][A-Za-z0-9._+-]*$"
+
+[config.task.properties.graders.items.properties.content]
+type = "string"
+max_length = 1048576
+```
+
+一份配置是一个 JSON 请求体，最多 2 MiB，因此内联文件只适合源代码。更大的文件请用
+`format = "blob-ref"`：表单把文件上传到 blob 存储，并保存 `{ "filename", "hash" }`。
+
 ## 宿主拒绝的写入
 
 通过管理 API 或 `host.config.set*` 写入时，只有插件为该级别声明了这个命名空间、且值符合其
@@ -208,7 +240,7 @@ pub fn validate_task_config(input: String) -> FnResult<String> {
 在该比赛类型的每场比赛中检查；题目级的命名空间在题目类型、检查器格式或默认比赛类型由该插件提供的每道题目上检查。
 因此，即使没有人为某道题目保存过配置，比赛类型无法评测的题目也会在有人提交之前显示出来。
 
-每当结果可能改变时，系统都会重新检查题目是否存在配置问题：题目的测试数据变更时；该题的任何一条配置（题目级别的，或某场比赛中的）被写入或删除时，无论由谁发起（管理员、插件的 `host.config.set*`、上传检查器源代码）；题目被创建、类型改变、加入或离开比赛，或其所在比赛更改比赛类型或被删除时；以及你的插件被启用、停用、重新加载或升级时，插件级配置被写入或删除时，比赛本身的配置被写入或删除时，导入导出包之后，服务器启动时，对插件检查所涉及的每道题目重新检查。比赛的配置问题在每次读取时检查。插件停用期间，其配置不会被检查，因此在重新启用之前视为没有问题。
+每当结果可能改变时，系统都会重新检查题目是否存在配置问题：题目的测试数据变更时；该题的任何一条配置（题目级别的，或某场比赛中的）被写入或删除时，无论由谁发起（管理员或插件的 `host.config.set*`）；题目被创建、类型改变、加入或离开比赛，或其所在比赛更改比赛类型或被删除时；以及你的插件被启用、停用、重新加载或升级时，插件级配置被写入或删除时，比赛本身的配置被写入或删除时，导入导出包之后，服务器启动时，对插件检查所涉及的每道题目重新检查。比赛的配置问题在每次读取时检查。插件停用期间，其配置不会被检查，因此在重新启用之前视为没有问题。
 
 只有加载了你的插件的服务器才能运行它的检查。如果你的插件已启用，但在进行检查的服务器上没有加载（在那里加载失败，
 或其文件尚未到达），结果就是未知的，而未知视为存在问题：题目保留其标记，并被标记为等待一台加载了该插件的服务器处理，
@@ -284,10 +316,10 @@ scopes = ["plugin"]
 ## 保存题目的检查器源代码
 
 若检查器插件的格式要编译题目自带的检查器（例如 testlib），插件应声明一个题目作用域、带
-`checker_source = true` 的命名空间。对于检查器格式由该插件提供的每道题目，宿主的检查器源代码接口
-会把管理员上传的文件以 `{ "files": [{ "filename", "content" }] }` 的形式存入该命名空间，题目编辑器的
-检查器源代码页面也从这里显示。这些接口通过该格式的全集群提供者、按集群记录的清单找到该命名空间，因此不提供该插件
-的服务器会以插件的名义应答（`PLUGIN_NOT_LOADED_HERE` 及上文其他代码）。该命名空间不会在其他地方作为设置项出现。
+`checker_source = true` 的命名空间。它保存一个以 `filename` 为键、由 `text-file` 对象组成的 `files`
+数组（见[接收文件](#接收文件)）；检查器源代码声明了其他结构的清单无法加载。管理员像设置其他题目配置
+一样设置它：在题目的插件设置中，或通过 `PUT /problems/{id}/config/<plugin>/<namespace>`。宿主从中读取
+题目的检查器语言。
 
 ```toml
 [config.checker_source]
@@ -297,10 +329,24 @@ checker_source = true
 [config.checker_source.properties.files]
 type = "array"
 default = []
+key = "filename"
+
+[config.checker_source.properties.files.items]
+type = "object"
+format = "text-file"
+required = ["filename", "content"]
+
+[config.checker_source.properties.files.items.properties.filename]
+type = "string"
+pattern = "^[A-Za-z0-9_][A-Za-z0-9._+-]*$"
+
+[config.checker_source.properties.files.items.properties.content]
+type = "string"
 ```
 
 插件像读取其他题目配置一样读取它：`host.config.get_problem(problem_id, "checker_source")`。一个
-清单最多只能标记一个命名空间，且其 `scopes` 只能是 `["problem"]`。
+清单最多只能标记一个命名空间，且其 `scopes` 只能是 `["problem"]`。这些文件会并排写出再编译，因此请像
+上面那样把文件名限制为不含目录的文件名。
 
 若检查器要编译这些源代码，请在同一命名空间上用 `compiles` 列出会编译它的检查器格式，并用 `checker_languages` 声明每种主文件扩展名所用的语言：
 
