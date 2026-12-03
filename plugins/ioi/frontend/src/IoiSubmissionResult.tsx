@@ -1,4 +1,4 @@
-import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { formatList, useTranslation } from '@broccoli/web-sdk/i18n';
 import { isStaff } from '@broccoli/web-sdk/permissions';
 import { useSlotPermissions } from '@broccoli/web-sdk/slot';
 import {
@@ -22,6 +22,7 @@ import {
 import { useIoiApi } from './hooks/useIoiApi';
 import { useIoiContestInfo } from './hooks/useIoiContestInfo';
 import { ioiKeys } from './query-keys';
+import { gateDependencies } from './subtask-gate';
 import { type DisplayTestCaseResult, memberCell } from './subtask-members';
 import type {
   SubtaskInfo,
@@ -40,6 +41,8 @@ interface IoiSubmissionResultProps {
 type DisplaySubtaskResult = {
   subtask: SubtaskInfo;
   score: number;
+  /** The subtasks it depends on, when one failed and it scored 0. */
+  gatedBy?: string[] | null;
 };
 
 /** Per-test-case output streams, in display order. */
@@ -134,6 +137,7 @@ function buildSubtaskResults({
       test_cases: taskSubtasks.find((s) => s.name === entry.name)?.test_cases,
     },
     score: entry.score,
+    gatedBy: gateDependencies(entry, taskSubtasks),
   }));
 }
 
@@ -427,6 +431,7 @@ function TotalScoreSummary({
 function SubtaskCard({
   subtask,
   score,
+  gatedBy,
   submission,
   labelMap,
   feedbackLevel,
@@ -434,6 +439,7 @@ function SubtaskCard({
 }: {
   subtask: SubtaskInfo;
   score: number;
+  gatedBy?: string[] | null;
   submission: Submission;
   labelMap: Record<string, number>;
   feedbackLevel: string;
@@ -467,7 +473,7 @@ function SubtaskCard({
   const frac = maxScore > 0 ? score / maxScore : 0;
   const tone = scoreTone(score, maxScore);
   const color = TONE_FILL[tone];
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
   const methodRaw = METHOD_META[subtask.scoring_method] ?? {
     abbrKey: '?',
     text: 'text-muted-foreground',
@@ -508,6 +514,15 @@ function SubtaskCard({
           >
             {method.abbr}
           </span>
+          {gatedBy && (
+            <span className="truncate rounded bg-muted px-1.5 py-px text-[10px] text-muted-foreground">
+              {gatedBy.length > 0
+                ? t('ioi.subtask.needs', {
+                    names: formatList(gatedBy, locale),
+                  })
+                : t('ioi.subtask.needsDependency')}
+            </span>
+          )}
         </div>
         <span
           className={cn(
@@ -841,6 +856,7 @@ export function IoiSubmissionResult({
               key={`${submission.id}:${submission.result!.judgement_id}:${offset + i}`}
               subtask={r.subtask}
               score={r.score}
+              gatedBy={r.gatedBy}
               submission={submission}
               labelMap={labelMap}
               feedbackLevel={effectiveFeedback}

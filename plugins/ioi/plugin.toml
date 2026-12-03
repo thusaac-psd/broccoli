@@ -32,6 +32,9 @@ handler = "api_scoreboard"
 # seconds; a viewer of a board restricted to their own row gets their own
 # (the handler answers `per_viewer`).
 shared = { max_age_ms = 2000 }
+# The board is computed whole; the host serves each viewer a page of it,
+# their search, and their own row (`pin`).
+list = { field = "rankings", key = "user_id", search = ["username", "display_name"] }
 
 [[server.routes]]
 method = "GET"
@@ -91,7 +94,7 @@ title = "Scoring Mode"
 description = "How the task score is computed across submissions"
 enum = ["max_submission", "sum_best_subtask", "best_tokened_or_last"]
 enum_titles = ["Best submission", "Best of each subtask", "Best tokened or last"]
-default = "max_submission"
+default = "sum_best_subtask"
 
 [config.contest.properties.feedback_level]
 type = "string"
@@ -115,7 +118,7 @@ title = "Scoreboard Tiebreaker"
 description = "How tied total scores are ranked on the scoreboard"
 enum = ["equal_rank", "sum_score_time", "max_score_time"]
 enum_titles = ["Equal rank", "Total time of scoring submissions", "Latest scoring submission"]
-default = "max_score_time"
+default = "equal_rank"
 
 [config.contest.properties.tokens]
 type = "object"
@@ -202,6 +205,15 @@ description = "Labels of test cases in this subtask"
 default = []
 
 [config.task.properties.subtasks.items.properties.test_cases.items]
+type = "string"
+
+[config.task.properties.subtasks.items.properties.depends_on]
+type = "array"
+title = "Depends on"
+description = "Subtasks that must pass every test first"
+default = []
+
+[config.task.properties.subtasks.items.properties.depends_on.items]
 type = "string"
 
 [web]

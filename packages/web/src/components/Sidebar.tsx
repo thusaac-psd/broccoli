@@ -8,7 +8,9 @@ import {
 import { contestProblemTitle } from '@broccoli/web-sdk/contest';
 import { type I18nContextValue, useTranslation } from '@broccoli/web-sdk/i18n';
 import {
+  CONTEST_EXPORT,
   CONTEST_MANAGE,
+  CONTEST_REVIEW_ACTIVITY,
   DLQ_MANAGE,
   PLUGIN_MANAGE,
   PROBLEM_CREATE,
@@ -43,6 +45,7 @@ import {
 import { useQuery } from '@tanstack/react-query';
 import {
   Activity,
+  Archive,
   BarChart3,
   ChevronUp,
   Code2,
@@ -56,6 +59,7 @@ import {
   Presentation,
   Puzzle,
   RotateCcw,
+  ShieldCheck,
   Trophy,
   User,
   Users,
@@ -122,6 +126,13 @@ const adminMenuItems: MenuItem[] = [
     requiredPermissions: [CONTEST_MANAGE],
   },
   {
+    key: 'sidebar.archives',
+    icon: Archive,
+    url: '/admin/archives',
+    exact: false,
+    requiredPermissions: [CONTEST_EXPORT],
+  },
+  {
     key: 'sidebar.plugins',
     icon: Puzzle,
     url: '/admin/plugins',
@@ -185,10 +196,12 @@ function MenuGroupItems({
             </SidebarMenuButton>
             {!!badge && (
               <SidebarMenuBadge
+                // The base badge darkens its text on a hovered or active row,
+                // which reads black on this colour, so the foreground is pinned.
                 className={
                   badgeTone === 'alert'
-                    ? 'bg-destructive text-destructive-foreground'
-                    : 'bg-primary text-primary-foreground'
+                    ? 'bg-destructive text-destructive-foreground peer-hover/menu-button:text-destructive-foreground peer-data-[active=true]/menu-button:text-destructive-foreground'
+                    : 'bg-primary text-primary-foreground peer-hover/menu-button:text-primary-foreground peer-data-[active=true]/menu-button:text-primary-foreground'
                 }
                 role="status"
                 aria-label={
@@ -279,9 +292,28 @@ function ContestProblemsGroup() {
                 url: `/contests/${contestId}/rankings`,
                 exact: false,
               },
+              ...filterByPermissions(
+                [
+                  {
+                    key: 'sidebar.integrity',
+                    icon: ShieldCheck,
+                    url: `/contests/${contestId}/integrity`,
+                    exact: false,
+                    requiredPermissions: [CONTEST_REVIEW_ACTIVITY],
+                  },
+                ],
+                user?.permissions ?? [],
+              ),
             ]}
             pathname={pathname}
             t={t}
+          />
+          {/* Contest pages a plugin adds, each a SidebarMenuItem; a slot's
+              permission decides who sees it. */}
+          <Slot
+            name="sidebar.contest.menu"
+            as={null}
+            slotProps={{ contestId }}
           />
           {problemsQuery.isError && !problems && (
             <SidebarMenuItem>

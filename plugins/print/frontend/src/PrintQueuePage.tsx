@@ -222,11 +222,27 @@ export function PrintQueuePage() {
       {
         id: 'who',
         header: t('print.queue.col.who'),
-        cell: ({ row }) => (
-          <span className="font-medium text-foreground">
-            {row.original.display_name || row.original.username}
-          </span>
-        ),
+        cell: ({ row }) => {
+          const { seat, room } = row.original;
+          return (
+            <div className="flex min-w-0 flex-col">
+              <span className="font-medium text-foreground">
+                {row.original.display_name || row.original.username}
+              </span>
+              {(seat || room) && (
+                <span className="text-xs text-muted-foreground">
+                  {seat && (
+                    <span className="font-semibold tabular-nums text-foreground">
+                      {seat}
+                    </span>
+                  )}
+                  {seat && room && ' \u00b7 '}
+                  {room}
+                </span>
+              )}
+            </div>
+          );
+        },
       },
       {
         id: 'problem',

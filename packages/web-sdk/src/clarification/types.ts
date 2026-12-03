@@ -32,3 +32,12 @@ export type ReplyClarificationBody =
 
 export type ResolveClarificationBody =
   components['schemas']['ResolveClarificationRequest'];
+
+export type AnswerClarificationsBody =
+  components['schemas']['AnswerClarificationsRequest'];
+
+export type ClarificationTemplate =
+  components['schemas']['ClarificationTemplateResponse'];
+
+export type CreateClarificationTemplateBody =
+  components['schemas']['CreateClarificationTemplateRequest'];

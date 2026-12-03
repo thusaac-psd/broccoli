@@ -227,17 +227,14 @@ async fn icpc_standings_reflects_judged_submission() {
     );
 }
 
-// Task: C2b -- `handle_standings`' `is_restricted`/`restricted_user_id` row
-// filter (now `standings_restriction`) is the ONLY enforcement point for
+// `standings_restriction` is the only enforcement point for
 // `public_standings = false`: it drives the SQL `WHERE cu.user_id = $N` that
-// removes every other team's row from the query entirely. Every prior
-// `/standings` e2e test registered exactly one contestant, so this filter
-// could be deleted with zero test failures. This test registers TWO
-// contestants and never sets `public_standings` (defaults to `false`) to make
-// the row-filter observable: a contestant must see only their own row, while
-// an organizer (`contest:manage`) must see everyone's.
+// removes every other team's row from the query entirely. This test registers
+// two contestants and sets `public_standings: false` to make the row filter
+// observable: a contestant must see only their own row, while an organizer
+// (`contest:manage`) must see everyone's.
 #[tokio::test(flavor = "multi_thread")]
-async fn icpc_standings_private_by_default_restricts_each_contestant_to_their_own_row() {
+async fn icpc_standings_private_restricts_each_contestant_to_their_own_row() {
     let app = E2eTestApp::start(crate::common::stack()).await;
 
     let admin = app
@@ -262,8 +259,14 @@ async fn icpc_standings_private_by_default_restricts_each_contestant_to_their_ow
     app.register_for_contest(contest_id, &contestant_a).await;
     app.register_for_contest(contest_id, &contestant_b).await;
 
-    // Default config: `public_standings` is never set, so it defaults to
-    // `false` (`#[serde(default)]` on `ContestConfig::public_standings`).
+    let config = app
+        .put_with_token(
+            &format!("/api/v1/contests/{contest_id}/config/icpc/contest"),
+            &json!({ "config": { "public_standings": false }, "enabled": true }),
+            &admin,
+        )
+        .await;
+    assert_eq!(config.status, 200, "{}", config.text);
     seed_accepted_icpc_submission(&app, "icpc_priv_a", problem_id, contest_id).await;
     seed_accepted_icpc_submission(&app, "icpc_priv_b", problem_id, contest_id).await;
 
@@ -1556,6 +1559,64 @@ async fn a_frozen_board_freezes_every_row_the_viewers_own_too() {
     let staff = app.get_with_token(&board_path, &admin).await;
     assert_eq!(staff.body["frozen"], false, "{}", staff.text);
     assert_eq!(row(&staff.body, bob_id)["solved"], 1, "{}", staff.text);
+}
+
+// A public board is served a page at a time: the board is ranked whole, a
+// search keeps its ranks, and the viewer's own row comes with any page.
+#[tokio::test(flavor = "multi_thread")]
+async fn icpc_standings_are_served_a_page_at_a_time_with_the_viewers_row() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let admin = app
+        .create_user_with_role("icpc_page_admin", "password", "admin")
+        .await;
+    let problem_id = app.create_problem(&admin, "ICPC Paged Problem").await;
+    let contest_id = app
+        .create_typed_contest(&admin, "ICPC Paged Contest", "icpc", true, true)
+        .await;
+    app.add_problem_to_contest(contest_id, problem_id, &admin)
+        .await;
+    let config_path = format!("/api/v1/contests/{contest_id}/config/icpc/contest");
+    let put_res = app
+        .put_with_token(
+            &config_path,
+            &json!({ "config": { "public_standings": true }, "enabled": true }),
+            &admin,
+        )
+        .await;
+    assert_eq!(put_res.status, 200, "{}", put_res.text);
+    let mut tokens = Vec::new();
+    for name in ["icpc_page_a", "icpc_page_b", "icpc_page_c"] {
+        let token = app.create_authenticated_user(name, "password").await;
+        app.register_for_contest(contest_id, &token).await;
+        tokens.push(token);
+    }
+    // Only b solves, so b ranks first and a and c tie behind.
+    seed_accepted_icpc_submission(&app, "icpc_page_b", problem_id, contest_id).await;
+    let c_id = user_id_by_username(&app, "icpc_page_c").await;
+
+    let path = format!("/api/v1/p/icpc/api/plugins/icpc/contests/{contest_id}/standings");
+    let first = app
+        .get_with_token(&format!("{path}?per_page=1&pin={c_id}"), &tokens[2])
+        .await;
+    assert_eq!(first.status, 200, "{}", first.text);
+    let rows = first.body["rows"].as_array().expect("rows");
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0]["username"], "icpc_page_b");
+    assert_eq!(rows[0]["rank"], 1);
+    assert_eq!(first.body["pagination"]["total"], 3);
+    assert_eq!(first.body["pinned"]["username"], "icpc_page_c");
+    assert_eq!(
+        first.body["problem_labels"].as_array().map(Vec::len),
+        Some(1)
+    );
+
+    let found = app
+        .get_with_token(&format!("{path}?search=PAGE_C"), &tokens[0])
+        .await;
+    let rows = found.body["rows"].as_array().expect("rows");
+    assert_eq!(rows.len(), 1, "{}", found.text);
+    assert_eq!(rows[0]["username"], "icpc_page_c");
+    assert_eq!(rows[0]["rank"], 2, "a search keeps the board's ranks");
 }
 
 /// The board ranks by the ICPC order through the API: solved, penalty, the

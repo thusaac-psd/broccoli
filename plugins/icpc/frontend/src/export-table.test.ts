@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { standingsTable } from './export-table.ts';
+import { exportLabel, standingsTable } from './export-table.ts';
 import type { StandingsResponse } from './types.ts';
 
 const HEADERS = {
@@ -39,7 +39,6 @@ test('the export table holds the real values, one problem column pair each', () 
       ],
     } as unknown as StandingsResponse,
     HEADERS,
-    'Export live CSV',
   );
   assert.deepEqual(table.columns, [
     'Rank',
@@ -58,25 +57,18 @@ test('the export table holds the real values, one problem column pair each', () 
   ]);
 });
 
-const BOARD = {
-  problem_labels: ['A'],
-  rows: [],
-} as unknown as StandingsResponse;
-
 test('an organizer board that is live over a freeze labels its export as live', () => {
-  const live = standingsTable(
-    { ...BOARD, contestants_frozen_since_ms: 1_700_000_000_000 },
-    HEADERS,
+  const live = exportLabel(
+    { contestants_frozen_since_ms: 1_700_000_000_000 },
     'Export live CSV',
   );
-  assert.equal(live.label, 'Export live CSV');
+  assert.equal(live, 'Export live CSV');
 });
 
 test('a board everyone shares keeps the default export label', () => {
-  const shared = standingsTable(
-    { ...BOARD, frozen: true, contestants_frozen_since_ms: null },
-    HEADERS,
+  const shared = exportLabel(
+    { contestants_frozen_since_ms: null },
     'Export live CSV',
   );
-  assert.equal(shared.label, undefined);
+  assert.equal(shared, undefined);
 });

@@ -12,7 +12,7 @@ use crate::dto::{
     ContestProblemResponse, ContestResponse, CreateContestRequest, CreateProblemRequest,
     CreateSubmissionRequest, CreateTestCaseRequest, ErrorBody, LoginRequest, LoginResponse,
     ProblemResponse, RegistriesResponse, RunCodeRequest, SubmissionResponse, TestCaseListItem,
-    TestCaseResponse,
+    TestCaseListResponse, TestCaseResponse,
 };
 use crate::dto::{ClarificationResponse, CreateClarificationRequest, SubmissionStatus, Withheld};
 use crate::error::{StressError, StressResult};
@@ -239,7 +239,7 @@ impl Client {
     /// when there is no cookie or the server refuses it (the session ended).
     /// A request that met the same token while another renewed it finds the
     /// token already renewed and sends nothing.
-    async fn renew(&self, stale: &str) -> StressResult<()> {
+    pub(crate) async fn renew(&self, stale: &str) -> StressResult<()> {
         let _renewing = self.0.renewing.lock().await;
         if self.token_snapshot().await != stale {
             return Ok(());
@@ -479,13 +479,23 @@ impl Client {
         .await
     }
 
+    /// Every test case of the problem, a page at a time.
     pub async fn list_test_cases(&self, problem_id: i32) -> StressResult<Vec<TestCaseListItem>> {
-        self.send_json_with_retry::<(), _>(
-            reqwest::Method::GET,
-            &format!("/api/v1/problems/{}/test-cases", problem_id),
-            None,
-        )
-        .await
+        let mut all = Vec::new();
+        for page in 1.. {
+            let res: TestCaseListResponse = self
+                .send_json_with_retry::<(), _>(
+                    reqwest::Method::GET,
+                    &format!("/api/v1/problems/{problem_id}/test-cases?page={page}&per_page=100"),
+                    None,
+                )
+                .await?;
+            all.extend(res.data);
+            if page >= res.pagination.total_pages {
+                break;
+            }
+        }
+        Ok(all)
     }
 
     pub async fn get_test_case(
@@ -835,11 +845,33 @@ impl Client {
         .await
     }
 
+    /// Opens contest `contest_id`'s live event stream as the web app does:
+    /// with the current access token, and `Last-Event-ID` once the page
+    /// has heard an event. Returns the answer and the token it was opened
+    /// with, which [`Self::renew`] takes when the stream ends for a new one.
+    pub(crate) async fn open_live_stream(
+        &self,
+        contest_id: i32,
+        last_event_id: Option<&str>,
+    ) -> StressResult<(reqwest::Response, String)> {
+        let url = format!("{}/api/v1/contests/{contest_id}/events", self.0.base_url);
+        let token = self.token_snapshot().await;
+        let mut req = self
+            .instrument_request(self.0.http.get(&url))
+            .bearer_auth(&token)
+            .header(reqwest::header::ACCEPT, "text/event-stream");
+        if let Some(id) = last_event_id {
+            req = req.header("last-event-id", id);
+        }
+        let resp = req.send().await.map_err(StressError::Network)?;
+        Ok((resp, token))
+    }
+
     fn can_relogin(&self) -> bool {
         matches!(self.0.creds, AuthCreds::UsernamePassword { .. })
     }
 
-    async fn token_snapshot(&self) -> String {
+    pub(crate) async fn token_snapshot(&self) -> String {
         self.0.token.read().await.clone()
     }
 
@@ -959,7 +991,7 @@ fn refresh_cookie(resp: &reqwest::Response) -> Option<String> {
 }
 
 /// The wait a busy answer's `Retry-After` names, in whole seconds.
-fn retry_after(resp: &reqwest::Response) -> Option<Duration> {
+pub(crate) fn retry_after(resp: &reqwest::Response) -> Option<Duration> {
     resp.headers()
         .get(reqwest::header::RETRY_AFTER)?
         .to_str()

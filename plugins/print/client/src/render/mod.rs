@@ -48,6 +48,7 @@ mod tests {
             banner: "Regionals 2026".into(),
             problem_label: Some("A".into()),
             who: "team-alpha".into(),
+            seat: "B10 \u{b7} Hall B".into(),
             filename: "main.cpp".into(),
             when: "12:34".into(),
             job_id: 7,

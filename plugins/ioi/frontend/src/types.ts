@@ -1,3 +1,4 @@
+import type { ScoreboardPageBody } from '@broccoli/web-sdk/contest';
 import type { UserDisplayIdentity } from '@broccoli/web-sdk/utils';
 
 export interface ContestInfoResponse {
@@ -14,6 +15,7 @@ export interface SubtaskInfo {
   max_score: number;
   /** Present when full testcase mapping is available for this viewer. */
   test_cases?: string[];
+  depends_on?: string[];
 }
 
 export interface TaskConfigResponse {
@@ -52,6 +54,8 @@ export interface SubtaskScoreEntry {
   scoring_method: SubtaskScoringMethod;
   score: number;
   max_score: number;
+  /** A subtask it depends on failed, so it scored 0. */
+  gated?: boolean;
 }
 
 export interface SubtaskScoresResponse {
@@ -77,7 +81,9 @@ export interface ScoreboardEntry extends UserDisplayIdentity {
   problems?: ScoreboardProblemScore[];
 }
 
-export interface ScoreboardResponse {
+/** A page of the scoreboard: the server pages the board (see `ScoreboardPageBody`). */
+export interface ScoreboardResponse
+  extends ScoreboardPageBody<ScoreboardEntry> {
   phase: 'before' | 'during' | 'after';
   /** Whether the board may still change: the contest runs or a submission is still being judged. */
   live: boolean;
@@ -91,6 +97,7 @@ export interface ScoreboardResponse {
   problems: { problem_id: number; label: string }[];
   /** False when `rankings` holds only the viewer's own row, or nothing. */
   full_board: boolean;
+  /** The page's rows, in board order. */
   rankings: ScoreboardEntry[];
 }
 

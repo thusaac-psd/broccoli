@@ -113,6 +113,9 @@
 'ioi.subtask.fieldName' = '名称'
 'ioi.subtask.fieldMethod' = '计分方法'
 'ioi.subtask.fieldPoints' = '分值'
+'ioi.subtask.fieldDependsOn' = '依赖'
+'ioi.subtask.needs' = '需先通过 {names}'
+'ioi.subtask.needsDependency' = '需先通过依赖'
 'ioi.subtask.removeSubtask' = '移除子任务'
 'ioi.subtask.removeConfirm' = '确定要移除 "{name}" 吗？它已分配了 {count} 个测试点。'
 'ioi.subtask.removeConfirmEmpty' = '确定要移除 "{name}" 吗？'
@@ -245,6 +248,9 @@
 'ioi.config.task.scoreIgnored' = '测试点“{testCase}”带有 {score} 分，但没有子任务列出它，因此不计分。'
 'ioi.config.task.problemHasNoTestCases' = '本题没有测试点，无法评测。请在选手提交前添加测试点。'
 'ioi.config.task.nothingToScore' = '本题没有任何能得分的子任务：没有子任务既有分值、又含有计入其得分的测试点。请为子任务设置分值并加入本题的测试点，或为测试点设置分数。'
+'ioi.config.task.unknownPrerequisite' = '没有名为“{name}”的子任务。'
+'ioi.config.task.duplicatePrerequisite' = '依赖“{name}”重复。'
+'ioi.config.task.prerequisiteCycle' = '循环依赖：{cycle}。'
 
 # Judging refusals (a system error that stands)
 'ioi.apiError.NO_TEST_CASES' = '该题目没有测试点，无法评测。请联系比赛工作人员添加测试点。'
@@ -311,3 +317,5 @@
 'config.ioi.task.subtasks.max_score.unit' = '分'
 'config.ioi.task.subtasks.test_cases.title' = '测试点'
 'config.ioi.task.subtasks.test_cases.description' = '此子任务中测试点的标签'
+'config.ioi.task.subtasks.depends_on.title' = '依赖'
+'config.ioi.task.subtasks.depends_on.description' = '须先通过全部测试点的子任务'

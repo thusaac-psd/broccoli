@@ -32,6 +32,8 @@ pub struct RouteMetaData {
     pub access: RouteAccess,
     /// Whether every viewer of one class shares the route's answer.
     pub shared: Option<crate::manifest::SharedRead>,
+    /// The list the host pages out of the route's answer.
+    pub list: Option<crate::manifest::RouteList>,
 }
 
 pub struct PluginEntry {
@@ -143,6 +145,7 @@ impl PluginEntry {
                 };
                 let access = route.access().map_err(invalid)?;
                 let shared = route.shared().map_err(invalid)?;
+                let list = route.list().map_err(invalid)?;
                 // A second declaration of a route would silently replace the
                 // first one's handler and access, so it fails the load.
                 let method = route.method.to_uppercase();
@@ -158,6 +161,7 @@ impl PluginEntry {
                         handler: route.handler.clone(),
                         access,
                         shared,
+                        list,
                     },
                 );
             }

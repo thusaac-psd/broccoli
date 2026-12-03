@@ -468,16 +468,14 @@ async fn an_account_imported_without_its_password_signs_in_once_one_is_set() {
 
     let users = target.get_with_token(routes::USERS, &admin).await;
     assert_eq!(users.status, 200, "{}", users.text);
-    let dave = users
-        .body
+    let dave = users.body["data"]
         .as_array()
         .unwrap()
         .iter()
         .find(|u| u["username"] == "dave");
     let dave = dave.expect("dave is listed").clone();
     assert_eq!(dave["has_password"], false, "{dave}");
-    let admin_row = users
-        .body
+    let admin_row = users.body["data"]
         .as_array()
         .unwrap()
         .iter()

@@ -7,23 +7,32 @@ import {
   CardHeader,
   CardTitle,
   Skeleton,
+  useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
 import { AlertCircle, Inbox } from 'lucide-react';
 import { useState } from 'react';
+import { useSearchParams } from 'react-router';
 
 import { PageLayout } from '@/components/PageLayout';
 import { Unauthorized } from '@/components/Unauthorized';
+import { DlqBulkBar } from '@/features/dlq/components/DlqBulkBar';
+import { DlqFilterBar } from '@/features/dlq/components/DlqFilterBar';
 import { DlqMessageDetailDialog } from '@/features/dlq/components/DlqMessageDetailDialog';
 import { DlqMessageList } from '@/features/dlq/components/DlqMessageList';
 import { DlqStatsSummary } from '@/features/dlq/components/DlqStatsSummary';
+import {
+  dlqApiFilter,
+  type DlqFilterState,
+  picksAllMatching,
+  readDlqFilter,
+  writeDlqFilter,
+} from '@/features/dlq/filter';
+import { type DlqSelection, useDlqBulk } from '@/features/dlq/hooks/useDlqBulk';
 import { useDlqList } from '@/features/dlq/hooks/useDlqList';
 import { useDlqStats } from '@/features/dlq/hooks/useDlqStats';
-import type { DlqResolvedFilter } from '@/features/dlq/types';
 import { pageTitle, type RouteHandle } from '@/lib/route-title';
 
 const PER_PAGE = 25;
-
-const FILTER_OPTIONS: DlqResolvedFilter[] = ['unresolved', 'all', 'resolved'];
 
 const STAT_SKELETONS = ['unresolved', 'resolved', 'op', 'stuck'];
 const ROW_SKELETONS = ['s1', 's2', 's3', 's4', 's5'];
@@ -34,10 +43,32 @@ export default function AdminDlqPage() {
   const { t } = useTranslation();
   const { user } = useAuth();
 
-  const [page, setPage] = useState(1);
-  const [resolvedFilter, setResolvedFilter] =
-    useState<DlqResolvedFilter>('unresolved');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const filterState = readDlqFilter(searchParams);
+  const page = Math.max(1, Number(searchParams.get('page')) || 1);
+  const filter = dlqApiFilter(filterState);
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [picked, setPicked] = useState<ReadonlySet<number>>(() => new Set());
+  const [allMatching, setAllMatching] = useState(false);
+  const bulk = useDlqBulk();
+  const [confirm, confirmDialog] = useConfirmDialog();
+
+  const clearPicked = () => {
+    setPicked(new Set());
+    setAllMatching(false);
+  };
+  const setFilter = (next: DlqFilterState) => {
+    const params = writeDlqFilter(searchParams, next);
+    params.delete('page');
+    setSearchParams(params, { replace: true });
+    clearPicked();
+  };
+  const setPage = (next: number) => {
+    const params = new URLSearchParams(searchParams);
+    if (next <= 1) params.delete('page');
+    else params.set('page', String(next));
+    setSearchParams(params);
+  };
 
   // Gate the polling queries on the same permission as the render guard below.
   // React runs these hooks before the early Unauthorized return, so without
@@ -47,9 +78,60 @@ export default function AdminDlqPage() {
   const list = useDlqList({
     page,
     perPage: PER_PAGE,
-    resolvedFilter,
+    filter,
     enabled: canManageDlq,
   });
+  const pageIds = list.data?.data.map((m) => m.id) ?? [];
+  const pageFullyPicked =
+    pageIds.length > 0 && pageIds.every((id) => picked.has(id));
+  const matchingCount = list.data?.pagination.total ?? 0;
+  const selection: DlqSelection = allMatching
+    ? { kind: 'filter', filter }
+    : { kind: 'ids', ids: [...picked] };
+  const togglePicked = (id: number) => {
+    setAllMatching(false);
+    setPicked((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+  const togglePage = () => {
+    setAllMatching(false);
+    setPicked((prev) => {
+      const next = new Set(prev);
+      if (pageIds.every((id) => next.has(id))) {
+        for (const id of pageIds) next.delete(id);
+      } else {
+        for (const id of pageIds) next.add(id);
+      }
+      return next;
+    });
+  };
+  const act = (action: 'retry' | 'resolve') => {
+    const count = allMatching ? matchingCount : picked.size;
+    confirm({
+      title:
+        action === 'retry'
+          ? t('dlq.bulk.retryConfirmTitle', { count })
+          : t('dlq.bulk.resolveConfirmTitle', { count }),
+      description:
+        action === 'retry'
+          ? t('dlq.bulk.retryConfirm')
+          : t('dlq.bulk.resolveConfirm'),
+      confirmLabel:
+        action === 'retry' ? t('dlq.bulk.retry') : t('dlq.bulk.resolve'),
+      // Resolving deletes the messages.
+      destructive: action === 'resolve',
+      onConfirm: async () => {
+        const done = await (action === 'retry'
+          ? bulk.retry(selection)
+          : bulk.resolve(selection));
+        if (done) clearPicked();
+      },
+    });
+  };
 
   if (!canManageDlq) {
     return <Unauthorized />;
@@ -82,26 +164,15 @@ export default function AdminDlqPage() {
       {stats.data && <DlqStatsSummary stats={stats.data} />}
 
       <Card className="mt-6">
-        <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <CardHeader className="space-y-3">
           <CardTitle className="text-base">{t('dlq.list.title')}</CardTitle>
-          <div className="flex gap-1 rounded-md border bg-muted/30 p-0.5 text-xs">
-            {FILTER_OPTIONS.map((opt) => (
-              <button
-                key={opt}
-                onClick={() => {
-                  setPage(1);
-                  setResolvedFilter(opt);
-                }}
-                className={`rounded px-3 py-1 transition-colors ${
-                  resolvedFilter === opt
-                    ? 'bg-background font-medium text-foreground shadow-sm'
-                    : 'text-muted-foreground hover:text-foreground'
-                }`}
-              >
-                {t(`dlq.filter.${opt}`)}
-              </button>
-            ))}
-          </div>
+          <DlqFilterBar
+            value={filterState}
+            errorCodes={Object.keys(
+              stats.data?.unresolved_by_error_code ?? {},
+            ).sort()}
+            onChange={setFilter}
+          />
         </CardHeader>
         <CardContent>
           {list.error && (
@@ -119,15 +190,33 @@ export default function AdminDlqPage() {
             </div>
           )}
 
+          <DlqBulkBar
+            pickedCount={picked.size}
+            allMatching={allMatching}
+            matchingCount={matchingCount}
+            pageFullyPicked={pageFullyPicked}
+            canPickAllMatching={picksAllMatching(filter)}
+            pending={bulk.pending}
+            onPickAllMatching={() => setAllMatching(true)}
+            onClear={clearPicked}
+            onRetry={() => act('retry')}
+            onResolve={() => act('resolve')}
+          />
+
           {list.data && (
             <DlqMessageList
               data={list.data}
               onSelect={setSelectedId}
               onPageChange={setPage}
+              picked={picked}
+              onTogglePicked={togglePicked}
+              onTogglePage={togglePage}
             />
           )}
         </CardContent>
       </Card>
+
+      {confirmDialog}
 
       <DlqMessageDetailDialog
         messageId={selectedId}

@@ -38,8 +38,13 @@ export function PluginCard({
   onToggle,
   onReload,
   onClick,
+  selected,
+  onSelectedChange,
 }: {
   plugin: PluginDetail;
+  /** Whether the plugin is picked for a bulk action; no checkbox when unset. */
+  selected?: boolean;
+  onSelectedChange?: (selected: boolean) => void;
   toggling: boolean;
   reloading?: boolean;
   onToggle: (plugin: PluginDetail, enable: boolean) => void;
@@ -65,11 +70,21 @@ export function PluginCard({
   return (
     <>
       <Card
-        className={`flex flex-col${onClick ? ' cursor-pointer hover:bg-muted/50' : ''}`}
+        className={`flex flex-col${onClick ? ' cursor-pointer hover:bg-muted/50' : ''}${selected ? ' border-primary/50 bg-primary/5' : ''}`}
         onClick={() => onClick?.(plugin)}
       >
         <CardHeader>
           <CardTitle className="text-base flex items-center gap-2">
+            {onSelectedChange && (
+              <input
+                type="checkbox"
+                aria-label={t('table.selectRow', { name })}
+                checked={selected ?? false}
+                onClick={(e) => e.stopPropagation()}
+                onChange={(e) => onSelectedChange(e.currentTarget.checked)}
+                className="h-4 w-4 shrink-0 cursor-pointer rounded border-muted-foreground/40 accent-primary"
+              />
+            )}
             <span className="truncate">{name}</span>
           </CardTitle>
           <CardDescription className="text-xs font-mono">
