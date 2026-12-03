@@ -1,51 +1,102 @@
 import type { ContestSummary } from '@broccoli/web-sdk/contest';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { Badge, Timestamp } from '@broccoli/web-sdk/ui';
-import { CalendarDays, ChevronRight, Trophy } from 'lucide-react';
-import { useNavigate } from 'react-router';
+import { Badge, Input, PaginatedList, Timestamp } from '@broccoli/web-sdk/ui';
+import { Search } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Link } from 'react-router';
 
 import { getContestStatus } from '@/features/contest/utils/status';
 
-export function ContestSelector({ contests }: { contests: ContestSummary[] }) {
+const SEARCH_DELAY_MS = 300;
+
+export function ContestSelector({
+  contests,
+  pagination,
+  onPageChange,
+  search,
+  onSearchChange,
+  loading,
+}: {
+  contests: ContestSummary[];
+  pagination: {
+    page: number;
+    per_page: number;
+    total: number;
+    total_pages: number;
+  };
+  onPageChange: (page: number) => void;
+  search: string;
+  onSearchChange: (search: string) => void;
+  loading: boolean;
+}) {
   const { t } = useTranslation();
-  const navigate = useNavigate();
+  const [draft, setDraft] = useState(search);
+
+  // Searches once typing pauses, not on every key.
+  useEffect(() => {
+    if (draft.trim() === search) return;
+    const timer = setTimeout(
+      () => onSearchChange(draft.trim()),
+      SEARCH_DELAY_MS,
+    );
+    return () => clearTimeout(timer);
+  }, [draft, search, onSearchChange]);
 
   return (
-    <div>
-      <h2 className="text-lg font-semibold mb-3">
-        {t('homepage.selectContest')}
-      </h2>
-      <p className="text-sm text-muted-foreground mb-4">
-        {t('homepage.selectContestDesc')}
-      </p>
-      <div className="space-y-2">
-        {contests.map((contest) => {
-          const { label, variant } = getContestStatus(contest, t);
-          return (
-            <button
-              key={contest.id}
-              onClick={() => navigate(`/contests/${contest.id}`)}
-              className="group flex w-full items-center gap-4 rounded-lg border p-4 text-left transition-colors hover:bg-muted/50"
-            >
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary/10">
-                <Trophy className="h-5 w-5 text-primary" />
-              </div>
-              <div className="flex-1 min-w-0">
-                <div className="font-medium">{contest.title}</div>
-                <div className="text-xs text-muted-foreground mt-0.5 flex items-center gap-1.5">
-                  <CalendarDays className="h-3 w-3" />
-                  <Timestamp value={contest.start_time} /> —{' '}
-                  <Timestamp value={contest.end_time} />
-                </div>
-              </div>
-              <Badge variant={variant} className="shrink-0">
-                {label}
-              </Badge>
-              <ChevronRight className="h-4 w-4 text-muted-foreground group-hover:text-primary transition-colors shrink-0" />
-            </button>
-          );
-        })}
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="text-lg font-semibold">{t('homepage.selectContest')}</h2>
+        <div className="relative w-full sm:w-64">
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            type="search"
+            value={draft}
+            onChange={(event) => setDraft(event.target.value)}
+            placeholder={t('contests.searchPlaceholder')}
+            aria-label={t('contests.searchPlaceholder')}
+            className="pl-8"
+          />
+        </div>
       </div>
+      {contests.length === 0 ? (
+        <p className="py-6 text-center text-sm text-muted-foreground">
+          {t('table.noResults')}
+        </p>
+      ) : (
+        <PaginatedList
+          items={contests}
+          pagination={pagination}
+          onPageChange={onPageChange}
+          loading={loading}
+        >
+          {(rows) => (
+            <ul className="divide-y rounded-md border">
+              {rows.map((contest) => {
+                const { label, variant } = getContestStatus(contest, t);
+                return (
+                  <li key={contest.id}>
+                    <Link
+                      to={`/contests/${contest.id}`}
+                      className="flex flex-wrap items-center gap-x-3 gap-y-0.5 px-3 py-2 text-sm transition-colors hover:bg-muted/50"
+                    >
+                      <span className="min-w-0 flex-1 truncate font-medium">
+                        {contest.title}
+                      </span>
+                      <span className="text-xs text-muted-foreground tabular-nums">
+                        <Timestamp value={contest.start_time} /> –{' '}
+                        <Timestamp value={contest.end_time} />
+                      </span>
+                      <Badge variant={variant} className="shrink-0">
+                        {label}
+                      </Badge>
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </PaginatedList>
+      )}
     </div>
   );
 }
