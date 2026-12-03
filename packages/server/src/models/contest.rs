@@ -76,6 +76,10 @@ pub struct ContestListQuery {
     pub sort_by: Option<String>,
     #[param(example = "asc")]
     pub sort_order: Option<String>,
+    /// Only contests in this phase now: `unactivated`, `upcoming`,
+    /// `running`, `ended` or `deactivated`.
+    #[param(example = "running")]
+    pub phase: Option<String>,
 }
 
 #[derive(Serialize, utoipa::ToSchema)]
@@ -279,6 +283,20 @@ pub fn validate_reorder_contest_problems(
 pub struct BulkDeleteContestProblemsRequest {
     #[schema(example = json!([5, 7, 9]))]
     pub problem_ids: Vec<i32>,
+}
+
+/// The problems to add to a contest, in the order to add them.
+#[derive(Deserialize, utoipa::ToSchema)]
+pub struct BulkAddContestProblemsRequest {
+    #[schema(example = json!([5, 7, 9]))]
+    pub problem_ids: Vec<i32>,
+}
+
+/// The contests a bulk action acts on.
+#[derive(Deserialize, utoipa::ToSchema)]
+pub struct BulkContestsRequest {
+    #[schema(example = json!([3, 4]))]
+    pub contest_ids: Vec<i32>,
 }
 
 #[derive(Serialize, utoipa::ToSchema)]
