@@ -1,4 +1,5 @@
 import { PLUGIN_OUTAGE_POLL_MS } from '../hooks/poll.ts';
+import { livePace } from '../live/pace.ts';
 import type { PluginOutage } from '../submission/types.ts';
 import type { ContestPhase } from './types.ts';
 
@@ -117,15 +118,22 @@ export function contestPollPace(
  * The pace of a contest plugin's board: while the board may still change
  * (`live`, as the plugin answers it), at most the seat's `liveBoardPollMs`;
  * and always when the contest's phase or outage turns over
- * (`contestPollPace`). `contest` is absent until the contest loads.
+ * (`contestPollPace`). `contest` is absent until the contest loads. A board
+ * that hears of its changes live (`heard`, from `useLiveTopic`) asks only
+ * `LIVE_POLL_FACTOR` times as seldom while it may change, to catch what an
+ * event missed.
  */
 export function liveBoardPace(
   contest: Parameters<typeof contestPollPace>[0] | null | undefined,
   live: boolean,
   nowMs: number,
   seat: SeatPace = SEAT_PACE,
+  heard = false,
 ): number | false {
   const pace = contest ? contestPollPace(contest, nowMs, seat) : false;
   if (!live) return pace;
-  return Math.min(seat.liveBoardPollMs, pace === false ? Infinity : pace);
+  return Math.min(
+    livePace(heard, seat.liveBoardPollMs),
+    pace === false ? Infinity : pace,
+  );
 }

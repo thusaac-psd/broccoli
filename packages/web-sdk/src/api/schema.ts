@@ -247,6 +247,30 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/admin/settings/live-updates': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Whether live updates are on
+     * @description Requires `system:admin`.
+     */
+    get: operations['getLiveUpdates'];
+    /**
+     * Turn live updates on or off
+     * @description Requires `system:admin`. Turns live updates on or off for every server at once, with no restart; off on a fresh install. While on, contest pages hear of changes over `GET /contests/{id}/events` and poll only at a slow safety pace; turning them off ends every open stream within seconds, and pages go back to polling.
+     */
+    put: operations['setLiveUpdates'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/admin/settings/registration': {
     parameters: {
       query?: never;
@@ -1305,6 +1329,26 @@ export interface paths {
     post?: never;
     /** Delete config for a namespace on a contest */
     delete: operations['deleteContestConfig'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/contests/{id}/events': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Hear when a contest page's data changes
+     * @description A `text/event-stream` that tells a contest page when what it shows has changed, so it reads it again then instead of polling. It opens with `ready` (`{reset}`: read everything again when true), then sends `change` events (`{topic, subject?}`, with an `id` to send back as `Last-Event-ID` on reconnect), `reset` (read everything again), and ends with `reauth` when the access token expires (reconnect with a fresh one) or `off` when an admin turns live updates off. An event carries no content: the page reads the change through the route that shows it. A comment is sent every 15 seconds while idle. 503 LIVE_UPDATES_OFF while live updates are off: poll, and try again after `Retry-After`.
+     */
+    get: operations['streamContestEvents'];
+    put?: never;
+    post?: never;
+    delete?: never;
     options?: never;
     head?: never;
     patch?: never;
@@ -5342,6 +5386,10 @@ export interface components {
        */
       total_pages?: number | null;
     };
+    /** @description Whether live updates are on, fleet-wide. */
+    LiveUpdatesStatus: {
+      on: boolean;
+    };
     LoginRequest: {
       /** @example s3cure_P@ss! */
       password: string;
@@ -8371,6 +8419,95 @@ export interface operations {
       };
       /** @description The plugin has no uploaded version, it changed through another replica meanwhile, or this replica would do something other than `expect` (CONFLICT); or the bundled copy is a language pack for a locale another enabled language pack provides (LANGUAGE_PACK_TAKEN) */
       409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  getLiveUpdates: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Whether live updates are on */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['LiveUpdatesStatus'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  setLiveUpdates: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['LiveUpdatesStatus'];
+      };
+    };
+    responses: {
+      /** @description Whether live updates are on now */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['LiveUpdatesStatus'];
+        };
+      };
+      /** @description Validation error (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
         headers: {
           [name: string]: unknown;
         };
@@ -11550,6 +11687,59 @@ export interface operations {
       };
       /** @description Config not found (NOT_FOUND) */
       404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  streamContestEvents: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description The id of the last event the page heard, to replay what it missed */
+        'Last-Event-ID'?: string | null;
+      };
+      path: {
+        /** @description Contest ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The event stream */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'text/event-stream': string;
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Live updates are off (LIVE_UPDATES_OFF), or this server cannot read their stream right now (QUEUE_UNAVAILABLE); carries Retry-After */
+      503: {
         headers: {
           [name: string]: unknown;
         };

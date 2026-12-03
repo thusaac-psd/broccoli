@@ -26,7 +26,8 @@ const WAIT_MARK: &str = "statement_counts:wait";
 /// being judged, by how their normalized text starts: the claim fiber's
 /// judgement and code-run claims, the recovery scans that reclaim and retry
 /// work, the scan for final rejudges that replace a submission's result,
-/// this server's replica heartbeat, and transaction control. They run
+/// this server's replica heartbeat, the reread of the live updates switch,
+/// and transaction control. They run
 /// at a rate set by time, so they are
 /// no part of what a case or a poll costs. The platform clock's sample
 /// (`common::clock::SAMPLE_QUERY`, on a connection of its own) is one such
@@ -36,6 +37,7 @@ const PERIODIC: &[&str] = &[
     "SELECT u.id, u.submission_id, u.is_current, u.dispatch_retries",
     "SELECT j.id FROM submission_judgement j JOIN submission s",
     "UPDATE plugin_replica SET heartbeat_at",
+    "SELECT \"platform_setting\".\"live_updates\" FROM",
     "BEGIN",
     "COMMIT",
     "ROLLBACK",
