@@ -11,7 +11,7 @@ test('the operations page says no worker takes work, counts the waiting backlog 
   const tile = (label: string) =>
     page
       .getByText(label, { exact: true })
-      .locator('xpath=../following-sibling::p[1]');
+      .locator('xpath=following-sibling::p[1]');
   await expect(tile('Workers taking work')).toHaveText('0');
   await expect(tile('Waiting')).toHaveText('3');
   await page.getByRole('tab', { name: /Workers/ }).click();

@@ -35,45 +35,31 @@ export function OpsStatus({
     return (
       <section
         role="status"
-        className="flex items-center gap-3 rounded-lg border border-emerald-600/30 bg-emerald-50 px-4 py-3 dark:bg-emerald-950/30"
+        className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm"
       >
         <CheckCircle2
-          className="h-6 w-6 shrink-0 text-emerald-600 dark:text-emerald-400"
+          className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400"
           aria-hidden
         />
-        <div>
-          <p className="font-semibold text-emerald-900 dark:text-emerald-100">
-            {t('ops.status.clear')}
-          </p>
-          <p className="text-sm text-emerald-900/80 dark:text-emerald-100/80">
-            {t('ops.status.clearHint')}
-          </p>
-        </div>
+        <span className="font-medium">{t('ops.status.clear')}</span>
+        <span className="text-muted-foreground">
+          {t('ops.status.clearHint')}
+        </span>
       </section>
     );
   }
 
-  const critical = alerts.some((a) => a.severity === 'critical');
   return (
     <section
       aria-label={t('ops.status.attention', { count: alerts.length })}
-      className={`overflow-hidden rounded-lg border ${
-        critical ? 'border-destructive/50' : 'border-amber-500/50'
-      }`}
+      className="space-y-2"
     >
       {/* Only the headline is announced: the list's figures change every
           refresh and would keep a screen reader talking. */}
-      <h2
-        role="status"
-        className={`px-4 py-2 text-sm font-semibold ${
-          critical
-            ? 'bg-destructive text-destructive-foreground'
-            : 'bg-amber-100 text-amber-950 dark:bg-amber-900/60 dark:text-amber-50'
-        }`}
-      >
+      <h2 role="status" className="text-sm font-semibold">
         {t('ops.status.attention', { count: alerts.length })}
       </h2>
-      <ul className="divide-y">
+      <ul className="divide-y overflow-hidden rounded-lg border bg-card">
         {alerts.map((alert) => {
           const presented = alertPresentation(alert.kind);
           const { title, hint } = presented;
@@ -91,10 +77,12 @@ export function OpsStatus({
           return (
             <li
               key={alert.kind}
-              className="flex flex-wrap items-start gap-x-3 gap-y-2 bg-card px-4 py-3"
+              className={`flex flex-wrap items-center gap-x-3 gap-y-2 border-l-2 px-4 py-2.5 ${
+                isCritical ? 'border-l-destructive' : 'border-l-amber-500'
+              }`}
             >
               <Icon
-                className={`mt-0.5 h-5 w-5 shrink-0 ${
+                className={`h-4 w-4 shrink-0 ${
                   isCritical
                     ? 'text-destructive'
                     : 'text-amber-600 dark:text-amber-400'
@@ -104,16 +92,16 @@ export function OpsStatus({
                 )}
               />
               <div className="min-w-0 flex-1">
-                <p className="font-medium">{t(title, params)}</p>
-                <p className="text-sm text-muted-foreground">
+                <p className="text-sm font-medium">{t(title, params)}</p>
+                <p className="text-xs text-muted-foreground">
                   {t(hint, params)}
                 </p>
               </div>
               {action && (
-                <div className="w-full pl-8 sm:w-auto sm:pl-0">
+                <div className="w-full pl-7 sm:w-auto sm:pl-0">
                   {'tab' in action ? (
                     <Button
-                      variant="outline"
+                      variant="ghost"
                       size="sm"
                       onClick={() => onOpenTab(action.tab)}
                     >
@@ -121,7 +109,7 @@ export function OpsStatus({
                       <ArrowRight className="ml-1 h-3.5 w-3.5" aria-hidden />
                     </Button>
                   ) : (
-                    <Button variant="outline" size="sm" asChild>
+                    <Button variant="ghost" size="sm" asChild>
                       <Link to={action.to}>
                         {t(action.label)}
                         <ArrowRight className="ml-1 h-3.5 w-3.5" aria-hidden />

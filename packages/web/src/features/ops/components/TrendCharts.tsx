@@ -1,153 +1,302 @@
-import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { Timestamp } from '@broccoli/web-sdk/ui';
-import { useState } from 'react';
+import { useFormat, useTranslation } from '@broccoli/web-sdk/i18n';
+import type { ReactNode } from 'react';
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Line,
+  LineChart,
+  ReferenceLine,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
 
 import type { TrendMinute } from '@/features/system/types';
 
 import { SLOW_WARNING_SECS } from '../thresholds';
 import { useDuration } from '../use-duration';
 
-// Two series that read apart for every kind of color vision, in light and
-// dark: a blue and an orange.
-const SUBMITTED = '#2563eb';
-const JUDGED = '#ea580c';
+// Two series that read apart for every kind of color vision: a blue and an
+// orange, each step checked against the light and the dark card. The
+// variables are set on the section, per theme.
+const SERIES_VARS =
+  '[--ops-a:#2563eb] [--ops-b:#ea580c] dark:[--ops-a:#3b82f6] dark:[--ops-b:#ea580c]';
+const SUBMITTED = 'var(--ops-a)';
+const JUDGED = 'var(--ops-b)';
+const ERRORS = 'var(--color-destructive)';
+const WARNING = '#d97706';
+const GRID = 'var(--color-border)';
+const INK = 'var(--color-muted-foreground)';
 
-const W = 600;
-const H = 140;
+const AXIS = {
+  stroke: GRID,
+  tick: { fill: INK, fontSize: 11 },
+  tickLine: false,
+} as const;
 
-interface Series {
-  name: string;
-  color: string;
-  values: (number | null)[];
+interface Point {
+  at: number;
+  submitted: number;
+  judged: number;
+  latency: number | null;
+  errors: number;
 }
 
-/** The last hour, minute by minute: arrivals against verdicts, and how
- * long verdicts took. */
+/** The last hour, minute by minute: arrivals against verdicts, how long
+ * verdicts took, and the system errors among them. */
 export function TrendCharts({ trend }: { trend: readonly TrendMinute[] }) {
   const { t } = useTranslation();
+  const format = useFormat();
   const duration = useDuration();
   const empty = trend.every((m) => m.submitted === 0 && m.judged === 0);
+  const points: Point[] = trend.map((m) => ({
+    at: new Date(m.minute).getTime(),
+    submitted: m.submitted,
+    judged: m.judged,
+    latency: m.latency_p95_secs ?? null,
+    errors: m.system_errors,
+  }));
+  const time = (v: number) => format.time(v);
+  const xAxis = (
+    <XAxis
+      dataKey="at"
+      type="number"
+      scale="time"
+      domain={['dataMin', 'dataMax']}
+      tickFormatter={time}
+      minTickGap={48}
+      {...AXIS}
+    />
+  );
+  const latencyTicks = niceDurationTicks(
+    Math.max(SLOW_WARNING_SECS * 1.25, ...points.map((p) => p.latency ?? 0)),
+  );
+  const shortDuration = (v: number) =>
+    v === 0
+      ? '0'
+      : v >= 60 && v % 60 === 0
+        ? t('ops.chart.minutesShort', { n: v / 60 })
+        : t('ops.chart.secondsShort', { n: v });
 
-  return (
-    <section className="rounded-lg border bg-card p-4">
-      <h2 className="text-sm font-semibold">{t('ops.chart.title')}</h2>
-      {empty ? (
+  if (empty) {
+    return (
+      <section className="rounded-lg border bg-card p-4">
+        <h2 className="text-sm font-semibold">{t('ops.chart.title')}</h2>
         <p className="mt-3 text-sm text-muted-foreground">
           {t('ops.chart.empty')}
         </p>
-      ) : (
-        <div className="mt-3 grid gap-6 lg:grid-cols-2">
-          <LineChart
-            title={t('ops.chart.flow')}
-            trend={trend}
-            series={[
-              {
-                name: t('ops.chart.submitted'),
-                color: SUBMITTED,
-                values: trend.map((m) => m.submitted),
-              },
-              {
-                name: t('ops.chart.judged'),
-                color: JUDGED,
-                values: trend.map((m) => m.judged),
-              },
-            ]}
-            format={(v) => String(v)}
+      </section>
+    );
+  }
+
+  return (
+    <section className={`space-y-4 ${SERIES_VARS}`}>
+      <h2 className="text-sm font-semibold">{t('ops.chart.title')}</h2>
+      <ChartCard
+        title={t('ops.chart.flow')}
+        legend={[
+          { name: t('ops.chart.submitted'), color: SUBMITTED },
+          { name: t('ops.chart.judged'), color: JUDGED },
+        ]}
+        summary={summarize(t, [
+          [t('ops.chart.submitted'), points.map((p) => p.submitted), String],
+          [t('ops.chart.judged'), points.map((p) => p.judged), String],
+        ])}
+        height="h-56"
+      >
+        <LineChart data={points} margin={{ top: 8, right: 8, left: -8 }}>
+          <CartesianGrid stroke={GRID} vertical={false} />
+          {xAxis}
+          <YAxis allowDecimals={false} width={44} {...AXIS} axisLine={false} />
+          <Tooltip
+            cursor={{ stroke: INK, strokeDasharray: '3 3' }}
+            content={({ active, payload, label }) =>
+              active && payload?.length ? (
+                <TooltipCard title={time(Number(label))}>
+                  <TooltipRow
+                    color={SUBMITTED}
+                    name={t('ops.chart.submitted')}
+                    value={String(payload[0]?.payload.submitted ?? 0)}
+                  />
+                  <TooltipRow
+                    color={JUDGED}
+                    name={t('ops.chart.judged')}
+                    value={String(payload[0]?.payload.judged ?? 0)}
+                  />
+                  {(payload[0]?.payload.errors ?? 0) > 0 && (
+                    <p className="mt-1 text-destructive">
+                      {t('ops.chart.systemErrors', {
+                        count: payload[0]?.payload.errors ?? 0,
+                      })}
+                    </p>
+                  )}
+                </TooltipCard>
+              ) : null
+            }
           />
-          <LineChart
-            title={t('ops.chart.latency')}
-            trend={trend}
-            series={[
-              {
-                name: t('ops.chart.latency'),
-                color: SUBMITTED,
-                values: trend.map((m) => m.latency_p95_secs ?? null),
-              },
-            ]}
-            threshold={{
-              value: SLOW_WARNING_SECS,
-              label: t('ops.chart.threshold', {
-                duration: duration(SLOW_WARNING_SECS),
-              }),
-            }}
-            format={(v) => duration(v)}
-            missing={t('ops.chart.noVerdicts')}
+          <Line
+            dataKey="submitted"
+            name={t('ops.chart.submitted')}
+            stroke={SUBMITTED}
+            strokeWidth={2}
+            dot={false}
+            activeDot={{ r: 4, strokeWidth: 2, stroke: 'var(--color-card)' }}
+            isAnimationActive={false}
           />
-        </div>
-      )}
+          <Line
+            dataKey="judged"
+            name={t('ops.chart.judged')}
+            stroke={JUDGED}
+            strokeWidth={2}
+            dot={false}
+            activeDot={{ r: 4, strokeWidth: 2, stroke: 'var(--color-card)' }}
+            isAnimationActive={false}
+          />
+        </LineChart>
+      </ChartCard>
+      <div className="grid gap-4 lg:grid-cols-2">
+        <ChartCard
+          title={t('ops.chart.latency')}
+          summary={summarize(t, [
+            [
+              t('ops.chart.latency'),
+              points.map((p) => p.latency),
+              duration,
+              t('ops.chart.noVerdicts'),
+            ],
+          ])}
+        >
+          <LineChart data={points} margin={{ top: 8, right: 8, left: -8 }}>
+            <CartesianGrid stroke={GRID} vertical={false} />
+            {xAxis}
+            <YAxis
+              width={52}
+              domain={[0, latencyTicks.at(-1) ?? 60]}
+              ticks={latencyTicks}
+              tickFormatter={shortDuration}
+              {...AXIS}
+              axisLine={false}
+            />
+            <ReferenceLine
+              y={SLOW_WARNING_SECS}
+              stroke={WARNING}
+              strokeDasharray="4 4"
+              label={{
+                value: t('ops.chart.threshold', {
+                  duration: duration(SLOW_WARNING_SECS),
+                }),
+                position: 'insideBottomRight',
+                fill: WARNING,
+                fontSize: 11,
+              }}
+            />
+            <Tooltip
+              cursor={{ stroke: INK, strokeDasharray: '3 3' }}
+              content={({ active, payload, label }) => {
+                if (!active || !payload?.length) return null;
+                const v = payload[0]?.payload.latency as number | null;
+                return (
+                  <TooltipCard title={time(Number(label))}>
+                    <TooltipRow
+                      color={SUBMITTED}
+                      name={t('ops.chart.p95')}
+                      value={
+                        v == null ? t('ops.chart.noVerdicts') : duration(v)
+                      }
+                    />
+                  </TooltipCard>
+                );
+              }}
+            />
+            <Line
+              dataKey="latency"
+              stroke={SUBMITTED}
+              strokeWidth={2}
+              dot={false}
+              activeDot={{ r: 4, strokeWidth: 2, stroke: 'var(--color-card)' }}
+              isAnimationActive={false}
+            />
+          </LineChart>
+        </ChartCard>
+        <ChartCard
+          title={t('ops.chart.errors')}
+          summary={summarize(t, [
+            [t('ops.chart.errors'), points.map((p) => p.errors), String],
+          ])}
+        >
+          <BarChart data={points} margin={{ top: 8, right: 8, left: -8 }}>
+            <CartesianGrid stroke={GRID} vertical={false} />
+            <XAxis
+              dataKey="at"
+              tickFormatter={time}
+              minTickGap={48}
+              {...AXIS}
+            />
+            <YAxis
+              allowDecimals={false}
+              width={44}
+              {...AXIS}
+              axisLine={false}
+            />
+            <Tooltip
+              cursor={{ fill: 'var(--color-muted)', opacity: 0.6 }}
+              content={({ active, payload, label }) =>
+                active && payload?.length ? (
+                  <TooltipCard title={time(Number(label))}>
+                    <TooltipRow
+                      color={ERRORS}
+                      name={t('ops.tab.errors')}
+                      value={String(payload[0]?.payload.errors ?? 0)}
+                    />
+                  </TooltipCard>
+                ) : null
+              }
+            />
+            <Bar
+              dataKey="errors"
+              fill={ERRORS}
+              radius={[2, 2, 0, 0]}
+              isAnimationActive={false}
+            />
+          </BarChart>
+        </ChartCard>
+      </div>
     </section>
   );
 }
 
-function LineChart({
+/** Up to five ticks from zero on a round step (seconds, then minutes), so a
+ * label stays short: "30 s", "2 min". */
+function niceDurationTicks(max: number): number[] {
+  const steps = [10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600];
+  const step = steps.find((s) => max / s <= 4) ?? 3600;
+  const top = Math.ceil(max / step) * step;
+  return Array.from({ length: top / step + 1 }, (_, i) => i * step);
+}
+
+function ChartCard({
   title,
-  trend,
-  series,
-  threshold,
-  format,
-  missing,
+  legend,
+  summary,
+  height = 'h-44',
+  children,
 }: {
   title: string;
-  trend: readonly TrendMinute[];
-  series: Series[];
-  threshold?: { value: number; label: string };
-  format: (v: number) => string;
-  missing?: string;
+  legend?: { name: string; color: string }[];
+  summary: string;
+  height?: string;
+  children: ReactNode;
 }) {
-  const { t } = useTranslation();
-  const [hover, setHover] = useState<number | null>(null);
-  const n = trend.length;
-  const max = Math.max(
-    1,
-    threshold ? threshold.value * 1.2 : 0,
-    ...series.flatMap((s) => s.values.filter((v): v is number => v !== null)),
-  );
-  const x = (i: number) => (n <= 1 ? 0 : (i / (n - 1)) * W);
-  const y = (v: number) => H - (v / max) * (H - 8) - 2;
-
-  const path = (values: (number | null)[]) => {
-    let d = '';
-    let pen = false;
-    values.forEach((v, i) => {
-      if (v === null) {
-        pen = false;
-        return;
-      }
-      d += `${pen ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`;
-      pen = true;
-    });
-    return d;
-  };
-
-  const point = hover === null ? null : trend[hover];
-  // What the chart shows, for who cannot see it: each line's latest minute
-  // and its peak.
-  const summary = series
-    .map((s) => {
-      const values = s.values.filter((v): v is number => v !== null);
-      const latest = s.values.at(-1);
-      return t('ops.chart.summary', {
-        series: s.name,
-        latest:
-          latest === null || latest === undefined
-            ? (missing ?? '–')
-            : format(latest),
-        peak: values.length > 0 ? format(Math.max(...values)) : '–',
-      });
-    })
-    .join(' ');
-  const hoverX = hover === null ? 0 : (x(hover) / W) * 100;
-
   return (
-    <figure>
+    <figure className="rounded-lg border bg-card p-4">
       <figcaption className="flex flex-wrap items-baseline justify-between gap-2">
-        <span className="text-xs font-medium text-muted-foreground">
-          {title}
-        </span>
-        {series.length > 1 && (
-          <span className="flex gap-3 text-xs text-muted-foreground">
-            {series.map((s) => (
-              <span key={s.name} className="flex items-center gap-1">
+        <span className="text-sm font-medium">{title}</span>
+        {legend && (
+          <span className="flex gap-4 text-xs text-muted-foreground">
+            {legend.map((s) => (
+              <span key={s.name} className="flex items-center gap-1.5">
                 <span
                   className="inline-block h-0.5 w-3 rounded"
                   style={{ backgroundColor: s.color }}
@@ -158,155 +307,76 @@ function LineChart({
             ))}
           </span>
         )}
+        <span className="sr-only">{summary}</span>
       </figcaption>
-      {/* Pointer (mouse, pen, touch) and the arrow keys walk the minutes;
-          the tooltip is then read out. */}
-      <div
-        className="relative mt-2 rounded focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
-        tabIndex={0}
-        role="group"
-        aria-label={`${title}. ${summary}`}
-        onPointerLeave={(e) => {
-          if (e.pointerType === 'mouse') setHover(null);
-        }}
-        onPointerMove={(e) => {
-          const rect = e.currentTarget.getBoundingClientRect();
-          const ratio = (e.clientX - rect.left) / rect.width;
-          setHover(Math.min(n - 1, Math.max(0, Math.round(ratio * (n - 1)))));
-        }}
-        onKeyDown={(e) => {
-          const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
-          if (step === undefined || n === 0) return;
-          e.preventDefault();
-          setHover((h) =>
-            Math.min(n - 1, Math.max(0, (h ?? (step > 0 ? -1 : n)) + step)),
-          );
-        }}
-        onBlur={() => setHover(null)}
-      >
-        <svg
-          viewBox={`0 0 ${W} ${H}`}
-          preserveAspectRatio="none"
-          className="h-36 w-full overflow-visible"
-          aria-hidden
-        >
-          {[0.25, 0.5, 0.75].map((f) => (
-            <line
-              key={f}
-              x1={0}
-              x2={W}
-              y1={H * f}
-              y2={H * f}
-              className="stroke-border"
-              strokeWidth={1}
-              vectorEffect="non-scaling-stroke"
-            />
-          ))}
-          <line
-            x1={0}
-            x2={W}
-            y1={H}
-            y2={H}
-            className="stroke-muted-foreground/40"
-            strokeWidth={1}
-            vectorEffect="non-scaling-stroke"
-          />
-          {threshold && (
-            <line
-              x1={0}
-              x2={W}
-              y1={y(threshold.value)}
-              y2={y(threshold.value)}
-              stroke="#d97706"
-              strokeDasharray="4 4"
-              strokeWidth={1}
-              vectorEffect="non-scaling-stroke"
-            />
-          )}
-          {series.map((s) => (
-            <path
-              key={s.name}
-              d={path(s.values)}
-              fill="none"
-              stroke={s.color}
-              strokeWidth={2}
-              strokeLinejoin="round"
-              strokeLinecap="round"
-              vectorEffect="non-scaling-stroke"
-            />
-          ))}
-          {hover !== null && (
-            <line
-              x1={x(hover)}
-              x2={x(hover)}
-              y1={0}
-              y2={H}
-              className="stroke-muted-foreground/60"
-              strokeWidth={1}
-              vectorEffect="non-scaling-stroke"
-            />
-          )}
-        </svg>
-        {threshold && (
-          <span
-            className="pointer-events-none absolute left-1 rounded bg-card px-1 text-[10px] text-amber-700 dark:text-amber-400"
-            style={{ top: `calc(${(y(threshold.value) / H) * 100}% - 14px)` }}
-          >
-            {threshold.label}
-          </span>
-        )}
-        <span className="pointer-events-none absolute left-0 top-0 text-[10px] tabular-nums text-muted-foreground">
-          {format(Math.round(max))}
-        </span>
-        {point && hover !== null && (
-          <div
-            role="status"
-            className="pointer-events-none absolute top-2 z-10 min-w-32 rounded-md border bg-popover px-2 py-1.5 text-xs shadow-md"
-            style={
-              hoverX > 60
-                ? { right: `${100 - hoverX}%`, marginRight: 8 }
-                : { left: `${hoverX}%`, marginLeft: 8 }
-            }
-          >
-            <Timestamp
-              value={point.minute}
-              format="time"
-              className="font-medium"
-            />
-            {series.map((s) => {
-              const v = s.values[hover];
-              return (
-                <div key={s.name} className="mt-0.5 flex items-center gap-1.5">
-                  {series.length > 1 && (
-                    <span
-                      className="inline-block h-2 w-2 rounded-full"
-                      style={{ backgroundColor: s.color }}
-                      aria-hidden
-                    />
-                  )}
-                  {series.length > 1 && (
-                    <span className="text-muted-foreground">{s.name}</span>
-                  )}
-                  <span className="ml-auto font-medium tabular-nums">
-                    {v === null || v === undefined ? missing : format(v)}
-                  </span>
-                </div>
-              );
-            })}
-            {point.system_errors > 0 && (
-              <div className="mt-0.5 text-destructive">
-                {t('ops.chart.systemErrors', { count: point.system_errors })}
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-      <div className="mt-1 flex justify-between text-[10px] text-muted-foreground">
-        {trend[0] && <Timestamp value={trend[0].minute} format="time" />}
-        {trend[n - 1] && (
-          <Timestamp value={trend[n - 1]!.minute} format="time" />
-        )}
+      <div className={`mt-3 ${height}`}>
+        <ResponsiveContainer width="100%" height="100%">
+          {children}
+        </ResponsiveContainer>
       </div>
     </figure>
   );
+}
+
+function TooltipCard({
+  title,
+  children,
+}: {
+  title: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className="min-w-36 rounded-md border bg-popover px-2.5 py-2 text-xs text-popover-foreground shadow-md">
+      <p className="mb-1 font-medium">{title}</p>
+      {children}
+    </div>
+  );
+}
+
+function TooltipRow({
+  color,
+  name,
+  value,
+}: {
+  color: string;
+  name: string;
+  value: string;
+}) {
+  return (
+    <div className="flex items-center gap-1.5 py-0.5">
+      <span
+        className="inline-block h-2 w-2 rounded-full"
+        style={{ backgroundColor: color }}
+        aria-hidden
+      />
+      <span className="text-muted-foreground">{name}</span>
+      <span className="ml-auto pl-3 font-medium tabular-nums">{value}</span>
+    </div>
+  );
+}
+
+type Translate = ReturnType<typeof useTranslation>['t'];
+
+/** What a chart shows, for who cannot see it: each series' latest minute
+ * and its peak. */
+function summarize(
+  t: Translate,
+  series: [
+    name: string,
+    values: (number | null)[],
+    format: (v: number) => string,
+    missing?: string,
+  ][],
+): string {
+  return series
+    .map(([name, values, format, missing]) => {
+      const known = values.filter((v): v is number => v !== null);
+      const latest = values.at(-1);
+      return t('ops.chart.summary', {
+        series: name,
+        latest: latest == null ? (missing ?? '–') : format(latest),
+        peak: known.length > 0 ? format(Math.max(...known)) : '–',
+      });
+    })
+    .join(' ');
 }
