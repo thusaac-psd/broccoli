@@ -450,9 +450,10 @@ ICPC and IOI) came to about 20 GB. A private board answers each signed-in
 contestant's poll with its own plugin call, so 5,000 contestants polling every
 30 seconds make about 170 board calls a second, and the ICPC and IOI pools grow
 to the calls in flight at once; a public board costs one computation per board
-per `max_age_ms` (2 seconds), shared by every viewer. Read the peak of
-`broccoli_plugin_wasm_memory_bytes`, summed over plugins, in a rehearsal and set
-the budget above it. The operator runbook's "Sizing server memory" section says
+per `max_age_ms` (2 seconds), shared by every viewer. Estimated from resident memory minus the native heap, the two cases above need
+budgets of about 5 to 6 GiB and about 16 GiB; these are estimates, so read the
+peak of `broccoli_plugin_wasm_memory_bytes`, summed over plugins, under load in
+a rehearsal and set the budget above it. The operator runbook's "Sizing server memory" section says
 how to set it.
 
 ## Login

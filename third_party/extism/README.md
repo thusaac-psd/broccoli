@@ -95,7 +95,10 @@ holds: every memory's initial size plus each growth, the kernel's included.
 store gets its limiter right after it is created, before `relink` instantiates
 the kernel, both when the plugin is built and when `reset_store` replaces the
 store; the published crate installs it after, so the kernel's initial memory
-never passes through it. It is the size the limiter granted, not resident pages:
+never passes through it. The kernel's 16 pages (1 MiB) are therefore charged
+against the memory limit too, until the store's first instantiation of the guest
+resets the limiter's allowance: the guest's initial memory must fit in the
+maximum less 1 MiB. It is the size the limiter granted, not resident pages:
 memory a guest grew into but never touched counts in full. Linear memory never
 shrinks and every memory lives as long as its store, so the count only rises
 until the store is replaced, which starts a fresh limiter; the limiter's

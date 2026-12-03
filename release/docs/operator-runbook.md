@@ -640,10 +640,12 @@ about 170 board calls a second, and the ICPC and IOI pools grow to the calls in
 flight at once. A public board is one computation per board every 2 seconds (its
 `max_age_ms`), shared by every viewer.
 
-Read your own peak of `broccoli_plugin_wasm_memory_bytes`, summed over plugins,
-in a rehearsal, and set the budget above it: about 5 to 6 GiB fits the first
-case above, about 16 GiB the second. Give the container the native heap and that
-budget, with headroom.
+Estimated from resident memory minus the native heap, the first case above needs
+a budget of about 5 to 6 GiB and the second about 16 GiB. These are estimates,
+not readings of the budget's own signal: check
+`broccoli_plugin_wasm_memory_bytes`, summed over plugins, under load in a
+rehearsal, and set the budget above its peak. Give the container the native heap
+and that budget, with headroom.
 
 **Sizing Redis memory**
 
