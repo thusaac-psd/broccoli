@@ -45,7 +45,7 @@ use std::time::Duration;
 use broccoli_server_sdk::types::host_io::LiveAudience;
 use redis::streams::{StreamId, StreamRangeReply, StreamReadReply};
 use sea_orm::sea_query::OnConflict;
-use sea_orm::{ConnectionTrait, DbErr, EntityTrait, Set};
+use sea_orm::{ConnectionTrait, DbErr, EntityTrait, QuerySelect, Set};
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 use tokio::time::Instant;
@@ -572,11 +572,16 @@ fn decode(entry: &StreamId) -> Option<Delivered> {
 
 /// Whether live updates are on fleet-wide. Off when never written.
 pub async fn read_switch<C: ConnectionTrait>(db: &C) -> Result<bool, DbErr> {
+    // Reads the one column, so the reread every `SETTING_REFRESH` is a
+    // statement of its own.
     Ok(
         platform_setting::Entity::find_by_id(platform_setting::ROW_ID)
+            .select_only()
+            .column(platform_setting::Column::LiveUpdates)
+            .into_tuple::<bool>()
             .one(db)
             .await?
-            .is_some_and(|row| row.live_updates),
+            .unwrap_or(false),
     )
 }
 
