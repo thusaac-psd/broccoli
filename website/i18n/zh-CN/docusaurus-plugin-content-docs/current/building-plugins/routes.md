@@ -240,7 +240,7 @@ PluginHttpResponse::refuse(413, Refusal::TooManyPages, "too long")
 
 凡是放在选手时间上的东西（罚时、解题时间、比较先后、封榜划分），都放在选手自己的时钟上。延后开始的选手从自己的开始时间算起，只扣除他开始之后的暂停。
 
-排行榜会读取比赛的全部提交。在排行榜上，用 `instant_ms_sql` 选取时刻，用 `LEFT JOIN contest_user cu ON cu.contest_id = s.contest_id AND cu.user_id = s.user_id` 选取选手的延后开始时间，只读取一次时钟，再在 Rust 中用 `clock.with_offset(offset_seconds * 1000)` 换算每一行。`elapsed_ms_sql` 在每一行上都要读取比赛的暂停记录，暂停之后排行榜的开销会成倍增加。比赛时间不会倒退，所以对时刻做聚合得到的结果相同：取 `MIN(created_ms)` 再换算，并按时刻而不是按已用时间排序。只涉及少量行的查询仍可使用这些 SQL 表达式。
+排行榜会读取比赛的全部提交。在排行榜上，用 `instant_ms_sql` 选取时刻，用 `LEFT JOIN contest_user cu ON cu.contest_id = s.contest_id AND cu.user_id = s.user_id` 选取选手的延后开始时间，只读取一次时钟，再在 Rust 中用 `clock.with_offset(offset_seconds * 1000)` 换算每一行。`elapsed_ms_sql` 在每一行上都要读取比赛的暂停记录，暂停之后排行榜的开销会成倍增加。比赛时间不会倒退，所以在同一名选手的提交之内，对时刻做聚合得到的结果相同：取 `MIN(created_ms)` 再换算，并按时刻排序。跨选手比较时，要按各自的已用时间排序，而不是按时刻：延后开始的选手可能在挂钟上更晚、在自己的时钟上却更早地通过，所以一血和同分时的先后都按已用时间判定。只涉及少量行的查询仍可使用这些 SQL 表达式。
 
 它们都遵循同一条规则 `broccoli_server_sdk::types::ContestClock`，宿主自己的提交窗口也使用它，因此插件与宿主的结果精确到毫秒一致。插件若自己读取比赛原始的 `start_time` 或 `end_time`，仓库检查 `contest_clock` 会报错。
 

@@ -433,10 +433,13 @@ with `instant_ms_sql` and the contestant's offset with
 read the clock once and place each row in Rust on
 `clock.with_offset(offset_seconds * 1000)`. `elapsed_ms_sql` reads the
 contest's pauses on every row, which costs a board several times as much
-after a pause. Contest time never runs backwards, so an aggregate over the
-instant gives the same answer: take `MIN(created_ms)` and place it, and
-order by the instant, not by the elapsed time. Keep the SQL expressions for
-a query over a few rows.
+after a pause. Contest time never runs backwards, so within one contestant
+an aggregate over the instant gives the same answer: take `MIN(created_ms)`
+and place it, and order their submissions by the instant. Across
+contestants, order by each one's own elapsed time, not by the instant: a
+contestant who starts late can solve later on the wall clock but earlier on
+their own clock, so a first solve or a tie-break goes by the elapsed time.
+Keep the SQL expressions for a query over a few rows.
 
 They all follow one rule, `broccoli_server_sdk::types::ContestClock`, which
 the host uses for its own submit window, so a plugin and the host agree to
