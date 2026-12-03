@@ -81,6 +81,10 @@ pub struct AppStateInner {
     /// The answers of shared plugin reads; see
     /// [`crate::services::shared_reads`].
     pub shared_reads: crate::services::shared_reads::SharedReads,
+    /// The public clarification threads of each contest, shared by its
+    /// viewers; see `handlers::clarification::list_clarifications`.
+    pub clarification_reads:
+        crate::services::shared_reads::SharedReads<crate::handlers::clarification::PublicThreads>,
     /// This server's live updates; see [`crate::services::live_events`].
     pub live: crate::services::live_events::LiveEvents,
 }
