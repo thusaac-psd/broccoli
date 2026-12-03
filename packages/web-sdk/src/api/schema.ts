@@ -702,7 +702,7 @@ export interface paths {
     put?: never;
     /**
      * Log out user
-     * @description Ends the sign-in session the refresh cookie belongs to, and the one the bearer access token names, if either is sent, then clears the cookie. Ending a session deletes all of its refresh tokens, and its access tokens are refused from then on on every state-changing request (401 TOKEN_INVALID); a read accepts them until they expire, at most 5 minutes. The user's other sessions (other browsers, the CLI) stay signed in. A CLI logs out by sending its access token. Always 204: an unknown, expired or already ended session needs no ending.
+     * @description Ends the sign-in session the refresh cookie belongs to, and the one the bearer access token names, if either is sent, then clears the cookie. Ending a session deletes all of its refresh tokens, and its access tokens are refused from then on on every state-changing request (401 TOKEN_INVALID); a read accepts them until they expire, at most 6 minutes. The user's other sessions (other browsers, the CLI) stay signed in. A CLI logs out by sending its access token. Always 204: an unknown, expired or already ended session needs no ending.
      */
     post: operations['logoutUser'];
     delete?: never;
@@ -5350,6 +5350,15 @@ export interface components {
     };
     LoginResponse: {
       display_name: string;
+      /**
+       * Format: int64
+       * @description Seconds `token` is valid for from now. A session's tokens all live as
+       *     long, and sessions live different lengths, so a client renews by this
+       *     rather than by a fixed interval. A server of the previous release
+       *     names none; its tokens live five minutes.
+       * @example 287
+       */
+      expires_in: number;
       /**
        * Format: int32
        * @example 42

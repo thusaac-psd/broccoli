@@ -137,6 +137,8 @@ pub async fn end_sessions<C: ConnectionTrait>(db: &C, ids: &[i64]) -> Result<(),
 /// A freshly signed access token and the identity baked into it.
 pub struct AccessGrant {
     pub token: String,
+    /// Seconds the token is valid for from when it was issued.
+    pub expires_in: i64,
     pub user_id: i32,
     pub username: String,
     pub display_name: String,
@@ -210,6 +212,7 @@ pub async fn issue_access_token<C: ConnectionTrait>(
 
     Ok(AccessGrant {
         token,
+        expires_in: jwt::access_token_ttl(session_id).num_seconds(),
         user_id,
         username,
         display_name,
@@ -244,7 +247,8 @@ fn validator_matches(presented: &str, stored: &str) -> bool {
 /// but at most once per rotated row and only while its successor is unused;
 /// see [`TokenState::Rotated`]. Past the window, a replay is treated as a
 /// stolen refresh chain. The window
-/// stays far below the clients' 4.5 minute refresh interval, so a token
+/// stays far below the web client's renewal, at nine tenths of an access
+/// token's 4 to 6 minutes (`jwt::access_token_ttl`), so a token
 /// stolen and replayed later is still detected.
 const REFRESH_REUSE_GRACE_SECS: i32 = 30;
 
