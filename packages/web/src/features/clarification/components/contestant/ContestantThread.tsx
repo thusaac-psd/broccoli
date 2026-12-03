@@ -20,7 +20,7 @@ import {
 import { useState } from 'react';
 
 import { isSendableMessage } from '../../message';
-import { foldReplies, needsAnswer } from '../../queue';
+import { foldReplies, isAskerReply, needsAnswer } from '../../queue';
 import { MessageField } from '../MessageField';
 import { type ProblemChoice, ProblemTag } from '../problem-tags';
 
@@ -66,7 +66,12 @@ export function ContestantThread({
   };
 
   const reply = (r: ClarificationReply) => (
-    <ReplyBubble key={r.id} reply={r} mine={r.author_id === viewerId} />
+    <ReplyBubble
+      key={r.id}
+      reply={r}
+      mine={r.author_id === viewerId}
+      fromAsker={isAskerReply(c, r)}
+    />
   );
 
   return (
@@ -259,9 +264,12 @@ export function ThreadStatus({
 function ReplyBubble({
   reply,
   mine,
+  fromAsker,
 }: {
   reply: ClarificationReply;
   mine: boolean;
+  /** Written by the question's asker, who may be another contestant. */
+  fromAsker: boolean;
 }) {
   const { t } = useTranslation();
   return (
@@ -275,7 +283,12 @@ function ReplyBubble({
         <span className="font-medium text-foreground">
           {mine
             ? t('clarification.contestant.you')
-            : (reply.author_name ?? t('clarification.contestant.judge'))}
+            : (reply.author_name ??
+              t(
+                fromAsker
+                  ? 'clarification.contestant.askedByOther'
+                  : 'clarification.contestant.judge',
+              ))}
         </span>
         <Timestamp value={reply.created_at} format="time" />
         {!mine &&

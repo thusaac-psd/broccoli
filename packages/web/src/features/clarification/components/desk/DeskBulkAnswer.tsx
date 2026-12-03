@@ -60,7 +60,9 @@ export function DeskBulkAnswer({
               className="mt-0.5"
             />
             <div className="min-w-0 flex-1">
-              <span className="text-sm font-medium">{c.author_name}</span>
+              <span className="text-sm font-medium">
+                {c.author_name ?? t('clarification.contestant.askedByOther')}
+              </span>
               <p className="line-clamp-2 text-sm text-muted-foreground">
                 {c.content}
               </p>
@@ -70,7 +72,8 @@ export function DeskBulkAnswer({
               size="sm"
               className="h-7 w-7 shrink-0 p-0"
               aria-label={t('clarification.desk.removeFromBulk', {
-                name: c.author_name,
+                name:
+                  c.author_name ?? t('clarification.contestant.askedByOther'),
               })}
               onClick={() => onUncheck(c.id)}
             >

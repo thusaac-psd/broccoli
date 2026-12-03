@@ -6,6 +6,7 @@ import type { Clarification } from '@broccoli/web-sdk/clarification';
 import {
   deskList,
   foldReplies,
+  isAskerReply,
   minutesSince,
   needsAnswer,
   nextAfter,
@@ -86,6 +87,26 @@ test('an asker adding detail before any answer keeps their place in the queue', 
     replies: [reply(1, ASKER, '2026-06-01T10:09:00Z')],
   });
   assert.equal(waitingSince(c), c.created_at);
+});
+
+test('a question another contestant asked reads its anonymous asker by the missing id', () => {
+  const hidden = (r: ReturnType<typeof reply>) =>
+    r.author_id === ASKER ? { ...r, author_id: null, author_name: null } : r;
+  const c = question(4, {
+    author_id: null,
+    author_name: null,
+    replies: [
+      reply(1, JUDGE, '2026-06-01T10:05:00Z', true),
+      reply(2, ASKER, '2026-06-01T10:07:00Z', true),
+    ].map(hidden),
+  });
+  assert.equal(isAskerReply(c, c.replies[0]), false);
+  assert.equal(isAskerReply(c, c.replies[1]), true);
+  assert.equal(needsAnswer(c), true);
+  assert.equal(waitingSince(c), '2026-06-01T10:07:00Z');
+  // The id leaving the wire as absent rather than null still reads alike.
+  const absent = { ...c, author_id: undefined };
+  assert.equal(isAskerReply(absent, c.replies[1]), true);
 });
 
 test('the queue serves the longest wait first, other views the latest first', () => {
