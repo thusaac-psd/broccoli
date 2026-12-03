@@ -775,6 +775,11 @@ impl TestApp {
             None => database.name().to_string(),
         };
         let mq = mq::Mq::lazy(&mq_url, &mq_namespace).expect("valid redis url");
+        let live = server::services::live_events::LiveEvents::new(
+            Some(redis::Client::open(mq_url.as_str()).expect("valid redis url")),
+            server::services::live_events::stream_key(&mq_namespace),
+        );
+        tokio::spawn(server::services::live_events::run(live.clone(), db.clone()));
 
         let plugin_cache = crate::plugin_cache_dir();
         let mut app_config = AppConfig {
@@ -914,6 +919,7 @@ impl TestApp {
                 stored_blobs: Default::default(),
                 plugin_config_cache: plugin_config_cache.clone(),
                 judging_sessions: judging_sessions.clone(),
+                live: live.clone(),
             },
             Some(test_metrics.clone()),
         )
@@ -1032,6 +1038,7 @@ impl TestApp {
             plugin_sql,
             last_workers: Default::default(),
             shared_reads: Default::default(),
+            live,
         });
         if !options.no_workers {
             state

@@ -18,7 +18,15 @@ permissions = [
     "evaluator:evaluate",
     "config:read",
     "storage",
+    "live",
 ]
+
+# Tells the contest's pages that the board may have changed after each
+# result, so they read it again now instead of on their next poll.
+[[server.hooks]]
+topic = "after_judging"
+function = "announce_board"
+mode = "notify"
 
 [[server.routes]]
 method = "GET"

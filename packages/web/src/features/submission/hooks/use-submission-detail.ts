@@ -1,17 +1,19 @@
 import { useApiClient } from '@broccoli/web-sdk/api';
 import { pollInterval } from '@broccoli/web-sdk/hooks';
+import { useLiveTopic } from '@broccoli/web-sdk/live';
 import {
   JUDGING_POLL_MS,
   type Submission,
   submissionPollPace,
   submissionViewKeys,
 } from '@broccoli/web-sdk/submission';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 
 export function useSubmissionDetail(submissionId: number) {
   const apiClient = useApiClient();
+  const queryClient = useQueryClient();
 
-  return useQuery<Submission>({
+  const query = useQuery<Submission>({
     queryKey: submissionViewKeys.detail(submissionId),
     queryFn: async () => {
       const { data, error } = await apiClient.GET('/submissions/{id}', {
@@ -27,4 +29,18 @@ export function useSubmissionDetail(submissionId: number) {
       submission ? submissionPollPace(submission) : JUDGING_POLL_MS,
     ),
   });
+  // A contest submission's author hears when its result is in, and reads it
+  // then: sooner than the poll for one a plugin outage holds.
+  useLiveTopic(
+    query.data?.contest_id,
+    'submission',
+    (subject) => {
+      if (subject !== undefined && subject !== submissionId) return;
+      void queryClient.invalidateQueries({
+        queryKey: submissionViewKeys.detail(submissionId),
+      });
+    },
+    { spreadMs: 0 },
+  );
+  return query;
 }

@@ -99,7 +99,6 @@ pub(crate) fn metrics_test_lock() -> std::sync::MutexGuard<'static, ()> {
         (name = "Archives", description = "Contest archives for backup and record keeping"),
         (name = "Admin", description = "Administrative endpoints"),
         (name = "Additional Files", description = "Judge-private supplemental files attached to a problem"),
-        (name = "Checker Source", description = "Custom checker source files"),
         (name = "Clarifications", description = "Contest Q&A messages between contestants and admins"),
         (name = "Code Runs", description = "Custom test runs (test-your-code feature)"),
         (name = "Config", description = "Server-side configuration"),
