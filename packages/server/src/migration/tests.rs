@@ -442,6 +442,14 @@ async fn released_database(db: &DatabaseConnection) {
              ('server-a', '{\"alpha\": \"1.0.0\"}', '[\"alpha\"]', NOW(), NOW()); \
          INSERT INTO plugin_config (scope, ref_id, namespace, config, enabled) VALUES \
              ('problem', '1', 'alpha', '{}', TRUE), \
+             ('contest', '1', 'alpha:rules', '{}', FALSE), \
+             ('contest', '1', 'alpha:limits', '{}', TRUE), \
+             ('contest_problem', '1:1', 'beta:limits', '{}', FALSE), \
+             ('contest_problem', '1:1', 'notes:pad', '{}', NULL), \
+             ('contest', '1', 'gamma:a', '{}', FALSE), \
+             ('problem', '1', 'gamma:b', '{}', TRUE), \
+             ('contest', '1', 'delta:a', '{}', FALSE), \
+             ('plugin', 'delta', 'b', '{}', TRUE), \
              ('plugin', 'epsilon', 'epsilon', \
                  '{\"stations\": [{\"name\": \"desk\", \"token\": \"desk-token\"}]}', NULL); \
          INSERT INTO problem (id, title, content, time_limit, memory_limit, problem_type, \
@@ -551,6 +559,45 @@ async fn a_database_the_released_build_ran_upgrades_to_this_build() {
         submission,
         submission_judgement,
         code_run,
+    );
+
+    // Whether a plugin runs at a scope moved off its config rows onto a
+    // record of its own, so each plugin runs where it ran: it ran where any
+    // of its namespaces was on, each by its most specific row that said.
+    // Each scope a config said at keeps a record of what that made it there
+    // (delta ran at contest 1, its plugin-wide namespace on though its
+    // contest one was off); a scope that said nothing has none, except a
+    // problem in a contest where the records above would now decide
+    // otherwise (gamma ran at problem 1 in contest 1 by its problem's
+    // namespace, which the contest's record alone would switch off).
+    let mut enablements: Vec<_> = entity::plugin_enablement::Entity::find()
+        .all(db)
+        .await
+        .expect("enablements")
+        .into_iter()
+        .map(|e| (e.scope, e.ref_id, e.plugin_id, e.enabled))
+        .collect();
+    enablements.sort();
+    let record = |scope: &str, ref_id: &str, plugin: &str, enabled: bool| {
+        (
+            scope.to_string(),
+            ref_id.to_string(),
+            plugin.to_string(),
+            enabled,
+        )
+    };
+    assert_eq!(
+        enablements,
+        [
+            record("contest", "1", "alpha", true),
+            record("contest", "1", "delta", true),
+            record("contest", "1", "gamma", false),
+            record("contest_problem", "1:1", "beta", false),
+            record("contest_problem", "1:1", "gamma", true),
+            record("plugin", "delta", "delta", true),
+            record("problem", "1", "alpha", true),
+            record("problem", "1", "gamma", true),
+        ]
     );
 
     // A secret the released build stored has no ref until its plugin, which
@@ -1178,6 +1225,56 @@ async fn every_change_to_a_problems_judging_inputs_counts_in_its_version() {
                 .into(),
             false,
         ),
+        (
+            // Whether a plugin that declares judging inputs runs comes with
+            // every config it reads.
+            "problem enablement",
+            "INSERT INTO plugin_enablement (scope, ref_id, plugin_id, enabled) \
+             VALUES ('problem', '{p}', 'judge', TRUE)"
+                .into(),
+            true,
+        ),
+        (
+            "problem enablement saved as it was",
+            "UPDATE plugin_enablement SET updated_at = NOW() + interval '1 minute' \
+             WHERE scope = 'problem' AND ref_id = '{p}'"
+                .into(),
+            false,
+        ),
+        (
+            "problem enablement switched",
+            "UPDATE plugin_enablement SET enabled = FALSE \
+             WHERE scope = 'problem' AND ref_id = '{p}'"
+                .into(),
+            true,
+        ),
+        (
+            "contest enablement",
+            "INSERT INTO plugin_enablement (scope, ref_id, plugin_id, enabled) \
+             VALUES ('contest', '7', 'judge', TRUE)"
+                .into(),
+            true,
+        ),
+        (
+            "contest enablement removed",
+            "DELETE FROM plugin_enablement WHERE scope = 'contest' AND ref_id = '7'".into(),
+            true,
+        ),
+        (
+            "the enablement of a plugin judging does not read",
+            "INSERT INTO plugin_enablement (scope, ref_id, plugin_id, enabled) \
+             VALUES ('problem', '{p}', 'display', TRUE), ('plugin', 'display', 'display', TRUE)"
+                .into(),
+            false,
+        ),
+        (
+            // Like a plugin-scope config, it moves its plugin's epoch.
+            "plugin enablement",
+            "INSERT INTO plugin_enablement (scope, ref_id, plugin_id, enabled) \
+             VALUES ('plugin', 'judge', 'judge', TRUE)"
+                .into(),
+            false,
+        ),
     ];
     for (what, sql, counts) in changes {
         exec(
@@ -1190,9 +1287,9 @@ async fn every_change_to_a_problems_judging_inputs_counts_in_its_version() {
         last = now;
     }
 
-    // Each plugin-scope judging-input config moved exactly its plugin's
-    // epoch: one for `judge`, none for `display`, whose namespace judging
-    // does not read.
+    // Each plugin-scope judging-input config or enablement moved exactly
+    // its plugin's epoch: one each for `judge`, none for `display`, whose
+    // namespace judging does not read.
     let epochs: Vec<(String, i32)> = db
         .query_all_raw(sea_orm::Statement::from_string(
             sea_orm::DbBackend::Postgres,
@@ -1210,7 +1307,7 @@ async fn every_change_to_a_problems_judging_inputs_counts_in_its_version() {
         .collect();
     assert_eq!(
         epochs,
-        [("display".to_string(), 0), ("judge".to_string(), 1)]
+        [("display".to_string(), 0), ("judge".to_string(), 2)]
     );
 
     // A restore (a bundle import) puts rows back as they were: it counts

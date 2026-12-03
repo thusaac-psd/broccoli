@@ -15,6 +15,7 @@ pub mod live;
 pub mod meta;
 pub mod plugin;
 pub mod plugin_config;
+pub mod plugin_enablement;
 pub mod problem;
 pub mod proxy;
 pub mod readiness;

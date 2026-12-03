@@ -1491,6 +1491,19 @@ impl E2eTestApp {
         TestResponse::from_response(res).await
     }
 
+    /// Decides whether a plugin runs at the scope of `config_path`, a config
+    /// route (`/api/v1/problems/1/config/{plugin}/{namespace}`, a contest's,
+    /// a contest problem's, or `/api/v1/admin/plugins/{plugin}/config/{namespace}`),
+    /// through that scope's enablement route, as the config holds no switch.
+    /// `None` leaves it to the scope above. Panics unless the route takes it.
+    pub async fn set_enablement(&self, config_path: &str, enabled: Option<bool>, token: &str) {
+        let path = enablement_path(config_path);
+        let res = self
+            .put_with_token(&path, &serde_json::json!({ "enabled": enabled }), token)
+            .await;
+        assert_eq!(res.status, 200, "PUT {path} failed: {}", res.text);
+    }
+
     pub async fn put_with_token(&self, path: &str, body: &Value, token: &str) -> TestResponse {
         let res = self
             .client
@@ -2095,5 +2108,42 @@ mod tests {
         let lock_dir = dir.path().join("box-ids");
         SandboxBackend::Mock.box_ids_at(Some(&lock_dir), "/nonexistent/isolate");
         assert!(lock_dir.join("probe.lock").is_file());
+    }
+}
+
+/// The enablement route of the scope `config_path` configures a plugin at.
+fn enablement_path(config_path: &str) -> String {
+    let (scope, rest) = config_path
+        .split_once("/config/")
+        .unwrap_or_else(|| panic!("{config_path} is not a config route"));
+    if scope.starts_with("/api/v1/admin/plugins/") {
+        return format!("{scope}/enablement");
+    }
+    let plugin = rest
+        .split('/')
+        .next()
+        .filter(|plugin| !plugin.is_empty())
+        .unwrap_or_else(|| panic!("{config_path} names no plugin"));
+    format!("{scope}/enablement/{plugin}")
+}
+
+#[cfg(test)]
+mod enablement_path_tests {
+    use super::enablement_path;
+
+    #[test]
+    fn each_config_route_has_its_scope_s_enablement_route() {
+        assert_eq!(
+            enablement_path("/api/v1/problems/3/config/sample-a/limits"),
+            "/api/v1/problems/3/enablement/sample-a"
+        );
+        assert_eq!(
+            enablement_path("/api/v1/contests/2/problems/3/config/sample-b/scoring"),
+            "/api/v1/contests/2/problems/3/enablement/sample-b"
+        );
+        assert_eq!(
+            enablement_path("/api/v1/admin/plugins/sample-c/config/sample-c"),
+            "/api/v1/admin/plugins/sample-c/enablement"
+        );
     }
 }
