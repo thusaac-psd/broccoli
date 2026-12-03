@@ -271,7 +271,7 @@ function EnrolledTab({ contest }: { contest: ContestSummary }) {
   const [confirm, confirmDialog] = useConfirmDialog();
   // Under the contest's participants, so whatever changes them (a seat, a
   // seat plan, an enrollment) refreshes the roster.
-  const rosterKey = ['contest-participants', contest.id, 'roster'];
+  const rosterKey = ['contest-participants', contest.id, 'roster'] as const;
 
   const refresh = () => {
     void queryClient.invalidateQueries({

@@ -76,7 +76,7 @@ export interface DataTableSelection<TData> {
 
 export interface DataTableProps<TData> {
   columns: DataTableColumn<TData>[];
-  queryKey: string[];
+  queryKey: readonly (string | number)[];
   fetchFn: (
     api: ApiClient,
     params: {
