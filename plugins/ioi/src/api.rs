@@ -232,6 +232,7 @@ pub(crate) fn handle_task_config(
                         "scoring_method": s.scoring_method,
                         "max_score": s.max_score,
                         "test_cases": shown_members(s, &test_cases_list, staff),
+                        "depends_on": s.depends_on,
                     })
                 })
                 .collect::<Vec<_>>(),
@@ -244,6 +245,7 @@ pub(crate) fn handle_task_config(
                         "name": s.name,
                         "scoring_method": s.scoring_method,
                         "max_score": s.max_score,
+                        "depends_on": s.depends_on,
                     })
                 })
                 .collect::<Vec<_>>(),

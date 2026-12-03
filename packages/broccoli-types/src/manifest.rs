@@ -142,7 +142,9 @@ pub struct ServerConfig {
 /// when its manifest declares them under `[server.sql] read`: contestant
 /// source, test data, program output, message bodies and the diagnostics of
 /// a failed judgement or run (`error_message`, which the host shows only to
-/// staff with `system:view`). The other columns
+/// staff with `system:view`), and the network address and session a
+/// submission came from (`client_addr`, `session_id`, which the host shows
+/// only to staff with `contest:review_activity`). The other columns
 /// of a plugin-readable host table are readable to every plugin with the
 /// `sql` permission. Credentials are in no table a plugin can read and are
 /// never grantable.
@@ -157,9 +159,11 @@ pub const SQL_READ_SCOPES: &[&str] = &[
     "code_run_result.stderr",
     "code_run_result.stdout",
     "problem.content",
+    "submission.client_addr",
     "submission.compile_output",
     "submission.error_message",
     "submission.files",
+    "submission.session_id",
     "submission_judgement.compile_output",
     "submission_judgement.error_message",
     "test_case.expected_output",

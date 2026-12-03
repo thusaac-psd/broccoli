@@ -25,6 +25,8 @@ const PAGES: Record<Viewer, string[]> = {
     '/contests/1/submissions',
     '/contests/1/rankings',
     '/contests/1/qa',
+    '/contests/1/integrity',
+    '/contests/1/integrity/2',
     '/submissions/1',
     // A system error shows the operator's diagnostics.
     '/submissions/5',

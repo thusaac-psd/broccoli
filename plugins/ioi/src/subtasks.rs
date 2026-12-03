@@ -14,6 +14,8 @@ pub struct SubtaskResult {
     pub name: String,
     pub score: f64,
     pub max_score: f64,
+    /// Whether a subtask it depends on failed ([`score_all_subtasks`]).
+    pub gated: bool,
 }
 
 pub fn test_case_reference_keys(tc: &TestCaseRow) -> Vec<String> {
@@ -157,20 +159,107 @@ fn score_subtask_with_index(
         name: def.name.clone(),
         score: round_score(score),
         max_score: subtask_max_score(def, members),
+        gated: false,
     }
 }
 
 /// Score all subtasks and return results in definition order. `tc_scores`
 /// holds each judged test case's score ratio by its id.
+///
+/// A subtask scores 0 unless each subtask its `depends_on` names passes in
+/// the same submission: every one of the prerequisite's members names a
+/// test case that scored full, and the prerequisite's own prerequisites
+/// pass. The gate reads tests, not points, so a subtask worth 0 points can
+/// gate others. A prerequisite no subtask has, or one on a cycle, never
+/// passes; the validator refuses both.
 pub fn score_all_subtasks(
     defs: &[SubtaskDef],
     test_cases: &[TestCaseRow],
     tc_scores: &HashMap<i32, f64>,
 ) -> Vec<SubtaskResult> {
     let members = MemberIndex::new(test_cases);
+    let gates = Gates::new(defs, &members, tc_scores);
     defs.iter()
-        .map(|def| score_subtask_with_index(def, &members, tc_scores))
+        .enumerate()
+        .map(|(i, def)| {
+            let mut result = score_subtask_with_index(def, &members, tc_scores);
+            if !gates.open(i) {
+                result.score = 0.0;
+                result.gated = true;
+            }
+            result
+        })
         .collect()
+}
+
+/// Whether each subtask's prerequisites pass ([`score_all_subtasks`]).
+struct Gates<'d> {
+    defs: &'d [SubtaskDef],
+    passes_own_tests: Vec<bool>,
+    passes: Vec<Option<bool>>,
+}
+
+impl<'d> Gates<'d> {
+    fn new(
+        defs: &'d [SubtaskDef],
+        members: &MemberIndex<'_>,
+        tc_scores: &HashMap<i32, f64>,
+    ) -> Self {
+        let passes_own_tests = defs
+            .iter()
+            .map(|def| {
+                def.test_cases.iter().all(|key| {
+                    members
+                        .test_case(key)
+                        .and_then(|tc| tc_scores.get(&tc.id))
+                        .is_some_and(|ratio| *ratio >= 1.0)
+                })
+            })
+            .collect();
+        let mut gates = Self {
+            defs,
+            passes_own_tests,
+            passes: vec![None; defs.len()],
+        };
+        for i in 0..defs.len() {
+            gates.resolve(i, &mut vec![false; defs.len()]);
+        }
+        gates
+    }
+
+    /// Whether every prerequisite of subtask `i` passes.
+    fn open(&self, i: usize) -> bool {
+        self.defs[i].depends_on.iter().all(|name| {
+            self.index_of(name)
+                .is_some_and(|p| self.passes[p] == Some(true))
+        })
+    }
+
+    fn index_of(&self, name: &str) -> Option<usize> {
+        self.defs.iter().position(|def| def.name == name)
+    }
+
+    /// Whether subtask `i` passes; a subtask met again while it is being
+    /// resolved (`visiting`) is on a cycle and does not pass.
+    fn resolve(&mut self, i: usize, visiting: &mut Vec<bool>) -> bool {
+        if let Some(passes) = self.passes[i] {
+            return passes;
+        }
+        if visiting[i] {
+            return false;
+        }
+        visiting[i] = true;
+        let mut passes = self.passes_own_tests[i];
+        for name in &self.defs[i].depends_on {
+            passes &= match self.index_of(name) {
+                Some(p) => self.resolve(p, visiting),
+                None => false,
+            };
+        }
+        visiting[i] = false;
+        self.passes[i] = Some(passes);
+        passes
+    }
 }
 
 /// Which subtasks count each test case: a case counts toward a subtask when
@@ -362,6 +451,7 @@ fn build_default_subtasks(test_cases: &[TestCaseRow]) -> Vec<SubtaskDef> {
                 })
             })
             .collect(),
+        depends_on: Vec::new(),
     }]
 }
 
@@ -375,6 +465,7 @@ mod tests {
             scoring_method: method,
             max_score,
             test_cases: labels.into_iter().map(String::from).collect(),
+            depends_on: Vec::new(),
         }
     }
 
@@ -728,6 +819,130 @@ mod tests {
         let ratios: HashMap<i32, f64> = [(2, 1.0)].into_iter().collect();
         let results = score_all_subtasks(&subtasks, &test_cases, &ratios);
         assert_eq!(results[0].score, 90.0);
+    }
+
+    /// Subtask `name` over the weight-10 cases `members` (each a case id),
+    /// worth 10 points per case, after the subtasks `depends_on` names.
+    fn gated(
+        name: &str,
+        method: SubtaskScoringMethod,
+        members: &[i32],
+        depends_on: &[&str],
+    ) -> SubtaskDef {
+        SubtaskDef {
+            name: name.into(),
+            scoring_method: method,
+            max_score: 10.0 * members.len() as f64,
+            test_cases: members.iter().map(i32::to_string).collect(),
+            depends_on: depends_on.iter().map(|d| d.to_string()).collect(),
+        }
+    }
+
+    /// Each subtask's score in `defs` when case `id` scores `ratio`, every
+    /// case being worth 10 points.
+    fn gated_scores(defs: &[SubtaskDef], ratios: &[(i32, f64)]) -> Vec<f64> {
+        let mut ids: Vec<i32> = defs
+            .iter()
+            .flat_map(|def| def.test_cases.iter().map(|key| key.parse().unwrap()))
+            .collect();
+        ids.sort_unstable();
+        ids.dedup();
+        let cases: Vec<TestCaseRow> = ids
+            .into_iter()
+            .map(|id| test_case(id, 10.0, false, None))
+            .collect();
+        let ratios: HashMap<i32, f64> = ratios.iter().copied().collect();
+        score_all_subtasks(defs, &cases, &ratios)
+            .into_iter()
+            .map(|result| result.score)
+            .collect()
+    }
+
+    #[test]
+    fn a_subtask_scores_nothing_unless_its_prerequisite_passes_every_test() {
+        let defs = [
+            gated("S1", SubtaskScoringMethod::Sum, &[1, 2], &[]),
+            gated("S2", SubtaskScoringMethod::GroupMin, &[3], &["S1"]),
+        ];
+        assert_eq!(
+            gated_scores(&defs, &[(1, 1.0), (2, 0.5), (3, 1.0)]),
+            [15.0, 0.0]
+        );
+        assert_eq!(
+            gated_scores(&defs, &[(1, 1.0), (2, 1.0), (3, 1.0)]),
+            [20.0, 10.0]
+        );
+    }
+
+    /// The gate reads the prerequisite's tests, not its points, so a
+    /// subtask worth nothing (the samples, say) can gate the others.
+    #[test]
+    fn a_prerequisite_worth_no_points_still_gates() {
+        let mut samples = gated("Samples", SubtaskScoringMethod::GroupMin, &[1], &[]);
+        samples.max_score = 0.0;
+        let defs = [
+            samples,
+            gated("S1", SubtaskScoringMethod::GroupMin, &[2], &["Samples"]),
+        ];
+        assert_eq!(gated_scores(&defs, &[(1, 0.0), (2, 1.0)]), [0.0, 0.0]);
+        assert_eq!(gated_scores(&defs, &[(1, 1.0), (2, 1.0)]), [0.0, 10.0]);
+    }
+
+    /// A prerequisite passes only when its own prerequisites pass, so a
+    /// failed subtask gates everything after it in the chain, whichever
+    /// order the subtasks are defined in.
+    #[test]
+    fn a_failed_prerequisite_gates_every_subtask_after_it_in_the_chain() {
+        let defs = [
+            gated("S3", SubtaskScoringMethod::GroupMin, &[3], &["S2"]),
+            gated("S2", SubtaskScoringMethod::GroupMin, &[2], &["S1"]),
+            gated("S1", SubtaskScoringMethod::GroupMin, &[1], &[]),
+        ];
+        assert_eq!(
+            gated_scores(&defs, &[(1, 0.0), (2, 1.0), (3, 1.0)]),
+            [0.0, 0.0, 0.0]
+        );
+        assert_eq!(
+            gated_scores(&defs, &[(1, 1.0), (2, 0.0), (3, 1.0)]),
+            [0.0, 0.0, 10.0]
+        );
+        assert_eq!(
+            gated_scores(&defs, &[(1, 1.0), (2, 1.0), (3, 1.0)]),
+            [10.0, 10.0, 10.0]
+        );
+    }
+
+    #[test]
+    fn a_subtask_needs_every_one_of_its_prerequisites() {
+        let defs = [
+            gated("A", SubtaskScoringMethod::GroupMin, &[1], &[]),
+            gated("B", SubtaskScoringMethod::GroupMin, &[2], &[]),
+            gated("Full", SubtaskScoringMethod::GroupMin, &[3], &["A", "B"]),
+        ];
+        assert_eq!(
+            gated_scores(&defs, &[(1, 1.0), (2, 0.0), (3, 1.0)]),
+            [10.0, 0.0, 0.0]
+        );
+        assert_eq!(
+            gated_scores(&defs, &[(1, 1.0), (2, 1.0), (3, 1.0)]),
+            [10.0, 10.0, 10.0]
+        );
+    }
+
+    /// The validator refuses a prerequisite no subtask has and a cycle, so
+    /// a stored config holds neither; were one there, the subtasks it gates
+    /// score nothing rather than scoring past a gate nobody can pass.
+    #[test]
+    fn a_prerequisite_that_cannot_pass_gates_the_subtask() {
+        let defs = [
+            gated("A", SubtaskScoringMethod::GroupMin, &[1], &["B"]),
+            gated("B", SubtaskScoringMethod::GroupMin, &[2], &["A"]),
+            gated("C", SubtaskScoringMethod::GroupMin, &[3], &["gone"]),
+        ];
+        assert_eq!(
+            gated_scores(&defs, &[(1, 1.0), (2, 1.0), (3, 1.0)]),
+            [0.0, 0.0, 0.0]
+        );
     }
 
     #[test]
