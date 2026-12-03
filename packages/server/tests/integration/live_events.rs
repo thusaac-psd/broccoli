@@ -297,6 +297,29 @@ async fn a_change_to_the_contest_is_heard_by_its_pages() {
 }
 
 #[tokio::test]
+async fn a_pause_and_a_resume_are_heard_by_the_contests_pages() {
+    let c = live_contest().await;
+    let mut alice = Stream::open(&c.app, c.id, &c.alice, None).await;
+    alice.expect("ready").await;
+    for action in ["pause", "resume"] {
+        let res = c
+            .app
+            .post_with_token(
+                &format!("{}/{}/{action}", routes::CONTESTS, c.id),
+                &json!({}),
+                &c.admin,
+            )
+            .await;
+        assert_eq!(res.status, 200, "{action}: {}", res.text);
+        assert_eq!(
+            alice.expect("change").await.data["topic"],
+            "contest",
+            "{action} moves the contest's end and phase on every open page"
+        );
+    }
+}
+
+#[tokio::test]
 async fn turning_live_updates_off_ends_every_stream() {
     let c = live_contest().await;
     let mut alice = Stream::open(&c.app, c.id, &c.alice, None).await;

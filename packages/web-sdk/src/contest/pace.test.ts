@@ -163,6 +163,11 @@ test('a pause moves the end, and a paused contest has no end due', () => {
     contestPollPace(paused, Date.parse('2026-01-02T05:30:00Z'), seat(0)),
     PAUSED_CONTEST_POLL_MS,
   );
+  // A page that hears of the resume live keeps only the running safety net.
+  assert.equal(
+    contestPollPace(paused, Date.parse('2026-01-02T05:30:00Z'), seat(0), true),
+    60_000,
+  );
   // Once resumed, back to the running pace and the moved end.
   assert.equal(
     contestPollPace(resumed, Date.parse('2026-01-02T04:00:00Z'), seat(0)),

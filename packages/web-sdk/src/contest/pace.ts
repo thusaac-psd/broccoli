@@ -107,7 +107,9 @@ export const SEAT_PACE: SeatPace = seatPace(Math.random);
  * plugin's view of it such as a scoreboard. It is the wait until the phase is
  * due to change, plus the seat's `phaseOffsetMs`; once due,
  * `PHASE_DUE_POLL_MS`; while the contest runs, at most the seat's
- * `runningPollMs`, and while it is paused its `pausedPollMs`; while its plugin is out, at most `PLUGIN_OUTAGE_POLL_MS`;
+ * `runningPollMs`, and while it is paused its `pausedPollMs` (`LIVE_POLL_FACTOR`
+ * times as seldom while the page hears of the contest's changes live,
+ * `heard`: a resume is then heard at once); while its plugin is out, at most `PLUGIN_OUTAGE_POLL_MS`;
  * otherwise `false`. `nowMs` is the server's clock (`serverNow()`). Before
  * the change the answer moves with the clock but always names the same
  * instant, and otherwise it stays put, so a timer restarted on every render
@@ -117,6 +119,7 @@ export function contestPollPace(
   contest: ContestPaceInputs,
   nowMs: number,
   seat: SeatPace = SEAT_PACE,
+  heard = false,
 ): number | false {
   const due = nextPhaseChange(contest);
   const untilDue =
@@ -127,7 +130,7 @@ export function contestPollPace(
     untilDue,
     contest.phase === 'running' ? seat.runningPollMs : Infinity,
     contest.phase === 'running' && contest.timeline.paused_since
-      ? seat.pausedPollMs
+      ? livePace(heard, seat.pausedPollMs)
       : Infinity,
     contest.plugin_outage ? PLUGIN_OUTAGE_POLL_MS : Infinity,
   );

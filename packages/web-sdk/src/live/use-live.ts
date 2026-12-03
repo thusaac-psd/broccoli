@@ -96,6 +96,11 @@ export function useLiveTopic(
     };
   }, [connection, topic, spreadMs, minIntervalMs, minDelayMs]);
 
+  return useConnectionLive(connection);
+}
+
+/** Whether `connection` hears of changes now, as React state. */
+function useConnectionLive(connection: LiveConnection | null): boolean {
   const subscribeState = useCallback(
     (listener: () => void) => connection?.onState(listener) ?? (() => {}),
     [connection],
@@ -106,6 +111,21 @@ export function useLiveTopic(
     () => 'polling',
   );
   return state === 'live';
+}
+
+/**
+ * Whether the pages of contest `contestId` hear of its changes now, without
+ * listening to any topic: a view whose changes another view listens for
+ * (the contest itself, refreshed by the contest layout) polls by it
+ * (`livePace`). It never opens the stream itself.
+ */
+export function useLiveState(contestId: number | null | undefined): boolean {
+  const context = use(ApiClientContext);
+  const connection =
+    context && contestId != null
+      ? connectionFor(context.baseUrl, contestId, context.apiFetch)
+      : null;
+  return useConnectionLive(connection);
 }
 
 /**
