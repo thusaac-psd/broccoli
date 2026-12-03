@@ -118,7 +118,6 @@ test('config tabs and array items read as names, not ids', async ({ page }) => {
           namespace: 'sample-plugin',
           config: { stations: [{ name: 'desk' }, { name: '' }] },
           config_withheld: false,
-          enabled: null,
           position: 0,
           updated_at: '2026-01-01T00:00:00Z',
         },
@@ -253,7 +252,6 @@ test('a plugin this server does not serve says why in place of its settings', as
           config: null,
           config_withheld: true,
           unavailable: 'PLUGIN_NOT_LOADED_HERE',
-          enabled: null,
           position: 0,
           updated_at: '2026-01-01T00:00:00Z',
         },
@@ -269,4 +267,90 @@ test('a plugin this server does not serve says why in place of its settings', as
   const notice = page.getByRole('dialog').getByRole('status');
   await expect(notice).toContainText('sample-plugin');
   await expect(notice).not.toContainText('PLUGIN_NOT_LOADED_HERE');
+});
+
+// A plugin is switched on for every problem and contest from its own
+// settings, even one with no plugin-wide settings: on or off, where off
+// removes the record, as plugin-wide there is nothing above to follow.
+test('a plugin is switched on everywhere from its settings', async ({
+  page,
+}) => {
+  await mockApi(page, 'admin');
+  await page.route('**/api/v1/admin/plugins', (route) =>
+    route.fulfill({ json: [{ ...plugin, config_schemas: [] }] }),
+  );
+  const switches: unknown[] = [];
+  let enabled: boolean | null = false;
+  await page.route(
+    '**/api/v1/admin/plugins/sample-plugin/enablement',
+    (route) => {
+      if (route.request().method() === 'PUT') {
+        const body = route.request().postDataJSON() as {
+          enabled: boolean | null;
+        };
+        switches.push(body);
+        enabled = body.enabled;
+      }
+      return route.fulfill({ json: { plugin_id: 'sample-plugin', enabled } });
+    },
+  );
+  await page.goto('/admin/plugins');
+  await page.getByRole('button', { name: 'Configure' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByText('No settings at this level.')).toBeVisible();
+  const status = dialog.getByRole('radiogroup', {
+    name: 'Default for problems and contests',
+  });
+  // An off record reads as off, like no record.
+  await expect(status.getByRole('radio', { checked: true })).toHaveText(
+    'Disabled',
+  );
+  await expect(status).toHaveAccessibleDescription(
+    'Off unless a problem or contest turns it on',
+  );
+  await status.getByRole('radio', { name: 'Enabled' }).click();
+  await expect.poll(() => switches).toEqual([{ enabled: true }]);
+  await expect(status).toHaveAccessibleDescription(
+    'On everywhere unless a problem or contest turns it off',
+  );
+  await status.getByRole('radio', { name: 'Disabled' }).click();
+  await expect
+    .poll(() => switches)
+    .toEqual([{ enabled: true }, { enabled: null }]);
+});
+
+test("a plugin's settings can be filled in before it is enabled", async ({
+  page,
+}) => {
+  await mockApi(page, 'admin');
+  const schema = {
+    type: 'object',
+    properties: { max_pages: { type: 'integer', title: 'Max pages' } },
+  };
+  await page.route('**/api/v1/admin/plugins', (route) =>
+    route.fulfill({
+      json: [
+        {
+          ...plugin,
+          enabled: false,
+          config_schemas: [
+            {
+              namespace: 'sample-plugin',
+              description: 'Code printing settings',
+              scopes: ['plugin'],
+              json_schema: schema,
+            },
+          ],
+        },
+      ],
+    }),
+  );
+  await page.route('**/api/v1/admin/plugins/sample-plugin/config', (route) =>
+    route.fulfill({ json: [] }),
+  );
+  await page.goto('/admin/plugins');
+  await page.getByRole('button', { name: 'Configure' }).click();
+  await expect(
+    page.getByRole('dialog').locator('#cfg-max_pages'),
+  ).toBeVisible();
 });

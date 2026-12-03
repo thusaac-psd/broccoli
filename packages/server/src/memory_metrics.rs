@@ -1,9 +1,10 @@
 //! Gauges that say where a server's memory goes, so an operator can size a
 //! host from `/metrics` instead of guessing from the process's resident set.
 //!
-//! - `broccoli_server_resident_bytes`: the process's resident set, the
-//!   number the plugin memory budget is compared with
-//!   (`plugin.memory_budget`, see `plugin_core::memory`).
+//! - `broccoli_server_resident_bytes`: the process's resident set, native
+//!   heap and plugin instances together. The plugin memory budget
+//!   (`plugin.memory_budget`) counts only the instances' linear memory,
+//!   `broccoli_plugin_wasm_memory_bytes` (see `plugin_core::memory`).
 //! - `broccoli_server_jemalloc_bytes{stat}`: the allocator's own counters,
 //!   all four read from one snapshot per scrape. `allocated` is what the
 //!   server's native code holds live, `active` the pages those allocations
