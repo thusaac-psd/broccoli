@@ -2,7 +2,7 @@
 //! [`platform_setting`], closed until an admin opens it.
 
 use sea_orm::sea_query::OnConflict;
-use sea_orm::{ConnectionTrait, DbErr, EntityTrait, Set};
+use sea_orm::{ConnectionTrait, DbErr, EntityTrait, NotSet, Set};
 
 use crate::entity::platform_setting;
 
@@ -22,7 +22,9 @@ pub async fn set_open<C: ConnectionTrait>(db: &C, open: bool) -> Result<(), DbEr
     platform_setting::Entity::insert(platform_setting::ActiveModel {
         id: Set(platform_setting::ROW_ID),
         registration_open: Set(open),
-        live_updates: Set(false),
+        // Left to the column's default: opening registration on a fresh
+        // install leaves live updates as they were.
+        live_updates: NotSet,
     })
     .on_conflict(
         OnConflict::column(platform_setting::Column::Id)

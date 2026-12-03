@@ -15,7 +15,8 @@ pub struct Model {
     /// when a contest wants it.
     pub registration_open: bool,
     /// Whether pages hear of changes over the live stream
-    /// (`services::live_events`). Off on a fresh install.
+    /// (`services::live_events`). On on a fresh install; an admin turns
+    /// them off to have every page poll.
     pub live_updates: bool,
 }
 

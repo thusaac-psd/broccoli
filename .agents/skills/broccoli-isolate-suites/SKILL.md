@@ -9,7 +9,7 @@ description:
 
 # Run the isolate suites in a privileged container
 
-CI runs these in the `Sandbox (isolate)` job. Locally, a privileged container
+CI runs these in the two `Sandbox (isolate, …)` jobs. Locally, a privileged container
 holds isolate, the toolchains the tests compile with, and a private Docker
 daemon for testcontainers, so the host needs only:
 
