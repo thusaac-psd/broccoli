@@ -18,7 +18,7 @@ mod user_listing {
         let res = app.get_with_token("/api/v1/users", &admin).await;
 
         assert_eq!(res.status, 200);
-        let users = res.body.as_array().unwrap();
+        let users = res.body["data"].as_array().unwrap();
         assert!(users.len() >= 2);
     }
 

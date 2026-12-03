@@ -15,27 +15,57 @@ import { PLUGIN_MANAGE } from '@broccoli/web-sdk/permissions';
 import type { PluginDetail, UploadRemoval } from '@broccoli/web-sdk/plugin';
 import { usePluginRegistry } from '@broccoli/web-sdk/plugin';
 import {
+  BulkActionBar,
   Button,
   Card,
   CardContent,
   CardHeader,
+  FilterBar,
+  FilterDropdown,
+  Input,
   QueryErrorState,
+  ShowMoreList,
   Skeleton,
   Timestamp,
   useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Loader2, Puzzle, RefreshCw, Upload } from 'lucide-react';
+import {
+  ListFilter,
+  Loader2,
+  Power,
+  PowerOff,
+  Puzzle,
+  RefreshCw,
+  Search,
+  Upload,
+} from 'lucide-react';
 import { useCallback, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { toast } from 'sonner';
 
 import { PageLayout } from '@/components/PageLayout';
 import { Unauthorized } from '@/components/Unauthorized';
+import { keptLine, namesLine } from '@/features/admin/bulk-outcome';
 import { PluginCard } from '@/features/plugin/components/PluginCard';
 import { PluginDetailDialog } from '@/features/plugin/components/PluginDetailDialog';
 import { PluginUploadDialog } from '@/features/plugin/components/PluginUploadDialog';
+import {
+  filterPlugins,
+  PLUGIN_STATUSES,
+  pluginStatusOf,
+} from '@/features/plugin/filter';
+import { useSelection } from '@/hooks/use-selection';
+import type { MessageKey } from '@/lib/i18n/catalog';
 import { pageTitle, type RouteHandle } from '@/lib/route-title';
+
+type BulkPluginAction = 'enable' | 'disable' | 'reload';
+
+const BULK_DONE = {
+  enable: 'plugins.bulk.enabled',
+  disable: 'plugins.bulk.disabled',
+  reload: 'plugins.bulk.reloaded',
+} as const satisfies Record<BulkPluginAction, MessageKey>;
 
 export const handle: RouteHandle = pageTitle('plugins.title');
 
@@ -175,16 +205,20 @@ export default function PluginsPage() {
             {t('plugins.disableConfirm.runningContests', {
               count: running.length,
             })}
-            <ul className="mt-2 list-disc pl-5">
-              {running.map((contest) => (
-                <li key={contest.id}>
-                  {contest.title}{' '}
-                  <span className="text-muted-foreground">
-                    (<Timestamp value={contest.end_time} />)
-                  </span>
-                </li>
-              ))}
-            </ul>
+            <ShowMoreList items={running}>
+              {(shown) => (
+                <ul className="mt-2 list-disc pl-5">
+                  {shown.map((contest) => (
+                    <li key={contest.id}>
+                      {contest.title}{' '}
+                      <span className="text-muted-foreground">
+                        (<Timestamp value={contest.end_time} />)
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </ShowMoreList>
           </>
         ),
         confirmLabel: t('plugins.disableConfirm.confirm'),
@@ -247,6 +281,134 @@ export default function PluginsPage() {
     },
     [invalidatePluginQueries, reloadPlugin],
   );
+
+  const search = searchParams.get('q') ?? '';
+  const status = pluginStatusOf(searchParams.get('status'));
+  const setFilter = (key: 'q' | 'status', value: string) => {
+    const nextParams = new URLSearchParams(searchParams);
+    if (value === '' || (key === 'status' && value === 'all')) {
+      nextParams.delete(key);
+    } else {
+      nextParams.set(key, value);
+    }
+    setSearchParams(nextParams, { replace: true });
+  };
+  const [selected, setSelected] = useSelection<string>([search, status]);
+  const [bulkRunning, setBulkRunning] = useState<BulkPluginAction | null>(null);
+  const shownName = (plugin: PluginDetail) =>
+    pluginText(pluginKeys.name(plugin.id), plugin.name);
+
+  // Runs `action` on each picked plugin in turn, then says how many it
+  // changed and names each one it could not, with why.
+  const runBulk = async (action: BulkPluginAction, picked: PluginDetail[]) => {
+    setBulkRunning(action);
+    const done: string[] = [];
+    const failed: { name: string; reason: string }[] = [];
+    try {
+      for (const plugin of picked) {
+        // A request that never got an answer counts against its plugin
+        // alone: the rest still run, and the summary still shows.
+        const error = await apiClient
+          .POST(
+            action === 'enable'
+              ? '/admin/plugins/{id}/enable'
+              : action === 'disable'
+                ? '/admin/plugins/{id}/disable'
+                : '/admin/plugins/{id}/reload',
+            { params: { path: { id: plugin.id } } },
+          )
+          .then(
+            (result) => result.error,
+            (thrown: unknown) => thrown,
+          );
+        if (error) {
+          failed.push({
+            name: shownName(plugin),
+            reason: errorMessage(error, t('admin.bulk.reason.refused')),
+          });
+          continue;
+        }
+        if (action === 'disable' && plugin.has_web) unloadPlugin(plugin.id);
+        if (action === 'reload') {
+          // Reloaded on the server; this page still shows the old version
+          // until it loads the new one.
+          const loaded = await reloadPlugin(plugin.id).then(
+            () => true,
+            () => false,
+          );
+          if (!loaded) {
+            failed.push({
+              name: shownName(plugin),
+              reason: t('plugins.bulk.pageNotRefreshed'),
+            });
+            continue;
+          }
+        }
+        done.push(plugin.id);
+      }
+    } finally {
+      invalidatePluginQueries();
+      setBulkRunning(null);
+    }
+    if (done.length > 0) {
+      toast.success(t(BULK_DONE[action], { count: done.length }));
+    }
+    if (failed.length > 0) {
+      toast.warning(
+        t('plugins.bulk.failed', {
+          count: failed.length,
+          names: keptLine(
+            failed.map((f, i) => ({ id: i, ...f })),
+            (k) => t('admin.bulk.keptItem', { name: k.name, reason: k.reason }),
+            format.list,
+            (count) => t('admin.bulk.keptMore', { count }),
+          ),
+        }),
+      );
+    }
+    setSelected((prev) => {
+      const next = new Set(prev);
+      for (const id of done) next.delete(id);
+      return next;
+    });
+  };
+
+  // Disabling stops the contests in the formats they provide, so it is
+  // confirmed against the contests running now, as for one plugin.
+  const confirmBulkDisable = async (picked: PluginDetail[]) => {
+    const answers = await Promise.all(
+      picked.map((plugin) =>
+        apiClient.GET('/admin/plugins/{id}/dependents', {
+          params: { path: { id: plugin.id } },
+        }),
+      ),
+    );
+    const unknown = answers.some((a) => a.error);
+    const running = new Map<number, { id: number; title: string }>();
+    for (const answer of answers) {
+      for (const contest of answer.data?.running_contests ?? []) {
+        running.set(contest.id, contest);
+      }
+    }
+    confirm({
+      title: t('plugins.bulk.disableTitle', { count: picked.length }),
+      description: unknown
+        ? t('plugins.bulk.unknownContests')
+        : running.size === 0
+          ? t('plugins.bulk.noContests')
+          : t('plugins.bulk.runningContests', {
+              count: running.size,
+              contests: namesLine(
+                [...running.values()].map((c) => c.title),
+                format.list,
+                (count) => t('admin.bulk.keptMore', { count }),
+              ),
+            }),
+      confirmLabel: t('plugins.bulk.disableAction', { count: picked.length }),
+      destructive: true,
+      onConfirm: () => runBulk('disable', picked),
+    });
+  };
 
   const handleRemoveUpload = useCallback(
     async (pluginId: string, expect: UploadRemoval) => {
@@ -367,11 +529,127 @@ export default function PluginsPage() {
       )}
 
       {plugins && plugins.length > 0 && (
+        <FilterBar
+          active={search !== '' || status !== 'all'}
+          onClear={() => {
+            const nextParams = new URLSearchParams(searchParams);
+            nextParams.delete('q');
+            nextParams.delete('status');
+            setSearchParams(nextParams, { replace: true });
+          }}
+          className="mb-4"
+        >
+          <div className="relative w-full max-w-sm">
+            <Search
+              className="pointer-events-none absolute top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground"
+              style={{ insetInlineStart: '0.625rem' }}
+            />
+            <Input
+              type="search"
+              aria-label={t('plugins.filter.search')}
+              placeholder={t('plugins.filter.search')}
+              value={search}
+              onChange={(e) => setFilter('q', e.target.value)}
+              className="h-9"
+              style={{ paddingInlineStart: '2rem' }}
+            />
+          </div>
+          <FilterDropdown
+            icon={<ListFilter className="h-4 w-4" />}
+            value={status}
+            options={PLUGIN_STATUSES.map((s) => ({
+              value: s,
+              label: t(`plugins.filter.${s}`),
+            }))}
+            onChange={(next) => setFilter('status', next)}
+            className="w-48"
+          />
+        </FilterBar>
+      )}
+
+      {selected.size > 0 && plugins && (
+        <div className="mb-4">
+          <BulkActionBar
+            selectedCount={selected.size}
+            onClear={() => setSelected(new Set())}
+          >
+            {(() => {
+              const picked = plugins.filter((p) => selected.has(p.id));
+              const toEnable = picked.filter((p) => !p.enabled);
+              const enabled = picked.filter((p) => p.enabled);
+              return (
+                <>
+                  <Button
+                    variant="outline"
+                    className="h-8 gap-1"
+                    disabled={bulkRunning !== null || toEnable.length === 0}
+                    onClick={() => runBulk('enable', toEnable)}
+                  >
+                    {bulkRunning === 'enable' ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Power className="h-3.5 w-3.5" />
+                    )}
+                    {t('plugins.bulk.enable', { count: toEnable.length })}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    className="h-8 gap-1"
+                    disabled={bulkRunning !== null || enabled.length === 0}
+                    onClick={() => runBulk('reload', enabled)}
+                  >
+                    {bulkRunning === 'reload' ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <RefreshCw className="h-3.5 w-3.5" />
+                    )}
+                    {t('plugins.bulk.reload', { count: enabled.length })}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    className="h-8 gap-1 text-destructive hover:text-destructive"
+                    disabled={bulkRunning !== null || enabled.length === 0}
+                    onClick={() => confirmBulkDisable(enabled)}
+                  >
+                    {bulkRunning === 'disable' ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <PowerOff className="h-3.5 w-3.5" />
+                    )}
+                    {t('plugins.bulk.disable', { count: enabled.length })}
+                  </Button>
+                </>
+              );
+            })()}
+          </BulkActionBar>
+        </div>
+      )}
+
+      {plugins &&
+        plugins.length > 0 &&
+        filterPlugins(plugins, search, status, shownName).length === 0 && (
+          <Card>
+            <CardContent className="pt-6 text-center text-muted-foreground">
+              {t('plugins.filter.noMatches')}
+            </CardContent>
+          </Card>
+        )}
+
+      {plugins && plugins.length > 0 && (
         <div className="grid gap-4 md:grid-cols-2">
-          {plugins.map((plugin) => (
+          {filterPlugins(plugins, search, status, shownName).map((plugin) => (
             <PluginCard
               key={plugin.id}
               plugin={plugin}
+              selected={selected.has(plugin.id)}
+              onSelectedChange={(checked) =>
+                setSelected((prev) => {
+                  const next = new Set(prev);
+                  if (checked) next.add(plugin.id);
+                  else next.delete(plugin.id);
+                  return next;
+                })
+              }
               toggling={togglingIds.has(plugin.id)}
               reloading={reloadingIds.has(plugin.id)}
               onToggle={handleToggle}

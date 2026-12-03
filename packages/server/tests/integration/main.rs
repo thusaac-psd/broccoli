@@ -3,6 +3,7 @@
 #![allow(clippy::disallowed_methods)]
 
 mod additional_file;
+mod admin_lists;
 mod archive;
 mod attachment;
 mod auth;
