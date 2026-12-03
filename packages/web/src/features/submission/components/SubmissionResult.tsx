@@ -74,6 +74,9 @@ export function SubmissionResult({
     testCases.length === 0 &&
     (status === 'Running' || status === 'Judged') &&
     !isSystemError;
+  // A submission that never compiled ran no test case: its compiler output
+  // is the whole result.
+  const isCompilationError = status === 'CompilationError';
 
   return (
     <div className="space-y-2">
@@ -95,12 +98,9 @@ export function SubmissionResult({
         </div>
       )}
 
-      {/* Compilation error output */}
-      {status === 'CompilationError' && result?.compile_output && (
+      {/* Compilation error output, under its preview's own label */}
+      {isCompilationError && result?.compile_output && (
         <div className="mb-4">
-          <div className="text-sm font-medium mb-1">
-            {t('result.compileOutput')}
-          </div>
           <TextPreview
             label={t('result.compileOutput')}
             text={result.compile_output}
@@ -147,7 +147,7 @@ export function SubmissionResult({
         className="space-y-2"
         slotProps={{ submission, testCases }}
       >
-        {testsWithheld ? (
+        {isCompilationError ? null : testsWithheld ? (
           <p className="py-3 text-sm text-muted-foreground">
             {t('result.testDetailsHidden')}
           </p>

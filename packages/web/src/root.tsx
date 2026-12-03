@@ -1,6 +1,6 @@
 import '@/App.css';
 
-import { LOCALE_STORAGE_KEY } from '@broccoli/web-sdk/i18n';
+import { LOCALE_STORAGE_KEY, pickLocale } from '@broccoli/web-sdk/i18n';
 import { THEME_STORAGE_KEY } from '@broccoli/web-sdk/theme';
 import {
   isChunkLoadError,
@@ -28,6 +28,7 @@ import {
   reloadForFreshChunks,
   waitUntilReachable,
 } from '@/lib/chunk-reload';
+import { embeddedCatalogs } from '@/lib/i18n/packs.gen';
 import { preloadRouteModules } from '@/lib/preload-routes';
 import { reportError, reportVitals } from '@/lib/telemetry';
 
@@ -105,7 +106,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
         <Links />
         <script
           dangerouslySetInnerHTML={{
-            __html: `(function(){var t=localStorage.getItem('${THEME_STORAGE_KEY}');if(!t)t=matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light';document.documentElement.classList.add(t);var l=localStorage.getItem('${LOCALE_STORAGE_KEY}');if(l&&l!=='undefined'){document.documentElement.lang=l;if(l!=='en')document.documentElement.style.opacity='0'}})()`,
+            __html: `(function(){var t=localStorage.getItem('${THEME_STORAGE_KEY}');if(!t)t=matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light';document.documentElement.classList.add(t);var l=(${pickLocale.toString()})(localStorage.getItem('${LOCALE_STORAGE_KEY}'),navigator.languages||[navigator.language],${JSON.stringify(Object.keys(embeddedCatalogs))},'en');document.documentElement.lang=l;if(l!=='en')document.documentElement.style.opacity='0'})()`,
           }}
         />
       </head>

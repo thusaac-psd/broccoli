@@ -6,7 +6,11 @@ sidebar_position: 2
 
 # Translating a plugin
 
-The web UI speaks the language the user picked. A plugin ships a catalog per
+The web UI speaks the language the user picked in the language menu. Until
+they pick one, it speaks the first of the browser's preferred languages it has,
+matching a region of the same language when it lacks the exact one (a `zh` or
+`zh-TW` browser gets `zh-CN`), and English when it has none of them. A plugin
+ships a catalog per
 language, and the host looks up the plugin's own text in it: the strings its
 frontend shows, the names of what it registers, the reasons it refuses a
 request, and the text of its manifest and config schemas. The host knows none

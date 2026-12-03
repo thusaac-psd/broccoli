@@ -19,14 +19,21 @@ import {
   Textarea,
 } from '@broccoli/web-sdk/ui';
 import { useQueryClient } from '@tanstack/react-query';
-import { Download, Loader2 } from 'lucide-react';
+import { Download, Loader2, RotateCcw } from 'lucide-react';
 import { useId, useState } from 'react';
 import { toast } from 'sonner';
 
 import { DisplayNameField } from '@/components/DisplayNameField';
 import {
+  createdUsers,
+  type ImportBatch,
+  importSucceeded,
+  planImport,
+  sendImport,
+  unsettledBatches,
+} from '@/features/user-management/lib/bulk-import';
+import {
   bulkUsersProblem,
-  importBatches,
   normalizeBulkUsers,
   type ParsedBulkUser,
   parseUserList,
@@ -54,7 +61,10 @@ export function CreateUsersDialog({
   const [password, setPassword] = useState('');
   const [jsonText, setJsonText] = useState('');
   const [preview, setPreview] = useState<ParsedBulkUser[] | null>(null);
+  // The user the single form created.
   const [created, setCreated] = useState<CreatedUser[] | null>(null);
+  // The batches of a bulk import once any of them may have created users.
+  const [batches, setBatches] = useState<ImportBatch[] | null>(null);
   // An earlier attempt created the users, but its response (with their
   // passwords) was lost and the server does not keep passwords to replay.
   const [alreadyCreated, setAlreadyCreated] = useState(false);
@@ -65,6 +75,12 @@ export function CreateUsersDialog({
     total: number;
   } | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
+
+  // The credentials on screen: the single user's, or every user the bulk
+  // import created so far.
+  const credentials = created ?? (batches ? createdUsers(batches) : null);
+  const succeeded =
+    created !== null || (batches !== null && importSucceeded(batches));
 
   function clearRequest() {
     setErrorMsg('');
@@ -81,50 +97,66 @@ export function CreateUsersDialog({
     queryClient.invalidateQueries({ queryKey: ['contest-participants'] });
   }
 
+  /** Sends one batch of a bulk import; a failed send throws its error. */
+  async function sendBatch(users: ParsedBulkUser[]): Promise<CreatedUser[]> {
+    const body = { users };
+    const { data, error } = await sendIdempotent(
+      { path: '/users/bulk', body },
+      (key) =>
+        apiClient.POST('/users/bulk', {
+          headers: { 'Idempotency-Key': key },
+          body,
+        }),
+    );
+    if (!data) throw error;
+    return data;
+  }
+
   /**
-   * Sends a bulk import one batch per request, in order, each its own
-   * idempotent operation. Null when every batch was created by an earlier
-   * attempt whose answer was lost. A batch that fails stops the import: the
-   * users created before it are shown with their credentials, and the
-   * failure says how many of the import those are.
+   * Sends the batches of a bulk import not yet created (see `sendImport`).
+   * Success is reported only when every batch created its users; otherwise
+   * the users created so far are shown with their credentials, and the
+   * batches left over are listed, to be retried exactly as they were sent.
+   * A first import whose first batch is refused keeps the form, to be fixed.
    */
-  async function submitBatches(
-    users: ParsedBulkUser[],
-  ): Promise<CreatedUser[] | null> {
-    const created: CreatedUser[] = [];
-    let answered = false;
-    setProgress({ done: 0, total: users.length });
-    for (const batch of importBatches(users)) {
-      const body = { users: batch };
-      try {
-        const { data, error } = await sendIdempotent(
-          { path: '/users/bulk', body },
-          (key) =>
-            apiClient.POST('/users/bulk', {
-              headers: { 'Idempotency-Key': key },
-              body,
-            }),
-        );
-        if (error && !isAlreadyDone(error)) throw error;
-        if (data) {
-          answered = true;
-          created.push(...data);
-        }
-      } catch (error) {
-        if (created.length === 0) throw error;
-        refreshUserLists();
-        setCreated(created);
+  async function runImport(planned: ImportBatch[]) {
+    if (busy) return;
+    setBusy(true);
+    setErrorMsg('');
+    const total = planned.reduce((sum, batch) => sum + batch.users.length, 0);
+    const done = (now: ImportBatch[]) =>
+      now.reduce(
+        (sum, batch) =>
+          sum +
+          (batch.state.kind === 'created' ||
+          batch.state.kind === 'createdEarlier'
+            ? batch.users.length
+            : 0),
+        0,
+      );
+    setProgress({ done: done(planned), total });
+    try {
+      const result = await sendImport(planned, sendBatch, (now) =>
+        setProgress({ done: done(now), total }),
+      );
+      refreshUserLists();
+      const refusedFirst = result.find(
+        (batch) => batch.state.kind !== 'notSent',
+      );
+      if (batches === null && refusedFirst?.state.kind === 'refused') {
         setErrorMsg(
-          `${t('users.create.partial', {
-            created: String(created.length),
-            total: String(users.length),
-          })} ${errorMessage(error, t('users.create.error'))}`,
+          errorMessage(refusedFirst.state.error, t('users.create.error')),
         );
-        return created;
+        return;
       }
-      setProgress({ done: created.length, total: users.length });
+      setBatches(result);
+      if (importSucceeded(result)) {
+        toast.success(t('users.create.success', { count: String(total) }));
+      }
+    } finally {
+      setBusy(false);
+      setProgress(null);
     }
-    return answered ? created : null;
   }
 
   async function submit(users: ParsedBulkUser[]) {
@@ -132,34 +164,26 @@ export function CreateUsersDialog({
     setBusy(true);
     setErrorMsg('');
     try {
-      let result: CreatedUser[] | null;
-      if (tab === 'single') {
-        const body = users[0];
-        const { data, error } = await sendIdempotent(
-          { path: '/users', body },
-          (key) =>
-            apiClient.POST('/users', {
-              headers: { 'Idempotency-Key': key },
-              body,
-            }),
-        );
-        if (error && !isAlreadyDone(error)) throw error;
-        result = data ? [data] : null;
-      } else {
-        result = await submitBatches(users);
-      }
+      const body = users[0];
+      const { data, error } = await sendIdempotent(
+        { path: '/users', body },
+        (key) =>
+          apiClient.POST('/users', {
+            headers: { 'Idempotency-Key': key },
+            body,
+          }),
+      );
+      if (error && !isAlreadyDone(error)) throw error;
       refreshUserLists();
-      if (!result) {
+      if (!data) {
         setAlreadyCreated(true);
         toast.success(t('users.create.alreadyCreatedTitle'));
         return;
       }
-      setCreated(result);
-      toast.success(
-        t('users.create.success', { count: String(result.length) }),
-      );
+      setCreated([data]);
+      toast.success(t('users.create.success', { count: '1' }));
     } catch (error) {
-      // An unknown outcome keeps the form as it is: if the users are not in
+      // An unknown outcome keeps the form as it is: if the user is not in
       // the refetched list, it can be sent again (as a new operation).
       setErrorMsg(
         unsettledMessage(error, t, {
@@ -201,7 +225,7 @@ export function CreateUsersDialog({
           <DialogTitle>{t('users.create.title')}</DialogTitle>
           <DialogDescription>
             {t(
-              created
+              credentials
                 ? 'users.create.credentialsHint'
                 : 'users.create.description',
             )}
@@ -223,44 +247,87 @@ export function CreateUsersDialog({
               </Button>
             </DialogFooter>
           </div>
-        ) : created ? (
+        ) : credentials ? (
           <div className="space-y-4">
-            <p role="status">
-              {t('users.create.success', { count: String(created.length) })}
-            </p>
-            <div className="max-h-64 overflow-auto rounded-md border">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b bg-muted/40">
-                    <th className="p-2 text-start">{t('auth.username')}</th>
-                    <th className="p-2 text-start">{t('auth.displayName')}</th>
-                    <th className="p-2 text-start">
-                      {t('admin.field.password')}
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {created.map((user) => (
-                    <tr key={user.id} className="border-b last:border-0">
-                      <td className="p-2">{user.username}</td>
-                      <td className="p-2">{user.display_name}</td>
-                      <td className="p-2 font-mono select-all">
-                        {user.password}
-                      </td>
+            {succeeded ? (
+              <p role="status">
+                {t('users.create.success', {
+                  count: String(credentials.length),
+                })}
+              </p>
+            ) : (
+              <p role="alert" className="text-sm text-destructive">
+                {t('users.create.partial', {
+                  created: String(credentials.length),
+                  total: String(
+                    (batches ?? []).reduce(
+                      (sum, batch) => sum + batch.users.length,
+                      0,
+                    ),
+                  ),
+                })}
+              </p>
+            )}
+            {credentials.length > 0 && (
+              <div className="max-h-64 overflow-auto rounded-md border">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b bg-muted/40">
+                      <th className="p-2 text-start">{t('auth.username')}</th>
+                      <th className="p-2 text-start">
+                        {t('auth.displayName')}
+                      </th>
+                      <th className="p-2 text-start">
+                        {t('admin.field.password')}
+                      </th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody>
+                    {credentials.map((user) => (
+                      <tr key={user.id} className="border-b last:border-0">
+                        <td className="p-2">{user.username}</td>
+                        <td className="p-2">{user.display_name}</td>
+                        <td className="p-2 font-mono select-all">
+                          {user.password}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            {batches && !succeeded && <LeftoverBatches batches={batches} />}
             <DialogFooter>
-              <Button
-                variant="outline"
-                onClick={() => downloadUserCredentials(created)}
-              >
-                <Download className="h-4 w-4 mr-2" />
-                {t('users.create.download')}
-              </Button>
-              <Button onClick={() => onOpenChange(false)}>
+              {batches && unsettledBatches(batches).length > 0 && (
+                <Button
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => void runImport(batches)}
+                >
+                  {busy ? (
+                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  ) : (
+                    <RotateCcw className="mr-2 h-4 w-4" />
+                  )}
+                  {progress
+                    ? t('users.create.progress', {
+                        done: String(progress.done),
+                        total: String(progress.total),
+                      })
+                    : t('users.create.retry')}
+                </Button>
+              )}
+              {credentials.length > 0 && (
+                <Button
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => downloadUserCredentials(credentials)}
+                >
+                  <Download className="h-4 w-4 mr-2" />
+                  {t('users.create.download')}
+                </Button>
+              )}
+              <Button disabled={busy} onClick={() => onOpenChange(false)}>
                 {t('users.create.done')}
               </Button>
             </DialogFooter>
@@ -435,7 +502,10 @@ export function CreateUsersDialog({
                       </div>
                     ))}
                   </div>
-                  <Button disabled={busy} onClick={() => void submit(preview)}>
+                  <Button
+                    disabled={busy}
+                    onClick={() => void runImport(planImport(preview))}
+                  >
                     {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
                     {progress
                       ? t('users.create.progress', {
@@ -456,5 +526,58 @@ export function CreateUsersDialog({
         )}
       </DialogContent>
     </Dialog>
+  );
+}
+
+/**
+ * The batches of a bulk import that did not hand back their users'
+ * credentials, each by its users' place in the roster and what became of it,
+ * so the organizer knows exactly which users to retry or to reset.
+ */
+function LeftoverBatches({ batches }: { batches: ImportBatch[] }) {
+  const { t } = useTranslation();
+  const errorMessage = useErrorMessage();
+  const leftover = batches.filter((batch) => batch.state.kind !== 'created');
+  const describe = (state: ImportBatch['state']): string => {
+    switch (state.kind) {
+      case 'created':
+        return '';
+      case 'createdEarlier':
+        return t('users.create.batchCreatedEarlier');
+      case 'refused':
+        return t('users.create.batchRefused', {
+          reason: errorMessage(state.error, t('users.create.error')),
+        });
+      case 'unknown':
+        return t('users.create.batchUnknown');
+      case 'notSent':
+        return t('users.create.batchNotSent');
+    }
+  };
+  return (
+    <div className="space-y-2">
+      <ul className="space-y-1 rounded-md border p-3 text-sm">
+        {leftover.map((batch) => (
+          <li key={batch.start}>
+            <span className="font-medium">
+              {t('users.create.batchRows', {
+                from: String(batch.start + 1),
+                to: String(batch.start + batch.users.length),
+                first: batch.users[0].username,
+                last: batch.users[batch.users.length - 1].username,
+              })}
+            </span>{' '}
+            {describe(batch.state)}
+          </li>
+        ))}
+      </ul>
+      {/* Only a batch whose answer was lost can have been created behind a
+          retry's "username already taken". */}
+      {leftover.some((batch) => batch.state.kind === 'unknown') && (
+        <p className="text-sm text-muted-foreground">
+          {t('users.create.retryHint')}
+        </p>
+      )}
+    </div>
   );
 }

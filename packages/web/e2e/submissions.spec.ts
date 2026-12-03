@@ -331,6 +331,56 @@ for (const status of ['Running', 'Judged'] as const) {
   });
 }
 
+test('a compilation error shows its compiler output once, and no test cases', async ({
+  page,
+}) => {
+  await mockApi(page, 'admin');
+  const result = {
+    ...SYSTEM_ERROR_DETAIL.result,
+    verdict: 'CompilationError',
+    compile_output: './solution.c:1:10: fatal error: algorithm: No such file',
+    error_code: null,
+    error_message: null,
+    judgement_id: 9,
+    test_case_results: [1, 2, 3].map((n) => ({
+      id: n,
+      test_case_id: n,
+      verdict: 'Skipped',
+      score: 0,
+      time_used: null,
+      memory_used: null,
+    })),
+    test_case_pagination: { page: 1, per_page: 20, total: 3, total_pages: 1 },
+  };
+  await page.route(/\/api\/v1\/submissions\/9(\?|$)/, (route) =>
+    route.fulfill({
+      json: {
+        ...SYSTEM_ERROR_DETAIL,
+        id: 9,
+        status: 'CompilationError',
+        result,
+      },
+    }),
+  );
+  await page.route(/\/api\/v1\/submissions\/9\/judgements\/9/, (route) =>
+    route.fulfill({
+      json: {
+        test_case_results: result.test_case_results,
+        pagination: result.test_case_pagination,
+      },
+    }),
+  );
+  await page.route(/\/api\/v1\/submissions\/9\/judgements$/, (route) =>
+    route.fulfill({ json: [] }),
+  );
+  await page.goto('/submissions/9');
+  await expect(page.getByText(/fatal error: algorithm/)).toBeVisible();
+  await expect(page.getByText('Compile Output', { exact: true })).toHaveCount(
+    1,
+  );
+  await expect(page.getByText(/Test Case #/)).toHaveCount(0);
+});
+
 test("a contest problem's recent submissions link to the viewer's own submissions to it, with everyone's one click away", async ({
   page,
 }) => {
