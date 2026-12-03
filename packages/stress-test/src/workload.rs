@@ -1356,9 +1356,34 @@ fn first_failed_case(results: &[TestCaseResultResponse]) -> Option<String> {
         .filter(|m| !m.trim().is_empty())
     {
         phrase.push_str(": ");
-        phrase.push_str(message.trim());
+        phrase.push_str(&bounded(message.trim(), MESSAGE_PREVIEW_CHARS));
+    }
+    // What the program printed, quoted and escaped so it stays on one line:
+    // a Wrong Answer on a correct solution shows whether the output was cut
+    // short or carried something the program never wrote.
+    if let Some(stdout) = failed.stdout.as_deref().filter(|s| !s.is_empty()) {
+        phrase.push_str(&format!(
+            "; stdout {:?}",
+            bounded(stdout, STDOUT_PREVIEW_CHARS)
+        ));
     }
     Some(phrase)
+}
+
+/// How much of a failed case's checker message a mismatch line keeps.
+const MESSAGE_PREVIEW_CHARS: usize = 300;
+
+/// How much of a failed case's stdout a mismatch line keeps.
+const STDOUT_PREVIEW_CHARS: usize = 160;
+
+/// `text` cut to its first `max` characters, saying how much was left out.
+fn bounded(text: &str, max: usize) -> String {
+    let total = text.chars().count();
+    if total <= max {
+        return text.to_string();
+    }
+    let kept: String = text.chars().take(max).collect();
+    format!("{kept}... ({} more chars)", total - max)
 }
 
 #[cfg(test)]
@@ -1404,6 +1429,36 @@ mod tests {
         assert_eq!(
             first_failed_case(&[case(5, Verdict::WrongAnswer, None)]).as_deref(),
             Some("test case 105: WrongAnswer, 12 ms, 3400 KB")
+        );
+    }
+
+    /// A mismatch quotes the failed case's stdout on one line and bounds it
+    /// and the checker message, so a huge output never floods the log.
+    #[test]
+    fn a_mismatch_quotes_a_bounded_stdout_and_message() {
+        let mut failed = case(6, Verdict::WrongAnswer, Some(&"m".repeat(400)));
+        failed.stdout = Some(format!(
+            "[0.02s][warning][os,thread] Failed\n{}",
+            "1 ".repeat(1000)
+        ));
+        let phrase = first_failed_case(&[failed]).expect("a failed case");
+        assert!(!phrase.contains('\n'), "{phrase}");
+        assert!(
+            phrase.contains(&format!("{}... (100 more chars)", "m".repeat(300))),
+            "{phrase}"
+        );
+        assert!(
+            phrase.contains("; stdout \"[0.02s][warning][os,thread] Failed\\n1 1 "),
+            "{phrase}"
+        );
+        assert!(phrase.ends_with("... (1875 more chars)\""), "{phrase}");
+        assert!(phrase.len() < 600, "{} bytes", phrase.len());
+
+        let mut short = case(7, Verdict::WrongAnswer, None);
+        short.stdout = Some("1 2 3\n".into());
+        assert_eq!(
+            first_failed_case(&[short]).as_deref(),
+            Some("test case 107: WrongAnswer, 12 ms, 3400 KB; stdout \"1 2 3\\n\"")
         );
     }
 
