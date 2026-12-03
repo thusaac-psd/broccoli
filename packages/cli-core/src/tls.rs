@@ -43,9 +43,14 @@ fn parse_tls_mode(raw: Option<&str>) -> TlsMode {
     }
 }
 
+/// What the CLIs say they are, so a contest's activity review tells a CLI
+/// sign-in from a browser one.
+pub const USER_AGENT: &str = concat!("broccoli-cli/", env!("CARGO_PKG_VERSION"));
+
 /// Non-2xx returns `Ok` so callers can read the error body.
 pub fn build_agent(connect: Option<Duration>, global: Option<Duration>) -> ureq::Agent {
     let mut builder = ureq::Agent::config_builder()
+        .user_agent(USER_AGENT)
         .http_status_as_error(false)
         .timeout_connect(connect)
         .timeout_global(global);

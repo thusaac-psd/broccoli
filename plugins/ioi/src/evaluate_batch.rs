@@ -368,6 +368,7 @@ mod tests {
             scoring_method,
             max_score: 100.0,
             test_cases,
+            depends_on: Vec::new(),
         }
     }
 
@@ -630,12 +631,14 @@ mod tests {
                     "child_zero".into(),
                     "child_score".into(),
                 ],
+                depends_on: Vec::new(),
             },
             crate::config::SubtaskDef {
                 name: "NestedChild".into(),
                 scoring_method: crate::config::SubtaskScoringMethod::GroupMin,
                 max_score: 50.0,
                 test_cases: vec!["child_zero".into(), "child_score".into()],
+                depends_on: Vec::new(),
             },
         ];
 
@@ -757,12 +760,14 @@ mod tests {
                 scoring_method: crate::config::SubtaskScoringMethod::GroupMin,
                 max_score: 60.0,
                 test_cases: (1..=8).map(|id| id.to_string()).collect(),
+                depends_on: Vec::new(),
             },
             crate::config::SubtaskDef {
                 name: "B".into(),
                 scoring_method: crate::config::SubtaskScoringMethod::GroupMin,
                 max_score: 40.0,
                 test_cases: (9..=10).map(|id| id.to_string()).collect(),
+                depends_on: Vec::new(),
             },
         ];
 
@@ -935,6 +940,7 @@ mod stored_ratio_tests {
             scoring_method: SubtaskScoringMethod::GroupMul,
             max_score: 100.0,
             test_cases: vec!["1".into(), "2".into()],
+            depends_on: Vec::new(),
         }];
         let half_wrong = TestCaseVerdict {
             score: 0.5,
@@ -966,6 +972,7 @@ mod stored_ratio_tests {
             scoring_method: SubtaskScoringMethod::GroupMul,
             max_score: 100.0,
             test_cases: vec!["1".into()],
+            depends_on: Vec::new(),
         }];
         let partial = TestCaseVerdict {
             score: 1.0 / 3.0,

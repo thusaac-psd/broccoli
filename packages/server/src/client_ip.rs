@@ -39,7 +39,7 @@ impl ClientIp {
         Self::from_extensions(request.extensions())
     }
 
-    fn from_extensions(extensions: &axum::http::Extensions) -> Option<IpAddr> {
+    pub(crate) fn from_extensions(extensions: &axum::http::Extensions) -> Option<IpAddr> {
         match extensions.get::<ClientIp>() {
             Some(ClientIp(ip)) => *ip,
             None => peer_ip(extensions),
