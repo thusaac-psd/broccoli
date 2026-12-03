@@ -810,12 +810,7 @@ pub async fn claim_clarification(
         )
         .await?
     };
-    state.live.clarification_changed(
-        contest_id,
-        model.is_public,
-        model.author_id,
-        model.recipient_id,
-    );
+    state.live.claim_changed(contest_id);
 
     Ok(Json(
         render_written(&state, &kernel, &auth_user, model).await?,

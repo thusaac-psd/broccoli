@@ -385,6 +385,17 @@ impl LiveEvents {
         });
     }
 
+    /// Tell the staff that who answers a question changed: a claim is shown
+    /// only to judges.
+    pub fn claim_changed(&self, contest_id: i32) {
+        self.publish(LiveEvent {
+            topic: topics::CLARIFICATIONS.into(),
+            contest_id,
+            audience: Audience::Staff,
+            subject: None,
+        });
+    }
+
     /// Tell whoever may read a clarification thread that it changed: every
     /// contestant when it is public, otherwise the staff, its author and its
     /// recipient.
@@ -707,10 +718,13 @@ pub async fn run(live: LiveEvents, db: common::db::DatabaseConnection) {
                     parse_bounds(bounds.as_deref())
                         .map_or(EntryId { ms: 0, seq: 0 }, |(_, last)| last),
                 );
+                live.0.attached.send_replace(true);
+                // Checked after attaching, so a shutdown that lands in
+                // between is never undone.
                 if live.0.stopping.load(Ordering::Relaxed) {
+                    live.0.attached.send_replace(false);
                     return Ok(());
                 }
-                live.0.attached.send_replace(true);
                 if std::mem::take(&mut lost) {
                     let _ = live.0.tx.send(Signal::Reset);
                 }
