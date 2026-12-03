@@ -139,6 +139,10 @@ jobs:
       - name: Clippy server-sdk (guest feature)
         run: ./scripts/clippy-server-sdk-guest.sh
 
+      # The generator below imports `openapi-typescript` from the workspace.
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
       # The web SDK's API types are generated from the server's OpenAPI
       # document; regenerating them must not change the committed file.
       - name: OpenAPI client is current
