@@ -10,7 +10,9 @@ build = "build.rs"
 # inflates RSS well past the live working set. jemalloc returns freed memory far
 # more aggressively. The `profiling` feature enables opt-in heap profiling via
 # `_RJEM_MALLOC_CONF=prof:true,...` for diagnosis.
-tikv-jemallocator = { version = "0.6", features = ["profiling", "unprefixed_malloc_on_supported_platforms"] }
+tikv-jemallocator = { version = "0.6", features = ["profiling", "stats", "unprefixed_malloc_on_supported_platforms"] }
+# Reads the allocator's own counters for the memory gauges (`memory_metrics`).
+tikv-jemalloc-ctl = { version = "0.6", features = ["stats"] }
 anyhow.workspace = true
 argon2.workspace = true
 async-trait.workspace = true
