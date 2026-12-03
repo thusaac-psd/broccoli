@@ -5006,6 +5006,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "problem-importers-e2e"
+version = "0.0.0"
+dependencies = [
+ "plugin-e2e-support",
+ "reqwest",
+ "serde_json",
+ "test-support",
+ "tokio",
+ "zip",
+]
+
+[[package]]
 name = "proc-macro-crate"
 version = "3.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

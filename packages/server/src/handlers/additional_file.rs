@@ -33,7 +33,7 @@ pub fn additional_file_upload_body_limit() -> usize {
     LARGE_UPLOAD_LIMIT_BYTES
 }
 
-fn validate_language_code(lang: &str) -> Result<(), AppError> {
+pub(crate) fn validate_language_code(lang: &str) -> Result<(), AppError> {
     if lang.is_empty() {
         return Err(AppError::Validation("Language code cannot be empty".into()));
     }

@@ -1,0 +1,47 @@
+name = "problem-importers"
+version = "0.1.0"
+description = "Imports problems from Polygon, ICPC (Kattis, DOMjudge) and CMS packages"
+
+[server]
+entry = "problem_importers_plugin.wasm"
+permissions = ["logger"]
+
+[translations]
+en = "i18n/en.toml"
+zh-CN = "i18n/zh-CN.toml"
+
+# A Polygon package (Codeforces too): `problem.xml` beside `tests/`,
+# `files/` and `statements/`.
+[package_formats.polygon]
+detect = ["problem.xml"]
+read = [
+    "problem.xml",
+    "statements/*/problem-properties.json",
+    "statements/*/problem.tex",
+    "statement-sections/*/*.tex",
+]
+analyze = "analyze_polygon"
+
+# An ICPC problem package (the Kattis problem package format, which
+# DOMjudge imports too): `problem.yaml` or `domjudge-problem.ini` beside
+# `data/`.
+[package_formats.icpc]
+detect = ["problem.yaml", "domjudge-problem.ini"]
+read = [
+    "problem.yaml",
+    "domjudge-problem.ini",
+    ".timelimit",
+    "data/**/testdata.yaml",
+    "problem_statement/*.tex",
+    "problem_statement/*.md",
+    "statement/*.tex",
+    "statement/*.md",
+]
+analyze = "analyze_icpc"
+
+# A CMS task in the Italian format: `task.yaml` beside `input/` and
+# `output/`.
+[package_formats.cms]
+detect = ["task.yaml"]
+read = ["task.yaml", "gen/GEN", "statement/*.md", "testo/*.md"]
+analyze = "analyze_cms"

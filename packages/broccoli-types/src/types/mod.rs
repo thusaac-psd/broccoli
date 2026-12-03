@@ -10,6 +10,7 @@ pub mod host_io;
 mod http;
 mod lifecycle;
 mod operation;
+mod package;
 mod persistence;
 mod query;
 mod refusal;
@@ -60,6 +61,11 @@ pub use operation::{
     IOConfig, IOTarget, MountSource, MountSpec, OperationResult, OperationTask, PLATFORM_TOOLS,
     ResourceLimits, RunOptions, SandboxResult, SandboxStatus, SessionFile, StartFailureFinding,
     Step, StepCacheConfig, StepKind, TaskExecutionResult,
+};
+pub use package::{
+    PACKAGE_BLOB, PACKAGE_LINK_SCHEME, PACKAGE_TEXT, PackageAdditionalFile, PackageAnalyzeInput,
+    PackageConfig, PackageEntry, PackageFile, PackageNote, PackageNoteLevel, PackagePlan,
+    PackageStatement, PackageTest,
 };
 pub use persistence::{
     CodeRunResultRow, CodeRunUpdate, SubmissionStatus, SubmissionUpdate, TestCaseResultRow,

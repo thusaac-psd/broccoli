@@ -71,8 +71,24 @@ impl TestDataEdit {
         })
     }
 
+    /// Opens the test data of a problem `txn` has just inserted, as the
+    /// change that gives it its first test data: no other transaction can
+    /// see the problem before this one commits, so its row needs no lock.
+    pub(crate) fn of_new_problem(txn: DatabaseTransaction, problem: problem::Model) -> Self {
+        Self {
+            txn: Arc::new(txn),
+            problem,
+        }
+    }
+
     /// The transaction the change is made in.
     pub(crate) fn db(&self) -> &DatabaseTransaction {
+        &self.txn
+    }
+
+    /// The transaction, for plugin reads that see the change before it
+    /// commits ([`Reads::Through`]).
+    pub(crate) fn txn(&self) -> &Arc<DatabaseTransaction> {
         &self.txn
     }
 

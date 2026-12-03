@@ -37,9 +37,11 @@ pub(crate) fn load_task_config(
     contest_id: i32,
     problem_id: i32,
 ) -> Result<TaskConfig, SdkError> {
+    // Subtasks set on the problem hold in every contest; a contest's own
+    // subtasks for it override them.
     host.config
-        .get_contest_problem(contest_id, problem_id, "task")?
-        .parse()
+        .get_effective("task", problem_id, Some(contest_id))?
+        .parse_config()
 }
 
 #[cfg(target_arch = "wasm32")]

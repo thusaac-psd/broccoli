@@ -171,6 +171,26 @@ topic = "visibility"
 function = "decide_visibility"
 
 
+# A package format whose plan is the package's own `plan.json`, with a note
+# counting the package's files and naming the texts it was handed.
+[package_formats.planned]
+detect = ["plan.json"]
+read = ["plan.json", "texts/**"]
+analyze = "analyze_planned"
+
+# A problem config a package fills with a file's text and a stored file.
+[config.packaged]
+description = "Fixture config a package import writes"
+scopes = ["problem"]
+
+[config.packaged.properties.source]
+type = "string"
+default = ""
+
+[config.packaged.properties.blob]
+type = "string"
+default = ""
+
 # A problem config whose validate function refuses `refuse = true`.
 [config.checked]
 description = "Fixture config checked by the plugin"

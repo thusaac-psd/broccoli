@@ -696,6 +696,32 @@ pub fn validate_checked(input: String) -> FnResult<String> {
     Ok(serde_json::json!({ "errors": errors }).to_string())
 }
 
+/// The `planned` package format: the package's `plan.json` is the plan,
+/// with an info note counting the package's files and listing the texts the
+/// host handed over.
+#[plugin_fn]
+pub fn analyze_planned(input: String) -> FnResult<String> {
+    let input: serde_json::Value = serde_json::from_str(&input)?;
+    let mut plan: serde_json::Value =
+        serde_json::from_str(input["texts"]["plan.json"].as_str().unwrap_or("{}"))?;
+    let files = input["files"].as_array().map_or(0, Vec::len);
+    let texts: Vec<&str> = input["texts"]
+        .as_object()
+        .map(|texts| texts.keys().map(String::as_str).collect())
+        .unwrap_or_default();
+    let note = serde_json::json!({
+        "level": "info",
+        "key": "server-plugin.files",
+        "params": { "files": files.to_string(), "texts": texts.join(",") },
+        "message": format!("{files} files"),
+    });
+    match plan["notes"].as_array_mut() {
+        Some(notes) => notes.push(note),
+        None => plan["notes"] = serde_json::json!([note]),
+    }
+    Ok(plan.to_string())
+}
+
 // -- `[server.archive]` ----------------------------------------------------
 //
 // Called by the host for each contest an archive holds. Answers two pages: a
