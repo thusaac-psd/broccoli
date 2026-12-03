@@ -20,7 +20,9 @@ use crate::subtasks::{
 /// - two subtasks with the same name, which contestants cannot tell apart;
 /// - a subtask with no members, which can never score;
 /// - a member written twice in one subtask, which a `sum` subtask counts
-///   twice.
+///   twice;
+/// - a prerequisite (`depends_on`) no subtask has, written twice, or on a
+///   cycle of prerequisites, which no submission could ever pass.
 ///
 /// Its issues, which leave the config stored and list it on the problem's
 /// config issues until the test data changes, are every reason the
@@ -42,6 +44,7 @@ use crate::subtasks::{
 pub fn check_task(subtasks: &[SubtaskDef], test_cases: &[TestCaseRow]) -> ConfigValidateOutput {
     let mut output = ConfigValidateOutput::default();
     check_subtasks(subtasks, test_cases, &mut output);
+    check_prerequisites(subtasks, &mut output);
     check_uncounted_points(subtasks, test_cases, &mut output);
     if let Some(reason) = unjudgeable(subtasks, test_cases) {
         let key = match reason {
@@ -81,6 +84,96 @@ fn check_uncounted_points(
             );
         }
     }
+}
+
+/// The prerequisite errors [`check_task`] lists. A cycle is reported once,
+/// at the link from the first subtask on it, with the cycle written out.
+fn check_prerequisites(subtasks: &[SubtaskDef], output: &mut ConfigValidateOutput) {
+    let index_of = |name: &str| subtasks.iter().position(|s| s.name == name);
+    // The prerequisites of each subtask that name one, each once.
+    let mut links: Vec<Vec<(usize, usize)>> = vec![Vec::new(); subtasks.len()];
+    for (i, subtask) in subtasks.iter().enumerate() {
+        let mut written = HashSet::new();
+        for (j, name) in subtask.depends_on.iter().enumerate() {
+            let path = format!("subtasks[{i}].depends_on[{j}]");
+            if !written.insert(name.as_str()) {
+                output.errors.push(
+                    ConfigViolation::new(path, format!("dependency '{name}' is listed twice"))
+                        .key("ioi.config.task.duplicatePrerequisite")
+                        .param("name", name.as_str()),
+                );
+                continue;
+            }
+            match index_of(name) {
+                Some(p) => links[i].push((j, p)),
+                None => output.errors.push(
+                    ConfigViolation::new(path, format!("no subtask named '{name}'"))
+                        .key("ioi.config.task.unknownPrerequisite")
+                        .param("name", name.as_str()),
+                ),
+            }
+        }
+    }
+
+    let mut on_reported_cycle = vec![false; subtasks.len()];
+    for i in 0..subtasks.len() {
+        if on_reported_cycle[i] {
+            continue;
+        }
+        for &(j, p) in &links[i] {
+            let Some(back) = path_between(&links, p, i) else {
+                continue;
+            };
+            let mut cycle = vec![i];
+            cycle.extend(back);
+            for &k in &cycle {
+                on_reported_cycle[k] = true;
+            }
+            let walk = cycle
+                .iter()
+                .map(|&k| subtasks[k].name.as_str())
+                .collect::<Vec<_>>()
+                .join(" -> ");
+            output.errors.push(
+                ConfigViolation::new(
+                    format!("subtasks[{i}].depends_on[{j}]"),
+                    format!("circular dependency: {walk}"),
+                )
+                .key("ioi.config.task.prerequisiteCycle")
+                .param("cycle", walk.as_str()),
+            );
+            break;
+        }
+    }
+}
+
+/// The subtasks from `from` to `to` along prerequisite `links`, both ends
+/// included, when `to` can be reached.
+fn path_between(links: &[Vec<(usize, usize)>], from: usize, to: usize) -> Option<Vec<usize>> {
+    let mut came_from: Vec<Option<usize>> = vec![None; links.len()];
+    let mut seen = vec![false; links.len()];
+    let mut queue = std::collections::VecDeque::from([from]);
+    seen[from] = true;
+    while let Some(k) = queue.pop_front() {
+        if k == to {
+            let mut path = vec![k];
+            let mut at = k;
+            while let Some(prev) = came_from[at] {
+                path.push(prev);
+                at = prev;
+            }
+            path.reverse();
+            return Some(path);
+        }
+        for &(_, next) in &links[k] {
+            if !seen[next] {
+                seen[next] = true;
+                came_from[next] = Some(k);
+                queue.push_back(next);
+            }
+        }
+    }
+    None
 }
 
 fn check_subtasks(
@@ -204,6 +297,7 @@ mod tests {
             scoring_method: method,
             max_score: 100.0,
             test_cases: members.iter().map(|m| m.to_string()).collect(),
+            depends_on: Vec::new(),
         }
     }
 
@@ -308,6 +402,100 @@ mod tests {
         assert_eq!(
             found(&subtasks, &problem()),
             (vec!["subtasks[1].name".to_string()], vec![])
+        );
+    }
+
+    fn after(mut subtask: SubtaskDef, prerequisites: &[&str]) -> SubtaskDef {
+        subtask.depends_on = prerequisites.iter().map(|p| p.to_string()).collect();
+        subtask
+    }
+
+    #[test]
+    fn a_subtask_after_another_existing_subtask_is_accepted() {
+        let subtasks = [
+            subtask("S1", SubtaskScoringMethod::GroupMin, &["a"]),
+            after(
+                subtask("S2", SubtaskScoringMethod::GroupMin, &["b"]),
+                &["S1"],
+            ),
+        ];
+        assert_eq!(found(&subtasks, &problem()), (vec![], vec![]));
+    }
+
+    #[test]
+    fn a_prerequisite_no_subtask_has_is_refused() {
+        let subtasks = [after(
+            subtask("S1", SubtaskScoringMethod::GroupMin, &["a"]),
+            &["S9"],
+        )];
+        let output = check_task(&subtasks, &problem());
+        assert_eq!(paths(&output.errors), ["subtasks[0].depends_on[0]"]);
+        assert_eq!(
+            output.errors[0].key.as_deref(),
+            Some("ioi.config.task.unknownPrerequisite")
+        );
+        assert!(output.errors[0].message.contains("'S9'"), "{output:?}");
+    }
+
+    #[test]
+    fn a_subtask_after_itself_is_refused() {
+        let subtasks = [after(
+            subtask("S1", SubtaskScoringMethod::GroupMin, &["a"]),
+            &["S1"],
+        )];
+        let output = check_task(&subtasks, &problem());
+        assert_eq!(paths(&output.errors), ["subtasks[0].depends_on[0]"]);
+        assert_eq!(
+            output.errors[0].key.as_deref(),
+            Some("ioi.config.task.prerequisiteCycle")
+        );
+    }
+
+    /// A cycle is refused once, at the first subtask on it, and its
+    /// message walks the cycle so staff see which link to cut.
+    #[test]
+    fn prerequisites_that_form_a_cycle_are_refused_once() {
+        let subtasks = [
+            subtask("S0", SubtaskScoringMethod::GroupMin, &["a"]),
+            after(
+                subtask("S1", SubtaskScoringMethod::GroupMin, &["a"]),
+                &["S0", "S3"],
+            ),
+            after(
+                subtask("S2", SubtaskScoringMethod::GroupMin, &["b"]),
+                &["S1"],
+            ),
+            after(
+                subtask("S3", SubtaskScoringMethod::GroupMin, &["b"]),
+                &["S2"],
+            ),
+        ];
+        let output = check_task(&subtasks, &problem());
+        assert_eq!(paths(&output.errors), ["subtasks[1].depends_on[1]"]);
+        assert_eq!(
+            output.errors[0].key.as_deref(),
+            Some("ioi.config.task.prerequisiteCycle")
+        );
+        assert!(
+            output.errors[0].message.contains("S1 -> S3 -> S2 -> S1"),
+            "{output:?}"
+        );
+    }
+
+    #[test]
+    fn a_prerequisite_written_twice_is_refused() {
+        let subtasks = [
+            subtask("S1", SubtaskScoringMethod::GroupMin, &["a"]),
+            after(
+                subtask("S2", SubtaskScoringMethod::GroupMin, &["b"]),
+                &["S1", "S1"],
+            ),
+        ];
+        let output = check_task(&subtasks, &problem());
+        assert_eq!(paths(&output.errors), ["subtasks[1].depends_on[1]"]);
+        assert_eq!(
+            output.errors[0].key.as_deref(),
+            Some("ioi.config.task.duplicatePrerequisite")
         );
     }
 

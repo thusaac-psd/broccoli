@@ -487,6 +487,90 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/archives': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List contest archives
+     * @description Every contest archive, newest first, with each export's progress. Requires `contest:export`.
+     */
+    get: operations['listArchives'];
+    put?: never;
+    /**
+     * Export contests to an archive
+     * @description Queue an export of the contests to one archive. A server exports it in the background; follow its progress in the list. Requires `contest:export`.
+     */
+    post: operations['createArchive'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/archives/{id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /**
+     * Delete a contest archive
+     * @description Delete the archive and its file. An export still running stops. Requires `contest:export`.
+     */
+    delete: operations['deleteArchive'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/archives/{id}/download': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Get a download ticket for an archive
+     * @description A ticket that downloads the finished archive from `GET /archives/{id}/file?ticket=…` without credentials, valid for a minute. Requires `contest:export`, checked against the account as it is now.
+     */
+    post: operations['createArchiveDownload'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/archives/{id}/file': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Download an archive
+     * @description The archive's `.zip`, for a ticket from `POST /archives/{id}/download`. The ticket's account must still hold `contest:export`.
+     */
+    get: operations['downloadArchive'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/auth/cli-refresh': {
     parameters: {
       query?: never;
@@ -618,7 +702,7 @@ export interface paths {
     put?: never;
     /**
      * Log out user
-     * @description Ends the sign-in session the refresh cookie belongs to, and the one the bearer access token names, if either is sent, then clears the cookie. Ending a session deletes all of its refresh tokens, and its access tokens are refused from then on on every state-changing request (401 TOKEN_INVALID); a read accepts them until they expire, at most 5 minutes. The user's other sessions (other browsers, the CLI) stay signed in. A CLI logs out by sending its access token. Always 204: an unknown, expired or already ended session needs no ending.
+     * @description Ends the sign-in session the refresh cookie belongs to, and the one the bearer access token names, if either is sent, then clears the cookie. Ending a session deletes all of its refresh tokens, and its access tokens are refused from then on on every state-changing request (401 TOKEN_INVALID); a read accepts them until they expire, at most 6 minutes. The user's other sessions (other browsers, the CLI) stay signed in. A CLI logs out by sending its access token. Always 204: an unknown, expired or already ended session needs no ending.
      */
     post: operations['logoutUser'];
     delete?: never;
@@ -817,6 +901,166 @@ export interface paths {
      * @description Partially updates a contest using PATCH semantics. Requires `contest:manage` permission. An empty payload returns the current resource unchanged. Cross-field validation ensures activate_time <= start_time < end_time <= deactivate_time (if deactivate_time is set) even when fields are updated independently. Returns 404 if the contest does not exist.
      */
     patch: operations['updateContest'];
+    trace?: never;
+  };
+  '/contests/{id}/activity': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Size up a contest's activity review
+     * @description How many participants carry each kind of lead (two sessions active at once from different addresses, an address shared by a small group, failed sign-ins, a session ended by refresh-token reuse) and how many addresses were shared, over the contest widened by an hour on each side. The lists page through `/flagged` and `/addresses`. Requires `contest:review_activity`.
+     */
+    get: operations['getContestActivitySummary'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/contests/{id}/activity/address': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Page through the participants seen at one address
+     * @description Every participant seen at `address` (a sign-in, an address change or a submission) over the contest widened by an hour on each side, by username. Requires `contest:review_activity`.
+     */
+    get: operations['listContestActivityAddressPeople'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/contests/{id}/activity/addresses': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Page through the addresses participants shared
+     * @description Addresses more than one participant used, the most participants first: the small groups the review flags, or with `networks=true` those more than `small_group_max` participants used, such as a venue's. Each names its first participants and counts the rest. Requires `contest:review_activity`.
+     */
+    get: operations['listContestActivityAddresses'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/contests/{id}/activity/flagged': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Page through the participants with leads
+     * @description The participants the review has leads on, those with the most serious lead first, optionally only those with a lead of one `kind`. Requires `contest:review_activity`.
+     */
+    get: operations['listContestActivityFlagged'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/contests/{id}/activity/overlap': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * What two contestants have in common
+     * @description The addresses both were seen at and the problems both solved, with each one's first accepted submission, the closest first. Requires `contest:review_activity`.
+     */
+    get: operations['getContestActivityOverlap'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/contests/{id}/activity/search': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Find a participant to review
+     * @description Up to 20 of the contest's participants whose username or display name contains `q`, those whose name starts with it first. Requires `contest:review_activity`.
+     */
+    get: operations['searchContestActivityParticipants'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/contests/{id}/activity/timeline': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Page through a contestant's timeline
+     * @description The contestant's account events (over the contest widened by an hour on each side, or every kept event with `scope=all`), submissions and questions in the contest, oldest first, merged with a second contestant's when `with` is given. `access`, `submissions` and `questions` choose the kinds, `address` narrows to one address. `around` returns the page holding the first entry at or after that time and says where it is (`focus_index`). Requires `contest:review_activity`.
+     */
+    get: operations['getContestActivityTimeline'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/contests/{id}/activity/{user_id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * One contestant around a contest
+     * @description The contestant, the review's leads on them and their devices: each sign-in session with account events in the span (the contest widened by an hour on each side, or every kept event with `scope=all`) or submissions to the contest. Their timeline pages through `/timeline`. A user who is not a participant is still shown, so an account that submitted and was then removed can be reviewed. Requires `contest:review_activity`.
+     */
+    get: operations['getContestantActivity'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
     trace?: never;
   };
   '/contests/{id}/clarifications': {
@@ -2756,6 +3000,46 @@ export interface components {
        */
       slots: components['schemas']['WebSlotConfig'][];
     };
+    /**
+     * @description One sign-in session as the device a reviewer thinks in. Numbered from 1
+     *     in the order first seen; submissions sent with no session (before the
+     *     host recorded sessions) form one device with no `session_id`, numbered
+     *     last.
+     */
+    ActivityDevice: {
+      /** @description Every address it was seen at, in the order first seen. */
+      addresses: string[];
+      /** Format: date-time */
+      ended_at?: string | null;
+      ended_how?: components['schemas']['SessionEnd'] | null;
+      /** Format: int32 */
+      number: number;
+      /** Format: int64 */
+      session_id?: number | null;
+      /**
+       * Format: date-time
+       * @description When it signed in, when that is in the span looked at.
+       */
+      signed_in_at?: string | null;
+      /**
+       * Format: int64
+       * @description Its submissions to the contest.
+       */
+      submissions: number;
+      user_agent?: string | null;
+      via?: components['schemas']['SignInVia'] | null;
+    };
+    /** @description An account as a review names it. */
+    ActivityUser: {
+      display_name: string;
+      /** Format: int32 */
+      id: number;
+      /** @description The account was deleted; its record stays for review. */
+      is_deleted: boolean;
+      /** @description The account is a participant of the contest under review. */
+      is_participant: boolean;
+      username: string;
+    };
     AddContestProblemRequest: {
       /** @example A */
       label: string;
@@ -2802,6 +3086,11 @@ export interface components {
        * @example 2048
        */
       size: number;
+    };
+    /** @description One page of the participants seen at an address, by username. */
+    AddressPeoplePage: {
+      data: components['schemas']['ActivityUser'][];
+      pagination: components['schemas']['Pagination'];
     };
     AdminFanOutSubmissionRequest: {
       /**
@@ -2873,6 +3162,103 @@ export interface components {
       /** @description Mark every question answered (resolved). */
       resolve?: boolean;
     };
+    ArchiveContest: {
+      /**
+       * Format: int32
+       * @example 12
+       */
+      id: number;
+      /**
+       * @description `None` once the contest is gone.
+       * @example Day 1
+       */
+      title?: string | null;
+    };
+    ArchiveDownloadResponse: {
+      /**
+       * @description Downloads the archive at `GET /archives/{id}/file?ticket=<ticket>`
+       *     without credentials, for [`crate::archive::ticket::TICKET_TTL`].
+       */
+      ticket: string;
+    };
+    /**
+     * @description Why an export failed.
+     * @enum {string}
+     */
+    ArchiveError: 'export_failed' | 'store_failed' | 'stopped_repeatedly';
+    ArchiveListResponse: {
+      data: components['schemas']['ArchiveResponse'][];
+      pagination: components['schemas']['Pagination'];
+    };
+    ArchiveProgress: {
+      /**
+       * Format: int64
+       * @description Records written so far.
+       */
+      done: number;
+      /**
+       * Format: int64
+       * @description Records the archive holds in all; 0 until the export has counted them.
+       */
+      total: number;
+    };
+    ArchiveRequester: {
+      display_name: string;
+      /** Format: int32 */
+      id: number;
+      username: string;
+    };
+    ArchiveResponse: {
+      /** @description The contests, in the order they were picked. */
+      contests: components['schemas']['ArchiveContest'][];
+      /** Format: date-time */
+      created_at: string;
+      error?: components['schemas']['ArchiveError'] | null;
+      /** @description The download's file name, once done. */
+      file_name?: string | null;
+      /** Format: date-time */
+      finished_at?: string | null;
+      /** Format: int32 */
+      id: number;
+      progress: components['schemas']['ArchiveProgress'];
+      requested_by?: components['schemas']['ArchiveRequester'] | null;
+      /** Format: int64 */
+      size_bytes?: number | null;
+      /** Format: date-time */
+      started_at?: string | null;
+      status: components['schemas']['ArchiveStatus'];
+      /**
+       * @description What a finished archive lacks, such as a plugin whose records could
+       *     not be read.
+       */
+      warnings: components['schemas']['ArchiveWarning'][];
+    };
+    /**
+     * @description Where an archive is.
+     * @enum {string}
+     */
+    ArchiveStatus: 'queued' | 'running' | 'done' | 'failed';
+    /**
+     * @description Something a finished archive lacks, as a code the UI words in the
+     *     viewer's language and the values it names.
+     */
+    ArchiveWarning: {
+      code: components['schemas']['ArchiveWarningCode'];
+      /** @description The values the code names, by name. */
+      params: {
+        [key: string]: string;
+      };
+    };
+    /**
+     * @description What an [`ArchiveWarning`] says, and the `params` each names.
+     * @enum {string}
+     */
+    ArchiveWarningCode:
+      | 'blobMissing'
+      | 'badHash'
+      | 'pluginFailed'
+      | 'pluginNotServed'
+      | 'configsLeftOut';
     AssignSeatsRequest: {
       seats: components['schemas']['SeatAssignment'][];
     };
@@ -3621,6 +4007,37 @@ export interface components {
       | 'plugin'
       | 'default'
       | 'disabled';
+    /** @description The size of a contest's activity review, for its tabs and filters. */
+    ContestActivitySummary: {
+      /** Format: int32 */
+      contest_id: number;
+      flag_counts: components['schemas']['FlagCounts'];
+      /**
+       * Format: int64
+       * @description Participants with at least one lead.
+       */
+      flagged_count: number;
+      /** Format: int64 */
+      participant_count: number;
+      /**
+       * Format: int64
+       * @description Addresses a small group of participants shared.
+       */
+      shared_address_count: number;
+      /**
+       * Format: int64
+       * @description Addresses more than `small_group_max` participants shared.
+       */
+      shared_network_count: number;
+      small_group_max: number;
+      /**
+       * Format: date-time
+       * @description The contest widened by an hour on each side.
+       */
+      window_from: string;
+      /** Format: date-time */
+      window_to: string;
+    };
     /** @description One contest in a contest list. */
     ContestListItem: {
       /**
@@ -3866,6 +4283,34 @@ export interface components {
        * @example 7
        */
       user_id: number;
+    };
+    /**
+     * @description One contestant around one contest: who they are, the review's leads on
+     *     them and their devices. Their timeline is paged separately.
+     */
+    ContestantActivity: {
+      /** Format: int32 */
+      contest_id: number;
+      devices: components['schemas']['ActivityDevice'][];
+      flags: components['schemas']['Flag'][];
+      /** @description Every other account the leads name. */
+      people: components['schemas']['ActivityUser'][];
+      user: components['schemas']['ActivityUser'];
+      /** Format: date-time */
+      window_from: string;
+      /** Format: date-time */
+      window_to: string;
+    };
+    CreateArchiveRequest: {
+      /**
+       * @description The contests to export, at most
+       *     [`crate::handlers::archive::MAX_CONTESTS`].
+       * @example [
+       *       12,
+       *       13
+       *     ]
+       */
+      contest_ids: number[];
     };
     CreateClarificationRequest: {
       /** @example question */
@@ -4308,6 +4753,16 @@ export interface components {
       problem_type: string;
     };
     /**
+     * @description What an `account_event` row records. The wire name is what is stored.
+     * @enum {string}
+     */
+    EventKind:
+      | 'signed_in'
+      | 'sign_in_failed'
+      | 'signed_out'
+      | 'session_revoked'
+      | 'address_changed';
+    /**
      * @description One way a config value breaks its namespace's schema: where, what (`kind`
      *     and its parameters, for a client to say in its own language), and the same
      *     in English (`message`, for logs).
@@ -4398,6 +4853,70 @@ export interface components {
             [key: string]: unknown;
           };
         };
+    /**
+     * @description Something in a contestant's activity a reviewer should look at, with the
+     *     evidence that raised it. Each is a lead, not a verdict: the timeline shows
+     *     what happened around it.
+     */
+    Flag:
+      | {
+          addresses: string[];
+          /**
+           * Format: date-time
+           * @description When the overlap began and ended.
+           */
+          from: string;
+          /** @enum {string} */
+          kind: 'concurrent_addresses';
+          /** Format: date-time */
+          to: string;
+        }
+      | {
+          address: string;
+          /** @enum {string} */
+          kind: 'shared_address';
+          /** @description The other participants seen at the address. */
+          others: number[];
+        }
+      | {
+          /** Format: int64 */
+          count: number;
+          /** @enum {string} */
+          kind: 'failed_sign_ins';
+          /** Format: date-time */
+          last_at: string;
+        }
+      | {
+          /** Format: date-time */
+          at: string;
+          /** @enum {string} */
+          kind: 'session_revoked';
+        };
+    /** @description How many participants carry each kind of lead. */
+    FlagCounts: {
+      /** Format: int64 */
+      concurrent_addresses: number;
+      /** Format: int64 */
+      failed_sign_ins: number;
+      /** Format: int64 */
+      session_revoked: number;
+      /** Format: int64 */
+      shared_address: number;
+    };
+    /** @description One page of the participants with leads, most serious first. */
+    FlaggedPage: {
+      data: components['schemas']['FlaggedParticipant'][];
+      pagination: components['schemas']['Pagination'];
+      /** @description Every account the page names, by id. */
+      people: components['schemas']['ActivityUser'][];
+    };
+    /** @description A participant the review has leads on. */
+    FlaggedParticipant: {
+      /** @description Every lead, what most needs a look first. */
+      flags: components['schemas']['Flag'][];
+      /** Format: int32 */
+      user_id: number;
+    };
     FleetCounts: {
       /** Format: int64 */
       busy: number;
@@ -4792,6 +5311,15 @@ export interface components {
     LoginResponse: {
       display_name: string;
       /**
+       * Format: int64
+       * @description Seconds `token` is valid for from now. A session's tokens all live as
+       *     long, and sessions live different lengths, so a client renews by this
+       *     rather than by a fixed interval. A server of the previous release
+       *     names none; its tokens live five minutes.
+       * @example 287
+       */
+      expires_in: number;
+      /**
        * Format: int32
        * @example 42
        */
@@ -4880,6 +5408,13 @@ export interface components {
       /** Format: int32 */
       id: number;
       username: string;
+    };
+    /** @description What two contestants have in common in a contest. */
+    Overlap: {
+      /** @description Addresses both were seen at, sorted. */
+      addresses: string[];
+      /** @description Problems both solved, the closest first accepted submissions first. */
+      solves: components['schemas']['SharedSolve'][];
     };
     Pagination: {
       /**
@@ -5772,12 +6307,40 @@ export interface components {
       problem?: string | null;
       shared?: components['schemas']['SharedRead'] | null;
     };
+    /**
+     * @description How a session ended.
+     * @enum {string}
+     */
+    SessionEnd: 'signed_out' | 'session_revoked';
     /** @description Where one contestant sits. A blank field clears it. */
     SetParticipantSeatRequest: {
       /** @example Hall B */
       room?: string | null;
       /** @example B12 */
       seat?: string | null;
+    };
+    /** @description An address more than one participant used during the window. */
+    SharedAddress: {
+      address: string;
+      /**
+       * @description More than [`SMALL_GROUP_MAX`] participants used it, as a venue's
+       *     network does; not flagged on anyone.
+       */
+      shared_network: boolean;
+      /**
+       * Format: int64
+       * @description How many participants were seen at it in all.
+       */
+      user_count: number;
+      /** @description The participants seen at it, by id, at most [`SHARED_USERS_LISTED`]. */
+      user_ids: number[];
+    };
+    /** @description One page of shared addresses, the most participants first. */
+    SharedAddressPage: {
+      data: components['schemas']['SharedAddress'][];
+      pagination: components['schemas']['Pagination'];
+      /** @description Every account the page names, by id. */
+      people: components['schemas']['ActivityUser'][];
     };
     /**
      * @description A `[server.routes.shared]` table: the host computes the route's answer
@@ -5813,6 +6376,25 @@ export interface components {
        */
       query?: string[];
     };
+    /**
+     * @description A problem two contestants both solved, with each one's first accepted
+     *     submission.
+     */
+    SharedSolve: {
+      /** Format: date-time */
+      first_at: string;
+      /** Format: int32 */
+      problem_id: number;
+      problem_label?: string | null;
+      problem_title: string;
+      /** Format: date-time */
+      second_at: string;
+    };
+    /**
+     * @description How a sign-in was made.
+     * @enum {string}
+     */
+    SignInVia: 'password' | 'device';
     /**
      * @description A body the server keeps in storage (test case input and expected output),
      *     as a response carries it. Content the store no longer holds is
@@ -6408,6 +6990,74 @@ export interface components {
        * @example Accepted
        */
       verdict?: string | null;
+    };
+    /**
+     * @description One thing a timeline shows: an account event, a submission or a question,
+     *     of the contestant `user_id`.
+     */
+    TimelineEntry:
+      | {
+          /** Format: date-time */
+          at: string;
+          client_addr?: string | null;
+          /** Format: int64 */
+          id: number;
+          kind: components['schemas']['EventKind'];
+          /** Format: int64 */
+          session_id?: number | null;
+          /** @enum {string} */
+          type: 'event';
+          user_agent?: string | null;
+          /** Format: int32 */
+          user_id: number;
+          via?: components['schemas']['SignInVia'] | null;
+        }
+      | {
+          /** Format: date-time */
+          at: string;
+          client_addr?: string | null;
+          /** Format: int32 */
+          id: number;
+          language: string;
+          /** Format: int32 */
+          problem_id: number;
+          /** @description The problem's label in the contest, if it is still in it. */
+          problem_label?: string | null;
+          problem_title: string;
+          /** Format: double */
+          score?: number | null;
+          /** Format: int64 */
+          session_id?: number | null;
+          status: string;
+          /** @enum {string} */
+          type: 'submission';
+          /** Format: int32 */
+          user_id: number;
+          verdict?: string | null;
+        }
+      | {
+          /** Format: date-time */
+          at: string;
+          /** @description The question's first characters, enough to recognize it. */
+          excerpt: string;
+          /** Format: int32 */
+          id: number;
+          /** @enum {string} */
+          type: 'question';
+          /** Format: int32 */
+          user_id: number;
+        };
+    /** @description One page of a timeline, oldest first. */
+    TimelinePageResponse: {
+      data: components['schemas']['TimelineEntry'][];
+      /** @description With `around`: the index in `data` of the first entry at or after it. */
+      focus_index?: number | null;
+      pagination: components['schemas']['Pagination'];
+      /**
+       * Format: date-time
+       * @description The time of the entry just before this page.
+       */
+      previous_at?: string | null;
     };
     /**
      * @example {
@@ -8306,6 +8956,258 @@ export interface operations {
       };
     };
   };
+  listArchives: {
+    parameters: {
+      query?: {
+        page?: number;
+        per_page?: number;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Archives */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ArchiveListResponse'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  createArchive: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['CreateArchiveRequest'];
+      };
+    };
+    responses: {
+      /** @description Queued */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ArchiveResponse'];
+        };
+      };
+      /** @description No contests, too many, a duplicate, or one that does not exist (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  deleteArchive: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Archive ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Deleted */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description No such archive (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  createArchiveDownload: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Archive ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Download ticket */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ArchiveDownloadResponse'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description No such archive (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description The export has not finished (CONFLICT) */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  downloadArchive: {
+    parameters: {
+      query: {
+        /** @description A ticket from `POST /archives/{id}/download`. */
+        ticket: string;
+      };
+      header?: never;
+      path: {
+        /** @description Archive ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The archive */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/zip': unknown;
+        };
+      };
+      /** @description The ticket is invalid or expired (TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description No such archive, or not finished (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
   cliRefreshToken: {
     parameters: {
       query?: never;
@@ -9130,6 +10032,495 @@ export interface operations {
       };
       /** @description The contest type cannot change once the contest has a submission (CONTEST_TYPE_LOCKED) */
       409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  getContestActivitySummary: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The summary */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ContestActivitySummary'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  listContestActivityAddressPeople: {
+    parameters: {
+      query: {
+        /** @description The address. */
+        address: string;
+        page?: number;
+        per_page?: number;
+      };
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description One page */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['AddressPeoplePage'];
+        };
+      };
+      /** @description Invalid page (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  listContestActivityAddresses: {
+    parameters: {
+      query?: {
+        /** @description `true` for the shared networks, `false` (default) for small groups. */
+        networks?: boolean;
+        page?: number;
+        per_page?: number;
+      };
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description One page */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['SharedAddressPage'];
+        };
+      };
+      /** @description Invalid page (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  listContestActivityFlagged: {
+    parameters: {
+      query?: {
+        /** @description Only participants with a lead of this kind. */
+        kind?:
+          | 'concurrent_addresses'
+          | 'shared_address'
+          | 'failed_sign_ins'
+          | 'session_revoked';
+        page?: number;
+        per_page?: number;
+      };
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description One page */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['FlaggedPage'];
+        };
+      };
+      /** @description Invalid page (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  getContestActivityOverlap: {
+    parameters: {
+      query: {
+        first: number;
+        second: number;
+        scope?: 'contest' | 'all';
+      };
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The overlap */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Overlap'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  searchContestActivityParticipants: {
+    parameters: {
+      query: {
+        /** @description Part of a participant's username or display name. */
+        q: string;
+      };
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Matching participants */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ActivityUser'][];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  getContestActivityTimeline: {
+    parameters: {
+      query: {
+        /** @description The contestant. */
+        user: number;
+        /** @description A second contestant, merged into the same timeline. */
+        with?: number;
+        /** @description `contest` (default) or `all`, for account events. */
+        scope?: 'contest' | 'all';
+        /** @description Include sign-ins and other account events (default true). */
+        access?: boolean;
+        /** @description Include submissions (default true). */
+        submissions?: boolean;
+        /** @description Include questions (default true). */
+        questions?: boolean;
+        /** @description Only what happened at this address. */
+        address?: string;
+        page?: number;
+        per_page?: number;
+        /**
+         * @description Return the page holding the first entry at or after this time instead
+         *     of `page`.
+         */
+        around?: string;
+      };
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description One page */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['TimelinePageResponse'];
+        };
+      };
+      /** @description Invalid page (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  getContestantActivity: {
+    parameters: {
+      query?: {
+        /** @description `contest` (default) or `all`. */
+        scope?: 'contest' | 'all';
+      };
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+        /** @description User ID */
+        user_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The contestant */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ContestantActivity'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest or user not found (NOT_FOUND) */
+      404: {
         headers: {
           [name: string]: unknown;
         };

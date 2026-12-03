@@ -216,6 +216,13 @@ impl RequiredPermission for ProblemEdit {
     const NAME: &'static str = perm::PROBLEM_EDIT;
 }
 
+/// Marker for [`perm::CONTEST_EXPORT`].
+pub struct ContestExport;
+
+impl RequiredPermission for ContestExport {
+    const NAME: &'static str = perm::CONTEST_EXPORT;
+}
+
 /// An [`AuthUser`] that already holds permission `P`, checked for freshness
 /// whatever the request's method.
 ///

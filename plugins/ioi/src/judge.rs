@@ -335,6 +335,7 @@ mod tests {
                 scoring_method: SubtaskScoringMethod::GroupMin,
                 max_score: 100.0,
                 test_cases: vec!["x".into(), "t".into()],
+                depends_on: Vec::new(),
             }],
         );
 
@@ -456,6 +457,7 @@ mod tests {
                 scoring_method: SubtaskScoringMethod::Sum,
                 max_score: 100.0,
                 test_cases: vec!["subtask_zero".into(), "scored".into()],
+                depends_on: Vec::new(),
             }],
         );
 
@@ -505,6 +507,7 @@ mod tests {
                 scoring_method: SubtaskScoringMethod::GroupMin,
                 max_score: 100.0,
                 test_cases: vec!["7".into()],
+                depends_on: Vec::new(),
             }],
         );
 
@@ -609,12 +612,14 @@ mod tests {
                     scoring_method: SubtaskScoringMethod::GroupMin,
                     max_score: 60.0,
                     test_cases: vec!["1".into(), "2".into()],
+                    depends_on: Vec::new(),
                 },
                 SubtaskDef {
                     name: "Subtask 2".into(),
                     scoring_method: SubtaskScoringMethod::GroupMin,
                     max_score: 40.0,
                     test_cases: vec!["3".into()],
+                    depends_on: Vec::new(),
                 },
             ],
         );
@@ -811,6 +816,7 @@ mod tests {
                 scoring_method: SubtaskScoringMethod::AllOrNothing,
                 max_score: 100.0,
                 test_cases: vec!["1".into(), "2".into()],
+                depends_on: Vec::new(),
             }],
         );
 
@@ -873,6 +879,7 @@ mod tests {
                 scoring_method: SubtaskScoringMethod::GroupMul,
                 max_score: 100.0,
                 test_cases: vec!["1".into(), "2".into()],
+                depends_on: Vec::new(),
             }],
         );
 
@@ -945,6 +952,7 @@ mod tests {
                 scoring_method: SubtaskScoringMethod::Sum,
                 max_score: 100.0,
                 test_cases: vec!["small".into(), "large".into()],
+                depends_on: Vec::new(),
             }],
         );
 
@@ -997,6 +1005,7 @@ mod tests {
                 scoring_method: SubtaskScoringMethod::Sum,
                 max_score: 100.0,
                 test_cases: vec!["1".into(), "2".into()],
+                depends_on: Vec::new(),
             }],
         );
 

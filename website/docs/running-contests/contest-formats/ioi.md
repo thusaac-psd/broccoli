@@ -25,6 +25,7 @@ name, a scoring method, a max score, and the test labels it covers.
 | `scoring_method`  | group_min | group_min, all_or_nothing, sum, or group_mul |
 | `max_score`       | 100     | points the subtask is worth in full          |
 | `test_cases`      | empty   | labels of the test cases the subtask covers  |
+| `depends_on`      | empty   | names of the subtasks this one depends on    |
 
 A test case's label is the one set on the test case, or its numeric ID when
 it has none. Validation, scoring and the scoreboard all read a subtask's
@@ -52,6 +53,20 @@ there. The problem's config issues list the entry until the config is fixed.
 - `group_mul`, the subtask multiplies the per test fractions together, so one
   weak test drags the whole subtask down. Once one of its tests scores zero, the
   subtask's remaining tests are not judged.
+
+A subtask with dependencies scores 0 in a submission unless each subtask
+it depends on passes in that same submission. A subtask passes when every one
+of its tests scores in full and the subtasks it depends on pass, so a failed
+subtask zeroes every subtask after it in a chain. A dependency reads tests, not
+points, so a subtask worth 0 points, such as the samples, can gate the others.
+Under `sum_best_subtask` each submission's subtask scores are gated first, then
+the best of each is taken. A result marks a subtask that scored 0 this way with
+the subtasks it needs. Saving the config fails when a dependency names no
+subtask, is listed twice, or closes a cycle (a subtask depending on itself
+counts). The error names the cycle. Judging stops early only as each subtask's
+own scoring method allows: a failed dependency does not skip the tests of the
+subtasks that depend on it. Rejudge after changing dependencies, since stored
+results keep the scores they were judged with.
 
 A problem's total is the sum of its subtask scores. A problem with no
 subtask config gets one `sum` subtask, shown as All Tests in each viewer's
@@ -86,7 +101,7 @@ comparators are all or nothing.
 
 `scoring_mode` is a contest setting that picks how a contestant's score for a
 problem is chosen across all of their submissions, and it defaults to
-`max_submission`.
+`sum_best_subtask`, the rule the IOI has scored by since 2017.
 
 - `max_submission`, the highest total score across all of a contestant's
   submissions.
@@ -187,7 +202,7 @@ contestant sees the full board no matter this setting, and staff (holders of
 Each problem carries a score time, the elapsed time from contest start
 associated with reaching the contestant's score on that problem.
 `scoreboard_tiebreaker` decides how tied total scores are ranked using those
-per problem times, and it defaults to `max_score_time`.
+per problem times, and it defaults to `equal_rank`, the IOI rule.
 
 | Value             | Meaning                                                           |
 | ------------------ | -------------------------------------------------------------------- |
@@ -199,3 +214,12 @@ Totals compare as the board shows them, rounded to two decimals. Contestants
 still tied share a rank and the next rank skips past them (1, 1, 3), and the
 board lists them by username. The IOI regulations rank equal scores equally,
 which is what `equal_rank` does.
+
+:::note[Settings a contest never saved]
+
+Upgrading changes contests that never saved these settings: they score by the
+best of each subtask, and equal scores share a rank. To keep best-submission
+scoring or a time tiebreak, save `scoring_mode` or `scoreboard_tiebreaker` on
+the contest.
+
+:::

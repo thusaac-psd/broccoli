@@ -75,6 +75,14 @@ impl Dispatcher {
             cancel_rx.clone(),
         )));
 
+        // Contest archive exports run on whichever server claims them,
+        // whatever judging does.
+        handles.push(tokio::spawn(crate::archive::job::run_loop(
+            deps.state.clone(),
+            deps.server_id.clone(),
+            cancel_rx.clone(),
+        )));
+
         // Background hook events are run again (a hook could not answer, a
         // dispatch was dropped, a replica died) whatever judging does.
         handles.push(tokio::spawn(crate::hooks::run_redelivery(

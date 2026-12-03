@@ -4,6 +4,7 @@
 
 mod additional_file;
 mod admin_lists;
+mod archive;
 mod attachment;
 mod auth;
 mod bootstrap_admin;
@@ -15,6 +16,7 @@ mod cli_client;
 mod code_run;
 mod common;
 mod contest;
+mod contest_activity;
 mod database_metric;
 mod database_outage;
 mod device_flow;

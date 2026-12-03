@@ -82,11 +82,11 @@ import { ContestSlotProvider } from '@/features/contest/components/ContestSlotPr
 import { nextProblemLabel } from '@/features/contest/utils/problem-label';
 import { getContestStatus } from '@/features/contest/utils/status';
 import { fetchContestSubmissions } from '@/features/submission/api/fetch-contest-submissions';
+import { useSelection } from '@/hooks/use-selection';
 import { useTableSearchParams } from '@/hooks/use-table-search-params';
 import { changedFields } from '@/lib/changed-fields';
 import type { MessageKey } from '@/lib/i18n/catalog';
 import { toastUnsettled } from '@/lib/idempotency-feedback';
-import { useSelection } from '@/hooks/use-selection';
 
 const NO_CONTEST_PROBLEMS: ContestProblem[] = [];
 const NO_PROBLEMS: ProblemSummary[] = [];
