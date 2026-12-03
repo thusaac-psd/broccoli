@@ -45,6 +45,9 @@ actually use and the level it comes from, global values included. The server
 works this out by the same rule the plugin reads its settings by, so what the
 form shows is what judging uses.
 
+A problem's editor lists the same for every setting the problem reads, under
+Plugin settings, and Edit settings there opens the form.
+
 The form shows only the levels you may read. A contest manager without
 plugin manage does not see the global level, and one without problem edit
 does not see the problem level: a field set there shows as "hidden", with the

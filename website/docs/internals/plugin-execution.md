@@ -377,17 +377,27 @@ Pools (`packages/plugin-core/src/pool.rs`) build instances on demand and keep
 returned ones, most recently used first. Memory is bounded globally by
 `MemoryBudget` (`packages/plugin-core/src/memory.rs`):
 
-- The signal is the process's resident set from `VmRSS` in `/proc/self/status`, read at most
-  every 50 ms when an instance is returned.
-- Once it is above the budget, idle instances are dropped least recently used
-  first across every plugin, keeping `WARM_PER_PLUGIN` per plugin, until it is
-  under the low watermark (nine tenths of the budget). The gap keeps a resident
-  set hovering at the budget from evicting on every return.
+- The signal is the linear memory of every live instance, summed over every
+  pool at most every 50 ms when an instance is returned. An instance's memory is
+  what its store's memory limiter has granted, every memory's initial size (the
+  extism kernel's included) plus each growth (`Plugin::memory_bytes`, a patch to
+  the vendored extism). It is a size, not resident pages: memory a guest grew
+  into but never touched counts in full. An idle instance is read at each check;
+  a leased one counts what it held when it was leased, since its store is in
+  use, and a freshly built one holds only the kernel's memory until its first
+  call instantiates the guest.
+- The native heap is not counted: dropping an instance cannot shrink it, so a
+  process-wide signal would drop and rebuild an instance on nearly every call
+  once the native heap alone reached the budget.
+- Once the sum is above the budget, idle instances are dropped least recently
+  used first across every plugin, keeping `WARM_PER_PLUGIN` per plugin, until it
+  is under the low watermark (nine tenths of the budget). The gap keeps a sum
+  hovering at the budget from evicting on every return.
 - An instance that has moved more than `MemoryBudget::recycle_after` bytes of
   call input and output (a 64th of the budget, 32 MiB to 512 MiB) over at least
   `RECYCLE_MIN_CALLS` calls is dropped when it returns, the warm one included:
-  its allocator's high-water mark grows with the data it handled, and extism
-  does not expose an instance's memory size.
+  its allocator's high-water mark grows with the data it handled, growth the
+  budget sees only once the instance is idle.
 - Rebuilding an instance instantiates a cached module. wasmtime keeps compiled
   modules on disk, under `plugin.cache_dir` (`config::compile_cache_config`), so
   a rebuild deserializes in a few milliseconds instead of compiling (about 300
@@ -396,48 +406,55 @@ returned ones, most recently used first. Memory is bounded globally by
   on it.
 - The budget holds pools by weak reference, so a pool a reload replaced is still
   trimmed until its last lease returns.
-- The budget is 3/4 of the memory limit of the process's cgroup (cgroup v2: the
+- The budget is 1/2 of the memory limit of the process's cgroup (cgroup v2: the
   `0::` path in `/proc/self/cgroup`, then `memory.max` of that cgroup or its
   nearest limited parent; cgroup v1: `hierarchical_memory_limit` in the
   `memory.stat` of the memory cgroup `/proc/self/cgroup` names, or of the
-  hierarchy root when the container sees only its own cgroup), or 1/4 of
-  `MemTotal` without one, because the single-host compose shares the machine.
-  `plugin.memory_budget` overrides it.
+  hierarchy root when the container sees only its own cgroup), leaving the other
+  half to the native heap, or 1/8 of `MemTotal` without one, because the
+  single-host compose shares the machine. `plugin.memory_budget` overrides it.
 - Each instance keeps a runaway cap on its linear memory (`memory_max`), half
   the budget and at most 1.5 GiB.
 
-`broccoli_plugin_instances_live` and `broccoli_plugin_calls_in_flight` are
+`broccoli_plugin_instances_live`, `broccoli_plugin_wasm_memory_bytes` (the
+budget's signal, split by plugin) and `broccoli_plugin_calls_in_flight` are
 per-plugin gauges; `broccoli_plugin_admission_queued_total` and
 `broccoli_plugin_admission_wait_duration_seconds` show contention.
-`broccoli_server_resident_bytes` is the resident set the budget is compared
-with, and `broccoli_server_jemalloc_bytes{stat}` (`allocated`, `active`,
-`resident`, `retained`, read from one snapshot per scrape) are the allocator's
-own counters (`memory_metrics.rs`): the resident set minus jemalloc's
-`resident` is roughly the instances' linear memory plus compiled code and thread
-stacks. `broccoli_server_cache_bytes{cache}` and
+`broccoli_server_resident_bytes` is the process's resident set, and
+`broccoli_server_jemalloc_bytes{stat}` (`allocated`, `active`, `resident`,
+`retained`, read from one snapshot per scrape) are the allocator's own counters
+(`memory_metrics.rs`): the resident set minus jemalloc's `resident` is roughly
+the instances' linear memory plus compiled code and thread stacks.
+`broccoli_plugin_wasm_memory_bytes` is the granted size, so it can read above
+that difference. `broccoli_server_cache_bytes{cache}` and
 `broccoli_server_cache_entries{cache}` show the bounded caches (`shared_reads`,
 `visibility_answers`).
 
-Set `plugin.memory_budget` explicitly. Unset, it is three quarters of the
-container's memory limit (a quarter of the machine's memory without one), which
-a generous limit never reaches, so the pools keep every instance they grew at
-the peak. The budget is compared with the whole process, native heap included,
-so set it to the native heap at the peak plus what instances should keep.
-Setting it also moves the recycle threshold (a 64th of it) and the per-instance
-cap (half of it, at most 1.5 GiB). Below the native heap every return is over
-budget, and nearly every call rebuilds its instance. In a load test, a 4 GiB
-budget against about 5 GB of native heap rebuilt about 214,000 instances (about
-5,900 CPU seconds), cut judging throughput by a quarter and tripled p95 latency
-(290 to 885 ms). A server needs about 5 GB of native heap plus 50 to 70 MB per
-live instance, a measured average over every instance
-(`broccoli_plugin_instances_live`, summed over plugins). In a 5,000-viewer
-contest-day load test (12 CPUs, ICPC and IOI contests), the native heap stayed
-about 5 GB whether 5,000 live-update streams were open or not (the streams added
-about 0.3 GB); about 100 instances came to about 10 GB resident, and on a build
-that answers faster and runs more board computations at once, about 240
-instances (about 200 of them ICPC and IOI) came to about 20 GB. Read the peak
-from `broccoli_plugin_instances_live` in a rehearsal. The operator runbook's
-"Sizing server memory" section says how to set it.
+Set `plugin.memory_budget` explicitly. It counts plugin linear memory only, so
+set it to what instances should keep at the peak, and give the container the
+native heap plus the budget, with headroom. Setting it also moves the recycle
+threshold (a 64th of it, 32 MiB to 512 MiB) and the per-instance cap (half of
+it, 64 MiB to 1.5 GiB). The automatic budget, half the container limit, moves
+them the same way: a 4 GiB container gets a 2 GiB budget, a 32 MiB recycle
+threshold and a 1 GiB cap. A budget below what the instances in use hold drops
+idle instances on nearly every return and rebuilds them; a steady climb of
+`broccoli_plugin_instance_evicted_total` says to raise it. A server needs about
+5 GB of native heap plus 50 to 70 MB per live instance, a measured average over
+every instance (`broccoli_plugin_instances_live`, summed over plugins). In a
+5,000-viewer contest-day load test (12 CPUs, ICPC and IOI contests with their
+default private boards), the native heap stayed about 5 GB whether 5,000
+live-update streams were open or not (the streams added about 0.3 GB); about 100
+instances came to about 10 GB resident, and on a build that answers faster and
+runs more board computations at once, about 240 instances (about 200 of them
+ICPC and IOI) came to about 20 GB. A private board answers each signed-in
+contestant's poll with its own plugin call, so 5,000 contestants polling every
+30 seconds make about 170 board calls a second, and the ICPC and IOI pools grow
+to the calls in flight at once; a public board costs one computation per board
+per `max_age_ms` (2 seconds), shared by every viewer. Estimated from resident memory minus the native heap, the two cases above need
+budgets of about 5 to 6 GiB and about 16 GiB; these are estimates, so read the
+peak of `broccoli_plugin_wasm_memory_bytes`, summed over plugins, under load in
+a rehearsal and set the budget above it. The operator runbook's "Sizing server memory" section says
+how to set it.
 
 ## Login
 

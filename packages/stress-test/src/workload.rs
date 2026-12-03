@@ -37,6 +37,7 @@ use crate::dto::{
     AddContestProblemRequest, BulkAddParticipantsRequest, CreateClarificationRequest,
     CreateUserEntry, SubmissionStatus, TestCaseResultResponse, Verdict,
 };
+use crate::live::{LiveStreams, LiveSummary, Pacing, keep_listening, raise_open_files};
 use crate::scenarios::{Arrivals, ContestSpec, PageRead, PageSpec, Scenario, ScenarioSet};
 
 #[derive(Args, Debug, Clone)]
@@ -69,6 +70,16 @@ pub struct WorkloadArgs {
     /// Write the summary as JSON here.
     #[arg(long, value_name = "FILE")]
     pub out: Option<PathBuf>,
+    /// Every viewer also holds its contest's live event stream open through
+    /// the replay, as the web app does while live updates are on (an admin
+    /// turns them on first).
+    #[arg(long, default_value_t = false)]
+    pub live_streams: bool,
+    /// Post an announcement to every contest at this pace, in real seconds,
+    /// through the replay; with `--live-streams` the summary tells how long
+    /// each took to reach the open streams.
+    #[arg(long, value_name = "SECS")]
+    pub announce_every: Option<u64>,
     #[command(flatten)]
     pub limits: Limits,
 }
@@ -396,6 +407,10 @@ pub struct Summary {
     pub clarifications_posted: u64,
     /// What the open pages read while the replay ran, per read.
     pub page_reads: Vec<PageReadSummary>,
+    /// What the live streams met, with `--live-streams` or
+    /// `--announce-every`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub live: Option<LiveSummary>,
     /// Per solution id: submitted, passed.
     pub by_solution: BTreeMap<String, (u64, u64)>,
     /// The first mismatches and errors, each a line.
@@ -509,6 +524,45 @@ fn print_summary(summary: &Summary) {
             read.latency_ms_p95,
             read.latency_ms_p99,
             read.latency_ms_max,
+        );
+    }
+    if let Some(live) = &summary.live {
+        let c = &live.counts;
+        println!(
+            "  live: {} streams; {} opened, {} refused, {} unauthorized, {} failed opens, \
+             {} client errors, {} connect errors, {} drops ({} silent), {} reauths, {} resets, \
+             {} lost place, {} changes, {} off",
+            live.streams,
+            c.opened,
+            c.refused,
+            c.unauthorized,
+            c.failed_opens,
+            c.client_errors,
+            c.connect_errors,
+            c.drops,
+            c.silent,
+            c.reauths,
+            c.resets,
+            c.lost_place,
+            c.changes,
+            c.offs,
+        );
+        println!(
+            "  live: {} announcements ({} failed), heard {} times; send to change event \
+             p50 {:.1} ms, p95 {:.1} ms, p99 {:.1} ms, max {:.1} ms; the POST's own answer \
+             p50 {:.1} ms, p95 {:.1} ms, max {:.1} ms; client lag p99 {:.1} ms, max {:.1} ms",
+            live.announcements,
+            c.announcements_failed,
+            live.announcements_heard,
+            live.send_to_change_ms_p50,
+            live.send_to_change_ms_p95,
+            live.send_to_change_ms_p99,
+            live.send_to_change_ms_max,
+            live.post_ms_p50,
+            live.post_ms_p95,
+            live.post_ms_max,
+            live.client_lag_ms_p99,
+            live.client_lag_ms_max,
         );
     }
     for (solution, (submitted, passed)) in &summary.by_solution {
@@ -788,6 +842,9 @@ impl Day<'_> {
             .iter()
             .map(|viewer| self.page_paths(viewer))
             .collect::<anyhow::Result<Vec<_>>>()?;
+        if args.live_streams {
+            check_open_files(viewers);
+        }
         let signing_in = Instant::now();
         let clients = self.sign_in(viewers).await?;
         let sign_in_s = signing_in.elapsed().as_secs_f64();
@@ -796,7 +853,7 @@ impl Day<'_> {
         let reads = Arc::new(PageReads::default());
         let started = Instant::now();
         let mut polls = tokio::task::JoinSet::new();
-        for ((viewer, client), paths) in viewers.iter().zip(clients).zip(paths) {
+        for ((viewer, client), paths) in viewers.iter().zip(&clients).zip(paths) {
             for (poll, path) in viewer.polls.iter().copied().zip(paths) {
                 polls.spawn(keep_reading(
                     client.clone(),
@@ -807,6 +864,28 @@ impl Day<'_> {
                 ));
             }
         }
+        let live = Arc::new(LiveStreams::default());
+        if args.live_streams || args.announce_every.is_some() {
+            polls.spawn(live.clone().watch_client_lag());
+        }
+        if args.live_streams {
+            for (viewer, client) in viewers.iter().zip(&clients) {
+                polls.spawn(keep_listening(
+                    client.clone(),
+                    self.fixtures.contest_ids[viewer.contest],
+                    live.clone(),
+                    Pacing::default(),
+                ));
+            }
+        }
+        if let Some(every) = args.announce_every {
+            polls.spawn(keep_announcing(
+                self.admin.clone(),
+                self.fixtures.contest_ids.clone(),
+                Duration::from_secs(every.max(1)),
+                live.clone(),
+            ));
+        }
         let replayed = replay(self, arrivals, args).await;
         polls.shutdown().await;
         let mut summary = replayed?;
@@ -815,6 +894,14 @@ impl Day<'_> {
         summary.clarifications_posted = posted;
         let (page_reads, failures) = reads.summarize(started.elapsed())?;
         summary.page_reads = page_reads;
+        if args.live_streams || args.announce_every.is_some() {
+            let streams = if args.live_streams {
+                viewers.len() as u64
+            } else {
+                0
+            };
+            summary.live = Some(live.summarize(streams));
+        }
         for failure in failures {
             if summary.failures.len() < FAILURES_KEPT {
                 summary.failures.push(failure);
@@ -919,6 +1006,61 @@ impl Day<'_> {
             .await
             .with_context(|| format!("the answer to question {index}"))?;
         Ok(2)
+    }
+}
+
+/// Raises the open-file limit to its hard limit and warns when it is still
+/// below what the viewers hold open: each viewer's stream and each of its
+/// polls on a connection of its own, and some to spare. A run short of them
+/// fails opens on the client, which the summary counts as client errors.
+fn check_open_files(viewers: &[Viewer]) {
+    let needed: u64 = viewers
+        .iter()
+        .map(|viewer| viewer.polls.len() as u64 + 1)
+        .sum::<u64>()
+        + 256;
+    match raise_open_files() {
+        Ok(limit) if limit < needed => eprintln!(
+            "workload: warning: the open-file limit is {limit}, below the {needed} the viewers' \
+             streams and polls hold open; raise the hard limit (ulimit -Hn) or opens fail on the client"
+        ),
+        Ok(_) => {}
+        Err(e) => eprintln!("workload: warning: could not read or raise the open-file limit: {e}"),
+    }
+}
+
+/// Posts an announcement to each of `contest_ids` every `every` until it is
+/// aborted, registering each in `live` before its POST goes out. A post that
+/// fails is taken back and counted. After a slow post the next waits its
+/// full pace rather than following at once.
+async fn keep_announcing(
+    admin: Client,
+    contest_ids: Vec<i32>,
+    every: Duration,
+    live: Arc<LiveStreams>,
+) {
+    let mut ticks = tokio::time::interval_at((Instant::now() + every).into(), every);
+    ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut index = 0;
+    loop {
+        ticks.tick().await;
+        for contest_id in &contest_ids {
+            let sending = live.sending(*contest_id);
+            let posted = admin
+                .create_clarification(
+                    *contest_id,
+                    &CreateClarificationRequest {
+                        content: announcement_text(index),
+                        clarification_type: "announcement".into(),
+                        recipient_id: None,
+                        is_public: Some(true),
+                        problem_id: None,
+                    },
+                )
+                .await;
+            live.sent(sending, posted.is_ok());
+        }
+        index += 1;
     }
 }
 

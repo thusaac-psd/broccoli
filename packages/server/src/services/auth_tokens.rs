@@ -15,6 +15,7 @@ use sea_orm::{
 
 use crate::entity::{auth_session, refresh_token};
 use crate::error::AppError;
+use crate::services::account_activity::{self, EventKind, RequestClient, SignInVia};
 use crate::utils::{hash, jwt, refresh};
 
 /// An access token is valid this long; a session that has no unexpired
@@ -35,8 +36,11 @@ pub enum SignIn<'a> {
 /// Open a session for the active user `$1` if the credential check still holds:
 /// the stored password hash is `$3`, or the approving session `$4` is open.
 /// The user's sessions that can mint nothing more (older than an access token
-/// and without an unexpired refresh token) are purged on the way. No row
-/// comes back when the check no longer holds.
+/// and without an unexpired refresh token) are purged on the way, and so are
+/// the user's activity events older than `$9` days
+/// (`account_activity::RETENTION_DAYS`). The sign-in is logged as event `$8`
+/// from client address `$5` and user agent `$7`, made `$6`. No row comes back
+/// when the check no longer holds, and nothing is logged.
 ///
 /// The user row is read `FOR SHARE`, which conflicts with the owner lock
 /// (`refresh_token::LOCK_OWNER_SQL`) and the row update every credential
@@ -60,10 +64,21 @@ purged AS (
       AND NOT EXISTS (
           SELECT 1 FROM refresh_tokens r WHERE r.session_id = s.id AND r.expires_at > now()
       )
+),
+expired_events AS (
+    DELETE FROM account_event e USING owner
+    WHERE e.user_id = owner.id AND e.at < now() - make_interval(days => $9::int)
+),
+opened AS (
+    INSERT INTO auth_session (user_id, created_at, client_addr)
+    SELECT id, now(), $5 FROM owner
+    RETURNING id, user_id
+),
+logged AS (
+    INSERT INTO account_event (user_id, kind, session_id, via, client_addr, user_agent, at)
+    SELECT user_id, $8, id, $6, $5, $7, now() FROM opened
 )
-INSERT INTO auth_session (user_id, created_at)
-SELECT id, now() FROM owner
-RETURNING id
+SELECT id FROM opened
 "#;
 
 /// Open a sign-in session on the strength of `sign_in`.
@@ -73,10 +88,15 @@ RETURNING id
 pub async fn open_session<C: ConnectionTrait>(
     db: &C,
     sign_in: SignIn<'_>,
+    client: &RequestClient,
 ) -> Result<Option<i64>, AppError> {
-    let (user_id, hash, approver) = match sign_in {
-        SignIn::Password { user_id, hash } => (user_id, Some(hash.to_owned()), None),
-        SignIn::DeviceApproval { user_id, approver } => (user_id, None, Some(approver)),
+    let (user_id, hash, approver, via) = match sign_in {
+        SignIn::Password { user_id, hash } => {
+            (user_id, Some(hash.to_owned()), None, SignInVia::Password)
+        }
+        SignIn::DeviceApproval { user_id, approver } => {
+            (user_id, None, Some(approver), SignInVia::Device)
+        }
     };
     let row = db
         .query_one_raw(Statement::from_sql_and_values(
@@ -87,6 +107,11 @@ pub async fn open_session<C: ConnectionTrait>(
                 ACCESS_TOKEN_TTL_SECS.into(),
                 hash.into(),
                 approver.into(),
+                client.addr.clone().into(),
+                via.as_str().into(),
+                client.user_agent.clone().into(),
+                EventKind::SignedIn.as_str().into(),
+                account_activity::RETENTION_DAYS.into(),
             ],
         ))
         .await?;
@@ -421,6 +446,7 @@ pub async fn rotate_refresh_token(
     db: &DatabaseConnection,
     jwt_secret: &str,
     presented: &str,
+    client: &RequestClient,
 ) -> Result<(AccessGrant, String), AppError> {
     let txn = db.begin().await?;
 
@@ -464,6 +490,14 @@ pub async fn rotate_refresh_token(
                 session_id,
                 "Refresh token reuse detected; ending its session"
             );
+            account_activity::record(
+                &txn,
+                token.user_id,
+                EventKind::SessionRevoked,
+                Some(session_id),
+                client,
+            )
+            .await?;
             end_sessions(&txn, &[session_id]).await?;
             txn.commit().await?;
             return Err(AppError::TokenInvalid);
@@ -494,6 +528,7 @@ pub async fn rotate_refresh_token(
     // later replay is detectable as reuse rather than an unknown selector.
     let new_refresh_token =
         issue_refresh_token(&txn, token.user_id, session_id, Some(&token.selector)).await?;
+    account_activity::note_refresh(&txn, session_id, client).await?;
     txn.commit().await?;
     Ok((grant, new_refresh_token))
 }
@@ -549,7 +584,12 @@ mod tests {
         let (user_id, _) = crate::test_support::seed_user_and_problem(&db).await;
         reset_password(&db, user_id).await;
 
-        assert_eq!(open_session(&db, password(user_id)).await.unwrap(), None);
+        assert_eq!(
+            open_session(&db, password(user_id), &RequestClient::default())
+                .await
+                .unwrap(),
+            None
+        );
         assert_eq!(session_count(&db, user_id).await, 0);
     }
 
@@ -564,7 +604,7 @@ mod tests {
         reset_password(&reset, user_id).await;
         let sign_in = tokio::spawn({
             let db = db.clone();
-            async move { open_session(&db, password(user_id)).await }
+            async move { open_session(&db, password(user_id), &RequestClient::default()).await }
         });
         crate::test_support::wait_until_blocked_on_a_lock(&db).await;
         reset.commit().await.unwrap();
@@ -581,7 +621,7 @@ mod tests {
         let (user_id, _) = crate::test_support::seed_user_and_problem(&db).await;
 
         let sign_in = db.begin().await.unwrap();
-        let session = open_session(&sign_in, password(user_id))
+        let session = open_session(&sign_in, password(user_id), &RequestClient::default())
             .await
             .unwrap()
             .expect("the password still holds");
@@ -616,12 +656,25 @@ mod tests {
     async fn a_device_approval_opens_a_session_only_while_its_approver_is_open() {
         let (_pg, db) = crate::test_support::postgres().await;
         let (user_id, _) = crate::test_support::seed_user_and_problem(&db).await;
-        let approver = open_session(&db, password(user_id)).await.unwrap().unwrap();
+        let approver = open_session(&db, password(user_id), &RequestClient::default())
+            .await
+            .unwrap()
+            .unwrap();
         let approval = SignIn::DeviceApproval { user_id, approver };
 
-        assert!(open_session(&db, approval).await.unwrap().is_some());
+        assert!(
+            open_session(&db, approval, &RequestClient::default())
+                .await
+                .unwrap()
+                .is_some()
+        );
         end_sessions(&db, &[approver]).await.unwrap();
-        assert_eq!(open_session(&db, approval).await.unwrap(), None);
+        assert_eq!(
+            open_session(&db, approval, &RequestClient::default())
+                .await
+                .unwrap(),
+            None
+        );
     }
 
     /// A logout that holds the session row when a token mint for it arrives:
@@ -631,7 +684,10 @@ mod tests {
     async fn a_mint_racing_the_sessions_logout_is_an_invalid_token() {
         let (_pg, db) = crate::test_support::postgres().await;
         let (user_id, _) = crate::test_support::seed_user_and_problem(&db).await;
-        let session = open_session(&db, password(user_id)).await.unwrap().unwrap();
+        let session = open_session(&db, password(user_id), &RequestClient::default())
+            .await
+            .unwrap()
+            .unwrap();
 
         let logout = db.begin().await.unwrap();
         end_sessions(&logout, &[session]).await.unwrap();

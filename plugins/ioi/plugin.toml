@@ -207,6 +207,15 @@ default = []
 [config.task.properties.subtasks.items.properties.test_cases.items]
 type = "string"
 
+[config.task.properties.subtasks.items.properties.depends_on]
+type = "array"
+title = "Depends on"
+description = "Subtasks that must pass every test first"
+default = []
+
+[config.task.properties.subtasks.items.properties.depends_on.items]
+type = "string"
+
 [web]
 root = "frontend/dist"
 entry = "index.js"

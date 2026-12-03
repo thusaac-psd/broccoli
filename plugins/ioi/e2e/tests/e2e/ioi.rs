@@ -704,7 +704,7 @@ async fn a_judgements_subtask_scores_are_the_ones_it_was_scored_with_after_the_c
     assert_eq!(
         scores.body["subtasks"],
         // The default subtask is stored nameless: each viewer's language names it.
-        json!([{ "name": "", "scoring_method": "sum", "score": 100.0, "max_score": 100.0 }]),
+        json!([{ "name": "", "scoring_method": "sum", "score": 100.0, "max_score": 100.0, "gated": false }]),
         "{}",
         scores.text
     );
@@ -2173,6 +2173,136 @@ async fn ioi_task_config_naming_a_missing_test_case_is_stored_with_its_issue() {
         res.body["details"]["fields"][0]["path"], "subtasks[1].name",
         "{}",
         res.text
+    );
+}
+
+/// A subtask scores nothing in a submission whose subtask it depends on
+/// fails, even when its own tests pass, and the dependency gates a chain.
+/// A config whose dependencies go round in a cycle is refused at the link
+/// that closes it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_subtask_scores_nothing_when_a_subtask_it_depends_on_fails() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let admin = app
+        .create_user_with_role("ioi_deps_admin", "password", "admin")
+        .await;
+    let contestant = app
+        .create_authenticated_user("ioi_deps_user", "password")
+        .await;
+    let problem_id = app.create_problem(&admin, "IOI Deps").await;
+    // The checker is byte-exact: an answer ends in the newline a correct
+    // solution prints.
+    for (label, expected) in [("pass1", "3\n"), ("fail", "4\n"), ("pass2", "3\n")] {
+        let res = app
+            .post_with_token(
+                &format!("/api/v1/problems/{problem_id}/test-cases"),
+                &json!({
+                    "input": "2\n1 2",
+                    "expected_output": expected,
+                    "score": 10,
+                    "is_sample": false,
+                    "label": label,
+                }),
+                &admin,
+            )
+            .await;
+        assert_eq!(res.status, 201, "{}", res.text);
+    }
+    let contest_id = app
+        .create_typed_contest(&admin, "IOI Deps Contest", "ioi", true, true)
+        .await;
+    app.add_problem_to_contest(contest_id, problem_id, &admin)
+        .await;
+    app.register_for_contest(contest_id, &contestant).await;
+    let path = format!("/api/v1/contests/{contest_id}/problems/{problem_id}/config/ioi/task");
+
+    let cycle = json!({ "config": { "subtasks": [
+        { "name": "A", "test_cases": ["pass1"], "depends_on": ["B"] },
+        { "name": "B", "test_cases": ["pass2"], "depends_on": ["A"] },
+    ]}});
+    let res = app.put_with_token(&path, &cycle, &admin).await;
+    assert_eq!(res.status, 400, "{}", res.text);
+    assert_eq!(
+        res.body["details"]["fields"][0]["path"], "subtasks[0].depends_on[0]",
+        "{}",
+        res.text
+    );
+
+    let gated = json!({ "config": { "subtasks": [
+        { "name": "Open", "test_cases": ["pass1"] },
+        { "name": "Broken", "test_cases": ["fail"] },
+        { "name": "After", "test_cases": ["pass2"], "depends_on": ["Broken"] },
+        { "name": "Last", "test_cases": ["pass1"], "depends_on": ["After"] },
+    ]}});
+    let res = app.put_with_token(&path, &gated, &admin).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let stored = app.get_with_token(&path, &admin).await;
+    assert_eq!(
+        stored.body["config"]["subtasks"][2]["depends_on"],
+        json!(["Broken"]),
+        "{}",
+        stored.text
+    );
+
+    let sub_id = app
+        .create_contest_submission(contest_id, problem_id, &contestant, "cpp", CPP_SUM)
+        .await;
+    let judged = app.wait_for_submission_terminal(sub_id, &admin, 60).await;
+    assert_eq!(judged.body["status"], "Judged", "{}", judged.text);
+    app.judging_idle().await;
+    let scores = app
+        .get_with_token(
+            &format!(
+                "/api/v1/p/ioi/api/plugins/ioi/contests/{contest_id}/submissions/{sub_id}/subtask-scores"
+            ),
+            &admin,
+        )
+        .await;
+    assert_eq!(scores.status, 200, "{}", scores.text);
+    let by_subtask: Vec<(String, f64)> = scores.body["subtasks"]
+        .as_array()
+        .expect("subtasks")
+        .iter()
+        .map(|s| {
+            (
+                s["name"].as_str().unwrap_or_default().to_owned(),
+                s["score"].as_f64().unwrap_or(-1.0),
+            )
+        })
+        .collect();
+    assert_eq!(
+        by_subtask,
+        [
+            ("Open".to_owned(), 100.0),
+            ("Broken".to_owned(), 0.0),
+            ("After".to_owned(), 0.0),
+            ("Last".to_owned(), 0.0),
+        ],
+        "{}",
+        scores.text
+    );
+    let gated: Vec<bool> = scores.body["subtasks"]
+        .as_array()
+        .expect("subtasks")
+        .iter()
+        .map(|s| s["gated"].as_bool().unwrap_or(false))
+        .collect();
+    assert_eq!(gated, [false, false, true, true], "{}", scores.text);
+
+    let task = app
+        .get_with_token(
+            &format!(
+                "/api/v1/p/ioi/api/plugins/ioi/contests/{contest_id}/problems/{problem_id}/config"
+            ),
+            &contestant,
+        )
+        .await;
+    assert_eq!(task.status, 200, "{}", task.text);
+    assert_eq!(
+        task.body["subtasks"][2]["depends_on"],
+        json!(["Broken"]),
+        "{}",
+        task.text
     );
 }
 
