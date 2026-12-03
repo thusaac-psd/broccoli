@@ -10,7 +10,7 @@ pub struct Migration;
 
 impl MigrationName for Migration {
     fn name(&self) -> &str {
-        "m0033_live_updates_switch"
+        "m0034_live_updates_switch"
     }
 }
 

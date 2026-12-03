@@ -318,6 +318,21 @@ impl ServerRuntime {
                         crate::middleware::idempotency::cleanup_expired_keys(&cleanup_db),
                     )
                     .await;
+                    let swept = common::deadline::bounded(
+                        "account_activity.sweep",
+                        common::deadline::BACKGROUND_STEP,
+                        crate::services::account_activity::sweep_expired(&cleanup_db),
+                    )
+                    .await;
+                    match swept {
+                        Some(Ok(0)) | None => {}
+                        Some(Ok(deleted)) => {
+                            tracing::info!(deleted, "Swept expired account events");
+                        }
+                        Some(Err(e)) => {
+                            tracing::error!(error = ?e, "Failed to sweep expired account events");
+                        }
+                    }
                 }
             });
         }

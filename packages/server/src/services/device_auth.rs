@@ -9,6 +9,7 @@ use common::db::DatabaseConnection;
 use sea_orm::{ConnectionTrait, DbBackend, Statement, TransactionTrait};
 
 use crate::error::AppError;
+use crate::services::account_activity::RequestClient;
 use crate::services::auth_tokens::{SignIn, issue_access_token, open_session};
 use crate::utils::hash;
 
@@ -237,6 +238,7 @@ pub async fn poll(
     jwt_secret: &str,
     device_code: &str,
     interval_secs: u64,
+    client: &RequestClient,
 ) -> Result<PollOutcome, AppError> {
     let code_hash = hash::sha256_hex(device_code);
     let txn = db.begin().await?;
@@ -281,7 +283,7 @@ pub async fn poll(
             delete(&txn, &code_hash).await?;
             // The approval is a sign-in of its own, which the CLI's logout
             // ends.
-            match open_session(&txn, SignIn::DeviceApproval { user_id, approver }).await? {
+            match open_session(&txn, SignIn::DeviceApproval { user_id, approver }, client).await? {
                 Some(session_id) => PollOutcome::Token(
                     issue_access_token(&txn, jwt_secret, user_id, session_id)
                         .await?
