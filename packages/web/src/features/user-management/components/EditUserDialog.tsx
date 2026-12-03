@@ -94,9 +94,6 @@ export function EditUserDialog({
       queryClient.invalidateQueries({
         queryKey: ['admin-user-detail', editedId],
       });
-      queryClient.invalidateQueries({
-        queryKey: ['all-users-for-participants'],
-      });
       queryClient.invalidateQueries({ queryKey: ['contest-participants'] });
       if (signedInUser?.id === editedId) await refresh();
     });

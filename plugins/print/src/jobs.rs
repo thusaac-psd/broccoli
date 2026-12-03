@@ -10,17 +10,36 @@ use serde_json::Value;
 use crate::lifecycle::{self, Change, JobStatus, bind_opt};
 use crate::models::{JobRow, StationJob};
 
+/// Where the job's contestant sits in its contest (`room`, `seat`), read when
+/// the job is listed, so a seat set or moved after the job was sent still
+/// reaches the printout and the runner who carries it.
+macro_rules! seat_cols {
+    () => {
+        "(SELECT cu.room FROM contest_user cu \
+           WHERE cu.contest_id = print_job.contest_id AND cu.user_id = print_job.user_id) AS room, \
+         (SELECT cu.seat FROM contest_user cu \
+           WHERE cu.contest_id = print_job.contest_id AND cu.user_id = print_job.user_id) AS seat"
+    };
+}
+
 // Timestamps come back as epoch seconds.
-const JOB_COLS: &str = "id, contest_id, user_id, username, display_name, problem_label, \
+const JOB_COLS: &str = concat!(
+    "id, contest_id, user_id, username, display_name, problem_label, \
     submission_id, language, filename, pages_est, pages, target_printer, status, \
-    claimed_by, claimed_printer, error, \
+    claimed_by, claimed_printer, error, ",
+    seat_cols!(),
+    ", \
     EXTRACT(EPOCH FROM created_at) AS created_at, \
     EXTRACT(EPOCH FROM claimed_at) AS claimed_at, \
-    EXTRACT(EPOCH FROM printed_at) AS printed_at";
+    EXTRACT(EPOCH FROM printed_at) AS printed_at"
+);
 
-const STATION_JOB_COLS: &str = "id, contest_id, username, display_name, problem_label, \
-    language, filename, source, target_printer, \
-    EXTRACT(EPOCH FROM created_at) AS created_at";
+const STATION_JOB_COLS: &str = concat!(
+    "id, contest_id, username, display_name, problem_label, \
+    language, filename, source, target_printer, ",
+    seat_cols!(),
+    ", EXTRACT(EPOCH FROM created_at) AS created_at"
+);
 
 #[derive(Debug, Clone)]
 pub struct NewJob {
@@ -261,7 +280,10 @@ fn build_filter_where(p: &mut Params, f: &JobFilters) -> String {
         let ph = p.bind(format!("%{term}%"));
         clauses.push(format!(
             "(username ILIKE {ph} OR COALESCE(display_name, '') ILIKE {ph} \
-             OR filename ILIKE {ph} OR COALESCE(problem_label, '') ILIKE {ph})"
+             OR filename ILIKE {ph} OR COALESCE(problem_label, '') ILIKE {ph} \
+             OR EXISTS (SELECT 1 FROM contest_user cu \
+                        WHERE cu.contest_id = print_job.contest_id AND cu.user_id = print_job.user_id \
+                          AND (COALESCE(cu.seat, '') ILIKE {ph} OR COALESCE(cu.room, '') ILIKE {ph})))"
         ));
     }
     if clauses.is_empty() {
