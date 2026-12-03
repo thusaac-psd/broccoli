@@ -1269,6 +1269,171 @@ mod clarification_revalidation {
             ["Yes, for everyone.", "And only for you: 1 <= N."]
         );
     }
+
+    /// The public threads are rendered once for every contestant, whoever
+    /// lists first. When the asker lists first and warms the shared copy,
+    /// another contestant is still never told who asked: not as the author,
+    /// not as who resolved it, not as the author of the asker's reply staff
+    /// published.
+    #[tokio::test]
+    async fn the_asker_warming_the_shared_threads_never_names_them_to_another() {
+        let app = TestApp::spawn().await;
+        let admin = app
+            .create_user_with_role("admin1", "pass1234", "admin")
+            .await;
+        let u1 = app
+            .create_user_with_role("u1", "pass1234", "contestant")
+            .await;
+        let u2 = app
+            .create_user_with_role("u2", "pass1234", "contestant")
+            .await;
+        let cid = app.create_contest(&admin, "C1", true, false).await;
+        app.register_for_contest(cid, &u1).await;
+        app.register_for_contest(cid, &u2).await;
+        let asked = post(
+            &app,
+            &routes::contest_clarifications(cid),
+            json!({ "content": "Can N be 0?", "clarification_type": "question" }),
+            &u1,
+        )
+        .await;
+        let follow_up = app
+            .post_with_token(
+                &routes::contest_clarification_reply(cid, asked),
+                &json!({ "content": "In problem A.", "is_public": false }),
+                &u1,
+            )
+            .await;
+        assert_eq!(follow_up.status, 200, "{}", follow_up.text);
+        let follow_up = follow_up.body["replies"][0]["id"].as_i64().unwrap() as i32;
+        post(
+            &app,
+            &routes::contest_clarification_reply(cid, asked),
+            json!({ "content": "No, N >= 1.", "is_public": true }),
+            &admin,
+        )
+        .await;
+        post(
+            &app,
+            &routes::contest_clarification_toggle(cid, asked, follow_up),
+            json!({}),
+            &admin,
+        )
+        .await;
+        post(
+            &app,
+            &routes::contest_clarification_resolve(cid, asked),
+            json!({ "resolved": true }),
+            &u1,
+        )
+        .await;
+
+        let thread_of = |res: TestResponse| {
+            assert_eq!(res.status, 200, "{}", res.text);
+            res.body["data"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|t| t["id"] == asked)
+                .cloned()
+                .expect("the public thread is listed")
+        };
+        let mine = thread_of(list(&app, cid, &u1, None).await);
+        assert_eq!(mine["author_name"], "u1", "{mine}");
+        assert_eq!(mine["resolved_by_name"], "u1", "{mine}");
+
+        let theirs = thread_of(list(&app, cid, &u2, None).await);
+        for field in [
+            "author_id",
+            "author_name",
+            "resolved_by",
+            "resolved_by_name",
+        ] {
+            assert!(theirs[field].is_null(), "{field}: {theirs}");
+        }
+        assert_eq!(theirs["resolved"], true);
+        let replies = theirs["replies"].as_array().unwrap();
+        assert_eq!(replies.len(), 2, "{theirs}");
+        assert!(replies[0]["author_id"].is_null(), "{theirs}");
+        assert!(replies[0]["author_name"].is_null(), "{theirs}");
+        assert_eq!(replies[1]["author_name"], "admin1");
+    }
+
+    /// The judge desk's writes forget the shared public threads at once, as
+    /// every other write does: one answer to many questions publishing one,
+    /// a claim, and a judge's reply that resolves the thread each show on
+    /// another contestant's next read.
+    #[tokio::test]
+    async fn the_desk_writes_forget_the_shared_threads() {
+        let app = TestApp::spawn().await;
+        let admin = app
+            .create_user_with_role("admin1", "pass1234", "admin")
+            .await;
+        let u1 = app
+            .create_user_with_role("u1", "pass1234", "contestant")
+            .await;
+        let u2 = app
+            .create_user_with_role("u2", "pass1234", "contestant")
+            .await;
+        let cid = app.create_contest(&admin, "C1", true, false).await;
+        app.register_for_contest(cid, &u1).await;
+        app.register_for_contest(cid, &u2).await;
+        let asked = post(
+            &app,
+            &routes::contest_clarifications(cid),
+            json!({ "content": "Can N be 0?", "clarification_type": "question" }),
+            &u1,
+        )
+        .await;
+        let first = list(&app, cid, &u2, None).await;
+        assert_eq!(first.body["data"], json!([]), "{}", first.text);
+        let tag = etag(&first);
+
+        let answered = app
+            .post_with_token(
+                &routes::contest_clarifications_answer(cid),
+                &json!({
+                    "clarification_ids": [asked],
+                    "content": "No, N >= 1.",
+                    "publish": true,
+                    "resolve": false,
+                }),
+                &admin,
+            )
+            .await;
+        assert_eq!(answered.status, 200, "{}", answered.text);
+        let tag = changed(&app, cid, &u2, &tag, "an answer to many published").await;
+
+        post(
+            &app,
+            &routes::contest_clarification_claim(cid, asked),
+            json!({ "claimed": true }),
+            &admin,
+        )
+        .await;
+        let res = list(&app, cid, &u2, Some(&tag)).await;
+        assert_eq!(res.status, 200, "a claim changes the list: {}", res.text);
+        let thread = &res.body["data"][0];
+        assert_eq!(thread["id"], asked);
+        assert!(thread["claimed_by"].is_null(), "{thread}");
+        assert!(thread["claimed_by_name"].is_null(), "{thread}");
+        let tag = etag(&res);
+
+        post(
+            &app,
+            &routes::contest_clarification_reply(cid, asked),
+            json!({ "content": "Closing this.", "is_public": false, "resolve": true }),
+            &admin,
+        )
+        .await;
+        let res = list(&app, cid, &u2, Some(&tag)).await;
+        assert_eq!(
+            res.status, 200,
+            "a resolving reply changes the list: {}",
+            res.text
+        );
+        assert_eq!(res.body["data"][0]["resolved"], true, "{}", res.text);
+    }
 }
 
 /// What a judge needs to work through the queue: questions tagged with a
