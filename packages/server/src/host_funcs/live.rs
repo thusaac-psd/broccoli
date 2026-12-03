@@ -55,7 +55,7 @@ mod tests {
     #[test]
     fn a_plugin_publishes_only_under_its_own_id() {
         let event = event_of(
-            "balloons",
+            "queue-board",
             LivePublishInput {
                 contest_id: 4,
                 name: "queue".into(),
@@ -63,7 +63,7 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(event.topic, "balloons.queue");
+        assert_eq!(event.topic, "queue-board.queue");
         assert_eq!(event.contest_id, 4);
         for bad in ["", "Queue", "a.b", "../x", &"x".repeat(MAX_NAME_LEN + 1)] {
             let input = LivePublishInput {
@@ -71,7 +71,7 @@ mod tests {
                 name: bad.into(),
                 audience: LiveAudience::Contest,
             };
-            assert!(event_of("balloons", input).is_err(), "{bad:?}");
+            assert!(event_of("queue-board", input).is_err(), "{bad:?}");
         }
     }
 }
