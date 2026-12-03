@@ -432,6 +432,44 @@ pub struct ServerRouteConfig {
     /// [`SharedRead`]. Only a `GET` route may declare it.
     #[serde(default)]
     pub shared: Option<SharedRead>,
+
+    /// The route's answer holds a list the host pages for each caller: see
+    /// [`RouteList`]. Only a `GET` route may declare it.
+    #[serde(default)]
+    pub list: Option<RouteList>,
+}
+
+/// A `[server.routes.list]` table: the route's answer is a JSON object whose
+/// `field` holds every row of a list, in order, and the host serves each
+/// caller one page of it. The handler computes the whole list once (once
+/// for every viewer of a class, when the route is also `shared`) and never
+/// sees the paging: the host takes these query parameters off the request
+/// and answers with them.
+///
+/// - `page` (from 1) and `per_page` (default 50, at most 200) pick the page.
+/// - `search` keeps the rows whose `search` fields contain it, ignoring case.
+/// - `pin` names a row by its `key` field, which the answer carries apart
+///   from the page, whatever page or search is asked (a viewer's own row).
+///
+/// The answer is the handler's object with `field` holding the page, plus
+/// `pagination` (`page`, `per_page`, `total` rows matching the search,
+/// `total_pages`) and `pinned` (the pinned row, or null).
+#[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct RouteList {
+    /// The field of the answer that holds the rows, an array.
+    pub field: String,
+    /// The field of a row that names it for `pin`.
+    pub key: String,
+    /// The fields of a row that `search` looks in.
+    #[serde(default)]
+    pub search: Vec<String>,
+}
+
+impl RouteList {
+    /// The query parameters the host reads for a listed route.
+    pub const PARAMS: [&'static str; 4] = ["page", "per_page", "search", "pin"];
 }
 
 /// A `[server.routes.shared]` table: the host computes the route's answer
@@ -530,6 +568,33 @@ pub struct ContestTarget {
 }
 
 impl ServerRouteConfig {
+    /// The route's [`RouteList`], checked: only a `GET` route lists rows,
+    /// it names the fields it uses, and its handler is not also asked to
+    /// read the parameters the host pages with.
+    pub fn list(&self) -> Result<Option<RouteList>, String> {
+        let Some(list) = self.list.clone() else {
+            return Ok(None);
+        };
+        if !self.method.eq_ignore_ascii_case("GET") {
+            return Err("only a GET route may declare `list`".into());
+        }
+        if list.field.is_empty() || list.key.is_empty() || list.search.iter().any(String::is_empty)
+        {
+            return Err("`list` names an empty field".into());
+        }
+        if let Some(name) = self
+            .shared
+            .iter()
+            .flat_map(|shared| &shared.query)
+            .find(|name| RouteList::PARAMS.contains(&name.as_str()))
+        {
+            return Err(format!(
+                "`shared.query` names `{name}`, which the host reads to page the route's `list`"
+            ));
+        }
+        Ok(Some(list))
+    }
+
     /// The route's [`SharedRead`], checked: only a `GET` route shares its
     /// answer, for between 1 ms and [`SharedRead::MAX_AGE_MS`].
     pub fn shared(&self) -> Result<Option<SharedRead>, String> {
@@ -1618,6 +1683,45 @@ mod tests {
             "{ max_age_ms = 1000, query = [\"a\", \"b\", \"c\", \"d\", \"e\", \"f\", \"g\", \"h\", \"i\"] }",
         ] {
             assert!(shared_route(bad).shared().is_err(), "{bad}");
+        }
+    }
+
+    /// A listed route is a GET route that names its fields, and its
+    /// handler never reads the parameters the host pages with.
+    #[test]
+    fn a_listed_route_names_its_rows_and_leaves_paging_to_the_host() {
+        let route = |method: &str, rest: &str| -> ServerRouteConfig {
+            toml::from_str(&format!(
+                "method = \"{method}\"\npath = \"/board\"\nhandler = \"board\"\n{rest}"
+            ))
+            .expect("a route")
+        };
+        let listed = route(
+            "GET",
+            "list = { field = \"rows\", key = \"user_id\", search = [\"username\"] }",
+        );
+        assert_eq!(
+            listed.list().unwrap(),
+            Some(RouteList {
+                field: "rows".into(),
+                key: "user_id".into(),
+                search: vec!["username".into()],
+            })
+        );
+        assert_eq!(route("GET", "").list().unwrap(), None);
+        for (method, bad) in [
+            ("POST", "list = { field = \"rows\", key = \"id\" }"),
+            ("GET", "list = { field = \"\", key = \"id\" }"),
+            (
+                "GET",
+                "list = { field = \"rows\", key = \"id\", search = [\"\"] }",
+            ),
+            (
+                "GET",
+                "list = { field = \"rows\", key = \"id\" }\nshared = { max_age_ms = 1, query = [\"page\"] }",
+            ),
+        ] {
+            assert!(route(method, bad).list().is_err(), "{method} {bad}");
         }
     }
 

@@ -385,46 +385,53 @@ function retyped(body: unknown, contestType: string): unknown {
 }
 
 /** Answers for the plugins of this repository that the browser suite serves. */
+/** The live workers `GET /admin/system/workers` pages. */
+export const SYSTEM_WORKERS = [
+  // A live worker that lacks a platform tool: the fleet takes no work.
+  {
+    id: 'lab-pc-07',
+    started_at: '2025-10-01T14:00:00Z',
+    last_seen: '2025-10-01T14:30:00Z',
+    seconds_since_last_seen: 1,
+    in_flight: 0,
+    max_concurrency: 1,
+    fairness_mode: 'pinned',
+    sandbox_backend: 'isolate',
+    version: '0.1.0',
+    hostname: 'lab-pc-07',
+    ip_addresses: ['192.168.1.17'],
+    os: 'linux',
+    arch: 'x86_64',
+    cpu_count: 8,
+    pid: 4242,
+    missing_platform_tools: ['broccoli-compare'],
+    accepting_work: false,
+  },
+];
+
+/** The message queue streams `GET /admin/system/queues` pages. */
+export const SYSTEM_QUEUES = [
+  {
+    name: 'operation_tasks',
+    depth: 0,
+    breakdown: { unread: 0, pending: 0 },
+  },
+  {
+    name: 'operation_tasks:reply:server-8f3a2c1d9e7b4a6f',
+    depth: 0,
+    breakdown: { unread: 0, pending: 0 },
+  },
+];
+
 /** What `GET /admin/system/overview` answers. */
 export const SYSTEM_OVERVIEW = {
   queue_state: 'reachable',
+  workers_live: 1,
+  workers_accepting: 0,
+  in_flight: 0,
   workers_stale: false,
   incompatible_workers: [],
-  // A live worker that lacks a platform tool: the fleet takes no work.
-  workers: [
-    {
-      id: 'lab-pc-07',
-      started_at: '2025-10-01T14:00:00Z',
-      last_seen: '2025-10-01T14:30:00Z',
-      seconds_since_last_seen: 1,
-      in_flight: 0,
-      max_concurrency: 1,
-      fairness_mode: 'pinned',
-      sandbox_backend: 'isolate',
-      version: '0.1.0',
-      hostname: 'lab-pc-07',
-      ip_addresses: ['192.168.1.17'],
-      os: 'linux',
-      arch: 'x86_64',
-      cpu_count: 8,
-      pid: 4242,
-      missing_platform_tools: ['broccoli-compare'],
-      accepting_work: false,
-    },
-  ],
   intake: 'none_accepting',
-  queues: [
-    {
-      name: 'operation_tasks',
-      depth: 0,
-      breakdown: { unread: 0, pending: 0 },
-    },
-    {
-      name: 'operation_tasks:reply:server-8f3a2c1d9e7b4a6f',
-      depth: 0,
-      breakdown: { unread: 0, pending: 0 },
-    },
-  ],
   servers: [{ server_id: 'server-8f3a2c1d9e7b4a6f', ready: true, missing: [] }],
   servers_mixed: false,
   submissions_in_progress: 0,
@@ -454,6 +461,53 @@ export const SYSTEM_OVERVIEW = {
   },
   alerts: [{ kind: 'none_accepting', severity: 'critical' }],
 };
+
+/**
+ * A page of `rows` as the system lists answer it: the rows whose `fields`
+ * contain `?search` (ignoring case), `?page` of `?per_page` at a time.
+ */
+export function systemPage<T extends Record<string, unknown>>(
+  url: URL,
+  rows: readonly T[],
+  fields: (keyof T)[],
+): { rows: T[]; pagination: Record<string, number> } {
+  const page = Math.max(1, Number(url.searchParams.get('page') ?? 1));
+  const perPage = Number(url.searchParams.get('per_page') ?? 20);
+  const search = (url.searchParams.get('search') ?? '').toLowerCase();
+  const found = rows.filter((row) =>
+    fields.some((field) =>
+      JSON.stringify(row[field] ?? '')
+        .toLowerCase()
+        .includes(search),
+    ),
+  );
+  return {
+    rows: found.slice((page - 1) * perPage, page * perPage),
+    pagination: {
+      page,
+      per_page: perPage,
+      total: found.length,
+      total_pages: Math.ceil(found.length / perPage),
+    },
+  };
+}
+
+/** `GET /admin/system/workers` answering a page of `workers`. */
+export function workersReply(url: URL, workers = SYSTEM_WORKERS) {
+  const { rows, pagination } = systemPage(url, workers, [
+    'id',
+    'hostname',
+    'ip_addresses',
+    'version',
+  ]);
+  return {
+    queue_state: 'reachable',
+    workers: rows,
+    pagination,
+    workers_stale: false,
+    incompatible_workers: [],
+  };
+}
 
 /** `METHOD path-pattern` to the body answered. */
 const ROUTES: [string, RegExp, Handler][] = [
@@ -580,6 +634,15 @@ const ROUTES: [string, RegExp, Handler][] = [
     }),
   ],
   ['GET', /^\/admin\/system\/overview$/, () => SYSTEM_OVERVIEW],
+  ['GET', /^\/admin\/system\/workers$/, (url) => workersReply(url)],
+  [
+    'GET',
+    /^\/admin\/system\/queues$/,
+    (url) => {
+      const { rows, pagination } = systemPage(url, SYSTEM_QUEUES, ['name']);
+      return { queues: rows, pagination };
+    },
+  ],
   [
     'GET',
     /^\/admin\/system\/client-issues$/,
@@ -602,7 +665,7 @@ const ROUTES: [string, RegExp, Handler][] = [
     'GET',
     /^\/admin\/system\/fleet$/,
     () => ({
-      entries: SYSTEM_OVERVIEW.workers.map((live) => ({
+      entries: SYSTEM_WORKERS.map((live) => ({
         id: live.id,
         state: 'refusing',
         hostname: live.hostname,
@@ -628,19 +691,55 @@ const ROUTES: [string, RegExp, Handler][] = [
     /^\/admin\/plugins\/upload$/,
     () => ({ enabled: true, max_archive_bytes: 268435456 }),
   ],
+  ['GET', /^\/roles$/, () => ['admin', 'contestant', 'problem_setter']],
   [
     'GET',
     /^\/users$/,
-    () =>
-      Object.values(USERS).map(({ id, username, display_name, roles }) => ({
-        id,
-        username,
-        display_name,
-        roles,
-        // Alice came from a bundle without her password.
-        has_password: id !== USERS.contestant.id,
-        created_at: at(-48 * 60),
-      })),
+    (url) => {
+      const search = url.searchParams.get('search')?.toLowerCase() ?? '';
+      const role = url.searchParams.get('role');
+      const named = url.searchParams.get('usernames')?.toLowerCase().split(',');
+      const rows = Object.values(USERS)
+        .filter(
+          (u) =>
+            (!search ||
+              u.username.toLowerCase().includes(search) ||
+              u.display_name.toLowerCase().includes(search)) &&
+            (!role || u.roles.includes(role)) &&
+            (!named || named.includes(u.username.toLowerCase())),
+        )
+        .map(({ id, username, display_name, roles }) => ({
+          id,
+          username,
+          display_name,
+          roles,
+          // Alice came from a bundle without her password.
+          has_password: id !== USERS.contestant.id,
+          created_at: at(-48 * 60),
+        }));
+      return numberedPage(rows);
+    },
+  ],
+  [
+    'GET',
+    /^\/users\/lookup$/,
+    (url) => {
+      const search = (url.searchParams.get('search') ?? '')
+        .toLowerCase()
+        .replace(/^#/, '');
+      return Object.values(USERS)
+        .filter(
+          (u) =>
+            u.username.toLowerCase().includes(search) ||
+            u.display_name.toLowerCase().includes(search) ||
+            String(u.id) === search,
+        )
+        .map(({ id, username, display_name }) => ({
+          id,
+          username,
+          display_name,
+        }));
+    },
   ],
   [
     'GET',

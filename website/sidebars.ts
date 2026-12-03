@@ -8,7 +8,7 @@ const sidebars: SidebarsConfig = {
       type: 'category',
       label: 'Using Broccoli',
       collapsed: false,
-      items: ['cli/contestant', 'plugins/printing'],
+      items: ['cli/contestant', 'plugins/printing', 'plugins/balloons'],
     },
     {
       type: 'category',
@@ -28,10 +28,12 @@ const sidebars: SidebarsConfig = {
           ],
         },
         'running-contests/accounts',
+        'running-contests/admin-lists',
         'running-contests/plugin-settings',
         'running-contests/checking-output',
         'running-contests/importing-problems',
         'running-contests/contest-day-operations',
+        'running-contests/similarity-check',
       ],
     },
     {

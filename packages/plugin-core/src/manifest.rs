@@ -63,12 +63,16 @@ pub fn parse_manifest(toml_content: &str) -> Result<PluginManifest, PluginError>
     }
     if let Some(server) = &manifest.server {
         for route in &server.routes {
-            route.access().and_then(|_| route.shared()).map_err(|e| {
-                PluginError::LoadFailed(format!(
-                    "Invalid route {} {}: {}",
-                    route.method, route.path, e
-                ))
-            })?;
+            route
+                .access()
+                .and_then(|_| route.shared())
+                .and_then(|_| route.list())
+                .map_err(|e| {
+                    PluginError::LoadFailed(format!(
+                        "Invalid route {} {}: {}",
+                        route.method, route.path, e
+                    ))
+                })?;
         }
     }
     Ok(manifest)

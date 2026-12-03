@@ -38,6 +38,7 @@ import { useSearchParams } from 'react-router';
 import { toast } from 'sonner';
 
 import type { EditorFile } from '@/components/CodeEditor';
+import { ProblemClarifications } from '@/features/clarification/components/ProblemClarifications';
 import { ContestRegisterGate } from '@/features/contest/components/ContestRegisterGate';
 import { SubmitClosureNotice } from '@/features/contest/components/PluginOutageNotice';
 import { useContestInfo } from '@/features/contest/hooks/use-contest-info';
@@ -533,6 +534,13 @@ export default function ProblemView({
           contestId={contestId}
         />
         <SubmitClosureNotice closure={closure} className="mx-4 mb-4 md:mx-6" />
+        {contestId && problem && (
+          <ProblemClarifications
+            contestId={contestId}
+            problemId={problemId}
+            className="mx-4 mb-4 md:mx-6"
+          />
+        )}
 
         <ProblemContentTabs
           activeTab={activeTab}

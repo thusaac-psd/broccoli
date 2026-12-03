@@ -31,6 +31,11 @@ pub struct Job {
     pub target_printer: Option<String>,
     #[serde(default)]
     pub created_at: Option<f64>,
+    /// Where the team sits, so the page reaches the right desk.
+    #[serde(default)]
+    pub room: Option<String>,
+    #[serde(default)]
+    pub seat: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
