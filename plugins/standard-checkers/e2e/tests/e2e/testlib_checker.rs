@@ -313,14 +313,16 @@ async fn a_checker_uploaded_without_testlib_h_compiles_against_the_bundled_one()
         .await;
     let res = app
         .put_with_token(
-            &format!("/api/v1/problems/{problem_id}/checker-source"),
+            &checker_source(problem_id),
             &serde_json::json!({
-                "files": [{ "filename": "checker.cpp", "content": WCMP_CHECKER }]
+                "config": {
+                    "files": [{ "filename": "checker.cpp", "content": WCMP_CHECKER }]
+                }
             }),
             &admin,
         )
         .await;
-    assert_eq!(res.status, 200, "checker-source upload: {}", res.text);
+    assert_eq!(res.status, 200, "checker source upload: {}", res.text);
     app.create_test_case_with(problem_id, "5\n1 2 3 4 5", "15", 100, true, &admin)
         .await;
 
