@@ -79,6 +79,8 @@ pub struct ProblemCell {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Standing {
+    /// The row's place under the board's [`Ranking`].
+    pub rank: usize,
     pub user_id: i32,
     pub username: String,
     pub display_name: String,
@@ -115,6 +117,37 @@ pub struct ProblemSlots {
     pub awards: Vec<SlotAward>,
 }
 
+/// How a board orders its rows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ranking {
+    /// The official order: credit points, then when they were reached. Each
+    /// row has its own rank.
+    Points,
+    /// Distinct problems solved, any AC counting (one without a slot, one
+    /// after qualification), then user id. Equal counts share a rank.
+    Accepted,
+}
+
+impl Ranking {
+    /// The ranking a request names (`points` when it names none), or `None`
+    /// for a name that is no ranking.
+    pub fn named(name: Option<&str>) -> Option<Self> {
+        match name {
+            None | Some("points") => Some(Self::Points),
+            Some("accepted") => Some(Self::Accepted),
+            Some(_) => None,
+        }
+    }
+
+    /// The name a request gives it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Points => "points",
+            Self::Accepted => "accepted",
+        }
+    }
+}
+
 #[derive(Debug, Serialize)]
 pub struct Standings {
     #[serde(flatten)]
@@ -125,6 +158,34 @@ pub struct Standings {
     pub pending_submissions: usize,
     pub problems: Vec<ProblemSlots>,
     pub rows: Vec<Standing>,
+}
+
+impl Standings {
+    /// Orders the rows by `ranking` and ranks them: competition ranks when
+    /// rows tie. [`calculate`] leaves them ranked by points.
+    pub fn rank_by(&mut self, ranking: Ranking) {
+        match ranking {
+            Ranking::Points => {
+                self.rows
+                    .sort_by_key(|r| (std::cmp::Reverse(r.score), r.last_credit, r.user_id));
+                for (index, row) in self.rows.iter_mut().enumerate() {
+                    row.rank = index + 1;
+                }
+            }
+            Ranking::Accepted => {
+                self.rows
+                    .sort_by_key(|r| (std::cmp::Reverse(r.accepted), r.user_id));
+                let mut previous: Option<(usize, usize)> = None;
+                for (index, row) in self.rows.iter_mut().enumerate() {
+                    row.rank = match previous {
+                        Some((accepted, rank)) if accepted == row.accepted => rank,
+                        _ => index + 1,
+                    };
+                    previous = Some((row.accepted, row.rank));
+                }
+            }
+        }
+    }
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -265,6 +326,7 @@ pub fn calculate(
     let mut rows: Vec<_> = participants
         .into_iter()
         .map(|p| Standing {
+            rank: 0,
             user_id: p.user_id,
             display_name: p.display_label().to_owned(),
             username: p.username,
@@ -391,6 +453,9 @@ pub fn calculate(
     // Order by displayed credit progress. Extra ACs after the credit limit do
     // not change this ordering or the time at which the threshold was reached.
     rows.sort_by_key(|r| (std::cmp::Reverse(r.score), r.last_credit, r.user_id));
+    for (index, row) in rows.iter_mut().enumerate() {
+        row.rank = index + 1;
+    }
     Ok(Standings {
         config: config.clone(),
         problem_count: problems.len(),

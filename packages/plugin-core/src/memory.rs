@@ -2,7 +2,7 @@
 //!
 //! Plugin pools build instances on demand and keep them for reuse. Memory is
 //! bounded globally rather than per pool: when the process's resident set
-//! (`/proc/self/statm`) rises above the budget, idle instances are dropped
+//! (`VmRSS` in `/proc/self/status`) rises above the budget, idle instances are dropped
 //! least recently used first across every plugin, keeping a small warm set
 //! per plugin, until it is back under a low watermark, so one check does not
 //! evict an instance per return while the resident set hovers at the budget.
@@ -160,23 +160,28 @@ impl MemoryBudget {
     }
 }
 
-/// Resident set of this process, from `/proc/self/statm`. 0 when unreadable,
-/// which never trims.
+/// Resident set of this process, from `VmRSS` in `/proc/self/status`, which
+/// the kernel gives in KiB whatever the page size. 0 when unreadable, which
+/// never trims.
 pub fn resident_set_bytes() -> u64 {
-    let Ok(statm) = std::fs::read_to_string("/proc/self/statm") else {
-        return 0;
-    };
-    let pages: u64 = statm
-        .split_whitespace()
-        .nth(1)
-        .and_then(|p| p.parse().ok())
-        .unwrap_or(0);
-    pages * PAGE_SIZE
+    std::fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|status| vm_rss_bytes(&status))
+        .unwrap_or(0)
 }
 
-/// statm counts base pages, 4 KiB on the x86-64 and aarch64 targets Broccoli
-/// ships for.
-const PAGE_SIZE: u64 = 4096;
+/// The `VmRSS` line of a `/proc/<pid>/status`, in bytes.
+fn vm_rss_bytes(status: &str) -> Option<u64> {
+    let kib: u64 = status
+        .lines()
+        .find_map(|l| l.strip_prefix("VmRSS:"))?
+        .trim()
+        .trim_end_matches("kB")
+        .trim()
+        .parse()
+        .ok()?;
+    Some(kib * 1024)
+}
 
 /// The automatic budget for a filesystem rooted at `root` (`/` outside
 /// tests).
@@ -340,6 +345,13 @@ mod tests {
     #[test]
     fn the_resident_set_of_this_process_is_readable() {
         assert!(resident_set_bytes() > 0);
+    }
+
+    #[test]
+    fn the_resident_set_is_read_in_kib_whatever_the_page_size() {
+        let status = "Name:\tserver\nVmHWM:\t  9000 kB\nVmRSS:\t  8192 kB\nRssAnon:\t 100 kB\n";
+        assert_eq!(vm_rss_bytes(status), Some(8192 * 1024));
+        assert_eq!(vm_rss_bytes("Name:\tserver\n"), None);
     }
 
     /// A pool stand-in: `spare` idle instances stamped in order.

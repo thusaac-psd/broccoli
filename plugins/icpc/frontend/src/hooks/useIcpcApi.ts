@@ -16,8 +16,11 @@ export function useIcpcApi() {
           `${ROUTES}/contests/${contestId}/info`,
         ),
 
-      getStandings: (contestId: number) =>
-        api.get<StandingsResponse>(`${ROUTES}/contests/${contestId}/standings`),
+      /** A page of the standings; `params` asks for it (`useScoreboardPaging`). */
+      getStandings: (contestId: number, params: string) =>
+        api.get<StandingsResponse>(
+          `${ROUTES}/contests/${contestId}/standings?${params}`,
+        ),
 
       getResolver: (contestId: number) =>
         api.get<ResolverResponse>(`${ROUTES}/contests/${contestId}/resolver`),

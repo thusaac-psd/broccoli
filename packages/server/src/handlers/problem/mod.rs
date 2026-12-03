@@ -6,8 +6,6 @@ use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use broccoli_server_sdk::permissions as perm;
 use common::db::DatabaseTransaction;
-use sea_orm::prelude::Expr;
-use sea_orm::sea_query::{Func, LikeExpr};
 use sea_orm::*;
 use tracing::instrument;
 
@@ -25,8 +23,10 @@ use crate::error::{AppError, ErrorBody};
 use crate::extractors::auth::AuthUser;
 use crate::extractors::json::AppJson;
 use crate::extractors::path::AppPath;
+use crate::models::bulk::{BulkOutcome, each_record};
 use crate::models::problem::*;
 use crate::models::shared::PageWindow;
+use crate::models::shared::validate_bulk_ids;
 use crate::services::config_issues::ConfigChecker;
 use crate::services::plugin_config::{ConfigChange, Reads, delete_configs_of_problem};
 use crate::state::AppState;
@@ -166,13 +166,14 @@ pub async fn list_problems(
     let mut select = problem::Entity::find_active();
 
     if let Some(ref search) = query.search {
-        let term = escape_like(search.trim());
-        if !term.is_empty() {
-            select = select.filter(
-                Expr::expr(Func::lower(Expr::col(problem::Column::Title)))
-                    .like(LikeExpr::new(format!("%{}%", term.to_lowercase())).escape('\\')),
-            );
-        }
+        select = select.filter(crate::utils::query::title_or_id(
+            search,
+            problem::Column::Title,
+            problem::Column::Id,
+        ));
+    }
+    if let Some(is_public) = query.is_public {
+        select = select.filter(problem::Column::IsPublic.eq(is_public));
     }
 
     let sort_by = query.sort_by.as_deref().unwrap_or("created_at");
@@ -514,7 +515,41 @@ pub async fn delete_problem(
     AppPath(id): AppPath<i32>,
 ) -> Result<impl IntoResponse, AppError> {
     auth_user.require_permission(perm::PROBLEM_DELETE)?;
+    delete_one_problem(&state, id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
 
+#[utoipa::path(
+    delete,
+    path = "/bulk",
+    tag = "Problems",
+    operation_id = "bulkDeleteProblems",
+    summary = "Soft-delete several problems",
+    description = "Deletes each named problem as `DELETE /problems/{id}` would, each on its own: a problem that may not be deleted (it is part of a contest, or there is no such problem) is listed in `refused` with the code deleting it alone would answer, and the rest are still deleted. Requires `problem:delete` permission. Accepts 1-1000 distinct IDs.",
+    request_body = BulkProblemsRequest,
+    responses(
+        (status = 200, description = "What was deleted and what was refused", body = BulkOutcome),
+        (status = 400, description = "No IDs, too many, or a duplicate (VALIDATION_ERROR)", body = ErrorBody),
+        (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
+        (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
+    ),
+    security(("jwt" = [])),
+)]
+#[instrument(skip(state, auth_user, payload))]
+pub async fn bulk_delete_problems(
+    auth_user: AuthUser,
+    State(state): State<AppState>,
+    AppJson(payload): AppJson<BulkProblemsRequest>,
+) -> Result<Json<BulkOutcome>, AppError> {
+    auth_user.require_permission(perm::PROBLEM_DELETE)?;
+    validate_bulk_ids(&payload.problem_ids, "problem_ids", 1000)?;
+    let outcome = each_record(&payload.problem_ids, |id| delete_one_problem(&state, id)).await?;
+    Ok(Json(outcome))
+}
+
+/// Soft-deletes problem `id` with its configs; refused while it is part of
+/// a contest that is not deleted.
+async fn delete_one_problem(state: &AppState, id: i32) -> Result<(), AppError> {
     let txn = state.db.begin().await?;
 
     let problem = find_problem_for_update(&txn, id).await?;
@@ -547,9 +582,9 @@ pub async fn delete_problem(
 
     txn.commit().await?;
     change
-        .recheck(&state.db, &ConfigChecker::of(&state), Reads::Committed)
+        .recheck(&state.db, &ConfigChecker::of(state), Reads::Committed)
         .await;
-    Ok(StatusCode::NO_CONTENT)
+    Ok(())
 }
 
 async fn load_sample_test_cases<C: ConnectionTrait>(

@@ -1,3 +1,4 @@
+import type { ScoreboardPageBody } from '@broccoli/web-sdk/contest';
 import type { UserDisplayIdentity } from '@broccoli/web-sdk/utils';
 
 export type QualificationVerdict = 'pending' | 'qualified';
@@ -13,6 +14,8 @@ export type ProblemCell = {
 export type CreditStatus = ProblemCell['status'];
 
 export interface Standing extends UserDisplayIdentity {
+  /** The row's place in the ranking the board was asked for. */
+  rank: number;
   user_id: number;
   /** Number of credited problems, independent of their point values. */
   credited: number;
@@ -46,10 +49,16 @@ export interface ContestInfoResponse {
   scoreboard_refresh_seconds: number;
 }
 
-export interface StandingsResponse extends ContestInfoResponse {
+/** A page of the standings: the server pages the board (see `ScoreboardPageBody`). */
+export interface StandingsResponse
+  extends ContestInfoResponse,
+    ScoreboardPageBody<Standing> {
   qualified_count: number;
   pending_submissions: number;
   problems: ProblemSlots[];
+  /** The ranking the rows are in. */
+  ranking: 'points' | 'accepted';
+  /** The page's rows, in the order of the ranking asked for. */
   rows: Standing[];
   /** Available after the contest ends and all official judging finishes. */
   advancement: {

@@ -59,3 +59,16 @@ never a wrong result. They stay apart because the rules are Rust in the WASM
 backend and TypeScript in the frontend. Extract when the plugin's route can
 answer a dry-run validation (`?dry_run=true`) the form calls instead, or pin
 each copy with a shared fixture table both test suites read.
+
+## Contest participants in the board plugins
+
+The query that reads a contest's participants with their usernames and display
+names (`contest_user` joined with `user`) is written three times:
+`load_participants` in `plugins/ioi/src/api.rs` and in `plugins/icpc/src/lib.rs`
+(registration order, optionally only one user, for a board restricted to the
+viewer's own row), and inline in `handle_standings` in
+`plugins/codelink-qualifier/src/api.rs` (user id order, every participant).
+Plugins depend only on the SDK, so the shared home is
+`broccoli_server_sdk::contest`, beside `contest::problems`. Extract it there,
+taking the order and the optional user, when any of the three changes, or before
+a fourth plugin reads participants.
