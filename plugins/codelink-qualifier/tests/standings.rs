@@ -874,3 +874,66 @@ fn a_submission_is_pending_until_the_host_shows_a_terminal_status() {
         assert!(!s.pending && !s.accepted, "{status:?} {verdict:?}");
     }
 }
+
+fn ranked(board: &Standings) -> Vec<(i32, usize)> {
+    board.rows.iter().map(|r| (r.user_id, r.rank)).collect()
+}
+
+#[test]
+fn a_board_is_ranked_by_points_with_a_rank_for_each_row() {
+    let result = board(vec![ac(1, 3, 1), ac(2, 3, 2), ac(3, 1, 1)]);
+    assert_eq!(&ranked(&result)[..3], [(3, 1), (1, 2), (2, 3)]);
+    assert_eq!(result.rows.last().unwrap().rank, 20);
+}
+
+#[test]
+fn the_solved_ranking_counts_every_ac_and_ties_share_a_rank() {
+    // User 2's third AC has no slot left and comes after qualification;
+    // users 4 and 5 tie with user 1 at one solve less.
+    let mut result = board(vec![
+        ac(1, 7, 3),
+        ac(2, 8, 3),
+        ac(3, 2, 1),
+        ac(4, 2, 2),
+        ac(5, 2, 3),
+        ac(6, 1, 1),
+        ac(7, 1, 4),
+        ac(8, 5, 5),
+        ac(9, 5, 6),
+        ac(10, 4, 7),
+        ac(11, 4, 8),
+    ]);
+    result.rank_by(Ranking::Accepted);
+    let ranks = ranked(&result);
+    assert_eq!(ranks[0], (2, 1));
+    assert_eq!(&ranks[1..4], [(1, 2), (4, 2), (5, 2)], "ties by user id");
+    assert_eq!(&ranks[4..6], [(7, 5), (8, 5)]);
+    assert!(ranks[6..].iter().all(|&(_, rank)| rank == 7), "{ranks:?}");
+
+    result.rank_by(Ranking::Points);
+    assert_eq!(
+        ranked(&result),
+        ranked(&board(vec![
+            ac(1, 7, 3),
+            ac(2, 8, 3),
+            ac(3, 2, 1),
+            ac(4, 2, 2),
+            ac(5, 2, 3),
+            ac(6, 1, 1),
+            ac(7, 1, 4),
+            ac(8, 5, 5),
+            ac(9, 5, 6),
+            ac(10, 4, 7),
+            ac(11, 4, 8),
+        ])),
+        "points ranking is the official order again"
+    );
+}
+
+#[test]
+fn a_request_names_a_ranking_or_none() {
+    assert_eq!(Ranking::named(None), Some(Ranking::Points));
+    assert_eq!(Ranking::named(Some("points")), Some(Ranking::Points));
+    assert_eq!(Ranking::named(Some("accepted")), Some(Ranking::Accepted));
+    assert_eq!(Ranking::named(Some("time")), None);
+}

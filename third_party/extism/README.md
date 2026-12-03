@@ -10,8 +10,9 @@ crates.io and docs.rs.
 
 The patches make a call's cancel (`CancelHandle::cancel`) and its manifest
 timeout bound every piece of guest code the call runs, leave a failed call's
-report to the caller, and let the embedder take a guest's log lines. They are in
-`src/plugin.rs`, apart from the log sink in `src/pdk.rs`.
+report to the caller, let the embedder take a guest's log lines and report how
+much linear memory a plugin holds. They are in `src/plugin.rs`, apart from the
+log sink in `src/pdk.rs` and the memory count in `src/current_plugin.rs`.
 
 ## The deadline is armed before the call registers
 
@@ -85,6 +86,28 @@ sink it logs as the published crate does. Broccoli's sink,
 `plugin_core::guest_log`, names the Broccoli plugin, bounds each line and each
 plugin's rate, and keeps a guest's lines below the host's `ERROR`.
 
+## A plugin reports the linear memory it holds
+
+`Plugin::memory_bytes` returns the bytes of linear memory the plugin's store
+holds: every memory's initial size plus each growth, the kernel's included.
+`MemoryLimiter` counts them in `held_bytes` as it grants each growth
+(`memory_growing`, which wasmtime also calls when it creates a memory). The
+store gets its limiter right after it is created, before `relink` instantiates
+the kernel, both when the plugin is built and when `reset_store` replaces the
+store; the published crate installs it after, so the kernel's initial memory
+never passes through it. The kernel's 16 pages (1 MiB) are therefore charged
+against the memory limit too, until the store's first instantiation of the guest
+resets the limiter's allowance: the guest's initial memory must fit in the
+maximum less 1 MiB. It is the size the limiter granted, not resident pages:
+memory a guest grew into but never touched counts in full. Linear memory never
+shrinks and every memory lives as long as its store, so the count only rises
+until the store is replaced, which starts a fresh limiter; the limiter's
+per-instantiation `reset` leaves it alone. The limiter exists only for a plugin
+with a memory maximum (`Manifest::with_memory_max`), so for one without, it
+returns 0. The published crate exposes no memory size. Broccoli's memory budget
+(`plugin_core::memory`) sums it over every live instance.
+`packages/plugin-core/tests/extism_memory.rs` pins it.
+
 ## The test hook
 
 The patch emits a trace event, `call registered with the timer`, on the calling
@@ -105,4 +128,6 @@ root `Cargo.toml`, delete this folder and the `[patch.crates-io]` entry, and
 refresh `Cargo.lock`. If the release does not emit the trace event, rework
 `packages/plugin-core/tests/extism_cancel.rs` to deliver its cancels through
 whatever the release offers, or drop the tests upstream carries an equivalent
-of.
+of. If the release reports no memory size, keep the budget's signal some other
+way before dropping the patch: `plugin_core::pool::WasmMemory` is where it reads
+it.
