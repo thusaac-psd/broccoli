@@ -163,7 +163,11 @@ pub fn contest_json(id: i32, contest_type: Option<&str>) -> Value {
         "created_at": "2026-05-01T00:00:00Z",
         "updated_at": "2026-05-01T00:00:00Z",
         "phase": "unactivated",
-        "timeline": { "ends_at": "2026-05-01T03:00:00Z", "paused_since": null },
+        "timeline": {
+            "ends_at": "2026-05-01T03:00:00Z",
+            "paused_since": null,
+            "closes_at": "2026-05-01T03:00:00Z"
+        },
     })
 }
 
