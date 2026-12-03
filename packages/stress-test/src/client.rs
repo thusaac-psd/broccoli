@@ -234,16 +234,21 @@ impl Client {
             .json()
             .await
             .map_err(|e| StressError::Decode(format!("{what} response: {e}")))?;
-        *self.0.token.write().await = parsed.token;
         // At nine tenths of its life, as the web app renews it, so no
-        // request meets the token expired.
+        // request meets the token expired. Written before the token, so a
+        // request that sees the new token never sees the old renewal time.
         let life = Duration::from_millis(u64::try_from(parsed.expires_in).unwrap_or(0) * 900);
+        self.renew_after(life);
+        *self.0.token.write().await = parsed.token;
+        Ok(())
+    }
+
+    fn renew_after(&self, wait: Duration) {
         *self
             .0
             .renew_at
             .lock()
-            .expect("the renewal time's lock is not poisoned") = Some(Instant::now() + life);
-        Ok(())
+            .expect("the renewal time's lock is not poisoned") = Some(Instant::now() + wait);
     }
 
     /// The token to send a request with, renewed first when its renewal
@@ -257,7 +262,13 @@ impl Client {
             .is_some_and(|at| Instant::now() >= at);
         let token = self.token_snapshot().await;
         if due && self.can_relogin() {
-            self.renew(&token).await?;
+            // The token still has a tenth of its life: a renewal that fails
+            // sends it anyway, and the next try waits a moment, as the web
+            // app's does. A 401 still renews it.
+            if let Err(error) = self.renew(&token).await {
+                tracing::warn!(%error, "Could not renew the access token ahead of its expiry");
+                self.renew_after(RENEW_RETRY);
+            }
             return Ok(self.token_snapshot().await);
         }
         Ok(token)
@@ -1008,6 +1019,9 @@ impl Client {
 /// The cookie the server keeps a browser's sign-in session in.
 const REFRESH_COOKIE: &str = "broccoli_refresh";
 
+/// How long a client waits to try again after an early renewal failed.
+const RENEW_RETRY: Duration = Duration::from_secs(5);
+
 /// The refresh cookie `resp` sets, if it sets one.
 fn refresh_cookie(resp: &reqwest::Response) -> Option<String> {
     resp.headers()
@@ -1529,6 +1543,48 @@ mod tests {
         .unwrap();
         client.read_path(list).await.expect("renewed first");
         // The renewed token has most of its life left: no second renewal.
+        client.read_path(list).await.expect("read again");
+    }
+
+    /// An early renewal the server cannot answer leaves the token in use:
+    /// it still has a tenth of its life, so the read goes ahead with it.
+    #[tokio::test]
+    async fn a_failed_early_renewal_sends_the_token_it_has() {
+        let server = MockServer::start().await;
+        let list = "/api/v1/contests/5/clarifications";
+        let mut spent = login_body("t1");
+        spent["expires_in"] = json!(0);
+        Mock::given(method("POST"))
+            .and(path("/api/v1/auth/login"))
+            .respond_with(signed_in("t1", "sel:one").set_body_json(spent))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/api/v1/auth/refresh"))
+            .respond_with(ResponseTemplate::new(503))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(list))
+            .and(header("authorization", "Bearer t1"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "data": [] })))
+            .expect(2)
+            .mount(&server)
+            .await;
+
+        let client = Client::new(
+            server.uri(),
+            AuthCreds::UsernamePassword {
+                username: "contestant".into(),
+                password: "secret".into(),
+            },
+        )
+        .await
+        .unwrap();
+        client.read_path(list).await.expect("read with the token it has");
+        // The next try waits: no second refresh straight away.
         client.read_path(list).await.expect("read again");
     }
 
