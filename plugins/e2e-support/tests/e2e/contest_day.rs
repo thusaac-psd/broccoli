@@ -192,6 +192,8 @@ async fn run(scenario: &str, plugins: &[&str], limits: Limits) -> Summary {
         keep_fixtures: false,
         out: None,
         limits,
+        live_streams: false,
+        announce_every: None,
     })
     .await
     .expect("the workload runs");
