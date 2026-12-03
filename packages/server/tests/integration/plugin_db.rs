@@ -540,6 +540,7 @@ mod grants {
         "clarification_template",
         "blob_data",
         "client_issue",
+        "contest_archive",
         "dead_letter_message",
         "device_authorization",
         "hook_event",
