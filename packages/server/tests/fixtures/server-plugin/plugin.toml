@@ -9,6 +9,9 @@ permissions = ["storage", "sql", "timer", "submission", "config:write"]
 [[server.timers]]
 function = "on_timer"
 
+[server.archive]
+function = "archive"
+
 [[server.routes]]
 path = "/reflect/{id}"
 method = "GET"

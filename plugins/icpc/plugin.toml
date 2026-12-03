@@ -91,14 +91,14 @@ default = false
 [config.contest.properties.public_standings]
 type = "boolean"
 title = "Public Live Scoreboard"
-description = "Show the full scoreboard to contestants during the contest (default: each sees only their own row until it ends)"
-default = false
+description = "Show the full scoreboard to contestants during the contest, as ICPC boards are. Off: each contestant sees only their own row until it ends"
+default = true
 
 [config.contest.properties.freeze_minutes]
 type = "integer"
 title = "Scoreboard Freeze (minutes)"
 description = "Freeze the contestant scoreboard in the final N minutes (ICPC-style: ranks stop updating, and other teams' freeze-window submissions show as pending; a team always sees its own results). 0 = disabled. Organizers always see the real board."
-default = 0
+default = 60
 min = 0
 step = 5
 
