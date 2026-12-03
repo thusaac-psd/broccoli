@@ -184,6 +184,11 @@ pub struct SubtaskDef {
     pub max_score: f64,
     /// Test case labels identifying which test cases belong to this subtask.
     pub test_cases: Vec<String>,
+    /// The names of the subtasks this one comes after: it scores 0 in a
+    /// submission unless each of them passes every one of its tests in that
+    /// submission ([`crate::subtasks::score_all_subtasks`]).
+    #[serde(default)]
+    pub depends_on: Vec<String>,
 }
 
 /// Resolve a test case's display label. Returns the explicit label if set,
