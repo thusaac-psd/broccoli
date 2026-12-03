@@ -84,6 +84,40 @@ An old server that restarts after a new one has migrated the database refuses to
 start (it does not know the new migration). Once the first upgraded server is
 up, finish the upgrade instead of restarting old servers.
 
+A migration that builds an index blocks writes to its table while it runs, so
+never upgrade during a contest. This release builds an index on the refresh
+tokens, which every sign-in and refresh writes, and the table keeps each rotated
+token for a week. On a large table, build the index without blocking before the
+upgrade, and the migration then has nothing to do:
+
+```sql
+CREATE INDEX CONCURRENTLY IF NOT EXISTS "idx-refresh_tokens-user_id"
+    ON public.refresh_tokens USING btree (user_id);
+```
+
+A `CREATE INDEX CONCURRENTLY` that fails or is cancelled partway, for example by
+a deadlock, a unique violation or a lost connection, still leaves the index
+behind, marked invalid. Postgres never uses an invalid index, and
+`IF NOT EXISTS` counts it as existing, so neither the statement above nor the
+migration builds it again. Check that the index is valid before you upgrade:
+
+```sql
+SELECT i.indisvalid
+FROM pg_index i
+JOIN pg_class c ON c.oid = i.indexrelid
+WHERE c.relname = 'idx-refresh_tokens-user_id';
+```
+
+If it answers `f`, drop the index without blocking and build it again:
+
+```sql
+DROP INDEX CONCURRENTLY IF EXISTS "idx-refresh_tokens-user_id";
+CREATE INDEX CONCURRENTLY "idx-refresh_tokens-user_id"
+    ON public.refresh_tokens USING btree (user_id);
+```
+
+Run each statement on its own, outside a transaction: neither runs inside one.
+
 ## Standard Upgrade
 
 Infra images are upgraded only during a maintenance window. For normal platform

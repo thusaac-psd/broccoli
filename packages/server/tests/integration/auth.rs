@@ -1421,3 +1421,41 @@ mod token_reissue {
         );
     }
 }
+
+mod session_tables {
+    use super::*;
+    use sea_orm::{ConnectionTrait, DbBackend, Statement};
+
+    /// Every foreign key of the sign-in tables leads an index. Each refresh
+    /// purges the expired tokens of its user, and every credential change
+    /// ends a user's sessions: without the index each of them reads the whole
+    /// table, and a contest's contestants refresh within the same minute.
+    #[tokio::test]
+    async fn every_foreign_key_of_the_session_tables_leads_an_index() {
+        let app = TestApp::spawn().await;
+        let unindexed: Vec<String> = app
+            .db
+            .query_all_raw(Statement::from_string(
+                DbBackend::Postgres,
+                r#"
+SELECT c.conrelid::regclass::text || '.' || c.conname AS fk
+FROM pg_constraint c
+WHERE c.contype = 'f'
+  AND c.conrelid::regclass::text IN ('auth_session', 'refresh_tokens')
+  AND NOT EXISTS (
+      SELECT 1 FROM pg_index i
+      WHERE i.indrelid = c.conrelid
+        AND (i.indkey::int2[])[0:cardinality(c.conkey) - 1] @> c.conkey
+        AND (i.indkey::int2[])[0:cardinality(c.conkey) - 1] <@ c.conkey
+  )
+ORDER BY 1
+"#,
+            ))
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|row| row.try_get("", "fk").unwrap())
+            .collect();
+        assert!(unindexed.is_empty(), "unindexed: {unindexed:?}");
+    }
+}

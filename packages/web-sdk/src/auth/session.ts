@@ -18,9 +18,9 @@ import type { User } from '@/auth/types';
 //   `expired` is set when the server ended a session this tab had (the
 //   refresh cookie was refused), as opposed to a sign-out or nobody having
 //   signed in: the user is asked to sign in again, and comes back.
-// - `active`: signed in. `refreshInMs` is when the token is renewed next: a
-//   full interval after a renewal, sooner (with backoff) while the server is
-//   unreachable.
+// - `active`: signed in. `refreshInMs` is when the token is renewed next: at
+//   nine tenths of the lifetime the server gave it, sooner (with backoff)
+//   while the server is unreachable.
 //
 // `epoch` counts sign-ins, sign-outs and account switches (a renewal that
 // comes back as another user, because another tab signed in with the shared
@@ -33,8 +33,20 @@ import type { User } from '@/auth/types';
 // signed-in user's id, or `SIGNED_OUT_HINT`. A tab that sees another id
 // renews its own session to pick up the account the cookie now belongs to.
 
-/** Renew the access token (which lives about five minutes) this often. */
-export const SESSION_REFRESH_INTERVAL_MS = 4.5 * 60 * 1000;
+/**
+ * When to renew an access token the server said lives `expiresInSecs`: at
+ * nine tenths of its life. The server spreads its sessions' lifetimes, so
+ * sessions that signed in together renew apart. A server of the previous
+ * release names no lifetime; its tokens live five minutes, renewed after
+ * 4.5.
+ */
+function renewInMs(expiresInSecs: number | undefined): number {
+  return expiresInSecs !== undefined &&
+    Number.isFinite(expiresInSecs) &&
+    expiresInSecs > 0
+    ? expiresInSecs * 900
+    : 270_000;
+}
 
 export type SessionState =
   | { status: 'bootstrapping'; epoch: number }
@@ -68,7 +80,7 @@ function activate(epoch: number, session: RefreshedSession): SessionState {
     epoch,
     token,
     user: { id, username, display_name, roles, permissions },
-    refreshInMs: SESSION_REFRESH_INTERVAL_MS,
+    refreshInMs: renewInMs(session.expires_in),
   };
 }
 
