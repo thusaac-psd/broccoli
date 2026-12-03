@@ -487,6 +487,90 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/archives': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List contest archives
+     * @description Every contest archive, newest first, with each export's progress. Requires `contest:export`.
+     */
+    get: operations['listArchives'];
+    put?: never;
+    /**
+     * Export contests to an archive
+     * @description Queue an export of the contests to one archive. A server exports it in the background; follow its progress in the list. Requires `contest:export`.
+     */
+    post: operations['createArchive'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/archives/{id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /**
+     * Delete a contest archive
+     * @description Delete the archive and its file. An export still running stops. Requires `contest:export`.
+     */
+    delete: operations['deleteArchive'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/archives/{id}/download': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Get a download ticket for an archive
+     * @description A ticket that downloads the finished archive from `GET /archives/{id}/file?ticket=…` without credentials, valid for a minute. Requires `contest:export`, checked against the account as it is now.
+     */
+    post: operations['createArchiveDownload'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/archives/{id}/file': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Download an archive
+     * @description The archive's `.zip`, for a ticket from `POST /archives/{id}/download`. The ticket's account must still hold `contest:export`.
+     */
+    get: operations['downloadArchive'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/auth/cli-refresh': {
     parameters: {
       query?: never;
@@ -3166,6 +3250,103 @@ export interface components {
       /** @description Mark every question answered (resolved). */
       resolve?: boolean;
     };
+    ArchiveContest: {
+      /**
+       * Format: int32
+       * @example 12
+       */
+      id: number;
+      /**
+       * @description `None` once the contest is gone.
+       * @example Day 1
+       */
+      title?: string | null;
+    };
+    ArchiveDownloadResponse: {
+      /**
+       * @description Downloads the archive at `GET /archives/{id}/file?ticket=<ticket>`
+       *     without credentials, for [`crate::archive::ticket::TICKET_TTL`].
+       */
+      ticket: string;
+    };
+    /**
+     * @description Why an export failed.
+     * @enum {string}
+     */
+    ArchiveError: 'export_failed' | 'store_failed' | 'stopped_repeatedly';
+    ArchiveListResponse: {
+      data: components['schemas']['ArchiveResponse'][];
+      pagination: components['schemas']['Pagination'];
+    };
+    ArchiveProgress: {
+      /**
+       * Format: int64
+       * @description Records written so far.
+       */
+      done: number;
+      /**
+       * Format: int64
+       * @description Records the archive holds in all; 0 until the export has counted them.
+       */
+      total: number;
+    };
+    ArchiveRequester: {
+      display_name: string;
+      /** Format: int32 */
+      id: number;
+      username: string;
+    };
+    ArchiveResponse: {
+      /** @description The contests, in the order they were picked. */
+      contests: components['schemas']['ArchiveContest'][];
+      /** Format: date-time */
+      created_at: string;
+      error?: components['schemas']['ArchiveError'] | null;
+      /** @description The download's file name, once done. */
+      file_name?: string | null;
+      /** Format: date-time */
+      finished_at?: string | null;
+      /** Format: int32 */
+      id: number;
+      progress: components['schemas']['ArchiveProgress'];
+      requested_by?: components['schemas']['ArchiveRequester'] | null;
+      /** Format: int64 */
+      size_bytes?: number | null;
+      /** Format: date-time */
+      started_at?: string | null;
+      status: components['schemas']['ArchiveStatus'];
+      /**
+       * @description What a finished archive lacks, such as a plugin whose records could
+       *     not be read.
+       */
+      warnings: components['schemas']['ArchiveWarning'][];
+    };
+    /**
+     * @description Where an archive is.
+     * @enum {string}
+     */
+    ArchiveStatus: 'queued' | 'running' | 'done' | 'failed';
+    /**
+     * @description Something a finished archive lacks, as a code the UI words in the
+     *     viewer's language and the values it names.
+     */
+    ArchiveWarning: {
+      code: components['schemas']['ArchiveWarningCode'];
+      /** @description The values the code names, by name. */
+      params: {
+        [key: string]: string;
+      };
+    };
+    /**
+     * @description What an [`ArchiveWarning`] says, and the `params` each names.
+     * @enum {string}
+     */
+    ArchiveWarningCode:
+      | 'blobMissing'
+      | 'badHash'
+      | 'pluginFailed'
+      | 'pluginNotServed'
+      | 'configsLeftOut';
     AssignSeatsRequest: {
       seats: components['schemas']['SeatAssignment'][];
     };
@@ -4272,6 +4453,17 @@ export interface components {
       window_from: string;
       /** Format: date-time */
       window_to: string;
+    };
+    CreateArchiveRequest: {
+      /**
+       * @description The contests to export, at most
+       *     [`crate::handlers::archive::MAX_CONTESTS`].
+       * @example [
+       *       12,
+       *       13
+       *     ]
+       */
+      contest_ids: number[];
     };
     CreateClarificationRequest: {
       /** @example question */
@@ -8922,6 +9114,258 @@ export interface operations {
       };
       /** @description The worker is live (CONFLICT) */
       409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  listArchives: {
+    parameters: {
+      query?: {
+        page?: number;
+        per_page?: number;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Archives */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ArchiveListResponse'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  createArchive: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['CreateArchiveRequest'];
+      };
+    };
+    responses: {
+      /** @description Queued */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ArchiveResponse'];
+        };
+      };
+      /** @description No contests, too many, a duplicate, or one that does not exist (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  deleteArchive: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Archive ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Deleted */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description No such archive (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  createArchiveDownload: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Archive ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Download ticket */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ArchiveDownloadResponse'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description No such archive (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description The export has not finished (CONFLICT) */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  downloadArchive: {
+    parameters: {
+      query: {
+        /** @description A ticket from `POST /archives/{id}/download`. */
+        ticket: string;
+      };
+      header?: never;
+      path: {
+        /** @description Archive ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The archive */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/zip': unknown;
+        };
+      };
+      /** @description The ticket is invalid or expired (TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description No such archive, or not finished (NOT_FOUND) */
+      404: {
         headers: {
           [name: string]: unknown;
         };

@@ -862,7 +862,7 @@ fn decide_visibility_decisions(
         |contest_ids| {
             let mut configs: HashMap<i32, ContestConfig> = HashMap::new();
             for contest_id in contest_ids {
-                configs.insert(*contest_id, contest::load_config(host, *contest_id)?);
+                configs.insert(*contest_id, ContestConfig::load(host, *contest_id)?);
             }
             // Reveal records: ONE batched storage read across every distinct
             // contest in the batch. A storage read error is swallowed to an
@@ -900,7 +900,7 @@ fn decide_visibility_decisions(
             let row = submission.row;
             let duration_ms = row.duration_ms.unwrap_or(0.0) as i64;
             let window = FreezeWindow::current(
-                config.freeze_minutes,
+                config.freeze_minutes_for(duration_ms),
                 row.start_epoch_ms.unwrap_or(0.0) as i64,
                 duration_ms,
             );
@@ -912,7 +912,7 @@ fn decide_visibility_decisions(
             );
             if must_hide_other_submission(
                 config.public_standings,
-                config.freeze_minutes,
+                config.freeze_minutes_for(duration_ms),
                 phase.stage(),
                 revealed,
                 duration_ms,
@@ -1081,7 +1081,7 @@ fn handle_contest_info(
     req: &PluginHttpRequest,
 ) -> Result<PluginHttpResponse, ApiError> {
     let contest_id = req.contest()?.id;
-    let config: ContestConfig = contest::load_config(host, contest_id)?;
+    let config = ContestConfig::load(host, contest_id)?;
 
     Ok(PluginHttpResponse {
         status: 200,
@@ -1147,10 +1147,10 @@ fn handle_reveal(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRespo
         )
         .into());
     }
-    let config: ContestConfig = contest::load_config(host, contest_id)?;
+    let config = ContestConfig::load(host, contest_id)?;
     let times = query_contest_times(host, contest_id)?;
     let Some(window) = FreezeWindow::current(
-        config.freeze_minutes,
+        config.freeze_minutes_for(times.duration_ms),
         times.start_epoch_ms,
         times.duration_ms,
     ) else {
@@ -1266,13 +1266,12 @@ fn handle_resolver(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRes
         )
         .into());
     }
-    let config: ContestConfig = contest::load_config(host, contest_id)?;
+    let config = ContestConfig::load(host, contest_id)?;
     let times = query_contest_times(host, contest_id)?;
-    let Some(window) = FreezeWindow::current(
-        config.freeze_minutes,
-        times.start_epoch_ms,
-        times.duration_ms,
-    ) else {
+    let freeze_minutes = config.freeze_minutes_for(times.duration_ms);
+    let Some(window) =
+        FreezeWindow::current(freeze_minutes, times.start_epoch_ms, times.duration_ms)
+    else {
         return Err(PluginHttpResponse::refuse(
             409,
             crate::refusal::Refusal::NoFreezeToReveal,
@@ -1298,7 +1297,7 @@ fn handle_resolver(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRes
         teams: &teams,
         problem_ids: &problem_ids,
         submissions: &submissions,
-        freeze_start_ms: freeze_window_start_ms(config.freeze_minutes, times.duration_ms),
+        freeze_start_ms: freeze_window_start_ms(freeze_minutes, times.duration_ms),
         count_compile_error: config.count_compile_error,
         penalty_minutes: config.penalty_minutes,
     });
@@ -1332,7 +1331,7 @@ fn handle_resolver(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRes
 fn handle_standings(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
     let info = req.contest()?;
     let contest_id = info.id;
-    let config: ContestConfig = contest::load_config(host, contest_id)?;
+    let config = ContestConfig::load(host, contest_id)?;
 
     let problems = contest::problems(host, contest_id)?;
     let problem_labels: Vec<String> = problems.iter().map(|p| p.label.clone()).collect();
@@ -1378,7 +1377,7 @@ fn handle_standings(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
         let times = query_contest_times(host, contest_id)?;
         let record = host.storage.get_one(&reveal_key(contest_id)).ok().flatten();
         let window = FreezeWindow::current(
-            config.freeze_minutes,
+            config.freeze_minutes_for(times.duration_ms),
             times.start_epoch_ms,
             times.duration_ms,
         );
@@ -1392,7 +1391,7 @@ fn handle_standings(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
         (false, None, 0, 0)
     };
     let fview = freeze_view(
-        config.freeze_minutes,
+        config.freeze_minutes_for(duration_ms),
         phase,
         can_view_all,
         revealed,
@@ -1507,7 +1506,7 @@ fn handle_standings(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
             // one: when (epoch milliseconds) their board froze.
             // On the contest's clock: a pause before the freeze moves it.
             "contestants_frozen_since_ms": time.filter(|_| fview.live_over_freeze).map(|time| {
-                time.wall_ms(freeze_window_start_ms(config.freeze_minutes, duration_ms))
+                time.wall_ms(freeze_window_start_ms(config.freeze_minutes_for(duration_ms), duration_ms))
             }),
             "penalty_minutes": config.penalty_minutes,
             "problem_labels": problem_labels,

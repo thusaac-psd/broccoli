@@ -62,6 +62,6 @@ identically.
 | Partial credit | none, all or nothing per test | yes, via subtasks and fractional checker scores |
 | Subtasks | none | `group_min` (= CMS GroupMin), `all_or_nothing` (full score only when every test scores in full), `sum` (= CMS Sum), `group_mul` (= CMS GroupMul) |
 | Missing CMS feature | not applicable | no GroupThreshold |
-| Cross submission scoring | earliest accepted submission wins, not the last | `max_submission`, `sum_best_subtask` (CMS IOI 2017 plus), `best_tokened_or_last` |
-| Tiebreak | earlier last accepted submission, then the one before it (ICPC World Finals, DOMjudge), then a shared rank | default `max_score_time`, time based, not classic equal rank |
+| Cross submission scoring | earliest accepted submission wins, not the last | default `sum_best_subtask` (CMS IOI 2017 plus); `max_submission`, `best_tokened_or_last` |
+| Tiebreak | earlier last accepted submission, then the one before it (ICPC World Finals, DOMjudge), then a shared rank | default `equal_rank` (the IOI rule); `sum_score_time` and `max_score_time` break ties by time |
 | Built in checker credit | binary | binary, fractional credit only via a testlib points checker |

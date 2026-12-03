@@ -638,21 +638,32 @@ async fn referenced_blobs(
         .collect())
 }
 
-/// The config schemas of every plugin the bundle's configs belong to, by
-/// plugin id then namespace, from the plugin's published upload in `store`
-/// or its copy in `plugins_dir`, as the server would load it. The export
-/// runs no plugin, and withholds secrets by these schemas. A plugin with no
-/// manifest at hand (`None`: removed, or never installed here) is one no one
-/// could say the secret fields of, and whose configs nothing here reads.
+/// The config schemas of every plugin the bundle's configs belong to
+/// ([`plugin_schemas`]). The export withholds secrets by these schemas.
 async fn config_schemas(
     tx: &mut Transaction<'_, Postgres>,
     store: &dyn BlobStore,
     plugins_dir: &Path,
     scope: &Scope,
-) -> anyhow::Result<BTreeMap<String, Option<BTreeMap<String, ConfigNamespace>>>> {
+) -> anyhow::Result<Schemas> {
     let Some(rows) = table("plugin_config").ok().and_then(|t| (t.rows)(scope)) else {
         return Ok(BTreeMap::new());
     };
+    plugin_schemas(tx, store, plugins_dir, &rows).await
+}
+
+/// The config schemas of each plugin a namespace of the `plugin_config`
+/// rows matching `rows` (a `WHERE` condition) belongs to, by plugin id then
+/// namespace: from the plugin's published upload in `store`, or its copy in
+/// `plugins_dir`, as the server would load it. No plugin runs. A plugin
+/// with no manifest at hand (`None`: removed, or never installed here) is
+/// one no one could say the secret fields of.
+pub(crate) async fn plugin_schemas(
+    tx: &mut Transaction<'_, Postgres>,
+    store: &dyn BlobStore,
+    plugins_dir: &Path,
+    rows: &str,
+) -> anyhow::Result<Schemas> {
     let plugins: Vec<(String, Option<String>)> = sqlx::query_as(AssertSqlSafe(format!(
         "SELECT ids.id, plugin.archive_hash FROM \
            (SELECT DISTINCT split_part(namespace, ':', 1) AS id FROM plugin_config WHERE {rows}) ids \
@@ -693,6 +704,35 @@ async fn config_schemas(
     Ok(schemas)
 }
 
+/// Config schemas by plugin id, then namespace; `None` for a plugin whose
+/// manifest is not at hand.
+pub(crate) type Schemas = BTreeMap<String, Option<BTreeMap<String, ConfigNamespace>>>;
+
+/// `config`, a config stored under `namespace` (`plugin:namespace`), with
+/// each secret field its namespace declares withheld
+/// ([`ConfigNamespace::withhold_secrets`]); answers the identity of each
+/// withheld field. `Err` names what is left out instead: the plugin, when
+/// its schemas are unknown, or the stored namespace, when its manifest does
+/// not declare it. Neither has a schema to say which fields are secret.
+pub(crate) fn withhold_config(
+    schemas: &Schemas,
+    namespace: &str,
+    config: &mut serde_json::Value,
+) -> Result<Vec<Vec<SecretStep>>, String> {
+    let plugin = extract_plugin_id(namespace);
+    let Some(Some(namespaces)) = schemas.get(plugin) else {
+        return Err(plugin.to_string());
+    };
+    let Some(ns) = namespaces.get(strip_namespace_prefix(namespace)) else {
+        return Err(namespace.to_string());
+    };
+    Ok(ns
+        .withhold_secrets(config)
+        .into_iter()
+        .map(|set| set.identity)
+        .collect())
+}
+
 /// The `plugin_config` rows of an export, as the bundle carries them.
 struct Withholding {
     rows: std::fs::File,
@@ -712,7 +752,7 @@ struct Withholding {
 fn withhold_secrets(
     mut rows: std::fs::File,
     columns: &[String],
-    schemas: &BTreeMap<String, Option<BTreeMap<String, ConfigNamespace>>>,
+    schemas: &Schemas,
 ) -> anyhow::Result<Withholding> {
     let at = |name: &str| {
         columns
@@ -739,23 +779,13 @@ fn withhold_secrets(
         let mut value: serde_json::Value =
             serde_json::from_str(&copy_text::decode(&fields[config])?)
                 .context("a plugin_config row's config is not JSON")?;
-        let plugin = extract_plugin_id(&stored);
-        let Some(Some(namespaces)) = schemas.get(plugin) else {
-            left_out.insert(plugin.to_string());
-            continue;
+        let secrets = match withhold_config(schemas, &stored, &mut value) {
+            Ok(secrets) => secrets,
+            Err(left) => {
+                left_out.insert(left);
+                continue;
+            }
         };
-        // A namespace the manifest no longer declares has no schema to say
-        // which of its fields are secret: the row stays out like the
-        // configs of an unknown plugin.
-        let Some(ns) = namespaces.get(strip_namespace_prefix(&stored)) else {
-            left_out.insert(stored);
-            continue;
-        };
-        let secrets: Vec<_> = ns
-            .withhold_secrets(&mut value)
-            .into_iter()
-            .map(|set| set.identity)
-            .collect();
         if !secrets.is_empty() {
             withheld.push(Withheld {
                 scope: copy_text::decode(&fields[scope])?,
@@ -781,7 +811,7 @@ fn withhold_secrets(
 
 /// Each run of 64 lowercase hex digits in `text`, left to right, as the
 /// content hashes a config may name.
-fn content_hashes(text: &str) -> Vec<String> {
+pub(crate) fn content_hashes(text: &str) -> Vec<String> {
     let bytes = text.as_bytes();
     let hex = |b: &u8| b.is_ascii_digit() || (b'a'..=b'f').contains(b);
     let mut found = Vec::new();

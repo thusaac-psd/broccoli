@@ -1,0 +1,74 @@
+---
+title: 比赛归档
+sidebar_label: 比赛归档
+sidebar_position: 6
+---
+
+# 比赛归档
+
+归档是一个 `.zip` 文件，包含一场比赛留下的全部数据。建议在每个比赛日结束后导出一份并妥善保存。归档无需 Broccoli 即可在任何电脑上打开。
+
+导出需要比赛导出权限，管理员角色默认拥有该权限。
+
+## 导出
+
+1. 在管理侧边栏中打开 **归档**。
+2. 点击 **导出比赛**。
+3. 勾选要导出的比赛。列表按开始时间从新到旧排列，较早的比赛可通过搜索框查找。一个归档最多包含 50 场比赛，同一天的多场比赛可以放在一个文件中。
+4. 点击 **开始导出**。
+
+导出在服务器后台进行，列表会显示进度，导出期间可以离开此页面。数千名选手的比赛大约需要一分钟。状态变为 **可下载** 后，点击下载按钮即可。
+
+归档是某一时刻的快照，导出开始后才评测完成的提交不会包含在内，因此请在评测全部结束后再导出。
+
+## 归档内容
+
+```text
+README.txt
+contests/<id>-<title>/
+    contest.json              settings, plugin settings and the problem list
+    participants.csv          the roster, with each account's roles
+    problems.csv              label, title and folder of each problem
+    submissions.csv           one line per submission, as it was judged last
+    clarifications.jsonl      questions and announcements, with their replies
+    pauses.jsonl              each pause: when, who paused and resumed it, and why
+    data/participants.jsonl   every participant's full record
+    data/submissions.jsonl    every submission's full record
+    data/judgements.jsonl     every judging of every submission, rejudges included
+    data/test_results.jsonl   every test result of every judging
+    data/code_runs.jsonl      custom runs, with their sources and inputs
+    data/code_run_results.jsonl
+    data/submission_feedback.jsonl
+    data/clarification_templates.jsonl
+    sources/<user>/<submission>-<problem>/<file>
+    plugins/<plugin>/         what each plugin keeps for the contest
+problems/<id>-<title>/
+    problem.json              settings, plugin settings, tests and attachments
+    statement.md
+    tests/001-<label>.in, .out
+    checker/
+    attachments/
+    additional-files/
+manifest.json
+SHA256SUMS
+```
+
+CSV 文件可以用 Excel 等表格软件打开。`.jsonl` 文件每行是一条 JSON 记录。所有时间均为 UTC。
+
+归档不含密码，也不含标记为密钥的插件设置，manifest 中会列出所有被略去的密钥。
+
+插件会把自己的数据写入 `plugins/` 目录。某个插件无法响应，或未在执行导出的服务器上运行时，归档仍会生成，列表中会显示指明该插件的警告。
+
+## 校验归档
+
+`SHA256SUMS` 记录了每个文件的校验值。解压后，在归档目录中运行以下命令。
+
+```bash
+sha256sum -c SHA256SUMS
+```
+
+每一行都应以 `OK` 结尾。`manifest.json` 记录了同样的校验值和文件大小，以及格式版本、服务器版本和导出人。
+
+## 删除归档
+
+点击该行的删除图标。服务器上的文件会被删除，已下载的副本不受影响。删除仍在进行的导出会中止该导出。

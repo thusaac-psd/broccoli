@@ -4,6 +4,7 @@
 
 mod additional_file;
 mod admin_lists;
+mod archive;
 mod attachment;
 mod auth;
 mod bootstrap_admin;

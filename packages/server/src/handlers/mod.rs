@@ -1,5 +1,6 @@
 pub mod additional_file;
 pub mod admin;
+pub mod archive;
 pub mod assets;
 pub mod attachment;
 pub mod auth;
