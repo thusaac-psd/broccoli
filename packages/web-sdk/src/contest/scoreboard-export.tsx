@@ -11,6 +11,15 @@ export type ScoreboardCell = string | number | null;
 export interface ScoreboardTable {
   columns: string[];
   rows: ScoreboardCell[][];
+}
+
+/**
+ * How the page exports the mounted scoreboard: the whole board, which a
+ * board the server pages fetches only when asked.
+ */
+export interface ScoreboardExport {
+  /** The whole board as a table. */
+  table: () => Promise<ScoreboardTable>;
   /**
    * The export button's label when the default would mislead, for example
    * on a staff view that shows more than the board its viewers share.
@@ -21,12 +30,12 @@ export interface ScoreboardTable {
 // The table the mounted scoreboard publishes. A module-level store, not a
 // React context, so a board reaches the page whatever tree the slot that
 // renders it sits in.
-let current: ScoreboardTable | null = null;
+let current: ScoreboardExport | null = null;
 const listeners = new Set<() => void>();
 
-function publish(table: ScoreboardTable | null): void {
-  if (current === table) return;
-  current = table;
+function publish(exporter: ScoreboardExport | null): void {
+  if (current === exporter) return;
+  current = exporter;
   for (const listener of listeners) listener();
 }
 
@@ -35,19 +44,20 @@ function subscribe(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
-function snapshot(): ScoreboardTable | null {
+function snapshot(): ScoreboardExport | null {
   return current;
 }
 
 /**
- * Publishes a scoreboard's table for the page to export, or `null` while
- * there is none (still loading). Pass a memoised table: a new one each
- * render publishes again. Unmounting the board withdraws its table.
+ * Publishes how to export a scoreboard for the page, or `null` while there
+ * is nothing to export (still loading, or an empty board). Pass a memoised
+ * value: a new one each render publishes again. Unmounting the board
+ * withdraws it.
  */
-export function useScoreboardExport(table: ScoreboardTable | null): void {
+export function useScoreboardExport(exporter: ScoreboardExport | null): void {
   useEffect(() => {
-    publish(table);
-  }, [table]);
+    publish(exporter);
+  }, [exporter]);
   useEffect(
     () => () => {
       publish(null);
@@ -57,9 +67,9 @@ export function useScoreboardExport(table: ScoreboardTable | null): void {
 }
 
 /**
- * The table the mounted scoreboard publishes with `useScoreboardExport`, or
- * `null` when no board publishes one.
+ * How to export the mounted scoreboard, as it publishes with
+ * `useScoreboardExport`, or `null` when no board publishes one.
  */
-export function useScoreboardExportTable(): ScoreboardTable | null {
+export function useScoreboardExporter(): ScoreboardExport | null {
   return useSyncExternalStore(subscribe, snapshot, snapshot);
 }

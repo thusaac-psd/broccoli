@@ -91,6 +91,13 @@ pub enum Answer {
         gzip: Arc<[u8]>,
         etag: Arc<str>,
     },
+    /// The answer of a listed route ([`plugin_core::manifest::RouteList`]),
+    /// every viewer of the class shares, kept as JSON so each request is
+    /// served its own page of it.
+    Listed {
+        status: u16,
+        listed: Arc<crate::services::listed_rows::Listed>,
+    },
     /// The answer depends on who asks: call the handler with the caller's
     /// full request.
     PerViewer,
@@ -118,11 +125,21 @@ impl Answer {
         }
     }
 
+    /// The listed answer of `status` and `listed`.
+    pub fn listed(status: u16, listed: crate::services::listed_rows::Listed) -> Self {
+        Self::Listed {
+            status,
+            listed: Arc::new(listed),
+        }
+    }
+
     /// The memory it holds.
     fn bytes(&self) -> usize {
         ENTRY_OVERHEAD
             + match self {
                 Answer::Shared { body, gzip, .. } => body.len() + gzip.len(),
+                // Parsed JSON takes a few times its text's size.
+                Answer::Listed { listed, .. } => listed.size() * 4,
                 Answer::PerViewer => 0,
                 Answer::Refused { body, .. } => body.as_ref().map_or(0, |b| b.to_string().len()),
             }

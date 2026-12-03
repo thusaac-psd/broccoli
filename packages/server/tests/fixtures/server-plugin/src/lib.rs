@@ -77,6 +77,41 @@ pub fn shared_view(input: String) -> FnResult<String> {
     })?)
 }
 
+/// A listed route's whole list: seven rows, each named by `user_id`, and
+/// how many times it was computed, which the host pages for each caller. It
+/// echoes the query it was given, which never holds the paging parameters.
+#[plugin_fn]
+pub fn board(input: String) -> FnResult<String> {
+    let req: PluginHttpRequest = serde_json::from_str(&input)?;
+    let key = "board_calls";
+    let raw = unsafe { store_get(serde_json::json!({ "keys": [key] }).to_string())? };
+    let calls = serde_json::from_str::<serde_json::Value>(&raw)?
+        .get("values")
+        .and_then(|v| v.get(key))
+        .and_then(|v| v.as_str())
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(0)
+        + 1;
+    let entries = serde_json::json!({ "entries": [{ "key": key, "value": calls.to_string() }] });
+    unsafe { store_set(entries.to_string())? };
+    let names = ["Ada", "Grace", "Alan", "Edsger", "Barbara", "Donald", "Frances"];
+    let rows: Vec<serde_json::Value> = names
+        .iter()
+        .enumerate()
+        .map(|(i, name)| {
+            serde_json::json!({
+                "user_id": i + 1,
+                "username": format!("user{}", i + 1),
+                "display_name": name,
+            })
+        })
+        .collect();
+    Ok(serde_json::to_string(&PluginHttpResponse {
+        status: 200,
+        body: Some(serde_json::json!({ "calls": calls, "query": req.query, "rows": rows })),
+    })?)
+}
+
 #[derive(Deserialize)]
 struct HostDbResponse {
     pub data: Option<serde_json::Value>,
