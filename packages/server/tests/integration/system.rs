@@ -62,8 +62,7 @@ mod system_view_permission {
 
         let res = app.get_with_token(routes::SYSTEM_OVERVIEW, &admin).await;
         assert_eq!(res.status, 200, "system overview failed: {}", res.text);
-        assert!(res.body["workers"].is_array());
-        assert!(res.body["queues"].is_array());
+        assert!(res.body["workers_live"].is_u64());
         assert!(res.body["submissions_in_progress"].is_u64());
         assert!(res.body["dlq_unresolved_count"].is_u64());
     }
@@ -99,6 +98,15 @@ mod worker_liveness {
     use testcontainers::runners::AsyncRunner;
 
     async fn write_heartbeat(conn: &mut redis::aio::MultiplexedConnection, id: &str, ttl: u64) {
+        write_named_heartbeat(conn, id, None, ttl).await;
+    }
+
+    async fn write_named_heartbeat(
+        conn: &mut redis::aio::MultiplexedConnection,
+        id: &str,
+        hostname: Option<&str>,
+        ttl: u64,
+    ) {
         // The worker's clock is an hour behind the server's.
         let skewed = chrono::Utc::now() - chrono::Duration::hours(1);
         let payload = HeartbeatPayload {
@@ -110,7 +118,7 @@ mod worker_liveness {
             fairness_mode: "unknown".to_string(),
             sandbox_backend: "test".to_string(),
             version: "test".to_string(),
-            hostname: None,
+            hostname: hostname.map(str::to_string),
             ip_addresses: Vec::new(),
             os: None,
             arch: None,
@@ -196,7 +204,7 @@ mod worker_liveness {
         assert_eq!(res.status, 200, "{}", res.text);
         assert_eq!(res.body["queue_state"], "reachable", "{}", res.text);
         assert_eq!(res.body["workers_stale"], false, "{}", res.text);
-        assert_eq!(res.body["workers"][0]["id"], "w1", "{}", res.text);
+        assert_eq!(res.body["workers_live"], 1, "{}", res.text);
 
         redis.stop().await.expect("stop redis");
         let res = app.get_with_token(routes::SYSTEM_OVERVIEW, &admin).await;
@@ -204,11 +212,10 @@ mod worker_liveness {
         assert_eq!(res.body["queue_state"], "unreachable", "{}", res.text);
         assert_eq!(res.body["workers_stale"], true, "{}", res.text);
         assert_eq!(
-            res.body["workers"][0]["id"], "w1",
+            res.body["workers_live"], 1,
             "the last list read, not an empty one: {}",
             res.text
         );
-        assert_eq!(res.body["queues"], serde_json::json!([]), "{}", res.text);
 
         // The worker list says the same: what it read last, marked stale.
         let res = app.get_with_token(routes::SYSTEM_WORKERS, &admin).await;
@@ -216,6 +223,91 @@ mod worker_liveness {
         assert_eq!(res.body["queue_state"], "unreachable", "{}", res.text);
         assert_eq!(res.body["workers_stale"], true, "{}", res.text);
         assert_eq!(res.body["workers"][0]["id"], "w1", "{}", res.text);
+        let res = app.get_with_token(routes::SYSTEM_QUEUES, &admin).await;
+        assert_eq!(res.body["queues"], serde_json::json!([]), "{}", res.text);
+    }
+
+    /// The worker list is served a page at a time, in id order, and a
+    /// search finds a worker by id or host name; the overview counts the
+    /// whole fleet without listing it.
+    #[tokio::test]
+    async fn the_worker_list_is_paged_and_searched_and_the_overview_counts_it() {
+        let redis = common::test_util::redis_image()
+            .start()
+            .await
+            .expect("start redis");
+        let port = redis.get_host_port_ipv4(6379).await.unwrap();
+        let url = format!("redis://127.0.0.1:{port}");
+        let mut conn = redis::Client::open(url.as_str())
+            .unwrap()
+            .get_multiplexed_async_connection()
+            .await
+            .unwrap();
+        let app = TestApp::spawn_with_options(SpawnOptions {
+            redis_url: Some(url),
+            ..Default::default()
+        })
+        .await;
+        let admin = app
+            .create_user_with_role("fleet_admin", "pass1234", "admin")
+            .await;
+        for (id, host) in [
+            ("w5", "judge-east"),
+            ("w1", "judge-west"),
+            ("w3", "judge-east"),
+            ("w2", "judge-north"),
+            ("w4", "Judge-East-2"),
+        ] {
+            write_named_heartbeat(&mut conn, id, Some(host), TTL.as_secs()).await;
+        }
+        let ids = |res: &test_support::TestResponse, key: &str| -> Vec<String> {
+            res.body[key]
+                .as_array()
+                .unwrap_or_else(|| panic!("{key}: {}", res.text))
+                .iter()
+                .map(|w| w["id"].as_str().unwrap().to_string())
+                .collect()
+        };
+
+        let page = app
+            .get_with_token(
+                &format!("{}?per_page=2&page=2", routes::SYSTEM_WORKERS),
+                &admin,
+            )
+            .await;
+        assert_eq!(page.status, 200, "{}", page.text);
+        assert_eq!(ids(&page, "workers"), ["w3", "w4"]);
+        assert_eq!(
+            page.body["pagination"],
+            serde_json::json!({ "page": 2, "per_page": 2, "total": 5, "total_pages": 3 })
+        );
+        let east = app
+            .get_with_token(&format!("{}?search=EAST", routes::SYSTEM_WORKERS), &admin)
+            .await;
+        assert_eq!(ids(&east, "workers"), ["w3", "w4", "w5"]);
+        assert_eq!(east.body["pagination"]["total"], 3);
+        let by_id = app
+            .get_with_token(&format!("{}?search=w2", routes::SYSTEM_WORKERS), &admin)
+            .await;
+        assert_eq!(ids(&by_id, "workers"), ["w2"]);
+
+        let queues = app
+            .get_with_token(&format!("{}?per_page=1", routes::SYSTEM_QUEUES), &admin)
+            .await;
+        assert_eq!(queues.status, 200, "{}", queues.text);
+        assert_eq!(queues.body["queues"].as_array().map(Vec::len), Some(1));
+        assert!(
+            queues.body["pagination"]["total"].as_u64().unwrap() > 1,
+            "the shared stream and a stream per worker: {}",
+            queues.text
+        );
+
+        let overview = app.get_with_token(routes::SYSTEM_OVERVIEW, &admin).await;
+        assert_eq!(overview.body["workers_live"], 5, "{}", overview.text);
+        assert_eq!(overview.body["workers_accepting"], 5, "{}", overview.text);
+        assert_eq!(overview.body["in_flight"], 0, "{}", overview.text);
+        assert!(overview.body.get("workers").is_none(), "{}", overview.text);
+        assert!(overview.body.get("queues").is_none(), "{}", overview.text);
     }
 }
 

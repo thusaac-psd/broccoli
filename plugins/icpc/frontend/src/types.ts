@@ -1,9 +1,12 @@
+import type { ScoreboardPageBody } from '@broccoli/web-sdk/contest';
 import type { UserDisplayIdentity } from '@broccoli/web-sdk/utils';
 
 export interface IcpcContestInfoResponse {
   penalty_minutes: number;
   count_compile_error: boolean;
   show_test_details: boolean;
+  /** Minutes before the end the board freezes; 0 for no freeze. */
+  freeze_minutes: number;
 }
 
 export interface ProblemCell {
@@ -25,7 +28,8 @@ export interface StandingsEntry extends UserDisplayIdentity {
   problems: Record<string, ProblemCell>;
 }
 
-export interface StandingsResponse {
+/** A page of the standings: the server pages the board (see `ScoreboardPageBody`). */
+export interface StandingsResponse extends ScoreboardPageBody<StandingsEntry> {
   phase: 'before' | 'during' | 'after';
   /** Whether the board may still change: the contest runs, a submission is still being judged, or a frozen board awaits its reveal. */
   live: boolean;
@@ -44,5 +48,6 @@ export interface StandingsResponse {
   problem_labels: string[];
   /** False when `rows` holds only the viewer's own row, or nothing. */
   full_board: boolean;
+  /** The page's rows, in board order. */
   rows: StandingsEntry[];
 }

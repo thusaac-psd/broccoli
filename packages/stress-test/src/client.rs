@@ -12,9 +12,9 @@ use crate::dto::{
     ContestProblemResponse, ContestResponse, CreateContestRequest, CreateProblemRequest,
     CreateSubmissionRequest, CreateTestCaseRequest, ErrorBody, LoginRequest, LoginResponse,
     ProblemResponse, RegistriesResponse, RunCodeRequest, SubmissionResponse, TestCaseListItem,
-    TestCaseResponse,
+    TestCaseListResponse, TestCaseResponse,
 };
-use crate::dto::{SubmissionStatus, Withheld};
+use crate::dto::{ClarificationResponse, CreateClarificationRequest, SubmissionStatus, Withheld};
 use crate::error::{StressError, StressResult};
 
 /// How often the `wait_for_*` helpers re-fetch a pending submission or code run.
@@ -91,6 +91,12 @@ struct Inner {
     base_url: String,
     creds: AuthCreds,
     token: RwLock<String>,
+    /// The refresh cookie the latest sign-in or refresh set, as a browser
+    /// keeps it.
+    refresh_cookie: std::sync::Mutex<Option<String>>,
+    /// Held while the access token is renewed, so requests that meet one
+    /// expired token renew it once.
+    renewing: tokio::sync::Mutex<()>,
     run_id: String,
     request_seq: AtomicU64,
     meter: Arc<Meter>,
@@ -134,6 +140,8 @@ impl Client {
             base_url: base_url.trim_end_matches('/').to_string(),
             creds: creds.clone(),
             token: RwLock::new(initial_token),
+            refresh_cookie: std::sync::Mutex::new(None),
+            renewing: tokio::sync::Mutex::new(()),
             run_id,
             request_seq: AtomicU64::new(0),
             meter,
@@ -205,14 +213,61 @@ impl Client {
             )));
         }
 
+        self.signed_in(resp, "login").await
+    }
+
+    /// Stores the access token a sign-in or refresh answered, and the
+    /// refresh cookie it set.
+    async fn signed_in(&self, resp: reqwest::Response, what: &str) -> StressResult<()> {
+        if let Some(cookie) = refresh_cookie(&resp) {
+            *self
+                .0
+                .refresh_cookie
+                .lock()
+                .expect("the refresh cookie's lock is not poisoned") = Some(cookie);
+        }
         let parsed: LoginResponse = resp
             .json()
             .await
-            .map_err(|e| StressError::Decode(format!("login response: {}", e)))?;
-
-        let mut token = self.0.token.write().await;
-        *token = parsed.token;
+            .map_err(|e| StressError::Decode(format!("{what} response: {e}")))?;
+        *self.0.token.write().await = parsed.token;
         Ok(())
+    }
+
+    /// Renews the access token `stale` after the server refused it, as the
+    /// web app does: with the refresh cookie, and by signing in again only
+    /// when there is no cookie or the server refuses it (the session ended).
+    /// A request that met the same token while another renewed it finds the
+    /// token already renewed and sends nothing.
+    async fn renew(&self, stale: &str) -> StressResult<()> {
+        let _renewing = self.0.renewing.lock().await;
+        if self.token_snapshot().await != stale {
+            return Ok(());
+        }
+        let cookie = self
+            .0
+            .refresh_cookie
+            .lock()
+            .expect("the refresh cookie's lock is not poisoned")
+            .clone();
+        if let Some(cookie) = cookie {
+            let url = format!("{}/api/v1/auth/refresh", self.0.base_url);
+            let resp = self
+                .instrument_request(self.0.http.post(&url))
+                .header(
+                    reqwest::header::COOKIE,
+                    format!("{REFRESH_COOKIE}={cookie}"),
+                )
+                .send()
+                .await
+                .map_err(StressError::Network)?;
+            match resp.status() {
+                status if status.is_success() => return self.signed_in(resp, "refresh").await,
+                StatusCode::UNAUTHORIZED => {}
+                _ => return Err(drain_error(resp).await),
+            }
+        }
+        self.login().await
     }
 
     pub async fn list_registries(&self) -> StressResult<RegistriesResponse> {
@@ -391,13 +446,56 @@ impl Client {
         .await
     }
 
-    pub async fn list_test_cases(&self, problem_id: i32) -> StressResult<Vec<TestCaseListItem>> {
-        self.send_json_with_retry::<(), _>(
-            reqwest::Method::GET,
-            &format!("/api/v1/problems/{}/test-cases", problem_id),
-            None,
+    /// Posts a clarification to contest `contest_id` and returns its id.
+    pub async fn create_clarification(
+        &self,
+        contest_id: i32,
+        request: &CreateClarificationRequest,
+    ) -> StressResult<i32> {
+        let created: ClarificationResponse = self
+            .send_json_with_retry(
+                reqwest::Method::POST,
+                &format!("/api/v1/contests/{contest_id}/clarifications"),
+                Some(request),
+            )
+            .await?;
+        Ok(created.id)
+    }
+
+    /// Answers clarification `clarification_id` of contest `contest_id`,
+    /// for every contestant when `is_public`.
+    pub async fn reply_clarification(
+        &self,
+        contest_id: i32,
+        clarification_id: i32,
+        content: &str,
+        is_public: bool,
+    ) -> StressResult<()> {
+        self.send_unit_with_retry(
+            reqwest::Method::POST,
+            &format!("/api/v1/contests/{contest_id}/clarifications/{clarification_id}/reply"),
+            Some(&serde_json::json!({ "content": content, "is_public": is_public })),
         )
         .await
+    }
+
+    /// Every test case of the problem, a page at a time.
+    pub async fn list_test_cases(&self, problem_id: i32) -> StressResult<Vec<TestCaseListItem>> {
+        let mut all = Vec::new();
+        for page in 1.. {
+            let res: TestCaseListResponse = self
+                .send_json_with_retry::<(), _>(
+                    reqwest::Method::GET,
+                    &format!("/api/v1/problems/{problem_id}/test-cases?page={page}&per_page=100"),
+                    None,
+                )
+                .await?;
+            all.extend(res.data);
+            if page >= res.pagination.total_pages {
+                break;
+            }
+        }
+        Ok(all)
     }
 
     pub async fn get_test_case(
@@ -562,6 +660,37 @@ impl Client {
             .await
     }
 
+    /// Reads `path` as a page of the web app does and returns how many bytes
+    /// its answer held, the body itself dropped.
+    pub async fn read_path(&self, path: &str) -> StressResult<usize> {
+        self.read_revalidating(path, &mut None).await
+    }
+
+    /// Reads `path` again as the web app does a tagged answer: with the
+    /// `ETag` of the answer held in `tag` as `If-None-Match`. Returns how
+    /// many bytes the answer held, 0 when it was unchanged (304), and keeps
+    /// the tag of a new answer in `tag`.
+    pub async fn read_revalidating(
+        &self,
+        path: &str,
+        tag: &mut Option<String>,
+    ) -> StressResult<usize> {
+        let resp = self
+            .send_request_with_retry::<()>(reqwest::Method::GET, path, None, tag.as_deref())
+            .await?;
+        if resp.status() == StatusCode::NOT_MODIFIED && tag.is_some() {
+            return Ok(0);
+        }
+        let new_tag = resp
+            .headers()
+            .get(reqwest::header::ETAG)
+            .and_then(|value| value.to_str().ok())
+            .map(ToOwned::to_owned);
+        let body = decode_bytes(resp).await?;
+        *tag = new_tag;
+        Ok(body.len())
+    }
+
     pub async fn get_public_bytes(&self, path: &str) -> StressResult<Vec<u8>> {
         let url = format!("{}{}", self.0.base_url, path);
         let resp = self
@@ -600,10 +729,10 @@ impl Client {
         };
 
         let token = self.token_snapshot().await;
-        let resp = send_once(token).await?;
+        let resp = send_once(token.clone()).await?;
 
         let resp = if resp.status() == StatusCode::UNAUTHORIZED && self.can_relogin() {
-            self.login().await?;
+            self.renew(&token).await?;
             let new_token = self.token_snapshot().await;
             send_once(new_token).await?
         } else {
@@ -614,7 +743,7 @@ impl Client {
     }
 
     /// POSTs the multipart form `form` builds to `path` and decodes the
-    /// JSON answer, logging in again once on a 401.
+    /// JSON answer, renewing its token once on a 401.
     async fn post_multipart<R: DeserializeOwned>(
         &self,
         path: &str,
@@ -628,9 +757,10 @@ impl Client {
                 .multipart(form());
             async move { request.send().await.map_err(StressError::Network) }
         };
-        let resp = send_once(self.token_snapshot().await).await?;
+        let token = self.token_snapshot().await;
+        let resp = send_once(token.clone()).await?;
         let resp = if resp.status() == StatusCode::UNAUTHORIZED && self.can_relogin() {
-            self.login().await?;
+            self.renew(&token).await?;
             send_once(self.token_snapshot().await).await?
         } else {
             resp
@@ -733,7 +863,9 @@ impl Client {
         B: Serialize + ?Sized,
         R: DeserializeOwned,
     {
-        let resp = self.send_request_with_retry(method, path, body).await?;
+        let resp = self
+            .send_request_with_retry(method, path, body, None)
+            .await?;
         decode_json(resp).await
     }
 
@@ -746,7 +878,9 @@ impl Client {
     where
         B: Serialize + ?Sized,
     {
-        let resp = self.send_request_with_retry(method, path, body).await?;
+        let resp = self
+            .send_request_with_retry(method, path, body, None)
+            .await?;
         decode_unit(resp).await
     }
 
@@ -759,7 +893,9 @@ impl Client {
     where
         B: Serialize + ?Sized,
     {
-        let resp = self.send_request_with_retry(method, path, body).await?;
+        let resp = self
+            .send_request_with_retry(method, path, body, None)
+            .await?;
         decode_bytes(resp).await
     }
 
@@ -768,6 +904,7 @@ impl Client {
         method: reqwest::Method,
         path: &str,
         body: Option<&B>,
+        if_none_match: Option<&str>,
     ) -> StressResult<reqwest::Response>
     where
         B: Serialize + ?Sized,
@@ -780,6 +917,9 @@ impl Client {
                 .bearer_auth(token);
             if let Some(b) = body {
                 req = req.json(b);
+            }
+            if let Some(tag) = if_none_match {
+                req = req.header(reqwest::header::IF_NONE_MATCH, tag);
             }
             req.send().await.map_err(StressError::Network)
         };
@@ -798,9 +938,9 @@ impl Client {
         let mut busy = 0;
         loop {
             let token = self.token_snapshot().await;
-            let mut resp = send(token).await?;
+            let mut resp = send(token.clone()).await?;
             if resp.status() == StatusCode::UNAUTHORIZED && self.can_relogin() {
-                self.login().await?;
+                self.renew(&token).await?;
                 let new_token = self.token_snapshot().await;
                 resp = send(new_token).await?;
             }
@@ -812,6 +952,20 @@ impl Client {
             tokio::time::sleep(retry_after(&resp).unwrap_or(BUSY_WAIT)).await;
         }
     }
+}
+
+/// The cookie the server keeps a browser's sign-in session in.
+const REFRESH_COOKIE: &str = "broccoli_refresh";
+
+/// The refresh cookie `resp` sets, if it sets one.
+fn refresh_cookie(resp: &reqwest::Response) -> Option<String> {
+    resp.headers()
+        .get_all(reqwest::header::SET_COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .filter_map(|value| value.split(';').next()?.trim().split_once('='))
+        .find(|(name, value)| *name == REFRESH_COOKIE && !value.is_empty())
+        .map(|(_, value)| value.to_string())
 }
 
 /// The wait a busy answer's `Retry-After` names, in whole seconds.
@@ -1205,6 +1359,170 @@ mod tests {
         let s = client.get_submission(7).await.expect("retried ok");
         assert_eq!(s.id, 7);
         assert_eq!(client.0.token.read().await.as_str(), "new-token");
+    }
+
+    fn signed_in(token: &str, refresh: &str) -> ResponseTemplate {
+        ResponseTemplate::new(200)
+            .insert_header(
+                "set-cookie",
+                format!(
+                    "broccoli_refresh={refresh}; HttpOnly; SameSite=Lax; Path=/; Max-Age=604800"
+                )
+                .as_str(),
+            )
+            .set_body_json(login_body(token))
+    }
+
+    /// A browser renews an expired access token with the refresh cookie its
+    /// sign-in set, not with the password: a 401 sends that cookie, the
+    /// request goes again with the token the refresh answers, and the next
+    /// renewal sends the cookie the refresh set in its place.
+    #[tokio::test]
+    async fn a_401_renews_the_token_with_the_refresh_cookie_not_the_password() {
+        let server = MockServer::start().await;
+        let list = "/api/v1/contests/5/clarifications";
+        Mock::given(method("POST"))
+            .and(path("/api/v1/auth/login"))
+            .respond_with(signed_in("t1", "sel:one"))
+            .expect(1)
+            .mount(&server)
+            .await;
+        for (cookie, token, next) in [("sel:one", "t2", "sel:two"), ("sel:two", "t3", "sel:three")]
+        {
+            Mock::given(method("POST"))
+                .and(path("/api/v1/auth/refresh"))
+                .and(header(
+                    "cookie",
+                    format!("broccoli_refresh={cookie}").as_str(),
+                ))
+                .respond_with(signed_in(token, next))
+                .expect(1)
+                .mount(&server)
+                .await;
+        }
+        let answer = |token: &str, status: u16| {
+            Mock::given(method("GET"))
+                .and(path(list))
+                .and(header("authorization", format!("Bearer {token}").as_str()))
+                .respond_with(ResponseTemplate::new(status).set_body_json(json!({ "data": [] })))
+        };
+        answer("t1", 401).expect(1).mount(&server).await;
+        answer("t2", 200)
+            .up_to_n_times(1)
+            .expect(1)
+            .mount(&server)
+            .await;
+        answer("t2", 401).expect(1).mount(&server).await;
+        answer("t3", 200).expect(1).mount(&server).await;
+
+        let client = Client::new(
+            server.uri(),
+            AuthCreds::UsernamePassword {
+                username: "contestant".into(),
+                password: "secret".into(),
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(client.read_path(list).await.expect("renewed once"), 11);
+        assert_eq!(client.read_path(list).await.expect("renewed again"), 11);
+        assert_eq!(client.0.token.read().await.as_str(), "t3");
+    }
+
+    /// Requests that meet one expired token at once renew it once: a refresh
+    /// token presented twice would end the session as reused.
+    #[tokio::test]
+    async fn requests_that_meet_one_expired_token_renew_it_once() {
+        let server = MockServer::start().await;
+        let list = "/api/v1/contests/5/clarifications";
+        Mock::given(method("POST"))
+            .and(path("/api/v1/auth/login"))
+            .respond_with(signed_in("t1", "sel:one"))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/api/v1/auth/refresh"))
+            .respond_with(signed_in("t2", "sel:two"))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(list))
+            .and(header("authorization", "Bearer t1"))
+            .respond_with(
+                ResponseTemplate::new(401)
+                    .set_delay(Duration::from_millis(200))
+                    .set_body_json(json!({ "code": "TOKEN_INVALID", "message": "expired" })),
+            )
+            .expect(2)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(list))
+            .and(header("authorization", "Bearer t2"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "data": [] })))
+            .expect(2)
+            .mount(&server)
+            .await;
+
+        let client = Client::new(
+            server.uri(),
+            AuthCreds::UsernamePassword {
+                username: "contestant".into(),
+                password: "secret".into(),
+            },
+        )
+        .await
+        .unwrap();
+        let (a, b) = tokio::join!(client.read_path(list), client.read_path(list));
+        a.expect("the first renews");
+        b.expect("the second uses the renewed token");
+    }
+
+    /// A tagged answer is asked for again with its tag, an unchanged one
+    /// costs no body, and a changed one's tag is held next.
+    #[tokio::test]
+    async fn a_tagged_read_is_revalidated_with_its_etag() {
+        let server = MockServer::start().await;
+        let client = client_with_login(&server, "t").await;
+        let board = "/board";
+        Mock::given(method("GET"))
+            .and(path(board))
+            .and(header("if-none-match", "\"v1\""))
+            .respond_with(ResponseTemplate::new(304))
+            .up_to_n_times(1)
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(board))
+            .and(header("if-none-match", "\"v1\""))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("etag", "\"v2\"")
+                    .set_body_string("changed"),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(board))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("etag", "\"v1\"")
+                    .set_body_string("first"),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let mut tag = None;
+        assert_eq!(client.read_revalidating(board, &mut tag).await.unwrap(), 5);
+        assert_eq!(tag.as_deref(), Some("\"v1\""));
+        assert_eq!(client.read_revalidating(board, &mut tag).await.unwrap(), 0);
+        assert_eq!(client.read_revalidating(board, &mut tag).await.unwrap(), 7);
+        assert_eq!(tag.as_deref(), Some("\"v2\""));
     }
 
     #[tokio::test]

@@ -205,6 +205,56 @@ show. A write one of your routes accepts, such as an organizer revealing a
 frozen board, makes the server that took it compute your shared answers again
 at once; other servers catch up within `max_age_ms`.
 
+When the server is too busy to compute a shared answer in time (your handler
+misses its deadline, or the database is busy or unreachable), it serves the last
+answer it computed for that class of viewers instead of `503
+PLUGIN_UNAVAILABLE`, as long as that answer is at most `max_age_ms` plus 30
+seconds old, counted from when its computation began, even if a write has since
+made it out of date. Such an answer carries an `x-broccoli-stale` header that
+gives its age in seconds. It never crosses a config change: a board made
+private stops being served at once. A handler that fails for any other reason
+(an error, a malformed answer, a plugin that is not loaded or is shutting down)
+answers its error to the request that ran it; every viewer waiting on that
+computation gets `503 PLUGIN_UNAVAILABLE` and retries. A refusal
+or a per-viewer answer is never served stale.
+
+The header marks only this fallback. An answer that is past `max_age_ms` but
+still current (no write since) is served without it, up to 30 seconds past its
+age, while its successor is computed.
+
+Each server keeps its own answers, so with several servers a viewer may get an
+older answer from one than another has already shown, for up to `max_age_ms`
+plus 30 seconds while the first is too busy.
+
+## Serve a long list a page at a time
+
+A route whose answer holds a list that can grow long, such as a scoreboard's
+rows, can declare `list`. The handler still computes the whole list, once for
+every viewer of a class when the route is also `shared`, and the server serves
+each caller one page of it:
+
+```toml
+list = { field = "rows", key = "user_id", search = ["username", "display_name"] }
+```
+
+`field` names the array in the answer that holds the rows, in order. The server
+reads four query parameters, which never reach the handler:
+
+- `page` (from 1) and `per_page` (default 50, at most 200) pick the page.
+- `search` keeps the rows whose `search` fields contain it, ignoring case.
+- `pin` names a row by its `key` field. The server returns that row whatever
+  page or search is asked, so a viewer can see their own row on any page.
+
+The answer is the handler's object with `field` holding the page, plus
+`pagination` (`page`, `per_page`, `total` rows matching the search,
+`total_pages`), `pinned` (the pinned row, or `null`) and `list_version`, which
+changes whenever the whole list does: a client that reads every page, such as
+a CSV export, checks that each page has the same `list_version`, and reads
+again from the first page when one differs. The rows keep the
+fields the handler gave them, so a rank the handler computed over the whole
+list stays right on every page and in every search. A `shared` route may not
+also declare these parameters in its `query`.
+
 ## Errors
 
 A handler returns `Result<PluginHttpResponse, ApiError>`, and an `ApiError` is

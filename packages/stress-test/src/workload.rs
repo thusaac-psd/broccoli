@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, anyhow, bail, ensure};
 use clap::Args;
+use futures::{StreamExt, TryStreamExt};
 use hdrhistogram::Histogram;
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
@@ -33,10 +34,10 @@ use crate::bootstrap::{
 use crate::cli::AdminCreds;
 use crate::client::{AuthCreds, Client, Meter, Pace};
 use crate::dto::{
-    AddContestProblemRequest, BulkAddParticipantsRequest, CreateUserEntry, SubmissionStatus,
-    Verdict,
+    AddContestProblemRequest, BulkAddParticipantsRequest, CreateClarificationRequest,
+    CreateUserEntry, SubmissionStatus, TestCaseResultResponse, Verdict,
 };
-use crate::scenarios::{Arrivals, ContestSpec, Scenario, ScenarioSet};
+use crate::scenarios::{Arrivals, ContestSpec, PageRead, PageSpec, Scenario, ScenarioSet};
 
 #[derive(Args, Debug, Clone)]
 pub struct WorkloadArgs {
@@ -219,6 +220,143 @@ fn pick<'a, T>(rng: &mut StdRng, items: &'a [(T, u32)]) -> &'a T {
     unreachable!("the draw is below the total weight")
 }
 
+/// One contestant's browser, open on one page of one contest from the
+/// replay's start to its end.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Viewer {
+    /// The contestant's index in the shared pool.
+    pub contestant: u32,
+    /// Index into the scenario's contests.
+    pub contest: usize,
+    pub page: &'static PageSpec,
+    /// Each poll of its page, in the page's order.
+    pub polls: Vec<ViewerPoll>,
+}
+
+/// One read a viewer's page repeats.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ViewerPoll {
+    pub read: PageRead,
+    /// This viewer's pace, drawn within the poll's spread.
+    pub every: Duration,
+    /// When its first read goes out, after the replay starts: within its
+    /// first pace, so the viewers' reads are spread over it from the start.
+    pub first: Duration,
+}
+
+/// The seed of the viewers' draws, apart from the arrivals' so that adding
+/// pages to a scenario leaves its arrivals as they were.
+const VIEWERS_STREAM: u64 = 0x7669_6577_6572_7321;
+
+/// The seed of the questions' answers, apart from the other draws.
+const QUESTIONS_STREAM: u64 = 0x7175_6573_7469_6f6e;
+
+/// Every contestant's browser while the replay runs: contestant `i` of the
+/// pool views one of the contests that enroll it, each equally likely, on
+/// one of the scenario's pages drawn by weight, and draws its pace for each
+/// of the page's polls. No viewer when the scenario declares no page.
+pub fn plan_viewers(set: &ScenarioSet, seed: u64, limits: &Limits) -> Vec<Viewer> {
+    let pages: Vec<(&'static PageSpec, u32)> = set
+        .pages
+        .iter()
+        .filter(|page| page.weight > 0)
+        .map(|page| (page, page.weight))
+        .collect();
+    if pages.is_empty() {
+        return Vec::new();
+    }
+    let pool = set
+        .contests
+        .iter()
+        .map(|contest| limits.contestants(contest))
+        .max()
+        .unwrap_or(0);
+    let mut rng = StdRng::seed_from_u64(seed ^ VIEWERS_STREAM);
+    let mut viewers = Vec::with_capacity(pool as usize);
+    for contestant in 0..pool {
+        let enrolling: Vec<usize> = (0..set.contests.len())
+            .filter(|index| limits.contestants(&set.contests[*index]) > contestant)
+            .collect();
+        let contest = enrolling[rng.random_range(0..enrolling.len())];
+        let page = *pick(&mut rng, &pages);
+        let polls = page
+            .polls
+            .iter()
+            .map(|poll| {
+                let every = poll
+                    .every
+                    .mul_f64(1.0 - poll.spread + 2.0 * poll.spread * rng.random::<f64>());
+                ViewerPoll {
+                    read: poll.read,
+                    every,
+                    first: every.mul_f64(rng.random::<f64>()),
+                }
+            })
+            .collect();
+        viewers.push(Viewer {
+            contestant,
+            contest,
+            page,
+            polls,
+        });
+    }
+    viewers
+}
+
+/// How a seeded question is answered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Answer {
+    /// For every contestant: the question shows to all of them.
+    Public,
+    /// To its asker alone.
+    Private,
+    Unanswered,
+}
+
+/// A question a contest holds before its submissions arrive.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Question {
+    /// Index into the scenario's contests.
+    pub contest: usize,
+    /// The asker's index in the shared pool.
+    pub contestant: u32,
+    pub answer: Answer,
+}
+
+/// Every question of `[clarifications]`, contest by contest: as many as it
+/// asks for, but at most one per enrolled contestant, spread evenly over
+/// them, with its shares answered publicly and privately in a seeded order.
+pub fn plan_questions(set: &ScenarioSet, seed: u64, limits: &Limits) -> Vec<Question> {
+    let Some(spec) = set.clarifications else {
+        return Vec::new();
+    };
+    let mut rng = StdRng::seed_from_u64(seed ^ QUESTIONS_STREAM);
+    let mut questions = Vec::new();
+    for (contest, spec_of) in set.contests.iter().enumerate() {
+        let enrolled = limits.contestants(spec_of);
+        let count = spec.questions.min(enrolled);
+        let public = (f64::from(count) * spec.answered_publicly).round() as u32;
+        let private =
+            ((f64::from(count) * spec.answered_privately).round() as u32).min(count - public);
+        let mut answers: Vec<Answer> = std::iter::repeat_n(Answer::Public, public as usize)
+            .chain(std::iter::repeat_n(Answer::Private, private as usize))
+            .chain(std::iter::repeat_n(
+                Answer::Unanswered,
+                (count - public - private) as usize,
+            ))
+            .collect();
+        rand::seq::SliceRandom::shuffle(answers.as_mut_slice(), &mut rng);
+        for (index, answer) in answers.into_iter().enumerate() {
+            questions.push(Question {
+                contest,
+                contestant: (index as u64 * u64::from(enrolled) / u64::from(count)) as u32,
+                answer,
+            });
+        }
+    }
+    questions
+}
+
 /// What a run found, per solution and over all.
 #[derive(Debug, Default, Serialize)]
 pub struct Summary {
@@ -249,6 +387,15 @@ pub struct Summary {
     /// Polls that found a submission's outcome withheld because a plugin
     /// could not decide on it right now.
     pub outage_polls: u64,
+    /// Contestants keeping a contest page open through the replay.
+    pub viewers: u64,
+    /// Seconds the viewers took to sign in, before the replay.
+    pub sign_in_s: f64,
+    /// Clarifications posted before the replay: questions, their answers
+    /// and announcements.
+    pub clarifications_posted: u64,
+    /// What the open pages read while the replay ran, per read.
+    pub page_reads: Vec<PageReadSummary>,
     /// Per solution id: submitted, passed.
     pub by_solution: BTreeMap<String, (u64, u64)>,
     /// The first mismatches and errors, each a line.
@@ -269,15 +416,39 @@ pub struct PhaseSummary {
     pub submit_lag_ms_max: u64,
 }
 
+/// What one read of the open pages met, as a contestant's browser sees it:
+/// from sending it to its answer, busy resends and token renewals included.
+#[derive(Debug, Default, Serialize)]
+pub struct PageReadSummary {
+    pub read: String,
+    pub reads: u64,
+    /// The reads that failed, after the resends a busy answer gets.
+    pub errors: u64,
+    /// Reads per real second over the replay.
+    pub reads_per_s: f64,
+    pub bytes_mean: u64,
+    pub latency_ms_p50: f64,
+    pub latency_ms_p95: f64,
+    pub latency_ms_p99: f64,
+    pub latency_ms_max: f64,
+}
+
+impl Summary {
+    /// The page reads that failed, over every read.
+    pub fn page_errors(&self) -> u64 {
+        self.page_reads.iter().map(|read| read.errors).sum()
+    }
+}
+
 const FAILURES_KEPT: usize = 50;
 
 /// Runs the workload; the exit code is 0 when every submission got its
-/// expected verdict.
+/// expected verdict and every page read was answered.
 pub async fn run(args: WorkloadArgs) -> u8 {
     match execute(args).await {
         Ok(summary) => {
             print_summary(&summary);
-            u8::from(summary.mismatched + summary.errors > 0)
+            u8::from(summary.mismatched + summary.errors + summary.page_errors() > 0)
         }
         Err(e) => {
             eprintln!("workload: error: {e:#}");
@@ -319,6 +490,27 @@ fn print_summary(summary: &Summary) {
             phase.submit_lag_ms_max,
         );
     }
+    if summary.viewers > 0 || summary.clarifications_posted > 0 {
+        println!(
+            "  {} viewers signed in in {:.1}s; {} clarifications posted",
+            summary.viewers, summary.sign_in_s, summary.clarifications_posted,
+        );
+    }
+    for read in &summary.page_reads {
+        println!(
+            "  page read {}: {} reads ({:.1}/s), {} errors, {} bytes on average; \
+             latency p50 {:.1} ms, p95 {:.1} ms, p99 {:.1} ms, max {:.1} ms",
+            read.read,
+            read.reads,
+            read.reads_per_s,
+            read.errors,
+            read.bytes_mean,
+            read.latency_ms_p50,
+            read.latency_ms_p95,
+            read.latency_ms_p99,
+            read.latency_ms_max,
+        );
+    }
     for (solution, (submitted, passed)) in &summary.by_solution {
         println!("  {solution}: {passed}/{submitted}");
     }
@@ -341,11 +533,19 @@ pub async fn execute(args: WorkloadArgs) -> anyhow::Result<Summary> {
     let set = ScenarioSet::load(&args.scenario)?;
     let seed = args.seed.or(set.seed).unwrap_or(0);
     let arrivals = plan(&set, seed, &args.limits)?;
+    let viewers = plan_viewers(&set, seed, &args.limits);
+    let questions = plan_questions(&set, seed, &args.limits);
     let creds = args.admin.auth().map_err(|e| anyhow!(e))?;
     let admin = Client::new(args.url.clone(), creds).await?;
 
     let fixtures = create_fixtures(&admin, &set, &args.limits).await?;
-    let result = replay(&admin, &set, &fixtures, &arrivals, &args).await;
+    let day = Day {
+        admin: &admin,
+        set: &set,
+        fixtures: &fixtures,
+        contestants: Contestants::of(&admin),
+    };
+    let result = day.run(&arrivals, &viewers, &questions, &args).await;
     if !args.keep_fixtures {
         for id in &fixtures.contest_ids {
             let _ = admin.delete_contest(*id).await;
@@ -527,6 +727,16 @@ struct Contestants {
 }
 
 impl Contestants {
+    /// The contestants of the run `admin` set up, none signed in yet.
+    fn of(admin: &Client) -> Self {
+        Self {
+            base_url: admin.base_url().to_string(),
+            run_id: admin.run_id().to_string(),
+            meter: admin.meter().clone(),
+            signed_in: Arc::default(),
+        }
+    }
+
     async fn get(&self, index: u32) -> anyhow::Result<Client> {
         let cell = self
             .signed_in
@@ -552,23 +762,300 @@ impl Contestants {
     }
 }
 
+/// Contestants signing in, or questions and answers being posted, at once.
+const SETUP_CONCURRENCY: usize = 32;
+
+/// The contest day on the fixtures a run created.
+struct Day<'a> {
+    admin: &'a Client,
+    set: &'a ScenarioSet,
+    fixtures: &'a Fixtures,
+    contestants: Contestants,
+}
+
+impl Day<'_> {
+    /// Signs the viewers in, posts the questions, answers and announcements,
+    /// then replays the arrivals while every viewer's page polls at its pace,
+    /// in real time whatever the time scale, as a browser polls.
+    async fn run(
+        &self,
+        arrivals: &[Arrival],
+        viewers: &[Viewer],
+        questions: &[Question],
+        args: &WorkloadArgs,
+    ) -> anyhow::Result<Summary> {
+        let paths = viewers
+            .iter()
+            .map(|viewer| self.page_paths(viewer))
+            .collect::<anyhow::Result<Vec<_>>>()?;
+        let signing_in = Instant::now();
+        let clients = self.sign_in(viewers).await?;
+        let sign_in_s = signing_in.elapsed().as_secs_f64();
+        let posted = self.post_clarifications(questions).await?;
+
+        let reads = Arc::new(PageReads::default());
+        let started = Instant::now();
+        let mut polls = tokio::task::JoinSet::new();
+        for ((viewer, client), paths) in viewers.iter().zip(clients).zip(paths) {
+            for (poll, path) in viewer.polls.iter().copied().zip(paths) {
+                polls.spawn(keep_reading(
+                    client.clone(),
+                    path,
+                    poll,
+                    started,
+                    reads.clone(),
+                ));
+            }
+        }
+        let replayed = replay(self, arrivals, args).await;
+        polls.shutdown().await;
+        let mut summary = replayed?;
+        summary.viewers = viewers.len() as u64;
+        summary.sign_in_s = sign_in_s;
+        summary.clarifications_posted = posted;
+        let (page_reads, failures) = reads.summarize(started.elapsed())?;
+        summary.page_reads = page_reads;
+        for failure in failures {
+            if summary.failures.len() < FAILURES_KEPT {
+                summary.failures.push(failure);
+            }
+        }
+        Ok(summary)
+    }
+
+    /// The path of each read `viewer`'s page polls.
+    fn page_paths(&self, viewer: &Viewer) -> anyhow::Result<Vec<String>> {
+        let contest_id = self.fixtures.contest_ids[viewer.contest];
+        let contest_type = &self.fixtures.contest_types[viewer.contest];
+        viewer
+            .polls
+            .iter()
+            .map(|poll| match poll.read {
+                PageRead::Contest => Ok(format!("/api/v1/contests/{contest_id}")),
+                PageRead::Clarifications => {
+                    Ok(format!("/api/v1/contests/{contest_id}/clarifications"))
+                }
+                PageRead::Scoreboard => self
+                    .set
+                    .scoreboard(contest_type)
+                    .map(|route| route.replace("{contest_id}", &contest_id.to_string()))
+                    .ok_or_else(|| {
+                        anyhow!(
+                            "page `{}` reads the scoreboard, and [scoreboards] names no route \
+                             for contest type `{contest_type}`",
+                            viewer.page.id
+                        )
+                    }),
+            })
+            .collect()
+    }
+
+    /// Each viewer's client, signed in.
+    async fn sign_in(&self, viewers: &[Viewer]) -> anyhow::Result<Vec<Client>> {
+        futures::stream::iter(viewers)
+            .map(|viewer| self.contestants.get(viewer.contestant))
+            .buffered(SETUP_CONCURRENCY)
+            .try_collect()
+            .await
+    }
+
+    /// Posts each question as its contestant and its answer as the admin,
+    /// then each contest's announcements, and returns how many it posted.
+    async fn post_clarifications(&self, questions: &[Question]) -> anyhow::Result<u64> {
+        let Some(spec) = self.set.clarifications else {
+            return Ok(0);
+        };
+        let asked = futures::stream::iter(questions.iter().enumerate())
+            .map(|(index, question)| self.ask(index, question))
+            .buffer_unordered(SETUP_CONCURRENCY)
+            .try_fold(0, |posted, more| async move { anyhow::Ok(posted + more) })
+            .await?;
+        let mut announced = 0;
+        for contest_id in &self.fixtures.contest_ids {
+            for index in 0..spec.announcements {
+                self.admin
+                    .create_clarification(
+                        *contest_id,
+                        &CreateClarificationRequest {
+                            content: announcement_text(index),
+                            clarification_type: "announcement".into(),
+                            recipient_id: None,
+                            is_public: Some(true),
+                            problem_id: None,
+                        },
+                    )
+                    .await
+                    .with_context(|| format!("announcement {index}"))?;
+                announced += 1;
+            }
+        }
+        Ok(asked + announced)
+    }
+
+    /// Posts question `index` and its answer, and returns how many it posted.
+    async fn ask(&self, index: usize, question: &Question) -> anyhow::Result<u64> {
+        let contest_id = self.fixtures.contest_ids[question.contest];
+        let client = self.contestants.get(question.contestant).await?;
+        let id = client
+            .create_clarification(
+                contest_id,
+                &CreateClarificationRequest {
+                    content: question_text(index),
+                    clarification_type: "question".into(),
+                    recipient_id: None,
+                    is_public: None,
+                    problem_id: None,
+                },
+            )
+            .await
+            .with_context(|| format!("question {index}"))?;
+        let public = match question.answer {
+            Answer::Unanswered => return Ok(1),
+            Answer::Public => true,
+            Answer::Private => false,
+        };
+        self.admin
+            .reply_clarification(contest_id, id, &answer_text(index), public)
+            .await
+            .with_context(|| format!("the answer to question {index}"))?;
+        Ok(2)
+    }
+}
+
+/// Question `index`'s text: as long as a contestant's question usually is.
+fn question_text(index: usize) -> String {
+    format!(
+        "Question {index}: in the third sample the second line holds two numbers, \
+         but the statement says each line holds one. May a line hold several numbers, \
+         and are they separated by single spaces?"
+    )
+}
+
+fn answer_text(index: usize) -> String {
+    format!(
+        "Answer to question {index}: read the input format section again; \
+         each line holds exactly what it describes, separated by single spaces."
+    )
+}
+
+fn announcement_text(index: u32) -> String {
+    format!(
+        "Announcement {index}: the statement of problem B is corrected; \
+         the bound on n is 200000, not 100000. Submissions already judged keep their verdicts, \
+         and the scoreboard freezes one hour before the end as planned."
+    )
+}
+
+/// Reads `path` at `poll`'s pace from `started` on, until it is aborted,
+/// counting each read into `reads`. A tagged answer is revalidated with its
+/// `ETag`, as the web app does. A read that answers late is followed by the
+/// next at once, as a page whose timer fired while it waited.
+async fn keep_reading(
+    client: Client,
+    path: String,
+    poll: ViewerPoll,
+    started: Instant,
+    reads: Arc<PageReads>,
+) {
+    let mut due = started + poll.first;
+    let mut tag = None;
+    loop {
+        tokio::time::sleep_until(due.into()).await;
+        let sent = Instant::now();
+        let outcome = client.read_revalidating(&path, &mut tag).await;
+        reads.count(poll.read, sent.elapsed(), outcome, &path);
+        due = (due + poll.every).max(Instant::now());
+    }
+}
+
+/// What the open pages read, per read.
+#[derive(Default)]
+struct PageReads(std::sync::Mutex<BTreeMap<&'static str, ReadCounts>>);
+
+struct ReadCounts {
+    latency_us: Histogram<u64>,
+    errors: u64,
+    bytes: u64,
+    failures: Vec<String>,
+}
+
+impl PageReads {
+    fn count(
+        &self,
+        read: PageRead,
+        latency: Duration,
+        outcome: crate::error::StressResult<usize>,
+        path: &str,
+    ) {
+        let name = match read {
+            PageRead::Contest => "contest",
+            PageRead::Clarifications => "clarifications",
+            PageRead::Scoreboard => "scoreboard",
+        };
+        let mut reads = self.0.lock().expect("the page reads' lock is not poisoned");
+        let counts = reads.entry(name).or_insert_with(|| ReadCounts {
+            latency_us: Histogram::new_with_bounds(1, 3_600_000_000, 3)
+                .expect("the bounds are valid"),
+            errors: 0,
+            bytes: 0,
+            failures: Vec::new(),
+        });
+        counts
+            .latency_us
+            .saturating_record((latency.as_micros() as u64).max(1));
+        match outcome {
+            Ok(bytes) => counts.bytes += bytes as u64,
+            Err(e) => {
+                counts.errors += 1;
+                if counts.failures.len() < FAILURES_KEPT {
+                    counts.failures.push(format!("page read {path}: {e}"));
+                }
+            }
+        }
+    }
+
+    /// Each read's summary over `elapsed`, and the first failures.
+    fn summarize(&self, elapsed: Duration) -> anyhow::Result<(Vec<PageReadSummary>, Vec<String>)> {
+        let reads = self.0.lock().map_err(|_| anyhow!("a page read panicked"))?;
+        let ms = |us: u64| us as f64 / 1000.0;
+        let mut failures = Vec::new();
+        let summaries = reads
+            .iter()
+            .map(|(name, counts)| {
+                let total = counts.latency_us.len();
+                failures.extend(counts.failures.iter().cloned());
+                PageReadSummary {
+                    read: (*name).to_string(),
+                    reads: total,
+                    errors: counts.errors,
+                    reads_per_s: total as f64 / elapsed.as_secs_f64().max(f64::EPSILON),
+                    bytes_mean: counts.bytes / (total - counts.errors).max(1),
+                    latency_ms_p50: ms(counts.latency_us.value_at_quantile(0.5)),
+                    latency_ms_p95: ms(counts.latency_us.value_at_quantile(0.95)),
+                    latency_ms_p99: ms(counts.latency_us.value_at_quantile(0.99)),
+                    latency_ms_max: ms(counts.latency_us.max()),
+                }
+            })
+            .collect();
+        Ok((summaries, failures))
+    }
+}
+
 /// Submits each arrival at its scaled time, as its contestant, at most
 /// `args.concurrency` at once, and checks the verdict it reaches, tolerating
 /// `args.limits`' unreliable verdicts.
-pub async fn replay(
-    admin: &Client,
-    set: &ScenarioSet,
-    fixtures: &Fixtures,
+async fn replay(
+    day: &Day<'_>,
     arrivals: &[Arrival],
     args: &WorkloadArgs,
 ) -> anyhow::Result<Summary> {
+    let Day {
+        admin,
+        set,
+        fixtures,
+        contestants,
+    } = day;
     let timeout = Duration::from_secs(args.per_job_timeout);
-    let contestants = Contestants {
-        base_url: admin.base_url().to_string(),
-        run_id: admin.run_id().to_string(),
-        meter: admin.meter().clone(),
-        signed_in: Arc::default(),
-    };
     let permits = Arc::new(Semaphore::new(args.concurrency.max(1)));
     let started = Instant::now();
     let mut tasks = tokio::task::JoinSet::new();
@@ -657,8 +1144,18 @@ pub async fn replay(
                         summary.system_errors += 1;
                     }
                     if summary.failures.len() < FAILURES_KEPT {
+                        // A contestant may not see its cases while the contest
+                        // runs, so the admin reads which one failed and how.
+                        let failed_case = admin
+                            .get_submission(id)
+                            .await
+                            .ok()
+                            .and_then(|full| full.result)
+                            .and_then(|result| first_failed_case(&result.test_case_results))
+                            .map(|phrase| format!("; {phrase}"))
+                            .unwrap_or_default();
                         summary.failures.push(format!(
-                            "submission {id} of `{}`: expected ({:?}, {:?}), got ({status:?}, {verdict:?})",
+                            "submission {id} of `{}`: expected ({:?}, {:?}), got ({status:?}, {verdict:?}){failed_case}",
                             arrival.case.id,
                             arrival.case.expected_status,
                             arrival.case.expected_verdict,
@@ -695,10 +1192,78 @@ pub async fn replay(
     Ok(summary)
 }
 
+/// The first case of a judged submission that failed, as a phrase: what a
+/// mismatch line adds so that the failure names how the case ended.
+fn first_failed_case(results: &[TestCaseResultResponse]) -> Option<String> {
+    let failed = results.iter().find(|case| {
+        !matches!(
+            case.verdict,
+            None | Some(Verdict::Accepted) | Some(Verdict::Skipped)
+        )
+    })?;
+    let ms = failed.time_used.map_or("?".into(), |t| t.to_string());
+    let kb = failed.memory_used.map_or("?".into(), |m| m.to_string());
+    let mut phrase = format!(
+        "test case {}: {:?}, {ms} ms, {kb} KB",
+        failed.test_case_id.unwrap_or(failed.id),
+        failed.verdict.as_ref()?,
+    );
+    if let Some(message) = failed
+        .checker_output
+        .as_deref()
+        .filter(|m| !m.trim().is_empty())
+    {
+        phrase.push_str(": ");
+        phrase.push_str(message.trim());
+    }
+    Some(phrase)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::scenarios::Files;
+
+    fn case(id: i32, verdict: Verdict, message: Option<&str>) -> TestCaseResultResponse {
+        TestCaseResultResponse {
+            id,
+            verdict: Some(verdict),
+            score: Some(0.0),
+            time_used: Some(12),
+            memory_used: Some(3400),
+            test_case_id: Some(100 + id),
+            input: None,
+            expected_output: None,
+            stdout: None,
+            stderr: None,
+            checker_output: message.map(str::to_string),
+        }
+    }
+
+    /// A mismatch names how its first failed case ended, so a verdict that
+    /// should not have come says which path gave it.
+    #[test]
+    fn a_mismatch_names_its_first_failed_case() {
+        let results = [
+            case(1, Verdict::Accepted, None),
+            case(2, Verdict::RuntimeError, Some("Exit code: 127")),
+            case(
+                3,
+                Verdict::TimeLimitExceeded,
+                Some("Time limit exceeded (2001ms)"),
+            ),
+            case(4, Verdict::Skipped, None),
+        ];
+        assert_eq!(
+            first_failed_case(&results).as_deref(),
+            Some("test case 102: RuntimeError, 12 ms, 3400 KB: Exit code: 127")
+        );
+        assert_eq!(first_failed_case(&results[..1]), None);
+        assert_eq!(
+            first_failed_case(&[case(5, Verdict::WrongAnswer, None)]).as_deref(),
+            Some("test case 105: WrongAnswer, 12 ms, 3400 KB")
+        );
+    }
 
     fn scenario() -> ScenarioSet {
         let files = Files(
@@ -742,6 +1307,25 @@ mod tests {
 
             [arrivals]
             phase = [{ until_s = 100, rate = 20.0 }, { until_s = 900, rate = 1.0 }, { until_s = 1000, rate = 20.0 }]
+
+            [clarifications]
+            questions = 8
+            answered_publicly = 0.25
+            answered_privately = 0.5
+            announcements = 2
+
+            [[page]]
+            id = "problem"
+            weight = 3
+            poll = [
+              { read = "contest", every_ms = 60000, spread = 0.25 },
+              { read = "clarifications", every_ms = 30000 },
+            ]
+
+            [[page]]
+            id = "scoreboard"
+            weight = 1
+            poll = [{ read = "scoreboard", every_ms = 30000, spread = 0.25 }]
             "#,
             &files,
         )
@@ -849,6 +1433,140 @@ mod tests {
             Some(&Verdict::TimeLimitExceeded)
         ));
         assert!(!Limits::default().tolerates(judged, Some(&Verdict::TimeLimitExceeded)));
+    }
+
+    /// Every contestant of the pool keeps one page of a contest it is
+    /// enrolled in open: the pages by weight, each poll at a pace within its
+    /// spread, first read within that pace.
+    #[test]
+    fn every_contestant_views_a_page_of_a_contest_it_is_enrolled_in() {
+        let set = scenario();
+        let viewers = plan_viewers(&set, 7, &Limits::default());
+        assert_eq!(viewers, plan_viewers(&set, 7, &Limits::default()));
+        assert_ne!(viewers, plan_viewers(&set, 8, &Limits::default()));
+        assert_eq!(
+            viewers.iter().map(|v| v.contestant).collect::<Vec<_>>(),
+            (0..10).collect::<Vec<_>>(),
+            "one viewer per contestant of the larger contest"
+        );
+        for viewer in &viewers {
+            assert!(viewer.contestant < set.contests[viewer.contest].contestants);
+            assert_eq!(viewer.polls.len(), viewer.page.polls.len());
+            for (poll, of) in viewer.polls.iter().zip(viewer.page.polls) {
+                assert_eq!(poll.read, of.read);
+                let (low, high) = (
+                    of.every.mul_f64(1.0 - of.spread),
+                    of.every.mul_f64(1.0 + of.spread),
+                );
+                assert!((low..=high).contains(&poll.every), "{poll:?} of {of:?}");
+                assert!(poll.first < poll.every || poll.every.is_zero(), "{poll:?}");
+            }
+        }
+        assert!(
+            viewers.iter().any(|v| v.contest == 0) && viewers.iter().any(|v| v.contest == 1),
+            "the contestants both contests enroll view either"
+        );
+
+        let many = Limits {
+            max_contestants: Some(4),
+            ..Limits::default()
+        };
+        assert_eq!(plan_viewers(&set, 1, &many).len(), 4);
+        let mut wide = set;
+        let contests: Vec<ContestSpec> = set
+            .contests
+            .iter()
+            .map(|contest| ContestSpec {
+                contestants: 4000,
+                ..contest.clone()
+            })
+            .collect();
+        wide.contests = Box::leak(contests.into_boxed_slice());
+        let viewers = plan_viewers(&wide, 1, &Limits::default());
+        let on_problem = viewers.iter().filter(|v| v.page.id == "problem").count();
+        assert!(
+            (2850..3150).contains(&on_problem),
+            "{on_problem} of 4000 on the weight-3 page"
+        );
+        let paces: Vec<_> = viewers.iter().map(|v| v.polls[0].every).collect();
+        assert!(paces.iter().any(|p| *p < Duration::from_secs(50)));
+        assert!(paces.iter().any(|p| *p > Duration::from_secs(70)));
+
+        let mut no_pages = set;
+        no_pages.pages = &[];
+        assert!(plan_viewers(&no_pages, 7, &Limits::default()).is_empty());
+    }
+
+    /// Each contest holds its questions, at most one per enrolled
+    /// contestant, with the shares answered publicly and privately.
+    #[test]
+    fn each_contest_asks_its_questions_from_distinct_contestants_with_the_shares_answered() {
+        let set = scenario();
+        let questions = plan_questions(&set, 3, &Limits::default());
+        assert_eq!(questions, plan_questions(&set, 3, &Limits::default()));
+        for (contest, asked) in [(0, 8), (1, 4)] {
+            let of: Vec<_> = questions.iter().filter(|q| q.contest == contest).collect();
+            assert_eq!(of.len(), asked, "contest {contest}");
+            let askers: std::collections::HashSet<_> = of.iter().map(|q| q.contestant).collect();
+            assert_eq!(askers.len(), asked, "contest {contest} asks each once");
+            assert!(
+                of.iter()
+                    .all(|q| q.contestant < set.contests[contest].contestants)
+            );
+            let count = |answer| of.iter().filter(|q| q.answer == answer).count();
+            assert_eq!(
+                (
+                    count(Answer::Public),
+                    count(Answer::Private),
+                    count(Answer::Unanswered)
+                ),
+                [(2, 4, 2), (1, 2, 1)][contest],
+                "contest {contest}"
+            );
+        }
+
+        let mut none = set;
+        none.clarifications = None;
+        assert!(plan_questions(&none, 3, &Limits::default()).is_empty());
+    }
+
+    /// A failed page read counts as an error and as a failure, and its
+    /// size is left out of the mean.
+    #[test]
+    fn page_reads_count_errors_and_average_the_answered_bytes() {
+        let reads = PageReads::default();
+        let ms = Duration::from_millis;
+        reads.count(PageRead::Clarifications, ms(2), Ok(100), "/a");
+        reads.count(PageRead::Clarifications, ms(4), Ok(300), "/a");
+        reads.count(
+            PageRead::Clarifications,
+            ms(9),
+            Err(crate::error::StressError::Auth("refused".into())),
+            "/a",
+        );
+        reads.count(PageRead::Contest, ms(1), Ok(10), "/b");
+        let (summaries, failures) = reads.summarize(Duration::from_secs(3)).unwrap();
+        let clarifications = summaries
+            .iter()
+            .find(|read| read.read == "clarifications")
+            .unwrap();
+        assert_eq!(
+            (
+                clarifications.reads,
+                clarifications.errors,
+                clarifications.bytes_mean
+            ),
+            (3, 1, 200)
+        );
+        assert!((clarifications.reads_per_s - 1.0).abs() < 1e-9);
+        assert!((8.9..9.1).contains(&clarifications.latency_ms_max));
+        assert_eq!(failures.len(), 1);
+        assert!(failures[0].contains("/a"), "{failures:?}");
+        let summary = Summary {
+            page_reads: summaries,
+            ..Summary::default()
+        };
+        assert_eq!(summary.page_errors(), 1);
     }
 
     #[test]

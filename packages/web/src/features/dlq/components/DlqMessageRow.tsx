@@ -7,9 +7,11 @@ import { messageTypeMeta } from '@/features/dlq/utils/messageType';
 interface Props {
   message: DlqMessage;
   onClick: (id: number) => void;
+  selected: boolean;
+  onToggle: (id: number) => void;
 }
 
-export function DlqMessageRow({ message, onClick }: Props) {
+export function DlqMessageRow({ message, onClick, selected, onToggle }: Props) {
   const { t } = useTranslation();
   const meta = messageTypeMeta(message.message_type);
   const Icon = meta.icon;
@@ -19,6 +21,15 @@ export function DlqMessageRow({ message, onClick }: Props) {
       onClick={() => onClick(message.id)}
       className="cursor-pointer border-b transition-colors hover:bg-muted/40"
     >
+      <td className="w-10 p-3 align-top" onClick={(e) => e.stopPropagation()}>
+        <input
+          type="checkbox"
+          aria-label={t('dlq.bulk.selectMessage', { id: message.message_id })}
+          checked={selected}
+          onChange={() => onToggle(message.id)}
+          className="h-4 w-4 rounded border-muted"
+        />
+      </td>
       <td className="p-3 align-top">
         <div className="flex flex-col gap-1">
           <span className="font-mono text-xs truncate max-w-[16ch]">

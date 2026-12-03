@@ -1,5 +1,5 @@
 /**
- * Fetches test cases for a problem from the platform API.
+ * Fetches every test case of a problem from the platform API.
  */
 import { useApiClient } from '@broccoli/web-sdk/api';
 import type { TestCaseSummary } from '@broccoli/web-sdk/problem';
@@ -16,11 +16,24 @@ export function useTestCases(problemId: number | undefined) {
     setLoading(true);
     setError(null);
     try {
-      const { data, error } = await apiClient.GET('/problems/{id}/test-cases', {
-        params: { path: { id: problemId } },
-      });
-      if (error) throw error;
-      setTestCases(data);
+      // The subtask editor assigns every test case, so it reads them all,
+      // a page at a time.
+      const all: TestCaseSummary[] = [];
+      for (let page = 1; ; page++) {
+        const { data, error } = await apiClient.GET(
+          '/problems/{id}/test-cases',
+          {
+            params: {
+              path: { id: problemId },
+              query: { page, per_page: 100 },
+            },
+          },
+        );
+        if (error) throw error;
+        all.push(...data.data);
+        if (page >= data.pagination.total_pages) break;
+      }
+      setTestCases(all);
     } catch (e) {
       setError(e);
     } finally {

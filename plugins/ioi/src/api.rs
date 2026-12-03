@@ -23,8 +23,8 @@ use crate::score::load_current_judged_subtasks;
 use crate::scoreboard::{ScoreboardCells, load_scoreboard_cells};
 #[cfg(target_arch = "wasm32")]
 use crate::scoreboard::{
-    combined_score_time_seconds, compare_scoreboard_entries, full_scoreboard_visible_for_phase,
-    scoreboard_entries_tied,
+    combined_score_time_seconds, compare_scoreboard_entries, competition_ranks,
+    full_scoreboard_visible_for_phase,
 };
 #[cfg(target_arch = "wasm32")]
 use crate::subtasks::{member_ids_and_weights, problem_max_score, shown_members};
@@ -464,6 +464,34 @@ fn load_usable_submissions(
         .collect())
 }
 
+/// The contest's participants in registration order, or only `only_user`
+/// when it is one of them.
+///
+/// The same query is in `plugins/icpc/src/lib.rs` (`load_participants`) and
+/// inline in `plugins/codelink-qualifier/src/api.rs` (`handle_standings`);
+/// `docs/plans/dedup-backlog.md` says when to extract it.
+#[cfg(target_arch = "wasm32")]
+fn load_participants(
+    host: &Host,
+    contest_id: i32,
+    only_user: Option<i32>,
+) -> Result<Vec<UserIdentity>, ApiError> {
+    let mut p = Params::new();
+    let user_filter = match only_user {
+        Some(uid) => format!(" AND cu.user_id = {}", p.bind(uid)),
+        None => String::new(),
+    };
+    let sql = format!(
+        "SELECT cu.user_id, u.username, u.display_name \
+         FROM contest_user cu \
+         JOIN \"user\" u ON u.id = cu.user_id \
+         WHERE cu.contest_id = {}{user_filter} \
+         ORDER BY cu.registered_at ASC",
+        p.bind(contest_id)
+    );
+    Ok(host.db.query_with_args(&sql, &p.into_args())?)
+}
+
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn handle_scoreboard(
     host: &Host,
@@ -484,17 +512,6 @@ pub(crate) fn handle_scoreboard(
         let (test_cases, subtasks) = load_effective_subtasks(host, pid, &task_config)?;
         max_scores.insert(pid, problem_max_score(&subtasks, &test_cases));
     }
-
-    let mut p = Params::new();
-    let sql = format!(
-        "SELECT cu.user_id, u.username, u.display_name \
-         FROM contest_user cu \
-         JOIN \"user\" u ON u.id = cu.user_id \
-         WHERE cu.contest_id = {} \
-         ORDER BY cu.registered_at ASC",
-        p.bind(contest_id)
-    );
-    let participants: Vec<UserIdentity> = host.db.query_with_args(&sql, &p.into_args())?;
 
     #[derive(Serialize)]
     struct ProblemScore {
@@ -545,10 +562,17 @@ pub(crate) fn handle_scoreboard(
     if !full_scoreboard_visible && req.is_shared() && req.is_signed_in() {
         return Ok(PluginHttpResponse::per_viewer());
     }
-    let mut visible_participants: Vec<&UserIdentity> = participants
-        .iter()
-        .filter(|p| full_scoreboard_visible || req.user_id() == Some(p.user_id))
-        .collect();
+    // A board restricted to the viewer's own row reads only that row: on a
+    // contest-day board every signed-in viewer asks for theirs, and reading
+    // every participant to keep one is the whole table per request.
+    let participants = if full_scoreboard_visible {
+        load_participants(host, contest_id, None)?
+    } else if let Some(viewer) = req.user_id() {
+        load_participants(host, contest_id, Some(viewer))?
+    } else {
+        Vec::new()
+    };
+    let mut visible_participants: Vec<&UserIdentity> = participants.iter().collect();
     let level = contest_config.feedback_level.for_scores(staff, phase);
 
     let entries: Vec<RankEntry> = if level.shows_total() {
@@ -612,25 +636,18 @@ pub(crate) fn handle_scoreboard(
             )
         });
 
-        let mut ranks: Vec<Option<usize>> = Vec::with_capacity(scored.len());
-        for i in 0..scored.len() {
-            let rank = if !full_scoreboard_visible {
-                None
-            } else if i > 0
-                && scoreboard_entries_tied(
-                    scored[i].0.total_score,
-                    scored[i].0.total_time_seconds,
-                    scored[i - 1].0.total_score,
-                    scored[i - 1].0.total_time_seconds,
-                    contest_config.scoreboard_tiebreaker,
-                )
-            {
-                ranks[i - 1]
-            } else {
-                Some(i + 1)
-            };
-            ranks.push(rank);
-        }
+        let ranks: Vec<Option<usize>> = if full_scoreboard_visible {
+            let keys: Vec<(f64, i64)> = scored
+                .iter()
+                .map(|(score, _)| (score.total_score, score.total_time_seconds))
+                .collect();
+            competition_ranks(&keys, contest_config.scoreboard_tiebreaker)
+                .into_iter()
+                .map(Some)
+                .collect()
+        } else {
+            vec![None; scored.len()]
+        };
         // A contestant whose cells cannot be decided is listed after the
         // ranked rows, unranked and without a score.
         let undecided_rows = visible_participants

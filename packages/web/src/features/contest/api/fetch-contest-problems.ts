@@ -9,7 +9,7 @@ import type { ServerTableParams } from '@broccoli/web-sdk/hooks';
  * problem_id and problem_title. Callers must render contest-specific columns.
  *
  * The endpoint is not paginated or searchable server-side, so search is
- * applied client-side against the label and title.
+ * applied client-side against the label, the title and the problem's id.
  */
 export async function fetchContestProblems(
   apiClient: ApiClient,
@@ -24,12 +24,14 @@ export async function fetchContestProblems(
   if (error) throw error;
 
   const search = params.search?.trim().toLowerCase();
+  const id = search?.replace(/^#/, '');
   const rows = data
     .filter(
       (p: ContestProblem) =>
         !search ||
         p.problem_title?.toLowerCase().includes(search) ||
-        p.label.toLowerCase().includes(search),
+        p.label.toLowerCase().includes(search) ||
+        String(p.problem_id) === id,
     )
     .sort((a: ContestProblem, b: ContestProblem) => a.position - b.position);
 
