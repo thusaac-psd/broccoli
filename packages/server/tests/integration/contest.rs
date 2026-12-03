@@ -456,7 +456,8 @@ mod contest_listing {
     }
 
     /// Sorting by phase lists running contests first, then upcoming, then
-    /// ended, each newest start first, for a manager (ordered in SQL) and
+    /// ended: running and upcoming soonest start first, ended latest start
+    /// first, whatever `sort_order` says, for a manager (ordered in SQL) and
     /// for a contestant (ordered in SQL, then narrowed to active contests).
     #[tokio::test]
     async fn sorting_by_phase_lists_running_then_upcoming_then_ended() {
@@ -508,20 +509,20 @@ mod contest_listing {
         .await;
 
         let expected = vec![
-            running_new,
             running_old,
-            upcoming_late,
+            running_new,
             upcoming_soon,
+            upcoming_late,
             ended_new,
             ended_old,
         ];
-        for token in [&admin, &user] {
+        for (token, sort_order) in [(&admin, "desc"), (&user, "desc"), (&user, "asc")] {
             let mut listed = Vec::new();
             for page in 1..=2 {
                 let res = app
                     .get_with_token(
                         &format!(
-                            "{}?sort_by=phase&sort_order=desc&per_page=4&page={page}",
+                            "{}?sort_by=phase&sort_order={sort_order}&per_page=4&page={page}",
                             routes::CONTESTS
                         ),
                         token,
@@ -536,7 +537,7 @@ mod contest_listing {
                         .map(|c| c["id"].as_i64().unwrap() as i32),
                 );
             }
-            assert_eq!(listed, expected);
+            assert_eq!(listed, expected, "sort_order={sort_order}");
         }
     }
 

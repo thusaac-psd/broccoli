@@ -27,7 +27,8 @@ export default function Index() {
   const { contestId, setContest } = useContest();
 
   // The contests a contestant may enter, a page at a time from the server:
-  // running first, then upcoming, then ended, each newest start first. The
+  // running, then upcoming, each soonest start first, then ended, latest
+  // first (the server's order for `phase`, which takes no `sort_order`). The
   // page and the search live in the URL, so Back returns to them.
   const {
     state: { page, search },
@@ -45,7 +46,6 @@ export default function Index() {
             page,
             per_page: CONTESTS_PER_PAGE,
             sort_by: 'phase',
-            sort_order: 'desc',
             search: search || undefined,
           },
         },
