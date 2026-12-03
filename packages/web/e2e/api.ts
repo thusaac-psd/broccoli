@@ -689,19 +689,55 @@ const ROUTES: [string, RegExp, Handler][] = [
     /^\/admin\/plugins\/upload$/,
     () => ({ enabled: true, max_archive_bytes: 268435456 }),
   ],
+  ['GET', /^\/roles$/, () => ['admin', 'contestant', 'problem_setter']],
   [
     'GET',
     /^\/users$/,
-    () =>
-      Object.values(USERS).map(({ id, username, display_name, roles }) => ({
-        id,
-        username,
-        display_name,
-        roles,
-        // Alice came from a bundle without her password.
-        has_password: id !== USERS.contestant.id,
-        created_at: at(-48 * 60),
-      })),
+    (url) => {
+      const search = url.searchParams.get('search')?.toLowerCase() ?? '';
+      const role = url.searchParams.get('role');
+      const named = url.searchParams.get('usernames')?.toLowerCase().split(',');
+      const rows = Object.values(USERS)
+        .filter(
+          (u) =>
+            (!search ||
+              u.username.toLowerCase().includes(search) ||
+              u.display_name.toLowerCase().includes(search)) &&
+            (!role || u.roles.includes(role)) &&
+            (!named || named.includes(u.username.toLowerCase())),
+        )
+        .map(({ id, username, display_name, roles }) => ({
+          id,
+          username,
+          display_name,
+          roles,
+          // Alice came from a bundle without her password.
+          has_password: id !== USERS.contestant.id,
+          created_at: at(-48 * 60),
+        }));
+      return numberedPage(rows);
+    },
+  ],
+  [
+    'GET',
+    /^\/users\/lookup$/,
+    (url) => {
+      const search = (url.searchParams.get('search') ?? '')
+        .toLowerCase()
+        .replace(/^#/, '');
+      return Object.values(USERS)
+        .filter(
+          (u) =>
+            u.username.toLowerCase().includes(search) ||
+            u.display_name.toLowerCase().includes(search) ||
+            String(u.id) === search,
+        )
+        .map(({ id, username, display_name }) => ({
+          id,
+          username,
+          display_name,
+        }));
+    },
   ],
   [
     'GET',
