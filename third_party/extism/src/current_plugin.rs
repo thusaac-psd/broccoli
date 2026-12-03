@@ -149,8 +149,7 @@ impl CurrentPlugin {
     pub fn memory_get_val<'a, T: FromBytes<'a>>(&'a mut self, offs: &Val) -> Result<T, Error> {
         trace!(
             plugin = self.id.to_string(),
-            "memory_set_val: val = {:?}",
-            offs
+            "memory_set_val: val = {:?}", offs
         );
         if let Some(handle) = self.memory_handle(offs.i64().unwrap_or(0) as u64) {
             let data = self.memory_bytes(handle)?;
@@ -170,8 +169,7 @@ impl CurrentPlugin {
         let mem = self.memory_new(data)?;
         trace!(
             plugin = self.id.to_string(),
-            "memory_set_val: val = {:?}",
-            offs
+            "memory_set_val: val = {:?}", offs
         );
         *offs = Val::I64(mem.offset as i64);
         Ok(())
@@ -257,9 +255,7 @@ impl CurrentPlugin {
         }
         trace!(
             plugin = self.id.to_string(),
-            "memory_alloc({}) = {}",
-            offs,
-            n
+            "memory_alloc({}) = {}", offs, n
         );
         Ok(MemoryHandle {
             offset: offs,
@@ -303,9 +299,7 @@ impl CurrentPlugin {
         let len = output[0].unwrap_i64() as u64;
         trace!(
             plugin = self.id.to_string(),
-            "memory_length({}) = {}",
-            offs,
-            len
+            "memory_length({}) = {}", offs, len
         );
         Ok(len)
     }
@@ -328,9 +322,7 @@ impl CurrentPlugin {
         let len = output[0].unwrap_i64() as u64;
         trace!(
             plugin = self.id.to_string(),
-            "memory_length_unsafe({}) = {}",
-            offs,
-            len
+            "memory_length_unsafe({}) = {}", offs, len
         );
         Ok(len)
     }

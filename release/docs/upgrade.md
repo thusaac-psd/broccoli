@@ -95,11 +95,11 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS "idx-refresh_tokens-user_id"
     ON public.refresh_tokens USING btree (user_id);
 ```
 
-A `CREATE INDEX CONCURRENTLY` that fails or is cancelled partway, for example
-by a deadlock, a unique violation or a lost connection, still leaves the index
-behind, marked invalid. Postgres never uses an invalid index, and `IF NOT EXISTS`
-counts it as existing, so neither the statement above nor the migration builds
-it again. Check that the index is valid before you upgrade:
+A `CREATE INDEX CONCURRENTLY` that fails or is cancelled partway, for example by
+a deadlock, a unique violation or a lost connection, still leaves the index
+behind, marked invalid. Postgres never uses an invalid index, and
+`IF NOT EXISTS` counts it as existing, so neither the statement above nor the
+migration builds it again. Check that the index is valid before you upgrade:
 
 ```sql
 SELECT i.indisvalid
