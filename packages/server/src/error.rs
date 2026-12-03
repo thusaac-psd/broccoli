@@ -107,6 +107,17 @@ pub enum AppError {
     /// The caller may see a public contest but has not registered for it, so
     /// may not act in it (submit, run code) until they do.
     ContestNotRegistered,
+    /// The contest is paused: nobody acts in it until it resumes.
+    ContestPaused,
+    /// A pause asked for while the contest is already paused.
+    ContestAlreadyPaused,
+    /// A resume asked for while the contest is not paused.
+    ContestNotPaused,
+    /// A pause asked for while the contest is not running.
+    ContestNotRunning,
+    /// A pause asked for in a contest whose type keeps its own time and does
+    /// not follow the contest clock.
+    ContestClockUnsupported,
     NotFound(String),
     /// The record exists, but storage holds none of the content it names
     /// (`StorageError::NotFound`): the data is lost, not the record.
@@ -356,6 +367,38 @@ impl AppError {
                 simple(
                     HostCode::ContestNotRegistered,
                     "Register for this contest first".into(),
+                ),
+            ),
+            AppError::ContestPaused => (
+                StatusCode::CONFLICT,
+                simple(HostCode::ContestPaused, "The contest is paused".into()),
+            ),
+            AppError::ContestAlreadyPaused => (
+                StatusCode::CONFLICT,
+                simple(
+                    HostCode::ContestAlreadyPaused,
+                    "The contest is already paused".into(),
+                ),
+            ),
+            AppError::ContestClockUnsupported => (
+                StatusCode::CONFLICT,
+                simple(
+                    HostCode::ContestClockUnsupported,
+                    "This contest's type keeps its own time, so it cannot be paused".into(),
+                ),
+            ),
+            AppError::ContestNotPaused => (
+                StatusCode::CONFLICT,
+                simple(
+                    HostCode::ContestNotPaused,
+                    "The contest is not paused".into(),
+                ),
+            ),
+            AppError::ContestNotRunning => (
+                StatusCode::CONFLICT,
+                simple(
+                    HostCode::ContestNotRunning,
+                    "Only a running contest can be paused".into(),
                 ),
             ),
             AppError::NotFound(msg) => (StatusCode::NOT_FOUND, simple(HostCode::NotFound, msg)),

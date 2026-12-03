@@ -55,13 +55,24 @@ pub enum Countdown {
     StartsIn(TimeDelta),
     /// Time left until the end.
     EndsIn(TimeDelta),
+    /// The contest is paused with this much contest time left.
+    Paused(TimeDelta),
     Ended,
 }
 
 impl Countdown {
-    pub fn at(start: DateTime<Utc>, end: DateTime<Utc>, now: DateTime<Utc>) -> Self {
+    /// `end` is the contest's end with its finished pauses
+    /// (`timeline.ends_at`), and `paused_since` its pause going on.
+    pub fn at(
+        start: DateTime<Utc>,
+        end: DateTime<Utc>,
+        paused_since: Option<DateTime<Utc>>,
+        now: DateTime<Utc>,
+    ) -> Self {
         if now < start {
             Self::StartsIn(start - now)
+        } else if let Some(since) = paused_since {
+            Self::Paused(end - since)
         } else if now < end {
             Self::EndsIn(end - now)
         } else {
@@ -121,14 +132,23 @@ mod tests {
     fn the_countdown_targets_the_start_then_the_end() {
         let (start, end) = (ts("2030-01-01T10:00:00Z"), ts("2030-01-01T15:00:00Z"));
         assert_eq!(
-            Countdown::at(start, end, ts("2030-01-01T09:00:00Z")),
+            Countdown::at(start, end, None, ts("2030-01-01T09:00:00Z")),
             Countdown::StartsIn(TimeDelta::hours(1))
         );
         assert_eq!(
-            Countdown::at(start, end, start),
+            Countdown::at(start, end, None, start),
             Countdown::EndsIn(TimeDelta::hours(5))
         );
-        assert_eq!(Countdown::at(start, end, end), Countdown::Ended);
+        assert_eq!(Countdown::at(start, end, None, end), Countdown::Ended);
+        // Paused an hour in, with four hours left, however long it stays
+        // paused; past the scheduled end too.
+        let since = ts("2030-01-01T11:00:00Z");
+        for now in [since, ts("2030-01-01T16:30:00Z")] {
+            assert_eq!(
+                Countdown::at(start, end, Some(since), now),
+                Countdown::Paused(TimeDelta::hours(4))
+            );
+        }
     }
 
     #[test]

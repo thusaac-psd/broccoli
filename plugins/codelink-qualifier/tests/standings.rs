@@ -842,14 +842,17 @@ fn more_direct_qualifiers_than_places_is_reported_without_excluding_one() {
 }
 
 fn projected(status: SubmissionLifecycle, verdict: Option<Verdict>) -> Submission {
-    Submission::from(SubmissionRow {
+    let clock = broccoli_server_sdk::types::ContestClock::new(0, 60_000, vec![]);
+    SubmissionRow {
         submission_id: 1,
         user_id: 1,
         problem_id: 1,
-        submitted_at_us: 0,
+        created_ms: 0,
         status,
         verdict,
-    })
+    }
+    .on_clock(&clock)
+    .expect("a submission at the start is on the clock")
 }
 
 /// A submission is pending exactly while the host's projection of it is not

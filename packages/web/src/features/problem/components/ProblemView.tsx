@@ -4,6 +4,7 @@ import {
   useServerTimeReached,
 } from '@broccoli/web-sdk/api';
 import { useAuth, useAuthReady, viewerCacheKey } from '@broccoli/web-sdk/auth';
+import { submitClosesAt } from '@broccoli/web-sdk/contest';
 import {
   loadedData,
   PLUGIN_OUTAGE_POLL_MS,
@@ -439,7 +440,7 @@ export default function ProblemView({
   // the viewer manages the contest.
   const submitEndsAt =
     contest && !user?.permissions.includes(CONTEST_MANAGE)
-      ? Date.parse(contest.end_time)
+      ? submitClosesAt(contest)
       : null;
   const canEdit = !!user && user.permissions.includes(PROBLEM_EDIT);
 

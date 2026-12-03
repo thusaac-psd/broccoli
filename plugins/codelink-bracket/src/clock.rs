@@ -20,13 +20,16 @@ pub(crate) struct ContestTimes {
     pub end_ms: Option<i64>,
 }
 
-/// The contest's start time, epoch ms. Round 1 cannot start before it.
+/// The contest's start, epoch ms, and its end as of now, moved by its
+/// pauses. Round 1 cannot start before the start.
 pub(crate) fn contest_times(host: &Host, contest: i32) -> Result<ContestTimes, SdkError> {
     let mut p = Params::new();
     let sql = format!(
-        "SELECT EXTRACT(EPOCH FROM start_time) * 1000 AS start_ms, \
-         EXTRACT(EPOCH FROM end_time) * 1000 AS end_ms FROM contest WHERE id = {}",
-        p.bind(contest)
+        // raw-contest-time: the bracket keeps its own time, so its contests cannot pause.
+        "SELECT EXTRACT(EPOCH FROM c.start_time) * 1000 AS start_ms, \
+         {end} AS end_ms FROM contest c WHERE c.id = {}",
+        p.bind(contest),
+        end = broccoli_server_sdk::contest::end_ms_sql("c", "NOW()"),
     );
     let row: Option<ContestTimesRow> = host.db.query_one_with_args(&sql, &p.into_args())?;
     row.map(|r| ContestTimes {
@@ -60,7 +63,8 @@ struct ClockRow {
     end_ms: Option<f64>,
 }
 
-/// The server time together with the contest's end time, both epoch ms.
+/// The server time together with the contest's end, moved by its pauses,
+/// both epoch ms.
 /// Nobody can submit once the contest has ended, so no game may open or
 /// run past `contest_end`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -91,13 +95,14 @@ impl Clock {
     }
 }
 
-/// [`now_ms`] and the contest end in one round trip.
+/// [`now_ms`] and the contest end, moved by its pauses, in one round trip.
 pub(crate) fn clock(host: &Host, contest: i32) -> Result<Clock, SdkError> {
     let mut p = Params::new();
     let sql = format!(
         "SELECT EXTRACT(EPOCH FROM NOW()) * 1000 AS now_ms, \
-         (SELECT EXTRACT(EPOCH FROM end_time) * 1000 FROM contest WHERE id = {}) AS end_ms",
-        p.bind(contest)
+         (SELECT {end} FROM contest c WHERE c.id = {}) AS end_ms",
+        p.bind(contest),
+        end = broccoli_server_sdk::contest::end_ms_sql("c", "NOW()"),
     );
     let row: Option<ClockRow> = host.db.query_one_with_args(&sql, &p.into_args())?;
     let row = row.ok_or_else(|| SdkError::Other("NOW() query returned no row".into()))?;

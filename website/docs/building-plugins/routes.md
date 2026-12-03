@@ -379,3 +379,79 @@ helpers, so every plugin reads them by the same rules:
   host reads it again with the rest. Decide what such an action is offered
   for from what your route says, never from the submission's status: the
   viewer may be reading it withheld.
+
+## Place a submission on the contest's clock
+
+An organizer can pause a running contest. While it is paused the contest's
+clock stands still, so its end, a scoreboard freeze and every submission's
+elapsed time move later by the time it stood paused. Never subtract
+`start_time` yourself; read contest time through the SDK:
+
+- `contest::clock(host, contest_id)` reads the contest's clock and the
+  database clock's now in one statement. Its `now_elapsed_ms()` is the
+  contest time now, `clock.elapsed_ms(t)` the contest time of the instant
+  `t`, `clock.duration_ms()` the contest's length, `wall_ms(t)` the instant
+  contest time reaches `t` (where a freeze starts on the wall clock), and
+  `clock.end_at_ms(now)` when the contest ends.
+- `contest::instant_ms_sql("s.created_at")` is an instant in epoch
+  milliseconds, on the same rounding as the clock.
+- `contest::elapsed_ms_sql("c", "s.created_at")` is the SQL expression of a
+  submission's contest time in milliseconds, with the pauses before it taken
+  out.
+- `contest::end_ms_sql("c", "NOW()")` is the SQL expression of the contest's
+  end in epoch milliseconds, moved by every pause so far. Compare against it
+  wherever something closes at the end.
+
+On a board, which reads every submission of the contest, select the instant
+with `instant_ms_sql`, read the clock once and place each row in Rust.
+`elapsed_ms_sql` reads the contest's pauses on every row, which costs a
+board several times as much after a pause. Contest time never runs
+backwards, so an aggregate over the instant gives the same answer: take
+`MIN(created_ms)` and place it, and order by the instant, not by the
+elapsed time. Keep `elapsed_ms_sql` for a query over a few rows.
+
+They all follow one rule, `broccoli_server_sdk::types::ContestClock`, which
+the host uses for its own submit window, so a plugin and the host agree to
+the millisecond. The `contest_clock` repository guard fails a plugin that
+reads the contest's raw `start_time` or `end_time` itself.
+
+```rust
+let sql = format!(
+    "SELECT s.user_id, {at} AS created_ms FROM submission s \
+     WHERE s.contest_id = {id} ORDER BY s.created_at, s.id",
+    at = contest::instant_ms_sql("s.created_at"),
+    id = p.bind(contest_id),
+);
+let rows: Vec<Row> = host.db.query_with_args(&sql, &p.into_args())?;
+let time = contest::clock(host, contest_id)?;
+for row in &rows {
+    let elapsed_ms = time.clock.elapsed_ms(row.created_ms);
+    // rank on elapsed_ms
+}
+let frozen_from_ms = time.clock.duration_ms() - freeze_minutes * 60_000;
+let frozen = time.now_elapsed_ms() >= frozen_from_ms;
+```
+
+### A contest type that keeps its own time
+
+A contest type whose own timers do not follow the contest clock (game
+deadlines, scheduled stages) cannot be paused: a pause would stop
+submissions while its timers run on. The host refuses to pause a contest of
+such a type with `409 CONTEST_CLOCK_UNSUPPORTED`. Declare that your type
+follows the clock when every time it keeps comes from the SDK:
+
+```rust
+host.registry.register_contest_type_with_options(
+    "my-type",
+    "my_submit",
+    "my_code_run",
+    ContestTypeOptions {
+        follows_contest_clock: true,
+        ..ContestTypeOptions::default()
+    },
+)?;
+```
+
+`register_contest_type` declares nothing, so a type registered with it
+cannot be paused.
+

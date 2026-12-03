@@ -298,6 +298,17 @@ async fn seed(app: &TestApp) -> (String, i64) {
 async fn an_archive_holds_every_record_of_its_contests_with_checksums() {
     let app = TestApp::spawn().await;
     let (admin, contest) = seed(&app).await;
+    // Paused for half an hour after its start.
+    let admin_id = user_id(&app, "archive_admin").await;
+    exec(
+        &app,
+        &format!(
+            "INSERT INTO contest_pause (contest_id, started_at, ended_at, paused_by, resumed_by, reason) \
+             SELECT id, start_time + interval '1 minute', start_time + interval '31 minutes', \
+                    {admin_id}, {admin_id}, 'power cut' FROM contest WHERE id = {contest}"
+        ),
+    )
+    .await;
 
     let queued = app
         .post_with_token(ARCHIVES, &json!({ "contest_ids": [contest] }), &admin)
@@ -452,6 +463,17 @@ async fn an_archive_holds_every_record_of_its_contests_with_checksums() {
     assert_eq!(record["counts"]["submissions"], 3);
     assert_eq!(record["counts"]["participants"], 2);
     assert_eq!(record["problems"].as_array().unwrap().len(), 2);
+    let at = |v: &Value| chrono::DateTime::parse_from_rfc3339(v.as_str().unwrap()).unwrap();
+    assert_eq!(
+        at(&record["ends_at"]) - at(&record["end_time"]),
+        chrono::Duration::minutes(30),
+        "the end the pause moved: {record}"
+    );
+    assert_eq!(record["counts"]["pauses"], 1);
+    let pauses = jsonl(&files, &format!("{dir}pauses.jsonl"));
+    assert_eq!(pauses.len(), 1);
+    assert_eq!(pauses[0]["reason"], "power cut");
+    assert_eq!(pauses[0]["paused_by_username"], "archive_admin");
 
     // Problems: statement, tests (the blob's bytes too) and attachments.
     let problem_dir = files

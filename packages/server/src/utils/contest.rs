@@ -1,5 +1,5 @@
 use broccoli_server_sdk::permissions as perm;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Duration, Utc};
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, Select};
 
 use crate::entity::{contest, contest_problem, contest_user, problem};
@@ -11,6 +11,7 @@ use crate::utils::soft_delete::SoftDeletable;
 /// platform, shared with plugins. Every time-based contest rule derives from
 /// [`contest_phase`], so all of them share one set of boundaries.
 pub use broccoli_server_sdk::types::ContestPhase;
+use broccoli_server_sdk::types::{ContestClock, ContestPauses};
 
 /// The phase of `contest` at `now`.
 pub fn contest_phase(contest: &contest::Model, now: DateTime<Utc>) -> ContestPhase {
@@ -19,30 +20,90 @@ pub fn contest_phase(contest: &contest::Model, now: DateTime<Utc>) -> ContestPha
         contest.start_time,
         contest.end_time,
         contest.deactivate_time,
+        &contest.pauses,
         now,
     )
 }
 
+/// The clock of `contest`: its schedule with its pauses, the one rule of
+/// contest time the host and every plugin share
+/// (`broccoli_server_sdk::types::ContestClock`).
+pub fn clock(contest: &contest::Model) -> ContestClock {
+    clock_of(contest.start_time, contest.end_time, &contest.pauses)
+}
+
+/// When `contest` ends as of `now`: its scheduled end moved by every pause
+/// after its start, one still going counted until `now`
+/// (`ContestClock::end_at_ms`).
+pub fn ends_at(contest: &contest::Model, now: DateTime<Utc>) -> DateTime<Utc> {
+    contest.end_time + pause_shift(contest.start_time, &contest.pauses, now)
+}
+
+/// The clock of a contest with this schedule and these pauses.
+pub fn clock_of(
+    start_time: DateTime<Utc>,
+    end_time: DateTime<Utc>,
+    pauses: &ContestPauses,
+) -> ContestClock {
+    ContestClock::new(
+        start_time.timestamp_millis(),
+        end_time.timestamp_millis(),
+        pauses.0.clone(),
+    )
+}
+
+/// How far the contest's pauses move its end (and its deactivation) as of
+/// `now`: every pause after the start, one still going counted until `now`
+/// (`ContestClock::paused_total_ms`).
+fn pause_shift(start_time: DateTime<Utc>, pauses: &ContestPauses, now: DateTime<Utc>) -> Duration {
+    let clock = clock_of(start_time, start_time, pauses);
+    Duration::milliseconds(clock.paused_total_ms(now.timestamp_millis()))
+}
+
 /// The phase at `now` of the contest with this timeline: the one definition
-/// of every phase boundary.
+/// of every phase boundary. Pauses move the end and the deactivation later by
+/// the time the contest stood paused, so a paused contest keeps running,
+/// past its scheduled end if need be, until it has run its full length.
 pub fn phase_at(
     activate_time: Option<DateTime<Utc>>,
     start_time: DateTime<Utc>,
     end_time: DateTime<Utc>,
     deactivate_time: Option<DateTime<Utc>>,
+    pauses: &ContestPauses,
     now: DateTime<Utc>,
 ) -> ContestPhase {
+    let shift = pause_shift(start_time, pauses, now);
     if activate_time.is_none_or(|at| at > now) {
         ContestPhase::Unactivated
-    } else if deactivate_time.is_some_and(|dt| dt <= now) {
+    } else if deactivate_time.is_some_and(|dt| dt + shift <= now) {
         ContestPhase::Deactivated
     } else if now < start_time {
         ContestPhase::Upcoming
-    } else if now < end_time {
+    } else if now < end_time + shift {
         ContestPhase::Running
     } else {
         ContestPhase::Ended
     }
+}
+
+/// The SQL expression of [`pause_shift`] for the `contest` row aliased `row`
+/// at the SQL instant `now`, as an interval. A contest that never paused
+/// reads no pauses.
+fn pause_shift_sql(row: &str, now: &str) -> String {
+    format!(
+        "(CASE WHEN {row}.pauses = '[]'::jsonb THEN interval '0' \
+           ELSE make_interval(secs => COALESCE((SELECT SUM(GREATEST(0, \
+             COALESCE((p->>'ended_ms')::float8, FLOOR(EXTRACT(EPOCH FROM {now}) * 1000)) \
+             - GREATEST((p->>'started_ms')::float8, FLOOR(EXTRACT(EPOCH FROM {row}.start_time) * 1000)))) \
+           FROM jsonb_array_elements({row}.pauses) p), 0) / 1000) END)"
+    )
+}
+
+/// The SQL expression of the end of the `contest` row aliased `row` as of
+/// the SQL instant `now`: its scheduled end moved by every pause so far
+/// ([`clock`]'s `end_at_ms`).
+pub fn end_sql(row: &str, now: &str) -> String {
+    format!("({row}.end_time + {})", pause_shift_sql(row, now))
 }
 
 /// [`phase_at`] as a SQL expression over the `contest` row aliased `row` at
@@ -52,11 +113,13 @@ pub fn phase_at(
 /// boundaries as every other contest rule.
 pub fn phase_sql(row: &str, now: &str) -> String {
     use ContestPhase::*;
+    let shift = pause_shift_sql(row, now);
+    let end = end_sql(row, now);
     format!(
         "(CASE WHEN {row}.activate_time IS NULL OR {row}.activate_time > {now} THEN '{unactivated}' \
-               WHEN {row}.deactivate_time <= {now} THEN '{deactivated}' \
+               WHEN {row}.deactivate_time + {shift} <= {now} THEN '{deactivated}' \
                WHEN {now} < {row}.start_time THEN '{upcoming}' \
-               WHEN {now} < {row}.end_time THEN '{running}' \
+               WHEN {now} < {end} THEN '{running}' \
                ELSE '{ended}' END)",
         unactivated = phase_sql_label(Unactivated),
         deactivated = phase_sql_label(Deactivated),
@@ -86,6 +149,7 @@ pub fn start_has_passed(contest: &contest::Model, now: DateTime<Utc>) -> bool {
         contest.start_time,
         contest.end_time,
         None,
+        &contest.pauses,
         now,
     )
     .has_started()
@@ -212,6 +276,8 @@ pub fn require_contest_started(
     }
 }
 
+/// The submit window: a contestant acts in a contest (submits, runs code)
+/// only while it runs and is not paused. `contest:manage` always may.
 pub fn require_contest_running(
     auth_user: &AuthUser,
     contest: &contest::Model,
@@ -225,6 +291,9 @@ pub fn require_contest_running(
             Err(AppError::NotFound("Contest not found".into()))
         }
         ContestPhase::Upcoming => Err(AppError::Validation("Contest has not started yet".into())),
+        ContestPhase::Running if clock(contest).paused_at(now.timestamp_millis()) => {
+            Err(AppError::ContestPaused)
+        }
         ContestPhase::Running => Ok(()),
         ContestPhase::Ended => Err(AppError::Validation("Contest has already ended".into())),
     }
@@ -274,11 +343,34 @@ pub fn participant_gate(
     }
 }
 
+/// Whether everything `contest`'s type times follows the contest clock, so
+/// a pause moves it: true for a contest with no type, and otherwise what the
+/// type's plugin declared (`ContestTypeHandlers::follows_contest_clock`). A
+/// type that keeps wall-clock deadlines of its own would let a pause decide
+/// its outcomes. A type no plugin has registered here (its plugin is down or
+/// not loaded) may be one of those, so it is refused too.
+pub async fn follows_contest_clock(
+    state: &crate::state::AppState,
+    contest: &contest::Model,
+) -> bool {
+    let Some(contest_type) = contest.contest_type.as_deref() else {
+        return true;
+    };
+    state
+        .registries
+        .contest_type_registry
+        .read()
+        .await
+        .get(contest_type)
+        .is_some_and(|handlers| handlers.follows_contest_clock)
+}
+
 #[cfg(test)]
 mod tests {
     use chrono::{Duration, TimeZone};
 
     use super::*;
+    use broccoli_server_sdk::types::ContestPause;
 
     fn at(minute: i64) -> DateTime<Utc> {
         Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap() + Duration::minutes(minute)
@@ -299,10 +391,77 @@ mod tests {
             show_compile_output: false,
             show_participants_list: true,
             contest_type: None,
+            pauses: ContestPauses::default(),
             created_at: at(0),
             updated_at: at(0),
             deleted_at: None,
         }
+    }
+
+    fn pauses(intervals: &[(i64, Option<i64>)]) -> ContestPauses {
+        ContestPauses(
+            intervals
+                .iter()
+                .map(|(from, until)| ContestPause {
+                    started_ms: at(*from).timestamp_millis(),
+                    ended_ms: until.map(|u| at(u).timestamp_millis()),
+                })
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn a_pause_moves_the_end_and_the_deactivation() {
+        // Runs [10, 20), deactivates at 30; paused from 12 to 15.
+        let c = contest::Model {
+            pauses: pauses(&[(12, Some(15))]),
+            ..timeline(Some(0), Some(30))
+        };
+        let cases = [
+            (9, ContestPhase::Upcoming),
+            (13, ContestPhase::Running),
+            (22, ContestPhase::Running),
+            (23, ContestPhase::Ended),
+            (32, ContestPhase::Ended),
+            (33, ContestPhase::Deactivated),
+        ];
+        for (minute, expected) in cases {
+            assert_eq!(contest_phase(&c, at(minute)), expected, "minute {minute}");
+        }
+    }
+
+    #[test]
+    fn a_paused_contest_runs_past_its_scheduled_end() {
+        // Paused at minute 18 of a contest scheduled to end at 20, still
+        // paused at 25: it runs on, and ends 2 minutes after a resume.
+        let open = contest::Model {
+            pauses: pauses(&[(18, None)]),
+            ..timeline(Some(0), Some(30))
+        };
+        for minute in [18, 20, 25, 40] {
+            assert_eq!(contest_phase(&open, at(minute)), ContestPhase::Running);
+        }
+        let resumed = contest::Model {
+            pauses: pauses(&[(18, Some(25))]),
+            ..open
+        };
+        assert_eq!(contest_phase(&resumed, at(26)), ContestPhase::Running);
+        assert_eq!(contest_phase(&resumed, at(27)), ContestPhase::Ended);
+    }
+
+    #[test]
+    fn the_end_moves_with_every_pause_and_one_still_going() {
+        let c = contest::Model {
+            pauses: pauses(&[(12, Some(15)), (18, None)]),
+            ..timeline(Some(0), Some(30))
+        };
+        assert_eq!(ends_at(&timeline(None, None), at(25)), at(20));
+        assert_eq!(ends_at(&c, at(18)), at(23));
+        assert_eq!(
+            ends_at(&c, at(25)),
+            at(30),
+            "the open pause counts until now"
+        );
     }
 
     #[test]
@@ -347,31 +506,41 @@ mod tests {
             })
         };
         let bounds = [None, Some(0), Some(10), Some(15), Some(20), Some(30)];
+        let pause_sets = [
+            pauses(&[]),
+            pauses(&[(12, Some(15))]),
+            pauses(&[(5, Some(11)), (18, None)]),
+            pauses(&[(19, Some(25)), (26, Some(28))]),
+        ];
         let mut cases = Vec::new();
         for activate in bounds {
             for deactivate in bounds {
-                for minute in [-1, 0, 9, 10, 15, 19, 20, 29, 30, 31] {
-                    cases.push((activate.map(at), deactivate.map(at), at(minute)));
+                for paused in &pause_sets {
+                    for minute in [-1, 0, 9, 10, 15, 19, 20, 22, 23, 29, 30, 31, 33, 40] {
+                        cases.push((activate.map(at), deactivate.map(at), paused, at(minute)));
+                    }
                 }
             }
         }
         let rows: Vec<String> = cases
             .iter()
             .enumerate()
-            .map(|(i, (activate, deactivate, now))| {
+            .map(|(i, (activate, deactivate, paused, now))| {
                 format!(
-                    "({i}, {}, {}, {}, {}, {})",
+                    "({i}, {}, {}, {}, {}, '{}'::jsonb, {})",
                     ts(*activate),
                     ts(Some(at(10))),
                     ts(Some(at(20))),
                     ts(*deactivate),
+                    serde_json::to_string(paused).unwrap(),
                     ts(Some(*now)),
                 )
             })
             .collect();
         let sql = format!(
             "SELECT t.i AS i, {} AS phase FROM (VALUES {}) \
-             AS t(i, activate_time, start_time, end_time, deactivate_time, now) ORDER BY t.i",
+             AS t(i, activate_time, start_time, end_time, deactivate_time, pauses, now) \
+             ORDER BY t.i",
             phase_sql("t", "t.now"),
             rows.join(", "),
         );
@@ -383,15 +552,110 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(got.len(), cases.len());
-        for (row, (activate, deactivate, now)) in got.iter().zip(&cases) {
+        for (row, (activate, deactivate, paused, now)) in got.iter().zip(&cases) {
             let phase: String = row.try_get("", "phase").unwrap();
-            let expected = phase_at(*activate, at(10), at(20), *deactivate, *now);
+            let expected = phase_at(*activate, at(10), at(20), *deactivate, paused, *now);
             assert_eq!(
                 phase,
                 phase_sql_label(expected),
-                "activate {activate:?}, deactivate {deactivate:?}, now {now}"
+                "activate {activate:?}, deactivate {deactivate:?}, pauses {paused:?}, now {now}"
             );
         }
+    }
+
+    /// The plugins' SQL contest time (`broccoli_server_sdk::contest::elapsed_ms_sql`)
+    /// and the host's (`ContestClock::elapsed_ms`) are one rule.
+    #[tokio::test]
+    async fn the_sql_contest_time_agrees_with_the_clock() {
+        use sea_orm::ConnectionTrait;
+        let (_pg, db) = crate::test_support::postgres().await;
+        let pause_sets = [
+            pauses(&[]),
+            pauses(&[(12, Some(15))]),
+            pauses(&[(5, Some(11)), (18, None)]),
+            pauses(&[(11, Some(13)), (14, Some(14)), (19, Some(25))]),
+        ];
+        let mut cases = Vec::new();
+        for paused in &pause_sets {
+            for second in (0..40 * 60).step_by(37) {
+                // Instants off the whole millisecond too.
+                let instant = at(0) + Duration::seconds(second) + Duration::microseconds(1_500);
+                cases.push((paused, instant));
+            }
+        }
+        let rows: Vec<String> = cases
+            .iter()
+            .enumerate()
+            .map(|(i, (paused, instant))| {
+                format!(
+                    "({i}, '{}'::timestamptz, '{}'::timestamptz, '{}'::jsonb, '{}'::timestamptz)",
+                    at(10).to_rfc3339(),
+                    at(20).to_rfc3339(),
+                    serde_json::to_string(paused).unwrap(),
+                    instant.to_rfc3339(),
+                )
+            })
+            .collect();
+        let sql = format!(
+            "SELECT t.i AS i, ({})::bigint AS elapsed, ({})::bigint AS end_ms, \
+                    ({})::timestamptz AS host_end \
+             FROM (VALUES {}) AS t(i, start_time, end_time, pauses, instant) ORDER BY t.i",
+            broccoli_server_sdk::contest::elapsed_ms_sql("t", "t.instant"),
+            broccoli_server_sdk::contest::end_ms_sql("t", "t.instant"),
+            end_sql("t", "t.instant"),
+            rows.join(", "),
+        );
+        let got = db
+            .query_all_raw(sea_orm::Statement::from_string(
+                sea_orm::DbBackend::Postgres,
+                sql,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(got.len(), cases.len());
+        for (row, (paused, instant)) in got.iter().zip(&cases) {
+            let elapsed: i64 = row.try_get("", "elapsed").unwrap();
+            let clock = clock_of(at(10), at(20), paused);
+            let expected = clock.elapsed_ms(instant.timestamp_millis());
+            assert_eq!(elapsed, expected, "pauses {paused:?}, at {instant}");
+            let end_ms: i64 = row.try_get("", "end_ms").unwrap();
+            let expected_end = clock.end_at_ms(instant.timestamp_millis());
+            assert_eq!(end_ms, expected_end, "end, pauses {paused:?}, at {instant}");
+            let host_end: DateTime<Utc> = row.try_get("", "host_end").unwrap();
+            assert_eq!(
+                host_end.timestamp_millis(),
+                expected_end,
+                "host end, pauses {paused:?}, at {instant}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn the_sql_contest_time_floors_every_microsecond_instant_exactly() {
+        use sea_orm::ConnectionTrait;
+        let (_pg, db) = crate::test_support::postgres().await;
+        // Millions of instants over twenty years, at microsecond steps that
+        // land on every residue of a millisecond, against the exact floor.
+        let sql = format!(
+            "SELECT COUNT(*) AS wrong FROM ( \
+               SELECT instant, '1970-01-01T00:00:00Z'::timestamptz AS start_time, \
+                      '[]'::jsonb AS pauses \
+               FROM generate_series('2020-01-01T00:00:00Z'::timestamptz, \
+                                    '2040-01-01T00:00:00Z'::timestamptz, \
+                                    interval '211 seconds 777 microseconds') instant) t \
+             WHERE ({})::bigint <> FLOOR(EXTRACT(EPOCH FROM t.instant) * 1000)",
+            broccoli_server_sdk::contest::elapsed_ms_sql("t", "t.instant"),
+        );
+        let row = db
+            .query_one_raw(sea_orm::Statement::from_string(
+                sea_orm::DbBackend::Postgres,
+                sql,
+            ))
+            .await
+            .unwrap()
+            .unwrap();
+        let wrong: i64 = row.try_get("", "wrong").unwrap();
+        assert_eq!(wrong, 0);
     }
 
     #[test]

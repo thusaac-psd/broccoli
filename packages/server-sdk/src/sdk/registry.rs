@@ -9,6 +9,20 @@ pub struct Registry {}
 
 use crate::types::SampleCheck;
 
+/// How a contest type behaves, as its plugin registers it
+/// ([`Registry::register_contest_type_with_options`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ContestTypeOptions {
+    /// The plugin decides admission of each submission of the type.
+    pub submission_admission: bool,
+    /// Everything the plugin times for the type (a penalty, a freeze, a
+    /// deadline, a stage) is on the contest clock (`contest::clock`,
+    /// `contest::elapsed_ms_sql`), so a pause moves it. The host pauses a
+    /// contest of the type only when this holds; a type that keeps wall-clock
+    /// deadlines of its own leaves it false, and its contests cannot pause.
+    pub follows_contest_clock: bool,
+}
+
 #[cfg(target_arch = "wasm32")]
 use crate::types::host_io::{
     EvaluatorHandlers, RegisterCheckerResolverInput, RegisterContestTypeInput,
@@ -23,14 +37,12 @@ impl Registry {
         submission_handler: &str,
         code_run_handler: &str,
     ) -> Result<(), SdkError> {
-        let input = RegisterContestTypeInput {
-            contest_type: contest_type.to_string(),
-            submission_handler: submission_handler.to_string(),
-            code_run_handler: code_run_handler.to_string(),
-            submission_admission: false,
-        };
-        unsafe { crate::host::raw::register_contest_type(serde_json::to_string(&input)?)? };
-        Ok(())
+        self.register_contest_type_with_options(
+            contest_type,
+            submission_handler,
+            code_run_handler,
+            ContestTypeOptions::default(),
+        )
     }
 
     pub fn register_contest_type_with_admission(
@@ -39,11 +51,31 @@ impl Registry {
         submission_handler: &str,
         code_run_handler: &str,
     ) -> Result<(), SdkError> {
+        self.register_contest_type_with_options(
+            contest_type,
+            submission_handler,
+            code_run_handler,
+            ContestTypeOptions {
+                submission_admission: true,
+                ..ContestTypeOptions::default()
+            },
+        )
+    }
+
+    /// Register a contest type with [`ContestTypeOptions`].
+    pub fn register_contest_type_with_options(
+        &self,
+        contest_type: &str,
+        submission_handler: &str,
+        code_run_handler: &str,
+        options: ContestTypeOptions,
+    ) -> Result<(), SdkError> {
         let input = RegisterContestTypeInput {
             contest_type: contest_type.to_string(),
             submission_handler: submission_handler.to_string(),
             code_run_handler: code_run_handler.to_string(),
-            submission_admission: true,
+            submission_admission: options.submission_admission,
+            follows_contest_clock: options.follows_contest_clock,
         };
         unsafe { crate::host::raw::register_contest_type(serde_json::to_string(&input)?)? };
         Ok(())
@@ -159,6 +191,16 @@ impl Registry {
         contest_type: &str,
         submission_handler: &str,
         code_run_handler: &str,
+    ) -> Result<(), SdkError> {
+        self.register_contest_type(contest_type, submission_handler, code_run_handler)
+    }
+
+    pub fn register_contest_type_with_options(
+        &self,
+        contest_type: &str,
+        submission_handler: &str,
+        code_run_handler: &str,
+        _options: ContestTypeOptions,
     ) -> Result<(), SdkError> {
         self.register_contest_type(contest_type, submission_handler, code_run_handler)
     }

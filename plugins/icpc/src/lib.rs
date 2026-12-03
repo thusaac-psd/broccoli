@@ -79,18 +79,21 @@ pub(crate) fn standings_restriction(
 /// `SubmissionLifecycle::result_may_change`). Submissions still being judged
 /// are read too: they are no try yet, but a board counts them as pending
 /// and a first solve waits for them
-/// (`StandingsSubmission::awaits_result`).
+/// (`StandingsSubmission::awaits_result`). Each submission's instant is read
+/// raw, in epoch ms, and placed on the contest's clock in Rust
+/// (`ContestClock::elapsed_ms`), so the query costs the same however often
+/// the contest paused.
 #[cfg(any(target_arch = "wasm32", test))]
 fn board_submissions_sql(contest_id_placeholder: &str, user_filter: &str) -> String {
     format!(
         "SELECT s.id AS submission_id, s.user_id, s.problem_id, \
                 s.status::text AS status, s.verdict::text AS verdict, \
-                EXTRACT(EPOCH FROM (s.created_at - c.start_time)) * 1000 AS elapsed_ms \
+                {created} AS created_ms \
          FROM submission s \
-         JOIN contest c ON c.id = s.contest_id \
          JOIN contest_problem cp ON cp.contest_id = s.contest_id \
           AND cp.problem_id = s.problem_id \
          WHERE s.contest_id = {contest_id_placeholder}{user_filter}",
+        created = broccoli_server_sdk::contest::instant_ms_sql("s.created_at"),
     )
 }
 
@@ -809,6 +812,16 @@ mod sql_tests {
         );
     }
 
+    #[test]
+    fn the_board_query_reads_raw_instants_and_no_pauses() {
+        // The board places each instant on the contest's clock in Rust, so
+        // the query costs the same after a pause as before one.
+        let sql = board_submissions_sql("$1", "");
+        assert!(sql.contains("AS created_ms"), "{sql}");
+        assert!(!sql.contains("pauses"), "{sql}");
+        assert!(!sql.contains("JOIN contest c"), "{sql}");
+    }
+
     /// The board reads submissions still being judged as well as those with
     /// a result: a board counts them as pending, and a first solve waits
     /// for them.
@@ -863,10 +876,15 @@ use crate::standings::{
 #[plugin_fn]
 pub fn init() -> FnResult<String> {
     let host = Host::new();
-    host.registry.register_contest_type(
+    // Penalty, the freeze and the reveal are all on the contest clock.
+    host.registry.register_contest_type_with_options(
         "icpc",
         "handle_icpc_submission",
         "handle_icpc_code_run",
+        broccoli_server_sdk::ContestTypeOptions {
+            follows_contest_clock: true,
+            ..Default::default()
+        },
     )?;
     host.log.info("ICPC contest plugin registered")?;
     Ok("ok".into())
@@ -896,6 +914,22 @@ struct SubmissionFreezeRow {
     duration_ms: Option<f64>,
     now_elapsed_ms: Option<f64>,
     submission_elapsed_ms: Option<f64>,
+}
+
+/// The columns of [`SubmissionFreezeRow`]: elapsed times on the contest's
+/// clock, so a pause moves them as it moves the board's.
+#[cfg(any(target_arch = "wasm32", test))]
+fn submission_freeze_columns() -> String {
+    use broccoli_server_sdk::contest::elapsed_ms_sql;
+    format!(
+        // raw-contest-time: the freeze window's fixed key in the reveal record, which a pause must not move; the cut itself reads the clock.
+        "EXTRACT(EPOCH FROM c.start_time) * 1000 AS start_epoch_ms, \
+         EXTRACT(EPOCH FROM (c.end_time - c.start_time)) * 1000 AS duration_ms, \
+         {} AS now_elapsed_ms, \
+         {} AS submission_elapsed_ms",
+        elapsed_ms_sql("c", "NOW()"),
+        elapsed_ms_sql("c", "s.created_at"),
+    )
 }
 
 /// What a team does not see of its own submission while the contest runs
@@ -941,10 +975,7 @@ fn decide_visibility_decisions(
         host,
         req,
         "icpc",
-        "EXTRACT(EPOCH FROM c.start_time) * 1000 AS start_epoch_ms, \
-         EXTRACT(EPOCH FROM (c.end_time - c.start_time)) * 1000 AS duration_ms, \
-         EXTRACT(EPOCH FROM (NOW() - c.start_time)) * 1000 AS now_elapsed_ms, \
-         EXTRACT(EPOCH FROM (s.created_at - c.start_time)) * 1000 AS submission_elapsed_ms",
+        &submission_freeze_columns(),
         &hidden,
         |contest_ids| {
             let mut configs: HashMap<i32, ContestConfig> = HashMap::new();
@@ -1209,40 +1240,25 @@ pub fn api_reveal(input: String) -> FnResult<String> {
     run_api_handler(&input, handle_reveal)
 }
 
-/// A contest's clock, in ms: its start as an epoch, its length, and the time
-/// elapsed since it started. `now_elapsed_ms` is computed the same way as a
-/// submission's `elapsed_ms` (float epoch * 1000, truncated) so the freeze
-/// boundary compares like-with-like; it is non-negative in the 'during'/'after'
-/// phases.
+/// A contest's clock, in ms: its start as an epoch, its length, the contest
+/// time now (pauses taken out, as for every submission's `elapsed_ms`, so the
+/// freeze boundary compares like with like), and the clock itself.
 #[cfg(target_arch = "wasm32")]
 struct ContestTimes {
     start_epoch_ms: i64,
     duration_ms: i64,
     now_elapsed_ms: i64,
+    time: contest::ContestTime,
 }
 
 #[cfg(target_arch = "wasm32")]
 fn query_contest_times(host: &Host, contest_id: i32) -> Result<ContestTimes, ApiError> {
-    #[derive(Deserialize)]
-    struct Row {
-        start_epoch_ms: Option<f64>,
-        duration_ms: Option<f64>,
-        now_elapsed_ms: Option<f64>,
-    }
-    let mut p = Params::new();
-    let sql = format!(
-        "SELECT EXTRACT(EPOCH FROM start_time) * 1000 AS start_epoch_ms, \
-                EXTRACT(EPOCH FROM (end_time - start_time)) * 1000 AS duration_ms, \
-                EXTRACT(EPOCH FROM (NOW() - start_time)) * 1000 AS now_elapsed_ms \
-         FROM contest WHERE id = {}",
-        p.bind(contest_id)
-    );
-    let row: Option<Row> = host.db.query_one_with_args(&sql, &p.into_args())?;
-    let ms = |f: fn(&Row) -> Option<f64>| row.as_ref().and_then(f).unwrap_or(0.0) as i64;
+    let time = contest::clock(host, contest_id)?;
     Ok(ContestTimes {
-        start_epoch_ms: ms(|r| r.start_epoch_ms),
-        duration_ms: ms(|r| r.duration_ms),
-        now_elapsed_ms: ms(|r| r.now_elapsed_ms),
+        start_epoch_ms: time.clock.start_ms,
+        duration_ms: time.clock.duration_ms(),
+        now_elapsed_ms: time.now_elapsed_ms(),
+        time,
     })
 }
 
@@ -1323,12 +1339,14 @@ fn load_participants(
 }
 
 /// Every contest submission, or only `only_user`'s, including those still
-/// being judged (`board_submissions_sql`).
+/// being judged (`board_submissions_sql`), each placed on `clock`, the
+/// contest's clock read once by the caller.
 #[cfg(target_arch = "wasm32")]
 fn load_submissions(
     host: &Host,
     contest_id: i32,
     only_user: Option<i32>,
+    clock: &broccoli_server_sdk::types::ContestClock,
 ) -> Result<Vec<StandingsSubmission>, ApiError> {
     #[derive(Deserialize)]
     struct CurrentSubmission {
@@ -1337,7 +1355,7 @@ fn load_submissions(
         problem_id: i32,
         status: SubmissionLifecycle,
         verdict: Option<Verdict>,
-        elapsed_ms: Option<f64>,
+        created_ms: i64,
     }
     let mut p = Params::new();
     let contest_id_placeholder = p.bind(contest_id);
@@ -1356,7 +1374,7 @@ fn load_submissions(
             problem_id: row.problem_id,
             verdict: row.verdict,
             status: row.status.as_str().to_owned(),
-            elapsed_ms: row.elapsed_ms.unwrap_or(0.0).max(0.0) as i64,
+            elapsed_ms: clock.elapsed_ms(row.created_ms).max(0),
         })
         .collect())
 }
@@ -1406,7 +1424,7 @@ fn handle_resolver(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRes
 
     let problems = contest::problems(host, contest_id)?;
     let participants = load_participants(host, contest_id, None)?;
-    let submissions = load_submissions(host, contest_id, None)?;
+    let submissions = load_submissions(host, contest_id, None, &times.time.clock)?;
     let teams: Vec<ResolverTeam> = participants
         .iter()
         .map(|p| ResolverTeam {
@@ -1495,7 +1513,7 @@ fn handle_standings(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
     // ends, the board unfreezes for everyone. A storage read error is swallowed
     // to "not revealed": fail frozen, never accidentally unfreeze.
     let freeze_possible = config.freeze_minutes > 0 && (phase == "during" || phase == "after");
-    let (revealed, start_epoch_ms, duration_ms, now_elapsed_ms) = if freeze_possible {
+    let (revealed, time, duration_ms, now_elapsed_ms) = if freeze_possible {
         let times = query_contest_times(host, contest_id)?;
         let record = host.storage.get_one(&reveal_key(contest_id)).ok().flatten();
         let window = FreezeWindow::current(
@@ -1505,12 +1523,12 @@ fn handle_standings(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
         );
         (
             is_revealed(record.as_deref(), window),
-            times.start_epoch_ms,
+            Some(times.time),
             times.duration_ms,
             times.now_elapsed_ms,
         )
     } else {
-        (false, 0, 0, 0)
+        (false, None, 0, 0)
     };
     let fview = freeze_view(
         config.freeze_minutes_for(duration_ms),
@@ -1523,7 +1541,12 @@ fn handle_standings(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
     let freeze_start_ms = fview.freeze_start_ms;
     let frozen = fview.frozen;
     let participants = load_participants(host, contest_id, restricted_user_id)?;
-    let standings_submissions = load_submissions(host, contest_id, restricted_user_id)?;
+    // One read of the contest's clock places every submission on it.
+    let clock = match &time {
+        Some(time) => time.clock.clone(),
+        None => contest::clock(host, contest_id)?.clock,
+    };
+    let standings_submissions = load_submissions(host, contest_id, restricted_user_id, &clock)?;
     // Freeze split: rank, solved and penalty come from the submissions made
     // before the freeze only, and every team's frozen-window submissions,
     // the viewer's own too, become pending markers (`counts_as_live`). When
@@ -1621,8 +1644,9 @@ fn handle_standings(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
             "can_reveal": fview.can_reveal,
             // On an organizer's live board while contestants read a frozen
             // one: when (epoch milliseconds) their board froze.
-            "contestants_frozen_since_ms": fview.live_over_freeze.then(|| {
-                start_epoch_ms + freeze_window_start_ms(config.freeze_minutes_for(duration_ms), duration_ms)
+            // On the contest's clock: a pause before the freeze moves it.
+            "contestants_frozen_since_ms": time.filter(|_| fview.live_over_freeze).map(|time| {
+                time.wall_ms(freeze_window_start_ms(config.freeze_minutes_for(duration_ms), duration_ms))
             }),
             "penalty_minutes": config.penalty_minutes,
             "problem_labels": problem_labels,

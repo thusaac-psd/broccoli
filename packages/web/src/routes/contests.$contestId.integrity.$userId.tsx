@@ -176,7 +176,7 @@ export default function ContestantActivityPage() {
         const users = people.map((p) => p.user);
         const names = users.map((u) => u.display_name || u.username);
         const window = contest
-          ? { start: contest.start_time, end: contest.end_time }
+          ? { start: contest.start_time, end: contest.timeline.ends_at }
           : null;
         const devices = devicesOf(people.map((p) => p.devices));
         // What both used marks their rows; a failed comparison shows in its

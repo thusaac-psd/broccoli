@@ -281,6 +281,56 @@ async fn a_solve_in_the_hold_window_waits_and_cannot_be_taken() {
     assert_eq!(claim[0]["state"], Value::Null, "{claim:?}");
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pause_moves_the_end_and_the_hold_window_with_the_contest() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let c = contest(&app, "pause", 24 * 60, 0).await;
+    let [a, _] = c.problems;
+    // Scheduled to end ten minutes ago, but paused for half an hour after its
+    // start: it ends twenty minutes from now.
+    for stmt in [
+        format!(
+            "UPDATE contest SET start_time = now() - interval '2 hours', \
+               end_time = now() - interval '10 minutes' WHERE id = {}",
+            c.id
+        ),
+        format!(
+            "INSERT INTO contest_pause (contest_id, started_at, ended_at, reason) \
+             VALUES ({}, date_trunc('milliseconds', now() - interval '90 minutes'), \
+                     date_trunc('milliseconds', now() - interval '60 minutes'), '')",
+            c.id
+        ),
+    ] {
+        app.db
+            .execute_unprepared(&stmt)
+            .await
+            .expect("move the clock");
+    }
+    let (token, id) = team(&app, &c, "pause_team", "D4").await;
+    let runner = app
+        .create_user_with_permissions("pause_runner", "password", &["contest:assist"])
+        .await;
+    solve(&app, &c, &token, a).await;
+
+    let b = board(&app, &c, &runner).await;
+    assert_eq!(
+        b["counts"]["waiting"], 1,
+        "a solve after the scheduled end but before the moved one counts: {b}"
+    );
+
+    // The last thirty minutes of contest time began ten minutes ago.
+    set_config(&app, &c, true, 30).await;
+    let b = board(&app, &c, &runner).await;
+    assert_eq!(b["counts"]["held"], 1, "{b}");
+    let opens = b["hold_from"].as_f64().expect("hold_from");
+    let expected = (chrono::Utc::now() - chrono::Duration::minutes(10)).timestamp() as f64;
+    assert!(
+        (opens - expected).abs() < 120.0,
+        "the hold opens ten minutes ago, not forty: {b}"
+    );
+    assert!(balloon(&app, &c, &runner, id, a).await.is_none());
+}
+
 async fn set_config(app: &E2eTestApp, c: &Contest, enabled: bool, hold: i32) {
     let res = app
         .put_with_token(
