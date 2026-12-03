@@ -4,6 +4,7 @@ import { useFormat, useTranslation } from '@broccoli/web-sdk/i18n';
 import {
   DLQ_MANAGE,
   SUBMISSION_REJUDGE,
+  SYSTEM_ADMIN,
   SYSTEM_VIEW,
 } from '@broccoli/web-sdk/permissions';
 import {
@@ -36,7 +37,8 @@ import { PulseTiles } from '@/features/ops/components/PulseTiles';
 import { SystemErrorsPanel } from '@/features/ops/components/SystemErrorsPanel';
 import { TrendCharts } from '@/features/ops/components/TrendCharts';
 import { WorkersPanel } from '@/features/ops/components/WorkersPanel';
-import { QueueDepthList } from '@/features/system/components/QueueDepthList';
+import { LiveUpdatesSwitch } from '@/features/system/components/LiveUpdatesSwitch';
+import { QueuesTable } from '@/features/system/components/QueuesTable';
 import { ServerReadinessList } from '@/features/system/components/ServerReadinessList';
 import { useSystemOverview } from '@/features/system/hooks/useSystemOverview';
 import type { SystemOverviewResponse } from '@/features/system/types';
@@ -231,8 +233,14 @@ function Infrastructure({ data }: { data: SystemOverviewResponse }) {
   const { t } = useTranslation();
   const { user } = useAuth();
   const canManageDlq = !!user?.permissions.includes(DLQ_MANAGE);
+  const isSystemAdmin = !!user?.permissions.includes(SYSTEM_ADMIN);
   return (
     <div className="grid gap-6 lg:grid-cols-2">
+      {isSystemAdmin && (
+        <div className="lg:col-span-2">
+          <LiveUpdatesSwitch />
+        </div>
+      )}
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-base">
@@ -242,7 +250,7 @@ function Infrastructure({ data }: { data: SystemOverviewResponse }) {
           <CardDescription>{t('system.queues.description')}</CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
-          <QueueDepthList queues={data.queues} />
+          <QueuesTable />
           {data.dlq_unresolved_count > 0 && canManageDlq && (
             <Button variant="outline" size="sm" asChild>
               <Link to="/admin/dlq">{t('ops.action.openDlq')}</Link>

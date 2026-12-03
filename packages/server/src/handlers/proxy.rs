@@ -18,6 +18,9 @@ use axum::{
     },
 };
 use plugin_core::http::{PluginHttpAuth, PluginHttpRequest, PluginHttpResponse};
+use plugin_core::manifest::RouteList;
+
+use crate::services::listed_rows::{ListRequest, Listed};
 
 use crate::services::shared_reads::{self, Answer, Unserved};
 use tracing::{debug, info, instrument, warn};
@@ -104,7 +107,7 @@ async fn handle_plugin_request_impl(
     // forwarded `auth.permissions`.
     let auth_user = authenticate(&state, &headers).await?;
 
-    let (handler_name, access, shared, params) = {
+    let (handler_name, access, shared, list, params) = {
         let registry = state
             .plugins
             .get_registry()
@@ -147,6 +150,7 @@ async fn handle_plugin_request_impl(
             route_info.handler.clone(),
             route_info.access.clone(),
             route_info.shared.clone(),
+            route_info.list.clone(),
             matched_route
                 .params
                 .iter()
@@ -156,6 +160,11 @@ async fn handle_plugin_request_impl(
     };
 
     let resolved = authorize(&state, auth_user.as_ref(), &access, &params).await?;
+    // A listed route's handler computes the whole list; the host pages it.
+    let mut query = query;
+    let list = list
+        .map(|list| ListRequest::take(&mut query).map(|request| (list, request)))
+        .transpose()?;
     let mut params = params;
     let mut normalized_path = normalized_path;
     canonical_ids(&access, &resolved, &mut params, &mut normalized_path);
@@ -228,6 +237,20 @@ async fn handle_plugin_request_impl(
                         body: response.body.map(std::sync::Arc::new),
                     });
                 }
+                if list.is_some() {
+                    let (status, body) = plugin_json(&plugin_id, &handler_name, response)?;
+                    // Hashing a large board is CPU work.
+                    return tokio::task::spawn_blocking(move || Listed::new(body))
+                        .await
+                        .map_err(|e| {
+                            AppError::Internal(format!("Failed to keep a listed answer: {e}"))
+                        })?
+                        .map(|listed| Answer::listed(status.as_u16(), listed))
+                        .map_err(|e| {
+                            AppError::Internal(format!("Failed to keep a listed answer: {e}"))
+                                .into()
+                        });
+                }
                 let (status, body) = plugin_body(&plugin_id, &handler_name, response)?;
                 // Compressing and hashing a large board is CPU work.
                 tokio::task::spawn_blocking(move || Answer::shared(status.as_u16(), body))
@@ -242,6 +265,28 @@ async fn handle_plugin_request_impl(
             let body = body.map(|body| (*body).clone());
             return Err(PluginRefusal::from_route_body(&plugin_id, status, body).into());
         }
+        let answer = match (answer, &list) {
+            (Answer::Listed { status, listed }, Some((route_list, request))) => {
+                let (route_list, request) = (route_list.clone(), request.clone());
+                let (plugin, handler) = (plugin_id.clone(), handler_name.clone());
+                // Cutting, compressing and hashing a page of a large board is
+                // CPU work.
+                tokio::task::spawn_blocking(move || {
+                    listed_page(&plugin, &handler, &route_list, &request, &listed)
+                        .map(|page| Answer::shared(status, page))
+                })
+                .await
+                .map_err(|e| {
+                    AppError::Internal(format!("Failed to encode a shared answer: {e}"))
+                })??
+            }
+            // An answer kept from before the route declared or dropped its
+            // list, which lives until it is `max_age_ms` old.
+            (Answer::Listed { .. }, None) | (Answer::Shared { .. }, Some(_)) => {
+                return Err(AppError::PluginUnavailable);
+            }
+            (answer, _) => answer,
+        };
         if let Answer::Shared {
             status,
             body,
@@ -267,7 +312,7 @@ async fn handle_plugin_request_impl(
     if crate::writes(&method) && StatusCode::from_u16(response.status).is_ok_and(|s| s.is_success())
     {
         // What the plugin's shared reads show may have changed.
-        state.shared_reads.forget_plugin(&plugin_id);
+        state.shared_reads.forget(&plugin_id);
     }
     if response.per_viewer {
         return Err(AppError::PluginFailed(PluginFailure::new(
@@ -276,7 +321,45 @@ async fn handle_plugin_request_impl(
             &format!("{handler_name} answered per_viewer to a request that names its caller"),
         )));
     }
+    if let Some((route_list, request)) = &list {
+        let (status, body) = plugin_json(&plugin_id, &handler_name, response)?;
+        let (route_list, request) = (route_list.clone(), request.clone());
+        let (plugin, handler) = (plugin_id.clone(), handler_name.clone());
+        let page = tokio::task::spawn_blocking(move || {
+            let listed = Listed::new(body).map_err(|e| {
+                AppError::Internal(format!("Failed to serialize plugin response body: {e}"))
+            })?;
+            listed_page(&plugin, &handler, &route_list, &request, &listed)
+        })
+        .await
+        .map_err(|e| AppError::Internal(format!("Failed to page a listed answer: {e}")))??;
+        return Response::builder()
+            .status(status)
+            .header(CONTENT_TYPE, "application/json")
+            .body(Body::from(page))
+            .map_err(|e| AppError::Internal(format!("Failed to build plugin response: {e}")));
+    }
     plugin_answer(&plugin_id, &handler_name, response)
+}
+
+/// The page of a listed route's answer `body` that `request` asks for, as
+/// JSON text. An answer that holds no list is the plugin's failure.
+fn listed_page(
+    plugin_id: &str,
+    handler_name: &str,
+    list: &RouteList,
+    request: &ListRequest,
+    listed: &Listed,
+) -> Result<Vec<u8>, AppError> {
+    let page = request.page(list, listed).map_err(|why| {
+        AppError::PluginFailed(PluginFailure::new(
+            plugin_id,
+            "A listed plugin route answered no list",
+            &format!("{handler_name}: {why}"),
+        ))
+    })?;
+    serde_json::to_vec(&page)
+        .map_err(|e| AppError::Internal(format!("Failed to serialize plugin response body: {e}")))
 }
 
 /// The header that marks a shared read's answer as stale: its computation
@@ -464,6 +547,19 @@ fn plugin_body(
     handler_name: &str,
     response: PluginHttpResponse,
 ) -> Result<(StatusCode, Vec<u8>), AppError> {
+    let (status, body) = plugin_json(plugin_id, handler_name, response)?;
+    let body = serde_json::to_vec(&body).map_err(|e| {
+        AppError::Internal(format!("Failed to serialize plugin response body: {e}"))
+    })?;
+    Ok((status, body))
+}
+
+/// [`plugin_body`] with the body as JSON.
+fn plugin_json(
+    plugin_id: &str,
+    handler_name: &str,
+    response: PluginHttpResponse,
+) -> Result<(StatusCode, serde_json::Value), AppError> {
     let status = StatusCode::from_u16(response.status).ok();
     if status.is_some_and(|status| status.is_client_error()) {
         return Err(
@@ -481,11 +577,7 @@ fn plugin_body(
             ),
         )));
     };
-    let body =
-        serde_json::to_vec(&response.body.unwrap_or(serde_json::Value::Null)).map_err(|e| {
-            AppError::Internal(format!("Failed to serialize plugin response body: {e}"))
-        })?;
-    Ok((status, body))
+    Ok((status, response.body.unwrap_or(serde_json::Value::Null)))
 }
 
 /// Stream changed snapshots of an existing GET route. Every read goes through
@@ -851,7 +943,7 @@ mod tests {
             .await
             .unwrap();
         // A judged submission makes the board out of date for normal reads.
-        reads.forget_plugin("p");
+        reads.forget("p");
         tokio::time::advance(Duration::from_secs(5)).await;
 
         let stale = response(
@@ -908,7 +1000,7 @@ mod tests {
         read(&reads, &request, &generation, slow, || good("good"))
             .await
             .unwrap();
-        reads.forget_plugin("p");
+        reads.forget("p");
         tokio::time::advance(Duration::from_secs(1)).await;
 
         let stale = response(
@@ -946,7 +1038,7 @@ mod tests {
         read(&reads, &request, &generation, None, || good("good"))
             .await
             .unwrap();
-        reads.forget_plugin("p");
+        reads.forget("p");
 
         let spawn = |delay| {
             let (reads, request, generation) = (reads.clone(), request.clone(), generation.clone());
@@ -992,7 +1084,7 @@ mod tests {
         read(&reads, &request, &generation, None, || good("good"))
             .await
             .unwrap();
-        reads.forget_plugin("p");
+        reads.forget("p");
 
         let leader = {
             let (reads, request, generation) = (reads.clone(), request.clone(), generation.clone());
@@ -1042,7 +1134,7 @@ mod tests {
             read(&reads, &request, &generation, None, last)
                 .await
                 .unwrap();
-            reads.forget_plugin("p");
+            reads.forget("p");
             let busy = response(
                 read(&reads, &request, &generation, None, missed).await,
                 None,

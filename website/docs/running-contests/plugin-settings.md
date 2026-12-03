@@ -34,9 +34,14 @@ seconds, and one contest problem in that contest sets it to thirty seconds.
 Every problem in the contest waits sixty seconds between submissions, except
 the one contest problem with its own override, which waits thirty seconds.
 
-Turning a setting off works the same way. The most specific level whose
-on/off switch you set decides whether the feature is on, the global level
-last, no matter what a broader level says. Disabling a setting at the
+Turning a plugin off works the same way. Each level has one Plugin status
+switch per plugin, at the top of its settings form: Inherit, Enabled or
+Disabled. It applies to all of the plugin's settings there and takes effect as
+soon as you pick it, whether or not that level sets any values. The most
+specific level whose switch you set decides whether the plugin runs, no matter
+what a broader level says. The global level comes last: in the plugin's own
+settings, Default for problems and contests is Enabled or Disabled, and a
+plugin left Disabled there runs only where a level switches it on. Disabling a plugin at the
 contest level turns it off for that whole contest even if the problem level
 leaves it on, and its values then fall back to the global ones.
 
@@ -44,6 +49,9 @@ For every field you leave unset, the form shows the value the plugin will
 actually use and the level it comes from, global values included. The server
 works this out by the same rule the plugin reads its settings by, so what the
 form shows is what judging uses.
+
+A problem's editor lists the same for every setting the problem reads, under
+Plugin settings, and Edit settings there opens the form.
 
 The form shows only the levels you may read. A contest manager without
 plugin manage does not see the global level, and one without problem edit

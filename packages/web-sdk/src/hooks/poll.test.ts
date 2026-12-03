@@ -2,7 +2,12 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { RequestError } from '../api/errors.ts';
-import { nextPollDelay, POLL_BACKOFF_MAX_MS, pollInterval } from './poll.ts';
+import {
+  nextPollDelay,
+  POLL_BACKOFF_MAX_MS,
+  POLL_SPREAD,
+  pollInterval,
+} from './poll.ts';
 
 interface Data {
   done: boolean;
@@ -10,6 +15,7 @@ interface Data {
 
 const every = pollInterval<Data>((data) => (data?.done ? false : 1_000), {
   random: () => 1,
+  spread: 0,
 });
 
 function polled(
@@ -64,7 +70,7 @@ test('each failing poll in a row doubles the wait, and a success resets it', () 
 });
 
 test('a slow poll is never made faster by failing', () => {
-  const slow = pollInterval<Data>(60_000);
+  const slow = pollInterval<Data>(60_000, { spread: 0 });
   assert.equal(
     slow(
       polled({
@@ -202,5 +208,50 @@ test("a failing poll waits at least the server's Retry-After, spread across seat
   assert.equal(
     nextPollDelay(1_000, 20, { random: () => 1, error: busy }),
     POLL_BACKOFF_MAX_MS,
+  );
+});
+
+test('a succeeding poll comes early by up to the spread, drawn once per answer', () => {
+  const draws = [1, 0, 0.5];
+  const spread = pollInterval<Data>(10_000, {
+    random: () => draws.shift() ?? 0.5,
+    spread: 0.1,
+  });
+  const query = polled({ data: { done: false }, dataUpdateCount: 1 });
+  assert.equal(spread(query), 9_000);
+  // Asked again for the same answer, it keeps its wait.
+  assert.equal(spread(query), 9_000);
+  query.state.dataUpdateCount += 1;
+  assert.equal(spread(query), 10_000);
+  query.state.dataUpdateCount += 1;
+  assert.equal(spread(query), 9_500);
+});
+
+test('a spread poll is never later than its pace, nor past what a timer holds', () => {
+  // A pace that names a deadline (a contest's start) is never missed.
+  const late = pollInterval<Data>(60_000, { random: () => 0, spread: 0.1 });
+  assert.equal(
+    late(polled({ data: { done: false }, dataUpdateCount: 1 })),
+    60_000,
+  );
+  // A browser fires a longer timer at once.
+  const far = pollInterval<Data>(3_000_000_000, { random: () => 0 });
+  assert.equal(
+    far(polled({ data: { done: false }, dataUpdateCount: 1 })),
+    2 ** 31 - 1,
+  );
+});
+
+test('every poll spreads by default, and a stopped one stays stopped', () => {
+  const spread = pollInterval<Data>((data) => (data?.done ? false : 10_000), {
+    random: () => 1,
+  });
+  assert.equal(
+    spread(polled({ data: { done: false }, dataUpdateCount: 1 })),
+    10_000 * (1 - POLL_SPREAD),
+  );
+  assert.equal(
+    spread(polled({ data: { done: true }, dataUpdateCount: 1 })),
+    false,
   );
 });

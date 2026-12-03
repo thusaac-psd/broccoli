@@ -9,7 +9,8 @@ use sea_orm::*;
 use tracing::instrument;
 
 // visibility-bypass-audited: `add_participant`/`remove_participant`/
-// `bulk_add_participants` require perm::CONTEST_MANAGE, pinned by
+// `bulk_add_participants`/`set_participant_seat`/`assign_seats` require
+// perm::CONTEST_MANAGE, pinned by
 // `contestant_cannot_add_participant`, `contestant_cannot_remove_participant`,
 // and `contestant_cannot_bulk_add_participants`. `register_for_contest`/
 // `unregister_from_contest` are self-service writes on the caller's own
@@ -92,6 +93,8 @@ pub async fn add_participant(
         contest_id: Set(contest_id),
         user_id: Set(payload.user_id),
         registered_at: Set(now),
+        room: Set(None),
+        seat: Set(None),
         ..Default::default()
     };
 
@@ -115,7 +118,7 @@ pub async fn add_participant(
     tag = "Contest Participants",
     operation_id = "listParticipants",
     summary = "List participants of a contest",
-    description = "Returns all participants in the contest, ordered by registration time. Requires `contest:manage` permission if `show_participants_list` is false.",
+    description = "Returns all participants in the contest, ordered by registration time. Requires `contest:manage` permission if `show_participants_list` is false. Each participant's `room` and `seat` are shown only to a viewer with `contest:manage`.",
     params(("id" = i32, Path, description = "Contest ID")),
     responses(
         (status = 200, description = "List of participants", body = Vec<ContestParticipantResponse>),
@@ -143,7 +146,8 @@ pub async fn list_participants(
         return Err(AppError::NotFound("Contest not found".into()));
     }
 
-    if !contest_model.show_participants_list && !auth_user.has_permission(perm::CONTEST_MANAGE) {
+    let manager = auth_user.has_permission(perm::CONTEST_MANAGE);
+    if !contest_model.show_participants_list && !manager {
         return Err(AppError::PermissionDenied);
     }
 
@@ -156,10 +160,16 @@ pub async fn list_participants(
 
     let items = rows
         .into_iter()
-        .map(|(cu, usr)| ContestParticipantResponse {
-            // Start offsets are for organizers only.
-            start_offset_seconds: None,
-            ..participant_response(cu, usr.as_ref())
+        .map(|(cu, usr)| {
+            let full = participant_response(cu, usr.as_ref());
+            ContestParticipantResponse {
+                // Start offsets are for organizers only (`list_roster`).
+                start_offset_seconds: None,
+                // Where a contestant sits is for the staff running the venue.
+                room: full.room.filter(|_| manager),
+                seat: full.seat.filter(|_| manager),
+                ..full
+            }
         })
         .collect();
 
@@ -238,6 +248,8 @@ pub async fn register_for_contest(
         contest_id: Set(contest_id),
         user_id: Set(auth_user.user_id),
         registered_at: Set(now),
+        room: Set(None),
+        seat: Set(None),
         ..Default::default()
     };
 
@@ -479,6 +491,133 @@ pub async fn bulk_add_participants(
     })))
 }
 
+#[utoipa::path(
+    put,
+    path = "/{user_id}/seat",
+    tag = "Contest Participants",
+    operation_id = "setParticipantSeat",
+    summary = "Set where a participant sits",
+    description = "Sets an enrolled participant's room and seat at an onsite contest. A blank or missing field clears it. Requires `contest:manage` permission.",
+    params(
+        ("id" = i32, Path, description = "Contest ID"),
+        ("user_id" = i32, Path, description = "User ID"),
+    ),
+    request_body = SetParticipantSeatRequest,
+    responses(
+        (status = 200, description = "Seat set", body = ContestParticipantResponse),
+        (status = 400, description = "Validation error (VALIDATION_ERROR)", body = ErrorBody),
+        (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
+        (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
+        (status = 404, description = "Participant not found (NOT_FOUND)", body = ErrorBody),
+    ),
+    security(("jwt" = [])),
+)]
+#[instrument(skip(state, auth_user, payload), fields(contest_id, user_id))]
+pub async fn set_participant_seat(
+    auth_user: AuthUser,
+    State(state): State<AppState>,
+    AppPath((contest_id, user_id)): AppPath<(i32, i32)>,
+    AppJson(payload): AppJson<SetParticipantSeatRequest>,
+) -> Result<Json<ContestParticipantResponse>, AppError> {
+    auth_user.require_permission(perm::CONTEST_MANAGE)?;
+    let room = normalize_seat_field(payload.room.as_deref(), "room")?;
+    let seat = normalize_seat_field(payload.seat.as_deref(), "seat")?;
+    find_contest(&state.db, contest_id).await?;
+
+    let (cu, usr) = contest_user::Entity::find_by_id((contest_id, user_id))
+        .find_also_related(user::Entity)
+        .one(&state.db)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Participant not found".into()))?;
+    let mut active: contest_user::ActiveModel = cu.into();
+    active.room = Set(room);
+    active.seat = Set(seat);
+    let cu = active.update(&state.db).await?;
+
+    Ok(Json(participant_response(cu, usr.as_ref())))
+}
+
+#[utoipa::path(
+    put,
+    path = "/seats",
+    tag = "Contest Participants",
+    operation_id = "assignSeats",
+    summary = "Seat a contest's participants from a seat plan",
+    description = "Sets the room and seat of each enrolled participant a seat plan names, by username, up to 10,000 per request (a whole roster), in one statement. A blank or missing field clears it; participants the plan does not name keep theirs. Usernames that are not enrolled are reported in `not_enrolled`, in request order, and change nothing. Requires `contest:manage` permission.",
+    params(("id" = i32, Path, description = "Contest ID")),
+    request_body = AssignSeatsRequest,
+    responses(
+        (status = 200, description = "Seats assigned", body = AssignSeatsResponse),
+        (status = 400, description = "Validation error (VALIDATION_ERROR)", body = ErrorBody),
+        (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
+        (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
+        (status = 404, description = "Contest not found (NOT_FOUND)", body = ErrorBody),
+    ),
+    security(("jwt" = [])),
+)]
+#[instrument(skip(state, auth_user, payload), fields(contest_id))]
+pub async fn assign_seats(
+    auth_user: AuthUser,
+    State(state): State<AppState>,
+    AppPath(contest_id): AppPath<i32>,
+    AppJson(payload): AppJson<AssignSeatsRequest>,
+) -> Result<Json<AssignSeatsResponse>, AppError> {
+    auth_user.require_permission(perm::CONTEST_MANAGE)?;
+    let rows = validate_assign_seats(&payload)?;
+    find_contest(&state.db, contest_id).await?;
+
+    let plan = serde_json::Value::Array(
+        rows.iter()
+            .map(|row| {
+                serde_json::json!({
+                    "key": user::username_key(&row.username),
+                    "room": row.room,
+                    "seat": row.seat,
+                })
+            })
+            .collect(),
+    );
+    // One statement seats the whole plan: each row's username resolves to an
+    // active account enrolled in this contest, and what it names is returned.
+    let seated: std::collections::HashSet<String> = state
+        .db
+        .query_all_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            format!(
+                "UPDATE contest_user cu SET room = p.room, seat = p.seat \
+                 FROM jsonb_to_recordset($2::jsonb) AS p(key text, room text, seat text) \
+                 JOIN \"user\" u ON {} = p.key AND u.deleted_at IS NULL \
+                 WHERE cu.contest_id = $1 AND cu.user_id = u.id \
+                 RETURNING p.key",
+                user::username_key_sql("u.username"),
+            ),
+            [contest_id.into(), plan.into()],
+        ))
+        .await?
+        .iter()
+        .map(|row| row.try_get::<String>("", "key"))
+        .collect::<Result<_, _>>()?;
+
+    let not_enrolled: Vec<String> = rows
+        .iter()
+        .filter(|row| !seated.contains(&user::username_key(&row.username)))
+        .map(|row| row.username.clone())
+        .collect();
+
+    tracing::info!(
+        contest_id,
+        updated = seated.len(),
+        not_enrolled = not_enrolled.len(),
+        user_id = auth_user.user_id,
+        "Assigned seats"
+    );
+
+    Ok(Json(AssignSeatsResponse {
+        updated: seated.len(),
+        not_enrolled,
+    }))
+}
+
 fn participant_response(
     cu: contest_user::Model,
     usr: Option<&user::Model>,
@@ -491,6 +630,8 @@ fn participant_response(
         is_deleted: usr.is_some_and(|u| u.deleted_at.is_some()),
         registered_at: cu.registered_at,
         start_offset_seconds: Some(cu.start_offset_seconds),
+        room: cu.room,
+        seat: cu.seat,
     }
 }
 
@@ -500,7 +641,7 @@ fn participant_response(
     tag = "Contest Participants",
     operation_id = "listContestRoster",
     summary = "List a page of a contest's participants",
-    description = "A page of the contest's participants with their start offsets, for organizers. Searches the username and the display name; sorts by `registered_at` (the default), `username` or `start_offset_seconds`. Requires `contest:manage`.",
+    description = "A page of the contest's participants with their start offsets and seats, for organizers. Searches the username, the display name, the room and the seat; sorts by `registered_at` (the default), `username` or `start_offset_seconds`. Requires `contest:manage`.",
     params(("id" = i32, Path, description = "Contest ID"), ContestRosterQuery),
     responses(
         (status = 200, description = "A page of participants", body = ContestRosterResponse),
@@ -542,6 +683,20 @@ pub async fn list_roster(
                         Expr::expr(Func::lower(Expr::col((
                             user::Entity,
                             user::Column::DisplayName,
+                        ))))
+                        .like(LikeExpr::new(pattern.clone()).escape('\\')),
+                    )
+                    .add(
+                        Expr::expr(Func::lower(Expr::col((
+                            contest_user::Entity,
+                            contest_user::Column::Room,
+                        ))))
+                        .like(LikeExpr::new(pattern.clone()).escape('\\')),
+                    )
+                    .add(
+                        Expr::expr(Func::lower(Expr::col((
+                            contest_user::Entity,
+                            contest_user::Column::Seat,
                         ))))
                         .like(LikeExpr::new(pattern).escape('\\')),
                     ),
@@ -674,6 +829,8 @@ pub async fn set_start_offset(
     };
     txn.commit().await?;
     if before != offset {
+        // Open pages read the contest again: its end may have moved.
+        state.live.contest_changed(contest_id);
         tracing::info!(
             contest_id,
             user_id,

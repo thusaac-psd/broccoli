@@ -124,6 +124,7 @@ const ADMIN_PERMISSIONS = [
   'contest:create',
   'contest:delete',
   'contest:manage',
+  'contest:review_activity',
   'dlq:manage',
   'plugin:manage',
   'problem:create',
@@ -344,6 +345,205 @@ type Handler = (
 /** One mocked API call: its method, its path pattern (after `/api/v1`), its answer. */
 export type MockRoute = [string, RegExp, Handler];
 
+// The contest's activity review: two contestants who shared an address, one
+// of them also signed in from two places at once.
+const ACTIVITY_PEOPLE = [
+  {
+    id: 2,
+    username: 'alice',
+    display_name: 'Alice',
+    is_deleted: false,
+    is_participant: true,
+  },
+  {
+    id: 3,
+    username: 'bob',
+    display_name: 'Bob',
+    is_deleted: false,
+    is_participant: true,
+  },
+];
+
+const ACTIVITY_FLAGS = [
+  {
+    kind: 'concurrent_addresses',
+    addresses: ['10.0.0.5', '198.51.100.7'],
+    from: at(-50),
+    to: at(-40),
+  },
+  { kind: 'shared_address', address: '10.0.0.5', others: [3] },
+];
+
+/**
+ * One page of `items` as a paged list endpoint answers it, from the request's
+ * `page` and `per_page`.
+ */
+export function pageOf<T>(items: readonly T[], url: URL, perPage = 25) {
+  const per_page = Number(url.searchParams.get('per_page') ?? perPage);
+  const page = Number(url.searchParams.get('page') ?? 1);
+  const total = items.length;
+  return {
+    data: items.slice((page - 1) * per_page, page * per_page),
+    pagination: {
+      page,
+      per_page,
+      total,
+      total_pages: Math.max(1, Math.ceil(total / per_page)),
+    },
+  };
+}
+
+const ACTIVITY_TIMELINE = [
+  {
+    type: 'event',
+    user_id: 2,
+    id: 1,
+    kind: 'signed_in',
+    session_id: 1,
+    via: 'password',
+    client_addr: '10.0.0.5',
+    user_agent:
+      'Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0',
+    at: at(-70),
+  },
+  {
+    type: 'event',
+    user_id: 2,
+    id: 2,
+    kind: 'signed_in',
+    session_id: 2,
+    via: 'device',
+    client_addr: '198.51.100.7',
+    user_agent: 'broccoli-cli/0.1.0',
+    at: at(-50),
+  },
+  {
+    type: 'submission',
+    user_id: 2,
+    id: 1,
+    problem_id: 1,
+    problem_label: 'A',
+    problem_title: 'Apples',
+    language: 'cpp',
+    status: 'Judged',
+    verdict: 'Accepted',
+    score: null,
+    client_addr: '198.51.100.7',
+    session_id: 2,
+    at: at(-45),
+  },
+  {
+    type: 'question',
+    user_id: 2,
+    id: 1,
+    excerpt: 'Is n at least 1?',
+    at: at(-30),
+  },
+];
+
+const ACTIVITY_ROUTES: MockRoute[] = [
+  [
+    'GET',
+    /^\/contests\/1\/activity$/,
+    () => ({
+      contest_id: 1,
+      window_from: at(-180),
+      window_to: at(180),
+      participant_count: 2,
+      flagged_count: 1,
+      flag_counts: {
+        concurrent_addresses: 1,
+        shared_address: 1,
+        failed_sign_ins: 0,
+        session_revoked: 0,
+      },
+      shared_address_count: 1,
+      shared_network_count: 0,
+      small_group_max: 4,
+    }),
+  ],
+  [
+    'GET',
+    /^\/contests\/1\/activity\/flagged$/,
+    (url) => ({
+      ...pageOf([{ user_id: 2, flags: ACTIVITY_FLAGS }], url),
+      people: ACTIVITY_PEOPLE,
+    }),
+  ],
+  [
+    'GET',
+    /^\/contests\/1\/activity\/addresses$/,
+    (url) => ({
+      ...pageOf(
+        url.searchParams.get('networks') === 'true'
+          ? []
+          : [
+              {
+                address: '10.0.0.5',
+                user_ids: [2, 3],
+                user_count: 2,
+                shared_network: false,
+              },
+            ],
+        url,
+      ),
+      people: ACTIVITY_PEOPLE,
+    }),
+  ],
+  ['GET', /^\/contests\/1\/activity\/search$/, () => ACTIVITY_PEOPLE],
+  [
+    'GET',
+    /^\/contests\/1\/activity\/timeline$/,
+    (url) => ({
+      ...pageOf(ACTIVITY_TIMELINE, url, 100),
+      previous_at: null,
+      focus_index: null,
+    }),
+  ],
+  [
+    'GET',
+    /^\/contests\/1\/activity\/overlap$/,
+    () => ({ addresses: ['10.0.0.5'], solves: [] }),
+  ],
+  [
+    'GET',
+    /^\/contests\/1\/activity\/2$/,
+    () => ({
+      contest_id: 1,
+      user: ACTIVITY_PEOPLE[0],
+      window_from: at(-180),
+      window_to: at(180),
+      flags: ACTIVITY_FLAGS,
+      people: [ACTIVITY_PEOPLE[1]],
+      devices: [
+        {
+          number: 1,
+          session_id: 1,
+          via: 'password',
+          user_agent:
+            'Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0',
+          signed_in_at: at(-70),
+          ended_at: null,
+          ended_how: null,
+          addresses: ['10.0.0.5'],
+          submissions: 0,
+        },
+        {
+          number: 2,
+          session_id: 2,
+          via: 'device',
+          user_agent: 'broccoli-cli/0.1.0',
+          signed_in_at: at(-50),
+          ended_at: null,
+          ended_how: null,
+          addresses: ['198.51.100.7'],
+          submissions: 1,
+        },
+      ],
+    }),
+  ],
+];
+
 /**
  * The mock routes plugin `id` answers its own API calls with, from its
  * `frontend/e2e/routes.ts` (`export const ROUTES: MockRoute[]`), if it has
@@ -386,46 +586,53 @@ function retyped(body: unknown, contestType: string): unknown {
 }
 
 /** Answers for the plugins of this repository that the browser suite serves. */
+/** The live workers `GET /admin/system/workers` pages. */
+export const SYSTEM_WORKERS = [
+  // A live worker that lacks a platform tool: the fleet takes no work.
+  {
+    id: 'lab-pc-07',
+    started_at: '2025-10-01T14:00:00Z',
+    last_seen: '2025-10-01T14:30:00Z',
+    seconds_since_last_seen: 1,
+    in_flight: 0,
+    max_concurrency: 1,
+    fairness_mode: 'pinned',
+    sandbox_backend: 'isolate',
+    version: '0.1.0',
+    hostname: 'lab-pc-07',
+    ip_addresses: ['192.168.1.17'],
+    os: 'linux',
+    arch: 'x86_64',
+    cpu_count: 8,
+    pid: 4242,
+    missing_platform_tools: ['broccoli-compare'],
+    accepting_work: false,
+  },
+];
+
+/** The message queue streams `GET /admin/system/queues` pages. */
+export const SYSTEM_QUEUES = [
+  {
+    name: 'operation_tasks',
+    depth: 0,
+    breakdown: { unread: 0, pending: 0 },
+  },
+  {
+    name: 'operation_tasks:reply:server-8f3a2c1d9e7b4a6f',
+    depth: 0,
+    breakdown: { unread: 0, pending: 0 },
+  },
+];
+
 /** What `GET /admin/system/overview` answers. */
 export const SYSTEM_OVERVIEW = {
   queue_state: 'reachable',
+  workers_live: 1,
+  workers_accepting: 0,
+  in_flight: 0,
   workers_stale: false,
   incompatible_workers: [],
-  // A live worker that lacks a platform tool: the fleet takes no work.
-  workers: [
-    {
-      id: 'lab-pc-07',
-      started_at: '2025-10-01T14:00:00Z',
-      last_seen: '2025-10-01T14:30:00Z',
-      seconds_since_last_seen: 1,
-      in_flight: 0,
-      max_concurrency: 1,
-      fairness_mode: 'pinned',
-      sandbox_backend: 'isolate',
-      version: '0.1.0',
-      hostname: 'lab-pc-07',
-      ip_addresses: ['192.168.1.17'],
-      os: 'linux',
-      arch: 'x86_64',
-      cpu_count: 8,
-      pid: 4242,
-      missing_platform_tools: ['broccoli-compare'],
-      accepting_work: false,
-    },
-  ],
   intake: 'none_accepting',
-  queues: [
-    {
-      name: 'operation_tasks',
-      depth: 0,
-      breakdown: { unread: 0, pending: 0 },
-    },
-    {
-      name: 'operation_tasks:reply:server-8f3a2c1d9e7b4a6f',
-      depth: 0,
-      breakdown: { unread: 0, pending: 0 },
-    },
-  ],
   servers: [{ server_id: 'server-8f3a2c1d9e7b4a6f', ready: true, missing: [] }],
   servers_mixed: false,
   submissions_in_progress: 0,
@@ -456,9 +663,69 @@ export const SYSTEM_OVERVIEW = {
   alerts: [{ kind: 'none_accepting', severity: 'critical' }],
 };
 
+/**
+ * A page of `rows` as the system lists answer it: the rows whose `fields`
+ * contain `?search` (ignoring case), `?page` of `?per_page` at a time.
+ */
+export function systemPage<T extends Record<string, unknown>>(
+  url: URL,
+  rows: readonly T[],
+  fields: (keyof T)[],
+): { rows: T[]; pagination: Record<string, number> } {
+  const page = Math.max(1, Number(url.searchParams.get('page') ?? 1));
+  const perPage = Number(url.searchParams.get('per_page') ?? 20);
+  const search = (url.searchParams.get('search') ?? '').toLowerCase();
+  const found = rows.filter((row) =>
+    fields.some((field) =>
+      JSON.stringify(row[field] ?? '')
+        .toLowerCase()
+        .includes(search),
+    ),
+  );
+  return {
+    rows: found.slice((page - 1) * perPage, page * perPage),
+    pagination: {
+      page,
+      per_page: perPage,
+      total: found.length,
+      total_pages: Math.ceil(found.length / perPage),
+    },
+  };
+}
+
+/** `GET /admin/system/workers` answering a page of `workers`. */
+export function workersReply(url: URL, workers = SYSTEM_WORKERS) {
+  const { rows, pagination } = systemPage(url, workers, [
+    'id',
+    'hostname',
+    'ip_addresses',
+    'version',
+  ]);
+  return {
+    queue_state: 'reachable',
+    workers: rows,
+    pagination,
+    workers_stale: false,
+    incompatible_workers: [],
+  };
+}
+
 /** `METHOD path-pattern` to the body answered. */
 const ROUTES: [string, RegExp, Handler][] = [
   ['GET', /^\/i18n\/locales$/, () => ['en', 'zh-CN']],
+  // No scope has switched a plugin on or off unless a test says so.
+  [
+    'GET',
+    /^\/admin\/plugins\/[\w-]+\/enablement$|\/enablement\/[\w-]+$/,
+    (url) => {
+      const parts = url.pathname.split('/');
+      const at = parts.indexOf('enablement');
+      return {
+        plugin_id: parts[at + 1] ?? parts[at - 1],
+        enabled: null,
+      };
+    },
+  ],
   [
     'GET',
     /^\/i18n\/translations\/([\w-]+)$/,
@@ -539,6 +806,7 @@ const ROUTES: [string, RegExp, Handler][] = [
   ],
   ['GET', /^\/contests\/1\/submissions$/, () => cursorPage(SUBMISSIONS)],
   ['GET', /^\/contests\/\d+\/clarifications$/, () => ({ data: [] })],
+  ...ACTIVITY_ROUTES,
   [
     'GET',
     /^\/contests\/\d+\/readiness$/,
@@ -579,6 +847,15 @@ const ROUTES: [string, RegExp, Handler][] = [
     }),
   ],
   ['GET', /^\/admin\/system\/overview$/, () => SYSTEM_OVERVIEW],
+  ['GET', /^\/admin\/system\/workers$/, (url) => workersReply(url)],
+  [
+    'GET',
+    /^\/admin\/system\/queues$/,
+    (url) => {
+      const { rows, pagination } = systemPage(url, SYSTEM_QUEUES, ['name']);
+      return { queues: rows, pagination };
+    },
+  ],
   [
     'GET',
     /^\/admin\/system\/client-issues$/,
@@ -601,7 +878,7 @@ const ROUTES: [string, RegExp, Handler][] = [
     'GET',
     /^\/admin\/system\/fleet$/,
     () => ({
-      entries: SYSTEM_OVERVIEW.workers.map((live) => ({
+      entries: SYSTEM_WORKERS.map((live) => ({
         id: live.id,
         state: 'refusing',
         hostname: live.hostname,
@@ -627,19 +904,55 @@ const ROUTES: [string, RegExp, Handler][] = [
     /^\/admin\/plugins\/upload$/,
     () => ({ enabled: true, max_archive_bytes: 268435456 }),
   ],
+  ['GET', /^\/roles$/, () => ['admin', 'contestant', 'problem_setter']],
   [
     'GET',
     /^\/users$/,
-    () =>
-      Object.values(USERS).map(({ id, username, display_name, roles }) => ({
-        id,
-        username,
-        display_name,
-        roles,
-        // Alice came from a bundle without her password.
-        has_password: id !== USERS.contestant.id,
-        created_at: at(-48 * 60),
-      })),
+    (url) => {
+      const search = url.searchParams.get('search')?.toLowerCase() ?? '';
+      const role = url.searchParams.get('role');
+      const named = url.searchParams.get('usernames')?.toLowerCase().split(',');
+      const rows = Object.values(USERS)
+        .filter(
+          (u) =>
+            (!search ||
+              u.username.toLowerCase().includes(search) ||
+              u.display_name.toLowerCase().includes(search)) &&
+            (!role || u.roles.includes(role)) &&
+            (!named || named.includes(u.username.toLowerCase())),
+        )
+        .map(({ id, username, display_name, roles }) => ({
+          id,
+          username,
+          display_name,
+          roles,
+          // Alice came from a bundle without her password.
+          has_password: id !== USERS.contestant.id,
+          created_at: at(-48 * 60),
+        }));
+      return numberedPage(rows);
+    },
+  ],
+  [
+    'GET',
+    /^\/users\/lookup$/,
+    (url) => {
+      const search = (url.searchParams.get('search') ?? '')
+        .toLowerCase()
+        .replace(/^#/, '');
+      return Object.values(USERS)
+        .filter(
+          (u) =>
+            u.username.toLowerCase().includes(search) ||
+            u.display_name.toLowerCase().includes(search) ||
+            String(u.id) === search,
+        )
+        .map(({ id, username, display_name }) => ({
+          id,
+          username,
+          display_name,
+        }));
+    },
   ],
   [
     'GET',
@@ -751,7 +1064,16 @@ export async function mockApi(
       }
       return route.fulfill({
         headers,
-        json: { token: 'e2e', ...USERS[viewer] },
+        json: { token: 'e2e', expires_in: 300, ...USERS[viewer] },
+      });
+    }
+    if (request.method() === 'GET' && /^\/contests\/\d+\/events$/.test(path)) {
+      // Live updates are off by default: the stream is refused for as long
+      // as a server that has them off asks.
+      return route.fulfill({
+        status: 503,
+        headers: { ...headers, 'retry-after': '600' },
+        json: { code: 'LIVE_UPDATES_OFF', message: 'Live updates are off' },
       });
     }
     if (request.method() === 'GET' && path === '/auth/registration') {

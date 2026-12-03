@@ -52,6 +52,7 @@ fn standings_show_global_slot_competition_and_unfinished_judgements() {
     assert_eq!(response.status, 200);
     let body = response.body.unwrap();
     assert_eq!(body["phase"], "during");
+    assert_eq!(body["ranking"], "points", "the ranking it was asked for");
     assert_eq!(body["expected_problem_count"], 20);
     assert_eq!(body["solves_to_qualify"], 3);
     assert_eq!(body["advancement_slots"], 16);
@@ -282,4 +283,15 @@ fn standings_report_more_direct_qualifiers_than_places() {
             "over_capacity": 1
         })
     );
+}
+
+#[test]
+fn standings_in_an_unknown_ranking_are_refused() {
+    let host = Host::mock();
+    let mut req = request();
+    req.query.insert("ranking".into(), "time".into());
+    let refused = handle_standings(&host, &req).unwrap_err();
+    let response = refused.into_response();
+    assert_eq!(response.status, 400);
+    assert_eq!(response.body.unwrap()["code"], "UNKNOWN_RANKING");
 }

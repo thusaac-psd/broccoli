@@ -763,6 +763,16 @@ impl E2eTestApp {
             .clear();
     }
 
+    /// Resolves once the in-process server serves live updates (an admin
+    /// turned them on and its reader caught up), so a stream opened after it
+    /// hears every later change. Against an external server it returns at
+    /// once.
+    pub async fn live_updates_serving(&self) {
+        if let Some(state) = &self.state {
+            state.live.serving().await;
+        }
+    }
+
     /// Converges this server onto the fleet's plugin table now, as its
     /// periodic reconcile does: what a change another replica published does
     /// here.
@@ -1070,6 +1080,11 @@ impl E2eTestApp {
             std::time::Duration::from_secs(30),
             &server::database::app_session(&app_config.database),
         );
+        let live = server::services::live_events::LiveEvents::new(
+            Some(redis::Client::open(redis_url.as_str()).expect("redis client")),
+            server::services::live_events::stream_key(&operation_queue),
+        );
+        tokio::spawn(server::services::live_events::run(live.clone(), db.clone()));
         let plugins = ServerManager::new(
             app_config.plugin.clone(),
             server::host_funcs::context::HostFunctionSystemDeps {
@@ -1095,6 +1110,7 @@ impl E2eTestApp {
                 stored_blobs: Default::default(),
                 plugin_config_cache: plugin_config_cache.clone(),
                 judging_sessions: judging_sessions.clone(),
+                live: live.clone(),
             },
             None,
         )
@@ -1138,6 +1154,8 @@ impl E2eTestApp {
             plugin_sql,
             last_workers: Default::default(),
             shared_reads: Default::default(),
+            clarification_reads: Default::default(),
+            live,
         });
 
         let mut result_consumer_handle_opt = None;
@@ -1472,6 +1490,19 @@ impl E2eTestApp {
             .await
             .expect("Failed to send PATCH request");
         TestResponse::from_response(res).await
+    }
+
+    /// Decides whether a plugin runs at the scope of `config_path`, a config
+    /// route (`/api/v1/problems/1/config/{plugin}/{namespace}`, a contest's,
+    /// a contest problem's, or `/api/v1/admin/plugins/{plugin}/config/{namespace}`),
+    /// through that scope's enablement route, as the config holds no switch.
+    /// `None` leaves it to the scope above. Panics unless the route takes it.
+    pub async fn set_enablement(&self, config_path: &str, enabled: Option<bool>, token: &str) {
+        let path = enablement_path(config_path);
+        let res = self
+            .put_with_token(&path, &serde_json::json!({ "enabled": enabled }), token)
+            .await;
+        assert_eq!(res.status, 200, "PUT {path} failed: {}", res.text);
     }
 
     pub async fn put_with_token(&self, path: &str, body: &Value, token: &str) -> TestResponse {
@@ -2078,5 +2109,42 @@ mod tests {
         let lock_dir = dir.path().join("box-ids");
         SandboxBackend::Mock.box_ids_at(Some(&lock_dir), "/nonexistent/isolate");
         assert!(lock_dir.join("probe.lock").is_file());
+    }
+}
+
+/// The enablement route of the scope `config_path` configures a plugin at.
+fn enablement_path(config_path: &str) -> String {
+    let (scope, rest) = config_path
+        .split_once("/config/")
+        .unwrap_or_else(|| panic!("{config_path} is not a config route"));
+    if scope.starts_with("/api/v1/admin/plugins/") {
+        return format!("{scope}/enablement");
+    }
+    let plugin = rest
+        .split('/')
+        .next()
+        .filter(|plugin| !plugin.is_empty())
+        .unwrap_or_else(|| panic!("{config_path} names no plugin"));
+    format!("{scope}/enablement/{plugin}")
+}
+
+#[cfg(test)]
+mod enablement_path_tests {
+    use super::enablement_path;
+
+    #[test]
+    fn each_config_route_has_its_scope_s_enablement_route() {
+        assert_eq!(
+            enablement_path("/api/v1/problems/3/config/sample-a/limits"),
+            "/api/v1/problems/3/enablement/sample-a"
+        );
+        assert_eq!(
+            enablement_path("/api/v1/contests/2/problems/3/config/sample-b/scoring"),
+            "/api/v1/contests/2/problems/3/enablement/sample-b"
+        );
+        assert_eq!(
+            enablement_path("/api/v1/admin/plugins/sample-c/config/sample-c"),
+            "/api/v1/admin/plugins/sample-c/enablement"
+        );
     }
 }

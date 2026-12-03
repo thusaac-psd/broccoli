@@ -1,6 +1,13 @@
 import { expect, test } from '@playwright/test';
 
-import { cursorPage, mockApi, NOW, problem, submission } from './api';
+import {
+  cursorPage,
+  mockApi,
+  NOW,
+  problem,
+  submission,
+  SYSTEM_ERROR_DETAIL,
+} from './api';
 
 test('a contest submission names its author by name and username, with no ids', async ({
   page,
@@ -39,7 +46,7 @@ const CLOSED_BY_CONTEST_TYPE = {
   provides: 'contest_type',
   reason: 'disabled',
 };
-const WAITING = 'Waiting: its contest plugin alpha-rules is disabled';
+const WAITING = 'Waiting: contest plugin alpha-rules is disabled';
 
 /** A submission parked because its contest type's provider is disabled. */
 const parked = (id: number) => ({
@@ -168,7 +175,7 @@ test('a problem whose practice contest type has no provider offers no submit', a
   await page.goto('/problems/1?tab=coding');
   await expect(
     page.getByText(
-      'Submitting is unavailable while alpha-rules, the plugin that judges this problem, is disabled.',
+      'Submissions paused: contest plugin alpha-rules is disabled.',
     ),
   ).toBeVisible();
   await expect(page.getByRole('button', { name: 'Submit' })).toHaveCount(0);
@@ -294,4 +301,121 @@ test('staff see a system error once, its cause in their language and the server 
   await expect(
     page.getByText('sandbox: cgroup memory controller unavailable'),
   ).toBeVisible();
+});
+
+for (const status of ['Running', 'Judged'] as const) {
+  test(`a ${status.toLowerCase()} submission whose test case rows are withheld says so in one line`, async ({
+    page,
+  }) => {
+    await mockApi(page, 'contestant');
+    const result = {
+      ...SYSTEM_ERROR_DETAIL.result,
+      verdict: status === 'Judged' ? 'WrongAnswer' : null,
+      error_code: null,
+      error_message: null,
+      judgement_id: 9,
+      test_case_results: [],
+      test_case_pagination: null,
+    };
+    await page.route(/\/api\/v1\/submissions\/9(\?|$)/, (route) =>
+      route.fulfill({
+        json: { ...SYSTEM_ERROR_DETAIL, id: 9, status, result },
+      }),
+    );
+    await page.route(/\/api\/v1\/submissions\/9\/judgements/, (route) =>
+      route.fulfill({ json: [] }),
+    );
+    await page.goto('/submissions/9');
+    await expect(page.getByText('Per-test results hidden')).toBeVisible();
+    await expect(page.getByText('No test results available')).toHaveCount(0);
+  });
+}
+
+test('a compilation error shows its compiler output once, and no test cases', async ({
+  page,
+}) => {
+  await mockApi(page, 'admin');
+  const result = {
+    ...SYSTEM_ERROR_DETAIL.result,
+    verdict: 'CompilationError',
+    compile_output: './solution.c:1:10: fatal error: algorithm: No such file',
+    error_code: null,
+    error_message: null,
+    judgement_id: 9,
+    test_case_results: [1, 2, 3].map((n) => ({
+      id: n,
+      test_case_id: n,
+      verdict: 'Skipped',
+      score: 0,
+      time_used: null,
+      memory_used: null,
+    })),
+    test_case_pagination: { page: 1, per_page: 20, total: 3, total_pages: 1 },
+  };
+  await page.route(/\/api\/v1\/submissions\/9(\?|$)/, (route) =>
+    route.fulfill({
+      json: {
+        ...SYSTEM_ERROR_DETAIL,
+        id: 9,
+        status: 'CompilationError',
+        result,
+      },
+    }),
+  );
+  await page.route(/\/api\/v1\/submissions\/9\/judgements\/9/, (route) =>
+    route.fulfill({
+      json: {
+        test_case_results: result.test_case_results,
+        pagination: result.test_case_pagination,
+      },
+    }),
+  );
+  await page.route(/\/api\/v1\/submissions\/9\/judgements$/, (route) =>
+    route.fulfill({ json: [] }),
+  );
+  await page.goto('/submissions/9');
+  await expect(page.getByText(/fatal error: algorithm/)).toBeVisible();
+  await expect(page.getByText('Compile Output', { exact: true })).toHaveCount(
+    1,
+  );
+  await expect(page.getByText(/Test Case #/)).toHaveCount(0);
+});
+
+test("a contest problem's recent submissions link to the viewer's own submissions to it, with everyone's one click away", async ({
+  page,
+}) => {
+  await mockApi(page, 'contestant');
+  const lists: URLSearchParams[] = [];
+  page.on('request', (request) => {
+    const url = new URL(request.url());
+    if (url.pathname === '/api/v1/contests/1/submissions') {
+      lists.push(url.searchParams);
+    }
+  });
+  await page.goto('/contests/1/problems/1?tab=coding');
+  const all = page.getByRole('link', { name: 'View all submissions' });
+  await expect(all).toHaveAttribute(
+    'href',
+    '/contests/1/submissions?problem=1&user=2',
+  );
+  lists.length = 0;
+  await all.click();
+  await expect(page).toHaveURL(/\/contests\/1\/submissions\?problem=1&user=2$/);
+  await expect
+    .poll(() =>
+      lists.some(
+        (q) => q.get('problem_id') === '1' && q.get('user_id') === '2',
+      ),
+    )
+    .toBe(true);
+
+  // Everyone's submissions to the problem are one click away.
+  lists.length = 0;
+  await page.getByRole('button', { name: 'My submissions' }).click();
+  await expect(page).toHaveURL(/\/contests\/1\/submissions\?problem=1$/);
+  await expect
+    .poll(() =>
+      lists.some((q) => q.get('problem_id') === '1' && !q.has('user_id')),
+    )
+    .toBe(true);
 });

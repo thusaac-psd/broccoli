@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { PLUGIN_OUTAGE_POLL_MS } from '../hooks/poll.ts';
+import { LIVE_POLL_FACTOR } from '../live/pace.ts';
 import {
   contestPollPace,
   LIVE_BOARD_POLL_MS,
@@ -174,9 +175,36 @@ test('a pause moves the end, and a paused contest has no end due', () => {
     contestPollPace(paused, Date.parse('2026-01-02T05:30:00Z'), seat(0)),
     PAUSED_CONTEST_POLL_MS,
   );
+  // A page that hears of the resume live keeps only the running safety net.
+  assert.equal(
+    contestPollPace(paused, Date.parse('2026-01-02T05:30:00Z'), seat(0), true),
+    60_000,
+  );
   // Once resumed, back to the running pace and the moved end.
   assert.equal(
     contestPollPace(resumed, Date.parse('2026-01-02T04:00:00Z'), seat(0)),
     60_000,
+  );
+});
+
+test('a board that hears of its changes live polls only as a safety net, yet still turns over with its contest', () => {
+  const running = {
+    phase: 'running' as const,
+    start_time: new Date(0).toISOString(),
+    end_time: new Date(10_000_000).toISOString(),
+    timeline: {
+      ends_at: new Date(10_000_000).toISOString(),
+      paused_since: null,
+    },
+  };
+  const slow = { ...seatPace(() => 1), phaseOffsetMs: 0 };
+  assert.equal(
+    liveBoardPace(undefined, true, 0, slow, true),
+    LIVE_BOARD_POLL_MS * 1.25 * LIVE_POLL_FACTOR,
+  );
+  // The running contest's own pace (an outage shows within a minute) stands.
+  assert.equal(
+    liveBoardPace(running, true, 0, slow, true),
+    RUNNING_CONTEST_POLL_MS * 1.25,
   );
 });

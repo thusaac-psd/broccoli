@@ -2,7 +2,7 @@ use broccoli_server_sdk::permissions as perm;
 use chrono::{Duration, TimeZone, Utc};
 use common::{SubmissionStatus, Verdict};
 use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set};
-use serde_json::json;
+use serde_json::{Value, json};
 use server::entity::{plugin_storage, submission, submission_judgement, test_case_result, user};
 
 use crate::common::{CPP_SUM, E2eTestApp, TestResponse};
@@ -175,6 +175,17 @@ async fn seed_ioi_submission(
     submission.id
 }
 
+/// Sets the contest's IOI rules to `config`, every other setting taking the
+/// schema's default.
+async fn set_ioi_contest_config(app: &E2eTestApp, contest_id: i32, admin: &str, config: Value) {
+    let config_path = format!("/api/v1/contests/{contest_id}/config/ioi/contest");
+    let res = app
+        .put_with_token(&config_path, &json!({ "config": config }), admin)
+        .await;
+    assert_eq!(res.status, 200, "set the IOI contest config: {}", res.text);
+    app.set_enablement(&config_path, Some(true), admin).await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn ioi_contest_type_registered() {
     let app = E2eTestApp::start(crate::common::stack()).await;
@@ -202,6 +213,13 @@ async fn ioi_scoreboard_reflects_judged_submission() {
     let contest_id = app
         .create_typed_contest(&admin, "IOI Contest 3", "ioi", true, true)
         .await;
+    set_ioi_contest_config(
+        &app,
+        contest_id,
+        &admin,
+        json!({ "scoring_mode": "max_submission" }),
+    )
+    .await;
     app.add_problem_to_contest(contest_id, problem_id, &admin)
         .await;
     app.register_for_contest(contest_id, &contestant).await;
@@ -247,10 +265,16 @@ async fn a_retryable_system_error_leaves_the_last_standing_score_on_the_board() 
     let res = app
         .put_with_token(
             &format!("/api/v1/contests/{contest_id}/config/ioi/contest"),
-            &json!({ "config": { "scoring_mode": "best_tokened_or_last" }, "enabled": true }),
+            &json!({ "config": { "scoring_mode": "best_tokened_or_last" } }),
             &admin,
         )
         .await;
+    app.set_enablement(
+        &format!("/api/v1/contests/{contest_id}/config/ioi/contest"),
+        Some(true),
+        &admin,
+    )
+    .await;
     assert_eq!(res.status, 200, "{}", res.text);
     seed_accepted_ioi_submission(&app, "ioi_standing_user", problem_id, contest_id, 70.0).await;
     seed_ioi_submission(
@@ -295,6 +319,13 @@ async fn a_board_stays_live_after_the_end_until_every_submission_stands() {
     let contest_id = app
         .create_typed_contest(&admin, "IOI Live", "ioi", true, true)
         .await;
+    set_ioi_contest_config(
+        &app,
+        contest_id,
+        &admin,
+        json!({ "scoring_mode": "max_submission" }),
+    )
+    .await;
     app.add_problem_to_contest(contest_id, problem_id, &admin)
         .await;
     app.register_for_contest(contest_id, &contestant).await;
@@ -377,14 +408,20 @@ async fn ioi_feedback_none_withholds_every_score_on_the_scoreboard() {
             &format!("/api/v1/contests/{contest_id}/config/ioi/contest"),
             &json!({
                 "config": {
+                    "scoring_mode": "max_submission",
                     "feedback_level": "none",
                     "scoreboard_visibility": "all_contest_viewers"
-                },
-                "enabled": true
+                }
             }),
             &admin,
         )
         .await;
+    app.set_enablement(
+        &format!("/api/v1/contests/{contest_id}/config/ioi/contest"),
+        Some(true),
+        &admin,
+    )
+    .await;
     assert_eq!(res.status, 200, "{}", res.text);
     seed_accepted_ioi_submission(&app, "ioi_none_board_a", problem_id, contest_id, 10.0).await;
     seed_accepted_ioi_submission(&app, "ioi_none_board_b", problem_id, contest_id, 90.0).await;
@@ -458,14 +495,20 @@ async fn ioi_feedback_none_shows_a_submissions_scores_only_by_token_or_after_the
             &format!("/api/v1/contests/{contest_id}/config/ioi/contest"),
             &json!({
                 "config": {
+                    "scoring_mode": "max_submission",
                     "feedback_level": "none",
                     "tokens": { "mode": "fixed_budget", "initial": 1 }
-                },
-                "enabled": true
+                }
             }),
             &admin,
         )
         .await;
+    app.set_enablement(
+        &format!("/api/v1/contests/{contest_id}/config/ioi/contest"),
+        Some(true),
+        &admin,
+    )
+    .await;
     assert_eq!(res.status, 200, "{}", res.text);
 
     let mut subs = Vec::new();
@@ -600,10 +643,16 @@ async fn judged_sum_best_subtask_submission(
     let res = app
         .put_with_token(
             &format!("/api/v1/contests/{contest_id}/config/ioi/contest"),
-            &json!({ "config": { "scoring_mode": "sum_best_subtask" }, "enabled": true }),
+            &json!({ "config": { "scoring_mode": "sum_best_subtask" } }),
             &admin,
         )
         .await;
+    app.set_enablement(
+        &format!("/api/v1/contests/{contest_id}/config/ioi/contest"),
+        Some(true),
+        &admin,
+    )
+    .await;
     assert_eq!(res.status, 200, "{}", res.text);
 
     let sub_id = app
@@ -761,7 +810,7 @@ async fn a_judgements_subtask_scores_are_the_ones_it_was_scored_with_after_the_c
     assert_eq!(
         scores.body["subtasks"],
         // The default subtask is stored nameless: each viewer's language names it.
-        json!([{ "name": "", "scoring_method": "sum", "score": 100.0, "max_score": 100.0 }]),
+        json!([{ "name": "", "scoring_method": "sum", "score": 100.0, "max_score": 100.0, "gated": false }]),
         "{}",
         scores.text
     );
@@ -799,10 +848,16 @@ async fn a_judgements_subtask_scores_are_the_ones_it_was_scored_with_after_the_c
     let res = app
         .put_with_token(
             &format!("/api/v1/contests/{contest_id}/config/ioi/contest"),
-            &json!({ "config": { "scoring_mode": "max_submission" }, "enabled": true }),
+            &json!({ "config": { "scoring_mode": "max_submission" } }),
             &admin,
         )
         .await;
+    app.set_enablement(
+        &format!("/api/v1/contests/{contest_id}/config/ioi/contest"),
+        Some(true),
+        &admin,
+    )
+    .await;
     assert_eq!(res.status, 200, "{}", res.text);
     assert_eq!(
         cell().await,
@@ -931,13 +986,14 @@ async fn ioi_feedback_filter_redacts_judgement_history() {
             &config_path,
             &json!({
                 "config": {
+                    "scoring_mode": "max_submission",
                     "feedback_level": "none"
-                },
-                "enabled": true
+                }
             }),
             &admin,
         )
         .await;
+    app.set_enablement(&config_path, Some(true), &admin).await;
     assert_eq!(
         put_res.status, 200,
         "Failed to set IOI feedback config: {}",
@@ -1094,13 +1150,14 @@ async fn ioi_feedback_organiser_without_submission_view_all_sees_unredacted_judg
             &config_path,
             &json!({
                 "config": {
+                    "scoring_mode": "max_submission",
                     "feedback_level": "none"
-                },
-                "enabled": true
+                }
             }),
             &admin,
         )
         .await;
+    app.set_enablement(&config_path, Some(true), &admin).await;
     assert_eq!(
         put_res.status, 200,
         "Failed to set IOI feedback config: {}",
@@ -1224,13 +1281,14 @@ async fn ioi_feedback_filter_subtask_scores_redacts_per_test_case_verdict() {
             &config_path,
             &json!({
                 "config": {
+                    "scoring_mode": "max_submission",
                     "feedback_level": "subtask_scores"
-                },
-                "enabled": true
+                }
             }),
             &admin,
         )
         .await;
+    app.set_enablement(&config_path, Some(true), &admin).await;
     assert_eq!(
         put_res.status, 200,
         "Failed to set IOI feedback config: {}",
@@ -1362,12 +1420,12 @@ async fn ioi_contest_config_scoring_mode() {
                 "config": {
                     "scoring_mode": "sum_best_subtask",
                     "feedback_level": "subtask_scores"
-                },
-                "enabled": true
+                }
             }),
             &admin,
         )
         .await;
+    app.set_enablement(&config_path, Some(true), &admin).await;
     assert_eq!(
         put_res.status, 200,
         "Failed to set IOI contest config: {}",
@@ -1410,6 +1468,15 @@ async fn ioi_scoreboard_visibility_config_can_show_all_viewers_during_contest() 
     let contest_id = app
         .create_typed_contest(&admin, "IOI Contest 6", "ioi", true, true)
         .await;
+    // The rows below seed the best submission's task score, which only
+    // `max_submission` reads; the scoreboard visibility keeps its default.
+    set_ioi_contest_config(
+        &app,
+        contest_id,
+        &admin,
+        json!({ "scoring_mode": "max_submission" }),
+    )
+    .await;
     app.add_problem_to_contest(contest_id, problem_id, &admin)
         .await;
     app.register_for_contest(contest_id, &contestant_a).await;
@@ -1542,13 +1609,14 @@ async fn ioi_scoreboard_visibility_config_can_show_all_viewers_during_contest() 
             &config_path,
             &json!({
                 "config": {
+                    "scoring_mode": "max_submission",
                     "scoreboard_visibility": "all_contest_viewers"
-                },
-                "enabled": true
+                }
             }),
             &admin,
         )
         .await;
+    app.set_enablement(&config_path, Some(true), &admin).await;
     assert_eq!(
         put_res.status, 200,
         "Failed to set IOI scoreboard visibility config: {}",
@@ -1631,6 +1699,16 @@ async fn ioi_scoreboard_uses_time_taken_as_score_tiebreaker() {
     let contest_id = app
         .create_typed_contest(&admin, "IOI Time Tie Contest", "ioi", true, true)
         .await;
+    set_ioi_contest_config(
+        &app,
+        contest_id,
+        &admin,
+        json!({
+            "scoring_mode": "max_submission",
+            "scoreboard_tiebreaker": "max_score_time"
+        }),
+    )
+    .await;
     app.add_problem_to_contest_with_label(contest_id, problem_id, "A", &admin)
         .await;
     app.add_problem_to_contest_with_label(contest_id, problem_id_b, "B", &admin)
@@ -2210,6 +2288,136 @@ async fn ioi_task_config_naming_a_missing_test_case_is_stored_with_its_issue() {
     );
 }
 
+/// A subtask scores nothing in a submission whose subtask it depends on
+/// fails, even when its own tests pass, and the dependency gates a chain.
+/// A config whose dependencies go round in a cycle is refused at the link
+/// that closes it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_subtask_scores_nothing_when_a_subtask_it_depends_on_fails() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let admin = app
+        .create_user_with_role("ioi_deps_admin", "password", "admin")
+        .await;
+    let contestant = app
+        .create_authenticated_user("ioi_deps_user", "password")
+        .await;
+    let problem_id = app.create_problem(&admin, "IOI Deps").await;
+    // The checker is byte-exact: an answer ends in the newline a correct
+    // solution prints.
+    for (label, expected) in [("pass1", "3\n"), ("fail", "4\n"), ("pass2", "3\n")] {
+        let res = app
+            .post_with_token(
+                &format!("/api/v1/problems/{problem_id}/test-cases"),
+                &json!({
+                    "input": "2\n1 2",
+                    "expected_output": expected,
+                    "score": 10,
+                    "is_sample": false,
+                    "label": label,
+                }),
+                &admin,
+            )
+            .await;
+        assert_eq!(res.status, 201, "{}", res.text);
+    }
+    let contest_id = app
+        .create_typed_contest(&admin, "IOI Deps Contest", "ioi", true, true)
+        .await;
+    app.add_problem_to_contest(contest_id, problem_id, &admin)
+        .await;
+    app.register_for_contest(contest_id, &contestant).await;
+    let path = format!("/api/v1/contests/{contest_id}/problems/{problem_id}/config/ioi/task");
+
+    let cycle = json!({ "config": { "subtasks": [
+        { "name": "A", "test_cases": ["pass1"], "depends_on": ["B"] },
+        { "name": "B", "test_cases": ["pass2"], "depends_on": ["A"] },
+    ]}});
+    let res = app.put_with_token(&path, &cycle, &admin).await;
+    assert_eq!(res.status, 400, "{}", res.text);
+    assert_eq!(
+        res.body["details"]["fields"][0]["path"], "subtasks[0].depends_on[0]",
+        "{}",
+        res.text
+    );
+
+    let gated = json!({ "config": { "subtasks": [
+        { "name": "Open", "test_cases": ["pass1"] },
+        { "name": "Broken", "test_cases": ["fail"] },
+        { "name": "After", "test_cases": ["pass2"], "depends_on": ["Broken"] },
+        { "name": "Last", "test_cases": ["pass1"], "depends_on": ["After"] },
+    ]}});
+    let res = app.put_with_token(&path, &gated, &admin).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let stored = app.get_with_token(&path, &admin).await;
+    assert_eq!(
+        stored.body["config"]["subtasks"][2]["depends_on"],
+        json!(["Broken"]),
+        "{}",
+        stored.text
+    );
+
+    let sub_id = app
+        .create_contest_submission(contest_id, problem_id, &contestant, "cpp", CPP_SUM)
+        .await;
+    let judged = app.wait_for_submission_terminal(sub_id, &admin, 60).await;
+    assert_eq!(judged.body["status"], "Judged", "{}", judged.text);
+    app.judging_idle().await;
+    let scores = app
+        .get_with_token(
+            &format!(
+                "/api/v1/p/ioi/api/plugins/ioi/contests/{contest_id}/submissions/{sub_id}/subtask-scores"
+            ),
+            &admin,
+        )
+        .await;
+    assert_eq!(scores.status, 200, "{}", scores.text);
+    let by_subtask: Vec<(String, f64)> = scores.body["subtasks"]
+        .as_array()
+        .expect("subtasks")
+        .iter()
+        .map(|s| {
+            (
+                s["name"].as_str().unwrap_or_default().to_owned(),
+                s["score"].as_f64().unwrap_or(-1.0),
+            )
+        })
+        .collect();
+    assert_eq!(
+        by_subtask,
+        [
+            ("Open".to_owned(), 100.0),
+            ("Broken".to_owned(), 0.0),
+            ("After".to_owned(), 0.0),
+            ("Last".to_owned(), 0.0),
+        ],
+        "{}",
+        scores.text
+    );
+    let gated: Vec<bool> = scores.body["subtasks"]
+        .as_array()
+        .expect("subtasks")
+        .iter()
+        .map(|s| s["gated"].as_bool().unwrap_or(false))
+        .collect();
+    assert_eq!(gated, [false, false, true, true], "{}", scores.text);
+
+    let task = app
+        .get_with_token(
+            &format!(
+                "/api/v1/p/ioi/api/plugins/ioi/contests/{contest_id}/problems/{problem_id}/config"
+            ),
+            &contestant,
+        )
+        .await;
+    assert_eq!(task.status, 200, "{}", task.text);
+    assert_eq!(
+        task.body["subtasks"][2]["depends_on"],
+        json!(["Broken"]),
+        "{}",
+        task.text
+    );
+}
+
 /// An IOI problem whose contest-problem `task` config splits test cases
 /// `t1` and `t2` into one subtask each. Returns the problem, the contest, and
 /// `t2`'s id.
@@ -2530,10 +2738,11 @@ async fn a_contest_config_write_rechecks_the_config_issues_of_its_problems() {
             let res = app
                 .put_with_token(
                     &path,
-                    &json!({ "config": { "scoring_mode": mode }, "enabled": true }),
+                    &json!({ "config": { "scoring_mode": mode } }),
                     &admin,
                 )
                 .await;
+            app.set_enablement(&path, Some(true), &admin).await;
             assert_eq!(res.status, 200, "{}", res.text);
         }
     };

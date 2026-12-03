@@ -1,5 +1,6 @@
 pub mod additional_file;
 pub mod admin;
+pub mod archive;
 pub mod assets;
 pub mod attachment;
 pub mod auth;
@@ -10,9 +11,11 @@ pub mod contest;
 pub mod dlq;
 pub mod health;
 pub mod i18n;
+pub mod live;
 pub mod meta;
 pub mod plugin;
 pub mod plugin_config;
+pub mod plugin_enablement;
 pub mod problem;
 pub mod proxy;
 pub mod readiness;

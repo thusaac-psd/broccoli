@@ -14,6 +14,9 @@ pub struct ConfigResult {
     /// and `config` is the schema's defaults. The cascade reads it to tell
     /// the fields a scope sets from the ones it leaves to the next scope up.
     pub stored: Option<serde_json::Value>,
+    /// Whether the plugin runs at this scope: the scope's own record of it,
+    /// kept apart from any config and shared by all of the plugin's
+    /// namespaces. `None` leaves it to the next scope up.
     pub enabled: Option<bool>,
 }
 
@@ -103,10 +106,10 @@ pub struct EffectiveConfig {
     pub levels: CascadeLevels,
 }
 
-/// Whether a namespace is on, from the `enabled` each scope's row says, most
-/// specific first (contest problem, contest, problem, the plugin-wide row):
-/// the first scope that says decides, and a row that says nothing leaves it
-/// to the next scope up. `None` when none says, which is off. The one rule
+/// Whether a plugin is on, from what each scope's record says, most specific
+/// first (contest problem, contest, problem, the plugin-wide record): the
+/// first scope that says decides, and a scope that says nothing leaves it to
+/// the next scope up. `None` when none says, which is off. The one rule
 /// for every reader: the cascade below, and the host's hook enablement.
 pub fn decides_enabled(scopes: impl IntoIterator<Item = Option<bool>>) -> Option<bool> {
     scopes.into_iter().flatten().next()
@@ -115,10 +118,10 @@ pub fn decides_enabled(scopes: impl IntoIterator<Item = Option<bool>>) -> Option
 /// The effective config of a namespace at one problem. Each scope that
 /// stores the namespace sets the fields it stores and leaves the rest to the
 /// next scope up: contest problem, contest, problem, the plugin-wide row, then
-/// the schema's defaults. Whether it is on is
-/// [`decides_enabled`] over the rows. A switched-off override contributes
-/// nothing and leaves what it overrode, so when the narrower scope that
-/// decides is switched off the config is the plugin-wide one.
+/// the schema's defaults. Whether it is on is [`decides_enabled`] over the
+/// scopes' records. A switched-off override contributes nothing and leaves
+/// what it overrode, so when the narrower scope that decides is switched off,
+/// whether or not it stores a config, the config is the plugin-wide one.
 ///
 /// The guest SDK reads configs through it, and the host answers the admin
 /// forms with it, so both show and use the same config.
@@ -145,7 +148,14 @@ pub fn resolve_cascade(
             .into_iter()
             .map(|r| r.and_then(|r| r.enabled)),
     ) == Some(true);
-    let narrower_decides = decides_enabled(stored.iter().map(|(r, _, _)| r.enabled));
+    // Whether the plugin runs is a record of its own at each scope, kept
+    // whether or not the scope stores a config: a narrower scope that
+    // switches it off does so for every override under the plugin-wide row.
+    let narrower_decides = decides_enabled(
+        [cp.as_ref(), c.as_ref(), Some(&p)]
+            .into_iter()
+            .map(|r| r.and_then(|r| r.enabled)),
+    );
 
     let base = if plugin.is_default() {
         ConfigSource::Default
@@ -481,6 +491,20 @@ mod tests {
         assert_eq!(eff.source, ConfigSource::Disabled);
         assert_eq!(eff.config, json!({"v": 99}));
         assert_eq!(eff.fields["v"], ConfigSource::Plugin);
+        assert!(!eff.is_enabled);
+    }
+
+    /// A scope switches its plugin off without storing a config of its own:
+    /// the overrides narrower than the plugin-wide row it was switched off
+    /// over contribute nothing, as when it stores one.
+    #[test]
+    fn a_scope_switched_off_without_a_config_of_its_own_keeps_the_plugin_wide_fields() {
+        let plugin = row(Some(json!({"v": 99})), json!({"v": 99}), Some(true));
+        let contest = row(None, json!({"v": 0}), Some(false));
+        let problem = row(Some(json!({"v": 1})), json!({"v": 1}), None);
+        let eff = resolve_cascade(None, Some(contest), problem, plugin);
+        assert_eq!(eff.source, ConfigSource::Disabled);
+        assert_eq!(eff.config, json!({"v": 99}));
         assert!(!eff.is_enabled);
     }
 }

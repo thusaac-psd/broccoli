@@ -419,6 +419,7 @@ impl BootSession {
     /// [`Self::migrate`] with the migrations `M` defines: a test runs a build
     /// with more (or fewer) migrations than this one.
     pub(crate) async fn migrate_with<M: MigratorTrait>(&self) -> Result<(), DbErr> {
+        crate::migration::forget_renamed_versions::<M>(&self.db).await?;
         crate::migration::check_applied_versions::<M>(&self.db).await?;
         M::up(self.db.as_sea_orm(), None).await
     }
@@ -984,6 +985,53 @@ mod tests {
             .to_string();
         assert!(msg.contains("no Broccoli migration record"), "{msg}");
         assert_eq!(relation_count(boot.conn()).await, 1, "nothing was created");
+        boot.release().await.expect("release");
+    }
+
+    /// A database that applied the live updates switch as
+    /// `m0036_live_updates_switch`, before `m0036_plugin_enablement` took the
+    /// number, boots: the old record is forgotten, the switch's migration runs
+    /// again as `m0037_live_updates_switch` without touching the column, and
+    /// the plugin enablement migration it lacks runs too.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn boot_accepts_the_live_updates_switch_under_its_old_number() {
+        let (_c, url) = fresh_postgres().await;
+        boot_like_the_server(&url).await.expect("first boot");
+        let boot = BootSession::acquire(&url, &test_session())
+            .await
+            .expect("acquire");
+        boot.conn()
+            .execute_unprepared(
+                "INSERT INTO platform_setting (id, registration_open, live_updates) \
+                     VALUES (1, FALSE, TRUE) \
+                     ON CONFLICT (id) DO UPDATE SET live_updates = TRUE; \
+                 UPDATE seaql_migrations SET version = 'm0036_live_updates_switch' \
+                     WHERE version = 'm0037_live_updates_switch'",
+            )
+            .await
+            .expect("record the old number");
+        boot.migrate()
+            .await
+            .expect("boot migrates past the old number");
+        let row = boot
+            .conn()
+            .query_one_raw(sea_orm::Statement::from_string(
+                sea_orm::DatabaseBackend::Postgres,
+                "SELECT (SELECT COUNT(*) FROM seaql_migrations \
+                     WHERE version = 'm0036_live_updates_switch')::bigint AS old, \
+                 (SELECT COUNT(*) FROM seaql_migrations \
+                     WHERE version = 'm0037_live_updates_switch')::bigint AS current, \
+                 (SELECT bool_and(live_updates) FROM platform_setting) AS kept",
+            ))
+            .await
+            .expect("query")
+            .expect("row");
+        assert_eq!(row.try_get::<i64>("", "old").unwrap(), 0);
+        assert_eq!(row.try_get::<i64>("", "current").unwrap(), 1);
+        assert!(
+            row.try_get::<bool>("", "kept").unwrap(),
+            "the switch kept its value"
+        );
         boot.release().await.expect("release");
     }
 

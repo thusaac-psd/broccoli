@@ -15,7 +15,13 @@ pub struct Model {
     pub user: HasOne<super::user::Entity>,
 
     pub registered_at: DateTimeUtc,
-    /// How late this contestant starts, in seconds (m0033): they get the
+    /// The room the contestant sits in at an onsite contest, if staff set one.
+    #[sea_orm(column_type = "Text", nullable)]
+    pub room: Option<String>,
+    /// The contestant's seat (desk, table or machine name), if staff set one.
+    #[sea_orm(column_type = "Text", nullable)]
+    pub seat: Option<String>,
+    /// How late this contestant starts, in seconds (m0040): they get the
     /// contest's full length from their own start.
     pub start_offset_seconds: i32,
 }

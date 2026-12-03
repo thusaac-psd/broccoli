@@ -10,6 +10,7 @@ pub mod dto;
 pub mod error;
 pub mod events;
 pub mod fault;
+pub mod live;
 pub mod load;
 pub mod mixed;
 pub mod passthrough;

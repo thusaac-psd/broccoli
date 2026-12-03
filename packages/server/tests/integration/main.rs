@@ -3,6 +3,8 @@
 #![allow(clippy::disallowed_methods)]
 
 mod additional_file;
+mod admin_lists;
+mod archive;
 mod attachment;
 mod auth;
 mod bootstrap_admin;
@@ -14,6 +16,7 @@ mod cli_client;
 mod code_run;
 mod common;
 mod contest;
+mod contest_activity;
 mod contest_pause;
 mod contest_start_offset;
 mod database_metric;
@@ -29,6 +32,7 @@ mod health;
 mod hook_enablement;
 mod host_db_outage;
 mod idempotency;
+mod live_events;
 mod login_quota;
 mod meta;
 mod nul_text;
@@ -39,6 +43,7 @@ mod plugin;
 mod plugin_config;
 mod plugin_config_cache;
 mod plugin_db;
+mod plugin_enablement;
 mod plugin_fleet;
 mod plugin_flood;
 mod plugin_timer;

@@ -18,7 +18,15 @@ permissions = [
     "evaluator:evaluate",
     "config:read",
     "storage",
+    "live",
 ]
+
+# Tells the contest's pages that the board may have changed after each
+# result, so they read it again now instead of on their next poll.
+[[server.hooks]]
+topic = "after_judging"
+function = "announce_board"
+mode = "notify"
 
 [[server.routes]]
 method = "GET"
@@ -31,6 +39,9 @@ handler = "api_standings"
 # `per_viewer`). A frozen board freezes every row, the viewer's own too, so
 # a participant's board names no viewer.
 shared = { max_age_ms = 2000 }
+# The board is computed whole; the host serves each viewer a page of it,
+# their search, and their own row (`pin`).
+list = { field = "rows", key = "user_id", search = ["username", "display_name"] }
 
 [[server.routes]]
 method = "GET"
@@ -59,6 +70,9 @@ handler = "api_resolver"
 [[server.queries]]
 topic = "visibility"
 function = "decide_visibility"
+# It decides what a submission shows; every other read follows the host's
+# rules, so the host never asks it about one.
+decides = ["submission"]
 
 [config.contest]
 title = "ICPC rules"
@@ -82,20 +96,20 @@ default = false
 [config.contest.properties.show_test_details]
 type = "boolean"
 title = "Show Test Details"
-description = "Whether contestants see per-test-case verdicts"
+description = "Show per-test results to contestants during the contest; when off, they appear after it ends"
 default = false
 
 [config.contest.properties.public_standings]
 type = "boolean"
 title = "Public Live Scoreboard"
-description = "Show the full scoreboard to contestants during the contest (default: each sees only their own row until it ends)"
-default = false
+description = "Show the full scoreboard to contestants during the contest, as ICPC boards are. Off: each contestant sees only their own row until it ends"
+default = true
 
 [config.contest.properties.freeze_minutes]
 type = "integer"
 title = "Scoreboard Freeze (minutes)"
-description = "Freeze the contestant scoreboard in the final N minutes (ICPC-style: ranks stop updating, and other teams' freeze-window submissions show as pending; a team always sees its own results). 0 = disabled. Organizers always see the real board."
-default = 0
+description = "Freeze the contestant scoreboard in the final N minutes: every submission made after the freeze shows as pending on the board, a team's own included; teams see their own results in Submissions. 0 = disabled. Organizers always see the live board."
+default = 60
 min = 0
 step = 5
 

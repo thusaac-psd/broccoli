@@ -83,5 +83,11 @@ authenticated mutating operation of the OpenAPI document.
 
 A read keeps the stateless path, so the hot read routes make no database call
 to authenticate. A stale token, a logged-out one included, therefore reads for
-at most the access token's lifetime, `jwt::ACCESS_TOKEN_TTL` (5 minutes). A read that answers from the
+at most the access token's lifetime, at most `jwt::ACCESS_TOKEN_TTL` (6 minutes). A read that answers from the
 caller's current account takes `FreshAuthUser`.
+
+Each session's tokens live their own `jwt::access_token_ttl`, the same at every
+renewal, spread evenly over 4 to 6 minutes across sessions. Contestants sign in
+within the same minutes before a contest; were every token as long-lived, every
+renewal of the contest would arrive in one minute. The login and refresh
+responses carry `expires_in`, and the web client renews at nine tenths of it.

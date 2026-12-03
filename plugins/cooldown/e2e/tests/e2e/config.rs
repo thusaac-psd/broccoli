@@ -15,7 +15,7 @@ async fn set_and_get_problem_scope_config() {
     let put_res = app
         .put_with_token(
             &config_path,
-            &json!({ "config": { "cooldown_seconds": 30 }, "enabled": true }),
+            &json!({ "config": { "cooldown_seconds": 30 } }),
             &admin,
         )
         .await;
@@ -26,7 +26,6 @@ async fn set_and_get_problem_scope_config() {
         put_res.body["config"]["cooldown_seconds"].as_u64(),
         Some(30)
     );
-    assert_eq!(put_res.body["enabled"].as_bool(), Some(true));
 
     let get_res = app.get_with_token(&config_path, &admin).await;
     assert_eq!(get_res.status, 200, "GET config failed: {}", get_res.text);
@@ -34,7 +33,6 @@ async fn set_and_get_problem_scope_config() {
         get_res.body["config"]["cooldown_seconds"].as_u64(),
         Some(30)
     );
-    assert_eq!(get_res.body["enabled"].as_bool(), Some(true));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -51,10 +49,11 @@ async fn delete_config_removes_it() {
     let put_res = app
         .put_with_token(
             &config_path,
-            &json!({ "config": { "cooldown_seconds": 10 }, "enabled": true }),
+            &json!({ "config": { "cooldown_seconds": 10 } }),
             &admin,
         )
         .await;
+    app.set_enablement(&config_path, Some(true), &admin).await;
     assert_eq!(put_res.status, 200, "PUT config failed: {}", put_res.text);
 
     let del_res = app.delete_with_token(&config_path, &admin).await;

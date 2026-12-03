@@ -207,6 +207,24 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/admin/plugins/{id}/enablement': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Whether a plugin runs everywhere no narrower scope decides */
+    get: operations['getPluginGlobalEnablement'];
+    /** Switch a plugin on or off everywhere no narrower scope decides */
+    put: operations['setPluginGlobalEnablement'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/admin/plugins/{id}/reload': {
     parameters: {
       query?: never;
@@ -242,6 +260,30 @@ export interface paths {
      * @description Removes the uploaded archive a plugin runs from, on every server replica. If the serving replica's bundle has a copy of the plugin, that copy becomes the source again (loaded on the serving replica first when the plugin is enabled); otherwise the plugin is removed from the fleet and its pending timers are deleted. `expect` names the outcome the admin confirmed; if this replica would do the other, nothing changes and the call answers 409. Allowed even when uploads are switched off. Requires `plugin:manage` permission.
      */
     delete: operations['removePluginUpload'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/admin/settings/live-updates': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Whether live updates are on
+     * @description Requires `system:admin`.
+     */
+    get: operations['getLiveUpdates'];
+    /**
+     * Turn live updates on or off
+     * @description Requires `system:admin`. Turns live updates on or off for every server at once, with no restart; off on a fresh install. While on, contest pages hear of changes over `GET /contests/{id}/events` and poll only at a slow safety pace; turning them off ends every open stream within seconds, and pages go back to polling.
+     */
+    put: operations['setLiveUpdates'];
+    post?: never;
+    delete?: never;
     options?: never;
     head?: never;
     patch?: never;
@@ -396,7 +438,7 @@ export interface paths {
     };
     /**
      * Aggregated system health
-     * @description Returns workers, queue depths, whether the fleet takes work (`intake`), submissions in flight, queued and parked (waiting until every plugin they need, of any kind `Provided` names, has an enabled provider), the unresolved DLQ count, and each server's readiness (`servers`: whether it passes `GET /readyz`, and the plugins it lacks while another server serves them) in a single response. While the message queue is unreachable, `queue_state` is `unreachable`, `queues` is empty and `workers` is the list last read, marked by `workers_stale`. Requires `system:view` permission.
+     * @description Returns the worker counts (live, taking work, tasks in flight; `GET /admin/system/workers` lists the workers), whether the fleet takes work (`intake`), submissions in flight, queued and parked (waiting until every plugin they need, of any kind `Provided` names, has an enabled provider), the unresolved DLQ count, and each server's readiness (`servers`: whether it passes `GET /readyz`, and the plugins it lacks while another server serves them) in a single response. While the message queue is unreachable, `queue_state` is `unreachable` and the worker counts are of the list last read, marked by `workers_stale`. Requires `system:view` permission.
      */
     get: operations['getSystemOverview'];
     put?: never;
@@ -416,7 +458,7 @@ export interface paths {
     };
     /**
      * List MQ queue depths
-     * @description Returns the depth of each message queue stream (shared operation tasks, each live worker's pinned tasks, this server's replies, dead letters), split into unread and pending entries. Requires `system:view` permission.
+     * @description Returns a page of the message queue streams' depths (shared operation tasks, each live worker's pinned tasks, this server's replies, dead letters), split into unread and pending entries. `search` keeps the streams whose name contains it, ignoring case. Empty while the queue is unreachable. Requires `system:view` permission.
      */
     get: operations['listSystemQueues'];
     put?: never;
@@ -456,7 +498,7 @@ export interface paths {
     };
     /**
      * List active workers
-     * @description Returns the live workers: those whose liveness key in Redis has not expired (it lives 15 seconds without renewal). While the message queue is unreachable, `queue_state` is `unreachable` and `workers` is the list last read, marked by `workers_stale`. Requires `system:view` permission.
+     * @description Returns a page of the live workers, in id order: those whose liveness key in Redis has not expired (it lives 15 seconds without renewal). `search` keeps the workers whose id, host name, IP address, version or OS contains it, ignoring case. While the message queue is unreachable, `queue_state` is `unreachable` and `workers` is of the list last read, marked by `workers_stale`. Requires `system:view` permission.
      */
     get: operations['listSystemWorkers'];
     put?: never;
@@ -482,6 +524,90 @@ export interface paths {
      * @description Removes a worker that is no longer live from the offline list, for a machine taken out of the fleet. A worker that heartbeats again shows again. Requires `system:admin` permission.
      */
     delete: operations['forgetOfflineWorker'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/archives': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List contest archives
+     * @description Every contest archive, newest first, with each export's progress. Requires `contest:export`.
+     */
+    get: operations['listArchives'];
+    put?: never;
+    /**
+     * Export contests to an archive
+     * @description Queue an export of the contests to one archive. A server exports it in the background; follow its progress in the list. Requires `contest:export`.
+     */
+    post: operations['createArchive'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/archives/{id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /**
+     * Delete a contest archive
+     * @description Delete the archive and its file. An export still running stops. Requires `contest:export`.
+     */
+    delete: operations['deleteArchive'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/archives/{id}/download': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Get a download ticket for an archive
+     * @description A ticket that downloads the finished archive from `GET /archives/{id}/file?ticket=…` without credentials, valid for a minute. Requires `contest:export`, checked against the account as it is now.
+     */
+    post: operations['createArchiveDownload'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/archives/{id}/file': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Download an archive
+     * @description The archive's `.zip`, for a ticket from `POST /archives/{id}/download`. The ticket's account must still hold `contest:export`.
+     */
+    get: operations['downloadArchive'];
+    put?: never;
+    post?: never;
+    delete?: never;
     options?: never;
     head?: never;
     patch?: never;
@@ -618,7 +744,7 @@ export interface paths {
     put?: never;
     /**
      * Log out user
-     * @description Ends the sign-in session the refresh cookie belongs to, and the one the bearer access token names, if either is sent, then clears the cookie. Ending a session deletes all of its refresh tokens, and its access tokens are refused from then on on every state-changing request (401 TOKEN_INVALID); a read accepts them until they expire, at most 5 minutes. The user's other sessions (other browsers, the CLI) stay signed in. A CLI logs out by sending its access token. Always 204: an unknown, expired or already ended session needs no ending.
+     * @description Ends the sign-in session the refresh cookie belongs to, and the one the bearer access token names, if either is sent, then clears the cookie. Ending a session deletes all of its refresh tokens, and its access tokens are refused from then on on every state-changing request (401 TOKEN_INVALID); a read accepts them until they expire, at most 6 minutes. The user's other sessions (other browsers, the CLI) stay signed in. A CLI logs out by sending its access token. Always 204: an unknown, expired or already ended session needs no ending.
      */
     post: operations['logoutUser'];
     delete?: never;
@@ -771,6 +897,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/contests/bulk': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /**
+     * Soft-delete several contests
+     * @description Deletes each named contest as `DELETE /contests/{id}` would, each on its own: a contest that cannot be deleted (no such contest) is listed in `refused` with the code deleting it alone would answer, and the rest are still deleted. Requires `contest:delete` permission. Accepts 1-1000 distinct IDs.
+     */
+    delete: operations['bulkDeleteContests'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/contests/{id}': {
     parameters: {
       query?: never;
@@ -797,6 +943,166 @@ export interface paths {
      * @description Partially updates a contest using PATCH semantics. Requires `contest:manage` permission. An empty payload returns the current resource unchanged. Cross-field validation ensures activate_time <= start_time < end_time <= deactivate_time (if deactivate_time is set) even when fields are updated independently. Returns 404 if the contest does not exist.
      */
     patch: operations['updateContest'];
+    trace?: never;
+  };
+  '/contests/{id}/activity': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Size up a contest's activity review
+     * @description How many participants carry each kind of lead (two sessions active at once from different addresses, an address shared by a small group, failed sign-ins, a session ended by refresh-token reuse) and how many addresses were shared, over the contest widened by an hour on each side. The lists page through `/flagged` and `/addresses`. Requires `contest:review_activity`.
+     */
+    get: operations['getContestActivitySummary'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/contests/{id}/activity/address': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Page through the participants seen at one address
+     * @description Every participant seen at `address` (a sign-in, an address change or a submission) over the contest widened by an hour on each side, by username. Requires `contest:review_activity`.
+     */
+    get: operations['listContestActivityAddressPeople'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/contests/{id}/activity/addresses': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Page through the addresses participants shared
+     * @description Addresses more than one participant used, the most participants first: the small groups the review flags, or with `networks=true` those more than `small_group_max` participants used, such as a venue's. Each names its first participants and counts the rest. Requires `contest:review_activity`.
+     */
+    get: operations['listContestActivityAddresses'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/contests/{id}/activity/flagged': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Page through the participants with leads
+     * @description The participants the review has leads on, those with the most serious lead first, optionally only those with a lead of one `kind`. Requires `contest:review_activity`.
+     */
+    get: operations['listContestActivityFlagged'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/contests/{id}/activity/overlap': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * What two contestants have in common
+     * @description The addresses both were seen at and the problems both solved, with each one's first accepted submission, the closest first. Requires `contest:review_activity`.
+     */
+    get: operations['getContestActivityOverlap'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/contests/{id}/activity/search': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Find a participant to review
+     * @description Up to 20 of the contest's participants whose username or display name contains `q`, those whose name starts with it first. Requires `contest:review_activity`.
+     */
+    get: operations['searchContestActivityParticipants'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/contests/{id}/activity/timeline': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Page through a contestant's timeline
+     * @description The contestant's account events (over the contest widened by an hour on each side, or every kept event with `scope=all`), submissions and questions in the contest, oldest first, merged with a second contestant's when `with` is given. `access`, `submissions` and `questions` choose the kinds, `address` narrows to one address. `around` returns the page holding the first entry at or after that time and says where it is (`focus_index`). Requires `contest:review_activity`.
+     */
+    get: operations['getContestActivityTimeline'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/contests/{id}/activity/{user_id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * One contestant around a contest
+     * @description The contestant, the review's leads on them and their devices: each sign-in session with account events in the span (the contest widened by an hour on each side, or every kept event with `scope=all`) or submissions to the contest. Their timeline pages through `/timeline`. A user who is not a participant is still shown, so an account that submitted and was then removed can be reviewed. Requires `contest:review_activity`.
+     */
+    get: operations['getContestantActivity'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
     trace?: never;
   };
   '/contests/{id}/clarifications': {
@@ -1046,6 +1352,44 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/contests/{id}/enablement/{plugin_id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Whether a plugin runs for a contest's problems, by the contest's own record */
+    get: operations['getContestEnablement'];
+    /** Switch a plugin on or off for a contest's problems */
+    put: operations['setContestEnablement'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/contests/{id}/events': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Hear when a contest page's data changes
+     * @description A `text/event-stream` that tells a contest page when what it shows has changed, so it reads it again then instead of polling. It opens with `ready` (`{reset}`: read everything again when true), then sends `change` events (`{topic, subject?}`, with an `id` to send back as `Last-Event-ID` on reconnect), `reset` (read everything again), and ends with `reauth` when the access token expires (reconnect with a fresh one) or `off` when an admin turns live updates off. An event carries no content: the page reads the change through the route that shows it. A comment is sent every 15 seconds while idle. 503 LIVE_UPDATES_OFF while live updates are off: poll, and try again after `Retry-After`.
+     */
+    get: operations['streamContestEvents'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/contests/{id}/me': {
     parameters: {
       query?: never;
@@ -1075,7 +1419,7 @@ export interface paths {
     };
     /**
      * List participants of a contest
-     * @description Returns all participants in the contest, ordered by registration time. Requires `contest:manage` permission if `show_participants_list` is false.
+     * @description Returns all participants in the contest, ordered by registration time. Requires `contest:manage` permission if `show_participants_list` is false. Each participant's `room` and `seat` are shown only to a viewer with `contest:manage`.
      */
     get: operations['listParticipants'];
     put?: never;
@@ -1119,10 +1463,30 @@ export interface paths {
     };
     /**
      * List a page of a contest's participants
-     * @description A page of the contest's participants with their start offsets, for organizers. Searches the username and the display name; sorts by `registered_at` (the default), `username` or `start_offset_seconds`. Requires `contest:manage`.
+     * @description A page of the contest's participants with their start offsets and seats, for organizers. Searches the username, the display name, the room and the seat; sorts by `registered_at` (the default), `username` or `start_offset_seconds`. Requires `contest:manage`.
      */
     get: operations['listContestRoster'];
     put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/contests/{id}/participants/seats': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * Seat a contest's participants from a seat plan
+     * @description Sets the room and seat of each enrolled participant a seat plan names, by username, up to 10,000 per request (a whole roster), in one statement. A blank or missing field clears it; participants the plan does not name keep theirs. Usernames that are not enrolled are reported in `not_enrolled`, in request order, and change nothing. Requires `contest:manage` permission.
+     */
+    put: operations['assignSeats'];
     post?: never;
     delete?: never;
     options?: never;
@@ -1145,6 +1509,26 @@ export interface paths {
      * @description Removes a participant from the contest (admin action). Requires `contest:manage` permission.
      */
     delete: operations['removeParticipant'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/contests/{id}/participants/{user_id}/seat': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * Set where a participant sits
+     * @description Sets an enrolled participant's room and seat at an onsite contest. A blank or missing field clears it. Requires `contest:manage` permission.
+     */
+    put: operations['setParticipantSeat'];
+    post?: never;
+    delete?: never;
     options?: never;
     head?: never;
     patch?: never;
@@ -1277,7 +1661,11 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    post?: never;
+    /**
+     * Add several problems to a contest
+     * @description Adds each named problem to the contest, in the order named, each under the next label the contest does not use yet (`A`..`Z`, then `AA`, `AB`, ...) and after its last problem. A problem that cannot be added (already in the contest, or no such problem) is listed in `refused` with the code adding it alone would answer, and the rest are still added. Requires `contest:manage` permission. Accepts 1-1000 distinct IDs.
+     */
+    post: operations['bulkAddContestProblems'];
     /**
      * Bulk-remove problems from a contest
      * @description Removes multiple problems from a contest in a single operation. Requires `contest:manage` permission. All provided problem IDs must be currently in the contest.
@@ -1450,6 +1838,24 @@ export interface paths {
     post?: never;
     /** Delete config for a namespace on a contest-problem */
     delete: operations['deleteContestProblemConfig'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/contests/{id}/problems/{problem_id}/enablement/{plugin_id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Whether a plugin runs for a problem in a contest, by that pairing's own record */
+    get: operations['getContestProblemEnablement'];
+    /** Switch a plugin on or off for a problem in a contest */
+    put: operations['setContestProblemEnablement'];
+    post?: never;
+    delete?: never;
     options?: never;
     head?: never;
     patch?: never;
@@ -1631,7 +2037,7 @@ export interface paths {
     post?: never;
     /**
      * Bulk-delete (resolve) DLQ messages
-     * @description Marks multiple DLQ messages as resolved without retrying. Requires `dlq:manage` permission.
+     * @description Marks multiple DLQ messages as resolved without retrying: the ones named, or the open ones a filter selects (the same filter the list takes). Requires `dlq:manage` permission.
      */
     delete: operations['bulkDeleteDlq'];
     options?: never;
@@ -1650,7 +2056,7 @@ export interface paths {
     put?: never;
     /**
      * Bulk-retry DLQ messages
-     * @description Retries multiple dead letter messages by resetting their submissions to Queued (the claim fiber then promotes each to Pending) and re-dispatching to the plugin-based judging system. Supports either specific message IDs or filter-based selection. Only stuck_submission messages with a known submission_id in SystemError state, and hook_event messages whose event is dead, are retryable; other message types are skipped. Requires `dlq:manage` permission.
+     * @description Retries multiple dead letter messages by resetting their submissions to Queued (the claim fiber then promotes each to Pending) and re-dispatching to the plugin-based judging system. Takes the messages named, or the open ones a filter selects (the same filter the list takes). Only stuck_submission messages with a known submission_id in SystemError state, and hook_event messages whose event is dead, are retryable; other message types are skipped. Requires `dlq:manage` permission.
      */
     post: operations['bulkRetryDlq'];
     delete?: never;
@@ -1895,6 +2301,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/problems/bulk': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /**
+     * Soft-delete several problems
+     * @description Deletes each named problem as `DELETE /problems/{id}` would, each on its own: a problem that may not be deleted (it is part of a contest, or there is no such problem) is listed in `refused` with the code deleting it alone would answer, and the rest are still deleted. Requires `problem:delete` permission. Accepts 1-1000 distinct IDs.
+     */
+    delete: operations['bulkDeleteProblems'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/problems/{id}': {
     parameters: {
       query?: never;
@@ -2019,34 +2445,6 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  '/problems/{id}/checker-source': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    /**
-     * Get checker source files
-     * @description Returns the checker source files for a problem. Requires `problem:edit` permission.
-     */
-    get: operations['getCheckerSource'];
-    /**
-     * Upload checker source files
-     * @description Sets the checker source files for a problem. Replaces any existing checker source. Requires `problem:edit` permission. Body limit: 32 MiB.
-     */
-    put: operations['uploadCheckerSource'];
-    post?: never;
-    /**
-     * Clear checker source files
-     * @description Removes the checker source files from a problem. Requires `problem:edit` permission.
-     */
-    delete: operations['deleteCheckerSource'];
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
   '/problems/{id}/code-runs': {
     parameters: {
       query?: never;
@@ -2141,6 +2539,24 @@ export interface paths {
     post?: never;
     /** Delete config for a namespace on a problem */
     delete: operations['deleteProblemConfig'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/problems/{id}/enablement/{plugin_id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Whether a plugin runs for a problem, by the problem's own record */
+    get: operations['getProblemEnablement'];
+    /** Switch a plugin on or off for a problem */
+    put: operations['setProblemEnablement'];
+    post?: never;
+    delete?: never;
     options?: never;
     head?: never;
     patch?: never;
@@ -2589,8 +3005,8 @@ export interface paths {
       cookie?: never;
     };
     /**
-     * List all users
-     * @description Returns all users with full stored fields. Requires `user:manage` permission.
+     * List users with pagination, search and a role filter
+     * @description Returns a page of users with full stored fields, found by username, display name or id and narrowed to a role. Sorts by `created_at` (the default), `id`, `username` or `display_name`. Requires `user:manage` permission.
      */
     get: operations['listUsers'];
     put?: never;
@@ -2619,6 +3035,50 @@ export interface paths {
      * @description Requires user:manage. Creates accounts with default roles and supplied or generated passwords. Bulk imports accept 1-1000 entries and are atomic: a conflict or invalid entry creates no accounts. Existing accounts are never modified.
      */
     post: operations['bulkCreateUsers'];
+    /**
+     * Soft-delete several users
+     * @description Deletes each named user as `DELETE /users/{id}` would, each on its own: a user that may not be deleted is listed in `refused` with the code deleting them alone would answer, and the rest are still deleted. The caller's own account is always refused (CONFLICT), so selecting every user never deletes the admin doing it. Requires `user:manage` permission. Accepts 1-1000 distinct IDs.
+     */
+    delete: operations['bulkDeleteUsers'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/users/bulk/roles': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Give several users a role, or take it from them
+     * @description Gives (`add`) or takes (`remove`) one role for each named user, as `POST /users/{id}/roles` and `DELETE /users/{id}/roles/{role}` would, each on its own: a user it cannot change is listed in `refused` with the code changing them alone would answer, and the rest are still changed. Giving a role a user already holds, or taking one they do not hold, counts as done. Requires `user:manage` permission. Accepts 1-1000 distinct IDs.
+     */
+    post: operations['bulkChangeUserRoles'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/users/lookup': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Find users by name or id
+     * @description Returns the first users, by username, whose username or display name contains `search`, or of that id: their names only, for a filter to pick from. Requires `user:manage` or `submission:view_all` permission.
+     */
+    get: operations['lookUpUsers'];
+    put?: never;
+    post?: never;
     delete?: never;
     options?: never;
     head?: never;
@@ -2756,6 +3216,46 @@ export interface components {
        */
       slots: components['schemas']['WebSlotConfig'][];
     };
+    /**
+     * @description One sign-in session as the device a reviewer thinks in. Numbered from 1
+     *     in the order first seen; submissions sent with no session (before the
+     *     host recorded sessions) form one device with no `session_id`, numbered
+     *     last.
+     */
+    ActivityDevice: {
+      /** @description Every address it was seen at, in the order first seen. */
+      addresses: string[];
+      /** Format: date-time */
+      ended_at?: string | null;
+      ended_how?: components['schemas']['SessionEnd'] | null;
+      /** Format: int32 */
+      number: number;
+      /** Format: int64 */
+      session_id?: number | null;
+      /**
+       * Format: date-time
+       * @description When it signed in, when that is in the span looked at.
+       */
+      signed_in_at?: string | null;
+      /**
+       * Format: int64
+       * @description Its submissions to the contest.
+       */
+      submissions: number;
+      user_agent?: string | null;
+      via?: components['schemas']['SignInVia'] | null;
+    };
+    /** @description An account as a review names it. */
+    ActivityUser: {
+      display_name: string;
+      /** Format: int32 */
+      id: number;
+      /** @description The account was deleted; its record stays for review. */
+      is_deleted: boolean;
+      /** @description The account is a participant of the contest under review. */
+      is_participant: boolean;
+      username: string;
+    };
     AddContestProblemRequest: {
       /** @example A */
       label: string;
@@ -2802,6 +3302,11 @@ export interface components {
        * @example 2048
        */
       size: number;
+    };
+    /** @description One page of the participants seen at an address, by username. */
+    AddressPeoplePage: {
+      data: components['schemas']['ActivityUser'][];
+      pagination: components['schemas']['Pagination'];
     };
     AdminFanOutSubmissionRequest: {
       /**
@@ -2873,6 +3378,121 @@ export interface components {
       /** @description Mark every question answered (resolved). */
       resolve?: boolean;
     };
+    ArchiveContest: {
+      /**
+       * Format: int32
+       * @example 12
+       */
+      id: number;
+      /**
+       * @description `None` once the contest is gone.
+       * @example Day 1
+       */
+      title?: string | null;
+    };
+    ArchiveDownloadResponse: {
+      /**
+       * @description Downloads the archive at `GET /archives/{id}/file?ticket=<ticket>`
+       *     without credentials, for [`crate::archive::ticket::TICKET_TTL`].
+       */
+      ticket: string;
+    };
+    /**
+     * @description Why an export failed.
+     * @enum {string}
+     */
+    ArchiveError: 'export_failed' | 'store_failed' | 'stopped_repeatedly';
+    ArchiveListResponse: {
+      data: components['schemas']['ArchiveResponse'][];
+      pagination: components['schemas']['Pagination'];
+    };
+    ArchiveProgress: {
+      /**
+       * Format: int64
+       * @description Records written so far.
+       */
+      done: number;
+      /**
+       * Format: int64
+       * @description Records the archive holds in all; 0 until the export has counted them.
+       */
+      total: number;
+    };
+    ArchiveRequester: {
+      display_name: string;
+      /** Format: int32 */
+      id: number;
+      username: string;
+    };
+    ArchiveResponse: {
+      /** @description The contests, in the order they were picked. */
+      contests: components['schemas']['ArchiveContest'][];
+      /** Format: date-time */
+      created_at: string;
+      error?: components['schemas']['ArchiveError'] | null;
+      /** @description The download's file name, once done. */
+      file_name?: string | null;
+      /** Format: date-time */
+      finished_at?: string | null;
+      /** Format: int32 */
+      id: number;
+      progress: components['schemas']['ArchiveProgress'];
+      requested_by?: components['schemas']['ArchiveRequester'] | null;
+      /** Format: int64 */
+      size_bytes?: number | null;
+      /** Format: date-time */
+      started_at?: string | null;
+      status: components['schemas']['ArchiveStatus'];
+      /**
+       * @description What a finished archive lacks, such as a plugin whose records could
+       *     not be read.
+       */
+      warnings: components['schemas']['ArchiveWarning'][];
+    };
+    /**
+     * @description Where an archive is.
+     * @enum {string}
+     */
+    ArchiveStatus: 'queued' | 'running' | 'done' | 'failed';
+    /**
+     * @description Something a finished archive lacks, as a code the UI words in the
+     *     viewer's language and the values it names.
+     */
+    ArchiveWarning: {
+      code: components['schemas']['ArchiveWarningCode'];
+      /** @description The values the code names, by name. */
+      params: {
+        [key: string]: string;
+      };
+    };
+    /**
+     * @description What an [`ArchiveWarning`] says, and the `params` each names.
+     * @enum {string}
+     */
+    ArchiveWarningCode:
+      | 'blobMissing'
+      | 'badHash'
+      | 'pluginFailed'
+      | 'pluginNotServed'
+      | 'configsLeftOut';
+    AssignSeatsRequest: {
+      seats: components['schemas']['SeatAssignment'][];
+    };
+    AssignSeatsResponse: {
+      /**
+       * @description Usernames the plan names that are not enrolled in the contest, in
+       *     request order.
+       * @example [
+       *       "team999"
+       *     ]
+       */
+      not_enrolled: string[];
+      /**
+       * @description How many enrolled contestants the plan seated.
+       * @example 118
+       */
+      updated: number;
+    };
     AttachmentListResponse: {
       attachments: components['schemas']['AttachmentResponse'][];
       /** Format: int64 */
@@ -2897,6 +3517,17 @@ export interface components {
        */
       size: number;
     };
+    /** @description The problems to add to a contest, in the order to add them. */
+    BulkAddContestProblemsRequest: {
+      /**
+       * @example [
+       *       5,
+       *       7,
+       *       9
+       *     ]
+       */
+      problem_ids: number[];
+    };
     BulkAddParticipantsRequest: {
       create_users?: components['schemas']['CreateUserEntry'][];
       usernames?: string[];
@@ -2906,6 +3537,16 @@ export interface components {
       already_enrolled: components['schemas']['BulkParticipantAdded'][];
       created: components['schemas']['BulkParticipantCreated'][];
       not_found: string[];
+    };
+    /** @description The contests a bulk action acts on. */
+    BulkContestsRequest: {
+      /**
+       * @example [
+       *       3,
+       *       4
+       *     ]
+       */
+      contest_ids: number[];
     };
     BulkCreateUsersRequest: {
       users: components['schemas']['CreateUserRequest'][];
@@ -2924,16 +3565,6 @@ export interface components {
       /** @example 3 */
       removed: number;
     };
-    BulkDeleteDlqRequest: {
-      /**
-       * @example [
-       *       5,
-       *       7,
-       *       9
-       *     ]
-       */
-      message_ids: number[];
-    };
     BulkDeleteDlqResponse: {
       /** @example 3 */
       deleted: number;
@@ -2951,6 +3582,35 @@ export interface components {
     BulkDeleteTestCasesResponse: {
       /** @example 3 */
       deleted: number;
+    };
+    /**
+     * @description The messages a bulk action acts on: the ones named (`message_ids`), or the
+     *     open ones a filter selects (`filter`), never both.
+     */
+    BulkDlqSelection: {
+      filter?: components['schemas']['DlqFilter'] | null;
+      /**
+       * @example [
+       *       5,
+       *       7,
+       *       9
+       *     ]
+       */
+      message_ids?: number[] | null;
+    };
+    /**
+     * @description What a bulk action did: the records it acted on (`done`), in the order
+     *     named, and those it refused (`refused`).
+     */
+    BulkOutcome: {
+      /**
+       * @example [
+       *       5,
+       *       9
+       *     ]
+       */
+      done: number[];
+      refused: components['schemas']['BulkRefusal'][];
     };
     BulkParticipantAdded: {
       display_name: string;
@@ -2973,6 +3633,35 @@ export interface components {
       user_id: number;
       /** @example charlie */
       username: string;
+    };
+    /** @description The problems a bulk action acts on. */
+    BulkProblemsRequest: {
+      /**
+       * @example [
+       *       5,
+       *       7,
+       *       9
+       *     ]
+       */
+      problem_ids: number[];
+    };
+    /** @description One record a bulk action refused. */
+    BulkRefusal: {
+      /**
+       * @description The code acting on this record alone would have answered.
+       * @example CONFLICT
+       */
+      code: string;
+      /**
+       * Format: int32
+       * @example 7
+       */
+      id: number;
+      /**
+       * @description An English description for logs and developers; never translated.
+       * @example Cannot delete problem associated with a contest
+       */
+      message: string;
     };
     BulkRejudgeRequest: {
       /**
@@ -3002,11 +3691,6 @@ export interface components {
        */
       queued: number;
     };
-    BulkRetryDlqRequest: {
-      error_code?: string | null;
-      message_ids?: number[] | null;
-      message_type?: string | null;
-    };
     BulkRetryDlqResponse: {
       errors: components['schemas']['BulkRetryError'][];
       /** @example 2 */
@@ -3022,6 +3706,29 @@ export interface components {
        * @example 7
        */
       id: number;
+    };
+    /** @description One role given to, or taken from, several users. */
+    BulkRoleChangeRequest: {
+      action: components['schemas']['RoleChange'];
+      /** @example problem_setter */
+      role: string;
+      /**
+       * @example [
+       *       4,
+       *       8
+       *     ]
+       */
+      user_ids: number[];
+    };
+    /** @description Users a bulk action acts on. */
+    BulkUsersRequest: {
+      /**
+       * @example [
+       *       4,
+       *       8
+       *     ]
+       */
+      user_ids: number[];
     };
     /** @description One scope's row of a namespace, as the cascade read it. */
     CascadeLevel: {
@@ -3042,18 +3749,6 @@ export interface components {
       plugin?: components['schemas']['CascadeLevel'] | null;
       problem?: components['schemas']['CascadeLevel'] | null;
     };
-    CheckerSourceFile: {
-      /**
-       * @example #include "testlib.h"
-       *     int main() { ... }
-       */
-      content: string;
-      /** @example checker.cpp */
-      filename: string;
-    };
-    CheckerSourceResponse: {
-      files?: components['schemas']['CheckerSourceFile'][] | null;
-    };
     /** @description Claim a question to answer it, or release it. */
     ClaimClarificationRequest: {
       /** @example true */
@@ -3065,11 +3760,13 @@ export interface components {
     ClarificationReplyResponse: {
       /**
        * Format: int32
+       * @description Null when the reply is the asker's own and the viewer may not see who
+       *     asked (see `ClarificationResponse::author_id`).
        * @example 42
        */
-      author_id: number;
+      author_id?: number | null;
       /** @example admin */
-      author_name: string;
+      author_name?: string | null;
       content: string;
       /** Format: date-time */
       created_at: string;
@@ -3084,11 +3781,14 @@ export interface components {
     ClarificationResponse: {
       /**
        * Format: int32
+       * @description Null on a question shown to a contestant who did not ask it: a
+       *     question answered for everyone does not say who asked it. The asker
+       *     and contest staff always see it.
        * @example 101
        */
-      author_id: number;
+      author_id?: number | null;
       /** @example alice */
-      author_name: string;
+      author_name?: string | null;
       /** Format: date-time */
       claimed_at?: string | null;
       /**
@@ -3127,7 +3827,11 @@ export interface components {
       resolved: boolean;
       /** Format: date-time */
       resolved_at?: string | null;
-      /** Format: int32 */
+      /**
+       * Format: int32
+       * @description Null as well when the asker resolved the question and the viewer may
+       *     not see who asked.
+       */
       resolved_by?: number | null;
       resolved_by_name?: string | null;
       /** Format: date-time */
@@ -3528,6 +4232,37 @@ export interface components {
       | 'plugin'
       | 'default'
       | 'disabled';
+    /** @description The size of a contest's activity review, for its tabs and filters. */
+    ContestActivitySummary: {
+      /** Format: int32 */
+      contest_id: number;
+      flag_counts: components['schemas']['FlagCounts'];
+      /**
+       * Format: int64
+       * @description Participants with at least one lead.
+       */
+      flagged_count: number;
+      /** Format: int64 */
+      participant_count: number;
+      /**
+       * Format: int64
+       * @description Addresses a small group of participants shared.
+       */
+      shared_address_count: number;
+      /**
+       * Format: int64
+       * @description Addresses more than `small_group_max` participants shared.
+       */
+      shared_network_count: number;
+      small_group_max: number;
+      /**
+       * Format: date-time
+       * @description The contest widened by an hour on each side.
+       */
+      window_from: string;
+      /** Format: date-time */
+      window_to: string;
+    };
     /** @description One contest in a contest list. */
     ContestListItem: {
       /**
@@ -3598,6 +4333,16 @@ export interface components {
        * @example 2025-09-30T12:00:00Z
        */
       registered_at: string;
+      /**
+       * @description The room the contestant sits in. Shown only to contest managers.
+       * @example Hall B
+       */
+      room?: string | null;
+      /**
+       * @description The contestant's seat. Shown only to contest managers.
+       * @example B12
+       */
+      seat?: string | null;
       /**
        * Format: int32
        * @description How late this contestant starts, in seconds. Only organizers
@@ -3860,6 +4605,34 @@ export interface components {
        */
       starts_at: string;
     };
+    /**
+     * @description One contestant around one contest: who they are, the review's leads on
+     *     them and their devices. Their timeline is paged separately.
+     */
+    ContestantActivity: {
+      /** Format: int32 */
+      contest_id: number;
+      devices: components['schemas']['ActivityDevice'][];
+      flags: components['schemas']['Flag'][];
+      /** @description Every other account the leads name. */
+      people: components['schemas']['ActivityUser'][];
+      user: components['schemas']['ActivityUser'];
+      /** Format: date-time */
+      window_from: string;
+      /** Format: date-time */
+      window_to: string;
+    };
+    CreateArchiveRequest: {
+      /**
+       * @description The contests to export, at most
+       *     [`crate::handlers::archive::MAX_CONTESTS`].
+       * @example [
+       *       12,
+       *       13
+       *     ]
+       */
+      contest_ids: number[];
+    };
     CreateClarificationRequest: {
       /** @example question */
       clarification_type: string;
@@ -4063,6 +4836,39 @@ export interface components {
     };
     DeviceTokenRequest: {
       device_code: string;
+    };
+    /**
+     * @description Which dead letter messages a list shows or a bulk action acts on: each
+     *     field set narrows the selection, and an unset one leaves it open. The one
+     *     rule the list and both bulk actions select by ([`Self::condition`]), so a
+     *     bulk action on a filter acts on exactly the messages the list shows for it.
+     */
+    DlqFilter: {
+      /**
+       * Format: int32
+       * @description Messages about a submission made in this contest.
+       */
+      contest_id?: number | null;
+      /** @example MAX_RETRIES_EXCEEDED */
+      error_code?: string | null;
+      /**
+       * Format: date-time
+       * @description Messages last dead-lettered at or after this time.
+       */
+      failed_since?: string | null;
+      /**
+       * Format: date-time
+       * @description Messages last dead-lettered before this time.
+       */
+      failed_until?: string | null;
+      /** @example stuck_submission */
+      message_type?: string | null;
+      /**
+       * Format: int32
+       * @description Messages about a submission to this problem.
+       */
+      problem_id?: number | null;
+      resolved?: boolean | null;
     };
     DlqListResponse: {
       data: components['schemas']['DlqMessageResponse'][];
@@ -4268,6 +5074,16 @@ export interface components {
       problem_type: string;
     };
     /**
+     * @description What an `account_event` row records. The wire name is what is stored.
+     * @enum {string}
+     */
+    EventKind:
+      | 'signed_in'
+      | 'sign_in_failed'
+      | 'signed_out'
+      | 'session_revoked'
+      | 'address_changed';
+    /**
      * @description One way a config value breaks its namespace's schema: where, what (`kind`
      *     and its parameters, for a client to say in its own language), and the same
      *     in English (`message`, for logs).
@@ -4358,6 +5174,70 @@ export interface components {
             [key: string]: unknown;
           };
         };
+    /**
+     * @description Something in a contestant's activity a reviewer should look at, with the
+     *     evidence that raised it. Each is a lead, not a verdict: the timeline shows
+     *     what happened around it.
+     */
+    Flag:
+      | {
+          addresses: string[];
+          /**
+           * Format: date-time
+           * @description When the overlap began and ended.
+           */
+          from: string;
+          /** @enum {string} */
+          kind: 'concurrent_addresses';
+          /** Format: date-time */
+          to: string;
+        }
+      | {
+          address: string;
+          /** @enum {string} */
+          kind: 'shared_address';
+          /** @description The other participants seen at the address. */
+          others: number[];
+        }
+      | {
+          /** Format: int64 */
+          count: number;
+          /** @enum {string} */
+          kind: 'failed_sign_ins';
+          /** Format: date-time */
+          last_at: string;
+        }
+      | {
+          /** Format: date-time */
+          at: string;
+          /** @enum {string} */
+          kind: 'session_revoked';
+        };
+    /** @description How many participants carry each kind of lead. */
+    FlagCounts: {
+      /** Format: int64 */
+      concurrent_addresses: number;
+      /** Format: int64 */
+      failed_sign_ins: number;
+      /** Format: int64 */
+      session_revoked: number;
+      /** Format: int64 */
+      shared_address: number;
+    };
+    /** @description One page of the participants with leads, most serious first. */
+    FlaggedPage: {
+      data: components['schemas']['FlaggedParticipant'][];
+      pagination: components['schemas']['Pagination'];
+      /** @description Every account the page names, by id. */
+      people: components['schemas']['ActivityUser'][];
+    };
+    /** @description A participant the review has leads on. */
+    FlaggedParticipant: {
+      /** @description Every lead, what most needs a look first. */
+      flags: components['schemas']['Flag'][];
+      /** Format: int32 */
+      user_id: number;
+    };
     FleetCounts: {
       /** Format: int64 */
       busy: number;
@@ -4743,6 +5623,10 @@ export interface components {
        */
       total_pages?: number | null;
     };
+    /** @description Whether live updates are on, fleet-wide. */
+    LiveUpdatesStatus: {
+      on: boolean;
+    };
     LoginRequest: {
       /** @example s3cure_P@ss! */
       password: string;
@@ -4751,6 +5635,15 @@ export interface components {
     };
     LoginResponse: {
       display_name: string;
+      /**
+       * Format: int64
+       * @description Seconds `token` is valid for from now. A session's tokens all live as
+       *     long, and sessions live different lengths, so a client renews by this
+       *     rather than by a fixed interval. A server of the previous release
+       *     names none; its tokens live five minutes.
+       * @example 287
+       */
+      expires_in: number;
       /**
        * Format: int32
        * @example 42
@@ -4840,6 +5733,13 @@ export interface components {
       /** Format: int32 */
       id: number;
       username: string;
+    };
+    /** @description What two contestants have in common in a contest. */
+    Overlap: {
+      /** @description Addresses both were seen at, sorted. */
+      addresses: string[];
+      /** @description Problems both solved, the closest first accepted submissions first. */
+      solves: components['schemas']['SharedSolve'][];
     };
     Pagination: {
       /**
@@ -4966,7 +5866,6 @@ export interface components {
        */
       config_withheld: boolean;
       description?: string | null;
-      enabled?: boolean | null;
       json_schema?: unknown;
       /** @example checker */
       namespace: string;
@@ -5023,6 +5922,22 @@ export interface components {
       status: components['schemas']['PluginStatusResponse'];
       /** @example 1.0.0 */
       version: string;
+    };
+    /**
+     * @description Whether a plugin runs at one problem, contest, problem in a contest, or
+     *     everywhere: the scope's own record, one per plugin whatever configs it
+     *     stores there. The most specific scope with a record decides, and a scope
+     *     with none leaves it to the next scope up (contest problem, contest,
+     *     problem, plugin-wide); a plugin no scope switches on does not run.
+     */
+    PluginEnablement: {
+      /**
+       * @description `true` or `false` when this scope decides; `null` when it has no
+       *     record and leaves it to the scope above.
+       */
+      enabled?: boolean | null;
+      /** @example my-plugin */
+      plugin_id: string;
     };
     /** @description A plugin's state across all live server replicas. */
     PluginFleetResponse: {
@@ -5378,6 +6293,8 @@ export interface components {
      */
     QueueState: 'reachable' | 'unreachable';
     QueuesResponse: {
+      pagination: components['schemas']['Pagination'];
+      /** @description A page of the queues matching the search. */
       queues: components['schemas']['QueueInfo'][];
     };
     /** @description One thing that keeps a problem or contest from being judged as set up. */
@@ -5585,10 +6502,40 @@ export interface components {
       role: string;
     };
     /**
+     * @description Whether a bulk role change gives the role or takes it.
+     * @enum {string}
+     */
+    RoleChange: 'add' | 'remove';
+    /**
      * @description The `access` key of a route.
      * @enum {string}
      */
     RouteAccessLevel: 'public' | 'user' | 'participant';
+    /**
+     * @description A `[server.routes.list]` table: the route's answer is a JSON object whose
+     *     `field` holds every row of a list, in order, and the host serves each
+     *     caller one page of it. The handler computes the whole list once (once
+     *     for every viewer of a class, when the route is also `shared`) and never
+     *     sees the paging: the host takes these query parameters off the request
+     *     and answers with them.
+     *
+     *     - `page` (from 1) and `per_page` (default 50, at most 200) pick the page.
+     *     - `search` keeps the rows whose `search` fields contain it, ignoring case.
+     *     - `pin` names a row by its `key` field, which the answer carries apart
+     *       from the page, whatever page or search is asked (a viewer's own row).
+     *
+     *     The answer is the handler's object with `field` holding the page, plus
+     *     `pagination` (`page`, `per_page`, `total` rows matching the search,
+     *     `total_pages`) and `pinned` (the pinned row, or null).
+     */
+    RouteList: {
+      /** @description The field of the answer that holds the rows, an array. */
+      field: string;
+      /** @description The field of a row that names it for `pin`. */
+      key: string;
+      /** @description The fields of a row that `search` looks in. */
+      search?: string[];
+    };
     RunCodeRequest: {
       custom_test_cases: components['schemas']['CustomTestCaseInput'][];
       files: components['schemas']['SubmissionFileDto'][];
@@ -5636,6 +6583,18 @@ export interface components {
       input_size: number;
       /** @example 4 */
       output_size: number;
+    };
+    /**
+     * @description One row of a seat plan: an enrolled contestant, by username, and where
+     *     they sit. A blank field clears it.
+     */
+    SeatAssignment: {
+      /** @example Hall B */
+      room?: string | null;
+      /** @example B12 */
+      seat?: string | null;
+      /** @example team042 */
+      username: string;
     };
     ServerDetailResponse: {
       permissions: string[];
@@ -5685,6 +6644,7 @@ export interface components {
        */
       contest_type?: string | null;
       handler: string;
+      list?: components['schemas']['RouteList'] | null;
       method: string;
       path: string;
       /** @description A permission the caller must hold. */
@@ -5698,6 +6658,26 @@ export interface components {
       problem?: string | null;
       shared?: components['schemas']['SharedRead'] | null;
     };
+    /**
+     * @description How a session ended.
+     * @enum {string}
+     */
+    SessionEnd: 'signed_out' | 'session_revoked';
+    /** @description Where one contestant sits. A blank field clears it. */
+    SetParticipantSeatRequest: {
+      /** @example Hall B */
+      room?: string | null;
+      /** @example B12 */
+      seat?: string | null;
+    };
+    SetPluginEnablementRequest: {
+      /**
+       * @description `true` or `false` decides at this scope; `null` removes the scope's
+       *     record and leaves it to the scope above. Required: a body that leaves
+       *     it out says nothing, so it is refused rather than read as `null`.
+       */
+      enabled: boolean | null;
+    };
     SetStartOffsetRequest: {
       /**
        * Format: int32
@@ -5706,6 +6686,29 @@ export interface components {
        * @example 900
        */
       start_offset_seconds: number;
+    };
+    /** @description An address more than one participant used during the window. */
+    SharedAddress: {
+      address: string;
+      /**
+       * @description More than [`SMALL_GROUP_MAX`] participants used it, as a venue's
+       *     network does; not flagged on anyone.
+       */
+      shared_network: boolean;
+      /**
+       * Format: int64
+       * @description How many participants were seen at it in all.
+       */
+      user_count: number;
+      /** @description The participants seen at it, by id, at most [`SHARED_USERS_LISTED`]. */
+      user_ids: number[];
+    };
+    /** @description One page of shared addresses, the most participants first. */
+    SharedAddressPage: {
+      data: components['schemas']['SharedAddress'][];
+      pagination: components['schemas']['Pagination'];
+      /** @description Every account the page names, by id. */
+      people: components['schemas']['ActivityUser'][];
     };
     /**
      * @description A `[server.routes.shared]` table: the host computes the route's answer
@@ -5741,6 +6744,25 @@ export interface components {
        */
       query?: string[];
     };
+    /**
+     * @description A problem two contestants both solved, with each one's first accepted
+     *     submission.
+     */
+    SharedSolve: {
+      /** Format: date-time */
+      first_at: string;
+      /** Format: int32 */
+      problem_id: number;
+      problem_label?: string | null;
+      problem_title: string;
+      /** Format: date-time */
+      second_at: string;
+    };
+    /**
+     * @description How a sign-in was made.
+     * @enum {string}
+     */
+    SignInVia: 'password' | 'device';
     /**
      * @description A body the server keeps in storage (test case input and expected output),
      *     as a response carries it. Content the store no longer holds is
@@ -6114,6 +7136,12 @@ export interface components {
       dlq_unresolved_count: number;
       holds: components['schemas']['JudgingHold'][];
       /**
+       * Format: int64
+       * @description Tasks the live workers are running.
+       * @example 0
+       */
+      in_flight: number;
+      /**
        * @description Live workers of another version, whose heartbeats this server cannot
        *     read; empty while the queue is unreachable.
        */
@@ -6128,10 +7156,8 @@ export interface components {
        * @example 0
        */
       offline_workers: number;
-      /** @description Whether the worker list and queue depths below were read just now. */
+      /** @description Whether the worker counts below were read just now. */
       queue_state: components['schemas']['QueueState'];
-      /** @description Queue depths; empty while the queue is unreachable. */
-      queues: components['schemas']['QueueInfo'][];
       /**
        * @description Each live server, by id: whether it is ready (`GET /readyz`) and the
        *     plugins it lacks while another serves them, as each last reported.
@@ -6174,11 +7200,24 @@ export interface components {
        */
       submissions_queued: number;
       /**
-       * @description The live workers. While the queue is unreachable: the list this server
-       *     last read, and `workers_stale` is true.
+       * Format: int64
+       * @description Live workers that take work: a worker lacking a platform tool is live
+       *     but no capacity.
+       * @example 4
        */
-      workers: components['schemas']['WorkerInfo'][];
-      /** @description `workers` is the last list read before the queue became unreachable. */
+      workers_accepting: number;
+      /**
+       * Format: int64
+       * @description Live workers (`GET /admin/system/workers` lists them). While the
+       *     queue is unreachable: of the list this server last read, and
+       *     `workers_stale` is true.
+       * @example 4
+       */
+      workers_live: number;
+      /**
+       * @description The worker counts are of the last list read before the queue became
+       *     unreachable.
+       */
       workers_stale: boolean;
     };
     TestCaseListItem: {
@@ -6321,6 +7360,74 @@ export interface components {
       verdict?: string | null;
     };
     /**
+     * @description One thing a timeline shows: an account event, a submission or a question,
+     *     of the contestant `user_id`.
+     */
+    TimelineEntry:
+      | {
+          /** Format: date-time */
+          at: string;
+          client_addr?: string | null;
+          /** Format: int64 */
+          id: number;
+          kind: components['schemas']['EventKind'];
+          /** Format: int64 */
+          session_id?: number | null;
+          /** @enum {string} */
+          type: 'event';
+          user_agent?: string | null;
+          /** Format: int32 */
+          user_id: number;
+          via?: components['schemas']['SignInVia'] | null;
+        }
+      | {
+          /** Format: date-time */
+          at: string;
+          client_addr?: string | null;
+          /** Format: int32 */
+          id: number;
+          language: string;
+          /** Format: int32 */
+          problem_id: number;
+          /** @description The problem's label in the contest, if it is still in it. */
+          problem_label?: string | null;
+          problem_title: string;
+          /** Format: double */
+          score?: number | null;
+          /** Format: int64 */
+          session_id?: number | null;
+          status: string;
+          /** @enum {string} */
+          type: 'submission';
+          /** Format: int32 */
+          user_id: number;
+          verdict?: string | null;
+        }
+      | {
+          /** Format: date-time */
+          at: string;
+          /** @description The question's first characters, enough to recognize it. */
+          excerpt: string;
+          /** Format: int32 */
+          id: number;
+          /** @enum {string} */
+          type: 'question';
+          /** Format: int32 */
+          user_id: number;
+        };
+    /** @description One page of a timeline, oldest first. */
+    TimelinePageResponse: {
+      data: components['schemas']['TimelineEntry'][];
+      /** @description With `around`: the index in `data` of the first entry at or after it. */
+      focus_index?: number | null;
+      pagination: components['schemas']['Pagination'];
+      /**
+       * Format: date-time
+       * @description The time of the entry just before this page.
+       */
+      previous_at?: string | null;
+    };
+    /**
      * @example {
      *       "sidebar.plugins": "插件",
      *       "sidebar.problems": "题目"
@@ -6460,9 +7567,6 @@ export interface components {
       password?: string | null;
       username?: string | null;
     };
-    UploadCheckerSourceRequest: {
-      files: components['schemas']['CheckerSourceFile'][];
-    };
     /**
      * @description What removing a plugin's upload does.
      * @enum {string}
@@ -6489,20 +7593,33 @@ export interface components {
       /** @example 2 */
       updated: number;
     };
+    /**
+     * @description A config to store. Whether the plugin runs here is not part of it: that is
+     *     the plugin's enablement at the scope (`PluginEnablement`), set on its own.
+     */
     UpsertPluginConfigRequest: {
       config: unknown;
-      /**
-       * @description The row's toggle: `true` or `false` decides whether the plugin runs
-       *     here, `null` leaves it to the scope above. Left out, a stored row
-       *     keeps its toggle.
-       */
-      enabled?: boolean | null;
       /**
        * Format: int32
        * @description The row's position. Left out, a stored row keeps its position and a
        *     new row gets 0.
        */
       position?: number | null;
+    };
+    UserListResponse: {
+      data: components['schemas']['UserResponse'][];
+      pagination: components['schemas']['Pagination'];
+    };
+    /** @description A user as a picker names them. */
+    UserLookupItem: {
+      display_name: string;
+      /**
+       * Format: int32
+       * @example 1
+       */
+      id: number;
+      /** @example alice */
+      username: string;
     };
     UserResponse: {
       /**
@@ -6739,11 +7856,13 @@ export interface components {
        *     read; empty while the queue is unreachable.
        */
       incompatible_workers: components['schemas']['IncompatibleWorker'][];
+      pagination: components['schemas']['Pagination'];
       /** @description Whether the worker list below was read just now. */
       queue_state: components['schemas']['QueueState'];
       /**
-       * @description The live workers. While the queue is unreachable: the list this server
-       *     last read, and `workers_stale` is true.
+       * @description A page of the live workers matching the search, in id order. While
+       *     the queue is unreachable: of the list this server last read, and
+       *     `workers_stale` is true.
        */
       workers: components['schemas']['WorkerInfo'][];
       /** @description `workers` is the last list read before the queue became unreachable. */
@@ -7463,6 +8582,128 @@ export interface operations {
       };
     };
   };
+  getPluginGlobalEnablement: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Plugin ID */
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The plugin-wide enablement */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PluginEnablement'];
+        };
+      };
+      /** @description Validation error (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description The plugin is not installed (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  setPluginGlobalEnablement: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Plugin ID */
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['SetPluginEnablementRequest'];
+      };
+    };
+    responses: {
+      /** @description The plugin-wide enablement as set */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PluginEnablement'];
+        };
+      };
+      /** @description Validation error (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description The plugin is not installed (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
   reloadPlugin: {
     parameters: {
       query?: never;
@@ -7575,6 +8816,95 @@ export interface operations {
       };
       /** @description The plugin has no uploaded version, it changed through another replica meanwhile, or this replica would do something other than `expect` (CONFLICT); or the bundled copy is a language pack for a locale another enabled language pack provides (LANGUAGE_PACK_TAKEN) */
       409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  getLiveUpdates: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Whether live updates are on */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['LiveUpdatesStatus'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  setLiveUpdates: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['LiveUpdatesStatus'];
+      };
+    };
+    responses: {
+      /** @description Whether live updates are on now */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['LiveUpdatesStatus'];
+        };
+      };
+      /** @description Validation error (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
         headers: {
           [name: string]: unknown;
         };
@@ -8006,7 +9336,15 @@ export interface operations {
   };
   listSystemQueues: {
     parameters: {
-      query?: never;
+      query?: {
+        page?: number;
+        per_page?: number;
+        /**
+         * @description Kept: rows whose id or name (a worker's host name, IP addresses,
+         *     version and OS too) contains it, ignoring case.
+         */
+        search?: string;
+      };
       header?: never;
       path?: never;
       cookie?: never;
@@ -8094,7 +9432,15 @@ export interface operations {
   };
   listSystemWorkers: {
     parameters: {
-      query?: never;
+      query?: {
+        page?: number;
+        per_page?: number;
+        /**
+         * @description Kept: rows whose id or name (a worker's host name, IP addresses,
+         *     version and OS too) contains it, ignoring case.
+         */
+        search?: string;
+      };
       header?: never;
       path?: never;
       cookie?: never;
@@ -8178,6 +9524,258 @@ export interface operations {
       };
       /** @description The worker is live (CONFLICT) */
       409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  listArchives: {
+    parameters: {
+      query?: {
+        page?: number;
+        per_page?: number;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Archives */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ArchiveListResponse'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  createArchive: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['CreateArchiveRequest'];
+      };
+    };
+    responses: {
+      /** @description Queued */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ArchiveResponse'];
+        };
+      };
+      /** @description No contests, too many, a duplicate, or one that does not exist (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  deleteArchive: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Archive ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Deleted */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description No such archive (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  createArchiveDownload: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Archive ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Download ticket */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ArchiveDownloadResponse'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description No such archive (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description The export has not finished (CONFLICT) */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  downloadArchive: {
+    parameters: {
+      query: {
+        /** @description A ticket from `POST /archives/{id}/download`. */
+        ticket: string;
+      };
+      header?: never;
+      path: {
+        /** @description Archive ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The archive */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/zip': unknown;
+        };
+      };
+      /** @description The ticket is invalid or expired (TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description No such archive, or not finished (NOT_FOUND) */
+      404: {
         headers: {
           [name: string]: unknown;
         };
@@ -8715,6 +10313,12 @@ export interface operations {
         sort_by?: string;
         /** @example asc */
         sort_order?: string;
+        /**
+         * @description Only contests in this phase now: `unactivated`, `upcoming`,
+         *     `running`, `ended` or `deactivated`.
+         * @example running
+         */
+        phase?: string;
       };
       header?: never;
       path?: never;
@@ -8774,6 +10378,57 @@ export interface operations {
         };
       };
       /** @description Validation error (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  bulkDeleteContests: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['BulkContestsRequest'];
+      };
+    };
+    responses: {
+      /** @description What was deleted and what was refused */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['BulkOutcome'];
+        };
+      };
+      /** @description No IDs, too many, or a duplicate (VALIDATION_ERROR) */
       400: {
         headers: {
           [name: string]: unknown;
@@ -8954,6 +10609,495 @@ export interface operations {
       };
       /** @description The contest type cannot change once the contest has a submission (CONTEST_TYPE_LOCKED) */
       409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  getContestActivitySummary: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The summary */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ContestActivitySummary'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  listContestActivityAddressPeople: {
+    parameters: {
+      query: {
+        /** @description The address. */
+        address: string;
+        page?: number;
+        per_page?: number;
+      };
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description One page */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['AddressPeoplePage'];
+        };
+      };
+      /** @description Invalid page (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  listContestActivityAddresses: {
+    parameters: {
+      query?: {
+        /** @description `true` for the shared networks, `false` (default) for small groups. */
+        networks?: boolean;
+        page?: number;
+        per_page?: number;
+      };
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description One page */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['SharedAddressPage'];
+        };
+      };
+      /** @description Invalid page (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  listContestActivityFlagged: {
+    parameters: {
+      query?: {
+        /** @description Only participants with a lead of this kind. */
+        kind?:
+          | 'concurrent_addresses'
+          | 'shared_address'
+          | 'failed_sign_ins'
+          | 'session_revoked';
+        page?: number;
+        per_page?: number;
+      };
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description One page */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['FlaggedPage'];
+        };
+      };
+      /** @description Invalid page (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  getContestActivityOverlap: {
+    parameters: {
+      query: {
+        first: number;
+        second: number;
+        scope?: 'contest' | 'all';
+      };
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The overlap */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Overlap'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  searchContestActivityParticipants: {
+    parameters: {
+      query: {
+        /** @description Part of a participant's username or display name. */
+        q: string;
+      };
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Matching participants */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ActivityUser'][];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  getContestActivityTimeline: {
+    parameters: {
+      query: {
+        /** @description The contestant. */
+        user: number;
+        /** @description A second contestant, merged into the same timeline. */
+        with?: number;
+        /** @description `contest` (default) or `all`, for account events. */
+        scope?: 'contest' | 'all';
+        /** @description Include sign-ins and other account events (default true). */
+        access?: boolean;
+        /** @description Include submissions (default true). */
+        submissions?: boolean;
+        /** @description Include questions (default true). */
+        questions?: boolean;
+        /** @description Only what happened at this address. */
+        address?: string;
+        page?: number;
+        per_page?: number;
+        /**
+         * @description Return the page holding the first entry at or after this time instead
+         *     of `page`.
+         */
+        around?: string;
+      };
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description One page */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['TimelinePageResponse'];
+        };
+      };
+      /** @description Invalid page (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  getContestantActivity: {
+    parameters: {
+      query?: {
+        /** @description `contest` (default) or `all`. */
+        scope?: 'contest' | 'all';
+      };
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+        /** @description User ID */
+        user_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The contestant */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ContestantActivity'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest or user not found (NOT_FOUND) */
+      404: {
         headers: {
           [name: string]: unknown;
         };
@@ -9949,6 +12093,185 @@ export interface operations {
       };
     };
   };
+  getContestEnablement: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+        /** @description Plugin ID */
+        plugin_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The contest's enablement of the plugin */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PluginEnablement'];
+        };
+      };
+      /** @description Validation error (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest not found, or the plugin is not installed (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  setContestEnablement: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+        /** @description Plugin ID */
+        plugin_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['SetPluginEnablementRequest'];
+      };
+    };
+    responses: {
+      /** @description The contest's enablement as set */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PluginEnablement'];
+        };
+      };
+      /** @description Validation error (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest not found, or the plugin is not installed (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  streamContestEvents: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description The id of the last event the page heard, to replay what it missed */
+        'Last-Event-ID'?: string | null;
+      };
+      path: {
+        /** @description Contest ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The event stream */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'text/event-stream': string;
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Live updates are off (LIVE_UPDATES_OFF), or this server cannot read their stream right now (QUEUE_UNAVAILABLE); carries Retry-After */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
   getContestMyInfo: {
     parameters: {
       query?: never;
@@ -10174,7 +12497,7 @@ export interface operations {
         /** @example 20 */
         per_page?: number;
         /**
-         * @description Matches the username or the display name.
+         * @description Matches the username, the display name, the room or the seat.
          * @example alice
          */
         search?: string;
@@ -10242,6 +12565,69 @@ export interface operations {
       };
     };
   };
+  assignSeats: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['AssignSeatsRequest'];
+      };
+    };
+    responses: {
+      /** @description Seats assigned */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['AssignSeatsResponse'];
+        };
+      };
+      /** @description Validation error (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
   removeParticipant: {
     parameters: {
       query?: never;
@@ -10262,6 +12648,71 @@ export interface operations {
           [name: string]: unknown;
         };
         content?: never;
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Participant not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  setParticipantSeat: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+        /** @description User ID */
+        user_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['SetParticipantSeatRequest'];
+      };
+    };
+    responses: {
+      /** @description Seat set */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ContestParticipantResponse'];
+        };
+      };
+      /** @description Validation error (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
       };
       /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
       401: {
@@ -10706,6 +13157,69 @@ export interface operations {
       };
       /** @description Problem already in contest (CONFLICT) */
       409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  bulkAddContestProblems: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['BulkAddContestProblemsRequest'];
+      };
+    };
+    responses: {
+      /** @description What was added and what was refused */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['BulkOutcome'];
+        };
+      };
+      /** @description No IDs, too many, or a duplicate (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest not found (NOT_FOUND) */
+      404: {
         headers: {
           [name: string]: unknown;
         };
@@ -11537,6 +14051,136 @@ export interface operations {
       };
     };
   };
+  getContestProblemEnablement: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+        /** @description Problem ID */
+        problem_id: number;
+        /** @description Plugin ID */
+        plugin_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The contest problem's enablement of the plugin */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PluginEnablement'];
+        };
+      };
+      /** @description Validation error (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest problem not found, or the plugin is not installed (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  setContestProblemEnablement: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+        /** @description Problem ID */
+        problem_id: number;
+        /** @description Plugin ID */
+        plugin_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['SetPluginEnablementRequest'];
+      };
+    };
+    responses: {
+      /** @description The contest problem's enablement as set */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PluginEnablement'];
+        };
+      };
+      /** @description Validation error (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest problem not found, or the plugin is not installed (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
   getContestProblemSamples: {
     parameters: {
       query?: never;
@@ -12055,8 +14699,18 @@ export interface operations {
       query?: {
         /** @example stuck_submission */
         message_type?: string;
+        /** @example MAX_RETRIES_EXCEEDED */
+        error_code?: string;
         /** @example false */
         resolved?: boolean;
+        /** @description Messages about a submission made in this contest. */
+        contest_id?: number;
+        /** @description Messages about a submission to this problem. */
+        problem_id?: number;
+        /** @description Messages last dead-lettered at or after this time (RFC 3339). */
+        failed_since?: string;
+        /** @description Messages last dead-lettered before this time (RFC 3339). */
+        failed_until?: string;
         /** @example 1 */
         page?: number;
         /** @example 20 */
@@ -12115,7 +14769,7 @@ export interface operations {
     };
     requestBody: {
       content: {
-        'application/json': components['schemas']['BulkDeleteDlqRequest'];
+        'application/json': components['schemas']['BulkDlqSelection'];
       };
     };
     responses: {
@@ -12166,7 +14820,7 @@ export interface operations {
     };
     requestBody: {
       content: {
-        'application/json': components['schemas']['BulkRetryDlqRequest'];
+        'application/json': components['schemas']['BulkDlqSelection'];
       };
     };
     responses: {
@@ -13503,6 +16157,11 @@ export interface operations {
         sort_by?: string;
         /** @example desc */
         sort_order?: string;
+        /**
+         * @description Only public problems (`true`) or only hidden ones (`false`).
+         * @example false
+         */
+        is_public?: boolean;
       };
       header?: never;
       path?: never;
@@ -13571,6 +16230,57 @@ export interface operations {
         };
       };
       /** @description Validation error (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  bulkDeleteProblems: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['BulkProblemsRequest'];
+      };
+    };
+    responses: {
+      /** @description What was deleted and what was refused */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['BulkOutcome'];
+        };
+      };
+      /** @description No IDs, too many, or a duplicate (VALIDATION_ERROR) */
       400: {
         headers: {
           [name: string]: unknown;
@@ -14202,212 +16912,6 @@ export interface operations {
       };
     };
   };
-  getCheckerSource: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        /** @description Problem ID */
-        id: number;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      /** @description Checker source files */
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['CheckerSourceResponse'];
-        };
-      };
-      /** @description Unauthorized */
-      401: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['ErrorBody'];
-        };
-      };
-      /** @description Forbidden */
-      403: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['ErrorBody'];
-        };
-      };
-      /** @description Problem not found */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['ErrorBody'];
-        };
-      };
-      /** @description This server does not serve the plugin providing the problem's checker format (PLUGIN_DISABLED, PLUGIN_NOT_LOADED, PLUGIN_NOT_LOADED_HERE, PLUGIN_OUTDATED_HERE); `details.plugin_id` names it */
-      503: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['ErrorBody'];
-        };
-      };
-    };
-  };
-  uploadCheckerSource: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        /** @description Problem ID */
-        id: number;
-      };
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        'application/json': components['schemas']['UploadCheckerSourceRequest'];
-      };
-    };
-    responses: {
-      /** @description Checker source updated */
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['CheckerSourceResponse'];
-        };
-      };
-      /** @description Validation error (VALIDATION_ERROR): the files break the checker source namespace's schema, or its plugin's validate function refuses them; `details.fields` lists each broken field */
-      400: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['ErrorBody'];
-        };
-      };
-      /** @description Unauthorized */
-      401: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['ErrorBody'];
-        };
-      };
-      /** @description Forbidden */
-      403: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['ErrorBody'];
-        };
-      };
-      /** @description Problem not found */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['ErrorBody'];
-        };
-      };
-      /** @description The plugin providing the problem's checker format declares no checker source (CHECKER_SOURCE_UNSUPPORTED) */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['ErrorBody'];
-        };
-      };
-      /** @description Request body over the endpoint's limit (PAYLOAD_TOO_LARGE) */
-      413: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['ErrorBody'];
-        };
-      };
-      /** @description This server does not serve the plugin providing the problem's checker format (PLUGIN_DISABLED, PLUGIN_NOT_LOADED, PLUGIN_NOT_LOADED_HERE, PLUGIN_OUTDATED_HERE), `details.plugin_id` naming it, or that plugin cannot answer right now (PLUGIN_UNAVAILABLE) */
-      503: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['ErrorBody'];
-        };
-      };
-    };
-  };
-  deleteCheckerSource: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        /** @description Problem ID */
-        id: number;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      /** @description Checker source cleared */
-      204: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-      /** @description Unauthorized */
-      401: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['ErrorBody'];
-        };
-      };
-      /** @description Forbidden */
-      403: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['ErrorBody'];
-        };
-      };
-      /** @description Problem not found */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['ErrorBody'];
-        };
-      };
-      /** @description This server does not serve the plugin providing the problem's checker format (PLUGIN_DISABLED, PLUGIN_NOT_LOADED, PLUGIN_NOT_LOADED_HERE, PLUGIN_OUTDATED_HERE); `details.plugin_id` names it */
-      503: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['ErrorBody'];
-        };
-      };
-    };
-  };
   runCode: {
     parameters: {
       query?: never;
@@ -14829,6 +17333,132 @@ export interface operations {
         };
       };
       /** @description Config not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  getProblemEnablement: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Problem ID */
+        id: number;
+        /** @description Plugin ID */
+        plugin_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The problem's enablement of the plugin */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PluginEnablement'];
+        };
+      };
+      /** @description Validation error (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Problem not found, or the plugin is not installed (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  setProblemEnablement: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Problem ID */
+        id: number;
+        /** @description Plugin ID */
+        plugin_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['SetPluginEnablementRequest'];
+      };
+    };
+    responses: {
+      /** @description The problem's enablement as set */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PluginEnablement'];
+        };
+      };
+      /** @description Validation error (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Problem not found, or the plugin is not installed (NOT_FOUND) */
       404: {
         headers: {
           [name: string]: unknown;
@@ -16448,20 +19078,63 @@ export interface operations {
   };
   listUsers: {
     parameters: {
-      query?: never;
+      query?: {
+        /** @example 1 */
+        page?: number;
+        /** @example 20 */
+        per_page?: number;
+        /**
+         * @description Matches a username or display name containing the text, or the user
+         *     of that id.
+         * @example alice
+         */
+        search?: string;
+        /**
+         * @description Only users who hold this role.
+         * @example contestant
+         */
+        role?: string;
+        /**
+         * @description Only users not taking part in this contest.
+         * @example 3
+         */
+        not_in_contest?: number;
+        /**
+         * @description Only users with these usernames, comma-separated and matched in any
+         *     case: at most 100, as a page holds.
+         * @example alice,bob
+         */
+        usernames?: string;
+        /**
+         * @description `created_at` (the default), `id`, `username` or `display_name`.
+         * @example username
+         */
+        sort_by?: string;
+        /** @example asc */
+        sort_order?: string;
+      };
       header?: never;
       path?: never;
       cookie?: never;
     };
     requestBody?: never;
     responses: {
-      /** @description List of users */
+      /** @description A page of users */
       200: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          'application/json': components['schemas']['UserResponse'][];
+          'application/json': components['schemas']['UserListResponse'];
+        };
+      };
+      /** @description Validation error (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
         };
       };
       /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
@@ -16595,6 +19268,154 @@ export interface operations {
       };
       /** @description Username taken (USERNAME_TAKEN) */
       409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  bulkDeleteUsers: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['BulkUsersRequest'];
+      };
+    };
+    responses: {
+      /** @description What was deleted and what was refused */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['BulkOutcome'];
+        };
+      };
+      /** @description No IDs, too many, or a duplicate (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  bulkChangeUserRoles: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['BulkRoleChangeRequest'];
+      };
+    };
+    responses: {
+      /** @description Which users were changed and which were refused */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['BulkOutcome'];
+        };
+      };
+      /** @description No IDs, too many, a duplicate, or no such role (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  lookUpUsers: {
+    parameters: {
+      query?: {
+        /** @example ali */
+        search?: string;
+        /**
+         * @description How many to answer: 20 by default, at most 100.
+         * @example 20
+         */
+        per_page?: number;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The users found */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UserLookupItem'][];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
         headers: {
           [name: string]: unknown;
         };

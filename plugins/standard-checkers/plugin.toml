@@ -13,9 +13,8 @@ permissions = ["logger", "plugin:register", "operations:dispatch", "config:read"
 # lines, so an answer typed without a final newline matches `print(3)`.
 default_checker_format = "lines"
 
-# The problem's testlib checker sources, set on the problem's checker source
-# page. The host stores them here for every problem whose checker format this
-# plugin provides.
+# The problem's testlib checker sources, set in the problem's settings like
+# any problem config. The host reads the problem's checker language from them.
 [config.checker_source]
 title = "Checker source"
 description = "Checker source files of the problem: one .c or .cpp file, plus headers such as testlib.h."
@@ -32,20 +31,29 @@ compiles = ["testlib"]
 [config.checker_source.properties.files]
 type = "array"
 title = "Checker source files"
+description = "checker.cpp (or checker.c) and the headers it includes, such as testlib.h."
 default = []
+# Each name once: the files are written side by side to compile.
+key = "filename"
 
 [config.checker_source.properties.files.items]
 type = "object"
+format = "text-file"
 required = ["filename", "content"]
 
+# A flat name the compiler takes as a file: no directory, no leading dot or
+# dash.
 [config.checker_source.properties.files.items.properties.filename]
 type = "string"
 title = "File name"
 min_length = 1
+max_length = 255
+pattern = "^[A-Za-z0-9_][A-Za-z0-9._+-]*$"
 
 [config.checker_source.properties.files.items.properties.content]
 type = "string"
 title = "Content"
+max_length = 1048576
 
 [config.testlib]
 title = "Testlib"

@@ -73,15 +73,18 @@ pub(crate) fn standings_restriction(
     }
 }
 
-/// Every contest submission whose result is final, read off the submission
+/// Every contest submission on a contest problem, read off the submission
 /// row: the host's projection of its current judgement, which keeps a
 /// result that may still change at a status that is not terminal (see
-/// `SubmissionLifecycle::result_may_change`). Each submission's instant is
-/// read raw, in epoch ms, with its contestant's start offset, and placed on
-/// that contestant's clock in Rust (`ContestClock::with_offset`), so the query
+/// `SubmissionLifecycle::result_may_change`). Submissions still being judged
+/// are read too: they are no try yet, but a board counts them as pending
+/// and a first solve waits for them
+/// (`StandingsSubmission::awaits_result`). Each submission's instant is read
+/// raw, in epoch ms, with its contestant's start offset, and placed on that
+/// contestant's clock in Rust (`ContestClock::with_offset`), so the query
 /// costs the same however often the contest paused.
 #[cfg(any(target_arch = "wasm32", test))]
-fn current_submissions_sql(contest_id_placeholder: &str, user_filter: &str) -> String {
+fn board_submissions_sql(contest_id_placeholder: &str, user_filter: &str) -> String {
     format!(
         "SELECT s.id AS submission_id, s.user_id, s.problem_id, \
                 s.status::text AS status, s.verdict::text AS verdict, \
@@ -91,10 +94,8 @@ fn current_submissions_sql(contest_id_placeholder: &str, user_filter: &str) -> S
          LEFT JOIN contest_user cu ON cu.contest_id = s.contest_id AND cu.user_id = s.user_id \
          JOIN contest_problem cp ON cp.contest_id = s.contest_id \
           AND cp.problem_id = s.problem_id \
-         WHERE s.contest_id = {contest_id_placeholder} \
-           AND {standing}{user_filter}",
+         WHERE s.contest_id = {contest_id_placeholder}{user_filter}",
         created = broccoli_server_sdk::contest::instant_ms_sql("s.created_at"),
-        standing = broccoli_server_sdk::contest::standing_result("s"),
     )
 }
 
@@ -328,6 +329,7 @@ mod filter_tests {
             "contest",
             serde_json::json!({
                 "public_standings": true,
+                "show_test_details": true,
                 "freeze_minutes": 60,
             }),
         );
@@ -343,6 +345,92 @@ mod filter_tests {
         };
         let decisions = decide_visibility_decisions(&host, &req).unwrap();
         assert!(matches!(decisions[0], WireDecision::Allow {}));
+    }
+
+    fn owner_request(phase: ContestPhase) -> VisibilityQueryInput {
+        VisibilityQueryInput {
+            subject: subject(Some(2)),
+            action: "view".to_string(),
+            context: QueryContext {
+                contest_id: Some(10),
+            },
+            resources: vec![submission_resource_at(7, 10, phase)],
+        }
+    }
+
+    /// `show_test_details` off (the default): during the contest a team sees
+    /// its verdict, not which test failed or how long each test took, as on
+    /// DOMjudge. The per-test fields are blanked, the overall result stays.
+    #[test]
+    fn decide_visibility_hides_per_test_results_during_the_contest_without_show_test_details() {
+        let host = Host::mock();
+        host.config.seed(
+            "contest",
+            "10",
+            "contest",
+            serde_json::json!({ "public_standings": true, "freeze_minutes": 0 }),
+        );
+        seed_freeze_row(&host, 7, 2, "icpc", DUR, NOW_IN_WINDOW, PRE_FREEZE_SUB);
+        let decisions =
+            decide_visibility_decisions(&host, &owner_request(ContestPhase::Running)).unwrap();
+        match &decisions[0] {
+            WireDecision::Redact { fields } => {
+                for field in ["verdict", "score", "time_used", "memory_used", "stdout"] {
+                    let path = format!("result.test_case_results.*.{field}");
+                    assert!(fields.contains(&path), "{path} missing from {fields:?}");
+                }
+                // ICPC stops at the first failure: how many rows have arrived
+                // would say which test failed, so the rows and their count go.
+                for path in ["result.test_case_results", "result.test_case_pagination"] {
+                    assert!(
+                        fields.iter().any(|f| f == path),
+                        "{path} missing from {fields:?}"
+                    );
+                }
+                assert!(
+                    !fields
+                        .iter()
+                        .any(|f| f == "status" || f == "result.verdict"),
+                    "the overall result stays visible: {fields:?}"
+                );
+            }
+            other => panic!("expected the per-test fields redacted, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn decide_visibility_shows_per_test_results_with_show_test_details_or_after_the_end() {
+        let host = Host::mock();
+        host.config.seed(
+            "contest",
+            "10",
+            "contest",
+            serde_json::json!({ "public_standings": true, "freeze_minutes": 0, "show_test_details": true }),
+        );
+        seed_freeze_row(&host, 7, 2, "icpc", DUR, NOW_IN_WINDOW, PRE_FREEZE_SUB);
+        let decisions =
+            decide_visibility_decisions(&host, &owner_request(ContestPhase::Running)).unwrap();
+        assert!(
+            matches!(decisions[0], WireDecision::Allow {}),
+            "{:?}",
+            decisions[0]
+        );
+
+        let host = Host::mock();
+        host.config.seed(
+            "contest",
+            "10",
+            "contest",
+            serde_json::json!({ "public_standings": true, "freeze_minutes": 0 }),
+        );
+        seed_freeze_row(&host, 7, 2, "icpc", DUR, DUR + 60_000, PRE_FREEZE_SUB);
+        let decisions =
+            decide_visibility_decisions(&host, &owner_request(ContestPhase::Ended)).unwrap();
+        assert!(
+            matches!(decisions[0], WireDecision::Allow {}),
+            "{:?}",
+            decisions[0]
+        );
     }
 
     // Task: C3 -- every existing `decide_visibility_decisions` test (above)
@@ -393,6 +481,7 @@ mod filter_tests {
             "contest",
             serde_json::json!({
                 "public_standings": true,
+                "show_test_details": true,
                 "freeze_minutes": 0,
             }),
         );
@@ -483,6 +572,7 @@ mod filter_tests {
             "contest",
             serde_json::json!({
                 "public_standings": true,
+                "show_test_details": true,
                 "freeze_minutes": 60,
             }),
         );
@@ -711,8 +801,8 @@ mod sql_tests {
     use super::*;
 
     #[test]
-    fn current_submission_query_can_be_restricted_to_visible_user_and_contest_problems() {
-        let sql = current_submissions_sql("$1", " AND s.user_id = $2");
+    fn board_submission_query_can_be_restricted_to_visible_user_and_contest_problems() {
+        let sql = board_submissions_sql("$1", " AND s.user_id = $2");
 
         assert!(
             sql.contains("JOIN contest_problem cp"),
@@ -728,10 +818,23 @@ mod sql_tests {
     fn the_board_query_reads_raw_instants_and_no_pauses() {
         // The board places each instant on the contest's clock in Rust, so
         // the query costs the same after a pause as before one.
-        let sql = current_submissions_sql("$1", "");
+        let sql = board_submissions_sql("$1", "");
         assert!(sql.contains("AS created_ms"), "{sql}");
         assert!(!sql.contains("pauses"), "{sql}");
         assert!(!sql.contains("JOIN contest c"), "{sql}");
+    }
+
+    /// The board reads submissions still being judged as well as those with
+    /// a result: a board counts them as pending, and a first solve waits
+    /// for them.
+    #[test]
+    fn the_board_query_reads_submissions_still_being_judged() {
+        let sql = board_submissions_sql("$1", "");
+        assert!(
+            !sql.contains(&broccoli_server_sdk::contest::standing_result("s")),
+            "the board must not read only standing results: {sql}"
+        );
+        assert!(sql.contains("s.status::text AS status"), "{sql}");
     }
 }
 
@@ -741,7 +844,9 @@ use std::collections::HashMap;
 #[cfg(any(target_arch = "wasm32", test))]
 use broccoli_server_sdk::prelude::*;
 #[cfg(any(target_arch = "wasm32", test))]
-use broccoli_server_sdk::visibility::{ContestSubmission, decide_contest_submissions};
+use broccoli_server_sdk::visibility::{
+    ContestSubmission, decide_contest_submissions, per_test_mask_fields,
+};
 #[cfg(target_arch = "wasm32")]
 use extism_pdk::{FnResult, plugin_fn};
 #[cfg(any(target_arch = "wasm32", test))]
@@ -838,6 +943,19 @@ fn submission_freeze_columns() -> String {
     )
 }
 
+/// What a team does not see of its own submission while the contest runs
+/// without `show_test_details`: every per-test field, and the rows
+/// themselves with their count. Judging stops at the first failure and rows
+/// arrive one by one, so the number that has arrived would name the failed
+/// test. The overall verdict, time and memory stay.
+#[cfg(any(target_arch = "wasm32", test))]
+fn hide_test_details() -> WireDecision {
+    let mut fields = per_test_mask_fields();
+    fields.push("result.test_case_results".into());
+    fields.push("result.test_case_pagination".into());
+    WireDecision::Redact { fields }
+}
+
 #[cfg(target_arch = "wasm32")]
 #[plugin_fn]
 pub fn decide_visibility(input: String) -> FnResult<String> {
@@ -873,7 +991,7 @@ fn decide_visibility_decisions(
         |contest_ids| {
             let mut configs: HashMap<i32, ContestConfig> = HashMap::new();
             for contest_id in contest_ids {
-                configs.insert(*contest_id, contest::load_config(host, *contest_id)?);
+                configs.insert(*contest_id, ContestConfig::load(host, *contest_id)?);
             }
             // Reveal records: ONE batched storage read across every distinct
             // contest in the batch. A storage read error is swallowed to an
@@ -894,10 +1012,6 @@ fn decide_visibility_decisions(
             Ok((configs, reveal_records))
         },
         |(configs, reveal_records), submission: &ContestSubmission<'_, SubmissionFreezeRow>| {
-            // A team always sees its own results, even while frozen.
-            if viewer_id == Some(submission.user_id) {
-                return WireDecision::Allow {};
-            }
             // The host stamps the phase of every contest it resolved; one it
             // did not resolve fails hidden.
             let Some(phase) = submission.resource.contest_phase else {
@@ -908,10 +1022,19 @@ fn decide_visibility_decisions(
                 // a contest without one is a mismatch: fail hidden.
                 return hidden.clone();
             };
+            let shown = if config.show_test_details || phase.stage() == "after" {
+                WireDecision::Allow {}
+            } else {
+                hide_test_details()
+            };
+            // A team always sees its own results, even while frozen.
+            if viewer_id == Some(submission.user_id) {
+                return shown;
+            }
             let row = submission.row;
             let duration_ms = row.duration_ms.unwrap_or(0.0) as i64;
             let window = FreezeWindow::current(
-                config.freeze_minutes,
+                config.freeze_minutes_for(duration_ms),
                 row.start_epoch_ms.unwrap_or(0.0) as i64,
                 duration_ms,
             );
@@ -923,7 +1046,7 @@ fn decide_visibility_decisions(
             );
             if must_hide_other_submission(
                 config.public_standings,
-                config.freeze_minutes,
+                config.freeze_minutes_for(duration_ms),
                 phase.stage(),
                 revealed,
                 duration_ms,
@@ -932,7 +1055,7 @@ fn decide_visibility_decisions(
             ) {
                 hidden.clone()
             } else {
-                WireDecision::Allow {}
+                shown
             }
         },
     )
@@ -1092,7 +1215,7 @@ fn handle_contest_info(
     req: &PluginHttpRequest,
 ) -> Result<PluginHttpResponse, ApiError> {
     let contest_id = req.contest()?.id;
-    let config: ContestConfig = contest::load_config(host, contest_id)?;
+    let config = ContestConfig::load(host, contest_id)?;
 
     Ok(PluginHttpResponse {
         status: 200,
@@ -1112,6 +1235,14 @@ fn handle_contest_info(
 #[plugin_fn]
 pub fn api_standings(input: String) -> FnResult<String> {
     run_api_handler(&input, handle_standings)
+}
+
+/// Tells the contest's pages, after each result, that the board may have
+/// changed (`icpc.board`).
+#[cfg(target_arch = "wasm32")]
+#[plugin_fn]
+pub fn announce_board(input: String) -> FnResult<String> {
+    Ok(Host::new().live.announce_after_judging(&input, "board")?)
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -1158,10 +1289,10 @@ fn handle_reveal(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRespo
         )
         .into());
     }
-    let config: ContestConfig = contest::load_config(host, contest_id)?;
+    let config = ContestConfig::load(host, contest_id)?;
     let times = query_contest_times(host, contest_id)?;
     let Some(window) = FreezeWindow::current(
-        config.freeze_minutes,
+        config.freeze_minutes_for(times.duration_ms),
         times.start_epoch_ms,
         times.duration_ms,
     ) else {
@@ -1175,6 +1306,14 @@ fn handle_reveal(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRespo
     let record = serde_json::to_string(&window)?;
     host.storage
         .set(&[(reveal_key(contest_id).as_str(), record.as_str())])?;
+    if let Err(error) = host
+        .live
+        .publish(contest_id, "board", LiveAudience::Contest)
+    {
+        let _ = host
+            .log
+            .info(&format!("Could not announce the revealed board: {error}"));
+    }
     Ok(PluginHttpResponse {
         status: 200,
         body: Some(serde_json::json!({ "revealed": true })),
@@ -1183,6 +1322,10 @@ fn handle_reveal(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRespo
 }
 
 /// A contest's participants in registration order, or only `only_user`.
+///
+/// The same query is in `plugins/ioi/src/api.rs` (`load_participants`) and
+/// inline in `plugins/codelink-qualifier/src/api.rs` (`handle_standings`);
+/// `docs/plans/dedup-backlog.md` says when to extract it.
 #[cfg(target_arch = "wasm32")]
 fn load_participants(
     host: &Host,
@@ -1206,9 +1349,10 @@ fn load_participants(
     Ok(host.db.query_with_args(&sql, &p.into_args())?)
 }
 
-/// Every contest submission with a final result, or only `only_user`'s,
-/// each placed on its contestant's own clock: `clock`, the contest's clock
-/// read once by the caller, moved by the contestant's start offset.
+/// Every contest submission, or only `only_user`'s, including those still
+/// being judged (`board_submissions_sql`), each placed on its contestant's
+/// own clock: `clock`, the contest's clock read once by the caller, moved by
+/// the contestant's start offset.
 #[cfg(target_arch = "wasm32")]
 fn load_submissions(
     host: &Host,
@@ -1221,7 +1365,7 @@ fn load_submissions(
         submission_id: i32,
         user_id: i32,
         problem_id: i32,
-        status: String,
+        status: SubmissionLifecycle,
         verdict: Option<Verdict>,
         created_ms: i64,
         start_offset_seconds: i64,
@@ -1233,7 +1377,7 @@ fn load_submissions(
     } else {
         String::new()
     };
-    let sql = current_submissions_sql(&contest_id_placeholder, &submission_user_filter);
+    let sql = board_submissions_sql(&contest_id_placeholder, &submission_user_filter);
     let rows: Vec<CurrentSubmission> = host.db.query_with_args(&sql, &p.into_args())?;
     Ok(rows
         .into_iter()
@@ -1242,7 +1386,7 @@ fn load_submissions(
             user_id: row.user_id,
             problem_id: row.problem_id,
             verdict: row.verdict,
-            status: row.status,
+            status: row.status.as_str().to_owned(),
             elapsed_ms: clock
                 .with_offset(row.start_offset_seconds * 1000)
                 .elapsed_ms(row.created_ms)
@@ -1278,13 +1422,12 @@ fn handle_resolver(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRes
         )
         .into());
     }
-    let config: ContestConfig = contest::load_config(host, contest_id)?;
+    let config = ContestConfig::load(host, contest_id)?;
     let times = query_contest_times(host, contest_id)?;
-    let Some(window) = FreezeWindow::current(
-        config.freeze_minutes,
-        times.start_epoch_ms,
-        times.duration_ms,
-    ) else {
+    let freeze_minutes = config.freeze_minutes_for(times.duration_ms);
+    let Some(window) =
+        FreezeWindow::current(freeze_minutes, times.start_epoch_ms, times.duration_ms)
+    else {
         return Err(PluginHttpResponse::refuse(
             409,
             crate::refusal::Refusal::NoFreezeToReveal,
@@ -1310,7 +1453,7 @@ fn handle_resolver(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRes
         teams: &teams,
         problem_ids: &problem_ids,
         submissions: &submissions,
-        freeze_start_ms: freeze_window_start_ms(config.freeze_minutes, times.duration_ms),
+        freeze_start_ms: freeze_window_start_ms(freeze_minutes, times.duration_ms),
         count_compile_error: config.count_compile_error,
         penalty_minutes: config.penalty_minutes,
     });
@@ -1348,7 +1491,7 @@ fn handle_resolver(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRes
 fn handle_standings(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
     let info = req.contest()?;
     let contest_id = info.id;
-    let config: ContestConfig = contest::load_config(host, contest_id)?;
+    let config = ContestConfig::load(host, contest_id)?;
 
     let problems = contest::problems(host, contest_id)?;
     let problem_labels: Vec<String> = problems.iter().map(|p| p.label.clone()).collect();
@@ -1394,7 +1537,7 @@ fn handle_standings(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
         let times = query_contest_times(host, contest_id)?;
         let record = host.storage.get_one(&reveal_key(contest_id)).ok().flatten();
         let window = FreezeWindow::current(
-            config.freeze_minutes,
+            config.freeze_minutes_for(times.duration_ms),
             times.start_epoch_ms,
             times.duration_ms,
         );
@@ -1408,7 +1551,7 @@ fn handle_standings(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
         (false, None, 0, 0)
     };
     let fview = freeze_view(
-        config.freeze_minutes,
+        config.freeze_minutes_for(duration_ms),
         phase,
         can_view_all,
         revealed,
@@ -1447,7 +1590,7 @@ fn handle_standings(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
             .into_iter()
             .partition(|s| counts_as_live(s, freeze_start_ms));
     let all_states = compute_problem_states(&pre_freeze, config.count_compile_error);
-    let pending_map = compute_pending(&during_freeze, &all_states);
+    let pending_map = compute_pending(&pre_freeze, &during_freeze, &all_states);
     // A late starter can still beat a solve their own clock has not reached,
     // so a first solve stands only once every contestant's clock passed it.
     let first_solvers = compute_first_solvers(
@@ -1527,7 +1670,7 @@ fn handle_standings(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
             // one: when (epoch milliseconds) their board froze.
             // On the contest's clock: a pause before the freeze moves it.
             "contestants_frozen_since_ms": fview.live_over_freeze.then(|| {
-                time.wall_ms(freeze_window_start_ms(config.freeze_minutes, duration_ms))
+                time.wall_ms(freeze_window_start_ms(config.freeze_minutes_for(duration_ms), duration_ms))
             }),
             "penalty_minutes": config.penalty_minutes,
             "problem_labels": problem_labels,

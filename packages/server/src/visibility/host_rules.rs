@@ -826,6 +826,8 @@ mod tests {
             user_id,
             registered_at: now(),
             start_offset_seconds: 0,
+            room: None,
+            seat: None,
         }
     }
 
@@ -863,6 +865,8 @@ mod tests {
             system_error_retries: 0,
             created_at: now,
             judged_at: None,
+            client_addr: None,
+            session_id: None,
         }
     }
 

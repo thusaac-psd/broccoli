@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-import { frontendPlugins, mockApi, type Viewer } from './api';
+import { contest, frontendPlugins, mockApi, type Viewer } from './api';
 import fixturePlugin from './fixture-plugin.json' with { type: 'json' };
 import { APP_NAME, checkPage } from './page-check';
 
@@ -25,6 +25,8 @@ const PAGES: Record<Viewer, string[]> = {
     '/contests/1/submissions',
     '/contests/1/rankings',
     '/contests/1/qa',
+    '/contests/1/integrity',
+    '/contests/1/integrity/2',
     '/submissions/1',
     // A system error shows the operator's diagnostics.
     '/submissions/5',
@@ -79,7 +81,7 @@ test('a contest whose plugin is disabled says so on every page', async ({
 }) => {
   await mockApi(page, 'contestant');
   const notice =
-    'Results for this contest are unavailable while its plugin alpha-rules is disabled.';
+    'Results and submissions paused: contest plugin alpha-rules is disabled.';
 
   await page.goto('/contests/3');
   await expect(page.getByText(notice)).toBeVisible();
@@ -101,9 +103,7 @@ test('a contest whose plugin is disabled says so on every page', async ({
   await page.goto('/contests/3/submissions');
   await expect(
     page
-      .getByText(
-        'Result unavailable while its contest plugin alpha-rules is disabled',
-      )
+      .getByText('Result unavailable: contest plugin alpha-rules is disabled')
       .first(),
   ).toBeVisible();
 });
@@ -127,6 +127,31 @@ test('the document language and title follow the UI locale', async ({
   await page.goto('/admin/plugins');
   await expect(page.locator('html')).toHaveAttribute('lang', 'zh-CN');
   await expect(page).toHaveTitle(/^(\(\d+\) )?插件管理 · /);
+});
+
+// A reader whose browser prefers Chinese gets the Chinese UI before picking
+// anything; once they pick a language, the pick wins over the browser.
+test.describe('a zh-CN browser', () => {
+  test.use({ locale: 'zh-CN' });
+
+  test('gets the Chinese UI until the user picks a language', async ({
+    page,
+  }) => {
+    await mockApi(page, 'admin');
+    await page.goto('/admin/plugins');
+    await expect(page.locator('html')).toHaveAttribute('lang', 'zh-CN');
+    await expect(page).toHaveTitle(/^(\(\d+\) )?插件管理 · /);
+  });
+
+  test('keeps the language the user picked', async ({ page }) => {
+    await mockApi(page, 'admin');
+    await page.addInitScript(() =>
+      localStorage.setItem('broccoli-locale', 'en'),
+    );
+    await page.goto('/admin/plugins');
+    await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+    await expect(page).toHaveTitle(/^(\(\d+\) )?Plugins · /);
+  });
 });
 
 test('switching the UI locale switches the document language and title', async ({
@@ -313,4 +338,103 @@ test('a plugin failing on other servers names each of them by status', async ({
   );
   await expect(card).toBeVisible();
   await expect(page.getByText(/this server/)).toHaveCount(0);
+});
+
+test('the home page pages through every contest on the server, never a capped first fetch', async ({
+  page,
+}) => {
+  await mockApi(page, 'contestant');
+  const all = Array.from({ length: 130 }, (_, i) =>
+    contest(1000 + i, `Weekly Round ${i + 1}`, -60, 240, 'running'),
+  );
+  const asked: number[] = [];
+  await page.route('**/api/v1/contests?**', (route) => {
+    const url = new URL(route.request().url());
+    const pageNo = Number(url.searchParams.get('page') ?? '1');
+    const perPage = Number(url.searchParams.get('per_page') ?? '20');
+    asked.push(perPage);
+    return route.fulfill({
+      json: {
+        data: all.slice((pageNo - 1) * perPage, pageNo * perPage),
+        pagination: {
+          page: pageNo,
+          per_page: perPage,
+          total: all.length,
+          total_pages: Math.ceil(all.length / perPage),
+        },
+      },
+    });
+  });
+  await page.goto('/');
+  await expect(page.getByText('Weekly Round 1', { exact: true })).toBeVisible();
+  await expect(page.getByText('Weekly Round 21', { exact: true })).toHaveCount(
+    0,
+  );
+  await page
+    .getByRole('navigation', { name: 'Pagination' })
+    .getByRole('button', { name: 'Next' })
+    .click();
+  await expect(
+    page.getByText('Weekly Round 21', { exact: true }),
+  ).toBeVisible();
+  expect(Math.max(...asked)).toBeLessThanOrEqual(20);
+});
+
+test('the home page keeps its contest page in the URL and searches titles on the server', async ({
+  page,
+}) => {
+  await mockApi(page, 'contestant');
+  const all = Array.from({ length: 130 }, (_, i) =>
+    contest(1000 + i, `Weekly Round ${i + 1}`, -60, 240, 'running'),
+  );
+  const searched: string[] = [];
+  await page.route('**/api/v1/contests?**', (route) => {
+    const url = new URL(route.request().url());
+    const pageNo = Number(url.searchParams.get('page') ?? '1');
+    const perPage = Number(url.searchParams.get('per_page') ?? '20');
+    const search = url.searchParams.get('search') ?? '';
+    if (search) searched.push(search);
+    const matching = all.filter((c) =>
+      c.title.toLowerCase().includes(search.toLowerCase()),
+    );
+    return route.fulfill({
+      json: {
+        data: matching.slice((pageNo - 1) * perPage, pageNo * perPage),
+        pagination: {
+          page: pageNo,
+          per_page: perPage,
+          total: matching.length,
+          total_pages: Math.ceil(matching.length / perPage),
+        },
+      },
+    });
+  });
+  await page.goto('/');
+  await page
+    .getByRole('navigation', { name: 'Pagination' })
+    .getByRole('button', { name: 'Next' })
+    .click();
+  await expect(page).toHaveURL(/[?&]page=2/);
+  await page.getByRole('link', { name: /Weekly Round 21\b/ }).click();
+  await expect(page).toHaveURL(/\/contests\/1020/);
+  await page.goBack();
+  await expect(
+    page.getByText('Weekly Round 21', { exact: true }),
+  ).toBeVisible();
+
+  await page
+    .getByRole('searchbox', { name: 'Search by title or ID' })
+    .fill('round 130');
+  await expect(
+    page.getByText('Weekly Round 130', { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText('Weekly Round 21', { exact: true })).toHaveCount(
+    0,
+  );
+  expect(searched).toContain('round 130');
+
+  await page
+    .getByRole('searchbox', { name: 'Search by title or ID' })
+    .fill('no such round');
+  await expect(page.getByText('No results found.')).toBeVisible();
 });

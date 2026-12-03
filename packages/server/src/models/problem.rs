@@ -105,6 +105,16 @@ pub struct ProblemListQuery {
     pub sort_by: Option<String>,
     #[param(example = "desc")]
     pub sort_order: Option<String>,
+    /// Only public problems (`true`) or only hidden ones (`false`).
+    #[param(example = false)]
+    pub is_public: Option<bool>,
+}
+
+/// The problems a bulk action acts on.
+#[derive(Deserialize, utoipa::ToSchema)]
+pub struct BulkProblemsRequest {
+    #[schema(example = json!([5, 7, 9]))]
+    pub problem_ids: Vec<i32>,
 }
 
 #[derive(Deserialize, Default, PartialEq, utoipa::ToSchema)]
@@ -411,58 +421,6 @@ pub fn validate_create_problem(req: &CreateProblemRequest) -> Result<(), AppErro
     Ok(())
 }
 
-#[derive(Deserialize, utoipa::ToSchema)]
-pub struct UploadCheckerSourceRequest {
-    pub files: Vec<CheckerSourceFile>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
-pub struct CheckerSourceFile {
-    #[schema(example = "checker.cpp")]
-    pub filename: String,
-    #[schema(example = "#include \"testlib.h\"\nint main() { ... }")]
-    pub content: String,
-}
-
-#[derive(Serialize, utoipa::ToSchema)]
-pub struct CheckerSourceResponse {
-    pub files: Option<Vec<CheckerSourceFile>>,
-}
-
-/// Parse an uploaded checker source into the files that get stored, with
-/// filenames normalised by `validate_flat_filename` (and duplicates detected
-/// on the normalised names), so what is stored is exactly what was validated.
-pub fn parse_checker_source(
-    req: UploadCheckerSourceRequest,
-) -> Result<Vec<CheckerSourceFile>, AppError> {
-    if req.files.is_empty() {
-        return Err(AppError::Validation("At least one file is required".into()));
-    }
-    if req.files.len() > 20 {
-        return Err(AppError::Validation("Maximum 20 files allowed".into()));
-    }
-    let mut files: Vec<CheckerSourceFile> = Vec::with_capacity(req.files.len());
-    for file in req.files {
-        let filename = validate_flat_filename(&file.filename)
-            .map_err(|e| AppError::Validation(e.message().into()))?;
-        if files.iter().any(|seen| seen.filename == filename) {
-            return Err(AppError::Validation(format!(
-                "Duplicate filename: {filename}"
-            )));
-        }
-        if file.content.len() > 1_048_576 {
-            return Err(AppError::Validation(format!(
-                "File '{filename}' exceeds 1 MB limit"
-            )));
-        }
-        files.push(CheckerSourceFile {
-            filename: filename.to_owned(),
-            content: file.content,
-        });
-    }
-    Ok(files)
-}
-
 pub fn validate_update_problem(req: &UpdateProblemRequest) -> Result<(), AppError> {
     if let Some(ref title) = req.title {
         validate_title(title)?;
@@ -667,8 +625,8 @@ mod test_case_description_tests {
 }
 
 // The checker source is not on the problem model: it is problem-scoped config
-// in the namespace the checker format's plugin declares `checker_source`,
-// served only through the `problem:edit`-gated checker-source endpoints.
+// in the namespace the checker format's plugin declares `checker_source`, set
+// and read through the `problem:edit`-gated problem config routes.
 
 #[cfg(test)]
 mod checker_format_tests {
@@ -722,24 +680,5 @@ mod parse_tests {
             ("cpp ".to_string(), vec!["b.cpp".to_string()]),
         ]);
         assert!(parse_submission_format(&raw, &Default::default()).is_err());
-    }
-
-    #[test]
-    fn parsed_checker_source_has_normalised_filenames() {
-        let file = |name: &str| CheckerSourceFile {
-            filename: name.into(),
-            content: "x".into(),
-        };
-        let files = parse_checker_source(UploadCheckerSourceRequest {
-            files: vec![file(" checker.cpp ")],
-        })
-        .unwrap();
-        assert_eq!(files[0].filename, "checker.cpp");
-        assert!(
-            parse_checker_source(UploadCheckerSourceRequest {
-                files: vec![file("checker.cpp"), file(" checker.cpp")],
-            })
-            .is_err()
-        );
     }
 }

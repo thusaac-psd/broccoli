@@ -664,7 +664,7 @@ async fn deliver(
         .await;
     // Whatever it wrote may change what the plugin's shared reads and
     // visibility answers show.
-    state.shared_reads.forget_plugin(&row.plugin_id);
+    state.shared_reads.forget(&row.plugin_id);
     let delivery = Delivery::of(&called, std::time::Instant::now() >= lease_ends);
     match called {
         Ok(_) => delete_timer(&state.db, row).await,

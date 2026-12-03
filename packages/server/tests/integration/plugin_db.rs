@@ -535,10 +535,12 @@ mod grants {
     /// Host relations no plugin may read at all: credentials, accounts and
     /// roles, other plugins' host-held state, and host machinery.
     const HIDDEN: &[&str] = &[
+        "account_event",
         "auth_session",
         "clarification_template",
         "blob_data",
         "client_issue",
+        "contest_archive",
         // Pauses with who paused and why: plugins read the contest's own
         // copy of the intervals (`contest.pauses`), not the audit record.
         "contest_pause",
@@ -550,6 +552,7 @@ mod grants {
         "judging_hold",
         "plugin",
         "plugin_config",
+        "plugin_enablement",
         "plugin_group_role",
         "plugin_login_secret",
         "plugin_replica",

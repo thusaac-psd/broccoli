@@ -332,22 +332,19 @@ const TABLES: &[Table] = &[
     // as they are.
     Table {
         name: "plugin_config",
-        rows: |s| {
-            let mut rows = format!(
-                "(scope = 'problem' AND ref_id IN (SELECT id::text FROM ({}) p))",
-                s.problems
-            );
-            if let Some(c) = s.contest {
-                rows.push_str(&format!(
-                    " OR (scope = 'contest' AND ref_id = '{c}') OR (scope = 'contest_problem' \
-                     AND ref_id IN (SELECT '{c}:' || id FROM ({}) p))",
-                    s.problems
-                ));
-            }
-            Some(rows)
-        },
+        rows: resource_settings,
         restore: Restore::Merge {
             key: &["scope", "ref_id", "namespace"],
+            update: true,
+        },
+    },
+    // Whether each plugin runs for them, at the same scopes: never the
+    // plugin-wide record, each server's own.
+    Table {
+        name: "plugin_enablement",
+        rows: resource_settings,
+        restore: Restore::Merge {
+            key: &["scope", "ref_id", "plugin_id"],
             update: true,
         },
     },
@@ -382,6 +379,69 @@ const TABLES: &[Table] = &[
         },
     },
 ];
+
+/// The rows of the bundle's problems, contest and contest problems in a
+/// table of settings keyed by `scope` and `ref_id`
+/// (`models::plugin_config::config_key` names them).
+fn resource_settings(s: &Scope) -> Option<String> {
+    let mut rows = format!(
+        "(scope = 'problem' AND ref_id IN (SELECT id::text FROM ({}) p))",
+        s.problems
+    );
+    if let Some(c) = s.contest {
+        rows.push_str(&format!(
+            " OR (scope = 'contest' AND ref_id = '{c}') OR (scope = 'contest_problem' \
+             AND ref_id IN (SELECT '{c}:' || id FROM ({}) p))",
+            s.problems
+        ));
+    }
+    Some(rows)
+}
+
+/// Columns a bundle from an older schema carries that this build moved
+/// elsewhere: the import stages them, brings what they held to where it
+/// lives now ([`restore_moved`]), and restores the rest of the row.
+///
+/// - `plugin_config.enabled`: whether the config's plugin runs at its scope,
+///   now one `plugin_enablement` record per plugin and scope (m0036).
+const MOVED: &[(&str, &str, &str)] = &[("plugin_config", "enabled", "boolean")];
+
+/// The tables of settings a problem or contest names by id in text, with no
+/// foreign key, so an import that replaces it clears them itself.
+const RESOURCE_SETTINGS: [&str; 2] = ["plugin_config", "plugin_enablement"];
+
+fn moved(table: &str, column: &str) -> bool {
+    MOVED.iter().any(|(t, c, _)| (*t, *c) == (table, column))
+}
+
+/// Brings each [`MOVED`] column a loaded table carried to where this build
+/// keeps it, by the migration's rule
+/// ([`crate::migration::m0036_plugin_enablement::records_from_switches`]).
+/// A bundle carries no plugin-wide rows, and this server's no longer say
+/// which namespace was on, so the rule reads the bundle's problem and contest
+/// rows alone: a problem where only a plugin-wide namespace kept a plugin on
+/// gets the record its own rows say.
+async fn restore_moved(
+    tx: &mut Transaction<'_, Postgres>,
+    loaded: &[(&Table, &Vec<String>)],
+) -> anyhow::Result<()> {
+    let carried = |table: &str, column: &str| {
+        loaded
+            .iter()
+            .any(|(t, columns)| t.name == table && columns.iter().any(|c| c == column))
+    };
+    if carried("plugin_config", "enabled") {
+        for statement in crate::migration::m0036_plugin_enablement::records_from_switches(&staging(
+            "plugin_config",
+        )) {
+            sqlx::query(AssertSqlSafe(statement))
+                .execute(&mut **tx)
+                .await
+                .context("restore plugin_config.enabled as enablement records")?;
+        }
+    }
+    Ok(())
+}
 
 /// Columns a bundle never carries and an import never restores: what the
 /// target works out for itself. Whether a problem's configs have issues
@@ -638,21 +698,32 @@ async fn referenced_blobs(
         .collect())
 }
 
-/// The config schemas of every plugin the bundle's configs belong to, by
-/// plugin id then namespace, from the plugin's published upload in `store`
-/// or its copy in `plugins_dir`, as the server would load it. The export
-/// runs no plugin, and withholds secrets by these schemas. A plugin with no
-/// manifest at hand (`None`: removed, or never installed here) is one no one
-/// could say the secret fields of, and whose configs nothing here reads.
+/// The config schemas of every plugin the bundle's configs belong to
+/// ([`plugin_schemas`]). The export withholds secrets by these schemas.
 async fn config_schemas(
     tx: &mut Transaction<'_, Postgres>,
     store: &dyn BlobStore,
     plugins_dir: &Path,
     scope: &Scope,
-) -> anyhow::Result<BTreeMap<String, Option<BTreeMap<String, ConfigNamespace>>>> {
+) -> anyhow::Result<Schemas> {
     let Some(rows) = table("plugin_config").ok().and_then(|t| (t.rows)(scope)) else {
         return Ok(BTreeMap::new());
     };
+    plugin_schemas(tx, store, plugins_dir, &rows).await
+}
+
+/// The config schemas of each plugin a namespace of the `plugin_config`
+/// rows matching `rows` (a `WHERE` condition) belongs to, by plugin id then
+/// namespace: from the plugin's published upload in `store`, or its copy in
+/// `plugins_dir`, as the server would load it. No plugin runs. A plugin
+/// with no manifest at hand (`None`: removed, or never installed here) is
+/// one no one could say the secret fields of.
+pub(crate) async fn plugin_schemas(
+    tx: &mut Transaction<'_, Postgres>,
+    store: &dyn BlobStore,
+    plugins_dir: &Path,
+    rows: &str,
+) -> anyhow::Result<Schemas> {
     let plugins: Vec<(String, Option<String>)> = sqlx::query_as(AssertSqlSafe(format!(
         "SELECT ids.id, plugin.archive_hash FROM \
            (SELECT DISTINCT split_part(namespace, ':', 1) AS id FROM plugin_config WHERE {rows}) ids \
@@ -693,6 +764,35 @@ async fn config_schemas(
     Ok(schemas)
 }
 
+/// Config schemas by plugin id, then namespace; `None` for a plugin whose
+/// manifest is not at hand.
+pub(crate) type Schemas = BTreeMap<String, Option<BTreeMap<String, ConfigNamespace>>>;
+
+/// `config`, a config stored under `namespace` (`plugin:namespace`), with
+/// each secret field its namespace declares withheld
+/// ([`ConfigNamespace::withhold_secrets`]); answers the identity of each
+/// withheld field. `Err` names what is left out instead: the plugin, when
+/// its schemas are unknown, or the stored namespace, when its manifest does
+/// not declare it. Neither has a schema to say which fields are secret.
+pub(crate) fn withhold_config(
+    schemas: &Schemas,
+    namespace: &str,
+    config: &mut serde_json::Value,
+) -> Result<Vec<Vec<SecretStep>>, String> {
+    let plugin = extract_plugin_id(namespace);
+    let Some(Some(namespaces)) = schemas.get(plugin) else {
+        return Err(plugin.to_string());
+    };
+    let Some(ns) = namespaces.get(strip_namespace_prefix(namespace)) else {
+        return Err(namespace.to_string());
+    };
+    Ok(ns
+        .withhold_secrets(config)
+        .into_iter()
+        .map(|set| set.identity)
+        .collect())
+}
+
 /// The `plugin_config` rows of an export, as the bundle carries them.
 struct Withholding {
     rows: std::fs::File,
@@ -712,7 +812,7 @@ struct Withholding {
 fn withhold_secrets(
     mut rows: std::fs::File,
     columns: &[String],
-    schemas: &BTreeMap<String, Option<BTreeMap<String, ConfigNamespace>>>,
+    schemas: &Schemas,
 ) -> anyhow::Result<Withholding> {
     let at = |name: &str| {
         columns
@@ -739,23 +839,13 @@ fn withhold_secrets(
         let mut value: serde_json::Value =
             serde_json::from_str(&copy_text::decode(&fields[config])?)
                 .context("a plugin_config row's config is not JSON")?;
-        let plugin = extract_plugin_id(&stored);
-        let Some(Some(namespaces)) = schemas.get(plugin) else {
-            left_out.insert(plugin.to_string());
-            continue;
+        let secrets = match withhold_config(schemas, &stored, &mut value) {
+            Ok(secrets) => secrets,
+            Err(left) => {
+                left_out.insert(left);
+                continue;
+            }
         };
-        // A namespace the manifest no longer declares has no schema to say
-        // which of its fields are secret: the row stays out like the
-        // configs of an unknown plugin.
-        let Some(ns) = namespaces.get(strip_namespace_prefix(&stored)) else {
-            left_out.insert(stored);
-            continue;
-        };
-        let secrets: Vec<_> = ns
-            .withhold_secrets(&mut value)
-            .into_iter()
-            .map(|set| set.identity)
-            .collect();
         if !secrets.is_empty() {
             withheld.push(Withheld {
                 scope: copy_text::decode(&fields[scope])?,
@@ -781,7 +871,7 @@ fn withhold_secrets(
 
 /// Each run of 64 lowercase hex digits in `text`, left to right, as the
 /// content hashes a config may name.
-fn content_hashes(text: &str) -> Vec<String> {
+pub(crate) fn content_hashes(text: &str) -> Vec<String> {
     let bytes = text.as_bytes();
     let hex = |b: &u8| b.is_ascii_digit() || (b'a'..=b'f').contains(b);
     let mut found = Vec::new();
@@ -1069,7 +1159,7 @@ pub async fn import(
     for (table, columns) in &loaded {
         let columns: Vec<String> = columns
             .iter()
-            .filter(|c| !derived(table.name, c))
+            .filter(|c| !derived(table.name, c) && !moved(table.name, c))
             .cloned()
             .collect();
         for statement in restore_statements(table, &columns) {
@@ -1096,6 +1186,7 @@ pub async fn import(
             }
         }
     }
+    restore_moved(&mut tx, &loaded).await?;
     let restored: Vec<&str> = loaded.iter().map(|(table, _)| table.name).collect();
     mark_for_recheck(&mut tx, &restored).await?;
     tx.commit().await?;
@@ -1183,24 +1274,29 @@ async fn prepare_problem_tables(
     if !existing.is_empty() {
         replace_problems(tx, options, existing.len()).await?;
     }
-    // The bundle's problems keep the ids they had on the source. A config
-    // names its problem by id in text, with no foreign key, so every problem
-    // and contest-problem config the target holds goes with the problems it
-    // had: none stays to configure the imported problem that takes its id.
-    sqlx::query("DELETE FROM plugin_config WHERE scope = ANY($1)")
+    // The bundle's problems keep the ids they had on the source. A config or
+    // enablement names its problem by id in text, with no foreign key, so
+    // every problem and contest-problem one the target holds goes with the
+    // problems it had: none stays to configure the imported problem that
+    // takes its id.
+    for table in RESOURCE_SETTINGS {
+        sqlx::query(AssertSqlSafe(format!(
+            "DELETE FROM {table} WHERE scope = ANY($1)"
+        )))
         .bind([
             ConfigScope::Problem.as_str(),
             ConfigScope::ContestProblem.as_str(),
         ])
         .execute(&mut **tx)
         .await?;
+    }
     Ok(existing)
 }
 
 /// Clear the target's contest that has the bundle's contest id. A contest
 /// bundle restores the contest as it was exported, so a target contest
 /// holding that id is replaced, never merged with: refused unless asked to
-/// replace it. Then its roster, problem links and contest-scope configs go,
+/// replace it. Then its roster, problem links and contest-scope configs and enablements go,
 /// and so does every other row that references it (its clarifications,
 /// submissions, code runs), which is refused unless asked to delete that
 /// too. The contest row itself is overwritten by the bundle's.
@@ -1254,11 +1350,15 @@ async fn prepare_contest(
         )
         .await?;
     }
-    sqlx::query("DELETE FROM plugin_config WHERE scope = $1 AND ref_id = $2")
+    for table in RESOURCE_SETTINGS {
+        sqlx::query(AssertSqlSafe(format!(
+            "DELETE FROM {table} WHERE scope = $1 AND ref_id = $2"
+        )))
         .bind(ConfigScope::Contest.as_str())
         .bind(contest.to_string())
         .execute(&mut **tx)
         .await?;
+    }
     Ok(())
 }
 
@@ -1382,6 +1482,17 @@ async fn load(
     )))
     .execute(&mut **tx)
     .await?;
+    for (_, column, ty) in MOVED
+        .iter()
+        .filter(|(t, c, _)| *t == table.name && columns.iter().any(|name| name == c))
+    {
+        sqlx::query(AssertSqlSafe(format!(
+            "ALTER TABLE {staging} ADD COLUMN {} {ty}",
+            ident(column)
+        )))
+        .execute(&mut **tx)
+        .await?;
+    }
     let mut copy = tx
         .copy_in_raw(&format!("COPY {staging} ({}) FROM STDIN", idents(columns)))
         .await

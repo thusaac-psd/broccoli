@@ -1,9 +1,4 @@
-import {
-  type ApiSchemas,
-  errorCodeKey,
-  parseApiError,
-  useApiClient,
-} from '@broccoli/web-sdk/api';
+import { errorCodeKey, useApiClient } from '@broccoli/web-sdk/api';
 import { loadedData, useQueryState } from '@broccoli/web-sdk/hooks';
 import {
   pluginKeys,
@@ -13,7 +8,6 @@ import {
 } from '@broccoli/web-sdk/i18n';
 import type { PluginDetail } from '@broccoli/web-sdk/plugin';
 import {
-  Label,
   QueryErrorState,
   QueryLoading,
   RefreshFailedNotice,
@@ -28,11 +22,19 @@ import {
   TabsTrigger,
 } from '@broccoli/web-sdk/ui';
 import { useQuery } from '@tanstack/react-query';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 import { READINESS_QUERY_KEY } from '@/features/admin/hooks/use-readiness';
 
 import { ConfigForm } from './ConfigForm';
+import { PluginEnablementToggle } from './PluginEnablementToggle';
+import {
+  CONFIG_CASCADE_QUERY_KEY,
+  type ConfigEntry,
+  configListQueryKey,
+  useConfigCascade,
+  useConfigList,
+} from './queries';
 import type { ConfigScope, InheritedConfig } from './types';
 
 type ConfigSchemaResponse = PluginDetail['config_schemas'][number];
@@ -49,17 +51,13 @@ interface PluginSettings {
 }
 type PluginDetailResponse = PluginDetail;
 
-/** A config entry returned by resource-scoped config list endpoints. */
-type ConfigEntry = ApiSchemas['PluginConfigResponse'];
-
-/** The enabled toggle's "inherit from the parent scope" option. */
-const INHERIT = 'unset';
-
 export interface ResourceConfigDialogProps {
   scope: ConfigScope;
   resourceLabel: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** The plugin's namespace the dialog opens on, instead of the first. */
+  focus?: { pluginId: string; namespace: string };
 }
 
 // Stable empty fallbacks. Disabled queries would otherwise produce a fresh
@@ -131,17 +129,14 @@ function buildConfigCallbacks(
           if (error) throw error;
           return (data?.config ?? {}) as Record<string, unknown>;
         },
-        putConfig: async (
-          config: Record<string, unknown>,
-          enabled?: boolean | null,
-        ) => {
+        putConfig: async (config: Record<string, unknown>) => {
           const { data, error } = await apiClient.PUT(
             '/contests/{id}/config/{plugin_id}/{namespace}',
             {
               params: {
                 path: { id: scope.contestId, plugin_id: pluginId, namespace },
               },
-              body: { config, ...(enabled !== undefined ? { enabled } : {}) },
+              body: { config },
             },
           );
           return { error, config: data?.config as Record<string, unknown> };
@@ -172,17 +167,14 @@ function buildConfigCallbacks(
           if (error) throw error;
           return (data?.config ?? {}) as Record<string, unknown>;
         },
-        putConfig: async (
-          config: Record<string, unknown>,
-          enabled?: boolean | null,
-        ) => {
+        putConfig: async (config: Record<string, unknown>) => {
           const { data, error } = await apiClient.PUT(
             '/problems/{id}/config/{plugin_id}/{namespace}',
             {
               params: {
                 path: { id: scope.problemId, plugin_id: pluginId, namespace },
               },
-              body: { config, ...(enabled !== undefined ? { enabled } : {}) },
+              body: { config },
             },
           );
           return { error, config: data?.config as Record<string, unknown> };
@@ -252,108 +244,6 @@ function buildConfigCallbacks(
           return { error };
         },
       };
-  }
-}
-
-/** Fetch the config list for a resource-scoped config (problem/contest/contest_problem).
- *  Returns config entries with embedded json_schema from the self-describing endpoint. */
-function useResourceConfigList(
-  apiClient: ReturnType<typeof useApiClient>,
-  scope: ConfigScope,
-  open: boolean,
-) {
-  return useQuery<ConfigEntry[]>({
-    queryKey: configListQueryKey(scope),
-    queryFn: async () => {
-      let result: { data?: unknown; error?: unknown };
-
-      switch (scope.scope) {
-        case 'problem':
-          result = await apiClient.GET('/problems/{id}/config', {
-            params: { path: { id: scope.problemId } },
-          });
-          break;
-        case 'contest':
-          result = await apiClient.GET('/contests/{id}/config', {
-            params: { path: { id: scope.contestId } },
-          });
-          break;
-        case 'contest_problem':
-          result = await apiClient.GET(
-            '/contests/{id}/problems/{problem_id}/config',
-            {
-              params: {
-                path: {
-                  id: scope.contestId,
-                  problem_id: scope.problemId,
-                },
-              },
-            },
-          );
-          break;
-        case 'plugin':
-          // Never fetched (`enabled` below): the plugin scope lists its
-          // configs through the plugin's own route.
-          return [];
-      }
-
-      if (result.error) throw result.error;
-      return (result.data ?? []) as ConfigEntry[]; // All three endpoints return PluginConfigResponse[]
-    },
-    enabled: open && scope.scope !== 'plugin',
-  });
-}
-
-/**
- * What each namespace reads and inherits at a resource scope, as the server
- * resolves it with the cascade rule plugins read configs by.
- */
-async function fetchCascade(
-  apiClient: ReturnType<typeof useApiClient>,
-  scope: ConfigScope,
-) {
-  const result = await (() => {
-    switch (scope.scope) {
-      case 'problem':
-        return apiClient.GET('/problems/{id}/config/cascade', {
-          params: { path: { id: scope.problemId } },
-        });
-      case 'contest':
-        return apiClient.GET('/contests/{id}/config/cascade', {
-          params: { path: { id: scope.contestId } },
-        });
-      case 'contest_problem':
-        return apiClient.GET(
-          '/contests/{id}/problems/{problem_id}/config/cascade',
-          {
-            params: {
-              path: { id: scope.contestId, problem_id: scope.problemId },
-            },
-          },
-        );
-      case 'plugin':
-        return Promise.resolve({ data: [], error: undefined });
-    }
-  })();
-  if (result.error) throw result.error;
-  return result.data ?? [];
-}
-
-function configListQueryKey(scope: ConfigScope): string[] {
-  switch (scope.scope) {
-    case 'problem':
-      return ['config-list', 'problem', String(scope.problemId)];
-    case 'contest':
-      return ['config-list', 'contest', String(scope.contestId)];
-    case 'contest_problem':
-      return [
-        'config-list',
-        'contest_problem',
-        String(scope.contestId),
-        String(scope.problemId),
-      ];
-    case 'plugin':
-      return ['config-list', 'plugin', scope.pluginId];
   }
 }
 
@@ -428,8 +318,7 @@ function usePluginScopeSchemas(
             s.scopes.includes('plugin'),
           ),
         }),
-      )
-      .filter((e: { schemas: ConfigSchemaResponse[] }) => e.schemas.length > 0);
+      );
   }, [plugins, scopePluginId]);
   return { schemas, query };
 }
@@ -439,6 +328,7 @@ export function ResourceConfigDialog({
   resourceLabel,
   open,
   onOpenChange,
+  focus,
 }: ResourceConfigDialogProps) {
   const { t } = useTranslation();
   const pluginText = usePluginText();
@@ -452,7 +342,7 @@ export function ResourceConfigDialog({
   );
 
   // For resource scopes, use self-describing config list endpoint
-  const configQuery = useResourceConfigList(apiClient, scope, open);
+  const configQuery = useConfigList(apiClient, scope, open);
   const configEntries = configQuery.data ?? EMPTY_CONFIG_ENTRIES;
 
   const scopeKind = scope.scope;
@@ -469,6 +359,15 @@ export function ResourceConfigDialog({
   const [activePlugin, setActivePlugin] = useState('');
   const [activeNamespace, setActiveNamespace] = useState('');
 
+  // Each opening on a namespace shows that namespace.
+  const focusPlugin = focus?.pluginId;
+  const focusNamespace = focus?.namespace;
+  useEffect(() => {
+    if (!open || !focusPlugin || !focusNamespace) return;
+    setActivePlugin(focusPlugin);
+    setActiveNamespace(focusNamespace);
+  }, [open, focusPlugin, focusNamespace]);
+
   // Initialize/repair the selection without ever clobbering a valid one:
   // only fall back to the first plugin when the current selection is empty
   // or no longer present (e.g. the dialog was reused for another resource).
@@ -476,19 +375,35 @@ export function ResourceConfigDialog({
     if (!open || pluginsWithSchemas.length === 0) return;
     const current = pluginsWithSchemas.find((e) => e.pluginId === activePlugin);
     if (!current) {
-      setActivePlugin(pluginsWithSchemas[0].pluginId);
-      setActiveNamespace(pluginsWithSchemas[0].schemas[0]?.namespace ?? '');
+      // The namespace the dialog was opened on, else the first one.
+      const focused = pluginsWithSchemas.find(
+        (e) => e.pluginId === focusPlugin,
+      );
+      const next = focused ?? pluginsWithSchemas[0];
+      setActivePlugin(next.pluginId);
+      setActiveNamespace(
+        focused?.schemas.some((s) => s.namespace === focusNamespace)
+          ? (focusNamespace ?? '')
+          : (next.schemas[0]?.namespace ?? ''),
+      );
       return;
     }
     if (!current.schemas.some((s) => s.namespace === activeNamespace)) {
       setActiveNamespace(current.schemas[0]?.namespace ?? '');
     }
-  }, [open, pluginsWithSchemas, activePlugin, activeNamespace]);
+  }, [
+    open,
+    pluginsWithSchemas,
+    activePlugin,
+    activeNamespace,
+    focusPlugin,
+    focusNamespace,
+  ]);
 
   // A save changes what every narrower scope inherits.
   const invalidateKeys = [
     configListQueryKey(scope),
-    ['config-cascade'],
+    [...CONFIG_CASCADE_QUERY_KEY],
     [...READINESS_QUERY_KEY],
   ];
   if (scope.scope === 'plugin') invalidateKeys.push(['admin-plugins']);
@@ -529,6 +444,8 @@ export function ResourceConfigDialog({
                 scope={scope}
                 open={open}
                 invalidateKeys={invalidateKeys}
+                activeNamespace={activeNamespace || undefined}
+                onNamespaceChange={setActiveNamespace}
               />
             )
           ) : (
@@ -625,67 +542,6 @@ function SinglePluginContent({
   const activeNs = controlledNamespace ?? localNamespace;
   const setActiveNs = onNamespaceChange ?? setLocalNamespace;
 
-  const showEnabledToggle =
-    scope.scope === 'contest' || scope.scope === 'problem';
-  // 'unset' (no config row), true, or false.
-  const [enabled, setEnabled] = useState<'unset' | boolean>('unset');
-  const enabledRef = useRef<'unset' | boolean>('unset');
-  enabledRef.current = enabled;
-
-  useEffect(() => {
-    if (!open || !showEnabledToggle || schemas.length === 0) return;
-    let cancelled = false;
-
-    const fetchRowEnabled = async (
-      namespace: string,
-    ): Promise<boolean | null> => {
-      try {
-        if (scope.scope === 'contest') {
-          const { data } = await apiClient.GET(
-            '/contests/{id}/config/{plugin_id}/{namespace}',
-            {
-              params: {
-                path: { id: scope.contestId, plugin_id: pluginId, namespace },
-              },
-            },
-          );
-          return data?.enabled ?? null;
-        }
-        if (scope.scope === 'problem') {
-          const { data } = await apiClient.GET(
-            '/problems/{id}/config/{plugin_id}/{namespace}',
-            {
-              params: {
-                path: { id: scope.problemId, plugin_id: pluginId, namespace },
-              },
-            },
-          );
-          return data?.enabled ?? null;
-        }
-        return null;
-      } catch {
-        return null;
-      }
-    };
-
-    // Enablement is stored per (plugin, namespace) config row; the server
-    // merges same-scope rows with true-wins semantics (hooks.rs). Load ALL
-    // rows and apply the same merge so the toggle reflects what the server
-    // will actually do: any true wins, else any false, else unset.
-    Promise.all(schemas.map((s) => fetchRowEnabled(s.namespace))).then(
-      (rows) => {
-        if (cancelled) return;
-        setEnabled(
-          rows.includes(true) ? true : rows.includes(false) ? false : 'unset',
-        );
-      },
-    );
-
-    return () => {
-      cancelled = true;
-    };
-  }, [open, showEnabledToggle, schemas, apiClient, scope, pluginId]);
-
   // Same guard as the plugin-level selection: never clobber a still-valid
   // namespace selection when the schema list refreshes (e.g. after a save
   // invalidates the config list query).
@@ -698,11 +554,7 @@ function SinglePluginContent({
   }, [open, schemas, controlledNamespace]);
 
   // What each namespace inherits at this scope, as the server resolves it.
-  const cascadeQuery = useQuery({
-    queryKey: ['config-cascade', scope],
-    queryFn: () => fetchCascade(apiClient, scope),
-    enabled: open && scope.scope !== 'plugin',
-  });
+  const cascadeQuery = useConfigCascade(apiClient, scope, open);
   // A form shown without what it inherits would read the schema's defaults
   // as inherited, so it waits for the cascade and says when it failed.
   const cascade = useQueryState(cascadeQuery);
@@ -728,156 +580,14 @@ function SinglePluginContent({
     [apiClient, scope, pluginId, schemas],
   );
 
-  // The enabled toggle is form-local state - persisted via the form's Save
-  // button, not auto-saved. This avoids a race condition where the toggle's
-  // read-modify-write overlaps with a concurrent form save on slow networks.
-  const handleEnabledChange = useCallback((newEnabled: 'unset' | boolean) => {
-    setEnabled(newEnabled);
-    enabledRef.current = newEnabled;
-  }, []);
-
-  // The UI presents enablement as a single per-plugin choice, but it is
-  // persisted on every (plugin, namespace) row and the server merges rows
-  // with true-wins semantics. Writing it only to the saved namespace would
-  // let a stale `true` on another row silently override a disable, so after
-  // a save we rewrite every OTHER existing row with the same enabled value,
-  // preserving that row's config and position. Rows that do not exist stay
-  // absent: they contribute nothing to the server-side merge.
-  const propagateEnabled = useCallback(
-    async (
-      savedNamespace: string,
-      enabled: boolean | null,
-    ): Promise<{ error?: unknown }> => {
-      for (const schema of schemas) {
-        const namespace = schema.namespace;
-        if (namespace === savedNamespace) continue;
-
-        try {
-          if (scope.scope === 'contest') {
-            const path = {
-              id: scope.contestId,
-              plugin_id: pluginId,
-              namespace,
-            };
-            const { data: row, error: getError } = await apiClient.GET(
-              '/contests/{id}/config/{plugin_id}/{namespace}',
-              { params: { path } },
-            );
-            if (getError) {
-              // No row for this namespace is fine; anything else must fail
-              // the save so the admin knows enablement is inconsistent.
-              if (parseApiError(getError)?.code === 'NOT_FOUND') continue;
-              return { error: getError };
-            }
-            if (!row || (row.enabled ?? null) === enabled) continue;
-            const { error } = await apiClient.PUT(
-              '/contests/{id}/config/{plugin_id}/{namespace}',
-              {
-                params: { path },
-                body: { config: row.config ?? {}, enabled },
-              },
-            );
-            if (error) return { error };
-          } else if (scope.scope === 'problem') {
-            const path = {
-              id: scope.problemId,
-              plugin_id: pluginId,
-              namespace,
-            };
-            const { data: row, error: getError } = await apiClient.GET(
-              '/problems/{id}/config/{plugin_id}/{namespace}',
-              { params: { path } },
-            );
-            if (getError) {
-              if (parseApiError(getError)?.code === 'NOT_FOUND') continue;
-              return { error: getError };
-            }
-            if (!row || (row.enabled ?? null) === enabled) continue;
-            const { error } = await apiClient.PUT(
-              '/problems/{id}/config/{plugin_id}/{namespace}',
-              {
-                params: { path },
-                body: { config: row.config ?? {}, enabled },
-              },
-            );
-            if (error) return { error };
-          }
-        } catch (error) {
-          return { error };
-        }
-      }
-      return {};
-    },
-    [schemas, scope, apiClient, pluginId],
+  const enabledToggle = (
+    <PluginEnablementToggle
+      apiClient={apiClient}
+      scope={scope}
+      pluginId={pluginId}
+      invalidateKeys={invalidateKeys}
+    />
   );
-
-  const callbacksByNamespace = useMemo(() => {
-    if (!showEnabledToggle) return rawCallbacks;
-    return Object.fromEntries(
-      Object.entries(rawCallbacks).map(([ns, cbs]) => [
-        ns,
-        {
-          ...cbs,
-          putConfig: async (config: Record<string, unknown>) => {
-            const enabledValue = enabledRef.current;
-            const enabled = enabledValue === 'unset' ? null : enabledValue;
-            const result = await (
-              cbs.putConfig as (
-                c: Record<string, unknown>,
-                e?: boolean | null,
-              ) => Promise<{
-                error?: unknown;
-                config?: Record<string, unknown>;
-              }>
-            )(config, enabled);
-            if (result.error) return result;
-            const propagated = await propagateEnabled(ns, enabled);
-            return { ...propagated, config: result.config };
-          },
-        },
-      ]),
-    );
-  }, [rawCallbacks, showEnabledToggle, propagateEnabled]);
-
-  const enabledToggle = showEnabledToggle ? (
-    <div className="rounded-lg border p-3 space-y-2">
-      <Label className="text-sm font-medium">
-        {t('plugins.config.pluginStatus')}
-      </Label>
-      <div className="grid grid-cols-3 rounded-lg border border-border overflow-hidden bg-muted text-center divide-x divide-border">
-        {(
-          [
-            { key: INHERIT, label: t('plugins.config.inherit') },
-            { key: true, label: t('plugins.config.enabledLabel') },
-            { key: false, label: t('plugins.config.disabledLabel') },
-          ] as const
-        ).map((opt) => {
-          const isCurrent = enabled === opt.key;
-          return (
-            <button
-              key={String(opt.key)}
-              type="button"
-              onClick={() => handleEnabledChange(opt.key as 'unset' | boolean)}
-              className={`py-2 px-2 text-xs border-none transition-all duration-150 cursor-pointer ${
-                isCurrent
-                  ? 'bg-card font-semibold opacity-100'
-                  : 'bg-transparent opacity-60 hover:opacity-80'
-              }`}
-            >
-              {opt.label}
-            </button>
-          );
-        })}
-      </div>
-      <p className="text-[11px] text-muted-foreground m-0">
-        {enabled === 'unset'
-          ? t('plugins.config.inheritHint')
-          : enabled
-            ? t('plugins.config.enabledHint')
-            : t('plugins.config.disabledHint')}
-      </p>
-    </div>
-  ) : null;
 
   if (cascade.status === 'error') {
     return <QueryErrorState state={cascade} failure={t('config.loadFailed')} />;
@@ -888,6 +598,18 @@ function SinglePluginContent({
     cascade.refreshError != null ? (
       <RefreshFailedNotice retry={cascade.retry} />
     ) : null;
+
+  if (schemas.length === 0) {
+    return (
+      <div className="space-y-4">
+        {refreshFailed}
+        {enabledToggle}
+        <p className="text-sm text-muted-foreground">
+          {t('config.noSchemasHere')}
+        </p>
+      </div>
+    );
+  }
 
   if (schemas.length === 1) {
     return (
@@ -900,7 +622,7 @@ function SinglePluginContent({
           pluginId={pluginId}
           scope={scope}
           inherited={inheritedByNamespace[schemas[0].namespace]}
-          {...callbacksByNamespace[schemas[0].namespace]}
+          {...rawCallbacks[schemas[0].namespace]}
           invalidateQueryKeys={invalidateKeys}
         />
       </div>
@@ -931,7 +653,7 @@ function SinglePluginContent({
               pluginId={pluginId}
               scope={scope}
               inherited={inheritedByNamespace[s.namespace]}
-              {...callbacksByNamespace[s.namespace]}
+              {...rawCallbacks[s.namespace]}
               invalidateQueryKeys={invalidateKeys}
             />
           </TabsContent>

@@ -61,8 +61,18 @@ struct VisibilityQuerier {
     plugin_id: String,
     function: String,
     scope: QuerierScope,
+    /// The only kinds of resource it is asked about (`[[server.queries]]
+    /// decides`); empty: every kind.
+    decides: Vec<VisibilityKind>,
     /// Which code answers: the loaded version and where it was unpacked.
     code: String,
+}
+
+impl VisibilityQuerier {
+    /// Whether it is asked about resources of `kind` under `scope`.
+    fn asked(&self, scope: &ResourceScope, kind: VisibilityKind) -> bool {
+        self.scope.governs(scope) && (self.decides.is_empty() || self.decides.contains(&kind))
+    }
 }
 
 /// What a visibility querier is consulted about, from the contest types it
@@ -246,6 +256,7 @@ fn visibility_queriers(state: &AppState) -> Result<(Vec<VisibilityQuerier>, Blin
                     plugin_id: entry.id.clone(),
                     function: query.function.clone(),
                     scope: QuerierScope::of(state, &entry.id),
+                    decides: query.decides.clone(),
                     code: format!("{}\0{}", entry.manifest.version, entry.root_dir.display()),
                 });
             }
@@ -308,13 +319,19 @@ fn visibility_queriers(state: &AppState) -> Result<(Vec<VisibilityQuerier>, Blin
     Ok((queriers, blind))
 }
 
-/// Whether a visibility plugin can narrow decisions on resources under
-/// `scope` on this replica: a loaded querier governs it, or a plugin that
-/// governs it is enabled but missing here (its resources are denied). A
-/// poisoned registry counts as narrowing, since it denies everything.
-pub(super) fn plugins_may_narrow(state: &AppState, scope: &ResourceScope) -> bool {
+/// Whether a visibility plugin can narrow decisions on resources of `kind`
+/// under `scope` on this replica: a loaded querier is asked about them, or,
+/// for a kind a missing plugin withholds ([`Resource::degrades_in_outage`]),
+/// a plugin that governs `scope` is enabled but missing here. A poisoned
+/// registry counts as narrowing, since it denies everything.
+pub(super) fn plugins_may_narrow(
+    state: &AppState,
+    scope: &ResourceScope,
+    kind: VisibilityKind,
+) -> bool {
     visibility_queriers(state).map_or(true, |(queriers, blind)| {
-        queriers.iter().any(|q| q.scope.governs(scope)) || blind.covers(scope).is_some()
+        queriers.iter().any(|q| q.asked(scope, kind))
+            || (super::subject::degrades_in_outage(kind) && blind.covers(scope).is_some())
     })
 }
 
@@ -447,10 +464,7 @@ async fn blind_outages(
             (None, r) => r
                 .wire_problem_id()
                 .and_then(|p| problems.get(&p))
-                .and_then(|t| {
-                    let kind = VisibilityKind::of(r.wire_kind())?;
-                    blind.outside.get(&(t.clone(), kind))
-                }),
+                .and_then(|t| blind.outside.get(&(t.clone(), r.kind()))),
         };
         if let Some(by_type) = by_type {
             *outage = Some(match outage.take() {
@@ -694,7 +708,7 @@ pub(crate) async fn query_plugins(
     let mut combined = vec![Decision::Allow; resources.len()];
     for querier in &queriers {
         let governed: Vec<usize> = (0..resources.len())
-            .filter(|&i| querier.scope.governs(&resource_scopes[i]))
+            .filter(|&i| querier.asked(&resource_scopes[i], resources[i].kind()))
             .collect();
         if governed.is_empty() {
             continue;
@@ -1156,6 +1170,15 @@ mod tests {
 
     /// A `Loaded` plugin entry that registers one `visibility` query.
     fn visibility_plugin_entry(plugin_id: &str) -> PluginEntry {
+        visibility_plugin_entry_deciding(plugin_id, vec![])
+    }
+
+    /// A `Loaded` plugin entry whose `visibility` query decides only
+    /// `decides` (every kind when it is empty).
+    fn visibility_plugin_entry_deciding(
+        plugin_id: &str,
+        decides: Vec<VisibilityKind>,
+    ) -> PluginEntry {
         let manifest = PluginManifest {
             name: plugin_id.to_string(),
             version: "0.1.0".to_string(),
@@ -1169,11 +1192,13 @@ mod tests {
                     topic: "visibility".to_string(),
                     function: "decide_visibility".to_string(),
                     outside_contest: vec![],
+                    decides,
                 }],
                 timers: vec![],
                 sql: Default::default(),
                 default_checker_format: None,
                 practice_contest_types: Vec::new(),
+                archive: None,
             }),
             web: None,
             translations: HashMap::new(),
@@ -1207,6 +1232,7 @@ mod tests {
                 sql: Default::default(),
                 default_checker_format: None,
                 practice_contest_types: Vec::new(),
+                archive: None,
             }),
             web: None,
             translations: HashMap::new(),
@@ -1387,6 +1413,8 @@ mod tests {
             worker_slots: Default::default(),
             last_workers: Default::default(),
             shared_reads: Default::default(),
+            clarification_reads: Default::default(),
+            live: crate::services::live_events::LiveEvents::disabled(),
             plugin_lifecycle: Default::default(),
             plugin_sql: crate::plugin_db::PluginSqlPools::new(
                 db.clone(),
@@ -2080,7 +2108,7 @@ mod tests {
         state.plugin_config_cache.clear();
         ask(&state, &viewer, ResourceState(2)).await;
         assert_eq!(calls.load(Ordering::SeqCst), 4, "the configuration changed");
-        state.shared_reads.forget_plugin("plugin-redact");
+        state.shared_reads.forget("plugin-redact");
         ask(&state, &viewer, ResourceState(2)).await;
         assert_eq!(
             calls.load(Ordering::SeqCst),
@@ -2156,5 +2184,72 @@ mod tests {
             vec![withheld(&[])],
             "it never answered for this state of the submission"
         );
+    }
+
+    /// A querier that declares the kinds it decides is asked about those
+    /// kinds only: every other resource follows the host's rules alone, and
+    /// it narrows no list of another kind.
+    #[allow(clippy::await_holding_lock)]
+    #[tokio::test]
+    async fn a_querier_is_asked_only_about_the_kinds_it_decides() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        let _guard = crate::metrics_test_lock();
+
+        let entry = visibility_plugin_entry_deciding(
+            "plugin-submissions",
+            vec![VisibilityKind::Submission],
+        );
+        let registry = Arc::new(RwLock::new(HashMap::from([(entry.id.clone(), entry)])));
+        let calls = Arc::new(AtomicUsize::new(0));
+        let plugins: Arc<dyn PluginManager> = Arc::new(counting(
+            registry,
+            Arc::new(std::sync::Mutex::new(WireDecision::Deny {})),
+            Arc::new(AtomicBool::new(true)),
+            calls.clone(),
+        ));
+        let state = test_app_state(plugins).await;
+        let resources = [
+            Resource::Clarification(3),
+            Resource::Contest(1),
+            Resource::Submission(2),
+        ];
+        let in_contest = ResourceContest {
+            id: Some(1),
+            ..Default::default()
+        };
+
+        let decisions = query_plugins(
+            &state,
+            &signed_in(5),
+            Action::Read,
+            Some(1),
+            &resources,
+            &[in_contest; 3],
+            &vec![ResourceScope::Unknown; 3],
+        )
+        .await
+        .expect("the batch is answered");
+        assert_eq!(
+            decisions,
+            vec![Decision::Allow, Decision::Allow, Decision::Deny]
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+        let unknown = ResourceScope::Unknown;
+        assert!(plugins_may_narrow(
+            &state,
+            &unknown,
+            VisibilityKind::Submission
+        ));
+        assert!(!plugins_may_narrow(
+            &state,
+            &unknown,
+            VisibilityKind::Clarification
+        ));
+        assert!(!plugins_may_narrow(
+            &state,
+            &unknown,
+            VisibilityKind::Contest
+        ));
     }
 }

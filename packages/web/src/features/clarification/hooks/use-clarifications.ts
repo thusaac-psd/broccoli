@@ -7,6 +7,7 @@ import {
 } from '@broccoli/web-sdk/hooks';
 import type { I18nContextValue } from '@broccoli/web-sdk/i18n';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { livePace, useLiveRefresh } from '@broccoli/web-sdk/live';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 
@@ -52,10 +53,19 @@ export const QA_PAGE_POLL_MS = 5_000;
 export const CONTEST_PAGE_POLL_MS = 30_000;
 
 /**
+ * How long a live change waits before the list is read again: longer than
+ * the server keeps a contest's public threads for every viewer
+ * (`PUBLIC_THREADS_MAX_AGE`, 2 s), so a change made on another server shows
+ * in the read instead of the copy from before it.
+ */
+const PUBLIC_THREADS_TURNOVER_MS = 2_500;
+
+/**
  * A contest's clarifications. One observer polls them, at `pace`: the
  * contest layout's (`ClarificationNotices`), on every page of the contest.
  * Every other reader passes `false`, so it shares that poll instead of
- * starting one of its own.
+ * starting one of its own. That observer also hears of each change live,
+ * and while it does, polls `LIVE_POLL_FACTOR` times as seldom.
  */
 export function useClarifications(
   contestId: number,
@@ -63,11 +73,19 @@ export function useClarifications(
   pace: number | false,
 ) {
   const apiClient = useApiClient();
+  const queryKey = ['contest-clarifications', contestId];
+  const live = useLiveRefresh(
+    enabled && pace !== false ? contestId : null,
+    'clarifications',
+    queryKey,
+    { minDelayMs: PUBLIC_THREADS_TURNOVER_MS },
+  );
+  const shown = livePace(live, pace);
   return useQuery({
-    queryKey: ['contest-clarifications', contestId],
+    queryKey,
     queryFn: () => fetchClarifications(apiClient, contestId),
     enabled,
-    ...(pace === false ? {} : { refetchInterval: pollInterval(pace) }),
+    ...(shown === false ? {} : { refetchInterval: pollInterval(shown) }),
   });
 }
 

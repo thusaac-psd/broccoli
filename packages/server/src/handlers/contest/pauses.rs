@@ -26,7 +26,7 @@ use super::find_contest_for_update;
 const MAX_REASON_CHARS: usize = 500;
 
 /// `at`, to the millisecond: the precision the contest row's copy of its
-/// pauses keeps (migration m0032), so the row and the table agree exactly.
+/// pauses keeps (migration m0038), so the row and the table agree exactly.
 fn to_ms(at: DateTime<Utc>) -> DateTime<Utc> {
     at - chrono::Duration::nanoseconds(i64::from(at.timestamp_subsec_nanos() % 1_000_000))
 }
@@ -115,6 +115,8 @@ pub async fn pause_contest(
     // The trigger rewrote the row's pauses.
     let contest = find_contest_for_update(&txn, id).await?;
     txn.commit().await?;
+    // Open pages read the contest again: its phase, pause and end changed.
+    state.live.contest_changed(id);
     tracing::info!(
         contest_id = id,
         user_id = auth_user.user_id,
@@ -167,6 +169,8 @@ pub async fn resume_contest(
     active.update(&txn).await?;
     let contest = find_contest_for_update(&txn, id).await?;
     txn.commit().await?;
+    // Open pages read the contest again: its phase, pause and end changed.
+    state.live.contest_changed(id);
     tracing::info!(
         contest_id = id,
         user_id = auth_user.user_id,

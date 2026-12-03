@@ -136,13 +136,30 @@ pub struct ServerConfig {
     /// under it before it is queued.
     #[serde(default)]
     pub practice_contest_types: Vec<String>,
+
+    /// `[server.archive]`: the function that adds this plugin's records of a
+    /// contest to a contest archive. Declaring it is the opt-in.
+    #[serde(default)]
+    pub archive: Option<ServerArchive>,
+}
+
+/// `[server.archive]`. The host calls `function` once or more for each contest
+/// an archive holds, with a [`crate::types::ArchiveContestInput`], and writes
+/// the files each answer ([`crate::types::ArchiveContestOutput`]) carries
+/// under the contest's `plugins/<plugin id>/` folder of the archive.
+#[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ServerArchive {
+    pub function: String,
 }
 
 /// Host content columns, as `table.column`, that a plugin's SQL reads only
 /// when its manifest declares them under `[server.sql] read`: contestant
 /// source, test data, program output, message bodies and the diagnostics of
 /// a failed judgement or run (`error_message`, which the host shows only to
-/// staff with `system:view`). The other columns
+/// staff with `system:view`), and the network address and session a
+/// submission came from (`client_addr`, `session_id`, which the host shows
+/// only to staff with `contest:review_activity`). The other columns
 /// of a plugin-readable host table are readable to every plugin with the
 /// `sql` permission. Credentials are in no table a plugin can read and are
 /// never grantable.
@@ -157,9 +174,11 @@ pub const SQL_READ_SCOPES: &[&str] = &[
     "code_run_result.stderr",
     "code_run_result.stdout",
     "problem.content",
+    "submission.client_addr",
     "submission.compile_output",
     "submission.error_message",
     "submission.files",
+    "submission.session_id",
     "submission_judgement.compile_output",
     "submission_judgement.error_message",
     "test_case.expected_output",
@@ -266,12 +285,39 @@ pub struct ServerQuery {
     /// of a problem one of its contests holds, a submission made outside a
     /// contest). While the plugin cannot answer, such a read of a declared
     /// kind is withheld, failing closed; a read of a kind it does not declare
-    /// follows the host's rules alone.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    /// follows the host's rules alone. Contests and clarifications are only
+    /// ever read in a contest, so they are refused here.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "kinds_read_outside_a_contest"
+    )]
     pub outside_contest: Vec<VisibilityKind>,
+    /// For a `visibility` query: the only kinds of resource it decides. A
+    /// resource of any other kind is never sent to it and follows the host's
+    /// rules alone, so a read of that kind is shared by every viewer the
+    /// host rules show alike. Empty: it decides every kind.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub decides: Vec<VisibilityKind>,
 }
 
-/// A kind of resource the visibility kernel decides ([`ServerQuery::outside_contest`]).
+/// `outside_contest`, refusing the kinds only ever read in a contest.
+fn kinds_read_outside_a_contest<'de, D>(deserializer: D) -> Result<Vec<VisibilityKind>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let kinds = Vec::<VisibilityKind>::deserialize(deserializer)?;
+    match kinds.iter().find(|kind| kind.only_in_a_contest()) {
+        Some(kind) => Err(serde::de::Error::custom(format!(
+            "outside_contest names '{}', which is only ever read in a contest",
+            kind.as_str()
+        ))),
+        None => Ok(kinds),
+    }
+}
+
+/// A kind of resource the visibility kernel decides ([`ServerQuery::decides`],
+/// [`ServerQuery::outside_contest`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum VisibilityKind {
@@ -279,20 +325,24 @@ pub enum VisibilityKind {
     Sample,
     Attachment,
     Submission,
+    Contest,
+    Clarification,
 }
 
 impl VisibilityKind {
     /// Every kind, in declaration order.
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 6] = [
         Self::Problem,
         Self::Sample,
         Self::Attachment,
         Self::Submission,
+        Self::Contest,
+        Self::Clarification,
     ];
 
-    /// The kind a visibility query names `kind`, if it names one.
-    pub fn of(kind: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|k| k.as_str() == kind)
+    /// Whether a resource of this kind is only ever read in a contest.
+    pub fn only_in_a_contest(self) -> bool {
+        matches!(self, Self::Contest | Self::Clarification)
     }
 
     /// The kind as the visibility query names a resource's `kind`.
@@ -302,6 +352,8 @@ impl VisibilityKind {
             Self::Sample => "sample",
             Self::Attachment => "attachment",
             Self::Submission => "submission",
+            Self::Contest => "contest",
+            Self::Clarification => "clarification",
         }
     }
 }
@@ -357,6 +409,44 @@ pub struct ServerRouteConfig {
     /// [`SharedRead`]. Only a `GET` route may declare it.
     #[serde(default)]
     pub shared: Option<SharedRead>,
+
+    /// The route's answer holds a list the host pages for each caller: see
+    /// [`RouteList`]. Only a `GET` route may declare it.
+    #[serde(default)]
+    pub list: Option<RouteList>,
+}
+
+/// A `[server.routes.list]` table: the route's answer is a JSON object whose
+/// `field` holds every row of a list, in order, and the host serves each
+/// caller one page of it. The handler computes the whole list once (once
+/// for every viewer of a class, when the route is also `shared`) and never
+/// sees the paging: the host takes these query parameters off the request
+/// and answers with them.
+///
+/// - `page` (from 1) and `per_page` (default 50, at most 200) pick the page.
+/// - `search` keeps the rows whose `search` fields contain it, ignoring case.
+/// - `pin` names a row by its `key` field, which the answer carries apart
+///   from the page, whatever page or search is asked (a viewer's own row).
+///
+/// The answer is the handler's object with `field` holding the page, plus
+/// `pagination` (`page`, `per_page`, `total` rows matching the search,
+/// `total_pages`) and `pinned` (the pinned row, or null).
+#[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct RouteList {
+    /// The field of the answer that holds the rows, an array.
+    pub field: String,
+    /// The field of a row that names it for `pin`.
+    pub key: String,
+    /// The fields of a row that `search` looks in.
+    #[serde(default)]
+    pub search: Vec<String>,
+}
+
+impl RouteList {
+    /// The query parameters the host reads for a listed route.
+    pub const PARAMS: [&'static str; 4] = ["page", "per_page", "search", "pin"];
 }
 
 /// A `[server.routes.shared]` table: the host computes the route's answer
@@ -455,6 +545,33 @@ pub struct ContestTarget {
 }
 
 impl ServerRouteConfig {
+    /// The route's [`RouteList`], checked: only a `GET` route lists rows,
+    /// it names the fields it uses, and its handler is not also asked to
+    /// read the parameters the host pages with.
+    pub fn list(&self) -> Result<Option<RouteList>, String> {
+        let Some(list) = self.list.clone() else {
+            return Ok(None);
+        };
+        if !self.method.eq_ignore_ascii_case("GET") {
+            return Err("only a GET route may declare `list`".into());
+        }
+        if list.field.is_empty() || list.key.is_empty() || list.search.iter().any(String::is_empty)
+        {
+            return Err("`list` names an empty field".into());
+        }
+        if let Some(name) = self
+            .shared
+            .iter()
+            .flat_map(|shared| &shared.query)
+            .find(|name| RouteList::PARAMS.contains(&name.as_str()))
+        {
+            return Err(format!(
+                "`shared.query` names `{name}`, which the host reads to page the route's `list`"
+            ));
+        }
+        Ok(Some(list))
+    }
+
     /// The route's [`SharedRead`], checked: only a `GET` route shares its
     /// answer, for between 1 ms and [`SharedRead::MAX_AGE_MS`].
     pub fn shared(&self) -> Result<Option<SharedRead>, String> {
@@ -662,10 +779,12 @@ pub struct ConfigNamespace {
     #[serde(default)]
     pub properties: HashMap<String, SchemaProperty>,
     /// Whether this namespace holds a problem's checker source files: a
-    /// problem-scoped namespace with a `files` array of `{ filename, content }`
-    /// objects. The host stores and serves it through its checker-source
-    /// endpoints for every problem whose checker format this plugin provides,
-    /// and nowhere else; a plugin declares at most one.
+    /// problem-scoped namespace with a `files` array of
+    /// [`TEXT_FILE_FORMAT`] objects keyed by `filename`
+    /// ([`CHECKER_SOURCE_FIELDS`]). It is set and read like any problem config;
+    /// the host reads a problem's checker language from it, and readiness
+    /// names it when a problem whose checker compiles it has none. A plugin
+    /// declares at most one.
     #[serde(default)]
     pub checker_source: bool,
     /// Whether judging reads this namespace: a change to one of its stored
@@ -1059,11 +1178,18 @@ pub fn checker_language<'a>(
     })
 }
 
-/// The fields of a checker source the host stores and reads (the problem's
-/// checker source routes, `providers::checker_language_sql`): a `files`
-/// array of objects, each with a string `filename` and a string `content`,
-/// both required.
+/// The fields of a checker source the host reads
+/// (`providers::checker_language_sql`): a `files` array of
+/// [`TEXT_FILE_FORMAT`] objects, each with a string `filename` and a string
+/// `content`, both required, keyed by `filename`.
 pub const CHECKER_SOURCE_FIELDS: (&str, &str, &str) = ("files", "filename", "content");
+
+/// The `format` of an object property that holds one text file: a string
+/// `filename` and its string `content`, both required. The settings form
+/// edits an array of them as files to pick or drop, each named once when
+/// the array is keyed by `filename` (`key`). Bounding the names, such as to
+/// flat file names, is the schema's (`pattern`, `max_length`).
+pub const TEXT_FILE_FORMAT: &str = "text-file";
 
 impl ConfigNamespace {
     /// Why this `checker_source` namespace's schema does not declare the
@@ -1090,6 +1216,12 @@ impl ConfigNamespace {
                 "`{files}` items are {}, not objects",
                 item.schema_type
             ));
+        }
+        if item.format.as_deref() != Some(TEXT_FILE_FORMAT) {
+            return Some(format!("`{files}` items are not `{TEXT_FILE_FORMAT}`"));
+        }
+        if list.key.as_deref() != Some(filename) {
+            return Some(format!("`{files}` is not keyed by `{filename}`"));
         }
         for field in [filename, content] {
             match item.properties.get(field) {
@@ -1504,6 +1636,45 @@ mod tests {
             "{ max_age_ms = 1000, query = [\"a\", \"b\", \"c\", \"d\", \"e\", \"f\", \"g\", \"h\", \"i\"] }",
         ] {
             assert!(shared_route(bad).shared().is_err(), "{bad}");
+        }
+    }
+
+    /// A listed route is a GET route that names its fields, and its
+    /// handler never reads the parameters the host pages with.
+    #[test]
+    fn a_listed_route_names_its_rows_and_leaves_paging_to_the_host() {
+        let route = |method: &str, rest: &str| -> ServerRouteConfig {
+            toml::from_str(&format!(
+                "method = \"{method}\"\npath = \"/board\"\nhandler = \"board\"\n{rest}"
+            ))
+            .expect("a route")
+        };
+        let listed = route(
+            "GET",
+            "list = { field = \"rows\", key = \"user_id\", search = [\"username\"] }",
+        );
+        assert_eq!(
+            listed.list().unwrap(),
+            Some(RouteList {
+                field: "rows".into(),
+                key: "user_id".into(),
+                search: vec!["username".into()],
+            })
+        );
+        assert_eq!(route("GET", "").list().unwrap(), None);
+        for (method, bad) in [
+            ("POST", "list = { field = \"rows\", key = \"id\" }"),
+            ("GET", "list = { field = \"\", key = \"id\" }"),
+            (
+                "GET",
+                "list = { field = \"rows\", key = \"id\", search = [\"\"] }",
+            ),
+            (
+                "GET",
+                "list = { field = \"rows\", key = \"id\" }\nshared = { max_age_ms = 1, query = [\"page\"] }",
+            ),
+        ] {
+            assert!(route(method, bad).list().is_err(), "{method} {bad}");
         }
     }
 
@@ -2357,6 +2528,38 @@ function = "decide_visibility"
         assert_eq!(queries.len(), 1);
         assert_eq!(queries[0].topic, "visibility");
         assert_eq!(queries[0].function, "decide_visibility");
+    }
+
+    /// A visibility query names the kinds it decides; one that names none
+    /// decides every kind. Contests and clarifications are only ever read in
+    /// a contest, so a query that declares deciding them outside one is
+    /// refused.
+    #[test]
+    fn a_visibility_query_declares_the_kinds_it_decides() {
+        let query = |lines: &str| {
+            toml::from_str::<PluginManifest>(&format!(
+                "name = \"t\"\nversion = \"0.1.0\"\n[server]\nentry = \"t.wasm\"\n\
+                 [[server.queries]]\ntopic = \"visibility\"\nfunction = \"f\"\n{lines}"
+            ))
+            .map(|manifest| manifest.server.unwrap().queries.remove(0))
+        };
+        assert_eq!(
+            query(r#"decides = ["submission", "clarification", "contest"]"#)
+                .expect("manifest parses")
+                .decides,
+            [
+                VisibilityKind::Submission,
+                VisibilityKind::Clarification,
+                VisibilityKind::Contest
+            ]
+        );
+        assert!(query("").expect("manifest parses").decides.is_empty());
+        for host in ["contest", "clarification"] {
+            let refused = query(&format!("outside_contest = [\"{host}\"]"))
+                .expect_err("only read in a contest")
+                .to_string();
+            assert!(refused.contains(host), "{refused}");
+        }
     }
 
     #[test]

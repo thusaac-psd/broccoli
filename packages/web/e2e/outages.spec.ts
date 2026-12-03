@@ -83,9 +83,7 @@ test('a submission an outage withholds is asked for slowly, and shows its result
   await page.goto('/submissions/4');
   await expect(
     page
-      .getByText(
-        'Result unavailable while its contest plugin alpha-rules is disabled',
-      )
+      .getByText('Result unavailable: contest plugin alpha-rules is disabled')
       .first(),
   ).toBeVisible();
 
@@ -132,7 +130,7 @@ test('a contest problem closed by an outage opens for submitting once the plugin
   await expect(
     page
       .getByText(
-        'Results for this contest are unavailable while its plugin alpha-rules is disabled.',
+        'Results and submissions paused: contest plugin alpha-rules is disabled.',
       )
       .first(),
   ).toBeVisible();
@@ -209,7 +207,7 @@ for (const [name, path, api] of [
     await page.goto(path);
     await expect(
       page.getByText(
-        'Submitting is unavailable while alpha-evaluator, the plugin that evaluates this problem, is disabled.',
+        'Submissions paused: the evaluator plugin alpha-evaluator is disabled.',
       ),
     ).toHaveCount(1);
     await expect(page.getByRole('button', { name: 'Submit' })).toHaveCount(0);
@@ -232,14 +230,14 @@ for (const [name, locale, translations, parkedBy, label] of [
     'zh-CN',
     { 'zh-CN': { 'plugin.alpha-rules.name': 'Alpha 赛制' } },
     { plugin_id: 'alpha-rules', provides: 'contest_type', reason: 'disabled' },
-    '等待中：其比赛插件「Alpha 赛制」已被禁用',
+    '等待评测：比赛插件「Alpha 赛制」已停用',
   ],
   [
     'its evaluator plugin, by its id when no pack names it',
     'en',
     {},
     { plugin_id: 'some-plugin', provides: 'problem_type', reason: 'disabled' },
-    'Waiting: its evaluator plugin some-plugin is disabled',
+    'Waiting: evaluator plugin some-plugin is disabled',
   ],
 ] as const) {
   test(`a submission parked by ${name} says so`, async ({ page }) => {
@@ -293,7 +291,7 @@ test('a problem whose every language is closed names the language plugin and off
   await page.goto('/problems/1?tab=coding');
   await expect(
     page.getByText(
-      "Submitting is unavailable while alpha-languages, the plugin for this problem's language, is disabled.",
+      'Submissions paused: the language plugin alpha-languages is disabled.',
     ),
   ).toBeVisible();
   await expect(page.getByRole('button', { name: 'Submit' })).toHaveCount(0);
@@ -466,7 +464,7 @@ test('a practice problem whose contest plugin is not loaded here says so and reo
   await page.goto('/problems/1?tab=coding');
   await expect(
     page.getByText(
-      'Submitting is unavailable here: its contest plugin alpha-rules is not loaded on this server. Try again in a moment, on a server that serves it.',
+      'Submissions unavailable on this server: contest plugin alpha-rules is not loaded. Try again shortly.',
     ),
   ).toBeVisible();
   await expect(page.getByRole('button', { name: 'Submit' })).toHaveCount(0);

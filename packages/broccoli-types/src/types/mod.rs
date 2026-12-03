@@ -1,3 +1,4 @@
+mod archive;
 mod checker;
 mod code_run;
 mod config;
@@ -20,6 +21,10 @@ mod user;
 mod verdict;
 mod visibility;
 
+pub use archive::{
+    ARCHIVE_ANSWER_MAX_BYTES, ARCHIVE_MAX_CALLS, ArchiveContestInput, ArchiveContestOutput,
+    ArchiveFile, check_archive_path,
+};
 pub use checker::{
     CheckerRunOutcome, CheckerStage, CheckerVerdict, InterpretCheckerInput, OutputMode,
     ResolveCheckerInput,
@@ -46,7 +51,7 @@ pub use hook_events::{
     AfterJudgingEvent, AfterSubmissionEvent, BeforeSubmissionEvent, HookEvent,
     SubmissionAttemptAbandonedEvent,
 };
-pub use host_io::SampleCheck;
+pub use host_io::{LiveAudience, SampleCheck};
 pub use http::{
     PluginHttpAuth, PluginHttpRequest, PluginHttpResponse, RefusalDetail, SharedViewer,
     error_code_for_status,

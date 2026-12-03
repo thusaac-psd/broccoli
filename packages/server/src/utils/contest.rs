@@ -40,6 +40,13 @@ pub fn participant_clock(contest: &contest::Model, start_offset_seconds: i32) ->
     clock(contest).with_offset(i64::from(start_offset_seconds) * 1000)
 }
 
+/// When `contest` ends as of `now`: its scheduled end moved by every pause
+/// after its start, one still going counted until `now`
+/// (`ContestClock::end_at_ms`).
+pub fn ends_at(contest: &contest::Model, now: DateTime<Utc>) -> DateTime<Utc> {
+    contest.end_time + pause_shift(contest.start_time, &contest.pauses, now)
+}
+
 /// The clock of a contest with this schedule and these pauses.
 pub fn clock_of(
     start_time: DateTime<Utc>,
@@ -614,6 +621,21 @@ mod tests {
         };
         assert!(refused(participant_window(&early, 180, at(23))));
         assert!(participant_window(&early, 0, at(20)).is_ok());
+    }
+
+    #[test]
+    fn the_end_moves_with_every_pause_and_one_still_going() {
+        let c = contest::Model {
+            pauses: pauses(&[(12, Some(15)), (18, None)]),
+            ..timeline(Some(0), Some(30))
+        };
+        assert_eq!(ends_at(&timeline(None, None), at(25)), at(20));
+        assert_eq!(ends_at(&c, at(18)), at(23));
+        assert_eq!(
+            ends_at(&c, at(25)),
+            at(30),
+            "the open pause counts until now"
+        );
     }
 
     #[test]

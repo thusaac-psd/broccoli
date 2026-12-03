@@ -227,17 +227,14 @@ async fn icpc_standings_reflects_judged_submission() {
     );
 }
 
-// Task: C2b -- `handle_standings`' `is_restricted`/`restricted_user_id` row
-// filter (now `standings_restriction`) is the ONLY enforcement point for
+// `standings_restriction` is the only enforcement point for
 // `public_standings = false`: it drives the SQL `WHERE cu.user_id = $N` that
-// removes every other team's row from the query entirely. Every prior
-// `/standings` e2e test registered exactly one contestant, so this filter
-// could be deleted with zero test failures. This test registers TWO
-// contestants and never sets `public_standings` (defaults to `false`) to make
-// the row-filter observable: a contestant must see only their own row, while
-// an organizer (`contest:manage`) must see everyone's.
+// removes every other team's row from the query entirely. This test registers
+// two contestants and sets `public_standings: false` to make the row filter
+// observable: a contestant must see only their own row, while an organizer
+// (`contest:manage`) must see everyone's.
 #[tokio::test(flavor = "multi_thread")]
-async fn icpc_standings_private_by_default_restricts_each_contestant_to_their_own_row() {
+async fn icpc_standings_private_restricts_each_contestant_to_their_own_row() {
     let app = E2eTestApp::start(crate::common::stack()).await;
 
     let admin = app
@@ -262,8 +259,16 @@ async fn icpc_standings_private_by_default_restricts_each_contestant_to_their_ow
     app.register_for_contest(contest_id, &contestant_a).await;
     app.register_for_contest(contest_id, &contestant_b).await;
 
-    // Default config: `public_standings` is never set, so it defaults to
-    // `false` (`#[serde(default)]` on `ContestConfig::public_standings`).
+    let config_path = format!("/api/v1/contests/{contest_id}/config/icpc/contest");
+    let config = app
+        .put_with_token(
+            &config_path,
+            &json!({ "config": { "public_standings": false } }),
+            &admin,
+        )
+        .await;
+    assert_eq!(config.status, 200, "{}", config.text);
+    app.set_enablement(&config_path, Some(true), &admin).await;
     seed_accepted_icpc_submission(&app, "icpc_priv_a", problem_id, contest_id).await;
     seed_accepted_icpc_submission(&app, "icpc_priv_b", problem_id, contest_id).await;
 
@@ -364,12 +369,12 @@ async fn icpc_standings_public_standings_true_shows_every_contestant_their_row()
             &json!({
                 "config": {
                     "public_standings": true
-                },
-                "enabled": true
+                }
             }),
             &admin,
         )
         .await;
+    app.set_enablement(&config_path, Some(true), &admin).await;
     assert_eq!(
         put_res.status, 200,
         "Failed to set ICPC public_standings config: {}",
@@ -579,12 +584,12 @@ async fn icpc_config_penalty_minutes() {
                     "penalty_minutes": 30,
                     "count_compile_error": true,
                     "show_test_details": true
-                },
-                "enabled": true
+                }
             }),
             &admin,
         )
         .await;
+    app.set_enablement(&config_path, Some(true), &admin).await;
     assert_eq!(
         put_res.status, 200,
         "Failed to set ICPC contest config: {}",
@@ -624,12 +629,12 @@ async fn open_icpc_freeze_window(
         .put_with_token(
             &config_path,
             &json!({
-                "config": { "public_standings": true, "freeze_minutes": 4 },
-                "enabled": true
+                "config": { "public_standings": true, "freeze_minutes": 4, "show_test_details": true }
             }),
             admin,
         )
         .await;
+    app.set_enablement(&config_path, Some(true), admin).await;
     assert_eq!(
         put_res.status, 200,
         "Failed to set ICPC freeze config: {}",
@@ -652,6 +657,151 @@ async fn open_icpc_freeze_window(
         .await
         .expect("advance contest into its freeze window");
     start_time
+}
+
+// While an ICPC contest runs without `show_test_details`, a team judged one
+// test at a time must not learn which test it failed from how many rows have
+// arrived: its submission and its judgement carry no test case rows and no
+// row count. Organisers still see every row.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_running_contest_hides_a_teams_test_case_rows_and_their_count() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let admin = app
+        .create_user_with_role("icpc_rows_admin", "password", "admin")
+        .await;
+    let team = app
+        .create_authenticated_user("icpc_rows_team", "password")
+        .await;
+    let problem_id = app.create_problem(&admin, "ICPC Rows Problem").await;
+    app.create_test_case(problem_id, &admin).await;
+    let contest_id = app
+        .create_typed_contest(&admin, "ICPC Rows Contest", "icpc", true, true)
+        .await;
+    app.add_problem_to_contest(contest_id, problem_id, &admin)
+        .await;
+    app.register_for_contest(contest_id, &team).await;
+    let config_path = format!("/api/v1/contests/{contest_id}/config/icpc/contest");
+    let put_res = app
+        .put_with_token(
+            &config_path,
+            &json!({
+                "config": { "public_standings": true, "freeze_minutes": 0 }
+            }),
+            &admin,
+        )
+        .await;
+    app.set_enablement(&config_path, Some(true), &admin).await;
+    assert_eq!(put_res.status, 200, "{}", put_res.text);
+
+    let now = Utc::now();
+    let start_time = now - Duration::minutes(8);
+    let mut contest_active: contest::ActiveModel = contest::Entity::find_by_id(contest_id)
+        .one(&app.db)
+        .await
+        .expect("query contest")
+        .expect("contest should exist")
+        .into();
+    contest_active.start_time = Set(start_time);
+    contest_active.end_time = Set(now + Duration::minutes(2));
+    contest_active.activate_time = Set(Some(start_time));
+    contest_active
+        .update(&app.db)
+        .await
+        .expect("start the contest");
+
+    let team_id = user_id_by_username(&app, "icpc_rows_team").await;
+    let submitted_at = start_time + Duration::minutes(7);
+    let sub_id = submission::ActiveModel {
+        files: Set(json!([{ "filename": "main.cpp", "content": "int main() {}" }])),
+        language: Set("cpp".into()),
+        user_id: Set(team_id),
+        problem_id: Set(problem_id),
+        contest_id: Set(Some(contest_id)),
+        contest_type: Set("icpc".into()),
+        status: Set(SubmissionStatus::Running),
+        judge_epoch: Set(1),
+        max_judge_epoch: Set(1),
+        created_at: Set(submitted_at),
+        ..Default::default()
+    }
+    .insert(&app.db)
+    .await
+    .expect("insert running ICPC submission")
+    .id;
+    let judgement = submission_judgement::ActiveModel {
+        submission_id: Set(sub_id),
+        version: Set(1),
+        is_current: Set(true),
+        is_finalized: Set(false),
+        triggered_by_user_id: Set(None),
+        status: Set(SubmissionStatus::Running),
+        judge_epoch: Set(1),
+        created_at: Set(submitted_at),
+        ..Default::default()
+    }
+    .insert(&app.db)
+    .await
+    .expect("insert running ICPC judgement");
+    // Two tests judged so far, the second one failed.
+    for verdict in [Verdict::Accepted, Verdict::WrongAnswer] {
+        test_case_result::ActiveModel {
+            submission_id: Set(sub_id),
+            judgement_id: Set(judgement.id),
+            judge_epoch: Set(judgement.judge_epoch),
+            test_case_id: Set(None),
+            verdict: Set(verdict),
+            score: Set(0.0),
+            time_used: Set(Some(10)),
+            memory_used: Set(Some(1024)),
+            created_at: Set(submitted_at),
+            ..Default::default()
+        }
+        .insert(&app.db)
+        .await
+        .expect("insert test case result");
+    }
+
+    let sub_path = format!("/api/v1/submissions/{sub_id}");
+    let judgement_path = format!("{sub_path}/judgements/{}", judgement.id);
+
+    let organizer = app.get_with_token(&sub_path, &admin).await;
+    assert_eq!(organizer.status, 200, "{}", organizer.text);
+    assert_eq!(
+        organizer.body["result"]["test_case_results"]
+            .as_array()
+            .map(Vec::len),
+        Some(2),
+        "organisers see every row: {}",
+        organizer.text
+    );
+
+    let own = app.get_with_token(&sub_path, &team).await;
+    assert_eq!(own.status, 200, "{}", own.text);
+    assert_eq!(
+        own.body["result"]["test_case_results"],
+        json!([]),
+        "{}",
+        own.text
+    );
+    assert!(
+        own.body["result"]["test_case_pagination"].is_null(),
+        "{}",
+        own.text
+    );
+
+    let own_judgement = app.get_with_token(&judgement_path, &team).await;
+    assert_eq!(own_judgement.status, 200, "{}", own_judgement.text);
+    assert_eq!(
+        own_judgement.body["test_case_results"],
+        json!([]),
+        "{}",
+        own_judgement.text
+    );
+    assert!(
+        own_judgement.body["test_case_pagination"].is_null(),
+        "{}",
+        own_judgement.text
+    );
 }
 
 // Pins the ICPC scoreboard freeze end to end: the redaction it depends on is
@@ -1502,12 +1652,12 @@ async fn a_frozen_board_freezes_every_row_the_viewers_own_too() {
         .put_with_token(
             &config_path,
             &json!({
-                "config": { "public_standings": false, "freeze_minutes": 4 },
-                "enabled": true
+                "config": { "public_standings": false, "freeze_minutes": 4 }
             }),
             &admin,
         )
         .await;
+    app.set_enablement(&config_path, Some(true), &admin).await;
     assert_eq!(put_res.status, 200, "{}", put_res.text);
     for (token, me, peer) in [(&alice, alice_id, bob_id), (&bob, bob_id, alice_id)] {
         let own = app.get_with_token(&board_path, token).await;
@@ -1529,12 +1679,12 @@ async fn a_frozen_board_freezes_every_row_the_viewers_own_too() {
         .put_with_token(
             &config_path,
             &json!({
-                "config": { "public_standings": true, "freeze_minutes": 4 },
-                "enabled": true
+                "config": { "public_standings": true, "freeze_minutes": 4 }
             }),
             &admin,
         )
         .await;
+    app.set_enablement(&config_path, Some(true), &admin).await;
     assert_eq!(put_res.status, 200, "{}", put_res.text);
     let for_alice = app.get_with_token(&board_path, &alice).await;
     assert_eq!(for_alice.status, 200, "{}", for_alice.text);
@@ -1772,14 +1922,16 @@ async fn icpc_freeze_follows_the_contest_clock_through_pauses() {
     }
     app.register_for_contest(contest_id, &viewer).await;
     app.register_for_contest(contest_id, &team).await;
+    let config_path = format!("/api/v1/contests/{contest_id}/config/icpc/contest");
     let put = app
         .put_with_token(
-            &format!("/api/v1/contests/{contest_id}/config/icpc/contest"),
-            &json!({"config": {"public_standings": true, "freeze_minutes": 60}, "enabled": true}),
+            &config_path,
+            &json!({"config": {"public_standings": true, "freeze_minutes": 60}}),
             &admin,
         )
         .await;
     assert_eq!(put.status, 200, "{}", put.text);
+    app.set_enablement(&config_path, Some(true), &admin).await;
 
     // 300 minutes, freeze from contest minute 240. Paused from wall minute
     // 100 to 130 (before the freeze) and from 280 to 290 (during it). Now is
@@ -1889,6 +2041,65 @@ async fn icpc_freeze_follows_the_contest_clock_through_pauses() {
     assert!(peer.body["withheld"].is_null(), "{}", peer.text);
 }
 
+// A public board is served a page at a time: the board is ranked whole, a
+// search keeps its ranks, and the viewer's own row comes with any page.
+#[tokio::test(flavor = "multi_thread")]
+async fn icpc_standings_are_served_a_page_at_a_time_with_the_viewers_row() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let admin = app
+        .create_user_with_role("icpc_page_admin", "password", "admin")
+        .await;
+    let problem_id = app.create_problem(&admin, "ICPC Paged Problem").await;
+    let contest_id = app
+        .create_typed_contest(&admin, "ICPC Paged Contest", "icpc", true, true)
+        .await;
+    app.add_problem_to_contest(contest_id, problem_id, &admin)
+        .await;
+    let config_path = format!("/api/v1/contests/{contest_id}/config/icpc/contest");
+    let put_res = app
+        .put_with_token(
+            &config_path,
+            &json!({ "config": { "public_standings": true } }),
+            &admin,
+        )
+        .await;
+    assert_eq!(put_res.status, 200, "{}", put_res.text);
+    app.set_enablement(&config_path, Some(true), &admin).await;
+    let mut tokens = Vec::new();
+    for name in ["icpc_page_a", "icpc_page_b", "icpc_page_c"] {
+        let token = app.create_authenticated_user(name, "password").await;
+        app.register_for_contest(contest_id, &token).await;
+        tokens.push(token);
+    }
+    // Only b solves, so b ranks first and a and c tie behind.
+    seed_accepted_icpc_submission(&app, "icpc_page_b", problem_id, contest_id).await;
+    let c_id = user_id_by_username(&app, "icpc_page_c").await;
+
+    let path = format!("/api/v1/p/icpc/api/plugins/icpc/contests/{contest_id}/standings");
+    let first = app
+        .get_with_token(&format!("{path}?per_page=1&pin={c_id}"), &tokens[2])
+        .await;
+    assert_eq!(first.status, 200, "{}", first.text);
+    let rows = first.body["rows"].as_array().expect("rows");
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0]["username"], "icpc_page_b");
+    assert_eq!(rows[0]["rank"], 1);
+    assert_eq!(first.body["pagination"]["total"], 3);
+    assert_eq!(first.body["pinned"]["username"], "icpc_page_c");
+    assert_eq!(
+        first.body["problem_labels"].as_array().map(Vec::len),
+        Some(1)
+    );
+
+    let found = app
+        .get_with_token(&format!("{path}?search=PAGE_C"), &tokens[0])
+        .await;
+    let rows = found.body["rows"].as_array().expect("rows");
+    assert_eq!(rows.len(), 1, "{}", found.text);
+    assert_eq!(rows[0]["username"], "icpc_page_c");
+    assert_eq!(rows[0]["rank"], 2, "a search keeps the board's ranks");
+}
+
 /// The board ranks by the ICPC order through the API: solved, penalty, the
 /// earlier last solve, then the earlier solve before it, then a shared rank
 /// (ICPC World Finals rules; CCS scoreboard; DOMjudge). Each team below ties
@@ -1995,4 +2206,155 @@ async fn icpc_standings_break_a_penalty_tie_by_the_earlier_last_solve() {
         "{}",
         res.text
     );
+}
+
+/// Seeds a contest submission like `seed_current_icpc_submission`, then shows
+/// it at `status` with `verdict`: one still being judged (`Pending`,
+/// `Running`) or a compile error (`CompilationError`, no verdict).
+async fn seed_icpc_submission_at(
+    app: &E2eTestApp,
+    user_id: i32,
+    problem_id: i32,
+    contest_id: i32,
+    status: SubmissionStatus,
+    verdict: Option<Verdict>,
+    created_at: chrono::DateTime<Utc>,
+) {
+    let id = seed_current_icpc_submission(
+        app,
+        user_id,
+        problem_id,
+        contest_id,
+        Verdict::WrongAnswer,
+        created_at,
+        1,
+    )
+    .await;
+    let mut row: submission::ActiveModel = submission::Entity::find_by_id(id)
+        .one(&app.db)
+        .await
+        .expect("query submission")
+        .expect("submission exists")
+        .into();
+    row.status = Set(status);
+    row.verdict = Set(verdict);
+    row.update(&app.db)
+        .await
+        .expect("set the submission's status");
+}
+
+/// A frozen board counts every other team's try after the freeze as
+/// pending, those still being judged and a compile error included, even
+/// while compile errors cost nothing (CCS `num_pending`; DOMjudge shows them
+/// "to not leak any info"), and a try from before the freeze that is still
+/// being judged. A first solve waits while another team's earlier
+/// submission on the problem is still being judged (DOMjudge).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_frozen_board_counts_tries_still_being_judged_and_a_first_solve_waits_for_them() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let admin = app
+        .create_user_with_role("icpc_pend_admin", "password", "admin")
+        .await;
+    let alice = app
+        .create_authenticated_user("icpc_pend_alice", "password")
+        .await;
+    let contest_id = app
+        .create_typed_contest(&admin, "ICPC Pending Contest", "icpc", true, true)
+        .await;
+    let mut problems = Vec::new();
+    for label in ["A", "B", "C"] {
+        let problem_id = app
+            .create_problem(&admin, &format!("ICPC Pending {label}"))
+            .await;
+        app.add_problem_to_contest_with_label(contest_id, problem_id, label, &admin)
+            .await;
+        problems.push(problem_id);
+    }
+    let (a, b, c) = (problems[0], problems[1], problems[2]);
+    app.register_for_contest(contest_id, &alice).await;
+    for username in ["icpc_pend_bob", "icpc_pend_carol"] {
+        let token = app.create_authenticated_user(username, "password").await;
+        app.register_for_contest(contest_id, &token).await;
+    }
+    let start = open_icpc_freeze_window(&app, contest_id, &admin).await;
+    let alice_id = user_id_by_username(&app, "icpc_pend_alice").await;
+    let bob_id = user_id_by_username(&app, "icpc_pend_bob").await;
+    let carol_id = user_id_by_username(&app, "icpc_pend_carol").await;
+    let at = |minute: i64| start + Duration::minutes(minute);
+
+    // Before the freeze (it opens 6 minutes in): Alice solves B at 2 while
+    // Bob's B from minute 1 is still being judged, and solves C at 3 before
+    // Bob's C at 4.
+    seed_current_icpc_submission(&app, alice_id, b, contest_id, Verdict::Accepted, at(2), 1).await;
+    seed_icpc_submission_at(
+        &app,
+        bob_id,
+        b,
+        contest_id,
+        SubmissionStatus::Running,
+        None,
+        at(1),
+    )
+    .await;
+    seed_current_icpc_submission(&app, alice_id, c, contest_id, Verdict::Accepted, at(3), 1).await;
+    seed_icpc_submission_at(
+        &app,
+        bob_id,
+        c,
+        contest_id,
+        SubmissionStatus::Pending,
+        None,
+        at(4),
+    )
+    .await;
+    // After the freeze, on A: Bob has a wrong try and one still waiting to be judged;
+    // Carol has only a compile error.
+    seed_current_icpc_submission(&app, bob_id, a, contest_id, Verdict::WrongAnswer, at(7), 1).await;
+    seed_icpc_submission_at(
+        &app,
+        bob_id,
+        a,
+        contest_id,
+        SubmissionStatus::Pending,
+        None,
+        at(7),
+    )
+    .await;
+    seed_icpc_submission_at(
+        &app,
+        carol_id,
+        a,
+        contest_id,
+        SubmissionStatus::CompilationError,
+        None,
+        at(7),
+    )
+    .await;
+
+    let board_path = format!("/api/v1/p/icpc/api/plugins/icpc/contests/{contest_id}/standings");
+    let board = app.get_with_token(&board_path, &alice).await;
+    assert_eq!(board.status, 200, "{}", board.text);
+    assert_eq!(board.body["frozen"], true, "{}", board.text);
+    let cell = |user: i32, label: &str| -> Value {
+        board.body["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["user_id"] == user)
+            .map(|row| row["problems"][label].clone())
+            .unwrap_or(Value::Null)
+    };
+    assert_eq!(cell(bob_id, "A")["pending"], 2, "{}", board.text);
+    assert_eq!(cell(bob_id, "A")["attempts"], 0, "{}", board.text);
+    assert_eq!(cell(carol_id, "A")["pending"], 1, "{}", board.text);
+    assert_eq!(cell(alice_id, "B")["solved"], true, "{}", board.text);
+    assert_eq!(
+        cell(alice_id, "B")["first_solve"],
+        Value::Null,
+        "{}",
+        board.text
+    );
+    assert_eq!(cell(alice_id, "C")["first_solve"], true, "{}", board.text);
+    assert_eq!(cell(bob_id, "B")["pending"], 1, "{}", board.text);
+    assert_eq!(cell(bob_id, "C")["pending"], 1, "{}", board.text);
 }

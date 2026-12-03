@@ -311,8 +311,9 @@ contestants, the admin's public and private answers, and its announcements. With
 one page of a contest it is enrolled in open until the replay ends: a page drawn
 by weight, polling each of its reads at a pace drawn within its spread, in real
 seconds whatever `--time-scale`, as a browser polls, and asking for a tagged
-answer again with its `ETag`. An expired access token is renewed with the
-refresh cookie, as the browser does, so the run's sign-ins happen once. The
+answer again with its `ETag`. The access token is renewed with the refresh
+cookie at nine tenths of the lifetime the server gave it, as the browser renews
+it, so no read meets an expired token and the run's sign-ins happen once. The
 summary gives each read's count, rate, errors, mean answer size and latency, and
 a failed read fails the run.
 
@@ -322,6 +323,32 @@ times, and a submission whose outcome is withheld because a plugin cannot decide
 on it right now is polled on. The summary counts both, next to the throughput,
 the verdict latency and how late submissions went out, over the run and per
 phase of `[arrivals]`, and the `SystemError` verdicts among the mismatches.
+
+`--live-streams` has every viewer also hold its contest's live event stream
+(`GET /api/v1/contests/{id}/events`) open through the replay; an admin turns
+live updates on first. A stream opens and reopens as the web app's live
+connection does: after a failure it waits two seconds, doubling up to thirty,
+jittered, and at least a 503's `Retry-After` stretched by up to twice it; after
+`reauth` it renews its token and reopens within two seconds, with the
+`Last-Event-ID` it last heard; a stream silent for 45 seconds counts as dropped;
+after `off` it asks again in ten minutes; a token refused again after its
+renewal backs off like any failure. `--announce-every <SECS>` posts an
+announcement to every contest at that pace through the replay, registering each
+before its POST goes out. The summary's `live` counts the streams opened,
+refused, dropped and silent, the opens that failed on the client (no file
+descriptor or local port) apart from connections the server refused, reset or
+let time out, the `reauth`, `reset` and `off` events, the reopens that lost
+their place, the announcements whose POST failed, and, per stream, each
+announcement's send to `change` event next to the POST's own answer time and the
+client's own lag (how late a 100 ms tick fires). The questions are all posted
+before the replay, so during it a contest's clarification changes are its
+announcements. The page polls keep their pace while a stream is open.
+
+Each viewer holds a connection per poll and one for its stream: the workload
+raises its open-file limit to the hard limit and warns when that is below what
+the viewers need. A run from one address is also bounded by the local port range
+(`net.ipv4.ip_local_port_range`, about 28,000 ports by default) per server
+address and port.
 
 `--time-scale` is real seconds per modeled second (`0` submits as fast as
 `--concurrency` allows). `--max-contestants`, `--max-arrivals` and
@@ -342,13 +369,14 @@ src/
 ├── main.rs           # `tokio::main` shim: parses CLI, calls `runner::run`
 ├── runner.rs         # phase orchestration + exit-code mapping
 ├── cli.rs            # clap definitions + Cli::validate
-├── client.rs         # reqwest wrapper + 401 token renewal + multipart
+├── client.rs         # reqwest wrapper + token renewal + multipart
 ├── dto.rs            # mirrored server request/response types
 ├── error.rs          # StressError / StressResult
 ├── events.rs         # Event enum sent runners → ui
 ├── scenarios.rs      # scenario.toml loader and the embedded built-in scenario
 ├── bootstrap.rs      # registry resolution + problem creation
 ├── correctness.rs    # phase 1 runner
+├── live.rs           # workload live event streams + announcement latency
 ├── load.rs           # phase 2 runner (rate limiter + hdrhistogram)
 ├── passthrough.rs    # phase 3 runner (sample-echo + liveness + determinism)
 ├── cleanup.rs        # best-effort delete of created resources

@@ -408,7 +408,7 @@ export function AdditionalFilesSection({
                   })}
                   )
                 </div>
-                <div className="rounded-md border divide-y">
+                <div className="max-h-60 overflow-y-auto rounded-md border divide-y">
                   {langFiles.map((file) => (
                     <div
                       key={file.id}

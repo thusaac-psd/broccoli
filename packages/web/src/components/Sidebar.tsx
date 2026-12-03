@@ -8,7 +8,9 @@ import {
 import { contestProblemTitle } from '@broccoli/web-sdk/contest';
 import { type I18nContextValue, useTranslation } from '@broccoli/web-sdk/i18n';
 import {
+  CONTEST_EXPORT,
   CONTEST_MANAGE,
+  CONTEST_REVIEW_ACTIVITY,
   DLQ_MANAGE,
   PLUGIN_MANAGE,
   PROBLEM_CREATE,
@@ -43,6 +45,7 @@ import {
 import { useQuery } from '@tanstack/react-query';
 import {
   Activity,
+  Archive,
   BarChart3,
   ChevronUp,
   Code2,
@@ -56,6 +59,7 @@ import {
   Presentation,
   Puzzle,
   RotateCcw,
+  ShieldCheck,
   Trophy,
   User,
   Users,
@@ -120,6 +124,13 @@ const adminMenuItems: MenuItem[] = [
     url: '/contests',
     exact: false,
     requiredPermissions: [CONTEST_MANAGE],
+  },
+  {
+    key: 'sidebar.archives',
+    icon: Archive,
+    url: '/admin/archives',
+    exact: false,
+    requiredPermissions: [CONTEST_EXPORT],
   },
   {
     key: 'sidebar.plugins',
@@ -281,9 +292,28 @@ function ContestProblemsGroup() {
                 url: `/contests/${contestId}/rankings`,
                 exact: false,
               },
+              ...filterByPermissions(
+                [
+                  {
+                    key: 'sidebar.integrity',
+                    icon: ShieldCheck,
+                    url: `/contests/${contestId}/integrity`,
+                    exact: false,
+                    requiredPermissions: [CONTEST_REVIEW_ACTIVITY],
+                  },
+                ],
+                user?.permissions ?? [],
+              ),
             ]}
             pathname={pathname}
             t={t}
+          />
+          {/* Contest pages a plugin adds, each a SidebarMenuItem; a slot's
+              permission decides who sees it. */}
+          <Slot
+            name="sidebar.contest.menu"
+            as={null}
+            slotProps={{ contestId }}
           />
           {problemsQuery.isError && !problems && (
             <SidebarMenuItem>
@@ -351,29 +381,23 @@ function PlatformGroup() {
         : item,
   );
 
-  const contests = useQuery({
-    queryKey: ['dashboard-contests'],
+  // How many contests the user may enter: one row and the total answer it.
+  const contestCount = useQuery({
+    queryKey: ['dashboard-contests', 'count'],
     enabled: !!user,
     staleTime: 5 * 60 * 1000,
     queryFn: async () => {
       const { data, error } = await apiClient.GET('/contests', {
-        params: {
-          query: {
-            page: 1,
-            per_page: 100,
-            sort_by: 'start_time',
-            sort_order: 'desc',
-          },
-        },
+        params: { query: { page: 1, per_page: 1 } },
       });
       if (error) throw error;
-      return data.data;
+      return data.pagination.total;
     },
   });
 
   // A contest list that could not load still offers the contest selector,
   // which says why.
-  const multipleContests = contests.isError || (contests.data?.length ?? 0) > 1;
+  const multipleContests = contestCount.isError || (contestCount.data ?? 0) > 1;
   const havePermissions = user
     ? USER_PERMISSIONS.some((perm) => user.permissions.includes(perm))
     : false;

@@ -64,10 +64,11 @@ async fn cooldown_rejects_rapid_contest_submissions() {
     let put_res = app
         .put_with_token(
             &config_path,
-            &json!({ "config": { "cooldown_seconds": 60 }, "enabled": true }),
+            &json!({ "config": { "cooldown_seconds": 60 } }),
             &admin,
         )
         .await;
+    app.set_enablement(&config_path, Some(true), &admin).await;
     assert_eq!(
         put_res.status, 200,
         "Failed to set cooldown config: {}",
@@ -122,10 +123,11 @@ async fn cooldown_allows_submission_when_disabled() {
         format!("/api/v1/contests/{contest_id}/problems/{problem_id}/config/cooldown/cooldown");
     app.put_with_token(
         &config_path,
-        &json!({ "config": { "cooldown_seconds": 0 }, "enabled": true }),
+        &json!({ "config": { "cooldown_seconds": 0 } }),
         &admin,
     )
     .await;
+    app.set_enablement(&config_path, Some(true), &admin).await;
 
     seed_recent_submission(&app, "cd_user2", problem_id, Some(contest_id)).await;
     let status_path = format!(
@@ -164,10 +166,11 @@ async fn cooldown_status_endpoint_returns_data() {
         format!("/api/v1/contests/{contest_id}/problems/{problem_id}/config/cooldown/cooldown");
     app.put_with_token(
         &config_path,
-        &json!({ "config": { "cooldown_seconds": 60 }, "enabled": true }),
+        &json!({ "config": { "cooldown_seconds": 60 } }),
         &admin,
     )
     .await;
+    app.set_enablement(&config_path, Some(true), &admin).await;
 
     seed_recent_submission(&app, "cd_user3", problem_id, Some(contest_id)).await;
 
@@ -205,10 +208,11 @@ async fn cooldown_config_at_problem_scope() {
     let put_res = app
         .put_with_token(
             &config_path,
-            &json!({ "config": { "cooldown_seconds": 60 }, "enabled": true }),
+            &json!({ "config": { "cooldown_seconds": 60 } }),
             &admin,
         )
         .await;
+    app.set_enablement(&config_path, Some(true), &admin).await;
     assert_eq!(
         put_res.status, 200,
         "Failed to set problem-scope config: {}",
@@ -259,10 +263,11 @@ async fn different_users_have_independent_cooldowns() {
         format!("/api/v1/contests/{contest_id}/problems/{problem_id}/config/cooldown/cooldown");
     app.put_with_token(
         &config_path,
-        &json!({ "config": { "cooldown_seconds": 60 }, "enabled": true }),
+        &json!({ "config": { "cooldown_seconds": 60 } }),
         &admin,
     )
     .await;
+    app.set_enablement(&config_path, Some(true), &admin).await;
 
     seed_recent_submission(&app, "cd_userA5", problem_id, Some(contest_id)).await;
 
@@ -296,10 +301,11 @@ async fn cooldown_status_reports_the_wait_of_an_in_flight_claim() {
         format!("/api/v1/contests/{contest_id}/problems/{problem_id}/config/cooldown/cooldown");
     app.put_with_token(
         &config_path,
-        &json!({ "config": { "cooldown_seconds": 60 }, "enabled": true }),
+        &json!({ "config": { "cooldown_seconds": 60 } }),
         &admin,
     )
     .await;
+    app.set_enablement(&config_path, Some(true), &admin).await;
 
     let status_path = format!(
         "/api/v1/p/cooldown/api/plugins/cooldown/contests/{contest_id}/problems/{problem_id}/status"
