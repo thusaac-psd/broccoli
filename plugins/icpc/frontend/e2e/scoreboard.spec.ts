@@ -15,7 +15,7 @@ const ICPC = '**/api/v1/p/icpc/api/plugins/icpc/contests/1';
 
 scoreboardChecks({
   plugin: 'icpc',
-  board: `${ICPC}/standings`,
+  board: `${ICPC}/standings?**`,
   live: STANDINGS,
   // Real values in their own columns: username and display name apart,
   // numbers as numbers, each problem's attempts and solve time.
@@ -54,7 +54,9 @@ test('a scoreboard that cannot load says so, with a retry', async ({
   page,
 }) => {
   await openScoreboardContest(page, 'icpc');
-  await page.route(`${ICPC}/standings`, (route) => route.fulfill(UNAVAILABLE));
+  await page.route(`${ICPC}/standings?**`, (route) =>
+    route.fulfill(UNAVAILABLE),
+  );
   await page.goto('/contests/1/rankings');
   await runClockUntil(page, () =>
     expect(

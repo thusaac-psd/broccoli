@@ -31,6 +31,9 @@ handler = "api_standings"
 # `per_viewer`). A frozen board freezes every row, the viewer's own too, so
 # a participant's board names no viewer.
 shared = { max_age_ms = 2000 }
+# The board is computed whole; the host serves each viewer a page of it,
+# their search, and their own row (`pin`).
+list = { field = "rows", key = "user_id", search = ["username", "display_name"] }
 
 [[server.routes]]
 method = "GET"

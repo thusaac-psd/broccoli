@@ -1265,6 +1265,10 @@ fn handle_reveal(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRespo
 }
 
 /// A contest's participants in registration order, or only `only_user`.
+///
+/// The same query is in `plugins/ioi/src/api.rs` (`load_participants`) and
+/// inline in `plugins/codelink-qualifier/src/api.rs` (`handle_standings`);
+/// `docs/plans/dedup-backlog.md` says when to extract it.
 #[cfg(target_arch = "wasm32")]
 fn load_participants(
     host: &Host,

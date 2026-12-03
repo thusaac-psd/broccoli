@@ -8,45 +8,31 @@ use opentelemetry::KeyValue;
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-/// Materialize `src` at `dest` as cheaply as possible.
+/// Materialize `src` at `dest` as a file of its own.
 ///
-/// Copy or link `src` to `dest`, ensuring `dest` is world-readable so the
-/// isolate sandbox user can read it regardless of cache ownership/permissions.
-async fn link_or_copy(src: &Path, dest: &Path) -> std::io::Result<()> {
+/// `dest` is always a copy, never a hard link to the cache entry: isolate
+/// gives every file in a box to the box's uid before a run, so a link would
+/// let the program rewrite the shared cache inode (and chmod it) for every
+/// later run of that blob, in any submission. `std::fs::copy` uses
+/// `copy_file_range`, which shares extents where the filesystem can. `dest`
+/// is made world-readable so the isolate sandbox user can read it.
+async fn copy_into_box(src: &Path, dest: &Path) -> std::io::Result<()> {
     // The cache `src` may have been uploaded from inside an isolate sandbox
     // and so be owned by a sandbox UID with restrictive (0o700) permissions
     // that the worker user cannot read. Make it world-readable first (with a
-    // sudo-chmod last resort) so both the hard-link fast path and the copy
-    // fallback succeed.
+    // sudo-chmod last resort) so the copy succeeds.
     ensure_world_readable(src);
 
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        // Fast path: world-readable source -> hard-link (no data copy).
-        if let Ok(meta) = std::fs::metadata(src)
-            && meta.permissions().mode() & 0o044 == 0o044
-        {
-            let linked = match std::fs::hard_link(src, dest) {
-                Ok(()) => true,
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                    tokio::fs::remove_file(dest).await.is_ok()
-                        && std::fs::hard_link(src, dest).is_ok()
-                }
-                Err(_) => false,
-            };
-            if linked {
-                // The link shares the cache inode; another op may have linked
-                // the same blob while it was briefly 0o700. Re-assert 0o644 on
-                // the (shared) inode so the sandbox user can always read it.
-                ensure_world_readable(dest);
-                return Ok(());
-            }
-        }
+    // A file already at `dest` may be a link to some other inode: replace it
+    // rather than write through it.
+    match tokio::fs::remove_file(dest).await {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
     }
 
-    // Copy fallback. Retry once on a transient permission error (e.g. a
-    // concurrent box init/cleanup racing on the dest directory).
+    // Retry once on a transient permission error (e.g. a concurrent box
+    // init/cleanup racing on the dest directory).
     match tokio::fs::copy(src, dest).await {
         Ok(_) => {}
         Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
@@ -58,6 +44,44 @@ async fn link_or_copy(src: &Path, dest: &Path) -> std::io::Result<()> {
     }
     ensure_world_readable(dest);
     Ok(())
+}
+
+/// The subdirectory of `storage.cache_dir` that holds the cache's entries.
+///
+/// Entries of the first layout, files directly in `storage.cache_dir`, were
+/// hard-linked into boxes, where isolate gave them to the box's uid: a
+/// submission may have rewritten any of them. They are never read, and
+/// [`remove_old_layout`] deletes them at startup. Bump this whenever entries
+/// written before a change must not be read after it.
+pub(crate) const CACHE_LAYOUT: &str = "v2";
+
+/// Deletes the first layout's entries and temp files, the regular files
+/// directly in `root` whose names are a blob hash or end in `.tmp`.
+/// Directories, the current layout's among them, are left alone.
+async fn remove_old_layout(root: &Path) {
+    let Ok(mut rd) = tokio::fs::read_dir(root).await else {
+        return;
+    };
+    let mut removed = 0u64;
+    while let Ok(Some(entry)) = rd.next_entry().await {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let old_entry = name.len() == 64 && name.bytes().all(|b| b.is_ascii_hexdigit());
+        if !(old_entry || name.ends_with(".tmp")) {
+            continue;
+        }
+        if entry.file_type().await.is_ok_and(|t| t.is_file())
+            && tokio::fs::remove_file(entry.path()).await.is_ok()
+        {
+            removed += 1;
+        }
+    }
+    if removed > 0 {
+        tracing::info!(
+            dir = %root.display(),
+            removed,
+            "Removed cache entries of the old layout"
+        );
+    }
 }
 
 /// Whether a blob is fetched for a task about to run or ahead of one.
@@ -380,9 +404,12 @@ impl BlobStoreFileCacher {
         max_cache_size: u64,
         metrics: Option<Metrics>,
     ) -> Result<Self, String> {
+        let root = cache_dir;
+        let cache_dir = root.join(CACHE_LAYOUT);
         tokio::fs::create_dir_all(&cache_dir)
             .await
             .map_err(|e| format!("Failed to create cache dir: {e}"))?;
+        remove_old_layout(&root).await;
 
         let mut entries_vec = Vec::new();
         let mut total_size: u64 = 0;
@@ -602,7 +629,7 @@ impl BlobStoreFileCacher {
 
         // DEFENSE-IN-DEPTH integrity check. The blob store is content-addressed,
         // so a silently truncated/corrupt download would otherwise be renamed
-        // permanently under the CORRECT hash key, then hard-linked and executed
+        // permanently under the CORRECT hash key, then copied and executed
         // into every sandbox needing it - systematic wrong/RE verdicts with no
         // error surfaced. Re-hash what we actually wrote; on mismatch, drop it
         // and return a transient error so the task layer retries the fetch
@@ -633,8 +660,8 @@ impl BlobStoreFileCacher {
             format!("Failed to finalize cache file: {e}")
         })?;
 
-        // Make the newly cached file world-readable so future hard_link hits
-        // don't need the copy+chmod fallback in link_or_copy.
+        // Make the newly cached file world-readable so the worker can copy it
+        // whatever user wrote it.
         ensure_world_readable(&cached);
         self.record_cache_entry(hash_hex.to_string(), file_size)
             .await;
@@ -655,21 +682,20 @@ impl FileCacher for BlobStoreFileCacher {
         self.ensure_cached(&hash, &hash_hex, Ahead::ForItsTask)
             .await?;
 
-        // link_or_copy uses hard_link when the cached file is already world-
-        // readable (common path), and falls back to read+write with explicit
-        // 0o644 when it isn't (stale caches, isolate-owned files, umask 077).
+        // copy_into_box gives `dest` its own copy: a box's files belong to the
+        // box's uid during a run, so none may be the cache entry itself.
         let cached = self.cache_path(&hash_hex);
-        match link_or_copy(&cached, dest).await {
+        match copy_into_box(&cached, dest).await {
             Ok(()) => Ok(()),
             // Under heavy cache pressure, LRU eviction can unlink this exact file
-            // in the window between ensure_cached returning and link_or_copy
+            // in the window between ensure_cached returning and copy_into_box
             // opening it - a benign race, not corruption. Re-fetch once (which
             // re-materializes the blob and re-records the LRU entry) and retry.
             // A second ENOENT is a real fault and propagates.
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 self.ensure_cached(&hash, &hash_hex, Ahead::ForItsTask)
                     .await?;
-                link_or_copy(&self.cache_path(&hash_hex), dest)
+                copy_into_box(&self.cache_path(&hash_hex), dest)
                     .await
                     .map_err(|e| {
                         format!("Failed to materialize cached file after re-fetch: {e}")
@@ -748,7 +774,7 @@ impl FileCacher for BlobStoreFileCacher {
             // opens the final content-addressed path with O_CREAT|O_TRUNC, so the
             // blob is visible via `exists()` while still being streamed; a
             // concurrent `fetch_to_path` for the same hash would then treat the
-            // half-written file as a cache hit and hard-link a truncated inode into
+            // half-written file as a cache hit and copy a truncated file into
             // a sandbox (spurious exit-127 / wrong verdict). The rename publishes
             // the blob atomically, fully written.
             let temp_path = self.cache_dir.join(format!("{}.tmp", uuid::Uuid::new_v4()));
@@ -756,11 +782,9 @@ impl FileCacher for BlobStoreFileCacher {
                 #[cfg(unix)]
                 {
                     use std::os::unix::fs::PermissionsExt;
-                    // 0o755 (not 0o644): cached compile outputs are hard-linked
-                    // into sandbox dirs and exec'd; a stable executable fixpoint
-                    // across all sites prevents a shared-inode perms race that
-                    // strips the exec bit mid-run (spurious exit-127 RuntimeError).
-                    // Set on the temp BEFORE the rename so the published inode is
+                    // 0o755 (not 0o644): cached compile outputs are copied into
+                    // sandbox dirs and exec'd, and a copy keeps this mode. Set on
+                    // the temp BEFORE the rename so the published file is
                     // already exec-ready the instant it becomes visible.
                     let _ = std::fs::set_permissions(
                         &temp_path,
@@ -919,21 +943,82 @@ mod tests {
         assert_eq!(content, "hello blob");
     }
 
+    /// Entries cached before boxes got their own copies were hard-linked into
+    /// boxes, so a submission may have rewritten them: the cacher never reads
+    /// one, fetches the blob afresh, and removes the old entries.
     #[tokio::test]
-    async fn link_or_copy_materializes_file_on_same_fs() {
-        // tempdir is on a real filesystem, so hard_link should succeed.
+    async fn entries_from_before_boxes_got_their_own_copies_are_never_read() {
+        let (cacher, dir, _store) = temp_cacher(10 * 1024 * 1024).await;
+        let src = dir.path().join("input.txt");
+        tokio::fs::write(&src, b"4 3\n").await.unwrap();
+        let hash = cacher.upload_from_path(&src).await.unwrap();
+        drop(cacher);
+
+        // An entry of the old layout, rewritten through a box's hard link,
+        // and a temp file an old fetch left behind.
+        let root = dir.path().join("cache");
+        let old = root.join(&hash);
+        tokio::fs::write(&old, b"poisoned\n").await.unwrap();
+        tokio::fs::write(root.join("x.tmp"), b"half").await.unwrap();
+
+        let store = Arc::new(
+            FilesystemBlobStore::new(dir.path().join("blobs"), 10 * 1024 * 1024)
+                .await
+                .unwrap(),
+        );
+        let cacher = BlobStoreFileCacher::new(store, root.clone(), 10 * 1024 * 1024, None)
+            .await
+            .unwrap();
+        let in_box = dir.path().join("box-input.txt");
+        cacher.fetch_to_path(&hash, &in_box).await.unwrap();
+        assert_eq!(tokio::fs::read(&in_box).await.unwrap(), b"4 3\n");
+        assert!(!old.exists(), "the old entry is removed");
+        assert!(!root.join("x.tmp").exists(), "the old temp file is removed");
+    }
+
+    /// isolate gives every file in a box to the box's uid before a run, so a
+    /// file the worker put there must share no inode with the cache: else
+    /// the program could rewrite the cache entry through it, and every later
+    /// run of that blob, in any submission, would read what it wrote.
+    #[tokio::test]
+    async fn a_fetched_file_is_the_boxs_own_and_writing_it_leaves_the_cache_alone() {
+        use std::os::unix::fs::MetadataExt;
+        let (cacher, dir, _store) = temp_cacher(10 * 1024 * 1024).await;
+        let src = dir.path().join("input.txt");
+        tokio::fs::write(&src, b"4 3\n").await.unwrap();
+        let hash = cacher.upload_from_path(&src).await.unwrap();
+
+        let in_box = dir.path().join("box-1-input.txt");
+        cacher.fetch_to_path(&hash, &in_box).await.unwrap();
+        let cached = cacher.cache_path(&hash);
+        assert_ne!(
+            std::fs::metadata(&in_box).unwrap().ino(),
+            std::fs::metadata(&cached).unwrap().ino(),
+            "the box's file is the cache entry itself"
+        );
+
+        // What the program, as the file's owner, can do.
+        tokio::fs::write(&in_box, b"poisoned\n").await.unwrap();
+
+        let next_box = dir.path().join("box-2-input.txt");
+        cacher.fetch_to_path(&hash, &next_box).await.unwrap();
+        assert_eq!(tokio::fs::read(&next_box).await.unwrap(), b"4 3\n");
+    }
+
+    #[tokio::test]
+    async fn copy_into_box_materializes_file_on_same_fs() {
         let dir = tempfile::tempdir().unwrap();
         let src = dir.path().join("src.bin");
         let dest = dir.path().join("dest.bin");
         tokio::fs::write(&src, b"link me").await.unwrap();
 
-        link_or_copy(&src, &dest).await.unwrap();
+        copy_into_box(&src, &dest).await.unwrap();
         assert_eq!(tokio::fs::read(&dest).await.unwrap(), b"link me");
 
-        // EEXIST recovery: pre-create dest then re-link.
+        // A file already at dest is replaced.
         let dest2 = dir.path().join("dest2.bin");
         tokio::fs::write(&dest2, b"old contents").await.unwrap();
-        link_or_copy(&src, &dest2).await.unwrap();
+        copy_into_box(&src, &dest2).await.unwrap();
         assert_eq!(tokio::fs::read(&dest2).await.unwrap(), b"link me");
     }
 

@@ -21,9 +21,10 @@ export function IoiConfigBanner({ scope }: IoiConfigBannerProps) {
     scope?.scope === 'contest' || scope?.scope === 'contest_problem';
 
   const { data: scoreboard } = useQuery({
-    queryKey: ioiKeys.scoreboard(contestId),
+    // Only the board's phase is read: one row is enough.
+    queryKey: [...ioiKeys.scoreboard(contestId), 'phase'],
     enabled: !!contestId && isContestScope,
-    queryFn: () => api.getScoreboard(contestId!),
+    queryFn: () => api.getScoreboard(contestId!, 'per_page=1'),
     staleTime: 60000,
     retry: false,
   });

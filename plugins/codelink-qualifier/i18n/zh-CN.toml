@@ -60,6 +60,9 @@
 
 # Judge error codes (a judgement records them as `codelink-qualifier.<CODE>`)
 'codelink-qualifier.apiError.CODELINK_NO_TEST_CASES' = 'Codelink 题目需要测试点，而该题目没有。请联系比赛工作人员添加测试点。'
+'codelink-qualifier.apiError.UNKNOWN_RANKING' = '没有这种排名方式。'
+'codelink-qualifier.apiError.INVALID_PATH_PARAMETER' = '此链接无效。'
+'codelink-qualifier.apiError.SIGN_IN_REQUIRED' = '请先登录。'
 
 # Config schema text
 'config.codelink-qualifier.contest.title' = '资格赛'
