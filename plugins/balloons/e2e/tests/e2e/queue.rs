@@ -331,6 +331,191 @@ async fn a_pause_moves_the_end_and_the_hold_window_with_the_contest() {
     assert!(balloon(&app, &c, &runner, id, a).await.is_none());
 }
 
+/// `minutes` from `t0` as a SQL timestamp, to the millisecond the clock
+/// keeps.
+fn at(t0: chrono::DateTime<chrono::Utc>, minutes: i64) -> String {
+    format!(
+        "'{}'::timestamptz",
+        (t0 + chrono::Duration::minutes(minutes))
+            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+    )
+}
+
+async fn run(app: &E2eTestApp, statements: &[String]) {
+    for stmt in statements {
+        app.db
+            .execute_unprepared(stmt)
+            .await
+            .expect("move the clock");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pause_still_going_holds_the_end_open_until_it_is_resumed() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let c = contest(&app, "open", 24 * 60, 0).await;
+    let [a, b] = c.problems;
+    let (token, id) = team(&app, &c, "open_team", "E5").await;
+    let runner = app
+        .create_user_with_permissions("open_runner", "password", &["contest:assist"])
+        .await;
+    let first = solve(&app, &c, &token, a).await;
+    let second = solve(&app, &c, &token, b).await;
+
+    // Scheduled to end thirty minutes ago; a twenty-minute pause moved that
+    // to ten minutes ago, and a pause began fifteen minutes ago and still
+    // goes. Both solves came after the scheduled end, the second during the
+    // open pause.
+    let t0 = chrono::Utc::now();
+    run(
+        &app,
+        &[
+            format!(
+                "UPDATE contest SET start_time = {}, end_time = {} WHERE id = {}",
+                at(t0, -120),
+                at(t0, -30),
+                c.id
+            ),
+            format!(
+                "INSERT INTO contest_pause (contest_id, started_at, ended_at, reason) \
+                 VALUES ({id}, {}, {}, ''), ({id}, {}, NULL, '')",
+                at(t0, -100),
+                at(t0, -80),
+                at(t0, -15),
+                id = c.id
+            ),
+            format!(
+                "UPDATE submission SET created_at = {} WHERE id = {first}",
+                at(t0, -20)
+            ),
+            format!(
+                "UPDATE submission SET created_at = {} WHERE id = {second}",
+                at(t0, -5)
+            ),
+        ],
+    )
+    .await;
+    let board_now = board(&app, &c, &runner).await;
+    assert_eq!(
+        board_now["counts"]["waiting"], 2,
+        "while it is paused the contest has not ended: {board_now}"
+    );
+
+    // Resumed after a minute: it ended nine minutes ago, before the second.
+    run(
+        &app,
+        &[format!(
+            "UPDATE contest_pause SET ended_at = {} WHERE contest_id = {} AND ended_at IS NULL",
+            at(t0, -14),
+            c.id
+        )],
+    )
+    .await;
+    let after = board(&app, &c, &runner).await;
+    assert_eq!(after["counts"]["waiting"], 1, "{after}");
+    assert!(balloon(&app, &c, &runner, id, a).await.is_some());
+    assert!(
+        balloon(&app, &c, &runner, id, b).await.is_none(),
+        "a solve after the moved end earns nothing"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_late_starter_solves_on_their_own_clock() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let c = contest(&app, "offset", 24 * 60, 0).await;
+    let [a, b] = c.problems;
+    let (on_time, on_time_id) = team(&app, &c, "offset_on_time", "F1").await;
+    let (after, after_id) = team(&app, &c, "offset_after", "F3").await;
+    let (late, late_id) = team(&app, &c, "offset_late", "F2").await;
+    let runner = app
+        .create_user_with_permissions("offset_runner", "password", &["contest:assist"])
+        .await;
+    let on_time_a = solve(&app, &c, &on_time, a).await;
+    let on_time_b = solve(&app, &c, &on_time, b).await;
+    let after_b = solve(&app, &c, &after, b).await;
+    let late_a = solve(&app, &c, &late, a).await;
+    let late_b = solve(&app, &c, &late, b).await;
+    set_verdict(&app, late_b, "WrongAnswer").await;
+
+    // Two hours long from two hours ago, so over ten minutes ago for whoever
+    // started on time; the late team started half an hour late and runs
+    // twenty more minutes. Every clock has passed minute 100.
+    let t0 = chrono::Utc::now();
+    run(
+        &app,
+        &[
+            format!(
+                "UPDATE contest SET start_time = {}, end_time = {} WHERE id = {}",
+                at(t0, -130),
+                at(t0, -10),
+                c.id
+            ),
+            format!(
+                "UPDATE contest_user SET start_offset_seconds = 1800 \
+                 WHERE contest_id = {} AND user_id = {late_id}",
+                c.id
+            ),
+            // A an hour in for the on-time team and forty minutes in for the
+            // late one, ten minutes later on the wall clock.
+            format!(
+                "UPDATE submission SET created_at = {} WHERE id = {on_time_a}",
+                at(t0, -70)
+            ),
+            format!(
+                "UPDATE submission SET created_at = {} WHERE id = {late_a}",
+                at(t0, -60)
+            ),
+            // B at minute 115 for the on-time team, which the late team can
+            // still beat; five minutes ago, past the end, for the other.
+            format!(
+                "UPDATE submission SET created_at = {} WHERE id = {on_time_b}",
+                at(t0, -15)
+            ),
+            format!(
+                "UPDATE submission SET created_at = {} WHERE id IN ({after_b}, {late_b})",
+                at(t0, -5)
+            ),
+        ],
+    )
+    .await;
+    assert!(
+        balloon(&app, &c, &runner, after_id, b).await.is_none(),
+        "after the on-time team's end"
+    );
+
+    let first_of = |user: i32, problem: i32| {
+        let app = &app;
+        let c = &c;
+        let runner = &runner;
+        async move {
+            balloon(app, c, runner, user, problem)
+                .await
+                .expect("the solve counts")["first_solve"]
+                .as_bool()
+                .expect("first_solve")
+        }
+    };
+    assert!(
+        first_of(late_id, a).await,
+        "forty minutes in on their own clock beats sixty"
+    );
+    assert!(!first_of(on_time_id, a).await);
+    assert!(
+        !first_of(on_time_id, b).await,
+        "minute 115 is held: the late team's clock has not passed it"
+    );
+
+    // The late team solves B at minute 95 of their own clock, inside their
+    // window: theirs is the one first solve.
+    set_verdict(&app, late_b, "Accepted").await;
+    assert!(first_of(late_id, b).await);
+    assert!(
+        !first_of(on_time_id, b).await,
+        "only one first solve goes out"
+    );
+}
+
 async fn set_config(app: &E2eTestApp, c: &Contest, enabled: bool, hold: i32) {
     let res = app
         .put_with_token(

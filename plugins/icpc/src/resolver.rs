@@ -108,7 +108,10 @@ pub fn resolve(input: &ResolverInput<'_>) -> Resolution {
     let final_states = compute_problem_states(submissions, count_compile_error);
     // The first solver of the final board: no solve inside the freeze can be
     // earlier than one before it, so the frozen board's balloons stay put.
-    let first_solvers = compute_first_solvers(submissions, i64::MAX, count_compile_error, false);
+    // The ceremony runs after the contest ended, which waits for its latest
+    // starter, so every contestant's clock has passed every solve.
+    let first_solvers =
+        compute_first_solvers(submissions, i64::MAX, i64::MAX, count_compile_error, false);
     let user_ids: Vec<i32> = teams.iter().map(|t| t.user_id).collect();
     let final_ranks = shared_board_ranks(
         submissions,

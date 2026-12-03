@@ -181,6 +181,13 @@ host_codes! {
     /// The contest's type does not follow the contest clock (its plugin did
     /// not declare `follows_contest_clock`), so the contest cannot be paused.
     ContestClockUnsupported = "CONTEST_CLOCK_UNSUPPORTED";
+    /// A contestant who starts late acted before their own start.
+    ContestTimeNotStarted = "CONTEST_TIME_NOT_STARTED";
+    /// A start offset change for a participant who has already submitted or
+    /// run code in the contest: their results already count from their start.
+    StartOffsetAfterActivity = "START_OFFSET_AFTER_ACTIVITY";
+    /// A start offset change after the contest ended: it would reopen it.
+    StartOffsetAfterEnd = "START_OFFSET_AFTER_END";
     NotFound = "NOT_FOUND", generic;
     /// The record exists, but the content the server keeps for it in
     /// storage (a file's bytes, a test case body) is missing there.

@@ -175,7 +175,8 @@ pub(crate) fn submission_state(s: &submission::Model) -> u64 {
 }
 
 /// A digest of a contest row's schedule and settings: it changes whenever
-/// the contest is edited, paused or resumed. The title and description are
+/// the contest is edited, paused or resumed, or a contestant's start offset
+/// changes (which touches `updated_at`). The title and description are
 /// left out.
 pub(crate) fn contest_state(c: &contest::Model) -> u64 {
     use std::hash::{Hash, Hasher};
@@ -187,6 +188,7 @@ pub(crate) fn contest_state(c: &contest::Model) -> u64 {
         c.start_time,
         c.end_time,
         &c.pauses,
+        c.max_start_offset_seconds,
     )
         .hash(&mut h);
     (c.is_public, c.submissions_visible).hash(&mut h);
@@ -811,6 +813,7 @@ mod tests {
             show_participants_list: true,
             contest_type: None,
             pauses: Default::default(),
+            max_start_offset_seconds: 0,
             created_at: now,
             updated_at: now,
             deleted_at: None,
@@ -822,6 +825,7 @@ mod tests {
             contest_id,
             user_id,
             registered_at: now(),
+            start_offset_seconds: 0,
             room: None,
             seat: None,
         }

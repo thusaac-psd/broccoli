@@ -98,16 +98,21 @@ pub(crate) fn handle_use_token(
         ));
     }
 
-    // Tokens may only be spent WHILE the contest is running. Without this gate a
-    // participant could POST to this endpoint after the contest ends and, under
-    // best_tokened_or_last scoring, rewrite their final task score (and rank)
-    // after results were published: `elapsed_minutes` keeps growing past the end
-    // so the regenerating budget usually still shows tokens available in "after".
-    if info.phase != ContestPhase::Running {
+    // Tokens may only be spent WHILE the contestant's own contest time runs.
+    // Without this gate a participant could POST to this endpoint after their
+    // end and, under best_tokened_or_last scoring, rewrite their final task
+    // score (and rank): `elapsed_minutes` keeps growing past the end so the
+    // regenerating budget usually still shows tokens available. The phase is
+    // the contest's, which runs on while a later starter competes, so the
+    // contestant's own window decides (`participant_clock`).
+    // Tokens regenerate on the same clock: a pause holds them back, and a
+    // late start counts from the contestant's start.
+    let time = contest::participant_clock(host, contest_id, user_id)?;
+    if info.phase != ContestPhase::Running || !time.within_window() {
         return Ok(PluginHttpResponse::refuse(
             403,
             Refusal::ContestNotRunning,
-            "Tokens can only be used while the contest is running",
+            "Tokens can only be used during your contest time",
         ));
     }
 
@@ -121,8 +126,6 @@ pub(crate) fn handle_use_token(
         ));
     }
 
-    // Tokens regenerate on the contest's clock: a pause holds them back.
-    let time = contest::clock(host, contest_id)?;
     let elapsed_min = (time.now_elapsed_ms().max(0) / 60_000) as u64;
 
     let token_key = format!("tokens:{contest_id}:{user_id}");
@@ -349,16 +352,21 @@ pub(crate) fn handle_token_status(
     let contest_config: ContestConfig = contest::load_config(host, contest_id)?;
 
     let token_state = load_token_state(host, contest_id, user_id)?;
-    let usable_submissions =
-        if info.phase == ContestPhase::Running && tokens_enabled(&contest_config) {
-            load_usable_submissions(host, contest_id, user_id, &token_state)?
-        } else {
-            Vec::new()
-        };
+    // Tokens regenerate on the contestant's own clock: a pause holds them
+    // back, and a late start counts from the contestant's start. They are
+    // offered only in the contestant's own window, as `handle_use_token`
+    // spends them.
+    let time = contest::participant_clock(host, contest_id, user_id)?;
+    let usable_submissions = if info.phase == ContestPhase::Running
+        && time.within_window()
+        && tokens_enabled(&contest_config)
+    {
+        load_usable_submissions(host, contest_id, user_id, &token_state)?
+    } else {
+        Vec::new()
+    };
 
     // Query elapsed minutes for regenerating mode
-    // Tokens regenerate on the contest's clock: a pause holds them back.
-    let time = contest::clock(host, contest_id)?;
     let elapsed_min = (time.now_elapsed_ms().max(0) / 60_000) as u64;
 
     let avail = available_tokens(&contest_config.tokens, &token_state, elapsed_min);

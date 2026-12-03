@@ -43,6 +43,10 @@ export interface ResolverResponse {
   revealed: boolean;
   /** Whether a result may still change (judging or rejudging). */
   judging: boolean;
+  /**
+   * The freeze window's key, not an instant to show: its scheduled start,
+   * unmoved by pauses or start offsets. It keys the ceremony's fingerprint.
+   */
   frozen_since_ms: number;
   penalty_minutes: number;
   problem_labels: string[];

@@ -209,6 +209,7 @@ mod user_deletion {
             registered_at: Set(chrono::Utc::now()),
             room: Set(None),
             seat: Set(None),
+            ..Default::default()
         }
         .insert(&app.db)
         .await

@@ -161,6 +161,12 @@ it, or use `has_started()`, `has_ended()` and `stage()` (`"before"`, `"during"`,
 `"after"`) for a scoreboard. Do not compute a phase from `start_time` and
 `end_time` in your own SQL.
 
+`phase` is the contest's. It stays `Running` until the contestant who
+started latest is done, so a contestant on time can be past their own end
+while it runs. Gate an action a contestant takes for themselves (spending a
+token, claiming something) on their own window too:
+`contest::participant_clock(host, contest_id, user_id)?.within_window()`.
+
 Calling `req.contest()` on a route that does not declare `contest` is a bug in
 the plugin and fails the request as an internal error.
 
@@ -398,17 +404,42 @@ elapsed time move later by the time it stood paused. Never subtract
 - `contest::elapsed_ms_sql("c", "s.created_at")` is the SQL expression of a
   submission's contest time in milliseconds, with the pauses before it taken
   out.
+- `contest::participant_elapsed_ms_sql("c", "cu.start_offset_seconds", "s.created_at")` is
+  the same on the contestant's own clock: an organizer can let a contestant
+  start late (a start offset), and their time counts from their own start
+  with only the pauses after it taken out.
 - `contest::end_ms_sql("c", "NOW()")` is the SQL expression of the contest's
   end in epoch milliseconds, moved by every pause so far. Compare against it
   wherever something closes at the end.
+- `contest::participant_clock(host, contest_id, user_id)` is the clock for
+  one contestant, from their own start, and `clock.with_offset(ms)` moves a
+  contest's clock to a contestant who starts `ms` late.
+- `time.settled_elapsed_ms()` is the contest time every contestant's own
+  clock has passed now: the contest time now less the largest start offset.
+  Hold a result ranked on contest time that a later starter could still beat
+  (a first solve) until it is at or before this.
+- `contest::closes_ms_sql("c", "NOW()")` is when the contest stops running
+  for its latest contestant: `end_ms_sql` moved by the largest start offset.
+  Compare against it wherever something stays open while anyone still
+  competes.
+
+Place anything on a contestant's time (a penalty, a solve time, a
+tie-break, a freeze cut) on their own clock. A contestant who starts late
+counts from their own start, with only the pauses after it taken out.
 
 On a board, which reads every submission of the contest, select the instant
-with `instant_ms_sql`, read the clock once and place each row in Rust.
-`elapsed_ms_sql` reads the contest's pauses on every row, which costs a
-board several times as much after a pause. Contest time never runs
-backwards, so an aggregate over the instant gives the same answer: take
-`MIN(created_ms)` and place it, and order by the instant, not by the
-elapsed time. Keep `elapsed_ms_sql` for a query over a few rows.
+with `instant_ms_sql` and the contestant's offset with
+`LEFT JOIN contest_user cu ON cu.contest_id = s.contest_id AND cu.user_id = s.user_id`,
+read the clock once and place each row in Rust on
+`clock.with_offset(offset_seconds * 1000)`. `elapsed_ms_sql` reads the
+contest's pauses on every row, which costs a board several times as much
+after a pause. Contest time never runs backwards, so within one contestant
+an aggregate over the instant gives the same answer: take `MIN(created_ms)`
+and place it, and order their submissions by the instant. Across
+contestants, order by each one's own elapsed time, not by the instant: a
+contestant who starts late can solve later on the wall clock but earlier on
+their own clock, so a first solve or a tie-break goes by the elapsed time.
+Keep the SQL expressions for a query over a few rows.
 
 They all follow one rule, `broccoli_server_sdk::types::ContestClock`, which
 the host uses for its own submit window, so a plugin and the host agree to
@@ -417,7 +448,10 @@ reads the contest's raw `start_time` or `end_time` itself.
 
 ```rust
 let sql = format!(
-    "SELECT s.user_id, {at} AS created_ms FROM submission s \
+    "SELECT s.user_id, {at} AS created_ms, \
+            COALESCE(cu.start_offset_seconds, 0) AS offset_seconds \
+     FROM submission s LEFT JOIN contest_user cu \
+       ON cu.contest_id = s.contest_id AND cu.user_id = s.user_id \
      WHERE s.contest_id = {id} ORDER BY s.created_at, s.id",
     at = contest::instant_ms_sql("s.created_at"),
     id = p.bind(contest_id),
@@ -425,7 +459,8 @@ let sql = format!(
 let rows: Vec<Row> = host.db.query_with_args(&sql, &p.into_args())?;
 let time = contest::clock(host, contest_id)?;
 for row in &rows {
-    let elapsed_ms = time.clock.elapsed_ms(row.created_ms);
+    let own = time.clock.with_offset(row.offset_seconds * 1000);
+    let elapsed_ms = own.elapsed_ms(row.created_ms);
     // rank on elapsed_ms
 }
 let frozen_from_ms = time.clock.duration_ms() - freeze_minutes * 60_000;

@@ -381,3 +381,34 @@ async fn a_pause_moves_the_end_the_overview_reads() {
     .await;
     assert_eq!(contest_ended(&app, s.contest_id, &s.admin).await, false);
 }
+
+/// A contest runs until its latest starter has had the full length: one
+/// contestant starting half an hour late keeps it from ending at its
+/// scheduled end.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_late_starter_keeps_the_contest_from_ending() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let s = setup(&app).await;
+    sql(
+        &app,
+        &format!(
+            "UPDATE contest SET start_time = now() - interval '2 hours', \
+               end_time = now() - interval '10 minutes' WHERE id = {}",
+            s.contest_id
+        ),
+    )
+    .await;
+    assert_eq!(contest_ended(&app, s.contest_id, &s.admin).await, true);
+
+    sql(
+        &app,
+        &format!(
+            "UPDATE contest_user SET start_offset_seconds = 1800 \
+             WHERE contest_id = {} AND user_id = \
+               (SELECT MIN(user_id) FROM contest_user WHERE contest_id = {0})",
+            s.contest_id
+        ),
+    )
+    .await;
+    assert_eq!(contest_ended(&app, s.contest_id, &s.admin).await, false);
+}

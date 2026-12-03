@@ -259,7 +259,7 @@
 'ioi.apiError.NOT_YOUR_SUBMISSION' = 'This submission belongs to another contestant.'
 'ioi.apiError.SUBMISSION_NOT_IN_CONTEST' = 'This submission belongs to another contest.'
 'ioi.apiError.SUBMISSION_NOT_JUDGED' = 'A token can be used only on a judged submission.'
-'ioi.apiError.CONTEST_NOT_RUNNING' = 'Tokens can be used only while the contest is running.'
+'ioi.apiError.CONTEST_NOT_RUNNING' = 'Tokens can be used only during your contest time.'
 'ioi.apiError.TOKENS_DISABLED' = 'This contest has no tokens.'
 'ioi.apiError.NO_TOKENS_AVAILABLE' = 'You have no tokens left.'
 'ioi.apiError.ALREADY_TOKENED' = 'You already used a token on this submission.'

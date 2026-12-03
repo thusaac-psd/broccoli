@@ -99,6 +99,13 @@ pub struct ContestTimeline {
     /// Since when the contest is paused, while it is.
     #[schema(example = json!(null))]
     pub paused_since: Option<DateTime<Utc>>,
+    /// When the contest stops running unless it is paused again: `ends_at`
+    /// moved by the latest contestant's start offset, so the contest runs
+    /// until every contestant has had its full length. Equal to `ends_at`
+    /// when nobody starts late. Each contestant's own window is in
+    /// `getContestMyInfo`.
+    #[schema(example = "2025-10-01T17:20:00Z")]
+    pub closes_at: DateTime<Utc>,
 }
 
 /// One pause of a contest, with who paused and resumed it and why: the
@@ -196,6 +203,24 @@ pub struct ContestUserContextResponse {
     pub is_registered: bool,
     #[schema(example = "2025-09-30T12:00:00Z")]
     pub registered_at: Option<DateTime<Utc>>,
+    /// How late this contestant starts, in seconds; 0 when they start with
+    /// everyone else.
+    #[schema(example = 0)]
+    pub start_offset_seconds: i32,
+    /// This contestant's own window, while they are registered: from their
+    /// start (the contest's start moved by their offset) until they have run
+    /// the contest's full length, moved by every finished pause after their
+    /// start. While the contest is paused, the end moves with the pause.
+    pub window: Option<ContestWindow>,
+}
+
+/// One contestant's own submit window (`ContestUserContextResponse::window`).
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct ContestWindow {
+    #[schema(example = "2025-10-01T12:20:00Z")]
+    pub starts_at: DateTime<Utc>,
+    #[schema(example = "2025-10-01T17:20:00Z")]
+    pub ends_at: DateTime<Utc>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]

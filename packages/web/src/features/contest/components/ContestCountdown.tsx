@@ -7,6 +7,7 @@ import { Fragment } from 'react';
 import { useParams } from 'react-router';
 
 import { useContestInfo } from '@/features/contest/hooks/use-contest-info';
+import { useMyContestWindow } from '@/features/contest/hooks/use-my-contest-window';
 
 // -- helpers ------------------------------------------------------------------
 
@@ -44,12 +45,14 @@ function useCountdownData(contestId: number) {
   const { contest } = useContestInfo(
     Number.isFinite(contestId) && contestId > 0 ? contestId : NaN,
   );
+  const ownWindow = useMyContestWindow(contest);
 
   if (!contest) return null;
 
   // The server's phase, and its timeline with every pause; `useContestInfo`
-  // asks again once the phase is due to change.
-  const countdown = contestCountdown(contest, now);
+  // asks again once the phase is due to change. A contestant who starts
+  // late counts down their own window.
+  const countdown = contestCountdown(contest, now, ownWindow);
   const phase = countdown.kind;
   const tl = getTimeLeft(
     countdown.kind === 'ended' ? 0 : countdown.remainingMs,
@@ -59,7 +62,7 @@ function useCountdownData(contestId: number) {
       ? countdown.progress * 100
       : 0;
 
-  return { contest, phase, tl, progress };
+  return { contest, ownWindow, phase, tl, progress };
 }
 
 // -- full card -----------------------------------------------------------------
@@ -70,7 +73,7 @@ export function ContestCountdown() {
   const d = useCountdownData(Number(contestId));
 
   if (!d) return null;
-  const { contest, phase, tl, progress } = d;
+  const { contest, ownWindow, phase, tl, progress } = d;
 
   const active = phase !== 'ended';
   const segments = countdownSegments(tl, t);
@@ -163,13 +166,13 @@ export function ContestCountdown() {
           <span className="text-muted-foreground mr-1.5">
             {t('contest.countdown.start')}
           </span>
-          <Timestamp value={contest.start_time} />
+          <Timestamp value={ownWindow?.starts_at ?? contest.start_time} />
         </div>
         <div>
           <span className="text-muted-foreground mr-1.5">
             {t('contest.countdown.end')}
           </span>
-          <Timestamp value={contest.timeline.ends_at} />
+          <Timestamp value={ownWindow?.ends_at ?? contest.timeline.ends_at} />
         </div>
       </div>
     </div>

@@ -146,14 +146,15 @@ pub fn handle_standings(
 /// Each contest submission as the host shows it, for the contest bound as
 /// `$1`. The submission row projects its current judgement, so its status and
 /// verdict are the result to read (see `SubmissionRow`), whatever judgements
-/// it has. Its instant is read raw and placed on the contest's clock in Rust
-/// (`SubmissionRow::on_clock`): a pause leaves it out, and a submission counts
-/// while its contest time is within the contest's length, however far a pause
-/// moved the end.
+/// it has. Its instant is read raw, with its contestant's start offset, and
+/// placed on that contestant's clock in Rust (`SubmissionRow::on_clock`): a
+/// pause leaves it out, a late start counts from the contestant's start, and
+/// a submission counts while its time is within the contest's length, however
+/// far a pause moved the end.
 fn submissions_sql() -> String {
     format!(
         "SELECT s.id AS submission_id, s.user_id, s.problem_id, \
-                {created} AS created_ms, s.status, s.verdict \
+                {created} AS created_ms, cu.start_offset_seconds, s.status, s.verdict \
          FROM submission s \
          JOIN contest_user cu ON cu.contest_id = s.contest_id AND cu.user_id = s.user_id \
          JOIN contest_problem cp ON cp.contest_id = s.contest_id AND cp.problem_id = s.problem_id \

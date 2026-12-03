@@ -144,7 +144,8 @@ pub fn unended_bracket_contests(
     }
     let mut p = Params::new();
     let placeholders: Vec<String> = problem_ids.iter().map(|id| p.bind(*id)).collect();
-    // A bracket holds its problems until its end, moved by its pauses.
+    // A bracket holds its problems until it stops running: its end, moved by
+    // its pauses and its latest contestant's start offset.
     let sql = format!(
         "SELECT cp.problem_id AS problem_id, cp.contest_id AS contest_id \
          FROM contest_problem cp JOIN contest c ON c.id = cp.contest_id \
@@ -152,7 +153,7 @@ pub fn unended_bracket_contests(
          AND {end} > FLOOR(EXTRACT(EPOCH FROM clock_timestamp()) * 1000) \
          AND cp.problem_id IN ({})",
         placeholders.join(","),
-        end = broccoli_server_sdk::contest::end_ms_sql("c", "clock_timestamp()"),
+        end = broccoli_server_sdk::contest::closes_ms_sql("c", "clock_timestamp()"),
     );
     let rows: Vec<Row> = host.db.query_with_args(&sql, &p.into_args())?;
     for row in rows {

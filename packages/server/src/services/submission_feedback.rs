@@ -49,6 +49,15 @@ fn parse_outcome(value: &str) -> Result<FeedbackOutcome, DbErr> {
         .ok_or_else(|| DbErr::Custom(format!("Unknown submission feedback outcome {value:?}")))
 }
 
+/// The contestant whose submission [`insert_admitted`] writes, for the
+/// window check under their row lock: the window as of `checked_at`, the
+/// instant the handler checked it open.
+pub struct ParticipantWindow<'a> {
+    pub auth_user: &'a crate::extractors::auth::AuthUser,
+    pub contest: &'a crate::entity::contest::Model,
+    pub checked_at: DateTime<Utc>,
+}
+
 /// No connection spans a guest call. The host compares opaque storage bytes,
 /// advances its own revision, inserts the submission and holds feedback atomically.
 pub async fn insert_admitted(
@@ -56,6 +65,7 @@ pub async fn insert_admitted(
     mut new: submission::ActiveModel,
     admission: &SubmissionAdmission,
     plugin_id: &str,
+    window: Option<ParticipantWindow<'_>>,
 ) -> Result<submission::Model, AppError> {
     let txn = state.db.begin().await?;
     if let Some(slot) = &admission.slot {
@@ -99,6 +109,15 @@ pub async fn insert_admitted(
         .is_some_and(|end| i128::from(now.timestamp_micros()) >= i128::from(end) * 1000)
     {
         return Err(AppError::AdmissionRefused(AdmissionRefused::TooLate));
+    }
+    if let Some(window) = window {
+        crate::utils::contest::lock_participant_window(
+            &txn,
+            window.auth_user,
+            window.contest,
+            window.checked_at,
+        )
+        .await?;
     }
     new.created_at = Set(now);
     let (model, _judgement) = crate::services::judging::create_submission(&txn, new).await?;
