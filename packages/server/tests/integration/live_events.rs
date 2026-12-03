@@ -142,6 +142,36 @@ async fn announce(c: &Contest, content: &str) {
 }
 
 #[tokio::test]
+async fn a_fresh_install_serves_live_updates_and_opening_registration_keeps_them() {
+    let app = TestApp::spawn().await;
+    let admin = app
+        .create_user_with_role("admin1", "pass1234", "admin")
+        .await;
+    let status = app.get_with_token(LIVE_UPDATES, &admin).await;
+    assert_eq!(status.status, 200, "{}", status.text);
+    assert_eq!(status.body["on"], true);
+
+    // The first setting written is registration's: live updates stay on.
+    let res = app
+        .put_with_token(
+            "/api/v1/admin/settings/registration",
+            &json!({ "open": true }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(
+        app.get_with_token(LIVE_UPDATES, &admin).await.body["on"],
+        true
+    );
+
+    app.state.live.serving().await;
+    let id = app.create_contest(&admin, "On", true, false).await;
+    let mut stream = Stream::open(&app, id, &admin, None).await;
+    stream.expect("ready").await;
+}
+
+#[tokio::test]
 async fn while_live_updates_are_off_a_page_is_told_to_poll() {
     let app = TestApp::spawn().await;
     let admin = app
@@ -149,6 +179,10 @@ async fn while_live_updates_are_off_a_page_is_told_to_poll() {
         .await;
     let id = app.create_contest(&admin, "Off", true, false).await;
 
+    let res = app
+        .put_with_token(LIVE_UPDATES, &json!({ "on": false }), &admin)
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
     let status = app.get_with_token(LIVE_UPDATES, &admin).await;
     assert_eq!(status.body["on"], false);
     let res = app
@@ -210,6 +244,60 @@ async fn every_contestant_hears_a_public_change_and_only_its_parties_a_private_o
     let first_for_alice = alice.expect("change").await;
     assert_eq!(first_for_alice.id, announced.id);
     assert_ne!(first_for_alice.id, heard_by_bob.id);
+}
+
+async fn ask(c: &Contest, token: &str) -> i64 {
+    let asked = c
+        .app
+        .post_with_token(
+            &routes::contest_clarifications(c.id),
+            &json!({ "content": "Is n at most 10?", "clarification_type": "question" }),
+            token,
+        )
+        .await;
+    assert_eq!(asked.status, 201, "{}", asked.text);
+    asked.body["id"].as_i64().unwrap()
+}
+
+#[tokio::test]
+async fn one_answer_to_several_questions_is_heard_by_every_contestant() {
+    let c = live_contest().await;
+    let question = ask(&c, &c.bob).await;
+    let mut alice = Stream::open(&c.app, c.id, &c.alice, None).await;
+    let mut bob = Stream::open(&c.app, c.id, &c.bob, None).await;
+    alice.expect("ready").await;
+    bob.expect("ready").await;
+
+    let res = c
+        .app
+        .post_with_token(
+            &format!("{}/answer", routes::contest_clarifications(c.id)),
+            &json!({ "clarification_ids": [question], "content": "Yes", "publish": true }),
+            &c.admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(bob.expect("change").await.data["topic"], "clarifications");
+    assert_eq!(alice.expect("change").await.data["topic"], "clarifications");
+}
+
+#[tokio::test]
+async fn a_judge_claiming_a_question_is_heard_by_the_other_judges() {
+    let c = live_contest().await;
+    let question = ask(&c, &c.bob).await;
+    let mut staff = Stream::open(&c.app, c.id, &c.admin, None).await;
+    staff.expect("ready").await;
+
+    let res = c
+        .app
+        .post_with_token(
+            &format!("{}/{question}/claim", routes::contest_clarifications(c.id)),
+            &json!({ "claimed": true }),
+            &c.admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(staff.expect("change").await.data["topic"], "clarifications");
 }
 
 #[tokio::test]
@@ -294,6 +382,29 @@ async fn a_change_to_the_contest_is_heard_by_its_pages() {
         .await;
     assert_eq!(res.status, 200, "{}", res.text);
     assert_eq!(alice.expect("change").await.data["topic"], "contest");
+}
+
+#[tokio::test]
+async fn a_pause_and_a_resume_are_heard_by_the_contests_pages() {
+    let c = live_contest().await;
+    let mut alice = Stream::open(&c.app, c.id, &c.alice, None).await;
+    alice.expect("ready").await;
+    for action in ["pause", "resume"] {
+        let res = c
+            .app
+            .post_with_token(
+                &format!("{}/{}/{action}", routes::CONTESTS, c.id),
+                &json!({}),
+                &c.admin,
+            )
+            .await;
+        assert_eq!(res.status, 200, "{action}: {}", res.text);
+        assert_eq!(
+            alice.expect("change").await.data["topic"],
+            "contest",
+            "{action} moves the contest's end and phase on every open page"
+        );
+    }
 }
 
 #[tokio::test]

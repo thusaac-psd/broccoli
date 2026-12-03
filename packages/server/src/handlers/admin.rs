@@ -179,7 +179,7 @@ pub async fn get_plugin_dependents(
     State(state): State<AppState>,
     AppPath(id): AppPath<PluginId>,
 ) -> Result<Json<PluginDependentsResponse>, AppError> {
-    use crate::utils::contest::{ContestPhase, phase_sql, phase_sql_label};
+    use crate::utils::contest::{ContestPhase, end_sql, phase_sql, phase_sql_label};
     use sea_orm::{DbBackend, FromQueryResult, Statement};
 
     auth_user.require_permission(perm::PLUGIN_MANAGE)?;
@@ -191,14 +191,15 @@ pub async fn get_plugin_dependents(
     let running_contests = RunningContestRef::find_by_statement(Statement::from_sql_and_values(
         DbBackend::Postgres,
         format!(
-            r#"SELECT c.id, c.title, c.contest_type, c.end_time
+            r#"SELECT c.id, c.title, c.contest_type, {end} AS end_time
                  FROM contest c
                 WHERE c.contest_type IN (
                         SELECT jsonb_array_elements_text(p.governs->'contest_types')
                           FROM plugin p WHERE p.id = $1)
                   AND c.deleted_at IS NULL
                   AND {phase} = '{running}'
-                ORDER BY c.end_time, c.id"#,
+                ORDER BY end_time, c.id"#,
+            end = end_sql("c", "NOW()"),
             phase = phase_sql("c", "NOW()"),
             running = phase_sql_label(ContestPhase::Running),
         ),

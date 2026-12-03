@@ -6,17 +6,25 @@ import type { ContestPhase } from './types.ts';
 // When to ask the server about a contest again. The server decides the
 // phase on its own clock; these only decide when to ask.
 
-/**
- * The instant the contest's phase next changes for a contestant, while it is
- * upcoming or running: when to ask the server for its phase again.
- */
-export function nextPhaseChange(contest: {
+/** What the pace of a contest's queries reads of it (`ContestResponse`). */
+export interface ContestPaceInputs {
   phase: ContestPhase;
   start_time: string;
-  end_time: string;
-}): number | null {
+  timeline: { ends_at: string; paused_since?: string | null };
+  plugin_outage?: PluginOutage | null;
+}
+
+/**
+ * The instant the contest's phase next changes for a contestant, while it is
+ * upcoming or running: when to ask the server for its phase again. A paused
+ * contest's end moves with the pause, so none is due until it resumes; the
+ * paused poll notices the resume.
+ */
+export function nextPhaseChange(contest: ContestPaceInputs): number | null {
   if (contest.phase === 'upcoming') return Date.parse(contest.start_time);
-  if (contest.phase === 'running') return Date.parse(contest.end_time);
+  if (contest.phase === 'running' && !contest.timeline.paused_since) {
+    return Date.parse(contest.timeline.ends_at);
+  }
   return null;
 }
 
@@ -50,6 +58,14 @@ export const RUNNING_CONTEST_POLL_MS = 60_000;
  */
 export const LIVE_BOARD_POLL_MS = 30_000;
 
+/**
+ * How often a paused contest is asked for, so a resume reopens every seat
+ * within about ten seconds. Its budget: one request per open seat every ten
+ * seconds, only while the contest is paused, so a hall of 5,000 seats asks
+ * about 500 times a second for one contest row.
+ */
+export const PAUSED_CONTEST_POLL_MS = 10_000;
+
 /** When this seat asks about a contest, drawn once per page load. */
 export interface SeatPace {
   /** Its place in the spread of asks after a phase change. */
@@ -65,6 +81,11 @@ export interface SeatPace {
    * either way, for the same reason.
    */
   liveBoardPollMs: number;
+  /**
+   * Its pace for a paused contest: within a quarter of
+   * `PAUSED_CONTEST_POLL_MS` either way, for the same reason.
+   */
+  pausedPollMs: number;
 }
 
 /** A seat's pace, drawn with `random`. */
@@ -73,6 +94,7 @@ export function seatPace(random: () => number): SeatPace {
     phaseOffsetMs: Math.round(random() * PHASE_DUE_SPREAD_MS),
     runningPollMs: Math.round(RUNNING_CONTEST_POLL_MS * (0.75 + random() / 2)),
     liveBoardPollMs: Math.round(LIVE_BOARD_POLL_MS * (0.75 + random() / 2)),
+    pausedPollMs: Math.round(PAUSED_CONTEST_POLL_MS * (0.75 + random() / 2)),
   };
 }
 
@@ -85,21 +107,19 @@ export const SEAT_PACE: SeatPace = seatPace(Math.random);
  * plugin's view of it such as a scoreboard. It is the wait until the phase is
  * due to change, plus the seat's `phaseOffsetMs`; once due,
  * `PHASE_DUE_POLL_MS`; while the contest runs, at most the seat's
- * `runningPollMs`; while its plugin is out, at most `PLUGIN_OUTAGE_POLL_MS`;
+ * `runningPollMs`, and while it is paused its `pausedPollMs` (`LIVE_POLL_FACTOR`
+ * times as seldom while the page hears of the contest's changes live,
+ * `heard`: a resume is then heard at once); while its plugin is out, at most `PLUGIN_OUTAGE_POLL_MS`;
  * otherwise `false`. `nowMs` is the server's clock (`serverNow()`). Before
  * the change the answer moves with the clock but always names the same
  * instant, and otherwise it stays put, so a timer restarted on every render
  * still fires.
  */
 export function contestPollPace(
-  contest: {
-    phase: ContestPhase;
-    start_time: string;
-    end_time: string;
-    plugin_outage?: PluginOutage | null;
-  },
+  contest: ContestPaceInputs,
   nowMs: number,
   seat: SeatPace = SEAT_PACE,
+  heard = false,
 ): number | false {
   const due = nextPhaseChange(contest);
   const untilDue =
@@ -109,6 +129,9 @@ export function contestPollPace(
   const pace = Math.min(
     untilDue,
     contest.phase === 'running' ? seat.runningPollMs : Infinity,
+    contest.phase === 'running' && contest.timeline.paused_since
+      ? livePace(heard, seat.pausedPollMs)
+      : Infinity,
     contest.plugin_outage ? PLUGIN_OUTAGE_POLL_MS : Infinity,
   );
   return pace === Infinity ? false : Math.min(pace, MAX_TIMER_MS);

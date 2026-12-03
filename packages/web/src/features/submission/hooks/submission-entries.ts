@@ -210,13 +210,15 @@ export function pollTarget(entry: SubmissionEntry): PollTarget | null {
 }
 
 /**
- * The codes of a refusal that says a plugin the work needs is out (its
- * contest type's, its evaluator, its checker, its language's): disabled,
- * loaded on no server or not on this one, or not answering. Whatever the
- * page shows of what is open (the contest's or problem's outage, the
- * problem's closed languages, the registries) is stale, so it is read again.
+ * The codes of a refusal that says the page's view of what is open is stale.
+ * A plugin the work needs is out (its contest type's, its evaluator, its
+ * checker, its language's): disabled, loaded on no server or not on this
+ * one, or not answering. Or the contest is paused. Whatever the page shows
+ * of what is open (the contest's pause or outage, the problem's closed
+ * languages, the registries) is read again.
  */
-const OUTAGE_REFUSALS: ReadonlySet<string> = new Set([
+const STALE_VIEW_REFUSALS: ReadonlySet<string> = new Set([
+  'CONTEST_PAUSED',
   'CONTEST_TYPE_DISABLED',
   'CONTEST_TYPE_UNAVAILABLE',
   'PLUGIN_DISABLED',
@@ -225,9 +227,9 @@ const OUTAGE_REFUSALS: ReadonlySet<string> = new Set([
   'PLUGIN_UNAVAILABLE',
 ]);
 
-export function isOutageRefusal(error: unknown): boolean {
+export function isStaleViewRefusal(error: unknown): boolean {
   const code = parseApiError(error)?.code;
-  return code !== undefined && OUTAGE_REFUSALS.has(code);
+  return code !== undefined && STALE_VIEW_REFUSALS.has(code);
 }
 
 /** One poll: the result, or the HTTP status and body of a failed request. */

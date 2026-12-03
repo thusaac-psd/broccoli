@@ -15,7 +15,7 @@ sidebar_position: 8
 | 主题 | 发布时机 | 受众 |
 | --- | --- | --- |
 | `clarifications` | 提问、回复、公告、切换公开状态或标记解决 | 公开的讨论为整场比赛，否则为工作人员、提问者和接收者 |
-| `contest` | 比赛或其题目列表被修改 | 整场比赛 |
+| `contest` | 比赛或其题目列表被修改，或比赛暂停、恢复 | 整场比赛 |
 | `submission` | 比赛中某个提交出结果（`subject` 为提交 ID） | 提交者 |
 | `<plugin_id>.<name>` | 插件调用 `live.publish`（ICPC 和 IOI 榜单在每次出结果后，以及 ICPC 揭榜时） | 由插件指定 |
 
@@ -46,4 +46,4 @@ sidebar_position: 8
 
 ## 开关
 
-全新安装时实时更新处于关闭状态。拥有 `system:admin` 权限的用户可以在“运维”页面的“基础设施”标签页中开启或关闭，或调用 `PUT /api/v1/admin/settings/live-updates {"on": true}`。该设置存放在 `platform_setting.live_updates` 中，对所有服务器生效：每台服务器每 5 秒重新读取一次。关闭期间不会发布任何事件，事件流路由返回 `503 LIVE_UPDATES_OFF` 并带有 `Retry-After: 600`，页面按原有频率轮询。关闭后，处理该请求的服务器会立即结束其上的事件流，其他服务器在约 10 秒内结束。
+全新安装时实时更新默认开启。拥有 `system:admin` 权限的用户可以在“运维”页面的“基础设施”标签页中关闭或重新开启，或调用 `PUT /api/v1/admin/settings/live-updates {"on": false}`。该设置存放在 `platform_setting.live_updates` 中，对所有服务器生效：每台服务器每 5 秒重新读取一次。关闭期间不会发布任何事件，事件流路由返回 `503 LIVE_UPDATES_OFF` 并带有 `Retry-After: 600`，页面按原有频率轮询。关闭后，处理该请求的服务器会立即结束其上的事件流，其他服务器在约 10 秒内结束。

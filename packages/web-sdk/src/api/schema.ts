@@ -279,7 +279,7 @@ export interface paths {
     get: operations['getLiveUpdates'];
     /**
      * Turn live updates on or off
-     * @description Requires `system:admin`. Turns live updates on or off for every server at once, with no restart; off on a fresh install. While on, contest pages hear of changes over `GET /contests/{id}/events` and poll only at a slow safety pace; turning them off ends every open stream within seconds, and pages go back to polling.
+     * @description Requires `system:admin`. Turns live updates on or off for every server at once, with no restart; on on a fresh install. While on, contest pages hear of changes over `GET /contests/{id}/events` and poll only at a slow safety pace; turning them off ends every open stream within seconds, and pages go back to polling.
      */
     put: operations['setLiveUpdates'];
     post?: never;
@@ -1514,6 +1514,46 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/contests/{id}/pause': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Pause a running contest
+     * @description Pauses the contest on the platform clock. While it is paused nobody submits or runs code, and its clock stands still: when it resumes, its end, its scoreboard freeze and every elapsed time move later by the time it was paused. A contest whose type's plugin did not declare that it follows the contest clock cannot be paused. Requires `contest:manage`. The pause is kept with who paused it and the reason given.
+     */
+    post: operations['pauseContest'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/contests/{id}/pauses': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List a contest's pauses
+     * @description Every pause of the contest, oldest first, with who paused and resumed it and why. Requires `contest:manage`.
+     */
+    get: operations['listContestPauses'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/contests/{id}/prewarm': {
     parameters: {
       query?: never;
@@ -1880,6 +1920,26 @@ export interface paths {
      * @description Removes the authenticated user's registration from an active public contest that has not started yet. Inactive or non-public contests return 404, like self-registration. Blocked once the contest has started, because standings are built from registrations. Returns 404 if the caller is not registered.
      */
     delete: operations['unregisterFromContest'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/contests/{id}/resume': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Resume a paused contest
+     * @description Ends the contest's pause on the platform clock. Its end moves later by the time it was paused. Requires `contest:manage`. The pause is kept with who resumed it.
+     */
+    post: operations['resumeContest'];
+    delete?: never;
     options?: never;
     head?: never;
     patch?: never;
@@ -4252,6 +4312,34 @@ export interface components {
       username: string;
     };
     /**
+     * @description One pause of a contest, with who paused and resumed it and why: the
+     *     record organizers read.
+     */
+    ContestPauseResponse: {
+      /**
+       * Format: date-time
+       * @description `None` while the pause goes on.
+       * @example 2025-10-01T15:30:00Z
+       */
+      ended_at?: string | null;
+      /**
+       * Format: int64
+       * @example 3
+       */
+      id: number;
+      /** Format: int32 */
+      paused_by?: number | null;
+      /** @example Judging outage */
+      reason: string;
+      /** Format: int32 */
+      resumed_by?: number | null;
+      /**
+       * Format: date-time
+       * @example 2025-10-01T15:10:00Z
+       */
+      started_at: string;
+    };
+    /**
      * @description Where a contest is at one instant. The host derives it from the contest's
      *     timeline with one function, on the platform clock, and hands it to plugins
      *     wherever they act on a contest; a plugin never derives it itself.
@@ -4356,6 +4444,11 @@ export interface components {
       start_time: string;
       /** @example false */
       submissions_visible: boolean;
+      /**
+       * @description The contest's clock with its pauses: when it ends and whether it is
+       *     paused. Countdowns read this, never `end_time`.
+       */
+      timeline: components['schemas']['ContestTimeline'];
       /** @example Weekly Contest #42 */
       title: string;
       /**
@@ -4363,6 +4456,26 @@ export interface components {
        * @example 2025-09-25T10:30:00Z
        */
       updated_at: string;
+    };
+    /**
+     * @description A contest's clock, with its pauses taken into account
+     *     (`broccoli_types::ContestClock`).
+     */
+    ContestTimeline: {
+      /**
+       * Format: date-time
+       * @description When the contest ends unless it is paused again: `end_time` moved by
+       *     every finished pause. While it is paused, its end moves with the
+       *     pause, and the contest time left is `ends_at - paused_since`.
+       * @example 2025-10-01T17:20:00Z
+       */
+      ends_at: string;
+      /**
+       * Format: date-time
+       * @description Since when the contest is paused, while it is.
+       * @example null
+       */
+      paused_since?: string | null;
     };
     /**
      * @description A single contest type registration entry. Submission visibility is not
@@ -5567,6 +5680,14 @@ export interface components {
        */
       total_pages: number;
     };
+    /** @description A pause request. */
+    PauseContestRequest: {
+      /**
+       * @description Why the contest is paused, kept with the pause. Optional.
+       * @example Judging outage
+       */
+      reason?: string;
+    };
     PermissionGrantRequest: {
       /** @example manage_users */
       permission: string;
@@ -6342,7 +6463,10 @@ export interface components {
     RunningContestRef: {
       /** @example my-contest-type */
       contest_type: string;
-      /** Format: date-time */
+      /**
+       * Format: date-time
+       * @description When it ends: its scheduled end moved by every pause so far.
+       */
       end_time: string;
       /**
        * Format: int32
@@ -12451,6 +12575,128 @@ export interface operations {
       };
     };
   };
+  pauseContest: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['PauseContestRequest'];
+      };
+    };
+    responses: {
+      /** @description Contest paused */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ContestResponse'];
+        };
+      };
+      /** @description The reason is too long (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description The contest is not running (CONTEST_NOT_RUNNING), already paused (CONTEST_ALREADY_PAUSED), or of a type that keeps its own time (CONTEST_CLOCK_UNSUPPORTED) */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  listContestPauses: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The contest's pauses */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ContestPauseResponse'][];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
   prewarmContest: {
     parameters: {
       query?: never;
@@ -14064,6 +14310,65 @@ export interface operations {
       };
       /** @description Not registered or contest not found (NOT_FOUND) */
       404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  resumeContest: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Contest resumed */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ContestResponse'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description The contest is not paused (CONTEST_NOT_PAUSED) */
+      409: {
         headers: {
           [name: string]: unknown;
         };

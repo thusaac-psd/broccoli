@@ -121,10 +121,13 @@ pub fn handle_standings(
     );
     let participants: Vec<Participant> = host.db.query_with_args(&sql, &p.into_args())?;
 
-    let rows: Vec<SubmissionRow> = host
-        .db
-        .query_with_args(include_str!("submissions.sql"), &[contest_id])?;
-    let submissions: Vec<Submission> = rows.into_iter().map(Submission::from).collect();
+    let rows: Vec<SubmissionRow> = host.db.query_with_args(&submissions_sql(), &[contest_id])?;
+    // One read of the contest's clock places every submission on it.
+    let clock = broccoli_server_sdk::contest::clock(host, contest_id)?.clock;
+    let submissions: Vec<Submission> = rows
+        .into_iter()
+        .filter_map(|row| row.on_clock(&clock))
+        .collect();
     let mut standings = calculate(participants, problems, submissions, &config)?;
     standings.rank_by(ranking);
     let advancement = standings.advancement(info.phase.has_ended());
@@ -138,4 +141,24 @@ pub fn handle_standings(
         body: Some(body),
         per_viewer: false,
     })
+}
+
+/// Each contest submission as the host shows it, for the contest bound as
+/// `$1`. The submission row projects its current judgement, so its status and
+/// verdict are the result to read (see `SubmissionRow`), whatever judgements
+/// it has. Its instant is read raw and placed on the contest's clock in Rust
+/// (`SubmissionRow::on_clock`): a pause leaves it out, and a submission counts
+/// while its contest time is within the contest's length, however far a pause
+/// moved the end.
+fn submissions_sql() -> String {
+    format!(
+        "SELECT s.id AS submission_id, s.user_id, s.problem_id, \
+                {created} AS created_ms, s.status, s.verdict \
+         FROM submission s \
+         JOIN contest_user cu ON cu.contest_id = s.contest_id AND cu.user_id = s.user_id \
+         JOIN contest_problem cp ON cp.contest_id = s.contest_id AND cp.problem_id = s.problem_id \
+         WHERE s.contest_id = $1 AND s.contest_type = 'codelink-qualifier' \
+         ORDER BY s.created_at, s.id",
+        created = broccoli_server_sdk::contest::instant_ms_sql("s.created_at"),
+    )
 }

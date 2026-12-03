@@ -178,6 +178,7 @@ export const contest = (
   created_at: at(-48 * 60),
   updated_at: at(-48 * 60),
   phase,
+  timeline: { ends_at: at(endMinutes), paused_since: null },
 });
 
 const RUNNING = contest(1, 'Spring Training Contest 2026', -60, 240, 'running');
@@ -1067,8 +1068,8 @@ export async function mockApi(
       });
     }
     if (request.method() === 'GET' && /^\/contests\/\d+\/events$/.test(path)) {
-      // Live updates are off by default: the stream is refused for as long
-      // as a server that has them off asks.
+      // The mock holds no stream open, so it answers as a server with live
+      // updates off does: pages poll, and ask again after Retry-After.
       return route.fulfill({
         status: 503,
         headers: { ...headers, 'retry-after': '600' },

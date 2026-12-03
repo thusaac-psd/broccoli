@@ -27,7 +27,7 @@ import {
   entriesReducer,
   entryInProgress,
   type EntryResult,
-  isOutageRefusal,
+  isStaleViewRefusal,
   pollEntry,
   type PollResponse,
   pollTarget,
@@ -181,14 +181,15 @@ export function useSubmissions({
       .catch(() => {});
   });
 
-  // A submit or run refused because a plugin it needs is out means the
-  // page's view of what is open is stale (opened before a disable, say):
-  // the contest, the problem (its closure and closed languages) and the
-  // registries are read again, so the page closes submissions, with the
-  // plugin named, or shows them open.
-  const rereadOutage = useCallback(
+  // A submit or run refused because a plugin it needs is out, or because
+  // the contest is paused, means the page's view of what is open is stale
+  // (opened before a disable or a pause, say): the contest, the problem (its
+  // closure and closed languages) and the registries are read again, so the
+  // page shows the pause, closes submissions with the plugin named, or shows
+  // them open.
+  const rereadStaleView = useCallback(
     (err: unknown) => {
-      if (!isOutageRefusal(err)) return;
+      if (!isStaleViewRefusal(err)) return;
       if (contestId) {
         void queryClient.invalidateQueries({
           queryKey: contestQueryKey(contestId),
@@ -337,7 +338,7 @@ export function useSubmissions({
           placeholderEntries.forEach((placeholder) =>
             dispatch({ type: 'rejected', id: placeholder.id, error: err }),
           );
-          rereadOutage(err);
+          rereadStaleView(err);
           toast.error(errorMessage(err, t('toast.submission.error')));
         }
         return;
@@ -428,7 +429,7 @@ export function useSubmissions({
           return;
         }
         dispatch({ type: 'rejected', id: entryId, error: err });
-        rereadOutage(err);
+        rereadStaleView(err);
         toast.error(errorMessage(err, t('toast.submission.error')));
       }
     },
@@ -438,7 +439,7 @@ export function useSubmissions({
       errorMessage,
       problemId,
       queryClient,
-      rereadOutage,
+      rereadStaleView,
       sendIdempotent,
       t,
     ],
@@ -501,11 +502,11 @@ export function useSubmissions({
         toast.success(t('toast.submission.running'));
       } catch (err) {
         dispatch({ type: 'rejected', id: entryId, error: err });
-        rereadOutage(err);
+        rereadStaleView(err);
         toast.error(errorMessage(err, t('toast.submission.runError')));
       }
     },
-    [apiClient, contestId, errorMessage, problemId, rereadOutage, t],
+    [apiClient, contestId, errorMessage, problemId, rereadStaleView, t],
   );
 
   const submissionEntries = entries.filter((e) => !e.isRun);

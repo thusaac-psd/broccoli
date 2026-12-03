@@ -1,4 +1,5 @@
 import { useServerNow } from '@broccoli/web-sdk/api';
+import { contestCountdown } from '@broccoli/web-sdk/contest';
 import type { I18nContextValue } from '@broccoli/web-sdk/i18n';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { Timestamp } from '@broccoli/web-sdk/ui';
@@ -9,8 +10,8 @@ import { useContestInfo } from '@/features/contest/hooks/use-contest-info';
 
 // -- helpers ------------------------------------------------------------------
 
-function getTimeLeft(targetMs: number, now: number) {
-  const totalSecs = Math.floor(Math.max(0, targetMs - now) / 1000);
+function getTimeLeft(remainingMs: number) {
+  const totalSecs = Math.floor(Math.max(0, remainingMs) / 1000);
   return {
     days: Math.floor(totalSecs / 86400),
     hours: Math.floor((totalSecs % 86400) / 3600),
@@ -46,21 +47,17 @@ function useCountdownData(contestId: number) {
 
   if (!contest) return null;
 
-  const startMs = Date.parse(contest.start_time);
-  const endMs = Date.parse(contest.end_time);
-  // The server's phase; `useContestInfo` asks again once it is due to change.
-  const phase =
-    contest.phase === 'unactivated' || contest.phase === 'upcoming'
-      ? 'upcoming'
-      : contest.phase === 'running'
-        ? 'running'
-        : 'ended';
-
-  const tl = getTimeLeft(phase === 'upcoming' ? startMs : endMs, now);
-  const totalDuration = endMs - startMs;
-  const elapsed = Math.max(0, now - startMs);
+  // The server's phase, and its timeline with every pause; `useContestInfo`
+  // asks again once the phase is due to change.
+  const countdown = contestCountdown(contest, now);
+  const phase = countdown.kind;
+  const tl = getTimeLeft(
+    countdown.kind === 'ended' ? 0 : countdown.remainingMs,
+  );
   const progress =
-    phase === 'running' ? Math.min(100, (elapsed / totalDuration) * 100) : 0;
+    countdown.kind === 'running' || countdown.kind === 'paused'
+      ? countdown.progress * 100
+      : 0;
 
   return { contest, phase, tl, progress };
 }
@@ -83,7 +80,9 @@ export function ContestCountdown() {
       ? t('countdown.startsIn')
       : phase === 'running'
         ? t('countdown.endsIn')
-        : t('countdown.contestOver');
+        : phase === 'paused'
+          ? t('countdown.paused')
+          : t('countdown.contestOver');
 
   return (
     <div className="rounded-lg border p-6 space-y-5">
@@ -139,7 +138,7 @@ export function ContestCountdown() {
           </div>
 
           {/* Progress bar */}
-          {phase === 'running' && (
+          {(phase === 'running' || phase === 'paused') && (
             <div>
               <div className="w-full h-1 overflow-hidden rounded-full bg-foreground/5">
                 <div
@@ -170,7 +169,7 @@ export function ContestCountdown() {
           <span className="text-muted-foreground mr-1.5">
             {t('contest.countdown.end')}
           </span>
-          <Timestamp value={contest.end_time} />
+          <Timestamp value={contest.timeline.ends_at} />
         </div>
       </div>
     </div>
@@ -191,7 +190,11 @@ export function ContestCountdownMini() {
   const segments = countdownSegments(tl, t);
 
   const phaseLabel =
-    phase === 'upcoming' ? t('countdown.startsIn') : t('countdown.endsIn');
+    phase === 'upcoming'
+      ? t('countdown.startsIn')
+      : phase === 'paused'
+        ? t('countdown.paused')
+        : t('countdown.endsIn');
 
   return (
     <div className="flex items-center">

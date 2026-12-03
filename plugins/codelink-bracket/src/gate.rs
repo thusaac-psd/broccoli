@@ -310,8 +310,11 @@ mod tests {
         let queries = host.db.queries();
         assert_eq!(queries.len(), 1);
         assert!(
-            queries[0].sql.contains("c.end_time > clock_timestamp()"),
-            "an ended bracket must not hold the problem: {}",
+            queries[0].sql.contains(&format!(
+                "{} > FLOOR(EXTRACT(EPOCH FROM clock_timestamp()) * 1000)",
+                broccoli_server_sdk::contest::end_ms_sql("c", "clock_timestamp()")
+            )),
+            "a bracket past its end, moved by its pauses, must not hold the problem: {}",
             queries[0].sql
         );
 

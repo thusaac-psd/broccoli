@@ -653,6 +653,7 @@ mod tests {
             show_compile_output: true,
             show_participants_list: true,
             contest_type: None,
+            pauses: Default::default(),
             created_at: now,
             updated_at: now,
             deleted_at: None,

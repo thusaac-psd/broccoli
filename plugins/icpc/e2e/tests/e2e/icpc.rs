@@ -1708,6 +1708,267 @@ async fn a_frozen_board_freezes_every_row_the_viewers_own_too() {
     assert_eq!(row(&staff.body, bob_id)["solved"], 1, "{}", staff.text);
 }
 
+/// Sets the contest to run from `start` for `minutes` and pauses it over
+/// each `(from, until)` minute pair after `start` (`None`: still paused).
+async fn schedule_with_pauses(
+    app: &E2eTestApp,
+    contest_id: i32,
+    start: chrono::DateTime<Utc>,
+    minutes: i64,
+    pauses: &[(i64, Option<i64>)],
+) {
+    let mut row: contest::ActiveModel = contest::Entity::find_by_id(contest_id)
+        .one(&app.db)
+        .await
+        .expect("query contest")
+        .expect("contest exists")
+        .into();
+    row.start_time = Set(start);
+    row.end_time = Set(start + Duration::minutes(minutes));
+    row.activate_time = Set(Some(start - Duration::minutes(1)));
+    row.deactivate_time = Set(None);
+    row.update(&app.db).await.expect("schedule the contest");
+    for (from, until) in pauses {
+        server::entity::contest_pause::ActiveModel {
+            contest_id: Set(contest_id),
+            started_at: Set(start + Duration::minutes(*from)),
+            ended_at: Set(until.map(|u| start + Duration::minutes(u))),
+            paused_by: Set(None),
+            resumed_by: Set(None),
+            reason: Set("outage".into()),
+            ..Default::default()
+        }
+        .insert(&app.db)
+        .await
+        .expect("record the pause");
+    }
+}
+
+/// Now, to the whole second, so every instant a test derives from it is
+/// exact to the millisecond the host keeps pauses at.
+fn whole_second_now() -> chrono::DateTime<Utc> {
+    let now = Utc::now();
+    now - Duration::nanoseconds(i64::from(now.timestamp_subsec_nanos()))
+}
+
+fn standings_row<'a>(body: &'a Value, username: &str) -> &'a Value {
+    body["rows"]
+        .as_array()
+        .and_then(|rows| rows.iter().find(|row| row["username"] == username))
+        .unwrap_or_else(|| panic!("{username} has a row: {body}"))
+}
+
+/// A pause stops the contest clock: a solve after it counts the time to it
+/// with the pause taken out, so its time and penalty are those of a contest
+/// that never paused.
+#[tokio::test(flavor = "multi_thread")]
+async fn icpc_penalty_leaves_out_the_time_the_contest_was_paused() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let admin = app
+        .create_user_with_role("icpc_pause_admin", "password", "admin")
+        .await;
+    let contestant = app
+        .create_authenticated_user("icpc_pause_team", "password")
+        .await;
+    let problem_id = app.create_problem(&admin, "ICPC Pause Problem").await;
+    let contest_id = app
+        .create_typed_contest(&admin, "ICPC Pause Contest", "icpc", true, true)
+        .await;
+    app.add_problem_to_contest(contest_id, problem_id, &admin)
+        .await;
+    app.register_for_contest(contest_id, &contestant).await;
+    let user_id = user_id_by_username(&app, "icpc_pause_team").await;
+
+    // Paused from minute 10 to 40 and from minute 60 to 61 (wall).
+    let start = whole_second_now() - Duration::minutes(100);
+    schedule_with_pauses(
+        &app,
+        contest_id,
+        start,
+        300,
+        &[(10, Some(40)), (60, Some(61))],
+    )
+    .await;
+    // A wrong answer at minute 5, before any pause, and an accepted one at
+    // wall minute 70: contest minute 70 - 30 - 1 = 39.
+    let at = |m: i64| start + Duration::minutes(m);
+    seed_current_icpc_submission(
+        &app,
+        user_id,
+        problem_id,
+        contest_id,
+        Verdict::WrongAnswer,
+        at(5),
+        1,
+    )
+    .await;
+    seed_current_icpc_submission(
+        &app,
+        user_id,
+        problem_id,
+        contest_id,
+        Verdict::Accepted,
+        at(70),
+        1,
+    )
+    .await;
+
+    let standings_path = format!("/api/v1/p/icpc/api/plugins/icpc/contests/{contest_id}/standings");
+    let res = app.get_with_token(&standings_path, &admin).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let row = standings_row(&res.body, "icpc_pause_team");
+    assert_eq!(row["solved"], 1, "{}", res.text);
+    assert_eq!(row["problems"]["A"]["time"], 39, "{}", res.text);
+    assert_eq!(row["problems"]["A"]["attempts"], 1, "{}", res.text);
+    // 39 minutes plus one wrong answer at the default 20 minutes.
+    assert_eq!(row["penalty"], 59, "{}", res.text);
+}
+
+/// The freeze starts at a contest time, so a pause before it moves its wall
+/// start later, and one during it keeps the board frozen while the end moves.
+#[tokio::test(flavor = "multi_thread")]
+async fn icpc_freeze_follows_the_contest_clock_through_pauses() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let admin = app
+        .create_user_with_role("icpc_pfreeze_admin", "password", "admin")
+        .await;
+    let viewer = app
+        .create_authenticated_user("icpc_pfreeze_viewer", "password")
+        .await;
+    let team = app
+        .create_authenticated_user("icpc_pfreeze_team", "password")
+        .await;
+    let problem_a = app.create_problem(&admin, "ICPC PFreeze A").await;
+    let problem_b = app.create_problem(&admin, "ICPC PFreeze B").await;
+    let problem_c = app.create_problem(&admin, "ICPC PFreeze C").await;
+    let contest_id = app
+        .create_typed_contest(&admin, "ICPC PFreeze Contest", "icpc", true, true)
+        .await;
+    for (problem_id, label) in [(problem_a, "A"), (problem_b, "B"), (problem_c, "C")] {
+        app.add_problem_to_contest_with_label(contest_id, problem_id, label, &admin)
+            .await;
+    }
+    app.register_for_contest(contest_id, &viewer).await;
+    app.register_for_contest(contest_id, &team).await;
+    let config_path = format!("/api/v1/contests/{contest_id}/config/icpc/contest");
+    let put = app
+        .put_with_token(
+            &config_path,
+            &json!({"config": {"public_standings": true, "freeze_minutes": 60}}),
+            &admin,
+        )
+        .await;
+    assert_eq!(put.status, 200, "{}", put.text);
+    app.set_enablement(&config_path, Some(true), &admin).await;
+
+    // 300 minutes, freeze from contest minute 240. Paused from wall minute
+    // 100 to 130 (before the freeze) and from 280 to 290 (during it). Now is
+    // wall minute 300, contest minute 260: frozen, with 40 minutes left.
+    let now = whole_second_now();
+    let start = now - Duration::minutes(300);
+    schedule_with_pauses(
+        &app,
+        contest_id,
+        start,
+        300,
+        &[(100, Some(130)), (280, Some(290))],
+    )
+    .await;
+    let at = |m: i64| start + Duration::minutes(m);
+    let team_id = user_id_by_username(&app, "icpc_pfreeze_team").await;
+    // Wall minute 260 is contest minute 230: before the freeze, so it shows,
+    // though a clock without the pause would freeze it.
+    seed_current_icpc_submission(
+        &app,
+        team_id,
+        problem_a,
+        contest_id,
+        Verdict::Accepted,
+        at(260),
+        1,
+    )
+    .await;
+    // Wall minute 275 is contest minute 245: frozen.
+    seed_current_icpc_submission(
+        &app,
+        team_id,
+        problem_b,
+        contest_id,
+        Verdict::Accepted,
+        at(275),
+        1,
+    )
+    .await;
+    // Wall minute 295 is contest minute 255, after the pause in the freeze:
+    // frozen.
+    seed_current_icpc_submission(
+        &app,
+        team_id,
+        problem_c,
+        contest_id,
+        Verdict::Accepted,
+        at(295),
+        1,
+    )
+    .await;
+
+    let standings_path = format!("/api/v1/p/icpc/api/plugins/icpc/contests/{contest_id}/standings");
+    let res = app.get_with_token(&standings_path, &viewer).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(res.body["phase"], "during", "{}", res.text);
+    assert_eq!(res.body["frozen"], true, "{}", res.text);
+    let row = standings_row(&res.body, "icpc_pfreeze_team");
+    assert_eq!(row["solved"], 1, "{}", res.text);
+    assert_eq!(row["problems"]["A"]["time"], 230, "{}", res.text);
+    assert_eq!(row["problems"]["B"]["pending"], 1, "{}", res.text);
+    assert_eq!(row["problems"]["C"]["pending"], 1, "{}", res.text);
+
+    // The organizer's live board says when contestants' froze: contest
+    // minute 240, wall minute 270.
+    let res = app.get_with_token(&standings_path, &admin).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(
+        res.body["contestants_frozen_since_ms"],
+        at(270).timestamp_millis(),
+        "{}",
+        res.text
+    );
+    let row = standings_row(&res.body, "icpc_pfreeze_team");
+    assert_eq!(row["solved"], 3, "{}", res.text);
+    assert_eq!(row["problems"]["C"]["time"], 255, "{}", res.text);
+
+    // A frozen peer submission stays hidden on the generic submission reads.
+    let frozen = submission::Entity::find()
+        .filter(submission::Column::ContestId.eq(contest_id))
+        .filter(submission::Column::ProblemId.eq(problem_b))
+        .one(&app.db)
+        .await
+        .unwrap()
+        .unwrap();
+    let peer = app
+        .get_with_token(&format!("/api/v1/submissions/{}", frozen.id), &viewer)
+        .await;
+    assert_eq!(peer.status, 200, "{}", peer.text);
+    assert_eq!(
+        peer.body["withheld"],
+        json!({"reason": "hidden"}),
+        "{}",
+        peer.text
+    );
+    let live = submission::Entity::find()
+        .filter(submission::Column::ContestId.eq(contest_id))
+        .filter(submission::Column::ProblemId.eq(problem_a))
+        .one(&app.db)
+        .await
+        .unwrap()
+        .unwrap();
+    let peer = app
+        .get_with_token(&format!("/api/v1/submissions/{}", live.id), &viewer)
+        .await;
+    assert_eq!(peer.status, 200, "{}", peer.text);
+    assert!(peer.body["withheld"].is_null(), "{}", peer.text);
+}
+
 // A public board is served a page at a time: the board is ranked whole, a
 // search keeps its ranks, and the viewer's own row comes with any page.
 #[tokio::test(flavor = "multi_thread")]

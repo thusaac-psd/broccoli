@@ -79,9 +79,52 @@ pub struct ContestResponse {
     /// Where the contest is now, on the server's clock. Clients render this
     /// rather than comparing the timeline with their own clock.
     pub phase: ContestPhase,
+    /// The contest's clock with its pauses: when it ends and whether it is
+    /// paused. Countdowns read this, never `end_time`.
+    pub timeline: ContestTimeline,
     /// Set while the plugin that provides the contest's type cannot serve it:
     /// submissions are refused and its results are unavailable.
     pub plugin_outage: Option<crate::visibility::PluginOutage>,
+}
+
+/// A contest's clock, with its pauses taken into account
+/// (`broccoli_types::ContestClock`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct ContestTimeline {
+    /// When the contest ends unless it is paused again: `end_time` moved by
+    /// every finished pause. While it is paused, its end moves with the
+    /// pause, and the contest time left is `ends_at - paused_since`.
+    #[schema(example = "2025-10-01T17:20:00Z")]
+    pub ends_at: DateTime<Utc>,
+    /// Since when the contest is paused, while it is.
+    #[schema(example = json!(null))]
+    pub paused_since: Option<DateTime<Utc>>,
+}
+
+/// One pause of a contest, with who paused and resumed it and why: the
+/// record organizers read.
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct ContestPauseResponse {
+    #[schema(example = 3)]
+    pub id: i64,
+    #[schema(example = "2025-10-01T15:10:00Z")]
+    pub started_at: DateTime<Utc>,
+    /// `None` while the pause goes on.
+    #[schema(example = "2025-10-01T15:30:00Z")]
+    pub ended_at: Option<DateTime<Utc>>,
+    pub paused_by: Option<i32>,
+    pub resumed_by: Option<i32>,
+    #[schema(example = "Judging outage")]
+    pub reason: String,
+}
+
+/// A pause request.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct PauseContestRequest {
+    /// Why the contest is paused, kept with the pause. Optional.
+    #[serde(default)]
+    #[schema(example = "Judging outage")]
+    pub reason: String,
 }
 
 /// One contest in a contest list.

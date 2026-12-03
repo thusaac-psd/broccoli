@@ -45,13 +45,20 @@ pub fn run(args: InfoArgs) -> anyhow::Result<()> {
     println!();
     println!("  Status: {}", style(phase_label(contest.phase)).bold());
     println!("  Start:  {}", local_time(&contest.start_time));
-    println!("  End:    {}", local_time(&contest.end_time));
+    println!("  End:    {}", local_time(&contest.timeline.ends_at));
 
     // Counted on the server's clock; without one, the times above stand.
     if let Some(now) = client.clock().now() {
-        let countdown = match Countdown::at(contest.start_time, contest.end_time, now) {
+        let timeline = &contest.timeline;
+        let countdown = match Countdown::at(
+            contest.start_time,
+            timeline.ends_at,
+            timeline.paused_since,
+            now,
+        ) {
             Countdown::StartsIn(span) => Some(format!("starts in {}", span_minutes(span))),
             Countdown::EndsIn(span) => Some(format!("{} remaining", span_minutes(span))),
+            Countdown::Paused(span) => Some(format!("paused, {} remaining", span_minutes(span))),
             Countdown::Ended => None,
         };
         if let Some(countdown) = countdown {

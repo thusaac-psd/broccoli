@@ -272,6 +272,15 @@ impl Window {
             to: end + margin,
         }
     }
+
+    /// [`Window::around`] the contest from its start to its end as of `now`,
+    /// moved by its pauses.
+    pub fn of_contest(contest: &crate::entity::contest::Model, now: DateTime<Utc>) -> Self {
+        Self::around(
+            contest.start_time,
+            crate::utils::contest::ends_at(contest, now),
+        )
+    }
 }
 
 /// One thing a timeline shows: an account event, a submission or a question,

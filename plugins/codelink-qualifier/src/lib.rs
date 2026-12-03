@@ -12,10 +12,15 @@ mod plugin {
     #[plugin_fn]
     pub fn init() -> FnResult<String> {
         let host = Host::new();
-        host.registry.register_contest_type(
+        // Submission times and the window are on the contest clock.
+        host.registry.register_contest_type_with_options(
             "codelink-qualifier",
             "handle_codelink_submission",
             "handle_codelink_code_run",
+            broccoli_server_sdk::ContestTypeOptions {
+                follows_contest_clock: true,
+                ..Default::default()
+            },
         )?;
         Ok("ok".into())
     }

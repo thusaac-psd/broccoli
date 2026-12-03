@@ -133,8 +133,6 @@ pub struct Problem {
 pub struct BoardContest {
     pub id: i32,
     pub title: String,
-    pub start_time: f64,
-    pub end_time: f64,
     pub now: f64,
 }
 
@@ -605,12 +603,10 @@ pub fn assemble(
         contest: BoardContest {
             id: contest.id,
             title: contest.title.clone(),
-            start_time: contest.start_time,
-            end_time: contest.end_time,
-            now: contest.now,
+            now: contest.now(),
         },
-        hold_from: (settings.hold_last_minutes > 0)
-            .then(|| contest.end_time - f64::from(settings.hold_last_minutes) * 60.0),
+        hold_from: board::hold_opens_ms(&contest.time, settings.hold_last_minutes)
+            .map(|ms| ms as f64 / 1000.0),
         settings,
         problems,
         rooms,
@@ -631,7 +627,7 @@ pub fn handle_board(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
     let counts = board::counts(
         host,
         contest.id,
-        cfg.hold_last_minutes,
+        contest.window(cfg.hold_last_minutes),
         me,
         filter.room.as_deref(),
     )?;
@@ -655,11 +651,11 @@ pub fn handle_board(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
 fn snapshot(
     host: &Host,
     contest: &ContestRow,
-    hold_minutes: i32,
+    window: board::Window,
     scope: board::Scope,
     in_hand: bool,
 ) -> Result<Snapshot, ApiError> {
-    let rows = board::balloons(host, contest.id, hold_minutes, scope)?;
+    let rows = board::balloons(host, contest.id, window, scope)?;
     let users = Snapshot::users(&rows);
     let teams = board::teams(host, contest.id, &users)?;
     let hand = if in_hand {
@@ -691,7 +687,13 @@ pub fn handle_teams(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
         TeamView::Queue => board::Scope::Waiting,
         TeamView::Mine => board::Scope::ClaimedBy(me),
     };
-    let snap = snapshot(host, &contest, cfg.hold_last_minutes, scope, true)?;
+    let snap = snapshot(
+        host,
+        &contest,
+        contest.window(cfg.hold_last_minutes),
+        scope,
+        true,
+    )?;
     ok(team_page(
         &snap,
         view,
@@ -717,7 +719,13 @@ pub fn handle_lines(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
         LineView::Fetch => board::Scope::Revoked,
         LineView::Delivered => board::Scope::Delivered,
     };
-    let snap = snapshot(host, &contest, cfg.hold_last_minutes, scope, false)?;
+    let snap = snapshot(
+        host,
+        &contest,
+        contest.window(cfg.hold_last_minutes),
+        scope,
+        false,
+    )?;
     ok(line_page(
         &snap,
         view,
@@ -749,7 +757,7 @@ pub fn handle_summary(
             mine: 0,
         });
     }
-    let counts = board::summary(host, contest.id, cfg.hold_last_minutes, me)?;
+    let counts = board::summary(host, contest.id, contest.window(cfg.hold_last_minutes), me)?;
     ok(Summary {
         enabled: true,
         waiting: counts.waiting,
@@ -808,7 +816,14 @@ fn handle_move(
         )
         .into());
     }
-    let outcomes = board::apply(host, contest.id, cfg.hold_last_minutes, me, mv, &items)?;
+    let outcomes = board::apply(
+        host,
+        contest.id,
+        contest.window(cfg.hold_last_minutes),
+        me,
+        mv,
+        &items,
+    )?;
     ok(serde_json::json!({ "items": outcomes }))
 }
 
@@ -905,6 +920,8 @@ pub fn handle_set_colors(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use broccoli_server_sdk::contest::ContestTime;
+    use broccoli_server_sdk::types::{ContestClock, ContestPause};
 
     fn row(user_id: i32, problem_id: i32) -> BalloonRow {
         BalloonRow {
@@ -935,9 +952,10 @@ mod tests {
         ContestRow {
             id: 1,
             title: "Regional".into(),
-            start_time: 0.0,
-            end_time: 1000.0,
-            now: 500.0,
+            time: ContestTime {
+                clock: ContestClock::new(0, 1_000_000, Vec::new()),
+                now_ms: 500_000,
+            },
         }
     }
 
@@ -1310,6 +1328,48 @@ mod tests {
         assert_eq!(b.hold_from, Some(700.0));
         assert_eq!(b.counts, Counts::default());
         assert!(b.rooms.is_empty());
+    }
+
+    #[test]
+    fn a_pause_moves_the_hold_window_and_the_end_with_the_contest() {
+        let mut paused = contest();
+        paused.time.clock = ContestClock::new(
+            0,
+            1_000_000,
+            vec![ContestPause {
+                started_ms: 200_000,
+                ended_ms: Some(300_000),
+            }],
+        );
+        let held = Settings {
+            enabled: true,
+            hold_last_minutes: 5,
+        };
+        let b = assemble(&paused, held, Vec::new(), &[], board::Roster::default(), 9);
+        assert_eq!(
+            b.hold_from,
+            Some(800.0),
+            "the last five minutes of contest time"
+        );
+
+        let w = paused.window(5);
+        assert_eq!(w.from_ms, 0);
+        assert_eq!(w.until_ms, 1_100_000);
+        assert_eq!(w.hold_from_ms, Some(800_000));
+
+        paused.time.now_ms = 1_050_000;
+        assert_eq!(
+            paused.window(5).hold_from_ms,
+            Some(800_000),
+            "past the scheduled end, the paused contest still runs"
+        );
+        paused.time.now_ms = 1_100_000;
+        assert_eq!(
+            paused.window(5).hold_from_ms,
+            None,
+            "nothing is held once it ends"
+        );
+        assert_eq!(paused.window(0).hold_from_ms, None);
     }
 
     #[test]
