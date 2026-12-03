@@ -554,19 +554,28 @@ impl SandboxManager for IsolateSandboxManager {
         };
         let effective_opts = adjusted_opts.as_ref().unwrap_or(run_options);
 
+        // Whether the box holds the program as a runnable file, read before
+        // the program first runs: isolate gives the box to the box's uid for
+        // the run, so a program can delete or chmod its own file, and only
+        // what the platform staged decides whose a repeated exec failure is.
+        let staged_runnable = self.program_is_runnable(&box_key, &argv[0]).await;
+
         // A transient exec failure gets three more runs, the waits doubling
         // from 25 ms, about 175 ms in all. Each retry is a whole isolate run,
         // and past them EAGAIN still has the probe and the SystemError retry.
         // The mock retries a busy spawn longer, about 630 ms
         // (`BUSY_SPAWN_RETRIES` in `mock.rs`), since its retry is one spawn
-        // and it has nothing after it.
+        // and it has nothing after it. A lasting exec failure gets one more
+        // run and a passed probe one more, so a step runs at most six times.
         const MAX_TRANSIENT_RETRIES: usize = 3;
+        let mut attempt = 0;
         let mut lasting_seen = false;
-        for attempt in 0..=MAX_TRANSIENT_RETRIES {
+        let mut probe_passed = false;
+        loop {
             let result = self
                 .execute_once(box_id, argv.clone(), effective_opts, stop.clone())
                 .await;
-            match result {
+            let mut exec = match result {
                 // Retryable isolate setup error: under concurrent judging a
                 // box's input file can momentarily carry restrictive perms
                 // (shared cache inode being re-chmodded by another op), making
@@ -584,127 +593,120 @@ impl SandboxManager for IsolateSandboxManager {
                         "Transient isolate setup failure (EACCES), retrying after backoff",
                     );
                     tokio::time::sleep(std::time::Duration::from_millis(backoff_ms)).await;
+                    attempt += 1;
                     continue;
                 }
                 Err(e) => return Err(e),
-                Ok(mut exec) => {
-                    let own_cpu = (exec.time_used - offset).max(0.0);
-                    if let Some(failure) = failed_exec(&exec, &argv[0], own_cpu) {
-                        if failure == ExecFailure::Lasting {
-                            // Every box holds its own copy of the program, so
-                            // the platform has no lasting reason to fail its
-                            // exec: run it once more, and an exec that fails
-                            // again is the program's own doing, its exit
-                            // status 127 a runtime error, never judged again.
-                            if lasting_seen {
-                                // Unless the box does not hold the program as a
-                                // runnable file: then the platform staged it
-                                // wrong, and the step is the sandbox's failure.
-                                if self.program_is_runnable(&box_key, &argv[0]).await {
-                                    return Ok(exec);
-                                }
-                                exec.sandbox_status = SandboxStatus::InternalError;
-                                exec.status = "XX".to_string();
-                                exec.message =
-                                    format!("the sandbox holds no runnable program at {}", argv[0]);
-                                return Ok(exec);
-                            }
-                            lasting_seen = true;
-                            tracing::warn!(
-                                box_id = %box_id,
-                                stderr_preview = %exec.stderr.chars().take(120).collect::<String>(),
-                                "isolate could not exec the step's program; running it once more",
-                            );
-                            continue;
-                        }
-                        if attempt < MAX_TRANSIENT_RETRIES {
-                            let backoff_ms = 25u64 << attempt;
-                            tracing::warn!(
-                                box_id = %box_id,
-                                attempt = attempt + 1,
-                                backoff_ms,
-                                stderr_preview =
-                                    %exec.stderr.chars().take(120).collect::<String>(),
-                                "Transient exec failure (EAGAIN or ETXTBSY), retrying after backoff",
-                            );
-                            tokio::time::sleep(std::time::Duration::from_millis(backoff_ms)).await;
-                            continue;
-                        }
-                        // A binary stays busy only while a forked child holds
-                        // the writer it inherited, a moment: busy on every
-                        // attempt is the program printing the line itself.
-                        if !exec.stderr.contains("Resource temporarily unavailable") {
-                            return Ok(exec);
-                        }
-                        // A program can print the EAGAIN line within a
-                        // millisecond too. A trusted program run in the same
-                        // box, under the same limits, tells the two apart: if
-                        // it runs, the host has headroom and the line was the
-                        // program's own, so its exit status stands.
-                        if self.probe_runs(box_id, &box_key, effective_opts).await {
-                            return Ok(exec);
-                        }
-                        // Retries exhausted but the guest still cannot exec: the
-                        // host is momentarily out of PID/thread headroom (execve
-                        // EAGAIN, exit 127). That is a worker-saturation fault,
-                        // never the contestant's program, so tag it as an internal
-                        // sandbox error. The evaluator maps InternalError to a
-                        // retryable SystemError (bounded by max_system_error_retries,
-                        // self-healing) instead of a terminal RuntimeError that
-                        // permanently blames correct code. In-sandbox backoff cannot
-                        // outlast sustained saturation; a SystemError requeue re-runs
-                        // the submission later, once pressure eases. Mirrors the
-                        // redirect-vanished `infra_failure` path below.
-                        tracing::warn!(
-                            box_id = %box_id,
-                            max_retries = MAX_TRANSIENT_RETRIES,
-                            stderr_preview = %exec.stderr.chars().take(120).collect::<String>(),
-                            "Exec failure (EAGAIN) persisted past retries; tagging as internal \
-                             sandbox error for SystemError retry",
-                        );
-                        let recurring =
-                            self.exec_eagain.lock().ok().and_then(|mut log| {
-                                log.record(&box_key, std::time::Instant::now())
-                            });
-                        if let Some(steps) = recurring {
-                            tracing::warn!(
-                                box_id = %box_key,
-                                steps,
-                                window_secs = EXEC_EAGAIN_WINDOW.as_secs(),
-                                "isolate box {box_key} keeps failing to exec with EAGAIN: its \
-                                 uid (first_uid + {box_key}) likely runs processes outside this \
-                                 worker, from another worker container or an isolate test on \
-                                 this host using the same box ids. Point every worker container \
-                                 on the host at one shared box_id_lock_dir \
-                                 (BROCCOLI__WORKER__BOX_ID_LOCK_DIR)",
-                            );
-                        }
-                        exec.sandbox_status = SandboxStatus::InternalError;
-                        exec.status = "XX".to_string();
-                        exec.message = format!(
-                            "guest exec failed with EAGAIN after {MAX_TRANSIENT_RETRIES} retries \
-                             (worker saturated; internal error)"
-                        );
-                        return Ok(exec);
-                    }
-                    // With `--cg`, `exec.time_used` is the box cgroup's cumulative
-                    // CPU since --init: persist it as the new prior, then report
-                    // only this step's own delta (`cumulative - offset`). Without
-                    // cgroups the value is already this run's own per-`--run` CPU
-                    // and `offset` is zero, so it is reported unchanged and nothing
-                    // is persisted (the map holds no meaningful cumulative there).
-                    let cumulative = exec.time_used;
-                    if self.enable_cgroups
-                        && let Ok(mut m) = self.box_cpu_secs.lock()
-                    {
-                        m.insert(box_key.clone(), cumulative.max(prior_cpu));
-                    }
-                    exec.time_used = (cumulative - offset).max(0.0);
-                    return Ok(exec);
+                Ok(exec) => exec,
+            };
+            let own_cpu = (exec.time_used - offset).max(0.0);
+            let Some(failure) = failed_exec(&exec, &argv[0], own_cpu) else {
+                return Ok(self.settle_cpu(&box_key, offset, exec));
+            };
+            if failure == ExecFailure::Lasting {
+                // Every box holds its own copy of the program, so the
+                // platform has no lasting reason to fail its exec: run it
+                // once more, and an exec that fails again is the program's
+                // own doing, its exit status 127 a runtime error, never
+                // judged again.
+                if !lasting_seen {
+                    lasting_seen = true;
+                    tracing::warn!(
+                        box_id = %box_id,
+                        stderr_preview = %exec.stderr.chars().take(120).collect::<String>(),
+                        "isolate could not exec the step's program; running it once more",
+                    );
+                    continue;
                 }
+                // Unless the box did not hold the program as a runnable file
+                // before it ran: then the platform staged it wrong, and the
+                // step is the sandbox's failure.
+                if !staged_runnable {
+                    exec.sandbox_status = SandboxStatus::InternalError;
+                    exec.status = "XX".to_string();
+                    exec.message = format!("the sandbox holds no runnable program at {}", argv[0]);
+                }
+                return Ok(self.settle_cpu(&box_key, offset, exec));
             }
+            if attempt < MAX_TRANSIENT_RETRIES {
+                let backoff_ms = 25u64 << attempt;
+                tracing::warn!(
+                    box_id = %box_id,
+                    attempt = attempt + 1,
+                    backoff_ms,
+                    stderr_preview = %exec.stderr.chars().take(120).collect::<String>(),
+                    "Transient exec failure (EAGAIN or ETXTBSY), retrying after backoff",
+                );
+                tokio::time::sleep(std::time::Duration::from_millis(backoff_ms)).await;
+                attempt += 1;
+                continue;
+            }
+            // A binary stays busy only while a forked child holds the writer
+            // it inherited, a moment: busy on every attempt is the program
+            // printing the line itself. An EAGAIN on the run after a passed
+            // probe is the program's own line too.
+            if !exec.stderr.contains("Resource temporarily unavailable") || probe_passed {
+                return Ok(self.settle_cpu(&box_key, offset, exec));
+            }
+            // A program can print the EAGAIN line within a millisecond too. A
+            // trusted program run in the same box, under the same limits,
+            // tells the two apart: if it runs, the host has headroom. The
+            // saturation can end between the program's last run and the
+            // probe, so the program runs once more rather than its exit
+            // standing: an honest program now runs, and a program printing
+            // the line itself prints it again.
+            if self.probe_runs(box_id, &box_key, effective_opts).await {
+                probe_passed = true;
+                tracing::warn!(
+                    box_id = %box_id,
+                    "Exec failure (EAGAIN) persisted past retries but the probe ran; \
+                     running the program once more",
+                );
+                continue;
+            }
+            // Retries exhausted but the guest still cannot exec: the host is
+            // momentarily out of PID/thread headroom (execve EAGAIN, exit
+            // 127). That is a worker-saturation fault, never the contestant's
+            // program, so tag it as an internal sandbox error. The evaluator
+            // maps InternalError to a retryable SystemError (bounded by
+            // max_system_error_retries, self-healing) instead of a terminal
+            // RuntimeError that permanently blames correct code. In-sandbox
+            // backoff cannot outlast sustained saturation; a SystemError
+            // requeue re-runs the submission later, once pressure eases.
+            // Mirrors the redirect-vanished `infra_failure` path below.
+            tracing::warn!(
+                box_id = %box_id,
+                max_retries = MAX_TRANSIENT_RETRIES,
+                stderr_preview = %exec.stderr.chars().take(120).collect::<String>(),
+                "Exec failure (EAGAIN) persisted past retries; tagging as internal \
+                 sandbox error for SystemError retry",
+            );
+            let recurring = self
+                .exec_eagain
+                .lock()
+                .ok()
+                .and_then(|mut log| log.record(&box_key, std::time::Instant::now()));
+            if let Some(steps) = recurring {
+                tracing::warn!(
+                    box_id = %box_key,
+                    steps,
+                    window_secs = EXEC_EAGAIN_WINDOW.as_secs(),
+                    "isolate box {box_key} keeps failing to exec with EAGAIN: its \
+                     uid (first_uid + {box_key}) likely runs processes outside this \
+                     worker, from another worker container or an isolate test on \
+                     this host using the same box ids. Point every worker container \
+                     on the host at one shared box_id_lock_dir \
+                     (BROCCOLI__WORKER__BOX_ID_LOCK_DIR)",
+                );
+            }
+            exec.sandbox_status = SandboxStatus::InternalError;
+            exec.status = "XX".to_string();
+            exec.message = format!(
+                "guest exec failed with EAGAIN after {MAX_TRANSIENT_RETRIES} retries \
+                 (worker saturated; internal error)"
+            );
+            return Ok(self.settle_cpu(&box_key, offset, exec));
         }
-        unreachable!("retry loop exits via return")
     }
 }
 
@@ -911,6 +913,23 @@ fn is_runnable_program(box_dir: &Path, program: &str) -> bool {
 }
 
 impl IsolateSandboxManager {
+    /// Reports only the step's own CPU. With `--cg`, `exec.time_used` is the
+    /// box cgroup's cumulative CPU since `--init`: it becomes the box's new
+    /// prior, and the step reports `cumulative - offset`. Without cgroups the
+    /// value is already this run's own CPU and `offset` is zero, so it is
+    /// reported unchanged and nothing is kept.
+    fn settle_cpu(&self, box_key: &str, offset: f64, mut exec: ExecutionResult) -> ExecutionResult {
+        let cumulative = exec.time_used;
+        if self.enable_cgroups
+            && let Ok(mut m) = self.box_cpu_secs.lock()
+        {
+            let prior = m.get(box_key).copied().unwrap_or(0.0);
+            m.insert(box_key.to_string(), cumulative.max(prior));
+        }
+        exec.time_used = (cumulative - offset).max(0.0);
+        exec
+    }
+
     /// Whether the box `box_key` holds `program` as a runnable file.
     async fn program_is_runnable(&self, box_key: &str, program: &str) -> bool {
         let Some(box_dir) = self.sandboxes.read().await.get(box_key).cloned() else {
@@ -1354,18 +1373,38 @@ mod tests {
         );
     }
 
+    /// Writes an `isolate` stand-in script to `path`, executable. The file
+    /// is written by a child shell, never by this process: a test forking
+    /// on another thread while this process held the script open for
+    /// writing would hand its child that fd, and the kernel refuses to exec
+    /// a file open for writing (ETXTBSY) until the child execs.
+    fn install_stand_in(path: &Path, script: &str) -> String {
+        use std::io::Write;
+        let mut child = std::process::Command::new("/bin/sh")
+            .arg("-c")
+            .arg("cat > \"$1\" && chmod 755 \"$1\"")
+            .arg("sh")
+            .arg(path)
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(script.as_bytes())
+            .unwrap();
+        assert!(child.wait().unwrap().success(), "the stand-in is written");
+        path.to_string_lossy().into_owned()
+    }
+
     /// An `isolate` stand-in: `--cleanup` succeeds, and `--run` runs `run`
     /// as a shell script.
     fn fake_isolate(dir: &Path, run: &str) -> String {
-        use std::os::unix::fs::PermissionsExt;
-        let path = dir.join("isolate");
-        std::fs::write(
-            &path,
-            format!("#!/bin/sh\ncase \"$*\" in *--cleanup*) exit 0;; esac\n{run}\n"),
+        install_stand_in(
+            &dir.join("isolate"),
+            &format!("#!/bin/sh\ncase \"$*\" in *--cleanup*) exit 0;; esac\n{run}\n"),
         )
-        .unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        path.to_string_lossy().into_owned()
     }
 
     fn stop_after(delay: std::time::Duration) -> Stop {
@@ -1565,12 +1604,10 @@ mod tests {
     /// `cpu` seconds of CPU, then runs it. It counts its runs in
     /// `<dir>/runs`.
     fn exec_failing_isolate(dir: &Path, failing: u32, errno: &str, cpu: &str) -> String {
-        use std::os::unix::fs::PermissionsExt;
         let d = dir.display();
-        let path = dir.join("isolate");
-        std::fs::write(
-            &path,
-            format!(
+        install_stand_in(
+            &dir.join("isolate"),
+            &format!(
                 r#"#!/bin/sh
 for a in "$@"; do case "$a" in --meta=*) meta="${{a#--meta=}}";; esac; done
 case "$*" in
@@ -1590,9 +1627,6 @@ exit 0
 "#
             ),
         )
-        .unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        path.to_string_lossy().into_owned()
     }
 
     async fn run_once(dir: &Path, isolate: String) -> (ExecutionResult, u32) {
@@ -1671,39 +1705,62 @@ exit 0
         );
     }
 
-    /// An `isolate` stand-in whose program `./main` always reports a failed
-    /// exec with `errno` at once, and whose trusted probe `/bin/true` runs
-    /// when `probe_runs`, else fails to exec with EAGAIN too. It counts the
-    /// program's runs in `<dir>/runs` and the probe's in `<dir>/probes`.
-    fn probing_isolate(dir: &Path, errno: &str, probe_runs: bool) -> String {
-        use std::os::unix::fs::PermissionsExt;
+    /// What [`scripted_isolate`]'s program does on a run: fail to exec with
+    /// `errno`, the way isolate reports it.
+    fn exec_fails(errno: &str) -> String {
+        format!(
+            "echo 'execve(\"./main\"): {errno}' >&2; printf 'time:0.001\\ntime-wall:0.001\\nmax-rss:1200\\nexitcode:127\\nstatus:RE\\nmessage:Exited with error status 127\\n' > \"$meta\"; exit 1"
+        )
+    }
+
+    /// What [`scripted_isolate`]'s program or probe does on a run: run.
+    const RUNS: &str = "printf 'time:0.000\\ntime-wall:0.001\\nexitcode:0\\n' > \"$meta\"; exit 0";
+
+    /// An `isolate` stand-in whose program `./main` runs `program`, a shell
+    /// snippet that sees its run's number, from 1, as `$n` and the box
+    /// directory as `$box`, and whose trusted probe `/bin/true` runs
+    /// `probe`. It counts the program's runs in `<dir>/runs` and the
+    /// probe's in `<dir>/probes`.
+    fn scripted_isolate(dir: &Path, program: &str, probe: &str) -> String {
         let d = dir.display();
-        let path = dir.join("isolate");
-        let probe = if probe_runs {
-            "printf 'time:0.000\\ntime-wall:0.001\\nexitcode:0\\n' > \"$meta\"; exit 0".to_string()
-        } else {
-            "echo 'execve(\"/bin/true\"): Resource temporarily unavailable' >&2; printf 'time:0.000\\ntime-wall:0.001\\nexitcode:127\\nstatus:RE\\nmessage:Exited with error status 127\\n' > \"$meta\"; exit 1".to_string()
-        };
-        std::fs::write(
-            &path,
-            format!(
+        install_stand_in(
+            &dir.join("isolate"),
+            &format!(
                 r#"#!/bin/sh
 for a in "$@"; do case "$a" in --meta=*) meta="${{a#--meta=}}";; esac; done
+box={d}/box
 case "$*" in
   *--init*) mkdir -p {d}/box; echo {d}; exit 0;;
   *--cleanup*) exit 0;;
   *"-- /bin/true") echo x >> {d}/probes; {probe};;
 esac
 echo x >> {d}/runs
-echo 'execve("./main"): {errno}' >&2
-printf 'time:0.001\ntime-wall:0.001\nmax-rss:1200\nexitcode:127\nstatus:RE\nmessage:Exited with error status 127\n' > "$meta"
-exit 1
+n=$(wc -l < {d}/runs)
+{program}
 "#
             ),
         )
-        .unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        path.to_string_lossy().into_owned()
+    }
+
+    /// An `isolate` stand-in whose program always fails to exec with
+    /// `errno`, and whose probe runs when `probe_runs`, else fails to exec
+    /// with EAGAIN too.
+    fn probing_isolate(dir: &Path, errno: &str, probe_runs: bool) -> String {
+        let probe = if probe_runs {
+            RUNS.to_string()
+        } else {
+            exec_fails("Resource temporarily unavailable")
+        };
+        scripted_isolate(dir, &exec_fails(errno), &probe)
+    }
+
+    /// A box at `<dir>/box` that holds a runnable `main`.
+    fn box_with_a_runnable_main(dir: &Path) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::create_dir_all(dir.join("box")).unwrap();
+        let main = dir.join("box/main");
+        std::fs::write(&main, b"\x7fELF\x02\x01\x01").unwrap();
+        std::fs::set_permissions(&main, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
 
     async fn run_main(dir: &Path, isolate: String) -> (ExecutionResult, usize, usize) {
@@ -1728,14 +1785,14 @@ exit 1
 
     /// A program can print the EAGAIN line within a millisecond. When every
     /// attempt fails so, a trusted program run in the same box tells the
-    /// host's saturation from the program's own line: it runs, so the exit
-    /// status stands.
+    /// host's saturation from the program's own line: it runs, the program
+    /// runs once more and prints the line again, so its exit status stands.
     #[tokio::test]
     async fn an_eagain_the_box_does_not_share_is_the_programs_exit() {
         let dir = tempfile::tempdir().unwrap();
         let isolate = probing_isolate(dir.path(), "Resource temporarily unavailable", true);
         let (result, runs, probes) = run_main(dir.path(), isolate).await;
-        assert_eq!((runs, probes), (4, 1));
+        assert_eq!((runs, probes), (5, 1));
         assert_eq!(
             result.sandbox_status,
             SandboxStatus::NonZeroExit,
@@ -1778,12 +1835,8 @@ exit 1
     /// program's own exit.
     #[tokio::test]
     async fn a_repeated_exec_failure_of_a_runnable_program_in_the_box_is_the_programs() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(dir.path().join("box")).unwrap();
-        let main = dir.path().join("box/main");
-        std::fs::write(&main, b"\x7fELF\x02\x01\x01").unwrap();
-        std::fs::set_permissions(&main, std::fs::Permissions::from_mode(0o755)).unwrap();
+        box_with_a_runnable_main(dir.path());
         let isolate = probing_isolate(dir.path(), "Permission denied", true);
         let (result, runs, _) = run_main(dir.path(), isolate).await;
         assert_eq!(runs, 2);
@@ -1792,6 +1845,68 @@ exit 1
             SandboxStatus::NonZeroExit,
             "{result:?}"
         );
+    }
+
+    /// isolate gives the box to the box's uid for the run, so a program can
+    /// delete its own file, print the line isolate prints for a missing
+    /// program and exit 127. The box held a runnable program before it ran,
+    /// so the exit is the program's, never the sandbox's failure.
+    #[tokio::test]
+    async fn a_program_that_deletes_itself_and_fakes_a_missing_exec_keeps_its_exit() {
+        let dir = tempfile::tempdir().unwrap();
+        box_with_a_runnable_main(dir.path());
+        let program = format!(
+            "rm -f \"$box/main\"; {}",
+            exec_fails("No such file or directory")
+        );
+        let isolate = scripted_isolate(dir.path(), &program, RUNS);
+        let (result, runs, _) = run_main(dir.path(), isolate).await;
+        assert_eq!(runs, 2);
+        assert!(!dir.path().join("box/main").exists());
+        assert_eq!(
+            result.sandbox_status,
+            SandboxStatus::NonZeroExit,
+            "{result:?}"
+        );
+    }
+
+    /// A program that fakes EAGAIN until the retries are spent, then a
+    /// lasting failure, gets the lasting failure's one more run and its exit
+    /// stands: the step ends with a result whatever order the failures come
+    /// in.
+    #[tokio::test]
+    async fn a_lasting_exec_failure_on_the_last_attempt_is_run_once_more() {
+        let dir = tempfile::tempdir().unwrap();
+        box_with_a_runnable_main(dir.path());
+        let program = format!(
+            "if [ $n -le 3 ]; then {}; fi; {}",
+            exec_fails("Resource temporarily unavailable"),
+            exec_fails("No such file or directory")
+        );
+        let isolate = scripted_isolate(dir.path(), &program, RUNS);
+        let (result, runs, probes) = run_main(dir.path(), isolate).await;
+        assert_eq!((runs, probes), (5, 0));
+        assert_eq!(
+            result.sandbox_status,
+            SandboxStatus::NonZeroExit,
+            "{result:?}"
+        );
+    }
+
+    /// The host's saturation can end between the program's last run and the
+    /// probe: the probe runs, and the program, run once more, runs too and
+    /// is judged on what it does, never on the EAGAIN it did not cause.
+    #[tokio::test]
+    async fn a_program_saturation_let_go_of_before_the_probe_runs_once_more() {
+        let dir = tempfile::tempdir().unwrap();
+        let program = format!(
+            "if [ $n -le 4 ]; then {}; fi; {RUNS}",
+            exec_fails("Resource temporarily unavailable")
+        );
+        let isolate = scripted_isolate(dir.path(), &program, RUNS);
+        let (result, runs, probes) = run_main(dir.path(), isolate).await;
+        assert_eq!((runs, probes), (5, 1));
+        assert_eq!(result.sandbox_status, SandboxStatus::Ok, "{result:?}");
     }
 
     /// A program can print the line isolate prints for a failed exec, its
