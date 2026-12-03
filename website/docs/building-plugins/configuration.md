@@ -48,6 +48,41 @@ shape the form; `secret` hides a value (see below).
 A manifest whose defaults break its own schema, or that names an unknown
 type, does not load.
 
+## Take files
+
+An object with `format = "text-file"` holds one text file: it must require a
+string `filename` and a string `content`, or the manifest does not load. The
+settings form edits an array of them as files to drop or pick: each file is
+read as text and stored inline with the config, and a file of a name already
+listed replaces it. Key the array by `filename` so each name is stored once,
+and bound the names and sizes with the usual string rules:
+
+```toml
+[config.task.properties.graders]
+type = "array"
+title = "Grader files"
+default = []
+key = "filename"
+
+[config.task.properties.graders.items]
+type = "object"
+format = "text-file"
+required = ["filename", "content"]
+
+[config.task.properties.graders.items.properties.filename]
+type = "string"
+max_length = 255
+pattern = "^[A-Za-z0-9_][A-Za-z0-9._+-]*$"
+
+[config.task.properties.graders.items.properties.content]
+type = "string"
+max_length = 1048576
+```
+
+A config is one JSON body, at most 2 MiB, so keep inline files to source
+files. For larger files, use `format = "blob-ref"`: the form uploads the file
+to the blob store and stores `{ "filename", "hash" }`.
+
 ## What the host refuses
 
 A write through the admin API, or through `host.config.set*`, is refused
@@ -277,7 +312,7 @@ config for it.
 Whether a problem has any is rechecked whenever the answer can change: on a
 test data change; on every write or delete of one of its configs, at the
 problem scope or in a contest, whoever makes it (an admin, your plugin's
-`host.config.set*`, a checker source upload); when the problem is created, its
+`host.config.set*`); when the problem is created, its
 types change, it joins or leaves a contest, or a contest it is in changes its
 contest type or is deleted; and, for every problem your checks reach, when your
 plugin is enabled, disabled, reloaded or upgraded, when its plugin-scope config
@@ -394,13 +429,12 @@ whether or not it says so.
 
 A checker plugin whose formats compile a problem's own checker (testlib, for
 example) declares one problem-scoped namespace with `checker_source = true`.
-The host's checker source endpoints store the files an admin uploads there, as
-`{ "files": [{ "filename", "content" }] }`, for every problem whose checker
-format the plugin provides, and the problem editor's checker source page shows
-them. The endpoints find the namespace through the format's fleet-wide
-provider, as the fleet recorded its manifest, so a server that does not serve
-the plugin answers by the plugin's name (`PLUGIN_NOT_LOADED_HERE` and the rest
-above). The namespace is not offered as a setting anywhere else.
+It holds a `files` array of `text-file` objects keyed by `filename` (see
+[Take files](#take-files)); a manifest whose checker source declares another
+shape does not load. An admin sets it like any problem config, in the
+problem's plugin settings or at
+`PUT /problems/{id}/config/<plugin>/<namespace>`, and the host reads the
+problem's checker language from it.
 
 ```toml
 [config.checker_source]
@@ -410,11 +444,25 @@ checker_source = true
 [config.checker_source.properties.files]
 type = "array"
 default = []
+key = "filename"
+
+[config.checker_source.properties.files.items]
+type = "object"
+format = "text-file"
+required = ["filename", "content"]
+
+[config.checker_source.properties.files.items.properties.filename]
+type = "string"
+pattern = "^[A-Za-z0-9_][A-Za-z0-9._+-]*$"
+
+[config.checker_source.properties.files.items.properties.content]
+type = "string"
 ```
 
 The plugin reads it like any other problem config:
 `host.config.get_problem(problem_id, "checker_source")`. A manifest may mark at
-most one namespace, and only with `scopes = ["problem"]`.
+most one namespace, and only with `scopes = ["problem"]`. The names are
+written side by side to compile, so bound them to flat file names, as above.
 
 If the checker compiles the source, name the checker formats that do with
 `compiles`, and declare which language each primary file's extension compiles

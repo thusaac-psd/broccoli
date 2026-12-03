@@ -67,3 +67,26 @@ max = 600
 type = "string"
 enum = ["strict", "lenient"]
 default = "strict"
+
+# A checker source, set like any problem config: text files, each named once
+# by a flat name.
+[config.sources]
+scopes = ["problem"]
+checker_source = true
+
+[config.sources.properties.files]
+type = "array"
+default = []
+key = "filename"
+
+[config.sources.properties.files.items]
+type = "object"
+format = "text-file"
+required = ["filename", "content"]
+
+[config.sources.properties.files.items.properties.filename]
+type = "string"
+pattern = "^[A-Za-z0-9_][A-Za-z0-9._+-]*$"
+
+[config.sources.properties.files.items.properties.content]
+type = "string"

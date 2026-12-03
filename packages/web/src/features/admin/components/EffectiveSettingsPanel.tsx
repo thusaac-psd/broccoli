@@ -3,6 +3,7 @@ import { useQueryState } from '@broccoli/web-sdk/hooks';
 import {
   pluginKeys,
   pluginName,
+  useFormat,
   usePluginText,
   useTranslation,
 } from '@broccoli/web-sdk/i18n';
@@ -15,7 +16,7 @@ import {
   QueryLoading,
   ShowMoreList,
 } from '@broccoli/web-sdk/ui';
-import { Search, Settings } from 'lucide-react';
+import { Pencil, Search, Settings } from 'lucide-react';
 import { useMemo, useState } from 'react';
 
 import {
@@ -24,6 +25,7 @@ import {
   useConfigCascade,
   useConfigList,
 } from '@/components/config';
+import { isTextFiles, textFiles } from '@/components/config/text-files';
 import { useFieldName } from '@/components/config/use-field-name';
 import { valueText } from '@/components/config/utils';
 import {
@@ -47,7 +49,10 @@ export function EffectiveSettingsPanel({
 }) {
   const { t } = useTranslation();
   const apiClient = useApiClient();
-  const [editing, setEditing] = useState(false);
+  // Open with no focus edits from the first namespace.
+  const [editing, setEditing] = useState<
+    { pluginId: string; namespace: string } | true | false
+  >(false);
   const [filter, setFilter] = useState('');
   const titleOf = useNamespaceTitle();
   const listQuery = useConfigList(apiClient, scope);
@@ -92,13 +97,20 @@ export function EffectiveSettingsPanel({
           filter={filter}
           setFilter={setFilter}
           titleOf={titleOf}
+          onEdit={(namespace) =>
+            setEditing({
+              pluginId: namespace.pluginId,
+              namespace: namespace.namespace,
+            })
+          }
         />
       )}
       <ResourceConfigDialog
         scope={scope}
         resourceLabel={resourceLabel}
-        open={editing}
-        onOpenChange={setEditing}
+        open={editing !== false}
+        onOpenChange={(open) => setEditing(open)}
+        focus={typeof editing === 'object' ? editing : undefined}
       />
     </div>
   );
@@ -123,11 +135,13 @@ function FilteredSettings({
   filter,
   setFilter,
   titleOf,
+  onEdit,
 }: {
   settings: readonly EffectiveNamespace[];
   filter: string;
   setFilter: (filter: string) => void;
   titleOf: (settings: EffectiveNamespace) => string;
+  onEdit: (settings: EffectiveNamespace) => void;
 }) {
   const { t } = useTranslation();
   const needle = filter.trim().toLowerCase();
@@ -166,6 +180,7 @@ function FilteredSettings({
                   key={`${namespace.pluginId}/${namespace.namespace}`}
                   settings={namespace}
                   title={titleOf(namespace)}
+                  onEdit={() => onEdit(namespace)}
                 />
               ))}
             </div>
@@ -179,18 +194,37 @@ function FilteredSettings({
 function NamespaceSettings({
   settings,
   title,
+  onEdit,
 }: {
   settings: EffectiveNamespace;
   title: string;
+  onEdit: () => void;
 }) {
   const { t, lookup } = useTranslation();
   return (
     <section aria-label={title}>
       <header className="flex items-center justify-between gap-2 bg-muted/40 px-4 py-2">
         <h3 className="text-sm font-medium">{title}</h3>
-        {!settings.unavailable && !settings.unresolved && !settings.enabled && (
-          <Badge variant="outline">{t('admin.editor.pluginOff')}</Badge>
-        )}
+        <div className="flex items-center gap-2">
+          {!settings.unavailable &&
+            !settings.unresolved &&
+            !settings.enabled && (
+              <Badge variant="outline">{t('admin.editor.pluginOff')}</Badge>
+            )}
+          {!settings.unavailable && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-7"
+              aria-label={t('admin.editor.editNamespace', { name: title })}
+              onClick={onEdit}
+            >
+              <Pencil className="h-3.5 w-3.5" />
+              {t('admin.edit')}
+            </Button>
+          )}
+        </div>
       </header>
       {settings.unavailable ? (
         <p role="status" className="px-4 py-3 text-sm text-muted-foreground">
@@ -242,6 +276,7 @@ function FieldRow({
   field: EffectiveField;
 }) {
   const { t } = useTranslation();
+  const format = useFormat();
   const pluginText = usePluginText();
   const fieldName = useFieldName();
   const name = settings.schema
@@ -270,6 +305,12 @@ function FieldRow({
         ),
         field.prop['x-enum-titles']?.[index] ?? String(field.value),
       );
+    }
+    if (isTextFiles(field.prop)) {
+      const files = textFiles(field.value);
+      return files.length > 0
+        ? format.list(files.map((file) => file.filename))
+        : t('admin.editor.noFiles');
     }
     if (Array.isArray(field.value)) {
       return t('admin.editor.items', { count: field.value.length });

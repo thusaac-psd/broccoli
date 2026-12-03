@@ -225,38 +225,37 @@ KiB），注明省略了多少字节。失败调用的原因会出现在关于�
 池（`packages/plugin-core/src/pool.rs`）按需构建实例，并按最近使用优先保留归还的实例。内存由
 `MemoryBudget`（`packages/plugin-core/src/memory.rs`）全局限制：
 
-- 信号是所有存活实例线性内存的总和，在实例归还时至多每 50
-  毫秒对所有池求和一次。实例的内存是其 store 的内存限制器已授予的量，即每块内存的初始大小（包括 extism 内核的）加上每次增长（`Plugin::memory_bytes`，`third_party/extism` 中的补丁）。这是大小而不是常驻页：客体增长出来但从未触及的内存也全额计入。空闲实例在每次检查时读取；已租出的实例计其租出时的内存，因为其 store 正在使用中；新建的实例在首次调用实例化客体之前只持有内核的内存。
-- 原生堆不计入：丢弃实例无法使其缩小，因此若以整个进程为信号，一旦仅原生堆就达到预算，几乎每次调用都会丢弃并重建实例。
-- 一旦总和超出预算，按最久未使用的顺序在所有插件之间丢弃空闲实例，每个插件保留
+- 信号是进程的常驻集，来自
+  `/proc/self/status` 中的 `VmRSS`，在实例归还时至多每 50 毫秒读取一次。
+- 一旦超出预算，按最久未使用的顺序在所有插件之间丢弃空闲实例，每个插件保留
   `WARM_PER_PLUGIN`
-  个，直到降到低水位（预算的十分之九）以下。这一间隔使在预算附近徘徊的总和不会在每次归还时都触发驱逐。
+  个，直到降到低水位（预算的十分之九）以下。这一间隔使在预算附近徘徊的常驻集不会在每次归还时都触发驱逐。
 - 在至少 `RECYCLE_MIN_CALLS` 次调用中搬运的调用输入输出超过
   `MemoryBudget::recycle_after` 字节（预算的 1/64，32 MiB 到 512
-  MiB）的实例会在归还时被丢弃，保温实例也不例外：其分配器的高水位会随处理的数据增长，而预算要等实例空闲后才能看到这部分增长。
+  MiB）的实例会在归还时被丢弃，保温实例也不例外：其分配器的高水位会随处理的数据增长，而 extism 并不暴露实例的内存大小。
 - 重建实例只是实例化一个已缓存的模块。wasmtime 把编译好的模块保存在磁盘上的
   `plugin.cache_dir`
   中（`config::compile_cache_config`），因此重建只需几毫秒的反序列化，而无需编译（ICPC 插件约 300 毫秒）。同一插件的各实例不共享一个 wasmtime
   `Engine`：取消会推进其引擎的 epoch，这会使该引擎上的所有实例陷入 trap。
 - 预算通过弱引用持有池，因此被重载替换的池在其最后一个租约归还之前仍会被裁剪。
-- 预算为进程所在 cgroup 内存上限的 1/2（cgroup v2：`/proc/self/cgroup` 中的
+- 预算为进程所在 cgroup 内存上限的 3/4（cgroup v2：`/proc/self/cgroup` 中的
   `0::` 路径，然后是该 cgroup 或其最近的有上限父级的 `memory.max`；cgroup
   v1：`/proc/self/cgroup` 所指内存 cgroup 的 `memory.stat` 中的
-  `hierarchical_memory_limit`，容器只能看到自身 cgroup 时取层级根的该值），另一半留给原生堆；没有上限时为
-  `MemTotal` 的 1/8，因为单机 compose 与其他服务共享机器。`plugin.memory_budget`
+  `hierarchical_memory_limit`，容器只能看到自身 cgroup 时取层级根的该值），没有上限时为
+  `MemTotal` 的 1/4，因为单机 compose 与其他服务共享机器。`plugin.memory_budget`
   可以覆盖它。
 - 每个实例的线性内存保留失控上限（`memory_max`），为预算的一半且至多 1.5 GiB。
 
-`broccoli_plugin_instances_live`、`broccoli_plugin_wasm_memory_bytes`（预算的信号，按插件拆分）和
-`broccoli_plugin_calls_in_flight` 是按插件的仪表；`broccoli_plugin_admission_queued_total` 和
+`broccoli_plugin_instances_live` 和 `broccoli_plugin_calls_in_flight`
+是按插件的仪表；`broccoli_plugin_admission_queued_total` 和
 `broccoli_plugin_admission_wait_duration_seconds` 反映争用情况。
-`broccoli_server_resident_bytes` 是进程的常驻内存，
+`broccoli_server_resident_bytes` 是与预算比较的常驻内存，
 `broccoli_server_jemalloc_bytes{stat}`（`allocated`、`active`、`resident`、`retained`，每次抓取从同一快照读取）是分配器自身的计数（`memory_metrics.rs`）：常驻内存减去 jemalloc 的 `resident`
-大致就是各实例的线性内存加上编译后的代码和线程栈。`broccoli_plugin_wasm_memory_bytes` 是已授予的大小，因此可能高于这一差值。`broccoli_server_cache_bytes{cache}` 和
+大致就是各实例的线性内存加上编译后的代码和线程栈。`broccoli_server_cache_bytes{cache}` 和
 `broccoli_server_cache_entries{cache}` 显示各有界缓存（`shared_reads`、
 `visibility_answers`）。
 
-请显式设置 `plugin.memory_budget`。它只计插件线性内存，因此应设为高峰时希望实例保留的内存，并让容器容纳原生堆加上预算，留出余量。设置预算也会改变回收阈值（预算的 1/64，32 MiB 到 512 MiB）和单个实例的上限（预算的一半，64 MiB 到 1.5 GiB）。自动预算（容器上限的一半）同样带动这两项：4 GiB 的容器得到 2 GiB 预算、32 MiB 回收阈值和 1 GiB 上限。预算低于正在使用的实例所持有的内存时，几乎每次归还都会丢弃空闲实例并重建；`broccoli_plugin_instance_evicted_total` 持续上升说明应调高预算。服务器内存约为 5 GB 原生堆加上每个存活实例 50 到 70 MB，这是对所有实例测得的平均值（`broccoli_plugin_instances_live`，对所有插件求和）。作为参考，一台服务器（12 个 CPU）在 5000 名观看者的比赛日负载测试中（ICPC 和 IOI 比赛，使用默认的非公开记分板），无论是否打开 5000 条实时更新流，原生堆都约为 5 GB（流只多出约 0.3 GB）；约 100 个实例时约 10 GB 常驻内存，在响应更快、同时计算更多记分板的版本上，约 240 个实例（其中约 200 个是 ICPC 和 IOI）时约 20 GB。非公开记分板对每个已登录选手的轮询都单独调用一次插件，因此 5000 名每 30 秒轮询一次的选手每秒约产生 170 次记分板调用，ICPC 和 IOI 的实例池会增长到同时进行中的调用数；公开记分板每个 `max_age_ms`（2 秒）只计算一次，由所有观看者共享。按常驻内存减去原生堆估算，上述两种情况的预算分别约为 5 到 6 GiB 和约 16 GiB；这只是估算，请在演练负载下读出 `broccoli_plugin_wasm_memory_bytes`（对所有插件求和）的峰值，并把预算设在其上。运维手册的“Sizing server memory”一节说明如何设置。
+请显式设置 `plugin.memory_budget`。未设置时，它是服务器容器内存上限的四分之三（没有上限时是机器内存的四分之一）；容器上限宽裕时预算永远不会触发，实例池会一直保留高峰时建出的全部实例。预算与整个进程（包括原生堆）的常驻内存比较，因此应设为高峰时的原生堆加上希望插件实例保留的内存，并低于容器上限留出余量。设置预算也会改变回收阈值（预算的 1/64）和单个实例的上限（预算的一半，至多 1.5 GiB）。切勿低于原生堆：否则每当实例归还，服务器就超出预算，几乎每次插件调用都要重建实例。在负载测试中，4 GiB 的预算对上约 5 GB 的原生堆，重建了约 214,000 个实例（约 5,900 秒 CPU），评测吞吐下降四分之一，p95 延迟升至约三倍（290 毫秒到 885 毫秒）。服务器内存约为 5 GB 原生堆加上每个存活实例 50 到 70 MB 的插件线性内存，这是对所有实例测得的平均值（`broccoli_plugin_instances_live`，对所有插件求和）。作为参考，一台服务器（12 个 CPU）在 5000 名观看者的比赛日负载测试中（ICPC 和 IOI 比赛），无论是否打开 5000 条实时更新流，原生堆都约为 5 GB（流只多出约 0.3 GB）；变化的是实例数：约 100 个实例时约 10 GB 常驻内存，在响应更快、同时计算更多记分板的版本上，约 240 个实例（其中约 200 个是 ICPC 和 IOI）时约 20 GB。请在演练中从 `broccoli_plugin_instances_live` 读出峰值，再据此设置预算。运维手册的“Sizing server memory”一节说明如何设置。
 
 ## 登录
 
