@@ -957,11 +957,7 @@ mod tests {
         ContestRow {
             id: 1,
             title: "Regional".into(),
-            time: ContestTime {
-                clock: ContestClock::new(0, 1_000_000, Vec::new()),
-                now_ms: 500_000,
-                latest_start_offset_ms: 0,
-            },
+            time: ContestTime::new(ContestClock::new(0, 1_000_000, Vec::new()), 500_000, 0),
             start_offsets: vec![0],
         }
     }
@@ -1418,7 +1414,18 @@ mod tests {
         assert_eq!(own.hold_from_ms, Some(820_000));
         late.time.now_ms = 1_120_000;
         assert_eq!(board::Window::of(&late.time, 0, 5).hold_from_ms, None);
-        assert_eq!(late.windows(5).json()["120"]["until_ms"], 1_120_000);
+        let json = late.windows(5).json();
+        assert_eq!(json["windows"]["120"]["until_ms"], 1_120_000);
+        assert_eq!(
+            json["settled_ms"], 1_000_000,
+            "every clock has passed the contest time now less the latest start"
+        );
+        late.time.now_ms = 500_000;
+        assert_eq!(
+            late.windows(5).json()["settled_ms"],
+            380_000,
+            "a first solve after it could still be beaten by the late starter"
+        );
     }
 
     #[test]

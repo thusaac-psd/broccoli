@@ -39,12 +39,7 @@ impl Window {
     /// `start_offset_seconds` late, holding the last `hold_minutes` minutes
     /// of their own contest time.
     pub fn of(time: &ContestTime, start_offset_seconds: i32, hold_minutes: i32) -> Self {
-        let own = ContestTime {
-            clock: time
-                .clock
-                .with_offset(i64::from(start_offset_seconds) * 1000),
-            ..time.clone()
-        };
+        let own = time.with_offset(i64::from(start_offset_seconds) * 1000);
         let closes_ms = time.clock.end_at_ms(time.now_ms) + time.latest_start_offset_ms;
         Window {
             from_ms: own.clock.start_ms,
@@ -54,33 +49,39 @@ impl Window {
     }
 }
 
-/// The [`Window`] of every start offset in a contest, as the JSON object
-/// [`solves`] reads, keyed by the offset in seconds.
+/// The [`Window`] of every start offset in a contest, and the contest time
+/// every contestant's own clock has passed (`ContestTime::settled_elapsed_ms`),
+/// as the JSON object [`solves`] reads: `{"settled_ms": .., "windows": {..}}`,
+/// the windows keyed by the offset in seconds.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Windows(Vec<(i32, Window)>);
+pub struct Windows {
+    settled_ms: i64,
+    by_offset: Vec<(i32, Window)>,
+}
 
 impl Windows {
     pub fn of(time: &ContestTime, start_offsets: &[i32], hold_minutes: i32) -> Self {
-        Windows(
-            start_offsets
+        Windows {
+            settled_ms: time.settled_elapsed_ms(),
+            by_offset: start_offsets
                 .iter()
                 .map(|&offset| (offset, Window::of(time, offset, hold_minutes)))
                 .collect(),
-        )
+        }
     }
 
     pub(crate) fn json(&self) -> Value {
-        Value::Object(
-            self.0
-                .iter()
-                .map(|(offset, w)| {
-                    (
-                        offset.to_string(),
-                        serde_json::to_value(w).unwrap_or(Value::Null),
-                    )
-                })
-                .collect(),
-        )
+        let windows: serde_json::Map<String, Value> = self
+            .by_offset
+            .iter()
+            .map(|(offset, w)| {
+                (
+                    offset.to_string(),
+                    serde_json::to_value(w).unwrap_or(Value::Null),
+                )
+            })
+            .collect();
+        serde_json::json!({ "settled_ms": self.settled_ms, "windows": windows })
     }
 }
 
@@ -102,7 +103,10 @@ pub fn hold_opens_ms(time: &ContestTime, hold_minutes: i32) -> Option<i64> {
 /// their start and their end, both on their own clock. It is held when it
 /// was made from their window's `hold_from_ms` on. The first solve of a
 /// problem is the earliest on contestants' own clocks, ties broken by
-/// submission id, among the solves that count. Only a standing result
+/// submission id, among the solves that count, and only once every
+/// contestant's clock has passed it (`settled_ms`): a later starter could
+/// still solve earlier on their own clock, and a first-solve balloon that
+/// went out cannot come back. Only a standing result
 /// counts: one the host may still change (in flight, or a system error a
 /// retry may take back) earns nothing yet.
 pub fn solves() -> String {
@@ -112,7 +116,7 @@ pub fn solves() -> String {
     let elapsed = participant_elapsed_ms_sql("c", "cu.start_offset_seconds", "s.created_at");
     format!(
         "\
-c AS (SELECT id, start_time, pauses, max_start_offset_seconds FROM contest WHERE id = $1), \
+c AS (SELECT * FROM contest WHERE id = $1), \
 solves AS ( \
   SELECT DISTINCT ON (s.user_id, s.problem_id) \
          s.user_id, s.problem_id, s.id AS submission_id, s.created_at AS solved_at, \
@@ -120,7 +124,7 @@ solves AS ( \
   FROM submission s \
   CROSS JOIN c \
   JOIN contest_user cu ON cu.contest_id = c.id AND cu.user_id = s.user_id \
-  CROSS JOIN LATERAL (SELECT $2::jsonb -> cu.start_offset_seconds::text AS win) w \
+  CROSS JOIN LATERAL (SELECT $2::jsonb -> 'windows' -> cu.start_offset_seconds::text AS win) w \
   WHERE s.contest_id = c.id AND s.verdict = 'Accepted' AND {standing} \
     AND {made} >= (w.win->>'from_ms')::bigint \
     AND {made} < (w.win->>'until_ms')::bigint \
@@ -136,6 +140,7 @@ eligible AS ( \
 ), \
 firsts AS ( \
   SELECT DISTINCT ON (problem_id) problem_id, user_id FROM eligible \
+  WHERE solved_elapsed_ms <= ($2::jsonb->>'settled_ms')::float8 \
   ORDER BY problem_id, solved_elapsed_ms, submission_id \
 )"
     )
@@ -210,11 +215,11 @@ pub fn contest(host: &Host, contest_id: i32) -> Result<Option<ContestRow>, SdkEr
     Ok(row.map(|r| ContestRow {
         id: r.id,
         title: r.title,
-        time: ContestTime {
-            clock: ContestClock::new(r.start_ms, r.end_ms, r.pauses.0),
-            now_ms: r.now_ms,
-            latest_start_offset_ms: r.latest_start_offset_seconds * 1000,
-        },
+        time: ContestTime::new(
+            ContestClock::new(r.start_ms, r.end_ms, r.pauses.0),
+            r.now_ms,
+            r.latest_start_offset_seconds * 1000,
+        ),
         start_offsets: r.start_offsets,
     }))
 }

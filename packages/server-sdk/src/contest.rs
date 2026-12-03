@@ -207,8 +207,11 @@ pub fn closes_ms_sql(contest: &str, now: &str) -> String {
     )
 }
 
-/// A contest's clock and the platform clock's now, read together.
+/// A contest's clock and the platform clock's now, read together. Built by
+/// [`ContestTime::new`] (or read by `clock`), so a field added later does not
+/// break a plugin that builds one; its fields stay public to read and set.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ContestTime {
     pub clock: crate::types::ContestClock,
     /// The database clock's now, in epoch milliseconds.
@@ -219,6 +222,30 @@ pub struct ContestTime {
 }
 
 impl ContestTime {
+    /// `clock` as of the database clock's `now_ms`, in a contest whose latest
+    /// contestant started `latest_start_offset_ms` late (0 when everyone
+    /// starts together).
+    pub fn new(
+        clock: crate::types::ContestClock,
+        now_ms: i64,
+        latest_start_offset_ms: i64,
+    ) -> Self {
+        ContestTime {
+            clock,
+            now_ms,
+            latest_start_offset_ms,
+        }
+    }
+
+    /// `self` on the clock of a contestant who starts `start_offset_ms` late
+    /// ([`ContestClock::with_offset`](crate::types::ContestClock::with_offset)).
+    pub fn with_offset(&self, start_offset_ms: i64) -> Self {
+        ContestTime {
+            clock: self.clock.with_offset(start_offset_ms),
+            ..self.clone()
+        }
+    }
+
     /// The contest time now ([`ContestClock::elapsed_ms`](crate::types::ContestClock::elapsed_ms)).
     pub fn now_elapsed_ms(&self) -> i64 {
         self.clock.elapsed_ms(self.now_ms)

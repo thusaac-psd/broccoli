@@ -426,18 +426,21 @@ async fn a_late_starter_solves_on_their_own_clock() {
     let c = contest(&app, "offset", 24 * 60, 0).await;
     let [a, b] = c.problems;
     let (on_time, on_time_id) = team(&app, &c, "offset_on_time", "F1").await;
+    let (after, after_id) = team(&app, &c, "offset_after", "F3").await;
     let (late, late_id) = team(&app, &c, "offset_late", "F2").await;
     let runner = app
         .create_user_with_permissions("offset_runner", "password", &["contest:assist"])
         .await;
     let on_time_a = solve(&app, &c, &on_time, a).await;
     let on_time_b = solve(&app, &c, &on_time, b).await;
+    let after_b = solve(&app, &c, &after, b).await;
     let late_a = solve(&app, &c, &late, a).await;
     let late_b = solve(&app, &c, &late, b).await;
+    set_verdict(&app, late_b, "WrongAnswer").await;
 
     // Two hours long from two hours ago, so over ten minutes ago for whoever
     // started on time; the late team started half an hour late and runs
-    // twenty more minutes.
+    // twenty more minutes. Every clock has passed minute 100.
     let t0 = chrono::Utc::now();
     run(
         &app,
@@ -454,8 +457,7 @@ async fn a_late_starter_solves_on_their_own_clock() {
                 c.id
             ),
             // A an hour in for the on-time team and forty minutes in for the
-            // late one, ten minutes later on the wall clock. Both B solves
-            // come five minutes ago.
+            // late one, ten minutes later on the wall clock.
             format!(
                 "UPDATE submission SET created_at = {} WHERE id = {on_time_a}",
                 at(t0, -70)
@@ -464,33 +466,54 @@ async fn a_late_starter_solves_on_their_own_clock() {
                 "UPDATE submission SET created_at = {} WHERE id = {late_a}",
                 at(t0, -60)
             ),
+            // B at minute 115 for the on-time team, which the late team can
+            // still beat; five minutes ago, past the end, for the other.
             format!(
-                "UPDATE submission SET created_at = {} WHERE id IN ({on_time_b}, {late_b})",
+                "UPDATE submission SET created_at = {} WHERE id = {on_time_b}",
+                at(t0, -15)
+            ),
+            format!(
+                "UPDATE submission SET created_at = {} WHERE id IN ({after_b}, {late_b})",
                 at(t0, -5)
             ),
         ],
     )
     .await;
-    let b_on_time = balloon(&app, &c, &runner, on_time_id, b).await;
-    assert!(b_on_time.is_none(), "after the on-time team's end");
-    let b_late = balloon(&app, &c, &runner, late_id, b).await;
-    assert!(b_late.is_some(), "inside the late team's own window");
+    assert!(
+        balloon(&app, &c, &runner, after_id, b).await.is_none(),
+        "after the on-time team's end"
+    );
 
-    let first_of = |user: i32| {
+    let first_of = |user: i32, problem: i32| {
         let app = &app;
         let c = &c;
         let runner = &runner;
         async move {
-            balloon(app, c, runner, user, a).await.expect("A counts")["first_solve"]
+            balloon(app, c, runner, user, problem)
+                .await
+                .expect("the solve counts")["first_solve"]
                 .as_bool()
                 .expect("first_solve")
         }
     };
     assert!(
-        first_of(late_id).await,
+        first_of(late_id, a).await,
         "forty minutes in on their own clock beats sixty"
     );
-    assert!(!first_of(on_time_id).await);
+    assert!(!first_of(on_time_id, a).await);
+    assert!(
+        !first_of(on_time_id, b).await,
+        "minute 115 is held: the late team's clock has not passed it"
+    );
+
+    // The late team solves B at minute 95 of their own clock, inside their
+    // window: theirs is the one first solve.
+    set_verdict(&app, late_b, "Accepted").await;
+    assert!(first_of(late_id, b).await);
+    assert!(
+        !first_of(on_time_id, b).await,
+        "only one first solve goes out"
+    );
 }
 
 async fn set_config(app: &E2eTestApp, c: &Contest, enabled: bool, hold: i32) {
