@@ -1876,7 +1876,7 @@
 'apiError.CONTEST_CLOCK_UNSUPPORTED' = "此比赛类型自行计时，无法暂停。"
 'apiError.CONTEST_TIME_NOT_STARTED' = "你的比赛时间尚未开始。"
 'apiError.START_OFFSET_AFTER_ACTIVITY' = "该选手已经提交或运行过代码，不能再更改延后开始时间。"
-'apiError.START_OFFSET_AFTER_END' = "比赛已结束，不能再更改延后开始时间。"
+'apiError.START_OFFSET_AFTER_END' = "比赛已结束，或延后后的开始时间晚于比赛结束时间。"
 'apiError.CONTEST_NOT_RUNNING' = "比赛未在进行中，无法暂停。"
 'apiError.PLUGIN_EXISTS' = "插件「{plugin}」已存在，请以替换方式上传。"
 'apiError.LANGUAGE_PACK_TAKEN' = "语言包「{plugin}」已提供 {locale}，请先禁用它。"

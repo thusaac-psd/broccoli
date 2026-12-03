@@ -160,6 +160,9 @@ async fn an_offset_is_between_zero_and_a_day_and_only_for_a_participant() {
         )
         .await;
     assert_eq!(res.status, 404, "{}", res.text);
+    // A day late, in a contest long enough to start them before its end.
+    let now = app.clock().now_ms().await;
+    schedule(&app, s.contest_id, now - MIN, now + 25 * 60 * MIN).await;
     let res = set_offset(&app, &s, 86_400).await;
     assert_eq!(res.status, 200, "{}", res.text);
 }
@@ -294,6 +297,34 @@ async fn an_offset_does_not_change_once_the_contest_has_ended() {
         .get_with_token(&format!("{}/{}", routes::CONTESTS, s.contest_id), &s.admin)
         .await;
     assert_eq!(read.body["phase"], "ended", "{}", read.text);
+}
+
+#[tokio::test]
+async fn an_offset_does_not_change_after_the_on_time_end_while_a_late_starter_runs() {
+    let app = TestApp::spawn().await;
+    let now = app.clock().now_ms().await;
+    let s = setup(&app).await;
+    // The contest runs [now - 30, now + 30): an offset must start the
+    // participant before its end.
+    schedule(&app, s.contest_id, now - 30 * MIN, now + 30 * MIN).await;
+    let res = set_offset(&app, &s, 60 * 60).await;
+    assert_eq!(res.status, 409, "{}", res.text);
+    assert_eq!(res.body["code"], "START_OFFSET_AFTER_END", "{}", res.text);
+    let res = set_offset(&app, &s, 30 * 60).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+
+    // Now it ended a minute ago for everyone on time, and the late
+    // participant keeps its phase running for 29 more minutes.
+    schedule(&app, s.contest_id, now - 61 * MIN, now - MIN).await;
+    let read = app
+        .get_with_token(&format!("{}/{}", routes::CONTESTS, s.contest_id), &s.admin)
+        .await;
+    assert_eq!(read.body["phase"], "running", "{}", read.text);
+    for seconds in [86_400, 0] {
+        let res = set_offset(&app, &s, seconds).await;
+        assert_eq!(res.status, 409, "{seconds}: {}", res.text);
+        assert_eq!(res.body["code"], "START_OFFSET_AFTER_END", "{}", res.text);
+    }
 }
 
 #[tokio::test]

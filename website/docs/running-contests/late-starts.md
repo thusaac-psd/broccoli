@@ -16,8 +16,11 @@ they start late, press Enter, and confirm. Escape leaves it unchanged. Set it
 back to 0 to remove the offset. An offset is at most a day.
 
 Set the offset before the contestant submits or runs code. Once they have,
-or once the contest has ended, the server refuses to change it: their
-results already count from their start, and a new offset would move them.
+the server refuses to change it: their results already count from their
+start, and a new offset would move them. It also refuses once the contest has
+ended for the contestants who started on time, even while a late starter is
+still going, and refuses an offset that would start the contestant at or after
+that end.
 
 For a contestant who starts 30 minutes late
 

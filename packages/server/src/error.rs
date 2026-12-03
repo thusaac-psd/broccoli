@@ -412,7 +412,7 @@ impl AppError {
                 StatusCode::CONFLICT,
                 simple(
                     HostCode::StartOffsetAfterEnd,
-                    "The contest has ended, so a start cannot change".into(),
+                    "The contest has ended, or this start would come after its end, so it cannot be set".into(),
                 ),
             ),
             AppError::ContestNotPaused => (

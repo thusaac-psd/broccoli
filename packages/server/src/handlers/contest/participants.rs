@@ -741,7 +741,7 @@ pub async fn list_roster(
     tag = "Contest Participants",
     operation_id = "setParticipantStartOffset",
     summary = "Set how late a participant starts",
-    description = "Sets the participant's start offset, in seconds from 0 to 86400. A participant who starts late gets the contest's full length from their own start: their submit window, their contest times and their penalty count from it, and only the pauses after their start move their end. The contest runs until its latest participant is done. An offset changes only before the participant has submitted or run code in the contest, and only until the contest ends. Requires `contest:manage`.",
+    description = "Sets the participant's start offset, in seconds from 0 to 86400. A participant who starts late gets the contest's full length from their own start: their submit window, their contest times and their penalty count from it, and only the pauses after their start move their end. The contest runs until its latest participant is done. An offset changes only before the participant has submitted or run code in the contest, and only until the contest ends for those who started on time (its end moved by its pauses); the new start must also come before that end. Requires `contest:manage`.",
     params(
         ("id" = i32, Path, description = "Contest ID"),
         ("user_id" = i32, Path, description = "User ID"),
@@ -753,7 +753,7 @@ pub async fn list_roster(
         (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
         (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
         (status = 404, description = "Contest or participant not found (NOT_FOUND)", body = ErrorBody),
-        (status = 409, description = "The participant has already submitted or run code in the contest (START_OFFSET_AFTER_ACTIVITY), or the contest has ended (START_OFFSET_AFTER_END)", body = ErrorBody),
+        (status = 409, description = "The participant has already submitted or run code in the contest (START_OFFSET_AFTER_ACTIVITY), or the contest has ended for those who started on time, or the new start is not before that end (START_OFFSET_AFTER_END)", body = ErrorBody),
     ),
     security(("jwt" = [])),
 )]
@@ -795,12 +795,21 @@ pub async fn set_start_offset(
         // An offset places every result of the participant on their clock,
         // so it changes only before they have any: a submission or a code
         // run made before a new start would count at a negative time, and
-        // one near the end would fall past it. After the contest ended, a
-        // new offset would reopen it.
-        if matches!(
-            crate::utils::contest::contest_phase(&contest, state.clock.now()),
-            ContestPhase::Ended | ContestPhase::Deactivated
-        ) {
+        // one near the end would fall past it. Once the contest has ended
+        // for those who started on time (its end moved by its pauses, while
+        // a later starter may keep its phase running), a new offset would
+        // hand a fresh sitting to someone who could have read the problems
+        // from anyone, so it is refused, as is one whose start falls at or
+        // after that end.
+        let now = state.clock.now();
+        let ends_at = crate::utils::contest::ends_at(&contest, now);
+        if now >= ends_at
+            || contest.start_time + chrono::Duration::seconds(i64::from(offset)) >= ends_at
+            || matches!(
+                crate::utils::contest::contest_phase(&contest, now),
+                ContestPhase::Ended | ContestPhase::Deactivated
+            )
+        {
             return Err(AppError::StartOffsetAfterEnd);
         }
         let submitted = submission::Entity::find()
