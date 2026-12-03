@@ -369,6 +369,9 @@ fn java_uses_glob_output() {
             "java",
             "-XX:ActiveProcessorCount=1",
             "-Xss64m",
+            "-Xlog:disable",
+            "-Xlog:all=warning:stderr",
+            "-XX:+DisplayVMOutputToStderr",
             "-cp",
             ".",
             "Solver"
@@ -476,6 +479,9 @@ fn kotlin_builds_a_self_contained_jar_and_runs_it_on_the_jvm() {
             "/usr/bin/java",
             "-XX:ActiveProcessorCount=1",
             "-Xss64m",
+            "-Xlog:disable",
+            "-Xlog:all=warning:stderr",
+            "-XX:+DisplayVMOutputToStderr",
             "-jar",
             "solution.jar"
         ]
