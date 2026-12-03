@@ -11,6 +11,7 @@ pub mod contest;
 pub mod dlq;
 pub mod health;
 pub mod i18n;
+pub mod live;
 pub mod meta;
 pub mod plugin;
 pub mod plugin_config;
