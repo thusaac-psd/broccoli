@@ -882,7 +882,7 @@ export interface paths {
     };
     /**
      * List contests with pagination and search
-     * @description Returns a paginated list of contests with optional search and sorting. Users with `contest:manage` see all contests; others only see active public contests and those they are enrolled in. Supports sorting by `created_at`, `updated_at`, `activate_time`, `start_time`, `title`, or `phase` (running contests first, then upcoming, then ended, each by start time in `sort_order`).
+     * @description Returns a paginated list of contests with optional search and sorting. Users with `contest:manage` see all contests; others only see active public contests and those they are enrolled in. Supports sorting by `created_at`, `updated_at`, `activate_time`, `start_time`, `title`, or `phase` (running contests first, then upcoming, then ended; running and upcoming contests soonest start first, ended ones latest start first, whatever `sort_order` says).
      */
     get: operations['listContests'];
     put?: never;
@@ -4263,7 +4263,11 @@ export interface components {
       /** Format: date-time */
       window_to: string;
     };
-    /** @description One contest in a contest list. */
+    /**
+     * @description One contest in a contest list. The server always sends `timeline`; a
+     *     client reading a server from before it, which sends none, reads the
+     *     contest's own times, unpaused, with nobody starting late.
+     */
     ContestListItem: {
       /**
        * Format: date-time
