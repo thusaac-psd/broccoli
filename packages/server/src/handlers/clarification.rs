@@ -1106,6 +1106,9 @@ pub async fn claim_clarification(
         )
         .await?
     };
+    // A claim moves the thread's `updated_at`, which every viewer of a
+    // public thread reads.
+    forget_public_threads(&state, contest_id);
 
     Ok(Json(
         render_written(&state, &kernel, &auth_user, model).await?,
@@ -1229,6 +1232,12 @@ pub async fn answer_clarifications(
         .all(&txn)
         .await?;
     txn.commit().await?;
+    forget_public_threads(&state, contest_id);
+    for r in &rows {
+        state
+            .live
+            .clarification_changed(contest_id, r.is_public, r.author_id, r.recipient_id);
+    }
 
     let data: Vec<serde_json::Value> =
         render_threads(&state, &kernel, Replies::Of(&auth_user), rows)
