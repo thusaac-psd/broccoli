@@ -118,6 +118,13 @@ pub enum AppError {
     /// A pause asked for in a contest whose type keeps its own time and does
     /// not follow the contest clock.
     ContestClockUnsupported,
+    /// A late starter acting before their own start.
+    ContestTimeNotStarted,
+    /// A start offset change for a participant who already submitted or ran
+    /// code in the contest.
+    StartOffsetAfterActivity,
+    /// A start offset change after the contest ended.
+    StartOffsetAfterEnd,
     NotFound(String),
     /// The record exists, but storage holds none of the content it names
     /// (`StorageError::NotFound`): the data is lost, not the record.
@@ -385,6 +392,27 @@ impl AppError {
                 simple(
                     HostCode::ContestClockUnsupported,
                     "This contest's type keeps its own time, so it cannot be paused".into(),
+                ),
+            ),
+            AppError::ContestTimeNotStarted => (
+                StatusCode::BAD_REQUEST,
+                simple(
+                    HostCode::ContestTimeNotStarted,
+                    "Your contest time has not started yet".into(),
+                ),
+            ),
+            AppError::StartOffsetAfterActivity => (
+                StatusCode::CONFLICT,
+                simple(
+                    HostCode::StartOffsetAfterActivity,
+                    "This participant has already submitted or run code, so their start cannot change".into(),
+                ),
+            ),
+            AppError::StartOffsetAfterEnd => (
+                StatusCode::CONFLICT,
+                simple(
+                    HostCode::StartOffsetAfterEnd,
+                    "The contest has ended, or this start would come after its end, so it cannot be set".into(),
                 ),
             ),
             AppError::ContestNotPaused => (

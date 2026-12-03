@@ -83,6 +83,11 @@ and its version once a minute, and the system page lists it under incompatible
 workers. Stop the old workers, upgrade them, and start them again along with the
 servers.
 
+A server of the previous release computes a contest's phase without the start
+offsets this release adds, so during a roll it refuses a contestant who started
+late once the contest's own end has passed. Do not upgrade while a contest with
+a late starter is running.
+
 An old server that restarts after a new one has migrated the database refuses to
 start (it does not know the new migration). Once the first upgraded server is
 up, finish the upgrade instead of restarting old servers.

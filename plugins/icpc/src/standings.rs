@@ -282,6 +282,14 @@ pub fn problem_cell(
 /// first solver yet while another team's submission on it, made no later than
 /// the earliest solve, is still being judged: it may turn out the first.
 ///
+/// A problem's first solve is held while it is later than `settled_ms`, the
+/// contest time every contestant's own clock has passed: a contestant who
+/// started late could still solve it at an earlier time of theirs. With
+/// nobody late, `settled_ms` is the contest time now, which every solve is at
+/// or before. A larger offset set mid-contest lowers `settled_ms`, so a first
+/// solve already shown can be held again until the new late starter's clock
+/// passes it; organizers set offsets early for that reason.
+///
 /// The balloon is decided only from what every viewer of the board may see. A
 /// contestant's own submissions during the freeze stay live on their row, but
 /// another team may have solved the same problem earlier inside the freeze, so
@@ -294,6 +302,7 @@ pub fn problem_cell(
 pub fn compute_first_solvers(
     submissions: &[StandingsSubmission],
     freeze_start_ms: i64,
+    settled_ms: i64,
     count_compile_error: bool,
     restricted: bool,
 ) -> HashMap<i32, i32> {
@@ -335,7 +344,9 @@ pub fn compute_first_solvers(
             .any(|s| s.problem_id == problem_id && s.user_id != solver && s.elapsed_ms <= solve_ms)
     };
     best.into_iter()
-        .filter(|&(problem_id, (solve_ms, user_id))| !undecided(problem_id, solve_ms, user_id))
+        .filter(|&(problem_id, (solve_ms, user_id))| {
+            solve_ms <= settled_ms && !undecided(problem_id, solve_ms, user_id)
+        })
         .map(|(problem_id, (_, user_id))| (problem_id, user_id))
         .collect()
 }
@@ -599,7 +610,7 @@ mod tests {
     #[test]
     fn a_first_solve_tie_goes_to_one_team() {
         let subs = [accepted(1, 9, 100, 10), accepted(2, 4, 100, 10)];
-        let first = compute_first_solvers(&subs, i64::MAX, false, false);
+        let first = compute_first_solvers(&subs, i64::MAX, i64::MAX, false, false);
         assert_eq!(first.get(&100), Some(&4));
     }
 
@@ -729,7 +740,7 @@ mod tests {
             judged(7, 9, 103, 5 * 60_000, Verdict::WrongAnswer),
             accepted(8, 8, 103, 15),
         ];
-        let first = compute_first_solvers(&subs, i64::MAX, false, false);
+        let first = compute_first_solvers(&subs, i64::MAX, i64::MAX, false, false);
         let mut first: Vec<(i32, i32)> = first.into_iter().collect();
         first.sort();
         assert_eq!(first, vec![(101, 8), (102, 7), (103, 8)]);
@@ -737,7 +748,7 @@ mod tests {
         // Once team 9's submission on 100 is judged an earlier solve, the
         // balloon is team 9's.
         let judged_now = [accepted(1, 8, 100, 30), accepted(2, 9, 100, 20)];
-        let first = compute_first_solvers(&judged_now, i64::MAX, false, false);
+        let first = compute_first_solvers(&judged_now, i64::MAX, i64::MAX, false, false);
         assert_eq!(first.get(&100), Some(&9));
     }
 
@@ -746,7 +757,7 @@ mod tests {
     #[test]
     fn a_submission_judged_after_the_freeze_holds_no_balloon_back() {
         let subs = [accepted(1, 8, 100, 30), awaiting(2, 9, 100, 245, "Running")];
-        let first = compute_first_solvers(&subs, 240 * 60_000, false, false);
+        let first = compute_first_solvers(&subs, 240 * 60_000, i64::MAX, false, false);
         assert_eq!(first.get(&100), Some(&8));
     }
 
@@ -959,6 +970,7 @@ mod tests {
                 },
             ],
             i64::MAX,
+            i64::MAX,
             false,
             false,
         );
@@ -969,6 +981,25 @@ mod tests {
             Some(&7),
             "user 7 is the only solver of 200"
         );
+    }
+
+    #[test]
+    fn a_first_solve_waits_until_every_contestants_clock_has_passed_it() {
+        // Solved at minute 20. A contestant 30 minutes late is at their own
+        // minute 15 when the contest is at minute 45: they could still solve
+        // it earlier, so nobody is first yet. Five minutes on, it stands.
+        let solve = [StandingsSubmission {
+            submission_id: 1,
+            user_id: 7,
+            problem_id: 100,
+            verdict: Some(Verdict::Accepted),
+            status: "Judged".into(),
+            elapsed_ms: 20 * 60_000,
+        }];
+        let held = compute_first_solvers(&solve, i64::MAX, 15 * 60_000, false, false);
+        assert!(held.is_empty(), "{held:?}");
+        let stands = compute_first_solvers(&solve, i64::MAX, 20 * 60_000, false, false);
+        assert_eq!(stands.get(&100), Some(&7));
     }
 
     #[test]
@@ -986,6 +1017,7 @@ mod tests {
                 status: "Judged".into(),
                 elapsed_ms: 30 * 60_000,
             }],
+            i64::MAX,
             i64::MAX,
             false,
             true,
@@ -1010,12 +1042,12 @@ mod tests {
         // The viewer (user 7) solved inside the freeze, and its own solve is in
         // its live set; user 8 solved earlier, also inside the freeze.
         let viewers_live = [accepted(2, 7, 250 * 60_000)];
-        let frozen = compute_first_solvers(&viewers_live, freeze_start, false, false);
+        let frozen = compute_first_solvers(&viewers_live, freeze_start, i64::MAX, false, false);
         assert!(frozen.is_empty(), "no balloon while frozen: {frozen:?}");
 
         // Revealed: everyone's solves count and the true first solver wins.
         let all = [accepted(1, 8, 245 * 60_000), accepted(2, 7, 250 * 60_000)];
-        let revealed = compute_first_solvers(&all, i64::MAX, false, false);
+        let revealed = compute_first_solvers(&all, i64::MAX, i64::MAX, false, false);
         assert_eq!(revealed.get(&100), Some(&8));
     }
 }

@@ -88,8 +88,11 @@ pub struct ContestResponse {
 }
 
 /// A contest's clock, with its pauses taken into account
-/// (`broccoli_types::ContestClock`).
+/// (`broccoli_types::ContestClock`). The server always sends every field; a
+/// client reading a server from before start offsets, which sends no
+/// `closes_at`, reads it as `ends_at` (nobody starts late there).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(from = "ContestTimelineWire")]
 pub struct ContestTimeline {
     /// When the contest ends unless it is paused again: `end_time` moved by
     /// every finished pause. While it is paused, its end moves with the
@@ -99,6 +102,33 @@ pub struct ContestTimeline {
     /// Since when the contest is paused, while it is.
     #[schema(example = json!(null))]
     pub paused_since: Option<DateTime<Utc>>,
+    /// When the contest stops running unless it is paused again: `ends_at`
+    /// moved by the latest contestant's start offset, so the contest runs
+    /// until every contestant has had its full length. Equal to `ends_at`
+    /// when nobody starts late. Each contestant's own window is in
+    /// `getContestMyInfo`.
+    #[schema(example = "2025-10-01T17:20:00Z")]
+    pub closes_at: DateTime<Utc>,
+}
+
+/// [`ContestTimeline`] as it arrives, `closes_at` optional.
+#[derive(Deserialize)]
+struct ContestTimelineWire {
+    ends_at: DateTime<Utc>,
+    #[serde(default)]
+    paused_since: Option<DateTime<Utc>>,
+    #[serde(default)]
+    closes_at: Option<DateTime<Utc>>,
+}
+
+impl From<ContestTimelineWire> for ContestTimeline {
+    fn from(w: ContestTimelineWire) -> Self {
+        ContestTimeline {
+            ends_at: w.ends_at,
+            paused_since: w.paused_since,
+            closes_at: w.closes_at.unwrap_or(w.ends_at),
+        }
+    }
 }
 
 /// One pause of a contest, with who paused and resumed it and why: the
@@ -196,6 +226,24 @@ pub struct ContestUserContextResponse {
     pub is_registered: bool,
     #[schema(example = "2025-09-30T12:00:00Z")]
     pub registered_at: Option<DateTime<Utc>>,
+    /// How late this contestant starts, in seconds; 0 when they start with
+    /// everyone else.
+    #[schema(example = 0)]
+    pub start_offset_seconds: i32,
+    /// This contestant's own window, while they are registered: from their
+    /// start (the contest's start moved by their offset) until they have run
+    /// the contest's full length, moved by every finished pause after their
+    /// start. While the contest is paused, the end moves with the pause.
+    pub window: Option<ContestWindow>,
+}
+
+/// One contestant's own submit window (`ContestUserContextResponse::window`).
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct ContestWindow {
+    #[schema(example = "2025-10-01T12:20:00Z")]
+    pub starts_at: DateTime<Utc>,
+    #[schema(example = "2025-10-01T17:20:00Z")]
+    pub ends_at: DateTime<Utc>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
@@ -241,4 +289,26 @@ pub struct BulkAddParticipantsResponse {
     pub created: Vec<BulkParticipantCreated>,
     pub already_enrolled: Vec<BulkParticipantAdded>,
     pub not_found: Vec<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ContestTimeline;
+
+    #[test]
+    fn a_timeline_without_closes_at_closes_at_its_end() {
+        let old: ContestTimeline =
+            serde_json::from_str(r#"{"ends_at":"2026-05-01T03:00:00Z","paused_since":null}"#)
+                .expect("an older server's timeline");
+        assert_eq!(old.closes_at, old.ends_at);
+        let new: ContestTimeline = serde_json::from_str(
+            r#"{"ends_at":"2026-05-01T03:00:00Z","paused_since":null,"closes_at":"2026-05-01T03:30:00Z"}"#,
+        )
+        .expect("a timeline");
+        assert_eq!(new.closes_at.to_rfc3339(), "2026-05-01T03:30:00+00:00");
+        assert_eq!(
+            serde_json::to_value(&new).expect("serialize")["closes_at"],
+            "2026-05-01T03:30:00Z"
+        );
+    }
 }

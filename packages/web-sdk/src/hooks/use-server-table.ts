@@ -33,7 +33,7 @@ export interface ControlledServerTableState {
 }
 
 export interface UseServerTableOptions<T> {
-  queryKey: string[];
+  queryKey: readonly (string | number)[];
   fetchFn: (
     apiClient: ApiClient,
     params: ServerTableParams,

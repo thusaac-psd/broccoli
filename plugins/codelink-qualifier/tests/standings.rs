@@ -848,6 +848,7 @@ fn projected(status: SubmissionLifecycle, verdict: Option<Verdict>) -> Submissio
         user_id: 1,
         problem_id: 1,
         created_ms: 0,
+        start_offset_seconds: 0,
         status,
         verdict,
     }
