@@ -50,9 +50,17 @@ pub struct Metrics {
     pub plugin_instance_recycled_total: Counter<u64>,
     /// Idle plugin instances dropped to bring memory under budget, by plugin.
     pub plugin_instance_evicted_total: Counter<u64>,
+    /// Linear memory of a plugin's live instances, by plugin: what
+    /// `plugin.memory_budget` bounds, summed over plugins.
+    pub plugin_wasm_memory: UpDownCounter<i64>,
 
     pub host_fn_duration: Histogram<f64>,
     pub host_fn_calls_total: Counter<u64>,
+
+    /// Shared reads answered with their last good answer, marked stale,
+    /// because the computation failed only for load or ran past its wait,
+    /// by plugin and by why (`failed`, `leader_failed`, `waited`).
+    pub shared_read_stale_total: Counter<u64>,
 
     pub batch_started_total: Counter<u64>,
     pub batch_cancelled_total: Counter<u64>,
@@ -315,6 +323,11 @@ impl Metrics {
                 .u64_counter("broccoli.plugin.instance.evicted")
                 .with_description("Total idle plugin instances dropped to bring memory under budget")
                 .build(),
+            plugin_wasm_memory: meter
+                .i64_up_down_counter("broccoli.plugin.wasm_memory")
+                .with_unit("By")
+                .with_description("Linear memory of a plugin's live instances")
+                .build(),
 
             host_fn_duration: meter
                 .f64_histogram("broccoli.host_fn.duration")
@@ -327,6 +340,12 @@ impl Metrics {
             host_fn_calls_total: meter
                 .u64_counter("broccoli.host_fn.calls")
                 .with_description("Total number of host function invocations by outcome")
+                .build(),
+            shared_read_stale_total: meter
+                .u64_counter("broccoli.shared_read.stale")
+                .with_description(
+                    "Shared reads answered with their last good answer, marked stale",
+                )
                 .build(),
             batch_started_total: meter
                 .u64_counter("broccoli.batch.started")

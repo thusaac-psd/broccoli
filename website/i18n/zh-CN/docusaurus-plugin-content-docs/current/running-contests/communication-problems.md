@@ -21,7 +21,7 @@ sidebar_position: 5
 | 通信方式 | `redirect` 将通道作为每个副本的标准输入输出。`fifo_args` 以命令行参数传入通道路径 |
 | 管理程序时间和内存限制 | 管理程序自身的限制，默认为 30 秒和 512 MiB |
 
-题目的时间和内存限制作用于选手程序的每个副本。在**附加文件**中为某种语言添加的文件（例如定义了 `main` 的评测程序）会与该语言的每份提交一起编译。
+题目的时间和内存限制作用于选手程序的每个副本。在**交互库与头文件**中为某种语言添加的文件（例如定义了 `main` 的评测程序）会与该语言的每份提交一起编译。
 
 ## CMS 管理程序
 
@@ -52,7 +52,7 @@ int main(int argc, char** argv) {
 
 ## testlib 交互器
 
-将**管理程序协议**设为 `testlib`，即可使用为 Codeforces 编写、调用 `registerInteraction` 的管理程序，并在旁边上传 `testlib.h`。管理程序以 `interactor input.txt tout.txt` 运行，从 `inf` 读取测试数据，从 `ouf` 读取选手输出，并在标准输出上写给选手。testlib 交互器只对应一个选手，因此选手进程数必须为 1。
+将**管理程序协议**设为 `testlib`，即可使用为 Codeforces 编写、调用 `registerInteraction` 的管理程序。Broccoli 提供 `testlib.h`，只有要使用其他版本时才需要在旁边上传你自己的。管理程序以 `interactor input.txt tout.txt` 运行，从 `inf` 读取测试数据，从 `ouf` 读取选手输出，并在标准输出上写给选手。testlib 交互器只对应一个选手，因此选手进程数必须为 1。
 
 与 testlib 检查器一样，它的退出码就是结果。它之后不会运行检查器：它写入 `tout.txt` 的内容不会被读取，因此结果由交互器自己决定。
 

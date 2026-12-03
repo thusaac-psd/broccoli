@@ -38,13 +38,14 @@ import { useSearchParams } from 'react-router';
 import { toast } from 'sonner';
 
 import type { EditorFile } from '@/components/CodeEditor';
+import { ProblemClarifications } from '@/features/clarification/components/ProblemClarifications';
 import { ContestRegisterGate } from '@/features/contest/components/ContestRegisterGate';
 import { SubmitClosureNotice } from '@/features/contest/components/PluginOutageNotice';
 import { useContestInfo } from '@/features/contest/hooks/use-contest-info';
 import { useContestProblems } from '@/features/contest/hooks/use-contest-problems';
 import { useProblemLanguages } from '@/features/problem/hooks/use-supported-languages';
-import { useRestoreSubmissionScroll } from '@/features/submission/hooks/use-submission-navigation';
 import { submitInFlight } from '@/features/submission/hooks/submission-entries';
+import { useRestoreSubmissionScroll } from '@/features/submission/hooks/use-submission-navigation';
 import { useSubmissions } from '@/features/submission/hooks/use-submissions';
 
 import { fetchProblem, fetchSampleCase } from '../api/problem-scope';
@@ -442,11 +443,13 @@ export default function ProblemView({
       : null;
   const canEdit = !!user && user.permissions.includes(PROBLEM_EDIT);
 
+  // A link to the editor waits for the session before deciding whether the
+  // viewer may edit, so it is not sent back while the user still loads.
   useEffect(() => {
-    if (routeTab === 'edit' && !canEdit) {
+    if (routeTab === 'edit' && authReady && !canEdit) {
       setRouteTab('description');
     }
-  }, [routeTab, canEdit, setRouteTab]);
+  }, [routeTab, authReady, canEdit, setRouteTab]);
 
   if (!problemId || Number.isNaN(problemId)) {
     return (
@@ -531,6 +534,13 @@ export default function ProblemView({
           contestId={contestId}
         />
         <SubmitClosureNotice closure={closure} className="mx-4 mb-4 md:mx-6" />
+        {contestId && problem && (
+          <ProblemClarifications
+            contestId={contestId}
+            problemId={problemId}
+            className="mx-4 mb-4 md:mx-6"
+          />
+        )}
 
         <ProblemContentTabs
           activeTab={activeTab}

@@ -17,15 +17,20 @@ const ANNOUNCEMENT = {
   resolved_at: null,
   resolved_by: null,
   resolved_by_name: null,
+  problem_id: null,
+  claimed_by: null,
+  claimed_by_name: null,
+  claimed_at: null,
   created_at: new Date(NOW).toISOString(),
   updated_at: new Date(NOW).toISOString(),
 };
 
 // An announcement reaches every contestant on whatever page of the contest
-// they are: a toast once, and a badge on the Q&A link until they open it.
+// they are: a popup they must dismiss, and a badge on the Q&A link until
+// they open it.
 // On a phone the sidebar is a closed sheet, so the badge is on the button
 // that opens it.
-test('an announcement posted while a contestant is on a problem page is toasted and badged until Q&A is open', async ({
+test('an announcement posted while a contestant is on a problem page pops up and is badged until Q&A is open', async ({
   page,
 }) => {
   const badge = page.getByRole('status', { name: '1 new' });
@@ -48,15 +53,22 @@ test('an announcement posted while a contestant is on a problem page is toasted 
   await runClockUntil(
     page,
     () =>
-      expect(page.getByText(ANNOUNCEMENT.content)).toBeVisible({
+      expect(
+        page.getByRole('dialog').getByText(ANNOUNCEMENT.content),
+      ).toBeVisible({
         timeout: 500,
       }),
     { stepMs: 10_000, steps: 12 },
   );
-  await expect(page.getByText('New announcement')).toBeVisible();
+  await expect(
+    page.getByRole('dialog').getByText('New announcement'),
+  ).toBeVisible();
+  // The popup holds the page until it is dismissed; the badge stays after.
+  await page.getByRole('button', { name: 'Got it' }).click();
+  await expect(page.getByRole('dialog')).toBeHidden();
   await expect(badge).toBeVisible();
 
-  await page.getByRole('button', { name: 'Open Q & A' }).click();
-  await expect(page).toHaveURL(/\/contests\/1\/qa$/i);
+  await page.goto('/contests/1/qa');
+  await expect(page.getByText(ANNOUNCEMENT.content).first()).toBeVisible();
   await expect(badge).toBeHidden();
 });

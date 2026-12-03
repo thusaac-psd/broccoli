@@ -553,7 +553,7 @@ fn load_checker_source(host: &Host, problem_id: Option<i32>) -> Result<Vec<Sourc
     if files.is_empty() {
         return Err("Testlib checker requires checker_source".to_string());
     }
-    Ok(files)
+    Ok(crate::checkers::testlib::with_bundled_testlib(files))
 }
 
 /// Dispatch a resolve request to the right stage builder. testlib additionally

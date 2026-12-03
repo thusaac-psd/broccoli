@@ -196,6 +196,13 @@ pub struct TestCaseListItem {
     pub created_at: DateTime<Utc>,
 }
 
+/// One page of a problem's test cases, in position order.
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct TestCaseListResponse {
+    pub data: Vec<TestCaseListItem>,
+    pub pagination: crate::shared::Pagination,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct ProblemSamplesResponse {
     pub samples: Vec<SampleCase>,

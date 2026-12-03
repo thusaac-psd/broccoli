@@ -15,7 +15,7 @@ import {
   SignInPrompt,
 } from '@broccoli/web-sdk/ui';
 import { useQuery } from '@tanstack/react-query';
-import { BookOpen, Code2, ListFilter, Search } from 'lucide-react';
+import { BookOpen, Code2, ListFilter, Search, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router';
 
@@ -62,6 +62,10 @@ export function ContestSubmissions({ contestId }: { contestId: number }) {
 
   const pages = useCursorPages();
   const appliedProblemId = parsePositiveInt(searchParams.get('problem'));
+  // `?user=` narrows the list to the viewer's own submissions, as a
+  // problem's recent submissions link it.
+  const onlyMine =
+    !!user && parsePositiveInt(searchParams.get('user')) === user.id;
   const appliedLanguage = searchParams.get('language') ?? null;
   const appliedStatus = parseStatus(searchParams.get('status'));
 
@@ -136,6 +140,7 @@ export function ContestSubmissions({ contestId }: { contestId: number }) {
   const filters = {
     contestId,
     problemId: appliedProblemId,
+    userId: onlyMine ? user?.id : null,
     language: appliedLanguage,
     status: toSubmissionStatus(appliedStatus),
   };
@@ -144,6 +149,7 @@ export function ContestSubmissions({ contestId }: { contestId: number }) {
       'contest',
       String(contestId),
       String(appliedProblemId ?? 'all'),
+      onlyMine ? 'mine' : 'everyone',
       String(appliedLanguage ?? 'all'),
       appliedStatus,
       pages.cursor,
@@ -258,6 +264,21 @@ export function ContestSubmissions({ contestId }: { contestId: number }) {
           <Search className="mr-1 h-4 w-4" />
           {t('submissions.filters.search')}
         </Button>
+        {onlyMine && (
+          <Button
+            variant="secondary"
+            className="h-9 shrink-0"
+            onClick={() => {
+              const next = new URLSearchParams(searchParams);
+              next.delete('user');
+              next.delete('cursor');
+              setSearchParams(next);
+            }}
+          >
+            {t('submissions.filters.mine')}
+            <X className="ml-1 h-4 w-4" aria-hidden />
+          </Button>
+        )}
         <BulkRejudgeToggle bulk={bulk} />
       </div>
 

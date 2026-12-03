@@ -819,6 +819,8 @@ mod tests {
             contest_id,
             user_id,
             registered_at: now(),
+            room: None,
+            seat: None,
         }
     }
 
@@ -856,6 +858,8 @@ mod tests {
             system_error_retries: 0,
             created_at: now,
             judged_at: None,
+            client_addr: None,
+            session_id: None,
         }
     }
 
@@ -1270,6 +1274,9 @@ mod tests {
             resolved: false,
             resolved_at: None,
             resolved_by: None,
+            problem_id: None,
+            claimed_by: None,
+            claimed_at: None,
             created_at: now,
             updated_at: now,
         }

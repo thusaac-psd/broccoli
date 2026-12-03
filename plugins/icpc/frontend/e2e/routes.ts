@@ -1,37 +1,124 @@
 // The ICPC plugin's API as the browser checks see it: `mockApi` answers with
 // these whenever it serves the plugin.
 import type { MockRoute } from '../../../../packages/web/e2e/api';
+import { listedPage } from '../../../../packages/web/e2e/listed';
 
 export const STANDINGS: MockRoute = [
   'GET',
   /^\/p\/icpc\/api\/plugins\/icpc\/contests\/1\/standings$/,
-  () => ({
-    phase: 'during',
-    live: true,
-    penalty_minutes: 20,
-    problem_labels: ['A', 'B', 'C'],
-    full_board: true,
-    rows: [
+  (url) =>
+    listedPage(
       {
-        rank: 1,
-        user_id: 2,
-        username: 'alice',
-        display_name: 'Alice',
-        solved: 1,
-        penalty: 23,
-        // A cell of every kind: first solve, attempts, frozen attempts.
-        problems: {
-          A: {
-            attempts: 2,
-            solved: true,
-            time: 3,
+        phase: 'during',
+        live: true,
+        penalty_minutes: 20,
+        problem_labels: ['A', 'B', 'C'],
+        full_board: true,
+        rows: [
+          {
+            rank: 1,
+            user_id: 2,
+            username: 'alice',
+            display_name: 'Alice',
+            solved: 1,
             penalty: 23,
+            // A cell of every kind: first solve, attempts, frozen attempts.
+            problems: {
+              A: {
+                attempts: 2,
+                solved: true,
+                time: 3,
+                penalty: 23,
+                first_solve: true,
+              },
+              B: { attempts: 3, solved: false },
+              C: { attempts: 1, solved: false, pending: 2 },
+            },
+          },
+        ],
+      },
+      url,
+    ),
+];
+
+const team = (user_id: number, name: string) => ({
+  user_id,
+  username: name.toLowerCase(),
+  display_name: name,
+});
+
+/**
+ * A results presentation of three teams, as the server computes it: Carol
+ * solves B inside the freeze and climbs past Bob, whose own frozen attempt
+ * fails; Alice leads throughout.
+ */
+export const RESOLVER: MockRoute = [
+  'GET',
+  /^\/p\/icpc\/api\/plugins\/icpc\/contests\/1\/resolver$/,
+  () => ({
+    revealed: false,
+    judging: false,
+    frozen_since_ms: Date.parse('2026-06-01T13:00:00Z'),
+    penalty_minutes: 20,
+    problem_labels: ['A', 'B'],
+    teams: [team(2, 'Alice'), team(3, 'Bob'), team(4, 'Carol')],
+    initial: [
+      {
+        team: 0,
+        score: { solved: 1, penalty: 30 },
+        cells: [
+          {
+            attempts: 0,
+            solved: true,
+            time: 30,
+            penalty: 30,
             first_solve: true,
           },
-          B: { attempts: 3, solved: false },
-          C: { attempts: 1, solved: false, pending: 2 },
-        },
+          null,
+        ],
       },
+      {
+        team: 1,
+        score: { solved: 0, penalty: 0 },
+        cells: [
+          { attempts: 1, solved: false },
+          { attempts: 0, solved: false, pending: 1 },
+        ],
+      },
+      {
+        team: 2,
+        score: { solved: 0, penalty: 0 },
+        cells: [null, { attempts: 0, solved: false, pending: 2 }],
+      },
+    ],
+    steps: [
+      {
+        kind: 'reveal',
+        team: 2,
+        problem: 1,
+        from: 2,
+        to: 1,
+        cell: {
+          attempts: 1,
+          solved: true,
+          time: 250,
+          penalty: 270,
+          first_solve: true,
+        },
+        score: { solved: 1, penalty: 270 },
+      },
+      {
+        kind: 'reveal',
+        team: 1,
+        problem: 1,
+        from: 2,
+        to: 2,
+        cell: { attempts: 1, solved: false },
+        score: { solved: 0, penalty: 0 },
+      },
+      { kind: 'finalize', team: 1, position: 2, rank: 3 },
+      { kind: 'finalize', team: 2, position: 1, rank: 2 },
+      { kind: 'finalize', team: 0, position: 0, rank: 1 },
     ],
   }),
 ];
@@ -44,7 +131,9 @@ export const ROUTES: MockRoute[] = [
       penalty_minutes: 20,
       count_compile_error: false,
       show_test_details: false,
+      freeze_minutes: 0,
     }),
   ],
   STANDINGS,
+  RESOLVER,
 ];

@@ -1,25 +1,29 @@
 import { serverNow } from '@broccoli/web-sdk/api';
-import { liveBoardPace, useScoreboardExport } from '@broccoli/web-sdk/contest';
-import { pollInterval, unsettledMessageKey } from '@broccoli/web-sdk/hooks';
+import {
+  allScoreboardRows,
+  liveBoardPace,
+  ScoreboardPager,
+  type ScoreboardPaging,
+  useScoreboardExport,
+  useScoreboardPaging,
+} from '@broccoli/web-sdk/contest';
+import { pollInterval } from '@broccoli/web-sdk/hooks';
 import {
   formatDateTime,
   formatRelativeSeconds,
   useTranslation,
 } from '@broccoli/web-sdk/i18n';
 import { useContestSlotContext } from '@broccoli/web-sdk/slot';
-import {
-  Button,
-  Label,
-  QueryView,
-  Switch,
-  useConfirmDialog,
-} from '@broccoli/web-sdk/ui';
+import { Button, Label, QueryView, Switch } from '@broccoli/web-sdk/ui';
 import { cn, getUserDisplayName } from '@broccoli/web-sdk/utils';
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router';
 
-import { standingsTable } from './export-table';
+import { exportLabel, standingsTable } from './export-table';
 import { useIcpcApi } from './hooks/useIcpcApi';
+import { useRevealFinalBoard } from './hooks/useRevealFinalBoard';
+import { presentationPath } from './results/links';
 import type { ProblemCell, StandingsEntry, StandingsResponse } from './types';
 
 interface IcpcScoreboardProps {
@@ -185,12 +189,13 @@ export function IcpcScoreboard({ contestId }: IcpcScoreboardProps) {
   const [autoRefresh, setAutoRefresh] = useState(true);
   // eslint-disable-next-line no-restricted-properties -- see the tick below
   const [now, setNow] = useState(Date.now());
-  const [confirm, confirmDialog] = useConfirmDialog();
 
+  const paging = useScoreboardPaging();
   const query = useQuery<StandingsResponse>({
-    queryKey: ['icpc-standings', contestId],
+    queryKey: ['icpc-standings', contestId, paging.params],
     enabled: contestId !== undefined,
-    queryFn: () => api.getStandings(contestId!),
+    queryFn: () => api.getStandings(contestId!, paging.params),
+    placeholderData: keepPreviousData,
     retry: 2,
     refetchInterval: pollInterval<StandingsResponse>((d) => {
       // A board refreshes while the server says it may still change
@@ -203,48 +208,42 @@ export function IcpcScoreboard({ contestId }: IcpcScoreboardProps) {
     }),
   });
   const { data: standings, dataUpdatedAt, refetch } = query;
-  // The page exports the standings as they are, not as the cells draw them.
-  const exportTable = useMemo(
+  // The page exports the whole board, fetched when asked, with the values
+  // as they are, not as the cells draw them.
+  const liveLabel = standings
+    ? exportLabel(standings, t('icpc.export.live'))
+    : undefined;
+  const hasRows = (standings?.pagination.total ?? 0) > 0 || paging.query !== '';
+  const exporter = useMemo(
     () =>
-      standings
-        ? standingsTable(
-            standings,
-            {
-              rank: t('icpc.export.rank'),
-              username: t('icpc.export.username'),
-              displayName: t('icpc.export.displayName'),
-              solved: t('icpc.export.solved'),
-              penalty: t('icpc.export.penalty'),
-              attempts: (label) => t('icpc.export.attempts', { label }),
-              time: (label) => t('icpc.export.time', { label }),
+      contestId !== undefined && hasRows
+        ? {
+            label: liveLabel,
+            table: async () => {
+              const { body, rows } = await allScoreboardRows(
+                (params) => api.getStandings(contestId, params),
+                (page) => page.rows,
+              );
+              return standingsTable(
+                { problem_labels: body.problem_labels, rows },
+                {
+                  rank: t('icpc.export.rank'),
+                  username: t('icpc.export.username'),
+                  displayName: t('icpc.export.displayName'),
+                  solved: t('icpc.export.solved'),
+                  penalty: t('icpc.export.penalty'),
+                  attempts: (label) => t('icpc.export.attempts', { label }),
+                  time: (label) => t('icpc.export.time', { label }),
+                },
+              );
             },
-            t('icpc.export.live'),
-          )
+          }
         : null,
-    [standings, t],
+    [api, contestId, hasRows, liveLabel, t],
   );
-  useScoreboardExport(exportTable);
+  useScoreboardExport(exporter);
 
-  // Reveal is final and cannot be undone from the UI, so it is confirmed
-  // first. A failure stays in the dialog: the organizer never believes it
-  // succeeded.
-  const handleReveal = () => {
-    if (!contestId) return;
-    confirm({
-      title: t('icpc.scoreboard.revealConfirm'),
-      confirmLabel: t('icpc.scoreboard.reveal'),
-      destructive: true,
-      failureMessage: t('icpc.scoreboard.revealFailed'),
-      onConfirm: async () => {
-        const result = await api.reveal(contestId);
-        await refetch();
-        // It may or may not be revealed: the refetched board shows which.
-        if (!result.settled) {
-          throw new Error(t(unsettledMessageKey(result.outcome)));
-        }
-      },
-    });
-  };
+  const [handleReveal, confirmDialog] = useRevealFinalBoard(contestId, refetch);
 
   const hasData = dataUpdatedAt > 0;
   useEffect(() => {
@@ -275,11 +274,14 @@ export function IcpcScoreboard({ contestId }: IcpcScoreboardProps) {
       {(standings) => (
         <Standings
           standings={standings}
+          paging={paging}
+          loading={query.isPlaceholderData}
           updated={updated}
           autoRefresh={autoRefresh}
           setAutoRefresh={setAutoRefresh}
           onReveal={handleReveal}
           confirmDialog={confirmDialog}
+          contestId={contestId}
         />
       )}
     </QueryView>
@@ -288,13 +290,19 @@ export function IcpcScoreboard({ contestId }: IcpcScoreboardProps) {
 
 function Standings({
   standings,
+  paging,
+  loading,
   updated,
   autoRefresh,
   setAutoRefresh,
   onReveal,
   confirmDialog,
+  contestId,
 }: {
+  contestId?: number;
   standings: StandingsResponse;
+  paging: ScoreboardPaging;
+  loading: boolean;
   updated: string;
   autoRefresh: boolean;
   setAutoRefresh: (on: boolean) => void;
@@ -319,10 +327,19 @@ function Standings({
       <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
         <PhaseBar phase={phase} frozen={frozen} />
         <div className="flex items-center gap-3">
+          {can_reveal && contestId !== undefined && (
+            // The ceremony reveals the board team by team; revealing it
+            // here shows the final board at once.
+            <Button asChild size="sm">
+              <Link to={presentationPath(contestId)}>
+                {t('icpc.results.action')}
+              </Link>
+            </Button>
+          )}
           {can_reveal && (
             <Button
               type="button"
-              variant="destructive"
+              variant="outline"
               size="sm"
               onClick={onReveal}
             >
@@ -365,71 +382,94 @@ function Standings({
         </div>
       )}
 
-      {rows.length === 0 ? (
-        <div className="py-12 text-center text-muted-foreground">
-          {!standings.full_board
-            ? t('icpc.scoreboard.hidden')
-            : phase === 'before'
-              ? t('icpc.scoreboard.empty.before')
-              : phase === 'during'
-                ? t('icpc.scoreboard.empty.during')
-                : t('icpc.scoreboard.empty.after')}
-        </div>
-      ) : (
-        <div
-          className="overflow-x-auto rounded-lg border border-border"
-          // Scrolls sideways on a narrow screen: reachable by keyboard.
-          tabIndex={0}
-          role="region"
-          aria-label={t('icpc.scoreboard.table')}
-        >
-          <table className="w-full border-collapse min-w-[500px]">
-            <thead>
-              <tr>
-                <th
-                  className="py-2 px-3 text-center font-semibold text-xs uppercase tracking-wide text-muted-foreground border-b-2 border-border bg-muted whitespace-nowrap"
-                  style={{ width: 50 }}
-                >
-                  {t('icpc.scoreboard.header.rank')}
-                </th>
-                <th className="py-2 px-3 text-left font-semibold text-xs uppercase tracking-wide text-muted-foreground border-b-2 border-border bg-muted whitespace-nowrap">
-                  {t('icpc.scoreboard.header.team')}
-                </th>
-                <th
-                  className="py-2 px-3 text-center font-semibold text-xs uppercase tracking-wide text-muted-foreground border-b-2 border-border bg-muted whitespace-nowrap"
-                  style={{ width: 60 }}
-                >
-                  {t('icpc.scoreboard.header.solved')}
-                </th>
-                <th
-                  className="py-2 px-3 text-center font-semibold text-xs uppercase tracking-wide text-muted-foreground border-b-2 border-border bg-muted whitespace-nowrap"
-                  style={{ width: 70 }}
-                >
-                  {t('icpc.scoreboard.header.penalty')}
-                </th>
-                {problem_labels.map((label) => (
+      <ScoreboardPager
+        paging={paging}
+        rows={rows}
+        body={standings}
+        loading={loading}
+        userId={(entry) => entry.user_id}
+        empty={
+          <div className="py-12 text-center text-muted-foreground">
+            {!standings.full_board
+              ? t('icpc.scoreboard.hidden')
+              : phase === 'before'
+                ? t('icpc.scoreboard.empty.before')
+                : phase === 'during'
+                  ? t('icpc.scoreboard.empty.during')
+                  : t('icpc.scoreboard.empty.after')}
+          </div>
+        }
+      >
+        {(page) => (
+          <div
+            className="overflow-x-auto rounded-lg border border-border"
+            // Scrolls sideways on a narrow screen: reachable by keyboard.
+            tabIndex={0}
+            role="region"
+            aria-label={t('icpc.scoreboard.table')}
+          >
+            <table className="w-full border-collapse min-w-[500px]">
+              <thead>
+                <tr>
                   <th
-                    key={label}
-                    className="py-2 px-2 text-center font-semibold text-xs uppercase tracking-wide text-muted-foreground border-b-2 border-border bg-muted whitespace-nowrap"
-                    style={{ width: 65 }}
+                    className="py-2 px-3 text-center font-semibold text-xs uppercase tracking-wide text-muted-foreground border-b-2 border-border bg-muted whitespace-nowrap"
+                    style={{ width: 50 }}
                   >
-                    {label}
+                    {t('icpc.scoreboard.header.rank')}
                   </th>
+                  <th className="py-2 px-3 text-left font-semibold text-xs uppercase tracking-wide text-muted-foreground border-b-2 border-border bg-muted whitespace-nowrap">
+                    {t('icpc.scoreboard.header.team')}
+                  </th>
+                  <th
+                    className="py-2 px-3 text-center font-semibold text-xs uppercase tracking-wide text-muted-foreground border-b-2 border-border bg-muted whitespace-nowrap"
+                    style={{ width: 60 }}
+                  >
+                    {t('icpc.scoreboard.header.solved')}
+                  </th>
+                  <th
+                    className="py-2 px-3 text-center font-semibold text-xs uppercase tracking-wide text-muted-foreground border-b-2 border-border bg-muted whitespace-nowrap"
+                    style={{ width: 70 }}
+                  >
+                    {t('icpc.scoreboard.header.penalty')}
+                  </th>
+                  {problem_labels.map((label) => (
+                    <th
+                      key={label}
+                      className="py-2 px-2 text-center font-semibold text-xs uppercase tracking-wide text-muted-foreground border-b-2 border-border bg-muted whitespace-nowrap"
+                      style={{ width: 65 }}
+                    >
+                      {label}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {page.pinned && (
+                  <RankRow
+                    key={`pinned-${page.pinned.user_id}`}
+                    entry={page.pinned}
+                    problemLabels={problem_labels}
+                    viewer={page.viewerDescriptionId}
+                    pinned
+                  />
+                )}
+                {page.rows.map((entry) => (
+                  <RankRow
+                    key={entry.user_id}
+                    entry={entry}
+                    problemLabels={problem_labels}
+                    viewer={
+                      page.isViewer(entry)
+                        ? page.viewerDescriptionId
+                        : undefined
+                    }
+                  />
                 ))}
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((entry) => (
-                <RankRow
-                  key={entry.user_id}
-                  entry={entry}
-                  problemLabels={problem_labels}
-                />
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </ScoreboardPager>
     </div>
   );
 }
@@ -437,12 +477,23 @@ function Standings({
 function RankRow({
   entry,
   problemLabels,
+  viewer,
+  pinned = false,
 }: {
   entry: StandingsEntry;
   problemLabels: string[];
+  /** The id of the "Your row" text, on the viewer's own row. */
+  viewer?: string;
+  /** Drawn above a page it is not on. */
+  pinned?: boolean;
 }) {
   return (
-    <tr className="transition-colors duration-150 hover:bg-muted/50">
+    <tr
+      aria-describedby={viewer}
+      className={`transition-colors duration-150 hover:bg-muted/50 ${
+        viewer ? 'bg-primary/5' : ''
+      } ${pinned ? 'border-b-2 border-primary/30' : ''}`}
+    >
       <td
         className="py-1.5 px-3 border-b border-border text-center"
         style={{ width: 50 }}

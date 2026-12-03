@@ -1,5 +1,5 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { Button } from '@broccoli/web-sdk/ui';
+import { Button, useConfirmDialog } from '@broccoli/web-sdk/ui';
 import { Loader2, RotateCcw } from 'lucide-react';
 
 import type { BulkRejudge } from '@/features/submission/hooks/use-bulk-rejudge';
@@ -25,7 +25,9 @@ export function BulkRejudgeToggle({ bulk }: { bulk: BulkRejudge }) {
 /** The selection tools and the rejudge action, while bulk mode is on. */
 export function BulkRejudgeBar({ bulk }: { bulk: BulkRejudge }) {
   const { t } = useTranslation();
+  const [confirm, confirmDialog] = useConfirmDialog();
   if (!bulk.active) return null;
+  const count = bulk.selected.size;
   const noMatches = bulk.matchingLoading || bulk.matchingIds.length === 0;
   return (
     <div className="flex flex-wrap items-center gap-2 rounded-md border border-dashed px-3 py-2">
@@ -75,8 +77,20 @@ export function BulkRejudgeBar({ bulk }: { bulk: BulkRejudge }) {
       </label>
       <Button
         className="h-8 ml-auto"
-        disabled={bulk.pending || bulk.selected.size === 0}
-        onClick={bulk.submit}
+        disabled={bulk.pending || count === 0}
+        onClick={() =>
+          confirm({
+            title: t('submissions.bulkRejudge.confirmTitle', { count }),
+            description: bulk.applyImmediately
+              ? t('submissions.bulkRejudge.confirmImmediately')
+              : t('submissions.bulkRejudge.confirmLater'),
+            confirmLabel: t('submissions.bulkRejudge.confirmAction', {
+              count,
+            }),
+            onConfirm: bulk.submit,
+            failureMessage: bulk.failureMessage,
+          })
+        }
       >
         {bulk.pending ? (
           <Loader2 className="mr-1 h-4 w-4 animate-spin" />
@@ -85,6 +99,7 @@ export function BulkRejudgeBar({ bulk }: { bulk: BulkRejudge }) {
         )}
         {t('submissions.bulkRejudge.action')}
       </Button>
+      {confirmDialog}
     </div>
   );
 }

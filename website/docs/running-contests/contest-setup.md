@@ -39,3 +39,34 @@ ICPC or IOI. You can change it until the contest receives its first
 submission. From then on the contest form shows it read only, and the server
 refuses a change, because every submission of a contest is judged and ranked
 under the same rules.
+
+## Set up each problem on its editor page
+
+Edit Problem, in a problem's actions menu, opens the problem's editor, one
+page with everything the problem needs, in the order you fill it in:
+
+| Section | What it holds |
+| --- | --- |
+| Statement and limits | the title, statement, limits, problem type and checker format |
+| Attachments | public files the statement can show, such as images and PDFs |
+| Test cases | the input and expected output each submission is judged against |
+| Judging files | files the judge uses that contestants never see: the checker source and the grader and header files compiled with each submission |
+| Plugin settings | every setting judging reads for the problem, its value, and the level it comes from |
+
+What the problem still lacks is listed above the sections. Creating a problem
+opens its editor once the problem is saved. In a contest's problem list, the
+same menu also opens the problem's settings in that contest.
+
+## Check that the contest is ready before it starts
+
+The contest page shows administrators whether the contest is ready to run.
+When it is not, the line opens the contest's problems, where everything still
+missing is listed: a contest with no problems, a contest type no enabled
+plugin provides, settings the plugins find wrong, and, problem by problem,
+what each one lacks. A problem lacks test cases, a plugin for its problem
+type or checker format (none installed, disabled, or loaded on no server), or
+a checker source its checker can compile. The same list for one problem shows
+at the top of its editor.
+
+Each item names what to fix. Judging finds the same faults only when the
+first submission arrives, so clear the list before the contest starts.

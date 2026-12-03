@@ -9,6 +9,7 @@ import { contestProblemTitle } from '@broccoli/web-sdk/contest';
 import { type I18nContextValue, useTranslation } from '@broccoli/web-sdk/i18n';
 import {
   CONTEST_MANAGE,
+  CONTEST_REVIEW_ACTIVITY,
   DLQ_MANAGE,
   PLUGIN_MANAGE,
   PROBLEM_CREATE,
@@ -46,25 +47,30 @@ import {
   BarChart3,
   ChevronUp,
   Code2,
+  Gauge,
   Home,
   Inbox,
   LayoutGrid,
+  LifeBuoy,
   LogOut,
   MessageCircle,
   Presentation,
   Puzzle,
   RotateCcw,
-  Server,
+  ShieldCheck,
   Trophy,
   User,
   Users,
 } from 'lucide-react';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router';
 
 import { useUnseenNoticeCount } from '@/features/clarification/notice-store';
 import { useContest } from '@/features/contest/contexts/contest-context';
 import { useContestProblems } from '@/features/contest/hooks/use-contest-problems';
+import { activeAlertCount } from '@/features/ops/browser-store';
+import { OPS_PATH } from '@/features/ops/components/OpsWatch';
+import { ReportProblemDialog } from '@/features/ops/components/ReportProblemDialog';
 import type { MessageKey } from '@/lib/i18n/catalog';
 
 import logo from '../../resources/Logo.png';
@@ -79,6 +85,8 @@ interface MenuItem {
   requiredPermissions?: string[];
   /** A count of new things behind the item, shown as a badge when not 0. */
   badge?: number;
+  /** The badge counts alerts, not news. */
+  badgeTone?: 'alert';
 }
 
 const adminMenuItems: MenuItem[] = [
@@ -131,7 +139,7 @@ const adminMenuItems: MenuItem[] = [
   },
   {
     key: 'sidebar.system',
-    icon: Server,
+    icon: Gauge,
     url: '/admin/system',
     exact: false,
     requiredPermissions: [SYSTEM_VIEW],
@@ -166,7 +174,7 @@ function MenuGroupItems({
 }) {
   return (
     <>
-      {items.map(({ key, icon: Icon, url, exact, badge }) => {
+      {items.map(({ key, icon: Icon, url, exact, badge, badgeTone }) => {
         const title = t(key);
         const active = exact ? pathname === url : pathname.startsWith(url);
         return (
@@ -179,9 +187,19 @@ function MenuGroupItems({
             </SidebarMenuButton>
             {!!badge && (
               <SidebarMenuBadge
-                className="bg-primary text-primary-foreground"
+                // The base badge darkens its text on a hovered or active row,
+                // which reads black on this colour, so the foreground is pinned.
+                className={
+                  badgeTone === 'alert'
+                    ? 'bg-destructive text-destructive-foreground peer-hover/menu-button:text-destructive-foreground peer-data-[active=true]/menu-button:text-destructive-foreground'
+                    : 'bg-primary text-primary-foreground peer-hover/menu-button:text-primary-foreground peer-data-[active=true]/menu-button:text-primary-foreground'
+                }
                 role="status"
-                aria-label={t('sidebar.newCount', { count: badge })}
+                aria-label={
+                  badgeTone === 'alert'
+                    ? t('sidebar.alertCount', { count: badge })
+                    : t('sidebar.newCount', { count: badge })
+                }
               >
                 {badge}
               </SidebarMenuBadge>
@@ -265,9 +283,28 @@ function ContestProblemsGroup() {
                 url: `/contests/${contestId}/rankings`,
                 exact: false,
               },
+              ...filterByPermissions(
+                [
+                  {
+                    key: 'sidebar.integrity',
+                    icon: ShieldCheck,
+                    url: `/contests/${contestId}/integrity`,
+                    exact: false,
+                    requiredPermissions: [CONTEST_REVIEW_ACTIVITY],
+                  },
+                ],
+                user?.permissions ?? [],
+              ),
             ]}
             pathname={pathname}
             t={t}
+          />
+          {/* Contest pages a plugin adds, each a SidebarMenuItem; a slot's
+              permission decides who sees it. */}
+          <Slot
+            name="sidebar.contest.menu"
+            as={null}
+            slotProps={{ contestId }}
           />
           {problemsQuery.isError && !problems && (
             <SidebarMenuItem>
@@ -327,7 +364,13 @@ function PlatformGroup() {
   const { pathname } = useLocation();
   const apiClient = useApiClient();
   const permissions = user?.permissions || [];
-  const adminItems = filterByPermissions(adminMenuItems, permissions);
+  const opsAlerts = activeAlertCount.use();
+  const adminItems = filterByPermissions(adminMenuItems, permissions).map(
+    (item) =>
+      item.url === OPS_PATH
+        ? { ...item, badge: opsAlerts, badgeTone: 'alert' as const }
+        : item,
+  );
 
   const contests = useQuery({
     queryKey: ['dashboard-contests'],
@@ -394,6 +437,7 @@ export function Sidebar() {
   const viewerUnknown = isLoading || unreachable;
   const { pathname, search } = useLocation();
   const { setOpenMobile } = useSidebar();
+  const [reportOpen, setReportOpen] = useState(false);
 
   // On a phone the sidebar is a sheet over the page: a link followed from it
   // closes it, or it would cover the page it opened.
@@ -460,12 +504,18 @@ export function Sidebar() {
                 className="w-(--radix-dropdown-menu-trigger-width)"
               >
                 {user ? (
-                  <Link to="/">
-                    <DropdownMenuItem onClick={logout}>
-                      <LogOut className="mr-2 h-4 w-4" />
-                      {t('auth.logout')}
+                  <>
+                    <DropdownMenuItem onSelect={() => setReportOpen(true)}>
+                      <LifeBuoy className="mr-2 h-4 w-4" />
+                      {t('report.menu')}
                     </DropdownMenuItem>
-                  </Link>
+                    <Link to="/">
+                      <DropdownMenuItem onClick={logout}>
+                        <LogOut className="mr-2 h-4 w-4" />
+                        {t('auth.logout')}
+                      </DropdownMenuItem>
+                    </Link>
+                  </>
                 ) : (
                   <DropdownMenuItem asChild>
                     <Link to={signInPath(`${pathname}${search}`)}>
@@ -479,6 +529,9 @@ export function Sidebar() {
         </SidebarMenu>
       </SidebarFooter>
       <SidebarRail />
+      {user && (
+        <ReportProblemDialog open={reportOpen} onOpenChange={setReportOpen} />
+      )}
     </SidebarUI>
   );
 }

@@ -16,8 +16,7 @@ mod list_users {
         let res = app.get_with_token(routes::USERS, &admin_token).await;
 
         assert_eq!(res.status, 200, "list users failed: {}", res.text);
-        let users = res
-            .body
+        let users = res.body["data"]
             .as_array()
             .expect("users response should be an array");
         assert!(users.len() >= 2);
@@ -41,6 +40,126 @@ mod list_users {
             .find(|u| u["username"] == "alice")
             .expect("alice should exist");
         assert_eq!(alice["roles"], json!(["contestant"]));
+    }
+
+    /// The list pages on the server: a user is found by username, display
+    /// name or id, narrowed to a role, in a stable order across pages.
+    #[tokio::test]
+    async fn users_are_paged_and_found_by_name_role_or_id() {
+        let app = TestApp::spawn().await;
+        let admin = app
+            .create_user_with_role("pager_admin", "securepass", "admin")
+            .await;
+        for i in 0..12 {
+            app.create_authenticated_user(&format!("member_{i:02}"), "securepass")
+                .await;
+        }
+        let page = |query: &str| {
+            let path = format!("{}?{query}", routes::USERS);
+            let (app, admin) = (&app, &admin);
+            async move {
+                let res = app.get_with_token(&path, admin).await;
+                assert_eq!(res.status, 200, "{}", res.text);
+                res.body
+            }
+        };
+        let names = |body: &serde_json::Value| -> Vec<String> {
+            body["data"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|u| u["username"].as_str().unwrap().to_string())
+                .collect()
+        };
+
+        let first = page("search=MEMBER_&sort_by=username&sort_order=asc&per_page=5").await;
+        assert_eq!(first["pagination"]["total"], 12);
+        assert_eq!(first["pagination"]["total_pages"], 3);
+        assert_eq!(
+            names(&first),
+            [
+                "member_00",
+                "member_01",
+                "member_02",
+                "member_03",
+                "member_04"
+            ]
+        );
+        let last = page("search=member_&sort_by=username&sort_order=asc&per_page=5&page=3").await;
+        assert_eq!(names(&last), ["member_10", "member_11"]);
+
+        let admins = page("role=admin").await;
+        assert_eq!(names(&admins), ["pager_admin"]);
+        let id = admins["data"][0]["id"].as_i64().unwrap();
+        assert_eq!(
+            names(&page(&format!("search=%23{id}")).await),
+            ["pager_admin"]
+        );
+        assert_eq!(page("search=50%25").await["pagination"]["total"], 0);
+
+        let res = app
+            .get_with_token(&format!("{}?sort_by=password", routes::USERS), &admin)
+            .await;
+        assert_eq!(res.status, 400, "{}", res.text);
+
+        // Named in any case, as a list of users to import names them.
+        let mut named = names(
+            &page("usernames=Member_03,MEMBER_07,nobody&sort_by=username&sort_order=asc").await,
+        );
+        named.sort();
+        assert_eq!(named, ["member_03", "member_07"]);
+        let many = vec!["x"; 101].join(",");
+        let res = app
+            .get_with_token(&format!("{}?usernames={many}", routes::USERS), &admin)
+            .await;
+        assert_eq!(res.status, 400, "{}", res.text);
+
+        // Those a contest does not yet have, to add.
+        let contest = app.create_contest(&admin, "Cup", true, true).await;
+        let member = page("search=member_00").await["data"][0]["id"]
+            .as_i64()
+            .unwrap();
+        let res = app
+            .post_with_token(
+                &format!("/api/v1/contests/{contest}/participants"),
+                &json!({ "user_id": member }),
+                &admin,
+            )
+            .await;
+        assert!(res.status < 300, "{}", res.text);
+        let left = page(&format!("search=member_&not_in_contest={contest}")).await;
+        assert_eq!(left["pagination"]["total"], 11);
+        assert!(!names(&left).contains(&"member_00".to_string()));
+    }
+
+    /// A submission viewer names users in a filter without managing them:
+    /// the lookup answers names only, and only to those who see every
+    /// submission or manage users.
+    #[tokio::test]
+    async fn a_submission_viewer_finds_users_by_name() {
+        let app = TestApp::spawn().await;
+        let setter = app
+            .create_user_with_role("lookup_setter", "securepass", "problem_setter")
+            .await;
+        let alice = app
+            .create_authenticated_user("alice_lookup", "securepass")
+            .await;
+        app.create_authenticated_user("bob_lookup", "securepass")
+            .await;
+
+        let res = app
+            .get_with_token(&format!("{}/lookup?search=ALICE", routes::USERS), &setter)
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        let found = res.body.as_array().unwrap();
+        assert_eq!(found.len(), 1, "{}", res.text);
+        assert_eq!(found[0]["username"], "alice_lookup");
+        assert!(found[0].get("roles").is_none(), "{}", res.text);
+
+        let res = app
+            .get_with_token(&format!("{}/lookup?search=lookup", routes::USERS), &alice)
+            .await;
+        assert_eq!(res.status, 403, "{}", res.text);
     }
 
     #[tokio::test]
@@ -88,6 +207,8 @@ mod user_deletion {
             contest_id: Set(contest_id),
             user_id: Set(victim_id),
             registered_at: Set(chrono::Utc::now()),
+            room: Set(None),
+            seat: Set(None),
         }
         .insert(&app.db)
         .await
@@ -133,8 +254,7 @@ mod user_deletion {
 
         let list_res = app.get_with_token(routes::USERS, &admin_token).await;
         assert_eq!(list_res.status, 200, "list failed: {}", list_res.text);
-        let users = list_res
-            .body
+        let users = list_res.body["data"]
             .as_array()
             .expect("users response should be an array");
         assert!(
@@ -468,7 +588,7 @@ mod user_creation {
         assert_ne!(stored.password.as_deref(), Some(" supplied_pass "));
         let list = app.get_with_token(routes::USERS, &manager).await;
         assert!(
-            list.body
+            list.body["data"]
                 .as_array()
                 .unwrap()
                 .iter()

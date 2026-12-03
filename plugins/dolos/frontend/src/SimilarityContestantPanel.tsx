@@ -1,0 +1,195 @@
+import { useAuth } from '@broccoli/web-sdk/auth';
+import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { CONTEST_MANAGE } from '@broccoli/web-sdk/permissions';
+import { PaginatedList, QueryView } from '@broccoli/web-sdk/ui';
+import { cn } from '@broccoli/web-sdk/utils';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { Columns2, ScanSearch } from 'lucide-react';
+import { useState } from 'react';
+import { Link } from 'react-router';
+
+import { keys, useSimilarityApi } from './api';
+import { CompareDialog } from './components/CompareDialog';
+import { ReviewPill } from './components/ReviewPill';
+import { SimilarityBar } from './components/SimilarityBar';
+import { personName } from './lib/format';
+import { similarityPath } from './lib/links';
+import type { Pair } from './types';
+
+/** Pairs per page in the narrow side panel. */
+const PER_PAGE = 5;
+
+/**
+ * The similar pairs that involve one contestant, on their integrity
+ * timeline, five at a time, most similar first. With `withUserId`, the pairs
+ * of the two contestants are pinned on top.
+ */
+export function SimilarityContestantPanel({
+  contestId,
+  userId,
+  withUserId,
+}: {
+  contestId?: number;
+  userId?: number;
+  withUserId?: number | null;
+}) {
+  const { user } = useAuth();
+  if (!contestId || !userId || !user?.permissions.includes(CONTEST_MANAGE))
+    return null;
+  return (
+    <Panel
+      contestId={contestId}
+      userId={userId}
+      withUserId={withUserId ?? undefined}
+    />
+  );
+}
+
+/** Previous and next over the pairs the panel lists, as the dialog takes them. */
+export function stepThrough(
+  listed: Pair[],
+  open: number | null,
+  setOpen: (id: number) => void,
+): { onPrev?: () => void; onNext?: () => void } {
+  const at = listed.findIndex((p) => p.id === open);
+  return {
+    onPrev: at > 0 ? () => setOpen(listed[at - 1].id) : undefined,
+    onNext:
+      at >= 0 && at < listed.length - 1
+        ? () => setOpen(listed[at + 1].id)
+        : undefined,
+  };
+}
+
+function Panel({
+  contestId,
+  userId,
+  withUserId,
+}: {
+  contestId: number;
+  userId: number;
+  withUserId?: number;
+}) {
+  const { t } = useTranslation();
+  const api = useSimilarityApi(contestId);
+  const [open, setOpen] = useState<number | null>(null);
+  const [page, setPage] = useState(1);
+  const top = { sort_by: 'similarity', sort_order: 'desc' } as const;
+  // The two contestants' own pairs, pinned above the rest whatever their
+  // rank.
+  const between = useQuery({
+    queryKey: keys.between(contestId, userId, withUserId),
+    queryFn: () =>
+      api.pairs(
+        { userId, withUserId },
+        { page: 1, per_page: PER_PAGE, ...top },
+      ),
+    enabled: withUserId != null,
+  });
+  const pairs = useQuery({
+    queryKey: keys.contestant(contestId, userId, page),
+    queryFn: async () => {
+      const [overview, loaded] = await Promise.all([
+        api.overview(),
+        api.pairs({ userId }, { page, per_page: PER_PAGE, ...top }),
+      ]);
+      return { flag: overview.flag_threshold, ...loaded };
+    },
+    placeholderData: keepPreviousData,
+  });
+  const pinned = (withUserId != null && between.data?.data) || [];
+  const pinnedIds = new Set(pinned.map((p) => p.id));
+
+  const row = (pair: Pair, flag: number, highlighted: boolean) => {
+    const other =
+      pair.left_user === userId
+        ? personName(pair.right_username, pair.right_display_name)
+        : personName(pair.left_username, pair.left_display_name);
+    return (
+      <li
+        key={pair.id}
+        className={cn('px-2 py-1.5', highlighted && 'bg-primary/5')}
+      >
+        <button
+          type="button"
+          onClick={() => setOpen(pair.id)}
+          className="flex w-full min-w-0 items-center gap-2 text-left text-sm hover:text-primary"
+          title={t('dolos.pairs.compare')}
+        >
+          <span className="inline-flex h-5 min-w-5 items-center justify-center rounded border border-border bg-muted px-1 font-mono text-[11px] font-semibold">
+            {pair.label ?? '?'}
+          </span>
+          <span className="min-w-0 flex-1 truncate">
+            {t('dolos.contestant.with', { name: other })}
+          </span>
+          <Columns2 className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+        </button>
+        <div className="mt-1 flex items-center gap-2 pl-7">
+          <SimilarityBar similarity={pair.similarity} flagThreshold={flag} />
+          <ReviewPill review={pair.review} />
+        </div>
+      </li>
+    );
+  };
+
+  return (
+    <section className="space-y-2 rounded-lg border p-3">
+      <header className="flex items-center gap-2">
+        <ScanSearch className="h-4 w-4 text-primary" />
+        <h2 className="text-sm font-semibold">{t('dolos.contestant.title')}</h2>
+        <Link
+          to={similarityPath(contestId, { userId })}
+          className="ml-auto text-xs text-primary hover:underline"
+        >
+          {t('dolos.contestant.seeAll')}
+        </Link>
+      </header>
+      <QueryView
+        query={pairs}
+        failure={t('dolos.pairs.loadFailed')}
+        isEmpty={(loaded) => loaded.data.length === 0 && pinned.length === 0}
+        empty={
+          <p className="text-sm text-muted-foreground">
+            {t('dolos.contestant.empty')}
+          </p>
+        }
+      >
+        {(loaded) => (
+          <>
+            {pinned.length > 0 && (
+              <ul className="divide-y rounded-md border">
+                {pinned.map((pair) => row(pair, loaded.flag, true))}
+              </ul>
+            )}
+            <PaginatedList
+              items={loaded.data}
+              pagination={loaded.pagination}
+              onPageChange={setPage}
+              loading={pairs.isFetching}
+            >
+              {(items) => {
+                const rest = items.filter((p) => !pinnedIds.has(p.id));
+                return rest.length === 0 ? null : (
+                  <ul className="divide-y rounded-md border">
+                    {rest.map((pair) => row(pair, loaded.flag, false))}
+                  </ul>
+                );
+              }}
+            </PaginatedList>
+            <CompareDialog
+              contestId={contestId}
+              pairId={open}
+              flagThreshold={loaded.flag}
+              onClose={() => setOpen(null)}
+              {...stepThrough(
+                [...pinned, ...loaded.data.filter((p) => !pinnedIds.has(p.id))],
+                open,
+                setOpen,
+              )}
+            />
+          </>
+        )}
+      </QueryView>
+    </section>
+  );
+}

@@ -1,20 +1,33 @@
 import { useApiClient } from '@broccoli/web-sdk/api';
 import { useAuth, useAuthReady } from '@broccoli/web-sdk/auth';
+import { loadedData, useQueryState } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { CONTEST_MANAGE } from '@broccoli/web-sdk/permissions';
 import { Slot } from '@broccoli/web-sdk/slot';
-import { Button } from '@broccoli/web-sdk/ui';
+import { Button, QueryErrorState } from '@broccoli/web-sdk/ui';
 import { useQuery } from '@tanstack/react-query';
-import { Flame, List, Pencil, Trash2, Users } from 'lucide-react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Flame,
+  List,
+  Pencil,
+  Trash2,
+  Users,
+} from 'lucide-react';
 import { useState } from 'react';
-import { useNavigate, useParams } from 'react-router';
+import { useNavigate, useParams, useSearchParams } from 'react-router';
 
 import {
   ContestFormDialog,
   ContestProblemsDialog,
   useDeleteContestConfirm,
 } from '@/features/admin/components/AdminContestsTab';
-import { ManageParticipantsDialog } from '@/features/admin/components/ManageParticipantsDialog';
+import {
+  ManageParticipantsDialog,
+  type ParticipantsTab,
+} from '@/features/admin/components/ManageParticipantsDialog';
+import { useContestReadiness } from '@/features/admin/hooks/use-readiness';
 import { PrewarmDialog } from '@/features/contest/components/PrewarmDialog';
 
 export function ContestAdminActions() {
@@ -42,7 +55,31 @@ export function ContestAdminActions() {
 
   const [editOpen, setEditOpen] = useState(false);
   const [problemsOpen, setProblemsOpen] = useState(false);
-  const [participantsOpen, setParticipantsOpen] = useState(false);
+  // `?manage=participants` or `?manage=seats` opens the participants dialog
+  // on that tab, so a page elsewhere (a plugin's setup, say) links straight
+  // to it.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const manage = searchParams.get('manage');
+  const linkedTab: ParticipantsTab | null =
+    manage === 'seats'
+      ? 'seats'
+      : manage === 'participants'
+        ? 'enrolled'
+        : null;
+  const [participantsOpenLocal, setParticipantsOpen] = useState(false);
+  const participantsOpen = participantsOpenLocal || linkedTab !== null;
+  const closeParticipants = (open: boolean) => {
+    setParticipantsOpen(open);
+    if (!open && linkedTab !== null) {
+      setSearchParams(
+        (params) => {
+          params.delete('manage');
+          return params;
+        },
+        { replace: true },
+      );
+    }
+  };
   const [warmOpen, setWarmOpen] = useState(false);
   const [confirmDelete, deleteDialog] = useDeleteContestConfirm();
 
@@ -53,6 +90,10 @@ export function ContestAdminActions() {
       <p className="text-[10px] font-semibold uppercase tracking-[0.15em] text-muted-foreground mb-2">
         {t('admin.actions')}
       </p>
+      <ContestReadinessLine
+        contestId={contest.id}
+        onOpen={() => setProblemsOpen(true)}
+      />
       <Slot name="contest.admin.actions" />
       <Button
         variant="ghost"
@@ -113,7 +154,8 @@ export function ContestAdminActions() {
       <ManageParticipantsDialog
         contest={contest}
         open={participantsOpen}
-        onOpenChange={setParticipantsOpen}
+        onOpenChange={closeParticipants}
+        initialTab={linkedTab ?? 'enrolled'}
       />
       <PrewarmDialog
         contestId={id}
@@ -122,5 +164,45 @@ export function ContestAdminActions() {
       />
       {deleteDialog}
     </div>
+  );
+}
+
+/**
+ * Whether the contest can run as set up, in one line; when it cannot, a
+ * button that opens its problems, where everything it lacks is listed.
+ */
+function ContestReadinessLine({
+  contestId,
+  onOpen,
+}: {
+  contestId: number;
+  onOpen: () => void;
+}) {
+  const { t } = useTranslation();
+  const state = useQueryState(useContestReadiness(contestId));
+  // A check that failed says so: it is never read as nothing to fix.
+  if (state.status === 'error') {
+    return <QueryErrorState state={state} className="px-3 py-1" />;
+  }
+  const readiness = loadedData(state);
+  if (!readiness) return null;
+  if (readiness.ready) {
+    return (
+      <p className="flex items-center gap-2 px-3 pb-1 text-xs text-emerald-700 dark:text-emerald-400">
+        <CheckCircle2 className="h-3.5 w-3.5" />
+        {t('admin.readiness.contestReadyShort')}
+      </p>
+    );
+  }
+  return (
+    <Button
+      variant="ghost"
+      size="sm"
+      className="h-8 w-full justify-start gap-2 text-xs text-amber-700 hover:text-amber-700 dark:text-amber-400"
+      onClick={onOpen}
+    >
+      <AlertTriangle className="h-3.5 w-3.5" />
+      {t('admin.readiness.contestNotReadyShort')}
+    </Button>
   );
 }

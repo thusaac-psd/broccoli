@@ -5,7 +5,7 @@ import {
   usePluginText,
   useTranslation,
 } from '@broccoli/web-sdk/i18n';
-import { AlertTriangle } from 'lucide-react';
+import { ShowMoreList } from '@broccoli/web-sdk/ui';
 
 import type { JsonSchema } from '@/components/config/types';
 import { useFieldName } from '@/components/config/use-field-name';
@@ -13,6 +13,9 @@ import { useFieldProblemText } from '@/components/config/use-field-problem-text'
 import { serverProblem } from '@/components/config/utils';
 
 type IncompatibleConfig = ApiSchemas['IncompatibleConfig'];
+
+/** The show-more button inside a notice: in the notice's own colour. */
+export const SHOW_MORE = 'h-7 px-2 text-xs';
 
 /**
  * Whose config issues a list shows: a problem's, or a contest's, which names
@@ -55,79 +58,63 @@ export function ConfigIssueList({
           })
         : t('admin.configIssues.inContest', {
             config,
-            contestId: String(issue.contest_id ?? ''),
+            contest: issue.contest_title ?? `#${issue.contest_id}`,
           });
     }
     return t('admin.configIssues.onProblem', { config });
   }
   return (
-    <ul className="space-y-2">
-      {issues.map((issue) => {
-        const schema = (issue.json_schema ?? undefined) as
-          | JsonSchema
-          | undefined;
-        const config = configName(issue, schema);
-        // A field the schema no longer names reads as its raw path.
-        const field = (path: string) =>
-          schema
-            ? fieldName(
-                {
-                  pluginId: issue.plugin_id,
-                  namespace: issue.namespace,
-                  schema,
-                },
-                path.replace(/\[(\d+)\]/g, '.$1'),
-              )
-            : path;
-        return (
-          <li
-            key={`${issue.scope}/${issue.ref_id}/${issue.plugin_id}/${issue.namespace}`}
-          >
-            <span className="font-medium">{where(issue, config)}</span>
-            <ul className="list-disc pl-5">
-              {issue.errors.map((error) => (
-                <li key={`${error.path}:${error.message}`}>
-                  {error.path ? (
-                    <span className="font-medium">{field(error.path)}</span>
-                  ) : null}
-                  {error.path ? ': ' : null}
-                  {problemText(serverProblem(error))}
-                </li>
-              ))}
-            </ul>
-          </li>
-        );
-      })}
-    </ul>
-  );
-}
-
-/**
- * A warning listing a problem's or contest's config issues, under `title`.
- * Nothing when there are none.
- */
-export function ConfigIssuesAlert({
-  title,
-  issues,
-  of,
-}: {
-  title: string;
-  issues: readonly IncompatibleConfig[] | undefined;
-  of: ConfigIssuesOf;
-}) {
-  if (!issues || issues.length === 0) return null;
-  return (
-    <div
-      role="alert"
-      className="mb-4 rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-800 dark:text-amber-300"
-    >
-      <p className="flex items-center gap-2 font-medium">
-        <AlertTriangle className="h-4 w-4 shrink-0" />
-        {title}
-      </p>
-      <div className="mt-2">
-        <ConfigIssueList issues={issues} of={of} />
-      </div>
-    </div>
+    <ShowMoreList items={issues} step={10} buttonClassName={SHOW_MORE}>
+      {(shown) => (
+        <ul className="space-y-2">
+          {shown.map((issue) => {
+            const schema = (issue.json_schema ?? undefined) as
+              | JsonSchema
+              | undefined;
+            const config = configName(issue, schema);
+            // A field the schema no longer names reads as its raw path.
+            const field = (path: string) =>
+              schema
+                ? fieldName(
+                    {
+                      pluginId: issue.plugin_id,
+                      namespace: issue.namespace,
+                      schema,
+                    },
+                    path.replace(/\[(\d+)\]/g, '.$1'),
+                  )
+                : path;
+            return (
+              <li
+                key={`${issue.scope}/${issue.ref_id}/${issue.plugin_id}/${issue.namespace}`}
+              >
+                <span className="font-medium">{where(issue, config)}</span>
+                <ShowMoreList
+                  items={issue.errors}
+                  limit={3}
+                  buttonClassName={SHOW_MORE}
+                >
+                  {(errors) => (
+                    <ul className="list-disc pl-5">
+                      {errors.map((error) => (
+                        <li key={`${error.path}:${error.message}`}>
+                          {error.path ? (
+                            <span className="font-medium">
+                              {field(error.path)}
+                            </span>
+                          ) : null}
+                          {error.path ? ': ' : null}
+                          {problemText(serverProblem(error))}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </ShowMoreList>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </ShowMoreList>
   );
 }
