@@ -489,6 +489,11 @@ fn jvm_run<const N: usize>(runner: &str, target: [String; N]) -> RunSpec {
         format!("-XX:ActiveProcessorCount={JAVA_ACTIVE_PROCESSORS}"),
         JAVA_THREAD_STACK.to_string(),
     ];
+    command.extend(
+        JVM_DIAGNOSTICS_TO_STDERR
+            .iter()
+            .map(|flag| flag.to_string()),
+    );
     command.extend(target);
     RunSpec {
         command,
@@ -496,6 +501,21 @@ fn jvm_run<const N: usize>(runner: &str, target: [String; N]) -> RunSpec {
         min_process_limit: Some(JAVA_MIN_PROCESS_LIMIT),
     }
 }
+
+/// Send the JVM's own diagnostics to stderr. HotSpot prints its warnings
+/// (unified logging's default `all=warning:stdout`, such as `[warning][os,thread]
+/// Failed to start thread ... pthread_create failed (EAGAIN)`) and its other VM
+/// output (`warning()`, `OpenJDK 64-Bit Server VM warning: ...`) to stdout, so a
+/// VM that survives a resource warning under load puts a line into the judged
+/// output and a correct program is judged Wrong Answer. `-Xlog:disable` drops
+/// the default stdout output, `-Xlog:all=warning:stderr` keeps the warnings on
+/// stderr, and `-XX:+DisplayVMOutputToStderr` moves the rest of the VM output
+/// there. All three are product options since JDK 9.
+const JVM_DIAGNOSTICS_TO_STDERR: [&str; 3] = [
+    "-Xlog:disable",
+    "-Xlog:all=warning:stderr",
+    "-XX:+DisplayVMOutputToStderr",
+];
 
 /// The sandbox's only environment variable is `PATH`, so a program that needs
 /// another one runs through `env`.
