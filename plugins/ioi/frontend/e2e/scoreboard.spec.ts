@@ -15,7 +15,7 @@ const IOI = '**/api/v1/p/ioi/api/plugins/ioi/contests/1';
 
 scoreboardChecks({
   plugin: 'ioi',
-  board: `${IOI}/scoreboard`,
+  board: `${IOI}/scoreboard?**`,
   live: SCOREBOARD,
   exported: [
     'Rank,Username,Display name,Total score,Total time (s),C score',

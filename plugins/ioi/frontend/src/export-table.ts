@@ -20,7 +20,7 @@ export interface ExportHeaders {
  * are empty.
  */
 export function scoreboardTable(
-  scoreboard: ScoreboardResponse,
+  scoreboard: Pick<ScoreboardResponse, 'problems' | 'rankings'>,
   headers: ExportHeaders,
 ): ScoreboardTable {
   const problems = scoreboard.problems;

@@ -139,6 +139,22 @@ if req.is_shared() && board_is_private && req.is_signed_in() && !req.is_staff() 
 
 每台服务器各自保存答案，因此在多台服务器的部署中，当某台服务器过忙时，观看者从它那里得到的答案可能比另一台已经展示过的更旧，最长 `max_age_ms` 加 30 秒。
 
+## 分页提供长列表
+
+如果路由的答案中有一个可能很长的列表（例如记分板的各行），可以声明 `list`。处理函数仍然计算整个列表（路由同时声明了 `shared` 时，每一类观看者只计算一次），服务器再把其中一页提供给每位请求者：
+
+```toml
+list = { field = "rows", key = "user_id", search = ["username", "display_name"] }
+```
+
+`field` 指明答案中按顺序存放各行的数组。服务器读取以下四个查询参数，它们不会到达处理函数：
+
+- `page`（从 1 开始）和 `per_page`（默认 50，至多 200）选定页面。
+- `search` 只保留 `search` 所列字段中包含该文本的行，不区分大小写。
+- `pin` 通过 `key` 字段指定一行。无论请求哪一页、搜索什么，服务器都会返回这一行，因此观看者在任何一页都能看到自己的排名。
+
+答案是处理函数返回的对象，其中 `field` 只含这一页，并加上 `pagination`（`page`、`per_page`、与搜索匹配的总行数 `total`、`total_pages`）、`pinned`（指定的行，或 `null`）以及 `list_version`。整个列表一变，`list_version` 就跟着变：逐页读取全部数据的客户端（例如导出 CSV）应检查每一页的 `list_version` 是否相同，若有不同，就从第一页重新读取。各行保留处理函数给出的字段，因此处理函数在整个列表上算出的名次在每一页、每次搜索中都保持正确。声明了 `shared` 的路由不能再在 `query` 中声明这些参数。
+
 ## 错误
 
 处理函数返回 `Result<PluginHttpResponse, ApiError>`，而 `ApiError` 只有两种：

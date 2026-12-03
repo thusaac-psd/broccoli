@@ -41,7 +41,7 @@ const COMMUNICATION_SCHEMA = {
   },
 };
 
-// An admin sets a problem's communication settings in its config dialog: the
+// An admin sets a problem's communication settings from its editor: the
 // manager protocol reads as its titles, the manager language is picked from
 // the languages the judges offer, and saving sends what was chosen.
 test('an admin sets a communication problem to judge with a testlib interactor', async ({
@@ -91,7 +91,8 @@ test('an admin sets a communication problem to judge with a testlib interactor',
 
   await page.goto('/problems');
   await page.getByRole('button', { name: 'Actions' }).first().click();
-  await page.getByRole('menuitem', { name: 'Configure' }).click();
+  await page.getByRole('menuitem', { name: 'Edit' }).click();
+  await page.getByRole('button', { name: 'Edit settings' }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByText('Manager Protocol')).toBeVisible();
 
