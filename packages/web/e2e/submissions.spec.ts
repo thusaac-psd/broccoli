@@ -46,7 +46,7 @@ const CLOSED_BY_CONTEST_TYPE = {
   provides: 'contest_type',
   reason: 'disabled',
 };
-const WAITING = 'Waiting: its contest plugin alpha-rules is disabled';
+const WAITING = 'Waiting: contest plugin alpha-rules is disabled';
 
 /** A submission parked because its contest type's provider is disabled. */
 const parked = (id: number) => ({
@@ -175,7 +175,7 @@ test('a problem whose practice contest type has no provider offers no submit', a
   await page.goto('/problems/1?tab=coding');
   await expect(
     page.getByText(
-      'Submitting is unavailable while alpha-rules, the plugin that judges this problem, is disabled.',
+      'Submissions paused: contest plugin alpha-rules is disabled.',
     ),
   ).toBeVisible();
   await expect(page.getByRole('button', { name: 'Submit' })).toHaveCount(0);

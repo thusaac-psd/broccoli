@@ -81,7 +81,7 @@ test('a contest whose plugin is disabled says so on every page', async ({
 }) => {
   await mockApi(page, 'contestant');
   const notice =
-    'Results for this contest are unavailable while its plugin alpha-rules is disabled.';
+    'Results and submissions paused: contest plugin alpha-rules is disabled.';
 
   await page.goto('/contests/3');
   await expect(page.getByText(notice)).toBeVisible();
@@ -103,9 +103,7 @@ test('a contest whose plugin is disabled says so on every page', async ({
   await page.goto('/contests/3/submissions');
   await expect(
     page
-      .getByText(
-        'Result unavailable while its contest plugin alpha-rules is disabled',
-      )
+      .getByText('Result unavailable: contest plugin alpha-rules is disabled')
       .first(),
   ).toBeVisible();
 });
