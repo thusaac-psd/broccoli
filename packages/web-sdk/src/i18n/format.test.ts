@@ -6,6 +6,7 @@ import {
   formatList,
   formatRelativeSeconds,
   formatRelativeTime,
+  readsAsNow,
 } from './format.ts';
 
 // Absolute times are shown in the machine's zone; pin it.
@@ -34,6 +35,16 @@ test('relative times use the locale plural rules and say now for a fresh one', (
   assert.equal(formatRelativeSeconds(-5, 'en'), 'now');
   assert.equal(formatRelativeSeconds(-5, 'zh-CN'), '现在');
   assert.equal(formatRelativeSeconds(-180, 'zh-CN'), '3分钟前');
+});
+
+test('a relative time reads as now exactly when it is formatted as now', () => {
+  for (const offset of [0, -5, -44, 44, -45, -60, -3_600, 86_400]) {
+    assert.equal(
+      readsAsNow(offset),
+      formatRelativeSeconds(offset, 'en') === 'now',
+      String(offset),
+    );
+  }
 });
 
 test('relative time is measured against the clock it is given', () => {

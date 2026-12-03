@@ -9,7 +9,11 @@ import {
   useScoreboardPaging,
 } from '@broccoli/web-sdk/contest';
 import { pollInterval } from '@broccoli/web-sdk/hooks';
-import { formatRelativeSeconds, useTranslation } from '@broccoli/web-sdk/i18n';
+import {
+  formatRelativeSeconds,
+  readsAsNow,
+  useTranslation,
+} from '@broccoli/web-sdk/i18n';
 import { useLiveTopic } from '@broccoli/web-sdk/live';
 import { useContestSlotContext } from '@broccoli/web-sdk/slot';
 import { Label, QueryView, Switch } from '@broccoli/web-sdk/ui';
@@ -308,10 +312,12 @@ export function IoiScoreboard({ contestId }: IoiScoreboardProps) {
 
   // `now` ticks behind `dataUpdatedAt` right after a refetch; never read
   // that as a time in the future.
-  const updated = formatRelativeSeconds(
-    Math.min(0, (dataUpdatedAt - now) / 1000),
-    locale,
-  );
+  const updatedOffset = Math.min(0, (dataUpdatedAt - now) / 1000);
+  const updated = readsAsNow(updatedOffset)
+    ? t('ioi.scoreboard.lastUpdatedNow')
+    : t('ioi.scoreboard.lastUpdated', {
+        when: formatRelativeSeconds(updatedOffset, locale),
+      });
 
   return (
     <QueryView
@@ -386,9 +392,7 @@ function Rankings({
       <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
         <PhaseBar phase={phase} />
         <div className="flex items-center gap-3">
-          <span className="text-[11px] text-muted-foreground">
-            {t('ioi.scoreboard.lastUpdated', { when: updated })}
-          </span>
+          <span className="text-[11px] text-muted-foreground">{updated}</span>
           {phase === 'during' && (
             <Label className="flex items-center gap-1.5 text-xs text-muted-foreground cursor-pointer font-normal">
               <Switch

@@ -12,6 +12,7 @@
 'icpc.scoreboard.revealFailed' = 'Reveal failed — try again'
 'icpc.scoreboard.autoRefresh' = 'Auto-refresh'
 'icpc.scoreboard.lastUpdated' = 'Updated {when}'
+'icpc.scoreboard.lastUpdatedNow' = 'Updated just now'
 'icpc.scoreboard.hidden' = 'The standings are not visible to you yet.'
 'icpc.scoreboard.empty.before' = 'Contest has not started yet'
 'icpc.scoreboard.empty.during' = 'No submissions yet'
