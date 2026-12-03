@@ -33,6 +33,15 @@ pub struct Model {
 
     pub contest_type: Option<String>,
 
+    /// Every pause of the contest, oldest first: the contest row's copy of
+    /// `contest_pause`, rewritten by its trigger (migration m0038), so whoever
+    /// reads the contest has its clock (`utils::contest::clock`).
+    #[sea_orm(column_type = "JsonBinary")]
+    pub pauses: broccoli_server_sdk::types::ContestPauses,
+
+    #[sea_orm(has_many)]
+    pub contest_pauses: HasMany<super::contest_pause::Entity>,
+
     #[sea_orm(has_many, via = "contest_user")]
     pub users: HasMany<super::user::Entity>,
 

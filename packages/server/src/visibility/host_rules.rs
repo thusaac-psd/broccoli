@@ -175,7 +175,8 @@ pub(crate) fn submission_state(s: &submission::Model) -> u64 {
 }
 
 /// A digest of a contest row's schedule and settings: it changes whenever
-/// the contest is edited. The title and description are left out.
+/// the contest is edited, paused or resumed. The title and description are
+/// left out.
 pub(crate) fn contest_state(c: &contest::Model) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -185,6 +186,7 @@ pub(crate) fn contest_state(c: &contest::Model) -> u64 {
         c.deactivate_time,
         c.start_time,
         c.end_time,
+        &c.pauses,
     )
         .hash(&mut h);
     (c.is_public, c.submissions_visible).hash(&mut h);
@@ -808,6 +810,7 @@ mod tests {
             show_compile_output: true,
             show_participants_list: true,
             contest_type: None,
+            pauses: Default::default(),
             created_at: now,
             updated_at: now,
             deleted_at: None,

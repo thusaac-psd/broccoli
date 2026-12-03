@@ -69,8 +69,16 @@ pub(crate) fn load_token_state(
 pub fn init() -> FnResult<String> {
     let host = Host::new();
     case_ratios::create_tables(&host)?;
-    host.registry
-        .register_contest_type("ioi", "handle_ioi_submission", "handle_ioi_code_run")?;
+    // Score times and token regeneration are on the contest clock.
+    host.registry.register_contest_type_with_options(
+        "ioi",
+        "handle_ioi_submission",
+        "handle_ioi_code_run",
+        broccoli_server_sdk::ContestTypeOptions {
+            follows_contest_clock: true,
+            ..Default::default()
+        },
+    )?;
     host.log.info("IOI contest plugin registered")?;
     Ok("ok".into())
 }

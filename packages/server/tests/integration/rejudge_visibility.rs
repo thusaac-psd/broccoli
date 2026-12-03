@@ -557,6 +557,7 @@ async fn admin_fan_out_to_a_contest_cannot_name_another_contest_type() {
                 submission_fn: "noop".into(),
                 code_run_fn: "noop".into(),
                 submission_admission: false,
+                follows_contest_clock: false,
             },
         );
     let admin_token = app

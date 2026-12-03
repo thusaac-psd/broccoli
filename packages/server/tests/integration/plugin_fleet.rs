@@ -328,6 +328,7 @@ async fn a_replica_without_the_contest_type_leaves_queued_work_for_one_that_has_
                 submission_fn: "noop".into(),
                 code_run_fn: "noop".into(),
                 submission_admission: false,
+                follows_contest_clock: false,
             },
         );
     // A publishes what it can judge (its report row).
@@ -802,6 +803,7 @@ async fn a_type_another_enabled_plugin_provides_is_not_withheld_by_a_disabled_on
                 submission_fn: "noop".into(),
                 code_run_fn: "noop".into(),
                 submission_admission: false,
+                follows_contest_clock: false,
             },
         );
     plugin_lifecycle::reconcile(&a.state).await.unwrap();
@@ -1026,6 +1028,7 @@ async fn a_dispatch_refused_at_shutdown_leaves_the_submission_for_a_peer() {
                 submission_fn: "reflect".into(),
                 code_run_fn: "reflect".into(),
                 submission_admission: false,
+                follows_contest_clock: false,
             },
         );
     use sea_orm::{ConnectionTrait, DbBackend, Statement};
@@ -1115,6 +1118,7 @@ async fn the_stuck_detector_recovers_work_any_replica_can_run() {
                 submission_fn: "noop".into(),
                 code_run_fn: "noop".into(),
                 submission_admission: false,
+                follows_contest_clock: false,
             },
         );
     plugin_lifecycle::reconcile(&a.state).await.unwrap();
@@ -1186,6 +1190,7 @@ async fn a_retired_replica_row_stays_retired() {
                 submission_fn: "noop".into(),
                 code_run_fn: "noop".into(),
                 submission_admission: false,
+                follows_contest_clock: false,
             },
         );
     plugin_lifecycle::reconcile(&a.state).await.unwrap();
@@ -1587,6 +1592,7 @@ async fn a_contest_type_judges_practice_only_when_its_provider_declares_it() {
                     submission_fn: "noop".into(),
                     code_run_fn: "noop".into(),
                     submission_admission: false,
+                    follows_contest_clock: false,
                 },
             );
     }

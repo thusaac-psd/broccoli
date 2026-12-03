@@ -37,6 +37,9 @@ use broccoli_server_sdk::prelude::*;
 #[plugin_fn]
 pub fn init() -> FnResult<String> {
     let host = Host::new();
+    // Games keep wall-clock deadlines and stages open at wall-clock starts,
+    // so the type does not follow the contest clock, and the host refuses to
+    // pause a bracket (`ContestTypeOptions::follows_contest_clock`).
     host.registry.register_contest_type_with_admission(
         "codelink-bracket",
         "handle_codelink_bracket_submission",

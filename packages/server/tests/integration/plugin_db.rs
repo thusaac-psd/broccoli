@@ -541,6 +541,9 @@ mod grants {
         "blob_data",
         "client_issue",
         "contest_archive",
+        // Pauses with who paused and why: plugins read the contest's own
+        // copy of the intervals (`contest.pauses`), not the audit record.
+        "contest_pause",
         "dead_letter_message",
         "device_authorization",
         "hook_event",
