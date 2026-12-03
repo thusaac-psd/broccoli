@@ -225,13 +225,19 @@ impl<'a> VisibilityKernel<'a> {
     }
 
     /// Whether a visibility plugin may narrow what the host rules allow this
-    /// subject on resources under `scope`: the contest type every row of a
+    /// subject on resources of `kind` under `scope`: the contest type every row of a
     /// list query falls under, or [`ResourceScope::Unknown`] for a list that
     /// spans contests. When it may not, a list query that encodes the host
     /// rules in SQL counts exactly the rows the caller is shown; when it may,
-    /// such a count would disclose rows the plugin hides.
-    pub fn plugins_may_narrow(&self, scope: &ResourceScope) -> bool {
-        self.subject.narrowed_by_plugins() && plugin_query::plugins_may_narrow(self.state, scope)
+    /// such a count would disclose rows the plugin hides. And when it may
+    /// not, every subject the host rules show a row alike is shown it alike.
+    pub fn plugins_may_narrow(
+        &self,
+        scope: &ResourceScope,
+        kind: plugin_core::manifest::VisibilityKind,
+    ) -> bool {
+        self.subject.narrowed_by_plugins()
+            && plugin_query::plugins_may_narrow(self.state, scope, kind)
     }
 
     /// Whether visibility plugins narrow what this kernel's subject sees
@@ -707,6 +713,7 @@ mod tests {
                     topic: "visibility".to_string(),
                     function: "decide_visibility".to_string(),
                     outside_contest: vec![],
+                    decides: vec![],
                 }],
                 timers: vec![],
                 sql: Default::default(),
@@ -867,6 +874,7 @@ mod tests {
             worker_slots: Default::default(),
             last_workers: Default::default(),
             shared_reads: Default::default(),
+            clarification_reads: Default::default(),
             live: crate::services::live_events::LiveEvents::disabled(),
             plugin_lifecycle: Default::default(),
             plugin_sql: crate::plugin_db::PluginSqlPools::new(

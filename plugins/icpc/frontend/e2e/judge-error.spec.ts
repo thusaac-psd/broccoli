@@ -26,8 +26,6 @@ test("a judge error a plugin raised shows in the language of that plugin's pack"
   );
   await page.goto('/submissions/5');
   await expect(
-    page.getByText(
-      '该题目没有测试点，无法评测。请联系比赛工作人员添加测试点。',
-    ),
+    page.getByText('该题暂无测试点，请联系工作人员。'),
   ).toBeVisible();
 });

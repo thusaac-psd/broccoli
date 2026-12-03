@@ -28,7 +28,7 @@ applies only when it is at most half the contest; a saved one applies as set.
 | ---------------------- | ------- | --------------------------------------------------------------------- |
 | `penalty_minutes`      | 20      | minutes added per rejected attempt made before the accepted one       |
 | `count_compile_error`  | false   | whether a compile error counts as a rejected attempt                  |
-| `show_test_details`    | false   | advisory only, not enforced by the plugin                             |
+| `show_test_details`    | false   | whether contestants see each test's verdict and time during the contest; off, a team sees only its overall result until the end |
 | `public_standings`     | true    | whether contestants see every team's rows during the contest, instead of only their own row until it ends |
 | `freeze_minutes`       | 60      | minutes before the end when the standings stop updating publicly; 0 turns the freeze off |
 
@@ -60,9 +60,12 @@ cancelled run and every submission after the first accepted one cost
 nothing. A rejudge changes the board once its new judgement is final: until
 then the board keeps the earlier result.
 
-The team that solves a problem first is highlighted on the board. On a frozen
-board only solves before the freeze count for it, until the board is
-revealed.
+The team that solves a problem first is highlighted on the board. The
+highlight waits while another team's earlier submission on that problem is
+still being judged, since that one may turn out to be the first solve, as in
+DOMjudge. On a frozen board only solves before the freeze count for it, until
+the board is revealed. A submission still being judged is no attempt yet: it
+counts once it has a verdict.
 
 A contestant who sees only their own row, with `public_standings` off, sees
 no rank on it, since one row cannot be placed among the others.
@@ -72,6 +75,11 @@ no rank on it, since one row cannot be placed among the others.
 With `freeze_minutes` set, the standings a contestant sees stop updating that
 many minutes before the contest ends. A submission made during that window
 shows as pending rather than its real verdict, until the board is revealed.
+The pending count covers every such submission, whatever its result: a
+compile error counts even while `count_compile_error` is off, as in DOMjudge,
+so the frozen board never tells one result from another. Whether it cost a try
+shows at the reveal. A submission still being judged also shows as pending,
+whenever it was made.
 In the submission list another team's frozen submission shows only when it
 was submitted: it reads as running, with no verdict or compile result, and a
 list filtered or sorted by status leaves it out. A team always sees the

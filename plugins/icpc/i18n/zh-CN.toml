@@ -4,9 +4,9 @@
 'icpc.scoreboard.phase.before' = '未开始'
 'icpc.scoreboard.phase.during' = '进行中'
 'icpc.scoreboard.phase.after' = '已结束'
-'icpc.scoreboard.liveOverFreeze' = '选手看到的榜单自 {since} 起已封榜。此页面及其导出的 CSV 为实时结果，请勿向选手展示。'
+'icpc.scoreboard.liveOverFreeze' = '实时榜单，请勿向选手展示。选手端自 {since} 起已封榜。'
 'icpc.scoreboard.frozen' = '已封榜'
-'icpc.scoreboard.frozenHint' = '封榜期间的提交在每一行（包括你自己的）都显示为 ?。你自己的判定结果可在提交页面查看。'
+'icpc.scoreboard.frozenHint' = '已封榜，自己的评测结果请在提交记录中查看。'
 'icpc.scoreboard.reveal' = '公布最终榜单'
 'icpc.scoreboard.revealConfirm' = '确定向所有人公布最终排名吗？此操作无法撤销。'
 'icpc.scoreboard.revealFailed' = '公布失败，请重试'
@@ -20,7 +20,7 @@
 'icpc.scoreboard.header.team' = '队伍'
 'icpc.scoreboard.header.solved' = '='
 'icpc.scoreboard.header.penalty' = '罚时'
-'icpc.export.live' = '导出实时 CSV'
+'icpc.export.live' = '导出实时榜单 CSV'
 'icpc.export.rank' = '排名'
 'icpc.export.username' = '用户名'
 'icpc.export.displayName' = '显示名称'
@@ -32,7 +32,7 @@
 # IcpcContestInfo
 'icpc.contestInfo.loadFailed' = '无法加载本场比赛的 ICPC 规则。'
 'icpc.contestInfo.title' = 'ACM-ICPC 赛制'
-'icpc.contestInfo.description' = '按通过题数排名，题数相同时按总罚时排名。每次错误提交增加 {penalty_minutes} 分钟罚时。'
+'icpc.contestInfo.description' = '按通过题数排名，题数相同按罚时排名。每次错误提交罚时 {penalty_minutes} 分钟。'
 'icpc.contestInfo.ceCount' = '编译错误计入尝试次数。'
 'icpc.contestInfo.ceNoCount' = '编译错误不计入尝试次数。'
 'icpc.contestInfo.penaltyPerAttempt' = '{penalty_minutes} 分钟/次'
@@ -45,7 +45,7 @@
 'icpc.scoreboard.table' = '排行榜'
 
 # Judge error codes (a judgement records them as `icpc.<CODE>`)
-'icpc.apiError.NO_TEST_CASES' = '该题目没有测试点，无法评测。请联系比赛工作人员添加测试点。'
+'icpc.apiError.NO_TEST_CASES' = '该题暂无测试点，请联系工作人员。'
 'icpc.apiError.REVEAL_BEFORE_END' = '比赛结束后才能揭晓排行榜。'
 'icpc.apiError.NO_FREEZE_TO_REVEAL' = '本场比赛没有可揭晓的封榜。'
 'icpc.apiError.INVALID_PATH_PARAMETER' = '此链接无效。'
@@ -59,11 +59,11 @@
 'config.icpc.contest.count_compile_error.title' = '计入编译错误'
 'config.icpc.contest.count_compile_error.description' = '编译错误是否计为罚时尝试'
 'config.icpc.contest.show_test_details.title' = '显示测试点详情'
-'config.icpc.contest.show_test_details.description' = '选手是否能看到每个测试点的结果'
+'config.icpc.contest.show_test_details.description' = '比赛期间向选手显示各测试点的结果；关闭时赛后才显示'
 'config.icpc.contest.public_standings.title' = '公开实时排行榜'
 'config.icpc.contest.public_standings.description' = '比赛期间向选手显示完整排行榜（默认：比赛结束前每位选手只能看到自己的那一行）'
 'config.icpc.contest.freeze_minutes.title' = '封榜（分钟）'
-'config.icpc.contest.freeze_minutes.description' = '在最后 N 分钟冻结选手可见的排行榜（ICPC 风格：排名停止更新，所有队伍（包括自己）在封榜期间的提交显示为待定；队伍可在自己的提交列表中看到自己的结果）。0 表示不封榜。组织者始终看到真实榜单。'
+'config.icpc.contest.freeze_minutes.description' = '比赛最后 N 分钟封榜：封榜后的提交在榜单上一律显示为待定（包括自己的），选手可在提交记录中查看自己的结果。0 表示不封榜。组织者始终看到实时榜单。'
 
 # Results presentation (the awards-ceremony reveal of a frozen board)
 'icpc.results.title' = "滚榜"

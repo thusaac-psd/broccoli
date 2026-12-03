@@ -211,7 +211,15 @@ pub async fn list_contests(
         }
     };
 
-    select = select.order_by_with_nulls(sort_column, sort_order, sea_query::NullOrdering::Last);
+    // The id breaks ties, so contests that share a start time keep one order
+    // from page to page instead of one Postgres may shuffle between queries.
+    select = select
+        .order_by_with_nulls(
+            sort_column,
+            sort_order.clone(),
+            sea_query::NullOrdering::Last,
+        )
+        .order_by(contest::Column::Id, sort_order);
 
     let (data, total) = if manager {
         let total = select.clone().count(&state.db).await?;

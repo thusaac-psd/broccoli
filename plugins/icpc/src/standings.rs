@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use broccoli_server_sdk::prelude::Verdict;
+use broccoli_server_sdk::prelude::{SubmissionLifecycle, Verdict};
 use serde::Serialize;
 
 use crate::config::ProblemState;
@@ -15,12 +15,24 @@ pub struct StandingsSubmission {
     pub elapsed_ms: i64,
 }
 
+impl StandingsSubmission {
+    /// Whether the submission has no result yet: it is queued or being
+    /// judged, or a system error the host may still retry shows it so.
+    pub fn awaits_result(&self) -> bool {
+        self.status
+            .parse::<SubmissionLifecycle>()
+            .is_ok_and(|status| !status.is_terminal())
+    }
+}
+
+/// Each (user, problem)'s state from the submissions with a result; one
+/// still being judged is no try yet ([`StandingsSubmission::awaits_result`]).
 pub fn compute_problem_states(
     submissions: &[StandingsSubmission],
     count_compile_error: bool,
 ) -> HashMap<(i32, i32), ProblemState> {
     let mut grouped: HashMap<(i32, i32), Vec<&StandingsSubmission>> = HashMap::new();
-    for submission in submissions {
+    for submission in submissions.iter().filter(|s| !s.awaits_result()) {
         grouped
             .entry((submission.user_id, submission.problem_id))
             .or_default()
@@ -56,25 +68,26 @@ pub fn compute_problem_states(
         .collect()
 }
 
-/// Count PENDING submissions per (user, problem) made during the freeze window,
-/// for the frozen contestant view. Only problems NOT already solved before the
-/// freeze get pending markers (a solved problem stays solved; a frozen submission
-/// on it is irrelevant). SystemError submissions are ignored - they are a judge
-/// fault, not the team's attempt, and will be re-judged.
+/// Count PENDING submissions per (user, problem), the "?" on a board (CCS
+/// `num_pending`): every `frozen` try (made after the freeze by another team),
+/// whatever its result, and every `live` try still awaiting its result. Only
+/// problems NOT solved on the live board (`live_states`) get pending markers:
+/// a solved problem stays solved.
+///
+/// A frozen try counts whether it was judged a compile error, a system error
+/// or anything else, so the frozen board never tells one result from another.
+/// DOMjudge does the same, "to not leak any info", even when compile errors
+/// cost no penalty. Whether a compile error costs a try shows at the reveal.
 pub fn compute_pending(
-    freeze_submissions: &[StandingsSubmission],
-    pre_freeze_states: &HashMap<(i32, i32), ProblemState>,
+    live: &[StandingsSubmission],
+    frozen: &[StandingsSubmission],
+    live_states: &HashMap<(i32, i32), ProblemState>,
 ) -> HashMap<(i32, i32), i32> {
     let mut pending: HashMap<(i32, i32), i32> = HashMap::new();
-    for s in freeze_submissions {
-        if s.status == "SystemError" || s.verdict == Some(Verdict::SystemError) {
-            continue;
-        }
+    let awaiting = live.iter().filter(|s| s.awaits_result());
+    for s in frozen.iter().chain(awaiting) {
         let key = (s.user_id, s.problem_id);
-        let solved = pre_freeze_states
-            .get(&key)
-            .map(|st| st.solved)
-            .unwrap_or(false);
+        let solved = live_states.get(&key).is_some_and(|st| st.solved);
         if !solved {
             *pending.entry(key).or_insert(0) += 1;
         }
@@ -225,8 +238,10 @@ pub struct ProblemCell {
     pub penalty: Option<i32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub first_solve: Option<bool>,
-    /// Submissions made during the freeze on a not-yet-solved problem; the
-    /// board shows "?" instead of the verdict. Absent when not frozen.
+    /// Tries on a not-yet-solved problem whose result the viewer is not
+    /// shown: other teams' tries made during the freeze, whatever their
+    /// result, and any try still awaiting one (`compute_pending`). The
+    /// board shows "?". Absent when there are none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pending: Option<i32>,
 }
@@ -263,7 +278,9 @@ pub fn problem_cell(
 /// Owner of the "first to solve" balloon per problem: the contestant with the
 /// earliest accepted solve among submissions made before `freeze_start_ms`
 /// (`i64::MAX` when the board is not frozen), ties broken by the smaller
-/// `user_id`. Returns `problem_id -> first-solver user_id`.
+/// `user_id`. Returns `problem_id -> first-solver user_id`. A problem has no
+/// first solver yet while another team's submission on it, made no later than
+/// the earliest solve, is still being judged: it may turn out the first.
 ///
 /// The balloon is decided only from what every viewer of the board may see. A
 /// contestant's own submissions during the freeze stay live on their row, but
@@ -305,9 +322,26 @@ pub fn compute_first_solvers(
             .or_insert((solve_ms, user_id));
     }
 
+    // Another team's submission no later than the solve, still being judged,
+    // may yet be the first solve: the balloon waits for it (DOMjudge). Few
+    // submissions await a result at once, so each solve scans only those.
+    let awaiting: Vec<&StandingsSubmission> = visible_to_all
+        .iter()
+        .filter(|s| s.awaits_result())
+        .collect();
+    let undecided = |problem_id: i32, solve_ms: i64, solver: i32| {
+        awaiting
+            .iter()
+            .any(|s| s.problem_id == problem_id && s.user_id != solver && s.elapsed_ms <= solve_ms)
+    };
     best.into_iter()
+        .filter(|&(problem_id, (solve_ms, user_id))| !undecided(problem_id, solve_ms, user_id))
         .map(|(problem_id, (_, user_id))| (problem_id, user_id))
         .collect()
+}
+
+fn is_compile_error(row: &StandingsSubmission) -> bool {
+    row.status == "CompilationError" || row.verdict == Some(Verdict::CompileError)
 }
 
 fn is_penalty_attempt(row: &StandingsSubmission, count_compile_error: bool) -> bool {
@@ -315,7 +349,7 @@ fn is_penalty_attempt(row: &StandingsSubmission, count_compile_error: bool) -> b
         return false;
     }
 
-    if row.status == "CompilationError" || row.verdict == Some(Verdict::CompileError) {
+    if is_compile_error(row) {
         return count_compile_error;
     }
 
@@ -569,6 +603,153 @@ mod tests {
         assert_eq!(first.get(&100), Some(&4));
     }
 
+    /// A submission still being judged, at `status` (queued or in flight).
+    fn awaiting(
+        submission_id: i32,
+        user_id: i32,
+        problem_id: i32,
+        minute: i64,
+        status: &str,
+    ) -> StandingsSubmission {
+        StandingsSubmission {
+            submission_id,
+            user_id,
+            problem_id,
+            verdict: None,
+            status: status.into(),
+            elapsed_ms: minute * 60_000,
+        }
+    }
+
+    /// A submission still being judged is no try yet: it costs no penalty
+    /// and solves nothing, whatever verdict an earlier judgement left on it.
+    #[test]
+    fn a_submission_still_being_judged_is_no_try_and_no_solve() {
+        let subs = [
+            judged(1, 1, 100, 60_000, Verdict::WrongAnswer),
+            StandingsSubmission {
+                verdict: Some(Verdict::Accepted),
+                ..awaiting(2, 1, 100, 2, "Running")
+            },
+            awaiting(3, 1, 100, 3, "Queued"),
+            awaiting(4, 1, 100, 4, "Pending"),
+            awaiting(5, 1, 100, 5, "Compiling"),
+        ];
+        let state = &compute_problem_states(&subs, true)[&(1, 100)];
+        assert_eq!((state.solved, state.attempts), (false, 1));
+        let ranks = shared_board_ranks(&subs, &[1, 2], i64::MAX, true, 20);
+        assert_eq!(order(&ranks), vec![(1, 1), (1, 2)]);
+    }
+
+    /// A frozen board counts every try after the freeze as pending,
+    /// including those still queued or being judged (CCS `num_pending`;
+    /// DOMjudge counts unjudged submissions as pending).
+    #[test]
+    fn pending_counts_submissions_still_being_judged_after_the_freeze() {
+        let freeze = [
+            judged(1, 1, 200, 241 * 60_000, Verdict::WrongAnswer),
+            awaiting(2, 1, 200, 242, "Queued"),
+            awaiting(3, 1, 200, 243, "Running"),
+            awaiting(4, 2, 200, 244, "Pending"),
+        ];
+        let pending = compute_pending(&[], &freeze, &HashMap::new());
+        assert_eq!(pending.get(&(1, 200)), Some(&3));
+        assert_eq!(pending.get(&(2, 200)), Some(&1));
+    }
+
+    /// Every try after the freeze is pending, whatever its result, so the
+    /// frozen board never tells a compile error or a system error from any
+    /// other verdict (DOMjudge shows them as pending "to not leak any
+    /// info", even with `compile_penalty` off). Whether a compile error
+    /// costs a try shows only at the reveal.
+    #[test]
+    fn a_compile_error_or_system_error_after_the_freeze_is_pending_like_any_try() {
+        let ce = |submission_id, user_id, minute| StandingsSubmission {
+            verdict: None,
+            status: "CompilationError".into(),
+            ..accepted(submission_id, user_id, 300, minute)
+        };
+        let freeze = [
+            ce(1, 1, 241),
+            judged(2, 1, 300, 242 * 60_000, Verdict::TimeLimitExceeded),
+            ce(3, 1, 243),
+            ce(4, 2, 244),
+            StandingsSubmission {
+                status: "SystemError".into(),
+                ..judged(5, 3, 300, 245 * 60_000, Verdict::SystemError)
+            },
+        ];
+        let pending = compute_pending(&[], &freeze, &HashMap::new());
+        assert_eq!(pending.get(&(1, 300)), Some(&3));
+        assert_eq!(pending.get(&(2, 300)), Some(&1), "a lone compile error");
+        assert_eq!(pending.get(&(3, 300)), Some(&1), "a system error");
+    }
+
+    /// A submission made before the freeze that has no result yet is
+    /// pending too (DOMjudge counts every submission without a result as
+    /// pending), on a frozen board and a live one alike; once judged it
+    /// shows its result.
+    #[test]
+    fn a_submission_before_the_freeze_still_being_judged_is_pending() {
+        let live = [
+            judged(1, 1, 100, 10 * 60_000, Verdict::WrongAnswer),
+            awaiting(2, 1, 100, 11, "Running"),
+            judged(3, 2, 100, 12 * 60_000, Verdict::Accepted),
+            awaiting(4, 2, 100, 13, "Queued"),
+            judged(5, 3, 100, 14 * 60_000, Verdict::WrongAnswer),
+        ];
+        let states = compute_problem_states(&live, false);
+        let pending = compute_pending(&live, &[], &states);
+        assert_eq!(pending.get(&(1, 100)), Some(&1));
+        assert_eq!(pending.get(&(2, 100)), None, "solved: no pending");
+        assert_eq!(pending.get(&(3, 100)), None, "judged: no pending");
+    }
+
+    /// The first solve of a problem is decided only once every other team's
+    /// earlier submission on it has a result (DOMjudge): one still being
+    /// judged may turn out to be an earlier solve. A later one, or the
+    /// solver's own, holds nothing back.
+    #[test]
+    fn a_first_solve_waits_while_another_teams_earlier_submission_is_judged() {
+        let subs = [
+            // Problem 100: team 8 solves at 30; team 9 submitted at 20 and is
+            // still being judged.
+            accepted(1, 8, 100, 30),
+            awaiting(2, 9, 100, 20, "Running"),
+            // Problem 101: team 8 solves at 40; team 9's submission at 50
+            // comes after it.
+            accepted(3, 8, 101, 40),
+            awaiting(4, 9, 101, 50, "Queued"),
+            // Problem 102: team 7 solves at 25 with its own earlier
+            // submission still being judged.
+            awaiting(5, 7, 102, 10, "Pending"),
+            accepted(6, 7, 102, 25),
+            // Problem 103: team 9's earlier submission was judged wrong, so
+            // team 8's solve is first.
+            judged(7, 9, 103, 5 * 60_000, Verdict::WrongAnswer),
+            accepted(8, 8, 103, 15),
+        ];
+        let first = compute_first_solvers(&subs, i64::MAX, false, false);
+        let mut first: Vec<(i32, i32)> = first.into_iter().collect();
+        first.sort();
+        assert_eq!(first, vec![(101, 8), (102, 7), (103, 8)]);
+
+        // Once team 9's submission on 100 is judged an earlier solve, the
+        // balloon is team 9's.
+        let judged_now = [accepted(1, 8, 100, 30), accepted(2, 9, 100, 20)];
+        let first = compute_first_solvers(&judged_now, i64::MAX, false, false);
+        assert_eq!(first.get(&100), Some(&9));
+    }
+
+    /// On a frozen board a submission after the freeze holds no balloon
+    /// back: the balloons come from what was before it.
+    #[test]
+    fn a_submission_judged_after_the_freeze_holds_no_balloon_back() {
+        let subs = [accepted(1, 8, 100, 30), awaiting(2, 9, 100, 245, "Running")];
+        let first = compute_first_solvers(&subs, 240 * 60_000, false, false);
+        assert_eq!(first.get(&100), Some(&8));
+    }
+
     #[test]
     fn shared_board_ranks_ties_share_a_rank_and_the_next_rank_skips() {
         let subs = [
@@ -687,7 +868,7 @@ mod tests {
             false,
         );
         // during freeze: one sub on the solved 100 (ignored), and on unsolved 200 a
-        // WA (counts) + a SystemError (ignored).
+        // WA and a SystemError (both count).
         let freeze = vec![
             StandingsSubmission {
                 submission_id: 2,
@@ -714,12 +895,12 @@ mod tests {
                 elapsed_ms: 292 * 60_000,
             },
         ];
-        let pending = compute_pending(&freeze, &pre);
+        let pending = compute_pending(&[], &freeze, &pre);
         assert_eq!(pending.get(&(1, 100)), None, "solved problem: no pending");
         assert_eq!(
             pending.get(&(1, 200)),
-            Some(&1),
-            "one pending (WA counts, SystemError ignored)"
+            Some(&2),
+            "two pending (the WA and the SystemError)"
         );
     }
 
