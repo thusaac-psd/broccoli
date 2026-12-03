@@ -36,7 +36,8 @@ page.
 contest ends. Set it to the length of your scoreboard freeze, so nobody reads
 the frozen standings off the balloons going round the room. Held balloons move
 into the queue by themselves when the contest ends. Leave it at 0 to send every
-balloon out straight away.
+balloon out straight away. A pause moves the held window and the end along
+with it, and a contestant who starts late has both later, by their own clock.
 
 ### Give every problem a color
 
