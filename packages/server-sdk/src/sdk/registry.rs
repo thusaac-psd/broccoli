@@ -21,6 +21,10 @@ pub struct ContestTypeOptions {
     /// contest of the type only when this holds; a type that keeps wall-clock
     /// deadlines of its own leaves it false, and its contests cannot pause.
     pub follows_contest_clock: bool,
+    /// The type judges each submission pass or fail (accepted or not), so a
+    /// score of it says nothing the verdict does not: the host's pages show
+    /// its submissions' verdicts with no points.
+    pub pass_fail: bool,
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -76,6 +80,7 @@ impl Registry {
             code_run_handler: code_run_handler.to_string(),
             submission_admission: options.submission_admission,
             follows_contest_clock: options.follows_contest_clock,
+            pass_fail: options.pass_fail,
         };
         unsafe { crate::host::raw::register_contest_type(serde_json::to_string(&input)?)? };
         Ok(())

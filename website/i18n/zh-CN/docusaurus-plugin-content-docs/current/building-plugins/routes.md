@@ -283,3 +283,7 @@ host.registry.register_contest_type_with_options(
 
 `register_contest_type` 不作此声明，用它注册的类型不能暂停。
 
+### 只判通过与否的比赛类型
+
+比赛类型若只判定每次提交通过与否、不计分，请在同一组选项中声明 `pass_fail: true`。宿主的页面随后只显示其提交的结果，不在旁边显示分数，因为 1 分或 0 分所表达的不会多于结果本身。
+

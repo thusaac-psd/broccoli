@@ -82,9 +82,11 @@ export function ContestSelector({
                       <span className="min-w-0 flex-1 truncate font-medium">
                         {contest.title}
                       </span>
+                      {/* The end a pause moved, as the contest page shows
+                          it; a late starter's own window is on that page. */}
                       <span className="text-xs text-muted-foreground tabular-nums">
                         <Timestamp value={contest.start_time} /> –{' '}
-                        <Timestamp value={contest.end_time} />
+                        <Timestamp value={contest.timeline.ends_at} />
                       </span>
                       <Badge variant={variant} className="shrink-0">
                         {label}

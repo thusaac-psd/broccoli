@@ -88,6 +88,16 @@ const RELATIVE_UNITS: [Intl.RelativeTimeFormatUnit, number, number][] = [
 ];
 
 /**
+ * Whether {@link formatRelativeSeconds} reads `offsetSeconds` as "now". A
+ * sentence around a relative time ("Updated 3 minutes ago") says "just now" in its
+ * own words then, since "now" composed into it reads oddly in some locales
+ * ("现在更新" instead of "刚刚更新").
+ */
+export function readsAsNow(offsetSeconds: number): boolean {
+  return RELATIVE_UNITS.every(([, , from]) => Math.abs(offsetSeconds) < from);
+}
+
+/**
  * How far `offsetSeconds` lies from now, e.g. "3 minutes ago", "in 1 day",
  * "now" ("3分钟前", "明天", "现在"). Negative offsets are in the past.
  */

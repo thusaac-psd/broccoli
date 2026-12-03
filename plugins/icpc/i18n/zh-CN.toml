@@ -12,6 +12,7 @@
 'icpc.scoreboard.revealFailed' = '公布失败，请重试'
 'icpc.scoreboard.autoRefresh' = '自动刷新'
 'icpc.scoreboard.lastUpdated' = '{when}更新'
+'icpc.scoreboard.lastUpdatedNow' = '刚刚更新'
 'icpc.scoreboard.hidden' = '你暂时无法查看排行榜。'
 'icpc.scoreboard.empty.before' = '比赛尚未开始'
 'icpc.scoreboard.empty.during' = '暂无提交'

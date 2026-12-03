@@ -134,6 +134,10 @@ pub struct RegisterContestTypeInput {
     /// refuses to pause a contest of a type that does not declare it.
     #[serde(default)]
     pub follows_contest_clock: bool,
+    /// The type judges each submission pass or fail: a score of it carries
+    /// nothing the verdict does not, so pages show the verdict alone.
+    #[serde(default)]
+    pub pass_fail: bool,
 }
 
 /// `register_evaluator` input.

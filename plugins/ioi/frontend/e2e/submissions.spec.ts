@@ -152,6 +152,9 @@ async function serveTokenAt(
   state: TokenState,
   feedback: 'none' | 'subtask_scores' | 'full' = 'subtask_scores',
   subtaskName = 'Small',
+  // The judged test case rows a tokened submission shows, each named by its
+  // `label` in the problem's one subtask; by default one accepted case.
+  cases?: { label: string; test_case_id: number }[],
 ) {
   await mockApi(page, 'contestant', { plugins: ['ioi'], contestType: 'ioi' });
   const judged = {
@@ -192,10 +195,16 @@ async function serveTokenAt(
     route.fulfill({ json: cursorPage([judged]) }),
   );
   // Test case rows are redacted at subtask scores until a token unlocks them.
+  const shown = cases ?? [row];
   const rows = () =>
     state.tokened
-      ? [row]
-      : [{ ...row, verdict: null, score: null, time_used: null }];
+      ? shown
+      : shown.map((r) => ({
+          ...r,
+          verdict: null,
+          score: null,
+          time_used: null,
+        }));
   await page.route(/\/api\/v1\/submissions\/9(\?|$)/, (route) =>
     route.fulfill({
       json: {
@@ -214,7 +223,7 @@ async function serveTokenAt(
           test_case_pagination: {
             page: 1,
             per_page: 20,
-            total: 1,
+            total: shown.length,
             total_pages: 1,
           },
         },
@@ -228,7 +237,7 @@ async function serveTokenAt(
         test_case_pagination: {
           page: 1,
           per_page: 20,
-          total: 1,
+          total: shown.length,
           total_pages: 1,
         },
       },
@@ -252,9 +261,13 @@ async function serveTokenAt(
         scoring_mode: 'max_submission',
         feedback_level: feedback,
         max_score: 100,
-        subtasks: [{ ...subtask, test_cases: ['a'] }],
-        label_map: { a: 101 },
-        test_case_max_scores: { a: 1 },
+        subtasks: [{ ...subtask, test_cases: shown.map((r) => r.label) }],
+        label_map: Object.fromEntries(
+          shown.map((r) => [r.label, r.test_case_id]),
+        ),
+        test_case_max_scores: Object.fromEntries(
+          shown.map((r) => [r.label, 1]),
+        ),
       },
     }),
   );
@@ -397,3 +410,46 @@ for (const theme of ['light', 'dark']) {
     ).toEqual([]);
   });
 }
+
+test('a test case chip at full feedback names its verdict, never its raw points', async ({
+  page,
+}) => {
+  // Under subtask scoring a case's own weight is often 0: an accepted case
+  // stores 0 points, which must not read as its result.
+  const accepted = {
+    id: 1,
+    test_case_id: 101,
+    label: 'a',
+    verdict: 'Accepted',
+    score: 0,
+    time_used: 37,
+    memory_used: 1024,
+    is_sample: false,
+  };
+  // A partial checker gave this case half its credit: it reads apart from
+  // a case that earned none.
+  const partial = {
+    ...accepted,
+    id: 2,
+    test_case_id: 102,
+    label: 'b',
+    verdict: 'WrongAnswer',
+    score: 0.5,
+  };
+  const failed = { ...partial, id: 3, test_case_id: 103, label: 'c', score: 0 };
+  await serveTokenAt(page, { tokened: true }, 'full', 'Small', [
+    accepted,
+    partial,
+    failed,
+  ]);
+  await page.goto('/contests/1/submissions/9');
+  const chip = page.getByText('#1', { exact: true }).locator('..');
+  await expect(chip).toContainText('Accepted');
+  await expect(chip.getByText('0', { exact: true })).toHaveCount(0);
+  const partialChip = page.getByText('#2', { exact: true }).locator('..');
+  await expect(partialChip).toContainText('Partial credit');
+  await expect(partialChip.getByText('0.5', { exact: true })).toHaveCount(0);
+  const failedChip = page.getByText('#3', { exact: true }).locator('..');
+  await expect(failedChip).toContainText('Wrong Answer');
+  await expect(failedChip).not.toContainText('Partial credit');
+});

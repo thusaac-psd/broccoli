@@ -26,6 +26,7 @@ fn registry_owning(contest_type: &str, plugin_id: &str) -> server::registry::Typ
             code_run_fn: "handle_code_run".into(),
             submission_admission: false,
             follows_contest_clock: false,
+            pass_fail: false,
         },
     );
     let contest_types: ContestTypeRegistry = Arc::new(RwLock::new(map));

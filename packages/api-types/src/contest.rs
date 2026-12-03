@@ -157,8 +157,11 @@ pub struct PauseContestRequest {
     pub reason: String,
 }
 
-/// One contest in a contest list.
+/// One contest in a contest list. The server always sends `timeline`; a
+/// client reading a server from before it, which sends none, reads the
+/// contest's own times, unpaused, with nobody starting late.
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(from = "ContestListItemWire")]
 pub struct ContestListItem {
     #[schema(example = 1)]
     pub id: i32,
@@ -188,9 +191,62 @@ pub struct ContestListItem {
     pub updated_at: DateTime<Utc>,
     /// Where the contest is now, on the server's clock.
     pub phase: ContestPhase,
+    /// The contest's clock with its pauses, as `ContestResponse::timeline`:
+    /// a list shows `ends_at`, never `end_time`, so a paused contest reads
+    /// its moved end.
+    pub timeline: ContestTimeline,
     /// Set while the plugin that provides the contest's type cannot serve it:
     /// submissions are refused and its results are unavailable.
     pub plugin_outage: Option<crate::visibility::PluginOutage>,
+}
+
+/// [`ContestListItem`] as it arrives, `timeline` optional.
+#[derive(Deserialize)]
+struct ContestListItemWire {
+    id: i32,
+    title: String,
+    activate_time: Option<DateTime<Utc>>,
+    start_time: DateTime<Utc>,
+    end_time: DateTime<Utc>,
+    deactivate_time: Option<DateTime<Utc>>,
+    is_public: bool,
+    submissions_visible: bool,
+    show_compile_output: bool,
+    show_participants_list: bool,
+    contest_type: Option<String>,
+    created_at: DateTime<Utc>,
+    updated_at: DateTime<Utc>,
+    phase: ContestPhase,
+    #[serde(default)]
+    timeline: Option<ContestTimeline>,
+    plugin_outage: Option<crate::visibility::PluginOutage>,
+}
+
+impl From<ContestListItemWire> for ContestListItem {
+    fn from(w: ContestListItemWire) -> Self {
+        ContestListItem {
+            timeline: w.timeline.unwrap_or(ContestTimeline {
+                ends_at: w.end_time,
+                paused_since: None,
+                closes_at: w.end_time,
+            }),
+            id: w.id,
+            title: w.title,
+            activate_time: w.activate_time,
+            start_time: w.start_time,
+            end_time: w.end_time,
+            deactivate_time: w.deactivate_time,
+            is_public: w.is_public,
+            submissions_visible: w.submissions_visible,
+            show_compile_output: w.show_compile_output,
+            show_participants_list: w.show_participants_list,
+            contest_type: w.contest_type,
+            created_at: w.created_at,
+            updated_at: w.updated_at,
+            phase: w.phase,
+            plugin_outage: w.plugin_outage,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
@@ -293,7 +349,48 @@ pub struct BulkAddParticipantsResponse {
 
 #[cfg(test)]
 mod tests {
-    use super::ContestTimeline;
+    use super::{ContestListItem, ContestTimeline};
+
+    #[test]
+    fn a_list_item_without_a_timeline_reads_its_own_end_unpaused() {
+        let mut item = serde_json::json!({
+            "id": 1,
+            "title": "Weekly",
+            "activate_time": null,
+            "start_time": "2026-05-01T00:00:00Z",
+            "end_time": "2026-05-01T03:00:00Z",
+            "deactivate_time": null,
+            "is_public": true,
+            "submissions_visible": false,
+            "show_compile_output": true,
+            "show_participants_list": true,
+            "contest_type": null,
+            "created_at": "2026-04-01T00:00:00Z",
+            "updated_at": "2026-04-01T00:00:00Z",
+            "phase": "ended",
+            "plugin_outage": null,
+        });
+        let old: ContestListItem =
+            serde_json::from_value(item.clone()).expect("an older server's list item");
+        assert_eq!(old.timeline.ends_at, old.end_time);
+        assert_eq!(old.timeline.closes_at, old.end_time);
+        assert_eq!(old.timeline.paused_since, None);
+
+        item["timeline"] = serde_json::json!({
+            "ends_at": "2026-05-01T03:20:00Z",
+            "paused_since": null,
+            "closes_at": "2026-05-01T03:50:00Z",
+        });
+        let new: ContestListItem = serde_json::from_value(item).expect("a list item");
+        assert_eq!(
+            new.timeline.ends_at.to_rfc3339(),
+            "2026-05-01T03:20:00+00:00"
+        );
+        assert_eq!(
+            serde_json::to_value(&new).expect("serialize")["timeline"]["closes_at"],
+            "2026-05-01T03:50:00Z"
+        );
+    }
 
     #[test]
     fn a_timeline_without_closes_at_closes_at_its_end() {

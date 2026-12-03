@@ -989,6 +989,7 @@ impl TestApp {
                     code_run_fn: "noop".into(),
                     submission_admission: false,
                     follows_contest_clock: true,
+                    pass_fail: false,
                 },
             );
             let mut languages = language_resolver_registry.write().await;
@@ -1097,6 +1098,7 @@ impl TestApp {
                         code_run_fn: "noop".into(),
                         submission_admission: false,
                         follows_contest_clock: true,
+                        pass_fail: false,
                     },
                 );
             }

@@ -12,6 +12,7 @@ import { pollInterval } from '@broccoli/web-sdk/hooks';
 import {
   formatDateTime,
   formatRelativeSeconds,
+  readsAsNow,
   useTranslation,
 } from '@broccoli/web-sdk/i18n';
 import { useLiveTopic } from '@broccoli/web-sdk/live';
@@ -289,10 +290,12 @@ export function IcpcScoreboard({ contestId }: IcpcScoreboardProps) {
 
   // `now` ticks behind `dataUpdatedAt` right after a refetch; never read
   // that as a time in the future.
-  const updated = formatRelativeSeconds(
-    Math.min(0, (dataUpdatedAt - now) / 1000),
-    locale,
-  );
+  const updatedOffset = Math.min(0, (dataUpdatedAt - now) / 1000);
+  const updated = readsAsNow(updatedOffset)
+    ? t('icpc.scoreboard.lastUpdatedNow')
+    : t('icpc.scoreboard.lastUpdated', {
+        when: formatRelativeSeconds(updatedOffset, locale),
+      });
 
   return (
     <QueryView
@@ -379,9 +382,7 @@ function Standings({
               {t('icpc.scoreboard.reveal')}
             </Button>
           )}
-          <span className="text-[11px] text-muted-foreground">
-            {t('icpc.scoreboard.lastUpdated', { when: updated })}
-          </span>
+          <span className="text-[11px] text-muted-foreground">{updated}</span>
           {phase === 'during' && (
             <Label className="flex items-center gap-1.5 text-xs text-muted-foreground cursor-pointer font-normal">
               <Switch
