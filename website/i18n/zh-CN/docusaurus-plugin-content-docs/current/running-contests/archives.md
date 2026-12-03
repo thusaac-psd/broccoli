@@ -26,7 +26,7 @@ sidebar_position: 6
 ```text
 README.txt
 contests/<id>-<title>/
-    contest.json              settings, plugin settings and the problem list
+    contest.json              settings, plugins switched on or off, plugin settings and the problem list
     participants.csv          the roster, with each account's roles
     problems.csv              label, title and folder of each problem
     submissions.csv           one line per submission, as it was judged last
@@ -43,7 +43,7 @@ contests/<id>-<title>/
     sources/<user>/<submission>-<problem>/<file>
     plugins/<plugin>/         what each plugin keeps for the contest
 problems/<id>-<title>/
-    problem.json              settings, plugin settings, tests and attachments
+    problem.json              settings, plugins switched on or off, plugin settings, tests and attachments
     statement.md
     tests/001-<label>.in, .out
     checker/

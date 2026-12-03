@@ -713,6 +713,19 @@ export function workersReply(url: URL, workers = SYSTEM_WORKERS) {
 /** `METHOD path-pattern` to the body answered. */
 const ROUTES: [string, RegExp, Handler][] = [
   ['GET', /^\/i18n\/locales$/, () => ['en', 'zh-CN']],
+  // No scope has switched a plugin on or off unless a test says so.
+  [
+    'GET',
+    /^\/admin\/plugins\/[\w-]+\/enablement$|\/enablement\/[\w-]+$/,
+    (url) => {
+      const parts = url.pathname.split('/');
+      const at = parts.indexOf('enablement');
+      return {
+        plugin_id: parts[at + 1] ?? parts[at - 1],
+        enabled: null,
+      };
+    },
+  ],
   [
     'GET',
     /^\/i18n\/translations\/([\w-]+)$/,

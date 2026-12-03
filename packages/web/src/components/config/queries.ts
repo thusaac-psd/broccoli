@@ -124,3 +124,93 @@ export function useConfigCascade(
     enabled: enabled && scope.scope !== 'plugin',
   });
 }
+
+export function enablementQueryKey(scope: ConfigScope, pluginId: string) {
+  return ['plugin-enablement', scope, pluginId] as const;
+}
+
+/**
+ * Whether `pluginId` runs at `scope` by the scope's own record: `null` when
+ * it has none and follows the scope above.
+ */
+export async function fetchEnablement(
+  apiClient: ApiClient,
+  scope: ConfigScope,
+  pluginId: string,
+): Promise<boolean | null> {
+  const result = await (() => {
+    switch (scope.scope) {
+      case 'plugin':
+        return apiClient.GET('/admin/plugins/{id}/enablement', {
+          params: { path: { id: scope.pluginId } },
+        });
+      case 'problem':
+        return apiClient.GET('/problems/{id}/enablement/{plugin_id}', {
+          params: { path: { id: scope.problemId, plugin_id: pluginId } },
+        });
+      case 'contest':
+        return apiClient.GET('/contests/{id}/enablement/{plugin_id}', {
+          params: { path: { id: scope.contestId, plugin_id: pluginId } },
+        });
+      case 'contest_problem':
+        return apiClient.GET(
+          '/contests/{id}/problems/{problem_id}/enablement/{plugin_id}',
+          {
+            params: {
+              path: {
+                id: scope.contestId,
+                problem_id: scope.problemId,
+                plugin_id: pluginId,
+              },
+            },
+          },
+        );
+    }
+  })();
+  if (result.error) throw result.error;
+  return result.data.enabled ?? null;
+}
+
+/** Records whether `pluginId` runs at `scope`; `null` removes the record. */
+export async function putEnablement(
+  apiClient: ApiClient,
+  scope: ConfigScope,
+  pluginId: string,
+  enabled: boolean | null,
+): Promise<void> {
+  const body = { enabled };
+  const result = await (() => {
+    switch (scope.scope) {
+      case 'plugin':
+        return apiClient.PUT('/admin/plugins/{id}/enablement', {
+          params: { path: { id: scope.pluginId } },
+          body,
+        });
+      case 'problem':
+        return apiClient.PUT('/problems/{id}/enablement/{plugin_id}', {
+          params: { path: { id: scope.problemId, plugin_id: pluginId } },
+          body,
+        });
+      case 'contest':
+        return apiClient.PUT('/contests/{id}/enablement/{plugin_id}', {
+          params: { path: { id: scope.contestId, plugin_id: pluginId } },
+          body,
+        });
+      case 'contest_problem':
+        return apiClient.PUT(
+          '/contests/{id}/problems/{problem_id}/enablement/{plugin_id}',
+          {
+            params: {
+              path: {
+                id: scope.contestId,
+                problem_id: scope.problemId,
+                plugin_id: pluginId,
+              },
+            },
+            body,
+          },
+        );
+    }
+  })();
+  if (result.error) throw result.error;
+}

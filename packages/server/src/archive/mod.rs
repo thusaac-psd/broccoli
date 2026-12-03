@@ -136,6 +136,7 @@ pub const ARCHIVED_TABLES: &[&str] = &[
     "contest_problem",
     "contest_user",
     "plugin_config",
+    "plugin_enablement",
     "problem",
     "problem_attachment",
     "role",

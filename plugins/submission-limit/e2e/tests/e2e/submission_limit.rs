@@ -70,10 +70,11 @@ async fn limit_rejects_after_max_submissions() {
     );
     app.put_with_token(
         &config_path,
-        &json!({ "config": { "max_submissions": 2 }, "enabled": true }),
+        &json!({ "config": { "max_submissions": 2 } }),
         &admin,
     )
     .await;
+    app.set_enablement(&config_path, Some(true), &admin).await;
 
     // Back-to-back real POSTs inside the grace window: each committed attempt
     // is counted once, through its submission rather than also its reservation.
@@ -140,10 +141,11 @@ async fn limit_zero_means_unlimited() {
     );
     app.put_with_token(
         &config_path,
-        &json!({ "config": { "max_submissions": 0 }, "enabled": true }),
+        &json!({ "config": { "max_submissions": 0 } }),
         &admin,
     )
     .await;
+    app.set_enablement(&config_path, Some(true), &admin).await;
 
     // max = 0 is unlimited: every real submission must be accepted, never 429.
     let sub_path = format!("/api/v1/contests/{contest_id}/problems/{problem_id}/submissions");
@@ -204,10 +206,11 @@ async fn limit_status_endpoint_shows_remaining() {
     );
     app.put_with_token(
         &config_path,
-        &json!({ "config": { "max_submissions": 5 }, "enabled": true }),
+        &json!({ "config": { "max_submissions": 5 } }),
         &admin,
     )
     .await;
+    app.set_enablement(&config_path, Some(true), &admin).await;
 
     // One real submission takes exactly one claim, so the status endpoint,
     // which reads the same claim counter the gate enforces, reports it.
@@ -271,10 +274,11 @@ async fn different_problems_have_independent_limits() {
             format!("/api/v1/contests/{contest_id}/problems/{prob}/config/submission-limit/limits");
         app.put_with_token(
             &config,
-            &json!({ "config": { "max_submissions": 1 }, "enabled": true }),
+            &json!({ "config": { "max_submissions": 1 } }),
             &admin,
         )
         .await;
+        app.set_enablement(&config, Some(true), &admin).await;
     }
 
     let submit = |prob: i32, n: i32| {
@@ -344,10 +348,11 @@ async fn different_users_have_independent_limits() {
     );
     app.put_with_token(
         &config_path,
-        &json!({ "config": { "max_submissions": 1 }, "enabled": true }),
+        &json!({ "config": { "max_submissions": 1 } }),
         &admin,
     )
     .await;
+    app.set_enablement(&config_path, Some(true), &admin).await;
 
     seed_counted_submission(&app, "sl_userA5", problem_id, contest_id).await;
 
@@ -403,10 +408,11 @@ async fn limit_rejects_concurrent_submissions_race() {
     );
     app.put_with_token(
         &config_path,
-        &json!({ "config": { "max_submissions": 1 }, "enabled": true }),
+        &json!({ "config": { "max_submissions": 1 } }),
         &admin,
     )
     .await;
+    app.set_enablement(&config_path, Some(true), &admin).await;
 
     let url = format!(
         "{}/api/v1/contests/{contest_id}/problems/{problem_id}/submissions",
@@ -543,10 +549,11 @@ async fn limited_problem(app: &E2eTestApp, tag: &str, max: u32) -> (String, i32,
     );
     app.put_with_token(
         &config_path,
-        &json!({ "config": { "max_submissions": max }, "enabled": true }),
+        &json!({ "config": { "max_submissions": max } }),
         &admin,
     )
     .await;
+    app.set_enablement(&config_path, Some(true), &admin).await;
     let uid = user_id_of(app, &username).await;
     (contestant, uid, problem_id, contest_id)
 }
@@ -640,17 +647,21 @@ async fn an_attempt_a_later_hook_rejects_releases_its_slot() {
     let res = app
         .put_with_token(
             &config("submission-limit", "limits"),
-            &json!({ "config": { "max_submissions": 3 }, "enabled": true }),
+            &json!({ "config": { "max_submissions": 3 } }),
             &admin,
         )
+        .await;
+    app.set_enablement(&config("submission-limit", "limits"), Some(true), &admin)
         .await;
     assert_eq!(res.status, 200, "{}", res.text);
     let res = app
         .put_with_token(
             &config("cooldown", "cooldown"),
-            &json!({ "config": { "cooldown_seconds": 30 }, "enabled": true }),
+            &json!({ "config": { "cooldown_seconds": 30 } }),
             &admin,
         )
+        .await;
+    app.set_enablement(&config("cooldown", "cooldown"), Some(true), &admin)
         .await;
     assert_eq!(res.status, 200, "{}", res.text);
 

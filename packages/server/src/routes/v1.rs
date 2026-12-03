@@ -121,6 +121,10 @@ fn admin_routes() -> OpenApiRouter<AppState> {
         ))
         .merge(upload)
         .nest("/plugins/{id}/config", plugin_global_config_routes())
+        .nest(
+            "/plugins/{id}/enablement",
+            plugin_global_enablement_routes(),
+        )
         .nest("/system", system_routes())
 }
 
@@ -147,6 +151,34 @@ fn plugin_global_config_routes() -> OpenApiRouter<AppState> {
             handlers::plugin_config::delete_plugin_global_config,
         ))
         .body_limit(handlers::plugin_config::config_body_limit())
+}
+
+fn plugin_global_enablement_routes() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new().routes(routes!(
+        handlers::plugin_enablement::get_plugin_global_enablement,
+        handlers::plugin_enablement::set_plugin_global_enablement,
+    ))
+}
+
+fn problem_enablement_routes() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new().routes(routes!(
+        handlers::plugin_enablement::get_problem_enablement,
+        handlers::plugin_enablement::set_problem_enablement,
+    ))
+}
+
+fn contest_enablement_routes() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new().routes(routes!(
+        handlers::plugin_enablement::get_contest_enablement,
+        handlers::plugin_enablement::set_contest_enablement,
+    ))
+}
+
+fn contest_problem_enablement_routes() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new().routes(routes!(
+        handlers::plugin_enablement::get_contest_problem_enablement,
+        handlers::plugin_enablement::set_contest_problem_enablement,
+    ))
 }
 
 fn config_upload_routes() -> OpenApiRouter<AppState> {
@@ -197,6 +229,7 @@ fn problem_routes(submission_max_size: usize) -> OpenApiRouter<AppState> {
         .nest("/{id}/attachments", attachment_routes())
         .nest("/{id}/additional-files", additional_file_routes())
         .nest("/{id}/config", problem_config_routes())
+        .nest("/{id}/enablement", problem_enablement_routes())
         .nest(
             "/{id}/submissions",
             problem_submission_routes(submission_max_size),
@@ -297,6 +330,7 @@ fn contest_routes(submission_max_size: usize) -> OpenApiRouter<AppState> {
         .nest("/{id}/activity", contest_activity_routes())
         .nest("/{id}/submissions", contest_submission_routes())
         .nest("/{id}/config", contest_config_routes())
+        .nest("/{id}/enablement", contest_enablement_routes())
         .nest("/{id}/clarifications", clarification_routes())
         .routes(routes!(
             handlers::contest::register_for_contest,
@@ -369,6 +403,10 @@ fn contest_problem_routes(submission_max_size: usize) -> OpenApiRouter<AppState>
             handlers::attachment::download_contest_problem_attachment
         ))
         .nest("/{problem_id}/config", contest_problem_config_routes())
+        .nest(
+            "/{problem_id}/enablement",
+            contest_problem_enablement_routes(),
+        )
         .nest(
             "/{problem_id}/submissions",
             contest_problem_submission_routes(submission_max_size),

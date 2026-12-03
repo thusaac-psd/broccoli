@@ -1307,7 +1307,7 @@ fn notify_new_clar(app: &mut AppData) -> Option<String> {
 fn clarification_row(c: &ClarificationResponse) -> ClarificationRow {
     ClarificationRow {
         id: c.id.to_string(),
-        author: c.author_name.clone(),
+        author: super::clarifications::author_label(&c.author_name).to_string(),
         content: c.content.clone(),
         kind: c.clarification_type.parse().unwrap(), // Infallible
         created_at: c.created_at,
@@ -1315,7 +1315,7 @@ fn clarification_row(c: &ClarificationResponse) -> ClarificationRow {
             .replies
             .iter()
             .map(|r| ClarReply {
-                author: r.author_name.clone(),
+                author: super::clarifications::author_label(&r.author_name).to_string(),
                 content: r.content.clone(),
                 is_public: r.is_public,
                 created_at: r.created_at,
@@ -1767,8 +1767,8 @@ mod tests {
         ClarificationResponse {
             id,
             contest_id: 1,
-            author_id: 7,
-            author_name: "alice".into(),
+            author_id: Some(7),
+            author_name: Some("alice".into()),
             content: content.into(),
             clarification_type: kind.into(),
             recipient_id: None,
@@ -1779,8 +1779,8 @@ mod tests {
                 .enumerate()
                 .map(|(i, text)| ClarificationReplyResponse {
                     id: i as i32 + 1,
-                    author_id: 1,
-                    author_name: "judge".into(),
+                    author_id: Some(1),
+                    author_name: Some("judge".into()),
                     content: text.to_string(),
                     is_public: true,
                     created_at: ts("2026-06-25T10:01:00Z"),

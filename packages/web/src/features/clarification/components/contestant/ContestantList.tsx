@@ -13,7 +13,7 @@ import {
 import type { ReactNode } from 'react';
 
 import { useListPage } from '../../hooks/use-list-page';
-import { lastActivity } from '../../queue';
+import { isAskerReply, lastActivity } from '../../queue';
 import { ListPager } from '../ListPager';
 import { type ProblemChoice, ProblemTag } from '../problem-tags';
 import { ThreadStatus } from './ContestantThread';
@@ -149,7 +149,7 @@ function Row({
         : mine
           ? t('clarification.contestant.yourQuestion')
           : t('clarification.contestant.askedByOther');
-  const answer = c.replies.filter((r) => r.author_id !== c.author_id).at(-1);
+  const answer = c.replies.filter((r) => !isAskerReply(c, r)).at(-1);
   return (
     <li
       className={cn(

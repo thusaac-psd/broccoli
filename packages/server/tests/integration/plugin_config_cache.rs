@@ -21,10 +21,31 @@ async fn write_config(app: &TestApp, value: i64) {
 async fn cached_value(app: &TestApp) -> Option<i64> {
     app.state
         .plugin_config_cache
-        .get(&app.db, "plugin", "cache-probe", "settings")
+        .get(&app.db, "plugin", "cache-probe", "cache-probe", "settings")
         .await
         .expect("read plugin_config")
+        .row
         .and_then(|row| row.config["v"].as_i64())
+}
+
+async fn switch(app: &TestApp, enabled: bool) {
+    app.db
+        .execute_unprepared(&format!(
+            "INSERT INTO plugin_enablement (scope, ref_id, plugin_id, enabled) \
+             VALUES ('plugin', 'cache-probe', 'cache-probe', {enabled}) \
+             ON CONFLICT (scope, ref_id, plugin_id) DO UPDATE SET enabled = EXCLUDED.enabled"
+        ))
+        .await
+        .expect("write plugin_enablement");
+}
+
+async fn cached_switch(app: &TestApp) -> Option<bool> {
+    app.state
+        .plugin_config_cache
+        .get(&app.db, "plugin", "cache-probe", "cache-probe", "settings")
+        .await
+        .expect("read plugin_config")
+        .enabled
 }
 
 /// Queues one submission on `app`'s database, ready for any replica to claim.
@@ -112,6 +133,28 @@ async fn a_change_reaches_a_listening_replica_by_notification() {
     .expect("the change notification reaches the replica");
     cancel.send(true).unwrap();
     fiber.await.unwrap();
+}
+
+/// Whether a plugin runs is read with its config, and a change to it alone,
+/// on any replica, reaches every cache the way a config change does.
+#[tokio::test]
+async fn an_enablement_change_reaches_another_replicas_cache() {
+    let a = TestApp::spawn().await;
+    let b = a.spawn_replica(SpawnOptions::default()).await;
+    write_config(&a, 1).await;
+    switch(&a, true).await;
+    assert_eq!(cached_switch(&b).await, Some(true));
+    // Settle the counter B has seen, as a claim with nothing new would.
+    queue_submission(&a, "warmup").await;
+    assert_eq!(claim(&b).await, 1);
+    assert_eq!(cached_switch(&b).await, Some(true));
+
+    switch(&a, false).await;
+    queue_submission(&a, "after_switch").await;
+    assert_eq!(cached_switch(&b).await, Some(true), "nothing told B yet");
+    assert_eq!(claim(&b).await, 1);
+    assert_eq!(cached_switch(&b).await, Some(false));
+    assert_eq!(cached_value(&b).await, Some(1), "the config is as it was");
 }
 
 #[tokio::test]

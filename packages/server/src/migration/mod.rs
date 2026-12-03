@@ -67,8 +67,9 @@ mod m0032_contest_solves_index;
 mod m0033_account_activity;
 mod m0034_refresh_tokens_user_index;
 mod m0035_contest_archive;
-mod m0036_live_updates_switch;
-mod m0037_contest_pause;
+pub(crate) mod m0036_plugin_enablement;
+mod m0037_live_updates_switch;
+mod m0038_contest_pause;
 
 pub use m0001_baseline::{PLUGIN_READABLE, PLUGIN_READABLE_COLUMNS};
 
@@ -78,6 +79,48 @@ pub(crate) fn known_migrations<M: MigratorTrait>() -> Vec<String> {
         .iter()
         .map(|m| m.name().to_owned())
         .collect()
+}
+
+/// Migrations recorded under a version this build no longer uses, each with
+/// the migration that does the same now, oldest first. `m0036_live_updates_switch`
+/// shipped on master and was then dropped by a bad merge and restored as
+/// `m0037_live_updates_switch`, after `m0036_plugin_enablement` took its number;
+/// its SQL is idempotent, so running it again on a database that applied it
+/// under the old name changes nothing.
+const RENAMED: &[(&str, &str)] = &[("m0036_live_updates_switch", "m0037_live_updates_switch")];
+
+/// Forget the record of each [`RENAMED`] version this build does not define,
+/// so its migration runs again under its current name instead of the database
+/// being refused for a version this build has no place for. Runs under the
+/// boot lock, before [`check_applied_versions`].
+pub(crate) async fn forget_renamed_versions<M: MigratorTrait>(
+    db: &DatabaseConnection,
+) -> Result<(), DbErr> {
+    let known = known_migrations::<M>();
+    let backend = db.get_database_backend();
+    let migrated = db
+        .query_one_raw(Statement::from_string(
+            backend,
+            "SELECT to_regclass('seaql_migrations') IS NOT NULL AS migrated",
+        ))
+        .await?
+        .ok_or_else(|| DbErr::Custom("catalog query returned no row".into()))?
+        .try_get::<bool>("", "migrated")?;
+    if !migrated {
+        return Ok(());
+    }
+    for (old, current) in RENAMED {
+        if known.iter().any(|k| k == old) || !known.iter().any(|k| k == current) {
+            continue;
+        }
+        db.execute_raw(Statement::from_sql_and_values(
+            backend,
+            "DELETE FROM seaql_migrations WHERE version = $1",
+            [(*old).into()],
+        ))
+        .await?;
+    }
+    Ok(())
 }
 
 /// Fail before any schema change unless the database is empty or was migrated
@@ -235,8 +278,9 @@ impl MigratorTrait for Migrator {
             Box::new(m0033_account_activity::Migration),
             Box::new(m0034_refresh_tokens_user_index::Migration),
             Box::new(m0035_contest_archive::Migration),
-            Box::new(m0036_live_updates_switch::Migration),
-            Box::new(m0037_contest_pause::Migration),
+            Box::new(m0036_plugin_enablement::Migration),
+            Box::new(m0037_live_updates_switch::Migration),
+            Box::new(m0038_contest_pause::Migration),
         ]
     }
 }

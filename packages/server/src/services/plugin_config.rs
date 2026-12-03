@@ -22,7 +22,7 @@ use std::sync::Arc;
 
 use common::db::{DatabaseConnection, DatabaseTransaction};
 
-use crate::entity::{contest, contest_problem, plugin_config, problem};
+use crate::entity::{contest, contest_problem, plugin_config, plugin_enablement, problem};
 use crate::error::AppError;
 use crate::host_funcs::config::{resolve_namespace, strip_namespace_prefix};
 use crate::host_funcs::sql::ReadThrough;
@@ -467,7 +467,6 @@ pub(crate) async fn get_config<C: ConnectionTrait>(
                 config: shown.config,
                 config_withheld: shown.withheld,
                 unavailable: None,
-                enabled: r.enabled,
                 position: r.position,
                 updated_at: Some(r.updated_at),
                 json_schema: None,
@@ -655,21 +654,17 @@ fn plugin_field_errors(plugin_id: &str, violations: Vec<ConfigViolation>) -> Vec
 }
 
 /// What a config write sets on its row besides the config. A setting the
-/// write leaves `None` keeps a stored row's value; a new row gets no toggle
-/// and position 0.
+/// write leaves `None` keeps a stored row's value; a new row gets position 0.
+/// Whether the plugin runs is not a config's to say: it is a record of its
+/// own ([`set_enablement`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct RowSettings {
-    /// The row's `enabled` toggle; `Some(None)` clears it.
-    pub(crate) enabled: Option<Option<bool>>,
     pub(crate) position: Option<i32>,
 }
 
 impl RowSettings {
     /// A write of the config alone.
-    pub(crate) const KEPT: Self = Self {
-        enabled: None,
-        position: None,
-    };
+    pub(crate) const KEPT: Self = Self { position: None };
 }
 
 /// A change to the configs, or to what they are checked against, as the
@@ -867,20 +862,16 @@ pub(crate) async fn write_config<C: ConnectionTrait + TransactionTrait>(
         plugin_config::Column::SecretRefs,
         plugin_config::Column::UpdatedAt,
     ];
-    if settings.enabled.is_some() {
-        updated.push(plugin_config::Column::Enabled);
-    }
     if settings.position.is_some() {
         updated.push(plugin_config::Column::Position);
     }
-    let (enabled, position) = (settings.enabled.flatten(), settings.position.unwrap_or(0));
+    let position = settings.position.unwrap_or(0);
     let row = plugin_config::Entity::insert(plugin_config::ActiveModel {
         scope: Set(target.scope().as_str().to_string()),
         ref_id: Set(target.ref_id().to_string()),
         namespace: Set(target.stored_namespace(plugin_id, namespace)),
         config: Set(config),
         secret_refs: Set(serde_json::to_value(&refs).expect("refs serialize")),
-        enabled: Set(enabled),
         position: Set(position),
         updated_at: sea_orm::NotSet,
     })
@@ -905,7 +896,6 @@ pub(crate) async fn write_config<C: ConnectionTrait + TransactionTrait>(
             config: shown.config,
             config_withheld: shown.withheld,
             unavailable: None,
-            enabled: row.enabled,
             position: row.position,
             updated_at: Some(row.updated_at),
             json_schema: None,
@@ -1038,15 +1028,18 @@ pub(crate) async fn delete_configs_of_contest_problems<C: ConnectionTrait>(
                 .into(),
         )
         .await?;
+        let refs: Vec<String> = problem_ids
+            .iter()
+            .map(|&problem_id| config_key::contest_problem(contest_id, problem_id))
+            .collect();
         plugin_config::Entity::delete_many()
             .filter(plugin_config::Column::Scope.eq(ConfigScope::ContestProblem.as_str()))
-            .filter(
-                plugin_config::Column::RefId.is_in(
-                    problem_ids
-                        .iter()
-                        .map(|&problem_id| config_key::contest_problem(contest_id, problem_id)),
-                ),
-            )
+            .filter(plugin_config::Column::RefId.is_in(refs.clone()))
+            .exec(db)
+            .await?;
+        plugin_enablement::Entity::delete_many()
+            .filter(plugin_enablement::Column::Scope.eq(ConfigScope::ContestProblem.as_str()))
+            .filter(plugin_enablement::Column::RefId.is_in(refs))
             .exec(db)
             .await?;
     }
@@ -1062,6 +1055,11 @@ async fn delete_configs_at<C: ConnectionTrait>(
         .filter(plugin_config::Column::RefId.eq(target.ref_id()))
         .exec(db)
         .await?;
+    plugin_enablement::Entity::delete_many()
+        .filter(plugin_enablement::Column::Scope.eq(target.scope().as_str()))
+        .filter(plugin_enablement::Column::RefId.eq(target.ref_id()))
+        .exec(db)
+        .await?;
     Ok(())
 }
 
@@ -1074,17 +1072,113 @@ async fn delete_configs_like<C: ConnectionTrait>(
         .filter(plugin_config::Column::RefId.like(target_pattern.ref_id_pattern()))
         .exec(db)
         .await?;
+    plugin_enablement::Entity::delete_many()
+        .filter(plugin_enablement::Column::Scope.eq(target_pattern.scope().as_str()))
+        .filter(plugin_enablement::Column::RefId.like(target_pattern.ref_id_pattern()))
+        .exec(db)
+        .await?;
+    Ok(())
+}
+
+/// The enablement records at `levels` and plugin-wide: what a cascade at
+/// those levels reads beside their configs.
+async fn enablements_at<C: ConnectionTrait>(
+    db: &C,
+    levels: &[&ConfigTarget],
+) -> Result<Vec<plugin_enablement::Model>, AppError> {
+    let at = levels.iter().fold(
+        Condition::any().add(plugin_enablement::Column::Scope.eq(ConfigScope::Plugin.as_str())),
+        |any, level| {
+            any.add(
+                Condition::all()
+                    .add(plugin_enablement::Column::Scope.eq(level.scope().as_str()))
+                    .add(plugin_enablement::Column::RefId.eq(level.ref_id())),
+            )
+        },
+    );
+    Ok(plugin_enablement::Entity::find().filter(at).all(db).await?)
+}
+
+/// Whether `plugin_id` runs at `target` by `target`'s own record: `None`
+/// when it has none and leaves it to the scope above.
+pub(crate) async fn get_enablement<C: ConnectionTrait>(
+    db: &C,
+    target: &ConfigTarget,
+    plugin_id: &str,
+) -> Result<Option<bool>, AppError> {
+    Ok(plugin_enablement::Entity::find_by_id((
+        target.scope().as_str().to_string(),
+        target.ref_id().to_string(),
+        plugin_id.to_string(),
+    ))
+    .one(db)
+    .await?
+    .map(|record| record.enabled))
+}
+
+/// Records whether `plugin_id` runs at `target`: `Some` sets it there, and
+/// `None` removes the record, leaving it to the scope above. It is the
+/// plugin's one switch at the scope, whatever configs it stores there.
+///
+/// The inputs triggers count a change of a plugin that declares judging
+/// inputs on the problems `target` reaches, so the write takes their row
+/// locks first, as a config write does ([`lock_reached`]).
+pub(crate) async fn set_enablement<C: ConnectionTrait + TransactionTrait>(
+    db: &C,
+    target: &ConfigTarget,
+    plugin_id: &str,
+    enabled: Option<bool>,
+) -> Result<(), AppError> {
+    let txn = db.begin().await?;
+    lock_reached(&txn, target).await?;
+    match enabled {
+        Some(enabled) => {
+            plugin_enablement::Entity::insert(plugin_enablement::ActiveModel {
+                scope: Set(target.scope().as_str().to_string()),
+                ref_id: Set(target.ref_id().to_string()),
+                plugin_id: Set(plugin_id.to_string()),
+                enabled: Set(enabled),
+                updated_at: sea_orm::NotSet,
+            })
+            .on_conflict(
+                OnConflict::columns([
+                    plugin_enablement::Column::Scope,
+                    plugin_enablement::Column::RefId,
+                    plugin_enablement::Column::PluginId,
+                ])
+                .update_columns([
+                    plugin_enablement::Column::Enabled,
+                    plugin_enablement::Column::UpdatedAt,
+                ])
+                .to_owned(),
+            )
+            .exec(&txn)
+            .await?;
+        }
+        None => {
+            plugin_enablement::Entity::delete_by_id((
+                target.scope().as_str().to_string(),
+                target.ref_id().to_string(),
+                plugin_id.to_string(),
+            ))
+            .exec(&txn)
+            .await?;
+        }
+    }
+    txn.commit().await?;
     Ok(())
 }
 
 /// A stored row as the host hands it to its plugin: the stored value with
 /// every default its namespace's schema declares filled in (the schema's
-/// defaults alone when nothing is stored). Plugins' own reads (`config_get`)
-/// and the admin forms' cascade ([`config_cascade`]) build it here, so the
-/// forms show what plugins read.
+/// defaults alone when nothing is stored), and whether the plugin runs at the
+/// row's scope (`enabled`, its record there; `None` for none). Plugins' own
+/// reads (`config_get`) and the admin forms' cascade ([`config_cascade`])
+/// build it here, so the forms show what plugins read.
 pub(crate) fn config_result(
     ns: Option<&ConfigNamespace>,
     row: Option<&plugin_config::Model>,
+    enabled: Option<bool>,
 ) -> ConfigResult {
     let stored = row.map(|row| &row.config);
     let config = match ns {
@@ -1096,7 +1190,7 @@ pub(crate) fn config_result(
     ConfigResult {
         config,
         stored: stored.cloned(),
-        enabled: row.and_then(|row| row.enabled),
+        enabled,
     }
 }
 
@@ -1264,6 +1358,7 @@ pub(crate) async fn config_cascade<C: ConnectionTrait>(
         },
     );
     let rows = plugin_config::Entity::find().filter(at).all(db).await?;
+    let enablements = enablements_at(db, &levels).await?;
     let registry = registry
         .read()
         .map_err(|_| AppError::Internal("plugin registry lock poisoned".into()))?;
@@ -1280,9 +1375,20 @@ pub(crate) async fn config_cascade<C: ConnectionTrait>(
                     && r.namespace == stored
             })
         };
-        let read = |level: &Option<ConfigTarget>| level.as_ref().map(|l| config_result(ns, row(l)));
-        let unset = config_result(ns, None);
-        let plugin = config_result(ns, row(&ConfigTarget::plugin(plugin_id)));
+        let enabled = |level: &ConfigTarget| {
+            enablements
+                .iter()
+                .find(|e| {
+                    e.scope == level.scope().as_str()
+                        && e.ref_id == level.ref_id()
+                        && e.plugin_id == *plugin_id
+                })
+                .map(|e| e.enabled)
+        };
+        let result = |level: &ConfigTarget| config_result(ns, row(level), enabled(level));
+        let read = |level: &Option<ConfigTarget>| level.as_ref().map(result);
+        let unset = config_result(ns, None, None);
+        let plugin = result(&ConfigTarget::plugin(plugin_id));
         let (cp, c, p) = (
             read(&cp),
             read(&c),

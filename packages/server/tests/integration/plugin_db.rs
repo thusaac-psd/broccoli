@@ -552,6 +552,7 @@ mod grants {
         "judging_hold",
         "plugin",
         "plugin_config",
+        "plugin_enablement",
         "plugin_group_role",
         "plugin_login_secret",
         "plugin_replica",

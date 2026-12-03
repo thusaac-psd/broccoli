@@ -44,7 +44,19 @@ export function problemFilterParam(filter: ProblemFilter): string | null {
 export function needsAnswer(c: Clarification): boolean {
   if (c.clarification_type !== 'question' || c.resolved) return false;
   const last = c.replies.at(-1);
-  return !last || last.author_id === c.author_id;
+  return !last || isAskerReply(c, last);
+}
+
+/**
+ * Whether `r` is the asker's own reply in `c`. A question another contestant
+ * asked comes without its asker's id, on the question and on the asker's
+ * replies alike, so a missing id on both is the asker.
+ */
+export function isAskerReply(
+  c: Clarification,
+  r: Clarification['replies'][number],
+): boolean {
+  return (r.author_id ?? null) === (c.author_id ?? null);
 }
 
 /**
@@ -55,7 +67,7 @@ export function waitingSince(c: Clarification): string {
   let since = c.created_at;
   let answered = false;
   for (const r of c.replies) {
-    if (r.author_id !== c.author_id) answered = true;
+    if (!isAskerReply(c, r)) answered = true;
     else if (answered) {
       since = r.created_at;
       answered = false;

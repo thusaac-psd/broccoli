@@ -9,7 +9,9 @@
 //! contest's scope (every problem of the contest). A plugin-scope config of
 //! one moves its plugin's `inputs_epoch`, which the stamp records for each
 //! plugin the judgement is judged by (`Unit::plugin_epochs`) and the apply
-//! check compares. A config of any other namespace counts nothing.
+//! check compares. Whether such a plugin runs at a scope (its enablement
+//! record) counts the same way. A config of any other namespace counts
+//! nothing.
 //! `problem.inputs_version` counts every change to any of them, counted by
 //! database triggers (see [`expected`]), so every write path counts it
 //! without knowing to. A transaction that restores rows as they were (a
@@ -66,7 +68,12 @@ pub(crate) mod expected {
     use sea_orm::{ConnectionTrait, DbBackend, DbErr, Statement};
 
     /// The tables whose rows belong to one problem's inputs.
-    const INPUT_TABLES: [&str; 3] = ["test_case", "additional_file", "plugin_config"];
+    const INPUT_TABLES: [&str; 4] = [
+        "test_case",
+        "additional_file",
+        "plugin_config",
+        "plugin_enablement",
+    ];
 
     const TRIGGER: &str = "broccoli_inputs_changed";
 
@@ -94,10 +101,12 @@ END $$";
     /// config of a namespace its plugin's recorded `governs` names a judging
     /// input, the problem- or contest-problem-scoped config's problem, each
     /// problem of a contest-scoped config's contest, and every problem for a
-    /// plugin-scoped one. A config of another namespace, or a rewrite that
-    /// changes only `updated_at` or `secret_refs` (a config saved as it was,
-    /// a stored secret given its ref), changes nothing judging reads, so it
-    /// counts nothing.
+    /// plugin-scoped one. Whether such a plugin runs at a scope (its
+    /// `plugin_enablement` record) comes with every config it reads, so a
+    /// change to it counts on the same problems. A config of another
+    /// namespace, or a rewrite that changes only `updated_at` or
+    /// `secret_refs` (a config saved as it was, a stored secret given its
+    /// ref), changes nothing judging reads, so it counts nothing.
     ///
     /// A contest's problems are locked by id before they are counted, here
     /// and in [`CONTEST_FUNCTION`], so two statements that count on
@@ -124,21 +133,29 @@ BEGIN
       CASE WHEN TG_OP <> 'DELETE' THEN to_jsonb(NEW) END]) AS r
     WHERE r IS NOT NULL
   LOOP
-    IF TG_TABLE_NAME <> 'plugin_config' THEN
+    IF TG_TABLE_NAME NOT IN ('plugin_config', 'plugin_enablement') THEN
       UPDATE public.problem SET inputs_version = inputs_version + 1
        WHERE id = (changed->>'problem_id')::integer;
       CONTINUE;
     END IF;
-    IF changed->>'scope' = 'plugin' THEN
-      config_plugin := changed->>'ref_id';
-      config_namespace := changed->>'namespace';
+    IF TG_TABLE_NAME = 'plugin_enablement' THEN
+      config_plugin := changed->>'plugin_id';
+      CONTINUE WHEN NOT EXISTS (
+        SELECT 1 FROM public.plugin p
+         WHERE p.id = config_plugin
+           AND jsonb_array_length(p.governs -> 'judging_inputs') > 0);
     ELSE
-      config_plugin := split_part(changed->>'namespace', ':', 1);
-      config_namespace := substring(changed->>'namespace' FROM '^[^:]*:(.*)$');
+      IF changed->>'scope' = 'plugin' THEN
+        config_plugin := changed->>'ref_id';
+        config_namespace := changed->>'namespace';
+      ELSE
+        config_plugin := split_part(changed->>'namespace', ':', 1);
+        config_namespace := substring(changed->>'namespace' FROM '^[^:]*:(.*)$');
+      END IF;
+      CONTINUE WHEN NOT EXISTS (
+        SELECT 1 FROM public.plugin p
+         WHERE p.id = config_plugin AND p.governs -> 'judging_inputs' ? config_namespace);
     END IF;
-    CONTINUE WHEN NOT EXISTS (
-      SELECT 1 FROM public.plugin p
-       WHERE p.id = config_plugin AND p.governs -> 'judging_inputs' ? config_namespace);
     CASE changed->>'scope'
       WHEN 'problem' THEN
         UPDATE public.problem SET inputs_version = inputs_version + 1

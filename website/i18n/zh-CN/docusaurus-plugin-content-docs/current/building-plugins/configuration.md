@@ -88,8 +88,19 @@ schema，写入才会被接受。命名空间声明了 `validate` 函数时，�
 存储的值可以省略字段，读取时这些字段取默认值。升级插件改变了 schema 时，检查或上传压缩包的
 结果会在 `incompatible_configs` 中列出新 schema 拒绝的每一条已存储配置。
 
-写入时省略记录的 `enabled` 开关或 `position`，会保留已存储记录中的值；`"enabled": null` 会清除
-开关，交由上一级决定。
+写入时省略记录的 `position`，会保留已存储记录中的值。
+
+## 开启或关闭插件
+
+插件是否对某道题目、某场比赛或比赛中的某道题目运行，是该级别上一条独立的记录，与配置分开：它是
+插件在该级别所有命名空间共用的一个开关，无论该级别是否存储了配置都可以设置。有记录的最具体级别
+起决定作用（比赛中的题目、比赛、题目，最后是插件全局），没有记录的级别交由上一级决定。没有任何
+级别开启的插件不会运行其资源钩子。
+
+管理员在各级别的 `enablement` 路由上设置它，例如
+`PUT /api/v1/problems/{id}/enablement/{plugin_id}`，请求体为 `{"enabled": true}`、`false`，或用
+`null` 删除该记录。写入配置不能设置它。插件随每份配置读取它：每个级别结果中的 `enabled`，以及生效
+配置上的 `is_enabled`。
 
 ## 保管密钥
 
@@ -295,7 +306,7 @@ let config: ContestConfig = host.config.get_contest(contest_id, "contest")?.pars
 
 这条规则就是 `broccoli-types` 中的 `resolve_cascade`，所有读取方都使用它：插件自己的读取；管理表单，它通过
 `GET …/config/cascade`（`/problems/{id}`、`/contests/{id}` 和 `/contests/{id}/problems/{problem_id}`）显示每个作用域
-继承的内容；以及宿主决定提交运行哪些资源级钩子（插件的任一命名空间在该处开启时，该插件即运行）。
+继承的内容。资源级钩子是否为某次提交运行，由另一个开关决定，见下文。
 
 ## 标记评测读取的配置
 
