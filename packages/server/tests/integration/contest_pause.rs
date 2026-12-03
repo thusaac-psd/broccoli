@@ -436,3 +436,39 @@ async fn a_pause_across_the_scheduled_end_carries_the_window_past_it() {
         res.text
     );
 }
+
+/// The contest list carries the contest's own timeline: a contest that
+/// paused lists its moved end, the one its contest read reports, not its
+/// scheduled `end_time`.
+#[tokio::test]
+async fn the_contest_list_shows_the_end_a_pause_moved() {
+    let app = TestApp::spawn().await;
+    let now = app.clock().now_ms().await;
+    let end_ms = now + 60 * MIN;
+    let s = setup(&app, now - 60 * MIN, end_ms).await;
+    record_pause(&app, s.contest_id, now - 30 * MIN, Some(now - 20 * MIN)).await;
+
+    let read = app
+        .get_with_token(
+            &format!("{}/{}", routes::CONTESTS, s.contest_id),
+            &s.contestant,
+        )
+        .await;
+    assert_eq!(read.status, 200, "{}", read.text);
+    let list = app
+        .get_with_token(
+            &format!("{}?sort_by=phase&sort_order=desc", routes::CONTESTS),
+            &s.contestant,
+        )
+        .await;
+    assert_eq!(list.status, 200, "{}", list.text);
+    let item = &list.body["data"][0];
+    assert_eq!(item["id"], s.contest_id, "{}", list.text);
+    assert_eq!(item["timeline"], read.body["timeline"], "{}", list.text);
+    let ends_at: DateTime<Utc> = item["timeline"]["ends_at"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert_eq!(ends_at, at_ms(end_ms) + Duration::minutes(10));
+}

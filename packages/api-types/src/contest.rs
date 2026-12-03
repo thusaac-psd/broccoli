@@ -188,6 +188,10 @@ pub struct ContestListItem {
     pub updated_at: DateTime<Utc>,
     /// Where the contest is now, on the server's clock.
     pub phase: ContestPhase,
+    /// The contest's clock with its pauses, as `ContestResponse::timeline`:
+    /// a list shows `ends_at`, never `end_time`, so a paused contest reads
+    /// its moved end.
+    pub timeline: ContestTimeline,
     /// Set while the plugin that provides the contest's type cannot serve it:
     /// submissions are refused and its results are unavailable.
     pub plugin_outage: Option<crate::visibility::PluginOutage>,
