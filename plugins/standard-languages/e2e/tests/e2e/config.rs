@@ -27,10 +27,16 @@ async fn a_contest_problem_form_inherits_what_the_plugin_reads() {
     let res = app
         .put_with_token(
             &format!("/api/v1/problems/{problem_id}/config/standard-languages/compilation"),
-            &json!({ "config": { "cpp": { "flags": ["-O3"] } }, "enabled": false }),
+            &json!({ "config": { "cpp": { "flags": ["-O3"] } } }),
             &admin,
         )
         .await;
+    app.set_enablement(
+        &format!("/api/v1/problems/{problem_id}/config/standard-languages/compilation"),
+        Some(false),
+        &admin,
+    )
+    .await;
     assert_eq!(res.status, 200, "{}", res.text);
 
     let res = app

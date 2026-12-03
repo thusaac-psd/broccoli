@@ -22,10 +22,12 @@ pub struct CreateClarificationRequest {
 pub struct ClarificationReplyResponse {
     #[schema(example = 1)]
     pub id: i32,
+    /// Null when the reply is the asker's own and the viewer may not see who
+    /// asked (see `ClarificationResponse::author_id`).
     #[schema(example = 42)]
-    pub author_id: i32,
+    pub author_id: Option<i32>,
     #[schema(example = "admin")]
-    pub author_name: String,
+    pub author_name: Option<String>,
     pub content: String,
     #[schema(example = true)]
     pub is_public: bool,
@@ -38,10 +40,13 @@ pub struct ClarificationResponse {
     pub id: i32,
     #[schema(example = 1)]
     pub contest_id: i32,
+    /// Null on a question shown to a contestant who did not ask it: a
+    /// question answered for everyone does not say who asked it. The asker
+    /// and contest staff always see it.
     #[schema(example = 101)]
-    pub author_id: i32,
+    pub author_id: Option<i32>,
     #[schema(example = "alice")]
-    pub author_name: String,
+    pub author_name: Option<String>,
     pub content: String,
     #[schema(example = "question")]
     pub clarification_type: String,
@@ -54,6 +59,8 @@ pub struct ClarificationResponse {
 
     pub resolved: bool,
     pub resolved_at: Option<DateTime<Utc>>,
+    /// Null as well when the asker resolved the question and the viewer may
+    /// not see who asked.
     pub resolved_by: Option<i32>,
     pub resolved_by_name: Option<String>,
 

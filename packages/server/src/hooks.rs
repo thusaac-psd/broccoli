@@ -10,7 +10,7 @@ use plugin_core::error::PluginError;
 use plugin_core::executor::CallOptions;
 use plugin_core::hook::{HookMode, HookScope, PLUGIN_RUNTIME_ERROR_CODE, PluginHook};
 use plugin_core::traits::PluginManager;
-use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter};
+use sea_orm::{ConnectionTrait, EntityTrait};
 use tokio::sync::RwLock;
 
 /// How long one dispatch holds a background event before the re-scan may
@@ -423,9 +423,7 @@ impl Drop for EventClaim {
     }
 }
 
-use crate::entity::plugin_config;
 use crate::error::{AppError, PluginFailure};
-use crate::host_funcs::config::{extract_plugin_id, strip_namespace_prefix};
 use crate::services::plugin_output::PluginRefusal;
 use plugin_core::manifest::ConfigScope;
 
@@ -607,32 +605,21 @@ pub fn shared_registry_for(
 
 pub type ResourceEnablements = HashMap<String, i32>;
 
-/// One stored config row of a plugin that applies to a resource, as the
-/// enablement reads it.
+/// One scope's record of whether a plugin runs, as it applies to a resource.
 #[derive(Debug, Clone)]
-struct EnablementRow {
+struct EnablementRecord {
     plugin_id: String,
-    namespace: String,
     scope: ConfigScope,
-    enabled: Option<bool>,
-    position: i32,
+    enabled: bool,
 }
 
-impl EnablementRow {
-    fn of(row: plugin_config::Model) -> Option<Self> {
-        let scope = ConfigScope::parse(&row.scope)?;
-        let plugin_id = match scope {
-            ConfigScope::Plugin => row.ref_id,
-            _ => extract_plugin_id(&row.namespace).to_string(),
-        };
-        Some(Self {
-            plugin_id,
-            namespace: strip_namespace_prefix(&row.namespace).to_string(),
-            scope,
-            enabled: row.enabled,
-            position: row.position,
-        })
-    }
+/// Where one stored config of a plugin that applies to a resource sorts the
+/// plugin's hooks.
+#[derive(Debug, Clone)]
+struct PositionRow {
+    plugin_id: String,
+    scope: ConfigScope,
+    position: i32,
 }
 
 /// The cascade's scopes, most specific first: the order
@@ -651,33 +638,33 @@ fn specificity(scope: ConfigScope) -> usize {
         .unwrap_or(SCOPES.len())
 }
 
-/// Merge the plugin_config rows that apply to one resource (scopes ×
-/// namespaces per plugin) into a single enablement + position per plugin,
-/// ORDER-INDEPENDENTLY (the source query has no `ORDER BY`).
+/// Merge the enablement records and the config rows that apply to one
+/// resource into the position of each plugin that runs for it,
+/// ORDER-INDEPENDENTLY (the source queries have no `ORDER BY`).
 ///
-/// * enabled — each of the plugin's namespaces is on or off by the one rule
-///   the plugin's own config reads use
-///   ([`broccoli_server_sdk::types::decides_enabled`]): the most specific scope
-///   whose row says decides, the plugin-wide row last. The plugin runs for
-///   the resource when any of its namespaces is on.
-/// * position — from the most specific scope present (contest_problem >
-///   contest > problem > plugin); ties across a plugin's namespaces take the
-///   smallest position.
-fn merge_resource_enablements<I>(rows: I) -> ResourceEnablements
-where
-    I: IntoIterator<Item = EnablementRow>,
-{
-    let mut enabled: HashMap<(String, String), [Option<bool>; 4]> = HashMap::new();
+/// * runs — by the one rule the plugin's own config reads use
+///   ([`broccoli_server_sdk::types::decides_enabled`]): the most specific
+///   scope with a record decides, the plugin-wide record last.
+/// * position — from the plugin's config at the most specific scope that
+///   stores one (contest_problem > contest > problem > plugin), the smallest
+///   across its namespaces there; 0 for a plugin that stores no config here.
+fn merge_resource_enablements(
+    records: impl IntoIterator<Item = EnablementRecord>,
+    rows: impl IntoIterator<Item = PositionRow>,
+) -> ResourceEnablements {
+    let mut enabled: HashMap<String, [Option<bool>; 4]> = HashMap::new();
+    for record in records {
+        if let Some(slot) = enabled
+            .entry(record.plugin_id)
+            .or_default()
+            .get_mut(specificity(record.scope))
+        {
+            *slot = Some(record.enabled);
+        }
+    }
     let mut position: HashMap<String, (usize, i32)> = HashMap::new();
     for row in rows {
         let at = specificity(row.scope);
-        if let Some(slot) = enabled
-            .entry((row.plugin_id.clone(), row.namespace))
-            .or_default()
-            .get_mut(at)
-        {
-            *slot = row.enabled;
-        }
         position
             .entry(row.plugin_id)
             .and_modify(|(best, pos)| match at.cmp(best) {
@@ -687,15 +674,13 @@ where
             })
             .or_insert((at, row.position));
     }
-    let on: std::collections::HashSet<String> = enabled
+    enabled
         .into_iter()
         .filter(|(_, scopes)| broccoli_server_sdk::types::decides_enabled(*scopes) == Some(true))
-        .map(|((plugin_id, _), _)| plugin_id)
-        .collect();
-    position
-        .into_iter()
-        .filter(|(plugin_id, _)| on.contains(plugin_id))
-        .map(|(plugin_id, (_, pos))| (plugin_id, pos))
+        .map(|(plugin_id, _)| {
+            let pos = position.get(&plugin_id).map_or(0, |(_, pos)| *pos);
+            (plugin_id, pos)
+        })
         .collect()
 }
 
@@ -760,43 +745,73 @@ async fn fetch_resource_enablements<C: ConnectionTrait>(
     contest_id: Option<i32>,
     db: &C,
 ) -> Result<ResourceEnablements, AppError> {
-    use sea_orm::sea_query::Condition;
+    use crate::models::plugin_config::config_key;
 
-    let problem_ref = crate::models::plugin_config::config_key::problem(problem_id);
-
-    let mut condition = Condition::any().add(
-        Condition::all()
-            .add(plugin_config::Column::Scope.eq("problem"))
-            .add(plugin_config::Column::RefId.eq(&problem_ref)),
-    );
-
+    // The scopes that apply to the resource, the plugin-wide one last: it
+    // decides a plugin no narrower scope decides.
+    let mut scopes = vec![(ConfigScope::Problem, config_key::problem(problem_id))];
     if let Some(cid) = contest_id {
-        let contest_ref = crate::models::plugin_config::config_key::contest(cid);
-        let cp_ref = crate::models::plugin_config::config_key::contest_problem(cid, problem_id);
-
-        condition = condition
-            .add(
-                Condition::all()
-                    .add(plugin_config::Column::Scope.eq("contest"))
-                    .add(plugin_config::Column::RefId.eq(&contest_ref)),
-            )
-            .add(
-                Condition::all()
-                    .add(plugin_config::Column::Scope.eq("contest_problem"))
-                    .add(plugin_config::Column::RefId.eq(&cp_ref)),
-            );
+        scopes.push((ConfigScope::Contest, config_key::contest(cid)));
+        scopes.push((
+            ConfigScope::ContestProblem,
+            config_key::contest_problem(cid, problem_id),
+        ));
+    }
+    // One round trip on the submission path: the records that apply, and the
+    // position of each config that applies, without the configs themselves.
+    let mut values: Vec<sea_orm::Value> = Vec::with_capacity(scopes.len() * 2);
+    let pairs = scopes
+        .iter()
+        .map(|(scope, ref_id)| {
+            values.push(scope.as_str().into());
+            values.push(ref_id.clone().into());
+            format!("(${}, ${})", values.len() - 1, values.len())
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    let applies = format!("scope = 'plugin' OR (scope, ref_id) IN ({pairs})");
+    let rows = db
+        .query_all_raw(sea_orm::Statement::from_sql_and_values(
+            sea_orm::DbBackend::Postgres,
+            format!(
+                "SELECT scope, plugin_id, enabled, NULL::integer AS position \
+                   FROM plugin_enablement WHERE {applies} \
+                 UNION ALL \
+                 SELECT scope, \
+                        CASE WHEN scope = 'plugin' THEN ref_id \
+                             ELSE split_part(namespace, ':', 1) END, \
+                        NULL::boolean, position \
+                   FROM plugin_config WHERE {applies}"
+            ),
+            values,
+        ))
+        .await?;
+    let mut records = Vec::new();
+    let mut positions = Vec::new();
+    for row in &rows {
+        let Some(scope) = ConfigScope::parse(&row.try_get::<String>("", "scope")?) else {
+            continue;
+        };
+        let plugin_id: String = row.try_get("", "plugin_id")?;
+        match (
+            row.try_get::<Option<bool>>("", "enabled")?,
+            row.try_get::<Option<i32>>("", "position")?,
+        ) {
+            (Some(enabled), _) => records.push(EnablementRecord {
+                plugin_id,
+                scope,
+                enabled,
+            }),
+            (None, Some(position)) => positions.push(PositionRow {
+                plugin_id,
+                scope,
+                position,
+            }),
+            (None, None) => {}
+        }
     }
 
-    // The plugin-wide rows decide a namespace no narrower row decides.
-    condition = condition.add(plugin_config::Column::Scope.eq(ConfigScope::Plugin.as_str()));
-    let rows = plugin_config::Entity::find()
-        .filter(condition)
-        .all(db)
-        .await?;
-
-    Ok(merge_resource_enablements(
-        rows.into_iter().filter_map(EnablementRow::of),
-    ))
+    Ok(merge_resource_enablements(records, positions))
 }
 
 #[derive(Debug)]
@@ -2740,30 +2755,42 @@ mod tests {
         );
     }
 
+    fn record(scope: ConfigScope, enabled: bool) -> EnablementRecord {
+        EnablementRecord {
+            plugin_id: "gamma".to_string(),
+            scope,
+            enabled,
+        }
+    }
+
+    fn placed(scope: ConfigScope, position: i32) -> PositionRow {
+        PositionRow {
+            plugin_id: "gamma".to_string(),
+            scope,
+            position,
+        }
+    }
+
     #[test]
-    fn merge_resource_enablements_inherits_enabled_regardless_of_row_order() {
-        // A plugin enabled at `problem` scope, plus a more specific
-        // `contest_problem` row that sets only position (enabled = NULL). The
-        // inherited `true` must survive whichever order the rows arrive in, and
-        // the position must come from the more specific scope.
-        let problem_row = EnablementRow {
-            plugin_id: "gamma".to_string(),
-            namespace: "main".to_string(),
-            scope: ConfigScope::Problem,
-            enabled: Some(true),
-            position: 5,
-        };
-        let cp_row = EnablementRow {
-            plugin_id: "gamma".to_string(),
-            namespace: "main".to_string(),
-            scope: ConfigScope::ContestProblem,
-            enabled: None,
-            position: 10,
-        };
-
-        let forward = merge_resource_enablements([problem_row.clone(), cp_row.clone()]);
-        let reverse = merge_resource_enablements([cp_row, problem_row]);
-
+    fn merge_resource_enablements_takes_position_from_the_most_specific_config() {
+        // Switched on at `problem` scope, with configs at `problem` and at
+        // the more specific `contest_problem`: whichever order they arrive
+        // in, the position comes from the more specific scope.
+        let records = [record(ConfigScope::Problem, true)];
+        let forward = merge_resource_enablements(
+            records.clone(),
+            [
+                placed(ConfigScope::Problem, 5),
+                placed(ConfigScope::ContestProblem, 10),
+            ],
+        );
+        let reverse = merge_resource_enablements(
+            records,
+            [
+                placed(ConfigScope::ContestProblem, 10),
+                placed(ConfigScope::Problem, 5),
+            ],
+        );
         assert_eq!(forward, reverse);
         assert_eq!(forward.get("gamma"), Some(&10));
     }
@@ -2772,76 +2799,51 @@ mod tests {
     fn merge_resource_enablements_specific_disable_overrides_inherited_enable() {
         // An explicit `false` at the more specific scope must win over an
         // inherited `true`, in either arrival order.
-        let problem_row = EnablementRow {
-            plugin_id: "gamma".to_string(),
-            namespace: "main".to_string(),
-            scope: ConfigScope::Problem,
-            enabled: Some(true),
-            position: 5,
-        };
-        let cp_row = EnablementRow {
-            plugin_id: "gamma".to_string(),
-            namespace: "main".to_string(),
-            scope: ConfigScope::ContestProblem,
-            enabled: Some(false),
-            position: 10,
-        };
-
-        let forward = merge_resource_enablements([problem_row.clone(), cp_row.clone()]);
-        let reverse = merge_resource_enablements([cp_row, problem_row]);
-
+        let on = record(ConfigScope::Problem, true);
+        let off = record(ConfigScope::ContestProblem, false);
+        let forward = merge_resource_enablements([on.clone(), off.clone()], []);
+        let reverse = merge_resource_enablements([off, on], []);
         assert_eq!(forward, reverse);
         assert!(!forward.contains_key("gamma"));
     }
 
+    /// A plugin switched on where it stores no config runs, sorted at 0;
+    /// one that stores configs sorts at the smallest position of the scope.
     #[test]
-    fn merge_resource_enablements_true_wins_within_a_scope() {
-        // Two namespaces of the same plugin at the same scope: the plugin runs
-        // when either namespace is on, and position is the min across the
-        // scope's namespaces.
-        let a = EnablementRow {
-            plugin_id: "gamma".to_string(),
-            namespace: "a".to_string(),
-            scope: ConfigScope::Problem,
-            enabled: Some(false),
-            position: 3,
-        };
-        let b = EnablementRow {
-            plugin_id: "gamma".to_string(),
-            namespace: "b".to_string(),
-            scope: ConfigScope::Problem,
-            enabled: Some(true),
-            position: 7,
-        };
-
-        let forward = merge_resource_enablements([a.clone(), b.clone()]);
-        let reverse = merge_resource_enablements([b, a]);
-
-        assert_eq!(forward, reverse);
-        assert_eq!(forward.get("gamma"), Some(&3));
+    fn merge_resource_enablements_needs_no_config_to_run() {
+        let bare = merge_resource_enablements([record(ConfigScope::Contest, true)], []);
+        assert_eq!(bare.get("gamma"), Some(&0));
+        let configured = merge_resource_enablements(
+            [record(ConfigScope::Contest, true)],
+            [
+                placed(ConfigScope::Contest, 7),
+                placed(ConfigScope::Contest, 3),
+            ],
+        );
+        assert_eq!(configured.get("gamma"), Some(&3));
     }
 
-    /// The plugin-wide row decides a namespace no narrower row decides, as
-    /// it does for the plugin's own config reads, and a narrower row that
-    /// says decides over it.
+    /// A config never switches its plugin on: only an enablement record does.
     #[test]
-    fn merge_resource_enablements_reads_the_plugin_wide_row_last() {
-        let row = |scope, enabled| EnablementRow {
-            plugin_id: "gamma".to_string(),
-            namespace: "main".to_string(),
-            scope,
-            enabled,
-            position: 0,
-        };
-        let on = merge_resource_enablements([
-            row(ConfigScope::Plugin, Some(true)),
-            row(ConfigScope::Problem, None),
-        ]);
+    fn merge_resource_enablements_runs_nothing_a_config_alone_names() {
+        let none = merge_resource_enablements([], [placed(ConfigScope::Problem, 1)]);
+        assert!(none.is_empty(), "{none:?}");
+    }
+
+    /// The plugin-wide record decides a plugin no narrower record decides,
+    /// as it does for the plugin's own config reads, and a narrower record
+    /// decides over it.
+    #[test]
+    fn merge_resource_enablements_reads_the_plugin_wide_record_last() {
+        let on = merge_resource_enablements([record(ConfigScope::Plugin, true)], []);
         assert!(on.contains_key("gamma"));
-        let off = merge_resource_enablements([
-            row(ConfigScope::Plugin, Some(true)),
-            row(ConfigScope::Contest, Some(false)),
-        ]);
+        let off = merge_resource_enablements(
+            [
+                record(ConfigScope::Plugin, true),
+                record(ConfigScope::Contest, false),
+            ],
+            [],
+        );
         assert!(!off.contains_key("gamma"));
     }
 

@@ -341,7 +341,7 @@ fn file_name(contests: &[Contest], now: chrono::DateTime<chrono::Utc>) -> String
 /// The part of `README.txt` that is the same in every archive.
 const README_LAYOUT: &str = r#"
 contests/<contest>/
-  contest.json            settings, configs and problems
+  contest.json            settings, plugins on or off, configs and problems
   participants.csv        the roster
   problems.csv            label, title and folder of each problem
   submissions.csv         every submission, as last judged
@@ -532,6 +532,33 @@ async fn blob(
         }
         Err(e) => Err(e).with_context(|| format!("read {path} from storage")),
     }
+}
+
+/// Which plugins one `scope` switches on or off at each of `ref_ids`, as
+/// `(ref_id, plugin_id, enabled)`; a plugin with no record there is left
+/// to the scope above.
+async fn enablement(
+    tx: &mut Transaction<'_, Postgres>,
+    scope: &str,
+    ref_ids: &[String],
+) -> anyhow::Result<Vec<(String, String, bool)>> {
+    let rows = sqlx::query(
+        "SELECT ref_id, plugin_id, enabled FROM plugin_enablement \
+         WHERE scope = $1 AND ref_id = ANY($2) ORDER BY ref_id, plugin_id",
+    )
+    .bind(scope)
+    .bind(ref_ids)
+    .fetch_all(&mut **tx)
+    .await?;
+    rows.iter()
+        .map(|row| {
+            Ok((
+                row.try_get("ref_id")?,
+                row.try_get("plugin_id")?,
+                row.try_get("enabled")?,
+            ))
+        })
+        .collect()
 }
 
 /// The configs of one `scope` and `ref_id` pattern, secrets withheld, by
@@ -759,8 +786,14 @@ async fn read_problem(
         }));
     }
 
+    let plugins: Map<String, Value> = enablement(tx, "problem", &[problem.id.to_string()])
+        .await?
+        .into_iter()
+        .map(|(_, plugin, enabled)| (plugin, Value::Bool(enabled)))
+        .collect();
     record.insert("statement".into(), "statement.md".into());
     record.insert("configs".into(), Value::Object(config_map));
+    record.insert("plugins".into(), Value::Object(plugins));
     record.insert("checker".into(), json!(checker));
     record.insert("tests".into(), Value::Array(tests));
     record.insert("attachments".into(), Value::Array(attachments));
@@ -949,6 +982,24 @@ async fn write_contest(
             .entry(label)
             .or_default()
             .insert(namespace, config);
+    }
+
+    let contest_plugins: Map<String, Value> = enablement(tx, "contest", &[id.to_string()])
+        .await?
+        .into_iter()
+        .map(|(_, plugin, enabled)| (plugin, Value::Bool(enabled)))
+        .collect();
+    let mut problem_plugins: BTreeMap<String, Map<String, Value>> = BTreeMap::new();
+    for (ref_id, plugin, enabled) in enablement(tx, "contest_problem", &problem_refs).await? {
+        let label = ref_id
+            .split_once(':')
+            .and_then(|(_, p)| p.parse::<i32>().ok())
+            .and_then(|p| labels.get(&p).cloned())
+            .unwrap_or(ref_id);
+        problem_plugins
+            .entry(label)
+            .or_default()
+            .insert(plugin, Value::Bool(enabled));
     }
 
     // The roster.
@@ -1204,6 +1255,8 @@ async fn write_contest(
     };
     record.insert("configs".into(), Value::Object(contest_configs));
     record.insert("problem_configs".into(), json!(problem_configs));
+    record.insert("plugins".into(), Value::Object(contest_plugins));
+    record.insert("problem_plugins".into(), json!(problem_plugins));
     record.insert("problems".into(), Value::Array(problem_list));
     record.insert(
         "counts".into(),

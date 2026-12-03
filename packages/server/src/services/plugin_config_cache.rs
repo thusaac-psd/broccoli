@@ -1,9 +1,10 @@
-//! Per-server cache of `plugin_config` point reads (the `config:read` host
-//! function and the evaluator's checker config), kept correct across replicas
-//! by a database-side change counter.
+//! Per-server cache of plugin config point reads (the `config:read` host
+//! function): a `plugin_config` row with whether its plugin runs at that
+//! scope (its `plugin_enablement` record), kept correct across replicas by a
+//! database-side change counter.
 //!
 //! The counter is the sequence `plugin_config_epoch`. A deferred constraint
-//! trigger on `plugin_config` advances it once per changed row as the writing
+//! trigger on each of the two tables advances it once per changed row as the writing
 //! transaction commits, and announces [`CHANGED`] on the claim channel. A
 //! sequence takes no row lock, so concurrent config writers never serialise or
 //! deadlock on it, and a statement that changes no rows fires no trigger.
@@ -43,8 +44,17 @@ pub const EPOCH_SEQUENCE: &str = "plugin_config_epoch";
 
 type Key = (String, String, String);
 
-/// One cached read: the generation it was read in and the row, if any.
-type Entry = (u64, Option<Arc<plugin_config::Model>>);
+/// One point read: the stored row, if any, and whether the row's plugin runs
+/// at its scope (`None` when the scope has no record and leaves it to the
+/// next scope up).
+#[derive(Debug, Clone, Default)]
+pub struct ConfigRead {
+    pub row: Option<Arc<plugin_config::Model>>,
+    pub enabled: Option<bool>,
+}
+
+/// One cached read: the generation it was read in and what it read.
+type Entry = (u64, ConfigRead);
 
 /// See the module docs. Cheap to clone; clones share entries.
 #[derive(Clone)]
@@ -128,15 +138,17 @@ impl PluginConfigCache {
             .remove(&(scope.to_owned(), ref_id.to_owned(), namespace.to_owned()));
     }
 
-    /// The `plugin_config` row for this key, from the cache while it is
-    /// current, else in one statement from `db`.
+    /// The `plugin_config` row for this key and the enablement of
+    /// `plugin_id` (the plugin the namespace belongs to) at its scope, from
+    /// the cache while it is current, else in one statement from `db`.
     pub async fn get<C: ConnectionTrait>(
         &self,
         db: &C,
         scope: &str,
         ref_id: &str,
+        plugin_id: &str,
         namespace: &str,
-    ) -> Result<Option<Arc<plugin_config::Model>>, DbErr> {
+    ) -> Result<ConfigRead, DbErr> {
         let key = (scope.to_owned(), ref_id.to_owned(), namespace.to_owned());
         let generation = self.inner.generation.load(Ordering::Acquire);
         if !self.inner.bypass
@@ -146,28 +158,37 @@ impl PluginConfigCache {
             return Ok(entry.1.clone());
         }
 
-        let json: Option<serde_json::Value> = db
+        let found = db
             .query_one_raw(Statement::from_sql_and_values(
                 DbBackend::Postgres,
-                "SELECT to_jsonb(c) AS row FROM plugin_config c \
-                 WHERE c.scope = $1 AND c.ref_id = $2 AND c.namespace = $3",
-                [scope.into(), ref_id.into(), namespace.into()],
+                "SELECT (SELECT to_jsonb(c) FROM plugin_config c \
+                         WHERE c.scope = $1 AND c.ref_id = $2 AND c.namespace = $3) AS row, \
+                        (SELECT e.enabled FROM plugin_enablement e \
+                         WHERE e.scope = $1 AND e.ref_id = $2 AND e.plugin_id = $4) AS enabled",
+                [
+                    scope.into(),
+                    ref_id.into(),
+                    namespace.into(),
+                    plugin_id.into(),
+                ],
             ))
             .await?
-            .map(|row| row.try_get("", "row"))
-            .transpose()?;
-        let model = json
+            .ok_or_else(|| DbErr::Custom("a config read returned no row".into()))?;
+        let json: Option<serde_json::Value> = found.try_get("", "row")?;
+        let enabled: Option<bool> = found.try_get("", "enabled")?;
+        let row = json
             .map(serde_json::from_value::<plugin_config::Model>)
             .transpose()
             .map_err(|e| DbErr::Custom(format!("malformed plugin_config row: {e}")))?
             .map(Arc::new);
+        let read = ConfigRead { row, enabled };
 
         if !self.inner.bypass {
             // Tagged with the generation the read started in: a clear that
             // raced the read makes it miss from then on.
-            self.inner.entries.insert(key, (generation, model.clone()));
+            self.inner.entries.insert(key, (generation, read.clone()));
         }
-        Ok(model)
+        Ok(read)
     }
 }
 
@@ -184,14 +205,21 @@ pub(crate) mod expected {
 
     const FUNCTION: &str = "broccoli_plugin_config_changed";
 
+    /// The tables a cached read reads, each with the name of the triggers
+    /// that count its changes (trigger names are unique database-wide).
+    const TABLES: [(&str, &str); 2] = [
+        ("plugin_config", FUNCTION),
+        ("plugin_enablement", "broccoli_plugin_enablement_changed"),
+    ];
+
     /// Creates the change counter and its triggers.
     ///
     /// The row trigger is a deferred constraint trigger, so the counter advances
     /// as the writing transaction commits rather than when it first writes: a
     /// reader can only see it advance once the change is about to be visible.
     /// `TRUNCATE` fires no row trigger, so a statement trigger covers it. Only
-    /// the host writes `plugin_config`; plugins have no privilege on it or on the
-    /// counter.
+    /// the host writes `plugin_config` and `plugin_enablement`; plugins have no
+    /// privilege on them or on the counter.
     pub async fn install<C: ConnectionTrait>(db: &C) -> Result<(), DbErr> {
         let channel = crate::services::judging::CLAIM_CHANNEL;
         db.execute_unprepared(&format!(
@@ -208,23 +236,26 @@ pub(crate) mod expected {
              END $$"
         ))
         .await?;
-        for (name, ddl) in [
-            (
-                FUNCTION.to_string(),
-                format!(
-                    "CREATE CONSTRAINT TRIGGER {FUNCTION} AFTER INSERT OR UPDATE OR DELETE \
-                     ON plugin_config DEFERRABLE INITIALLY DEFERRED \
-                     FOR EACH ROW EXECUTE FUNCTION {FUNCTION}()"
+        let triggers = TABLES.into_iter().flat_map(|(table, trigger)| {
+            [
+                (
+                    trigger.to_string(),
+                    format!(
+                        "CREATE CONSTRAINT TRIGGER {trigger} AFTER INSERT OR UPDATE OR DELETE \
+                         ON {table} DEFERRABLE INITIALLY DEFERRED \
+                         FOR EACH ROW EXECUTE FUNCTION {FUNCTION}()"
+                    ),
                 ),
-            ),
-            (
-                format!("{FUNCTION}_truncate"),
-                format!(
-                    "CREATE TRIGGER {FUNCTION}_truncate AFTER TRUNCATE ON plugin_config \
-                     FOR EACH STATEMENT EXECUTE FUNCTION {FUNCTION}()"
+                (
+                    format!("{trigger}_truncate"),
+                    format!(
+                        "CREATE TRIGGER {trigger}_truncate AFTER TRUNCATE ON {table} \
+                         FOR EACH STATEMENT EXECUTE FUNCTION {FUNCTION}()"
+                    ),
                 ),
-            ),
-        ] {
+            ]
+        });
+        for (name, ddl) in triggers {
             let exists = db
                 .query_one_raw(Statement::from_sql_and_values(
                     DbBackend::Postgres,
@@ -249,7 +280,7 @@ mod tests {
         let generation = cache.inner.generation.load(Ordering::Acquire);
         cache.inner.entries.insert(
             ("plugin".into(), "p".into(), "ns".into()),
-            (generation, None),
+            (generation, ConfigRead::default()),
         );
     }
 

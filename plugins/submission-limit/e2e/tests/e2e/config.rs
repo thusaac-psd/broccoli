@@ -14,18 +14,20 @@ async fn list_config_shows_all_namespaces() {
     let cd_path = format!("/api/v1/problems/{problem_id}/config/cooldown/cooldown");
     app.put_with_token(
         &cd_path,
-        &json!({ "config": { "cooldown_seconds": 45 }, "enabled": true }),
+        &json!({ "config": { "cooldown_seconds": 45 } }),
         &admin,
     )
     .await;
+    app.set_enablement(&cd_path, Some(true), &admin).await;
 
     let sl_path = format!("/api/v1/problems/{problem_id}/config/submission-limit/limits");
     app.put_with_token(
         &sl_path,
-        &json!({ "config": { "max_submissions": 10 }, "enabled": true }),
+        &json!({ "config": { "max_submissions": 10 } }),
         &admin,
     )
     .await;
+    app.set_enablement(&sl_path, Some(true), &admin).await;
 
     let list_path = format!("/api/v1/problems/{problem_id}/config");
     let list_res = app.get_with_token(&list_path, &admin).await;

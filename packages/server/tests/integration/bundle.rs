@@ -637,6 +637,103 @@ async fn replacing_problems_removes_the_configs_of_the_replaced_ones() {
     );
 }
 
+/// Whether a plugin runs for a problem is the problem's own setting, so its
+/// bundle carries it as it carries the problem's configs, and replacing the
+/// problem replaces it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_bundle_carries_whether_each_plugin_runs_for_its_problems() {
+    let source = TestApp::spawn().await;
+    let problem = seed_problem_with_configs(&source, "source").await;
+    exec(
+        &source,
+        &format!(
+            "INSERT INTO plugin_enablement (scope, ref_id, plugin_id, enabled) VALUES \
+             ('problem', '{problem}', 'server-plugin', FALSE), \
+             ('plugin', 'server-plugin', 'server-plugin', TRUE)"
+        ),
+    )
+    .await;
+    let archive = export(
+        &source,
+        ExportOptions {
+            selection: Selection::Problems(vec![problem]),
+            with_secrets: false,
+        },
+    )
+    .await
+    .expect("export");
+
+    let target = TestApp::spawn().await;
+    let admin = target
+        .create_user_with_role("bundle_enable_admin", "pass1234", "admin")
+        .await;
+    let old = target.create_problem(&admin, "Old").await;
+    exec(
+        &target,
+        &format!(
+            "INSERT INTO plugin_enablement (scope, ref_id, plugin_id, enabled) VALUES \
+             ('problem', '{old}', 'gone-plugin', TRUE)"
+        ),
+    )
+    .await;
+    import(
+        &target,
+        &archive,
+        ImportOptions {
+            replace_problems: true,
+            wipe_dependents: true,
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("import");
+    assert_eq!(
+        text(
+            &target,
+            "SELECT coalesce(string_agg(scope || '/' || ref_id || '/' || plugin_id || '/' || enabled, \
+             ',' ORDER BY scope), '') AS v FROM plugin_enablement"
+        )
+        .await,
+        format!("problem/{problem}/server-plugin/false"),
+        "the problem's own record comes along, never the plugin-wide one, and the \
+         replaced problem's goes"
+    );
+}
+
+/// A bundle from before whether a plugin runs was a record of its own
+/// carries it on each config row; the import brings it up to the record,
+/// on where any of a plugin's configs at a scope was switched on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_older_bundles_config_toggles_import_as_enablement_records() {
+    let source = TestApp::spawn().await;
+    let problem = seed_problem_with_configs(&source, "source").await;
+    let archive = export(
+        &source,
+        ExportOptions {
+            selection: Selection::Problems(vec![problem]),
+            with_secrets: false,
+        },
+    )
+    .await
+    .expect("export");
+    // Every row of the older bundle's config table says switched on.
+    let archive = with_columns(&archive, "plugin_config", &[("enabled", "t")]);
+
+    let target = TestApp::spawn().await;
+    import(&target, &archive, ImportOptions::default())
+        .await
+        .expect("import");
+    assert_eq!(
+        text(
+            &target,
+            "SELECT coalesce(string_agg(scope || '/' || ref_id || '/' || plugin_id || '/' || enabled, \
+             ','), '') AS v FROM plugin_enablement"
+        )
+        .await,
+        format!("problem/{problem}/server-plugin/true"),
+    );
+}
+
 /// Whether a problem's configs have issues is a fact about the target's
 /// plugins, so a bundle does not carry the flag. An imported problem's issues
 /// are unknown until a server of the target decides them, and unknown reads
@@ -812,6 +909,12 @@ async fn an_import_restores_no_derived_column_a_bundle_carries() {
 /// `archive` with `columns` added to every row of its `problem` table, each
 /// holding its value, as a bundle that carried them would.
 fn with_problem_columns(archive: &[u8], columns: &[(&str, &str)]) -> Vec<u8> {
+    with_columns(archive, "problem", columns)
+}
+
+/// `archive` with `columns` added to every row of its `table`, each holding
+/// its value, as a bundle that carried them would.
+fn with_columns(archive: &[u8], table: &str, columns: &[(&str, &str)]) -> Vec<u8> {
     use std::io::{Read, Write};
 
     let mut entries = Vec::new();
@@ -827,16 +930,15 @@ fn with_problem_columns(archive: &[u8], columns: &[(&str, &str)]) -> Vec<u8> {
         if path == "manifest.json" {
             let mut manifest: server::bundle::Manifest =
                 serde_json::from_slice(data).expect("manifest");
-            let problem = manifest
+            let rows = manifest
                 .tables
                 .iter_mut()
-                .find(|t| t.name == "problem")
-                .expect("the problem table");
-            problem
-                .columns
+                .find(|t| t.name == table)
+                .unwrap_or_else(|| panic!("the {table} table"));
+            rows.columns
                 .extend(columns.iter().map(|(name, _)| name.to_string()));
             *data = serde_json::to_vec(&manifest).expect("manifest");
-        } else if path == "db/problem.copy" {
+        } else if *path == format!("db/{table}.copy") {
             let values: String = columns
                 .iter()
                 .map(|(_, value)| format!("\t{value}"))
