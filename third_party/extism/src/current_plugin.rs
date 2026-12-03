@@ -26,20 +26,11 @@ unsafe impl Send for CurrentPlugin {}
 pub(crate) struct MemoryLimiter {
     bytes_left: usize,
     max_bytes: usize,
-    /// Bytes of linear memory the store holds: every memory's initial size
-    /// plus each growth. Linear memory never shrinks and every memory lives
-    /// as long as the store, so this only rises until the store is replaced
-    /// with a fresh `CurrentPlugin`. `reset` leaves it alone.
-    held_bytes: usize,
 }
 
 impl MemoryLimiter {
     pub(crate) fn reset(&mut self) {
         self.bytes_left = self.max_bytes;
-    }
-
-    pub(crate) fn held_bytes(&self) -> usize {
-        self.held_bytes
     }
 }
 
@@ -62,7 +53,6 @@ impl wasmtime::ResourceLimiter for MemoryLimiter {
         }
 
         self.bytes_left -= d;
-        self.held_bytes += d;
         Ok(true)
     }
 
@@ -386,7 +376,6 @@ impl CurrentPlugin {
             Some(MemoryLimiter {
                 max_bytes: n,
                 bytes_left: n,
-                held_bytes: 0,
             })
         } else {
             None

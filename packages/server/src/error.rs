@@ -152,9 +152,6 @@ pub enum AppError {
     ContestTypeUnavailable(String),
     /// The contest already has a submission, so its contest type is fixed.
     ContestTypeLocked,
-    /// The plugin providing the problem's checker format declares no checker
-    /// source, so the problem `id` has none to set.
-    CheckerSourceUnsupported(i32),
     /// Problem `.0`'s stored submission format does not parse
     /// ([`crate::entity::problem::BrokenSubmissionFormat`]).
     SubmissionFormatBroken(i32),
@@ -478,13 +475,6 @@ impl AppError {
                 simple(
                     HostCode::RateLimited,
                     format!("Rate limit exceeded. Try again in {} seconds", retry_after),
-                ),
-            ),
-            AppError::CheckerSourceUnsupported(id) => (
-                StatusCode::CONFLICT,
-                simple(
-                    HostCode::CheckerSourceUnsupported,
-                    format!("Problem {id}'s checker format takes no checker source"),
                 ),
             ),
             AppError::SubmissionFormatBroken(id) => (

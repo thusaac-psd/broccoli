@@ -471,11 +471,6 @@ impl Plugin {
             )?,
         );
         store.set_epoch_deadline(1);
-        // Installed before `relink` instantiates the kernel, so the memory
-        // limiter counts the kernel's initial memory too.
-        if available_pages.is_some() {
-            store.limiter(|internal| internal.memory_limiter.as_mut().unwrap());
-        }
         // Reactor modules can execute initialization during linking. Use the
         // initialization override when configured, otherwise preserve the
         // existing behavior by falling back to the call fuel limit.
@@ -513,6 +508,11 @@ impl Plugin {
 
         plugin.current_plugin_mut().store = &mut plugin.store;
         plugin.current_plugin_mut().linker = &mut plugin.linker;
+        if available_pages.is_some() {
+            plugin
+                .store
+                .limiter(|internal| internal.memory_limiter.as_mut().unwrap());
+        }
         debug!("{} created", plugin.id);
         Ok(plugin)
     }
@@ -537,12 +537,6 @@ impl Plugin {
                 )?,
             );
             self.store.set_epoch_deadline(1);
-            // Before relinking, as in `new_from_compiled`: the limiter counts
-            // the kernel's initial memory too.
-            if self.store.data().available_pages.is_some() {
-                self.store
-                    .limiter(|internal| internal.memory_limiter.as_mut().unwrap());
-            }
 
             // A new store starts with no fuel. Restore the effective
             // initialization budget before relinking can execute WebAssembly.
@@ -563,6 +557,10 @@ impl Plugin {
             let current_plugin = self.current_plugin_mut();
             current_plugin.store = store;
             current_plugin.linker = linker;
+            if current_plugin.available_pages.is_some() {
+                self.store
+                    .limiter(|internal| internal.memory_limiter.as_mut().unwrap());
+            }
 
             self.instantiations = 0;
             **instance_lock = None;
@@ -1259,18 +1257,6 @@ impl Plugin {
     /// Get a `CancelHandle`, which can be used from another thread to cancel a running plugin
     pub fn cancel_handle(&self) -> CancelHandle {
         self.cancel_handle.clone()
-    }
-
-    /// Bytes of linear memory this plugin's store holds now, every module's
-    /// memories and the kernel's together. Counted by the memory limiter, so
-    /// 0 for a plugin built without a memory maximum
-    /// (`Manifest::with_memory_max`).
-    pub fn memory_bytes(&self) -> u64 {
-        self.store
-            .data()
-            .memory_limiter
-            .as_ref()
-            .map_or(0, |limiter| limiter.held_bytes() as u64)
     }
 
     pub(crate) fn clear_error(&mut self) -> Result<(), Error> {
