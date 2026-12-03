@@ -261,7 +261,7 @@ export interface paths {
     get: operations['getLiveUpdates'];
     /**
      * Turn live updates on or off
-     * @description Requires `system:admin`. Turns live updates on or off for every server at once, with no restart; off on a fresh install. While on, contest pages hear of changes over `GET /contests/{id}/events` and poll only at a slow safety pace; turning them off ends every open stream within seconds, and pages go back to polling.
+     * @description Requires `system:admin`. Turns live updates on or off for every server at once, with no restart; on on a fresh install. While on, contest pages hear of changes over `GET /contests/{id}/events` and poll only at a slow safety pace; turning them off ends every open stream within seconds, and pages go back to polling.
      */
     put: operations['setLiveUpdates'];
     post?: never;
