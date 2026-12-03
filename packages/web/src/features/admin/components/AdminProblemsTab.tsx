@@ -61,9 +61,9 @@ import {
 import { fetchContestProblems } from '@/features/contest/api/fetch-contest-problems';
 import { nextProblemLabel } from '@/features/contest/utils/problem-label';
 import { fetchProblems } from '@/features/problem/api/fetch-problems';
+import { useSelection } from '@/hooks/use-selection';
 import { useTableSearchParams } from '@/hooks/use-table-search-params';
 import { toastUnsettled } from '@/lib/idempotency-feedback';
-import { useSelection } from '@/hooks/use-selection';
 
 const VISIBILITIES = ['all', 'public', 'hidden'] as const;
 type Visibility = (typeof VISIBILITIES)[number];

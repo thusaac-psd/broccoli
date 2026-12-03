@@ -66,6 +66,20 @@ impl PageWindow {
         self.page
     }
 
+    /// This window, or the last page's when it starts past `total` rows, so a
+    /// page number past the end shows the last page.
+    pub fn within(self, total: u64) -> Self {
+        let last = total.div_ceil(self.per_page).max(1);
+        if self.page <= last {
+            return self;
+        }
+        Self {
+            page: last,
+            per_page: self.per_page,
+            offset: (last - 1) * self.per_page,
+        }
+    }
+
     /// Rows per page; use as the SQL `LIMIT`.
     pub fn limit(&self) -> u64 {
         self.per_page
