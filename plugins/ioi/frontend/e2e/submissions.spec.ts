@@ -397,3 +397,37 @@ for (const theme of ['light', 'dark']) {
     ).toEqual([]);
   });
 }
+
+test('a test case chip at full feedback names its verdict, never its raw points', async ({
+  page,
+}) => {
+  await serveTokenAt(page, { tokened: true }, 'full');
+  // Under subtask scoring a case's own weight is often 0: an accepted case
+  // stores 0 points, which must not read as its result.
+  const accepted = {
+    id: 1,
+    test_case_id: 101,
+    verdict: 'Accepted',
+    score: 0,
+    time_used: 37,
+    memory_used: 1024,
+    is_sample: false,
+  };
+  await page.route(/\/api\/v1\/submissions\/9\/judgements\/1(\?|$)/, (route) =>
+    route.fulfill({
+      json: {
+        test_case_results: [accepted],
+        test_case_pagination: {
+          page: 1,
+          per_page: 20,
+          total: 1,
+          total_pages: 1,
+        },
+      },
+    }),
+  );
+  await page.goto('/contests/1/submissions/9');
+  const chip = page.getByText('#1', { exact: true }).locator('..');
+  await expect(chip).toContainText('Accepted');
+  await expect(chip.getByText('0', { exact: true })).toHaveCount(0);
+});
