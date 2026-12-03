@@ -45,6 +45,7 @@ async fn setup_fixture() -> Fixture {
                 code_run_fn: "noop".into(),
                 submission_admission: false,
                 follows_contest_clock: false,
+                pass_fail: false,
             },
         );
 

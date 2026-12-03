@@ -46,25 +46,29 @@
       "contest_type": "alpha-rules",
       "plugin_id": "alpha-rules",
       "submission_fn": "handle_submission",
-      "code_run_fn": "handle_code_run"
+      "code_run_fn": "handle_code_run",
+      "pass_fail": false
     },
     {
       "contest_type": "beta-rules",
       "plugin_id": "beta-rules",
       "submission_fn": "handle_submission",
-      "code_run_fn": "handle_code_run"
+      "code_run_fn": "handle_code_run",
+      "pass_fail": false
     },
     {
       "contest_type": "gamma-rules",
       "plugin_id": "gamma-rules",
       "submission_fn": "handle_submission",
-      "code_run_fn": "handle_code_run"
+      "code_run_fn": "handle_code_run",
+      "pass_fail": false
     },
     {
       "contest_type": "delta-rules",
       "plugin_id": "delta-rules",
       "submission_fn": "handle_submission",
-      "code_run_fn": "handle_code_run"
+      "code_run_fn": "handle_code_run",
+      "pass_fail": false
     }
   ],
   "hooks": [

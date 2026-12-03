@@ -245,6 +245,7 @@ async fn a_contest_of_a_type_that_keeps_its_own_time_does_not_pause() {
                 code_run_fn: "noop".into(),
                 submission_admission: false,
                 follows_contest_clock: false,
+                pass_fail: false,
             },
         );
     let mut row: contest::ActiveModel = contest::Entity::find_by_id(s.contest_id)

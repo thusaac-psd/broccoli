@@ -13,6 +13,7 @@ import { Link, useNavigate } from 'react-router';
 
 import { useCanReviewActivity } from '@/features/integrity/hooks';
 import { useJudgementConfigIssues } from '@/features/submission/hooks/use-judgement-config-issues';
+import { useScoredContestType } from '@/features/submission/hooks/use-scored-contest-type';
 import { useSubmissionDetail } from '@/features/submission/hooks/use-submission-detail';
 import {
   usePreviousLocationKey,
@@ -41,6 +42,7 @@ export function SubmissionDetailView({
   const { t, lookup } = useTranslation();
   const languageName = useLanguageName();
   const canReviewActivity = useCanReviewActivity();
+  const scoredContestType = useScoredContestType();
   const detail = useQueryState(useSubmissionDetail(submissionId));
   const submission = detail.status === 'data' ? detail.data : null;
 
@@ -94,7 +96,12 @@ export function SubmissionDetailView({
     { t, lookup },
   );
   const phase = submissionPhase(submission);
-  const scoreDisplay = getSubmissionScoreDisplay(submission, result?.score, t);
+  const scoreDisplay = getSubmissionScoreDisplay(
+    submission,
+    result?.score,
+    t,
+    scoredContestType(submission.contest_type),
+  );
 
   const problemLink = contestId
     ? `/contests/${contestId}/problems/${submission.problem_id}`
@@ -118,14 +125,15 @@ export function SubmissionDetailView({
               )}
               {verdictLabel}
             </Badge>
-            {scoreDisplay.kind === 'score' ? (
+            {scoreDisplay.kind === 'score' && (
               <span className="ml-auto font-mono text-lg font-bold tabular-nums text-foreground">
-                {scoreDisplay.value}
-                <span className="text-sm font-normal text-muted-foreground ml-1">
+                {scoreDisplay.value}{' '}
+                <span className="text-sm font-normal text-muted-foreground">
                   {t('result.pointsUnit')}
                 </span>
               </span>
-            ) : (
+            )}
+            {scoreDisplay.kind === 'placeholder' && (
               <span className="ml-auto text-sm font-semibold text-muted-foreground">
                 {scoreDisplay.label}
               </span>

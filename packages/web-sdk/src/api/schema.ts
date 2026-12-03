@@ -4557,6 +4557,11 @@ export interface components {
        */
       contest_type: string;
       /**
+       * @description The type judges each submission pass or fail, so a score of it says
+       *     nothing the verdict does not: clients show the verdict alone.
+       */
+      pass_fail: boolean;
+      /**
        * @description Plugin that registered this contest type.
        * @example my-plugin
        */

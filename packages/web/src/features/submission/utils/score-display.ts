@@ -8,7 +8,28 @@ type Translate = I18nContextValue['t'];
 
 export type SubmissionScoreDisplay =
   | { kind: 'score'; value: string }
-  | { kind: 'placeholder'; label: string };
+  | { kind: 'placeholder'; label: string }
+  | { kind: 'none' };
+
+/** What a registered contest type says about its scores. */
+export interface ContestTypeScoring {
+  contest_type: string;
+  pass_fail: boolean;
+}
+
+/**
+ * Whether `contestType` scores its submissions: every type does but one its
+ * plugin registered as pass or fail, and one no plugin registers (yet) is
+ * read as scoring.
+ */
+export function contestTypeScores(
+  handlers: readonly ContestTypeScoring[] | undefined,
+  contestType: string,
+): boolean {
+  return !handlers?.some(
+    (handler) => handler.contest_type === contestType && handler.pass_fail,
+  );
+}
 
 export function formatScoreValue(value: number): string {
   if (!Number.isFinite(value)) return String(value);
@@ -23,13 +44,17 @@ export function formatScoreValue(value: number): string {
 /**
  * A submission's score, or what stands in for it: "in progress" only while
  * it is being judged ({@link submissionPhase}), never while it waits for its
- * contest's plugin or its outcome is withheld.
+ * contest's plugin or its outcome is withheld. A submission of a type that
+ * does not score (`scored` false, {@link contestTypeScores}) shows none: its
+ * verdict says it all.
  */
 export function getSubmissionScoreDisplay(
   outcome: SubmissionOutcome,
   score: number | null | undefined,
   t: Translate,
+  scored = true,
 ): SubmissionScoreDisplay {
+  if (!scored) return { kind: 'none' };
   if (outcome.status === 'Judged' && score != null) {
     return { kind: 'score', value: formatScoreValue(score) };
   }

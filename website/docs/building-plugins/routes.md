@@ -490,3 +490,10 @@ host.registry.register_contest_type_with_options(
 `register_contest_type` declares nothing, so a type registered with it
 cannot be paused.
 
+### A pass-or-fail contest type
+
+A contest type that judges each submission accepted or not, with no points,
+declares `pass_fail: true` in the same options. The host's pages then show its
+submissions' verdicts with no score beside them, since a score of 1 or 0 says
+nothing the verdict does not.
+

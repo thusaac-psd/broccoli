@@ -1215,6 +1215,7 @@ async fn a_plugin_names_only_the_contest_types_it_provides() {
         code_run_fn: "noop".into(),
         submission_admission: false,
         follows_contest_clock: false,
+        pass_fail: false,
     };
     a.state
         .registries

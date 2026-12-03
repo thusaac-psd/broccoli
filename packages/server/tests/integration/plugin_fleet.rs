@@ -329,6 +329,7 @@ async fn a_replica_without_the_contest_type_leaves_queued_work_for_one_that_has_
                 code_run_fn: "noop".into(),
                 submission_admission: false,
                 follows_contest_clock: false,
+                pass_fail: false,
             },
         );
     // A publishes what it can judge (its report row).
@@ -804,6 +805,7 @@ async fn a_type_another_enabled_plugin_provides_is_not_withheld_by_a_disabled_on
                 code_run_fn: "noop".into(),
                 submission_admission: false,
                 follows_contest_clock: false,
+                pass_fail: false,
             },
         );
     plugin_lifecycle::reconcile(&a.state).await.unwrap();
@@ -1029,6 +1031,7 @@ async fn a_dispatch_refused_at_shutdown_leaves_the_submission_for_a_peer() {
                 code_run_fn: "reflect".into(),
                 submission_admission: false,
                 follows_contest_clock: false,
+                pass_fail: false,
             },
         );
     use sea_orm::{ConnectionTrait, DbBackend, Statement};
@@ -1119,6 +1122,7 @@ async fn the_stuck_detector_recovers_work_any_replica_can_run() {
                 code_run_fn: "noop".into(),
                 submission_admission: false,
                 follows_contest_clock: false,
+                pass_fail: false,
             },
         );
     plugin_lifecycle::reconcile(&a.state).await.unwrap();
@@ -1191,6 +1195,7 @@ async fn a_retired_replica_row_stays_retired() {
                 code_run_fn: "noop".into(),
                 submission_admission: false,
                 follows_contest_clock: false,
+                pass_fail: false,
             },
         );
     plugin_lifecycle::reconcile(&a.state).await.unwrap();
@@ -1593,6 +1598,7 @@ async fn a_contest_type_judges_practice_only_when_its_provider_declares_it() {
                     code_run_fn: "noop".into(),
                     submission_admission: false,
                     follows_contest_clock: false,
+                    pass_fail: false,
                 },
             );
     }

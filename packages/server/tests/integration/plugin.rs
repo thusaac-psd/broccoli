@@ -13,6 +13,48 @@ async fn assert_plugin_status(app: &TestApp, token: &str, plugin_id: &str, expec
 mod plugin_management {
     use super::*;
 
+    /// The registries listing says which contest types judge pass or fail,
+    /// as their plugins registered them, so clients show no score for them.
+    #[tokio::test]
+    async fn the_registries_say_which_contest_types_judge_pass_or_fail() {
+        let app = TestApp::spawn().await;
+        let contestant = app
+            .create_user_with_role("registries_viewer", "securepass", "contestant")
+            .await;
+        for (contest_type, pass_fail) in [("binary-x", true), ("scored-x", false)] {
+            app.state
+                .registries
+                .contest_type_registry
+                .write()
+                .await
+                .insert(
+                    contest_type.into(),
+                    server::registry::ContestTypeHandlers {
+                        plugin_id: "fmt-plugin".into(),
+                        submission_fn: "noop".into(),
+                        code_run_fn: "noop".into(),
+                        submission_admission: false,
+                        follows_contest_clock: false,
+                        pass_fail,
+                    },
+                );
+        }
+        let res = app
+            .get_with_token("/api/v1/plugins/registries", &contestant)
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        let pass_fail = |contest_type: &str| {
+            res.body["contest_type_handlers"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|entry| entry["contest_type"] == contest_type)
+                .map(|entry| entry["pass_fail"].clone())
+        };
+        assert_eq!(pass_fail("binary-x"), Some(json!(true)), "{}", res.text);
+        assert_eq!(pass_fail("scored-x"), Some(json!(false)), "{}", res.text);
+    }
+
     #[tokio::test]
     async fn unauthenticated_request_is_rejected() {
         let app = TestApp::spawn().await;
@@ -107,6 +149,7 @@ mod plugin_management {
                     code_run_fn: "noop".into(),
                     submission_admission: false,
                     follows_contest_clock: false,
+                    pass_fail: false,
                 },
             );
         sea_orm::ConnectionTrait::execute_raw(

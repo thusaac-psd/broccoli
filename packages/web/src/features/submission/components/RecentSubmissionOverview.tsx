@@ -11,6 +11,7 @@ import { Badge, QueryErrorState, Timestamp } from '@broccoli/web-sdk/ui';
 import { formatKibibytes } from '@broccoli/web-sdk/utils';
 import { Link } from 'react-router';
 
+import { useScoredContestType } from '@/features/submission/hooks/use-scored-contest-type';
 import { useSubmissionNavigation } from '@/features/submission/hooks/use-submission-navigation';
 import type { SubmissionEntry } from '@/features/submission/hooks/use-submissions';
 
@@ -37,6 +38,8 @@ interface OverviewRow {
   submissionId: number | null;
   pendingOrder: number;
   outcome: RowOutcome;
+  /** The contest type that judges it; unknown until the server answers. */
+  contestType: string | null;
   score: number | null;
   createdAt: string | null;
   timeUsed: number | null;
@@ -89,6 +92,7 @@ export function RecentSubmissionOverview({
   const { t, lookup } = useTranslation();
   const errorMessage = useErrorMessage();
   const { openSubmission } = useSubmissionNavigation();
+  const scoredContestType = useScoredContestType();
 
   // Bucket fan-out entries by groupKey so they render together as a single
   // comparison strip rather than N independent overview rows. Single-target
@@ -125,6 +129,7 @@ export function RecentSubmissionOverview({
         parked_by: item.parked_by ?? null,
         verdict: item.verdict ?? null,
       },
+      contestType: item.contest_type,
       score: item.score ?? null,
       createdAt: item.created_at,
       timeUsed: item.time_used ?? null,
@@ -169,6 +174,7 @@ export function RecentSubmissionOverview({
           parked_by: null,
           verdict: null,
         },
+        contestType: null,
         score: null,
         createdAt: null,
         timeUsed: null,
@@ -188,6 +194,7 @@ export function RecentSubmissionOverview({
         parked_by: sub.parked_by ?? null,
         verdict: sub.result?.verdict ?? null,
       },
+      contestType: sub.contest_type,
       score: sub.result?.score ?? null,
       createdAt: sub.created_at,
       timeUsed: sub.result?.time_used ?? null,
@@ -209,6 +216,10 @@ export function RecentSubmissionOverview({
     .slice(0, visibleCount);
 
   const groupBlocks = Array.from(groups.entries());
+  // A submission still on its way to the server is judged by the type its
+  // problem's other submissions name.
+  const knownContestType =
+    mergedRows.find((row) => row.contestType != null)?.contestType ?? null;
 
   if (mergedRows.length === 0 && groupBlocks.length === 0) {
     return (
@@ -268,10 +279,12 @@ export function RecentSubmissionOverview({
             lookup,
           });
           const scoreToneClass = getScoreToneClass(variant);
+          const contestType = row.contestType ?? knownContestType;
           const scoreDisplay = getSubmissionScoreDisplay(
             row.outcome,
             row.score,
             t,
+            contestType == null || scoredContestType(contestType),
           );
           const canOpen = row.submissionId != null && !!linkBuilder;
 
@@ -308,18 +321,19 @@ export function RecentSubmissionOverview({
                     {label}
                   </Badge>
 
-                  {scoreDisplay.kind === 'score' ? (
+                  {scoreDisplay.kind === 'score' && (
                     <div
                       className={`inline-flex items-end gap-1 font-mono tabular-nums ${scoreToneClass}`}
                     >
                       <span className="text-2xl font-extrabold leading-none tracking-tight">
                         {scoreDisplay.value}
-                      </span>
+                      </span>{' '}
                       <span className="pb-0.5 text-xs font-semibold tracking-wide opacity-85">
                         {t('result.pointsUnit')}
                       </span>
                     </div>
-                  ) : (
+                  )}
+                  {scoreDisplay.kind === 'placeholder' && (
                     <div className="inline-flex min-w-16 justify-end text-xs font-semibold text-muted-foreground">
                       {scoreDisplay.label}
                     </div>

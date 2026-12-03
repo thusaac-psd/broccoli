@@ -878,13 +878,15 @@ use crate::standings::{
 #[plugin_fn]
 pub fn init() -> FnResult<String> {
     let host = Host::new();
-    // Penalty, the freeze and the reveal are all on the contest clock.
+    // Penalty, the freeze and the reveal are all on the contest clock, and
+    // a submission is accepted or not, with no points.
     host.registry.register_contest_type_with_options(
         "icpc",
         "handle_icpc_submission",
         "handle_icpc_code_run",
         broccoli_server_sdk::ContestTypeOptions {
             follows_contest_clock: true,
+            pass_fail: true,
             ..Default::default()
         },
     )?;
