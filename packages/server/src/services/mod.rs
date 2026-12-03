@@ -1,3 +1,4 @@
+pub mod account_activity;
 pub mod auth_tokens;
 pub mod batch_table;
 pub(crate) mod batch_wait;

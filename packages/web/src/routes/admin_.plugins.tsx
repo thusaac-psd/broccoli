@@ -55,9 +55,9 @@ import {
   PLUGIN_STATUSES,
   pluginStatusOf,
 } from '@/features/plugin/filter';
+import { useSelection } from '@/hooks/use-selection';
 import type { MessageKey } from '@/lib/i18n/catalog';
 import { pageTitle, type RouteHandle } from '@/lib/route-title';
-import { useSelection } from '@/hooks/use-selection';
 
 type BulkPluginAction = 'enable' | 'disable' | 'reload';
 

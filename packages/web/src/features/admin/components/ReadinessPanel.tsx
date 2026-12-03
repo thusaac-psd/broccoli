@@ -2,7 +2,7 @@ import type { ApiSchemas } from '@broccoli/web-sdk/api';
 import { useQueryState } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { QueryErrorState, ShowMoreList } from '@broccoli/web-sdk/ui';
-import { AlertTriangle, CheckCircle2, Loader2 } from 'lucide-react';
+import { AlertTriangle, ArrowRight, CheckCircle2, Loader2 } from 'lucide-react';
 import type { ReactNode } from 'react';
 
 import {
@@ -17,6 +17,11 @@ import {
   type ReadinessIssue,
   readinessIssueText,
 } from '@/features/admin/readiness-text';
+import {
+  type EditorSection,
+  editorSectionOf,
+} from '@/features/problem/editor-sections';
+import { useEditorSectionTitles } from '@/features/problem/hooks/use-editor-section-titles';
 
 type ProblemReadiness = ApiSchemas['ProblemReadiness'];
 
@@ -47,18 +52,60 @@ function NotReady({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-function IssueList({ issues }: { issues: readonly ReadinessIssue[] }) {
+/** Where an issue is fixed, as a link that brings it into view. */
+interface FixLink {
+  section: (issue: ReadinessIssue) => EditorSection | null;
+  onFix: (section: EditorSection) => void;
+}
+
+function FixButton({
+  section,
+  onFix,
+}: {
+  section: EditorSection;
+  onFix: (section: EditorSection) => void;
+}) {
+  const { t } = useTranslation();
+  const titles = useEditorSectionTitles();
+  return (
+    <a
+      href={`#${section}`}
+      onClick={(event) => {
+        event.preventDefault();
+        onFix(section);
+      }}
+      className="ml-2 inline-flex items-center gap-0.5 font-medium underline underline-offset-2 hover:no-underline"
+    >
+      {t('admin.readiness.fixIn', { section: titles[section] })}
+      <ArrowRight className="h-3 w-3" />
+    </a>
+  );
+}
+
+function IssueList({
+  issues,
+  fix,
+}: {
+  issues: readonly ReadinessIssue[];
+  fix?: FixLink;
+}) {
   const i18n = useTranslation();
   if (issues.length === 0) return null;
   return (
     <ShowMoreList items={issues} buttonClassName={SHOW_MORE}>
       {(shown) => (
         <ul className="list-disc space-y-1 pl-5">
-          {shown.map((issue) => (
-            <li key={JSON.stringify(issue)}>
-              {readinessIssueText(issue, i18n)}
-            </li>
-          ))}
+          {shown.map((issue) => {
+            const section = fix?.section(issue);
+            return (
+              <li key={JSON.stringify(issue)}>
+                {readinessIssueText(issue, i18n)}
+                {fix && section && (
+                  <FixButton section={section} onFix={fix.onFix} />
+                )}
+              </li>
+            );
+          })}
         </ul>
       )}
     </ShowMoreList>
@@ -68,15 +115,20 @@ function IssueList({ issues }: { issues: readonly ReadinessIssue[] }) {
 function ProblemFindings({
   readiness,
   of,
+  fix,
 }: {
   readiness: ProblemReadiness;
   of: 'problem' | 'contest';
+  fix?: FixLink;
 }) {
   return (
     <>
-      <IssueList issues={readiness.issues} />
+      <IssueList issues={readiness.issues} fix={fix} />
       {readiness.config_issues.length > 0 && (
-        <ConfigIssueList issues={readiness.config_issues} of={of} />
+        <div>
+          <ConfigIssueList issues={readiness.config_issues} of={of} />
+          {fix && <FixButton section="settings" onFix={fix.onFix} />}
+        </div>
       )}
     </>
   );
@@ -100,9 +152,12 @@ function Checking() {
 export function ProblemReadinessPanel({
   problemId,
   enabled = true,
+  onFix,
 }: {
   problemId: number;
   enabled?: boolean;
+  /** Bring the editor section that fixes an issue into view. */
+  onFix?: (section: EditorSection) => void;
 }) {
   const { t } = useTranslation();
   const query = useProblemReadiness(problemId, { enabled });
@@ -119,7 +174,11 @@ export function ProblemReadinessPanel({
   }
   return (
     <NotReady title={t('admin.readiness.problemNotReady')}>
-      <ProblemFindings readiness={readiness} of="problem" />
+      <ProblemFindings
+        readiness={readiness}
+        of="problem"
+        fix={onFix && { section: editorSectionOf, onFix }}
+      />
     </NotReady>
   );
 }
