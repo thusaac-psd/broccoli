@@ -434,6 +434,9 @@ async fn public_threads(
             PUBLIC_THREADS_MAX_AGE,
             // No plugin configuration shapes what rule 10 shows.
             0,
+            // A change on another replica shows here within the age, a
+            // live event's refetch included: never an older copy.
+            shared_reads::Aged::Never,
             async || {
                 let rows = newest_first(
                     clarification::Entity::find()

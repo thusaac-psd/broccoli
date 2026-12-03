@@ -176,6 +176,19 @@ pub enum Unserved<E> {
     Waited,
 }
 
+/// Whether a read serves its answer aged while a request computes its
+/// successor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Aged {
+    /// Served, for up to [`AGED_GRACE`] past its age, so requests do not
+    /// queue behind the computation.
+    Served,
+    /// Never: requests wait for the successor, so no answer older than its
+    /// `max_age` is served. For a read whose age bounds how late a change
+    /// shows on another replica.
+    Never,
+}
+
 /// What a failed computation says about the server's load.
 pub trait Failure {
     /// Whether the computation failed only because the server was busy (it
@@ -410,6 +423,7 @@ impl<A: Kept> SharedReads<A> {
             key(plugin, handler, request),
             max_age,
             generation,
+            Aged::Served,
             compute,
         )
         .await
@@ -419,13 +433,15 @@ impl<A: Kept> SharedReads<A> {
     /// [`Self::forget`] retires it): the cached one while it is younger
     /// than `max_age` and from generation `generation`, else what `compute`
     /// answers, cached unless it is an error, with the same one computation
-    /// for concurrent callers as [`Self::get_or_compute`].
+    /// for concurrent callers as [`Self::get_or_compute`]. `aged` says
+    /// whether those callers are served the aged answer meanwhile.
     pub async fn get_or_compute_keyed<E: Failure, F>(
         &self,
         owner: &str,
         key: [u8; 32],
         max_age: Duration,
         generation: u64,
+        aged: Aged,
         compute: F,
     ) -> Result<A, Unserved<E>>
     where
@@ -439,9 +455,12 @@ impl<A: Kept> SharedReads<A> {
         let computing = match slot.computing.try_lock() {
             Ok(computing) => computing,
             // Another request computes the successor: an answer that has
-            // only aged out is served meanwhile, else this one waits for it.
+            // only aged out is served meanwhile where `aged` allows it, else
+            // this one waits for it.
             Err(_) => {
-                if let Some(aged) = slot.held(generation, epoch, true) {
+                if aged == Aged::Served
+                    && let Some(aged) = slot.held(generation, epoch, true)
+                {
                     return Ok(aged);
                 }
                 let seen = slot.finished();
@@ -940,6 +959,48 @@ mod tests {
         release.send_replace(true);
         assert_eq!(computing.await.unwrap(), answer("third"));
         assert_eq!(waiting.await.unwrap(), answer("third"));
+    }
+
+    /// A read that never serves its answer aged makes the requests that
+    /// come while its successor is computed wait for that successor, so no
+    /// request is served an answer older than its age.
+    #[tokio::test(start_paused = true)]
+    async fn a_read_without_grace_waits_for_its_successor() {
+        let reads: SharedReads = SharedReads::default();
+        let answer = |n: &str| Answer::shared(200, n.as_bytes().to_vec());
+        let read = |body: &'static str, release: Option<tokio::sync::watch::Receiver<bool>>| {
+            let reads = reads.clone();
+            tokio::spawn(async move {
+                reads
+                    .get_or_compute_keyed::<(), _>(
+                        "owner",
+                        [7; 32],
+                        Duration::from_secs(2),
+                        0,
+                        Aged::Never,
+                        async move || {
+                            if let Some(mut release) = release {
+                                release.wait_for(|r| *r).await.unwrap();
+                            }
+                            Ok(Answer::shared(200, body.as_bytes().to_vec()))
+                        },
+                    )
+                    .await
+                    .unwrap()
+            })
+        };
+        assert_eq!(read("first", None).await.unwrap(), answer("first"));
+        tokio::time::advance(Duration::from_secs(3)).await;
+
+        let (release, released) = tokio::sync::watch::channel(false);
+        let computing = read("second", Some(released));
+        tokio::task::yield_now().await;
+        let waiting = read("unused", None);
+        tokio::task::yield_now().await;
+        assert!(!waiting.is_finished(), "an aged answer is not served");
+        release.send_replace(true);
+        assert_eq!(computing.await.unwrap(), answer("second"));
+        assert_eq!(waiting.await.unwrap(), answer("second"));
     }
 
     /// Requests that arrive while an answer is computed wait for it.
