@@ -74,7 +74,8 @@ pub struct Resolution {
 pub struct ResolverInput<'a> {
     pub teams: &'a [ResolverTeam],
     pub problem_ids: &'a [i32],
-    /// Every contest submission with a final result, frozen or not.
+    /// Every contest submission, frozen or not. One still being judged is
+    /// left out (`StandingsSubmission::awaits_result`): it is no try yet.
     pub submissions: &'a [StandingsSubmission],
     /// Elapsed time at which the freeze window opened.
     pub freeze_start_ms: i64,
@@ -92,13 +93,18 @@ pub fn resolve(input: &ResolverInput<'_>) -> Resolution {
         count_compile_error,
         penalty_minutes,
     } = *input;
+    let submissions: &[StandingsSubmission] = &submissions
+        .iter()
+        .filter(|s| !s.awaits_result())
+        .cloned()
+        .collect::<Vec<_>>();
 
     let (before, during): (Vec<StandingsSubmission>, Vec<StandingsSubmission>) = submissions
         .iter()
         .cloned()
         .partition(|s| s.elapsed_ms < freeze_start_ms);
     let frozen_states = compute_problem_states(&before, count_compile_error);
-    let pending = compute_pending(&during, &frozen_states);
+    let pending = compute_pending(&[], &during, &frozen_states);
     let final_states = compute_problem_states(submissions, count_compile_error);
     // The first solver of the final board: no solve inside the freeze can be
     // earlier than one before it, so the frozen board's balloons stay put.
