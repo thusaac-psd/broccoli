@@ -7,18 +7,32 @@ import {
   submissionViewKeys,
   toSubmissionStatus,
 } from '@broccoli/web-sdk/submission';
-import { FilterDropdown, Input, QueryView } from '@broccoli/web-sdk/ui';
+import {
+  FilterBar,
+  FilterDropdown,
+  Input,
+  QueryView,
+} from '@broccoli/web-sdk/ui';
 import { useQuery } from '@tanstack/react-query';
 import { Code2, ListFilter, Search } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 
+import {
+  ContestPicker,
+  ProblemPicker,
+  UserPicker,
+} from '@/components/RecordPickers';
 import { useSupportedLanguages } from '@/features/problem/hooks/use-supported-languages';
 import {
   fetchAllPages,
   MAX_PER_PAGE,
 } from '@/features/submission/api/fetch-all-pages';
-import { fetchSubmissions } from '@/features/submission/api/fetch-submissions';
+import { fetchContestSubmissions } from '@/features/submission/api/fetch-contest-submissions';
+import {
+  fetchSubmissions,
+  type SubmissionPageParams,
+} from '@/features/submission/api/fetch-submissions';
 import { useBulkRejudge } from '@/features/submission/hooks/use-bulk-rejudge';
 import { useCursorPages } from '@/features/submission/hooks/use-cursor-pages';
 import { filterOptions } from '@/features/submission/utils/filter-options';
@@ -29,6 +43,10 @@ import { SubmissionsTable } from './SubmissionsTable';
 
 const PER_PAGE = 25;
 const SEARCH_DEBOUNCE_MS = 300;
+
+function parseId(value: string | null): number | null {
+  return value && /^\d+$/.test(value) ? Number(value) : null;
+}
 
 function parseStatus(value: string | null): SubmissionStatusFilterValue {
   return SUBMISSION_STATUS_FILTER_OPTIONS.includes(
@@ -47,6 +65,9 @@ export function AllSubmissions() {
   const appliedQ = (searchParams.get('q') ?? '').trim();
   const appliedLanguage = searchParams.get('language') ?? null;
   const appliedStatus = parseStatus(searchParams.get('status'));
+  const appliedContest = parseId(searchParams.get('contest'));
+  const appliedProblem = parseId(searchParams.get('problem'));
+  const appliedUser = parseId(searchParams.get('user'));
 
   const [searchInput, setSearchInput] = useState(appliedQ);
   const lastUserEditRef = useRef<number>(0);
@@ -66,10 +87,19 @@ export function AllSubmissions() {
         q?: string | null;
         language?: string | null;
         status?: SubmissionStatusFilterValue;
+        contest?: number | null;
+        problem?: number | null;
+        user?: number | null;
       },
       options?: { replace?: boolean },
     ) => {
       const next = new URLSearchParams(searchParams);
+      for (const key of ['contest', 'problem', 'user'] as const) {
+        const value = updates[key];
+        if (value === undefined) continue;
+        if (value === null) next.delete(key);
+        else next.set(key, String(value));
+      }
       const nextQ = updates.q === undefined ? appliedQ : updates.q;
       const nextLanguage =
         updates.language === undefined ? appliedLanguage : updates.language;
@@ -108,7 +138,18 @@ export function AllSubmissions() {
     q: appliedQ || null,
     language: appliedLanguage,
     status: toSubmissionStatus(appliedStatus),
+    problemId: appliedProblem,
+    userId: appliedUser,
   };
+  // A contest's submissions are listed where that contest lists them.
+  const fetchPage = (page: SubmissionPageParams) =>
+    appliedContest === null
+      ? fetchSubmissions(apiClient, { ...filters, ...page })
+      : fetchContestSubmissions(apiClient, {
+          ...filters,
+          ...page,
+          contestId: appliedContest,
+        });
   const submissionsQuery = useQuery({
     queryKey: submissionViewKeys.list(
       'admin',
@@ -116,10 +157,12 @@ export function AllSubmissions() {
       String(appliedLanguage ?? 'all'),
       appliedStatus,
       pages.cursor,
+      String(appliedContest ?? 'all'),
+      String(appliedProblem ?? 'all'),
+      String(appliedUser ?? 'all'),
     ),
     queryFn: () =>
-      fetchSubmissions(apiClient, {
-        ...filters,
+      fetchPage({
         cursor: pages.cursor,
         per_page: PER_PAGE,
         sort_by: 'created_at',
@@ -129,11 +172,10 @@ export function AllSubmissions() {
 
   const bulk = useBulkRejudge({
     listKey: submissionViewKeys.list('admin'),
-    filterKey: ['all', filters],
+    filterKey: ['all', filters, appliedContest],
     fetchMatching: () =>
       fetchAllPages((cursor) =>
-        fetchSubmissions(apiClient, {
-          ...filters,
+        fetchPage({
           cursor,
           per_page: MAX_PER_PAGE,
           sort_by: 'created_at',
@@ -169,7 +211,27 @@ export function AllSubmissions() {
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center gap-3">
+      <FilterBar
+        active={
+          !!appliedQ ||
+          appliedLanguage !== null ||
+          appliedStatus !== 'all' ||
+          appliedContest !== null ||
+          appliedProblem !== null ||
+          appliedUser !== null
+        }
+        onClear={() => {
+          setSearchInput('');
+          updateSearchParams({
+            q: null,
+            language: null,
+            status: 'all',
+            contest: null,
+            problem: null,
+            user: null,
+          });
+        }}
+      >
         <div className="relative flex-1 min-w-[260px] max-w-[480px]">
           <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
           <Input
@@ -206,8 +268,30 @@ export function AllSubmissions() {
           }
           className="w-[200px]"
         />
+        <ContestPicker
+          value={appliedContest}
+          onChange={(contest) =>
+            updateSearchParams({
+              contest,
+              // A problem picked by its label in one contest means nothing in another.
+              problem: contest === appliedContest ? undefined : null,
+            })
+          }
+          className="w-full sm:w-60"
+        />
+        <ProblemPicker
+          value={appliedProblem}
+          contestId={appliedContest}
+          onChange={(problem) => updateSearchParams({ problem })}
+          className="w-full sm:w-60"
+        />
+        <UserPicker
+          value={appliedUser}
+          onChange={(user) => updateSearchParams({ user })}
+          className="w-full sm:w-52"
+        />
         <BulkRejudgeToggle bulk={bulk} />
-      </div>
+      </FilterBar>
 
       <BulkRejudgeBar bulk={bulk} />
 

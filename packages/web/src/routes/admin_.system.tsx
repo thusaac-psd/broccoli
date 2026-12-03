@@ -36,7 +36,7 @@ import { PulseTiles } from '@/features/ops/components/PulseTiles';
 import { SystemErrorsPanel } from '@/features/ops/components/SystemErrorsPanel';
 import { TrendCharts } from '@/features/ops/components/TrendCharts';
 import { WorkersPanel } from '@/features/ops/components/WorkersPanel';
-import { QueueDepthList } from '@/features/system/components/QueueDepthList';
+import { QueuesTable } from '@/features/system/components/QueuesTable';
 import { ServerReadinessList } from '@/features/system/components/ServerReadinessList';
 import { useSystemOverview } from '@/features/system/hooks/useSystemOverview';
 import type { SystemOverviewResponse } from '@/features/system/types';
@@ -242,7 +242,7 @@ function Infrastructure({ data }: { data: SystemOverviewResponse }) {
           <CardDescription>{t('system.queues.description')}</CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
-          <QueueDepthList queues={data.queues} />
+          <QueuesTable />
           {data.dlq_unresolved_count > 0 && canManageDlq && (
             <Button variant="outline" size="sm" asChild>
               <Link to="/admin/dlq">{t('ops.action.openDlq')}</Link>

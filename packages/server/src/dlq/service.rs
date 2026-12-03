@@ -250,19 +250,10 @@ impl<'a, C: ConnectionTrait> DlqService<'a, C> {
 
     pub async fn list(
         &self,
-        message_type: Option<DlqMessageType>,
-        resolved: Option<bool>,
+        selection: sea_orm::Condition,
         window: PageWindow,
     ) -> Result<(Vec<dead_letter_message::Model>, u64), DbErr> {
-        let mut query = dead_letter_message::Entity::find();
-
-        if let Some(mt) = message_type {
-            query = query.filter(dead_letter_message::Column::MessageType.eq(mt.to_string()));
-        }
-
-        if let Some(res) = resolved {
-            query = query.filter(dead_letter_message::Column::Resolved.eq(res));
-        }
+        let query = dead_letter_message::Entity::find().filter(selection);
 
         let total = query.clone().count(self.conn).await?;
 
@@ -421,8 +412,13 @@ impl<'a, C: ConnectionTrait> DlqService<'a, C> {
         })
     }
 
-    /// Resolves messages `ids` on behalf of operator `resolved_by`.
-    pub async fn resolve_many(&self, ids: &[i32], resolved_by: i32) -> Result<u64, DbErr> {
+    /// Resolves the open messages `selection` selects on behalf of operator
+    /// `resolved_by`.
+    pub async fn resolve_many(
+        &self,
+        selection: sea_orm::Condition,
+        resolved_by: i32,
+    ) -> Result<u64, DbErr> {
         let result = dead_letter_message::Entity::update_many()
             .col_expr(
                 dead_letter_message::Column::Resolved,
@@ -436,7 +432,7 @@ impl<'a, C: ConnectionTrait> DlqService<'a, C> {
                 dead_letter_message::Column::ResolvedBy,
                 sea_orm::sea_query::Expr::value(Some(resolved_by)),
             )
-            .filter(dead_letter_message::Column::Id.is_in(ids.to_vec()))
+            .filter(selection)
             .filter(dead_letter_message::Column::Resolved.eq(false))
             .exec(self.conn)
             .await?;

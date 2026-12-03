@@ -84,18 +84,9 @@ impl OperationHandler {
             {
                 use std::os::unix::fs::PermissionsExt;
                 // Restore the cached compile output as 0o755 (owner rwx + world
-                // r-x) - never a mode that lacks the execute bit. fetch_to_path
-                // hard-links `dest` to the content-addressed on-disk blob, so in
-                // an nproc>=2 op (or under concurrent judging) the SAME binary is
-                // shared by one inode across boxes. chmod acts on the inode, not
-                // the path: if any op drives that shared inode through a no-exec
-                // state (e.g. 0o644) while another box is exec'ing it, the run
-                // fails with `execve(...): Permission denied` (exit 127) -> a
-                // spurious RuntimeError. Keeping every cache/restore perm
-                // execute-inclusive (see file_cacher::ensure_world_readable, also
-                // 0o755) keeps the shared inode owner-x at all times, closing the
-                // race window. Reproduced at 56% failure with a no-x (0o644)
-                // lifecycle; 0% once every perm retains the execute bit.
+                // r-x), never a mode that lacks the execute bit. fetch_to_path
+                // gives the box its own copy, so this acts on the box's file
+                // alone, never on the cache entry.
                 if let Err(e) =
                     std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o755))
                 {

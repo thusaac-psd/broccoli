@@ -7,7 +7,10 @@ use sea_orm::sea_query::LockType;
 use sea_orm::*;
 use tracing::instrument;
 
-// visibility-bypass-audited: `list_users`/`get_user`/`update_user`/
+// visibility-bypass-audited: `look_up_users` answers names only, to
+// `user:manage` or `submission:view_all`, who see every submission's author
+// already, pinned by `a_submission_viewer_finds_users_by_name`
+// (tests/integration/user.rs). `list_users`/`get_user`/`update_user`/
 // `delete_user`/`assign_role`/`revoke_role`/`create_user`/`bulk_create_users`
 // all require perm::USER_MANAGE,
 // pinned by `non_admin_cannot_list_all_users` and
@@ -20,12 +23,19 @@ use crate::error::{AppError, ErrorBody};
 use crate::extractors::auth::AuthUser;
 use crate::extractors::json::AppJson;
 use crate::extractors::path::AppPath;
+use crate::extractors::query::AppQuery;
 use crate::middleware::idempotency::NoStore;
+use crate::models::bulk::{BulkOutcome, each_record};
+use crate::models::shared::PageWindow;
+use crate::models::shared::validate_bulk_ids;
 use crate::models::user::{
     BulkCreateUsersRequest, CreateUserRequest, CreatedUserResponse, normalize_display_name,
     normalize_username, validate_create_users, validate_password,
 };
-use crate::models::user::{RoleAssignmentRequest, UpdateUserRequest, UserResponse};
+use crate::models::user::{
+    BulkRoleChangeRequest, BulkUsersRequest, RoleAssignmentRequest, RoleChange, UpdateUserRequest,
+    UserListQuery, UserListResponse, UserLookupItem, UserLookupQuery, UserResponse,
+};
 use crate::services::privileges::{
     AdminSetChange, CeilingTarget, SystemAdminLock, require_within_ceiling,
 };
@@ -39,33 +49,172 @@ use crate::utils::soft_delete::SoftDeletable;
     path = "/",
     tag = "Users",
     operation_id = "listUsers",
-    summary = "List all users",
-    description = "Returns all users with full stored fields. Requires `user:manage` permission.",
+    summary = "List users with pagination, search and a role filter",
+    description = "Returns a page of users with full stored fields, found by username, display name or id and narrowed to a role. Sorts by `created_at` (the default), `id`, `username` or `display_name`. Requires `user:manage` permission.",
+    params(UserListQuery),
     responses(
-        (status = 200, description = "List of users", body = Vec<UserResponse>),
+        (status = 200, description = "A page of users", body = UserListResponse),
+        (status = 400, description = "Validation error (VALIDATION_ERROR)", body = ErrorBody),
         (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
         (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
     ),
     security(("jwt" = [])),
 )]
-#[instrument(skip(state, auth_user), fields(user_id = auth_user.user_id))]
+#[instrument(skip(state, auth_user, query), fields(user_id = auth_user.user_id))]
 pub async fn list_users(
     auth_user: AuthUser,
     State(state): State<AppState>,
-) -> Result<Json<Vec<UserResponse>>, AppError> {
+    AppQuery(query): AppQuery<UserListQuery>,
+) -> Result<Json<UserListResponse>, AppError> {
     auth_user.require_permission(perm::USER_MANAGE)?;
+    let window = PageWindow::new(query.page, query.per_page)?;
 
-    let users = user::Entity::load()
-        .filter(user::Column::DeletedAt.is_null())
-        .order_by_asc(user::Column::Id)
+    let mut select = user::Entity::find().filter(user::Column::DeletedAt.is_null());
+    if let Some(search) = &query.search {
+        select = select.filter(crate::utils::query::names_or_id(
+            search,
+            [user::Column::Username, user::Column::DisplayName],
+            user::Column::Id,
+        ));
+    }
+    if let Some(role) = query.role.as_deref().filter(|r| !r.is_empty()) {
+        select = select.filter(
+            user::Column::Id.in_subquery(
+                sea_orm::sea_query::Query::select()
+                    .column(user_role::Column::UserId)
+                    .from(user_role::Entity)
+                    .and_where(user_role::Column::Role.eq(role))
+                    .to_owned(),
+            ),
+        );
+    }
+    if let Some(contest_id) = query.not_in_contest {
+        select = select.filter(
+            user::Column::Id.not_in_subquery(
+                sea_orm::sea_query::Query::select()
+                    .column(contest_user::Column::UserId)
+                    .from(contest_user::Entity)
+                    .and_where(contest_user::Column::ContestId.eq(contest_id))
+                    .to_owned(),
+            ),
+        );
+    }
+    if let Some(usernames) = &query.usernames {
+        let names: Vec<String> = usernames
+            .split(',')
+            .map(|name| name.trim().to_lowercase())
+            .filter(|name| !name.is_empty())
+            .collect();
+        if names.len() > PageWindow::MAX_PER_PAGE as usize {
+            return Err(AppError::Validation(format!(
+                "usernames names at most {} users",
+                PageWindow::MAX_PER_PAGE
+            )));
+        }
+        use sea_orm::ExprTrait;
+        use sea_orm::prelude::Expr;
+        select = select.filter(
+            Expr::expr(sea_orm::sea_query::Func::lower(Expr::col(
+                user::Column::Username,
+            )))
+            .is_in(names),
+        );
+    }
+    let order = if query.sort_order.as_deref() == Some("asc") {
+        Order::Asc
+    } else {
+        Order::Desc
+    };
+    let column = match query.sort_by.as_deref().unwrap_or("created_at") {
+        "created_at" => user::Column::CreatedAt,
+        "id" => user::Column::Id,
+        "username" => user::Column::Username,
+        "display_name" => user::Column::DisplayName,
+        _ => {
+            return Err(AppError::Validation(
+                "sort_by must be one of: created_at, id, username, display_name".into(),
+            ));
+        }
+    };
+    // The id breaks ties, so a page never repeats or skips a user.
+    select = select
+        .order_by(column, order.clone())
+        .order_by(user::Column::Id, order);
+
+    let total = select.clone().count(&state.db).await?;
+    let ids: Vec<i32> = select
+        .select_only()
+        .column(user::Column::Id)
+        .offset(Some(window.offset()))
+        .limit(Some(window.limit()))
+        .into_tuple()
+        .all(&state.db)
+        .await?;
+    let mut by_id: std::collections::HashMap<i32, UserResponse> = user::Entity::load()
+        .filter(user::Column::Id.is_in(ids.clone()))
         .with(role::Entity)
         .all(&state.db)
         .await?
         .into_iter()
-        .map(UserResponse::from)
+        .map(|u| (u.id, UserResponse::from(u)))
         .collect();
+    let data = ids.iter().filter_map(|id| by_id.remove(id)).collect();
 
-    Ok(Json(users))
+    Ok(Json(UserListResponse {
+        data,
+        pagination: window.pagination(total),
+    }))
+}
+
+#[utoipa::path(
+    get,
+    path = "/lookup",
+    tag = "Users",
+    operation_id = "lookUpUsers",
+    summary = "Find users by name or id",
+    description = "Returns the first users, by username, whose username or display name contains `search`, or of that id: their names only, for a filter to pick from. Requires `user:manage` or `submission:view_all` permission.",
+    params(UserLookupQuery),
+    responses(
+        (status = 200, description = "The users found", body = Vec<UserLookupItem>),
+        (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
+        (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
+    ),
+    security(("jwt" = [])),
+)]
+#[instrument(skip(state, auth_user, query), fields(user_id = auth_user.user_id))]
+pub async fn look_up_users(
+    auth_user: AuthUser,
+    State(state): State<AppState>,
+    AppQuery(query): AppQuery<UserLookupQuery>,
+) -> Result<Json<Vec<UserLookupItem>>, AppError> {
+    auth_user.require_any_permission(&[perm::USER_MANAGE, perm::SUBMISSION_VIEW_ALL])?;
+    let rows: Vec<(i32, String, String)> = user::Entity::find()
+        .filter(user::Column::DeletedAt.is_null())
+        .filter(crate::utils::query::names_or_id(
+            query.search.as_deref().unwrap_or(""),
+            [user::Column::Username, user::Column::DisplayName],
+            user::Column::Id,
+        ))
+        .order_by_asc(user::Column::Username)
+        .select_only()
+        .columns([
+            user::Column::Id,
+            user::Column::Username,
+            user::Column::DisplayName,
+        ])
+        .limit(PageWindow::page_size(query.per_page))
+        .into_tuple()
+        .all(&state.db)
+        .await?;
+    Ok(Json(
+        rows.into_iter()
+            .map(|(id, username, display_name)| UserLookupItem {
+                id,
+                username,
+                display_name,
+            })
+            .collect(),
+    ))
 }
 
 #[utoipa::path(
@@ -220,7 +369,14 @@ pub async fn delete_user(
     AppPath(id): AppPath<i32>,
 ) -> Result<impl IntoResponse, AppError> {
     auth_user.require_permission(perm::USER_MANAGE)?;
+    delete_one_user(&state, &auth_user, id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
 
+/// Soft-deletes user `id`, cancelling their registrations in contests that
+/// have not started; refused while they take part in a contest whose
+/// standings still stand, or are the last `system:admin` holder.
+async fn delete_one_user(state: &AppState, auth_user: &AuthUser, id: i32) -> Result<(), AppError> {
     let txn = state.db.begin().await?;
     // Before the row lock, per the lock order in `services::privileges`.
     let admins = SystemAdminLock::acquire(&txn).await?;
@@ -233,7 +389,7 @@ pub async fn delete_user(
 
     // Deleting an account above the caller's ceiling would let a
     // USER_MANAGE-only principal remove every admin.
-    require_within_ceiling(&txn, &auth_user, CeilingTarget::User(id)).await?;
+    require_within_ceiling(&txn, auth_user, CeilingTarget::User(id)).await?;
     admins
         .require_survivor(AdminSetChange::DeleteUser { user_id: id })
         .await?;
@@ -298,7 +454,7 @@ pub async fn delete_user(
     refresh_token::Entity::revoke_all_for_user(&txn, id).await?;
 
     txn.commit().await?;
-    Ok(StatusCode::NO_CONTENT)
+    Ok(())
 }
 
 #[utoipa::path(
@@ -327,9 +483,23 @@ pub async fn assign_role(
     AppJson(payload): AppJson<RoleAssignmentRequest>,
 ) -> Result<impl IntoResponse, AppError> {
     auth_user.require_permission(perm::USER_MANAGE)?;
+    if grant_one_role(&state, &auth_user, id, &payload.role).await? {
+        Ok(StatusCode::CREATED)
+    } else {
+        Ok(StatusCode::OK)
+    }
+}
 
+/// Gives user `id` the role named `role`; `false` when they already hold it,
+/// so nothing changed and their sessions stay valid.
+async fn grant_one_role(
+    state: &AppState,
+    auth_user: &AuthUser,
+    id: i32,
+    role: &str,
+) -> Result<bool, AppError> {
     let role_model = role::Entity::find()
-        .filter(role::Column::Name.eq(payload.role))
+        .filter(role::Column::Name.eq(role))
         .one(&state.db)
         .await?
         .ok_or_else(|| AppError::Validation("Invalid role name".into()))?;
@@ -344,18 +514,18 @@ pub async fn assign_role(
 
     // USER_MANAGE governs accounts, not privilege definitions: without the
     // ceiling its holder could assign itself the `admin` role.
-    require_within_ceiling(&state.db, &auth_user, CeilingTarget::Role(&role_model.name)).await?;
+    require_within_ceiling(&state.db, auth_user, CeilingTarget::Role(&role_model.name)).await?;
 
     let txn = state.db.begin().await?;
     if !user_role::Entity::grant(&txn, id, &role_model.name).await? {
         // Already held: nothing changed, so existing sessions stay valid.
-        return Ok(StatusCode::OK);
+        return Ok(false);
     }
     refresh_token::Entity::revoke_all_for_user(&txn, id).await?;
     user::Entity::touch_credentials_changed(&txn, id).await?;
     txn.commit().await?;
 
-    Ok(StatusCode::CREATED)
+    Ok(true)
 }
 
 #[utoipa::path(
@@ -384,12 +554,22 @@ pub async fn revoke_role(
     AppPath((id, role_name)): AppPath<(i32, String)>,
 ) -> Result<impl IntoResponse, AppError> {
     auth_user.require_permission(perm::USER_MANAGE)?;
+    revoke_one_role(&state, &auth_user, id, &role_name).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
 
+/// Takes the role named `role_name` from user `id`.
+async fn revoke_one_role(
+    state: &AppState,
+    auth_user: &AuthUser,
+    id: i32,
+    role_name: &str,
+) -> Result<(), AppError> {
     // Same privilege ceiling as assign_role: revoking a role also crosses the
     // USER_MANAGE/ROLE_MANAGE boundary. Without it, a USER_MANAGE-only principal
     // could strip `admin` (system:admin/role:manage) from every other admin - an
     // administrative lockout, the inverse of the self-escalation assign_role guards.
-    require_within_ceiling(&state.db, &auth_user, CeilingTarget::Role(&role_name)).await?;
+    require_within_ceiling(&state.db, auth_user, CeilingTarget::Role(role_name)).await?;
 
     // Revoke the user's refresh tokens in the same transaction as the role
     // delete, mirroring `assign_role`. Removing a role is a de-authorization, so
@@ -405,9 +585,9 @@ pub async fn revoke_role(
         .one(&txn)
         .await?
         .ok_or_else(|| AppError::NotFound("User role not found".into()))?;
-    require_within_ceiling(&txn, &auth_user, CeilingTarget::User(id)).await?;
+    require_within_ceiling(&txn, auth_user, CeilingTarget::User(id)).await?;
 
-    let active = user_role::Entity::find_by_id((id, role_name.clone()))
+    let active = user_role::Entity::find_by_id((id, role_name.to_owned()))
         .one(&txn)
         .await?
         .ok_or_else(|| AppError::NotFound("User role not found".into()))?;
@@ -415,7 +595,7 @@ pub async fn revoke_role(
     admins
         .require_survivor(AdminSetChange::RevokeUserRole {
             user_id: id,
-            role: &role_name,
+            role: role_name,
         })
         .await?;
 
@@ -424,7 +604,102 @@ pub async fn revoke_role(
     user::Entity::touch_credentials_changed(&txn, id).await?;
     txn.commit().await?;
 
-    Ok(StatusCode::NO_CONTENT)
+    Ok(())
+}
+
+#[utoipa::path(
+    delete,
+    path = "/bulk",
+    tag = "Users",
+    operation_id = "bulkDeleteUsers",
+    summary = "Soft-delete several users",
+    description = "Deletes each named user as `DELETE /users/{id}` would, each on its own: a user that may not be deleted is listed in `refused` with the code deleting them alone would answer, and the rest are still deleted. The caller's own account is always refused (CONFLICT), so selecting every user never deletes the admin doing it. Requires `user:manage` permission. Accepts 1-1000 distinct IDs.",
+    request_body = BulkUsersRequest,
+    responses(
+        (status = 200, description = "What was deleted and what was refused", body = BulkOutcome),
+        (status = 400, description = "No IDs, too many, or a duplicate (VALIDATION_ERROR)", body = ErrorBody),
+        (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
+        (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
+    ),
+    security(("jwt" = [])),
+)]
+#[instrument(skip(state, auth_user, payload), fields(user_id = auth_user.user_id))]
+pub async fn bulk_delete_users(
+    auth_user: AuthUser,
+    State(state): State<AppState>,
+    AppJson(payload): AppJson<BulkUsersRequest>,
+) -> Result<Json<BulkOutcome>, AppError> {
+    auth_user.require_permission(perm::USER_MANAGE)?;
+    validate_bulk_ids(&payload.user_ids, "user_ids", 1000)?;
+    let outcome = each_record(&payload.user_ids, |id| {
+        let (state, auth_user) = (&state, &auth_user);
+        async move {
+            if id == auth_user.user_id {
+                return Err(AppError::Conflict(
+                    "A bulk delete never deletes the caller's own account".into(),
+                ));
+            }
+            delete_one_user(state, auth_user, id).await
+        }
+    })
+    .await?;
+    Ok(Json(outcome))
+}
+
+#[utoipa::path(
+    post,
+    path = "/bulk/roles",
+    tag = "Users",
+    operation_id = "bulkChangeUserRoles",
+    summary = "Give several users a role, or take it from them",
+    description = "Gives (`add`) or takes (`remove`) one role for each named user, as `POST /users/{id}/roles` and `DELETE /users/{id}/roles/{role}` would, each on its own: a user it cannot change is listed in `refused` with the code changing them alone would answer, and the rest are still changed. Giving a role a user already holds, or taking one they do not hold, counts as done. Requires `user:manage` permission. Accepts 1-1000 distinct IDs.",
+    request_body = BulkRoleChangeRequest,
+    responses(
+        (status = 200, description = "Which users were changed and which were refused", body = BulkOutcome),
+        (status = 400, description = "No IDs, too many, a duplicate, or no such role (VALIDATION_ERROR)", body = ErrorBody),
+        (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
+        (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
+    ),
+    security(("jwt" = [])),
+)]
+#[instrument(skip(state, auth_user, payload), fields(user_id = auth_user.user_id))]
+pub async fn bulk_change_user_roles(
+    auth_user: AuthUser,
+    State(state): State<AppState>,
+    AppJson(payload): AppJson<BulkRoleChangeRequest>,
+) -> Result<Json<BulkOutcome>, AppError> {
+    auth_user.require_permission(perm::USER_MANAGE)?;
+    validate_bulk_ids(&payload.user_ids, "user_ids", 1000)?;
+    if role::Entity::find_by_id(payload.role.clone())
+        .one(&state.db)
+        .await?
+        .is_none()
+    {
+        return Err(AppError::Validation("Invalid role name".into()));
+    }
+    let outcome = each_record(&payload.user_ids, |id| {
+        let (state, auth_user, role) = (&state, &auth_user, payload.role.as_str());
+        let action = payload.action;
+        async move {
+            match action {
+                RoleChange::Add => grant_one_role(state, auth_user, id, role).await.map(drop),
+                RoleChange::Remove => match revoke_one_role(state, auth_user, id, role).await {
+                    // Not holding the role is where removing it ends up.
+                    Err(AppError::NotFound(_))
+                        if user::Entity::find_active_by_id(id)
+                            .one(&state.db)
+                            .await?
+                            .is_some() =>
+                    {
+                        Ok(())
+                    }
+                    other => other,
+                },
+            }
+        }
+    })
+    .await?;
+    Ok(Json(outcome))
 }
 
 #[utoipa::path(
