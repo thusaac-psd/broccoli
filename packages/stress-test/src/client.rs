@@ -97,6 +97,9 @@ struct Inner {
     /// Held while the access token is renewed, so requests that meet one
     /// expired token renew it once.
     renewing: tokio::sync::Mutex<()>,
+    /// When the access token is renewed next, ahead of its expiry, as the
+    /// web app renews it.
+    renew_at: std::sync::Mutex<Option<Instant>>,
     run_id: String,
     request_seq: AtomicU64,
     meter: Arc<Meter>,
@@ -142,6 +145,7 @@ impl Client {
             token: RwLock::new(initial_token),
             refresh_cookie: std::sync::Mutex::new(None),
             renewing: tokio::sync::Mutex::new(()),
+            renew_at: std::sync::Mutex::new(None),
             run_id,
             request_seq: AtomicU64::new(0),
             meter,
@@ -230,12 +234,48 @@ impl Client {
             .json()
             .await
             .map_err(|e| StressError::Decode(format!("{what} response: {e}")))?;
+        // At nine tenths of its life, as the web app renews it, so no
+        // request meets the token expired. Written before the token, so a
+        // request that sees the new token never sees the old renewal time.
+        let life = Duration::from_millis(u64::try_from(parsed.expires_in).unwrap_or(0) * 900);
+        self.renew_after(life);
         *self.0.token.write().await = parsed.token;
         Ok(())
     }
 
-    /// Renews the access token `stale` after the server refused it, as the
-    /// web app does: with the refresh cookie, and by signing in again only
+    fn renew_after(&self, wait: Duration) {
+        *self
+            .0
+            .renew_at
+            .lock()
+            .expect("the renewal time's lock is not poisoned") = Some(Instant::now() + wait);
+    }
+
+    /// The token to send a request with, renewed first when its renewal
+    /// is due.
+    async fn token_for_request(&self) -> StressResult<String> {
+        let due = self
+            .0
+            .renew_at
+            .lock()
+            .expect("the renewal time's lock is not poisoned")
+            .is_some_and(|at| Instant::now() >= at);
+        let token = self.token_snapshot().await;
+        if due && self.can_relogin() {
+            // The token still has a tenth of its life: a renewal that fails
+            // sends it anyway, and the next try waits a moment, as the web
+            // app's does. A 401 still renews it.
+            if let Err(error) = self.renew(&token).await {
+                tracing::warn!(%error, "Could not renew the access token ahead of its expiry");
+                self.renew_after(RENEW_RETRY);
+            }
+            return Ok(self.token_snapshot().await);
+        }
+        Ok(token)
+    }
+
+    /// Renews the access token `stale` when its renewal is due or after the
+    /// server refused it, as the web app does: with the refresh cookie, and by signing in again only
     /// when there is no cookie or the server refuses it (the session ended).
     /// A request that met the same token while another renewed it finds the
     /// token already renewed and sends nothing.
@@ -728,7 +768,7 @@ impl Client {
             }
         };
 
-        let token = self.token_snapshot().await;
+        let token = self.token_for_request().await?;
         let resp = send_once(token.clone()).await?;
 
         let resp = if resp.status() == StatusCode::UNAUTHORIZED && self.can_relogin() {
@@ -757,7 +797,7 @@ impl Client {
                 .multipart(form());
             async move { request.send().await.map_err(StressError::Network) }
         };
-        let token = self.token_snapshot().await;
+        let token = self.token_for_request().await?;
         let resp = send_once(token.clone()).await?;
         let resp = if resp.status() == StatusCode::UNAUTHORIZED && self.can_relogin() {
             self.renew(&token).await?;
@@ -855,7 +895,7 @@ impl Client {
         last_event_id: Option<&str>,
     ) -> StressResult<(reqwest::Response, String)> {
         let url = format!("{}/api/v1/contests/{contest_id}/events", self.0.base_url);
-        let token = self.token_snapshot().await;
+        let token = self.token_for_request().await?;
         let mut req = self
             .instrument_request(self.0.http.get(&url))
             .bearer_auth(&token)
@@ -959,7 +999,7 @@ impl Client {
         };
         let mut busy = 0;
         loop {
-            let token = self.token_snapshot().await;
+            let token = self.token_for_request().await?;
             let mut resp = send(token.clone()).await?;
             if resp.status() == StatusCode::UNAUTHORIZED && self.can_relogin() {
                 self.renew(&token).await?;
@@ -978,6 +1018,9 @@ impl Client {
 
 /// The cookie the server keeps a browser's sign-in session in.
 const REFRESH_COOKIE: &str = "broccoli_refresh";
+
+/// How long a client waits to try again after an early renewal failed.
+const RENEW_RETRY: Duration = Duration::from_secs(5);
 
 /// The refresh cookie `resp` sets, if it sets one.
 fn refresh_cookie(resp: &reqwest::Response) -> Option<String> {
@@ -1449,6 +1492,103 @@ mod tests {
         assert_eq!(client.read_path(list).await.expect("renewed once"), 11);
         assert_eq!(client.read_path(list).await.expect("renewed again"), 11);
         assert_eq!(client.0.token.read().await.as_str(), "t3");
+    }
+
+    /// As the web app does, a client renews its token at nine tenths of the
+    /// lifetime the server gave it, before it expires: no request meets an
+    /// expired token. A sign-in whose token has no life left is renewed
+    /// before the next request.
+    #[tokio::test]
+    async fn a_token_is_renewed_before_it_expires_not_after_a_401() {
+        let server = MockServer::start().await;
+        let list = "/api/v1/contests/5/clarifications";
+        let mut spent = login_body("t1");
+        spent["expires_in"] = json!(0);
+        Mock::given(method("POST"))
+            .and(path("/api/v1/auth/login"))
+            .respond_with(signed_in("t1", "sel:one").set_body_json(spent))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/api/v1/auth/refresh"))
+            .and(header("cookie", "broccoli_refresh=sel:one"))
+            .respond_with(signed_in("t2", "sel:two"))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(list))
+            .and(header("authorization", "Bearer t1"))
+            .respond_with(ResponseTemplate::new(401))
+            .expect(0)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(list))
+            .and(header("authorization", "Bearer t2"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "data": [] })))
+            .expect(2)
+            .mount(&server)
+            .await;
+
+        let client = Client::new(
+            server.uri(),
+            AuthCreds::UsernamePassword {
+                username: "contestant".into(),
+                password: "secret".into(),
+            },
+        )
+        .await
+        .unwrap();
+        client.read_path(list).await.expect("renewed first");
+        // The renewed token has most of its life left: no second renewal.
+        client.read_path(list).await.expect("read again");
+    }
+
+    /// An early renewal the server cannot answer leaves the token in use:
+    /// it still has a tenth of its life, so the read goes ahead with it.
+    #[tokio::test]
+    async fn a_failed_early_renewal_sends_the_token_it_has() {
+        let server = MockServer::start().await;
+        let list = "/api/v1/contests/5/clarifications";
+        let mut spent = login_body("t1");
+        spent["expires_in"] = json!(0);
+        Mock::given(method("POST"))
+            .and(path("/api/v1/auth/login"))
+            .respond_with(signed_in("t1", "sel:one").set_body_json(spent))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/api/v1/auth/refresh"))
+            .respond_with(ResponseTemplate::new(503))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(list))
+            .and(header("authorization", "Bearer t1"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "data": [] })))
+            .expect(2)
+            .mount(&server)
+            .await;
+
+        let client = Client::new(
+            server.uri(),
+            AuthCreds::UsernamePassword {
+                username: "contestant".into(),
+                password: "secret".into(),
+            },
+        )
+        .await
+        .unwrap();
+        client
+            .read_path(list)
+            .await
+            .expect("read with the token it has");
+        // The next try waits: no second refresh straight away.
+        client.read_path(list).await.expect("read again");
     }
 
     /// Requests that meet one expired token at once renew it once: a refresh

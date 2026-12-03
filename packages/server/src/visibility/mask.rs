@@ -335,4 +335,49 @@ mod tests {
         apply_mask(&mut v, &FieldMask::new(["result..verdict".to_string()]));
         assert_eq!(v, json!({"result": {"verdict": "AC"}}));
     }
+
+    /// The SDK's per-test mask blanks every field of a test case result
+    /// but its ids. The row names every field, so a field added to the DTO
+    /// stops this from compiling until it is listed here, and then fails it
+    /// until the SDK masks it too.
+    #[test]
+    fn the_per_test_mask_blanks_every_test_case_field_but_its_ids() {
+        use broccoli_api_types::Verdict;
+        use broccoli_api_types::problem::StoredText;
+        use broccoli_api_types::submission::TestCaseResultResponse;
+
+        let row = TestCaseResultResponse {
+            id: 1,
+            verdict: Some(Verdict::Accepted),
+            score: Some(1.0),
+            time_used: Some(5),
+            memory_used: Some(256),
+            test_case_id: Some(7),
+            input: Some(StoredText::Text { text: "1 2".into() }),
+            expected_output: Some(StoredText::Text { text: "3".into() }),
+            stdout: Some("3".into()),
+            stderr: Some("warning".into()),
+            checker_output: Some("ok".into()),
+        };
+        let mut value = json!({ "result": { "test_case_results": [row] } });
+        let fields = value["result"]["test_case_results"][0]
+            .as_object()
+            .expect("a row is an object")
+            .clone();
+        assert!(fields.values().all(|v| !v.is_null()), "{fields:?}");
+
+        apply_mask(
+            &mut value,
+            &FieldMask::new(broccoli_server_sdk::visibility::per_test_mask_fields()),
+        );
+
+        let masked = &value["result"]["test_case_results"][0];
+        for name in fields.keys() {
+            match name.as_str() {
+                "id" => assert_eq!(masked[name], json!(1)),
+                "test_case_id" => assert_eq!(masked[name], json!(7)),
+                _ => assert!(masked[name].is_null(), "{name} is not masked"),
+            }
+        }
+    }
 }

@@ -253,8 +253,8 @@
 'ioi.config.task.prerequisiteCycle' = 'Circular dependency: {cycle}.'
 
 # Judging refusals (a system error that stands)
-'ioi.apiError.NO_TEST_CASES' = 'This problem has no test cases, so it cannot be judged. Ask the contest staff to add them.'
-'ioi.apiError.NOTHING_TO_SCORE' = 'No subtask of this problem can score: none is worth points and has a test case that counts toward it. Ask the contest staff to fix the problem.'
+'ioi.apiError.NO_TEST_CASES' = 'This problem has no test cases yet. Ask the contest staff.'
+'ioi.apiError.NOTHING_TO_SCORE' = 'No subtask of this problem can score. Ask the contest staff.'
 'ioi.apiError.SUBMISSION_NOT_FOUND' = 'This submission does not exist in this contest.'
 'ioi.apiError.NOT_YOUR_SUBMISSION' = 'This submission belongs to another contestant.'
 'ioi.apiError.SUBMISSION_NOT_IN_CONTEST' = 'This submission belongs to another contest.'

@@ -70,17 +70,7 @@ pub(crate) fn viewer_has_token_feedback_for_submission(
 /// path per test case.
 #[cfg(any(target_arch = "wasm32", test))]
 fn per_test_case_mask_fields() -> Vec<String> {
-    vec![
-        "result.test_case_results.*.verdict".to_string(),
-        "result.test_case_results.*.score".to_string(),
-        "result.test_case_results.*.time_used".to_string(),
-        "result.test_case_results.*.memory_used".to_string(),
-        "result.test_case_results.*.input".to_string(),
-        "result.test_case_results.*.expected_output".to_string(),
-        "result.test_case_results.*.stdout".to_string(),
-        "result.test_case_results.*.stderr".to_string(),
-        "result.test_case_results.*.checker_output".to_string(),
-    ]
+    broccoli_server_sdk::visibility::per_test_mask_fields()
 }
 
 /// The mask for a given `FeedbackLevel`. `Full` blanks nothing, so it is

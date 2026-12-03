@@ -53,6 +53,14 @@ export const QA_PAGE_POLL_MS = 5_000;
 export const CONTEST_PAGE_POLL_MS = 30_000;
 
 /**
+ * How long a live change waits before the list is read again: longer than
+ * the server keeps a contest's public threads for every viewer
+ * (`PUBLIC_THREADS_MAX_AGE`, 2 s), so a change made on another server shows
+ * in the read instead of the copy from before it.
+ */
+const PUBLIC_THREADS_TURNOVER_MS = 2_500;
+
+/**
  * A contest's clarifications. One observer polls them, at `pace`: the
  * contest layout's (`ClarificationNotices`), on every page of the contest.
  * Every other reader passes `false`, so it shares that poll instead of
@@ -70,6 +78,7 @@ export function useClarifications(
     enabled && pace !== false ? contestId : null,
     'clarifications',
     queryKey,
+    { minDelayMs: PUBLIC_THREADS_TURNOVER_MS },
   );
   const shown = livePace(live, pace);
   return useQuery({

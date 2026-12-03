@@ -385,17 +385,6 @@ impl LiveEvents {
         });
     }
 
-    /// Tell the staff that who answers a question changed: a claim is shown
-    /// only to judges.
-    pub fn claim_changed(&self, contest_id: i32) {
-        self.publish(LiveEvent {
-            topic: topics::CLARIFICATIONS.into(),
-            contest_id,
-            audience: Audience::Staff,
-            subject: None,
-        });
-    }
-
     /// Tell whoever may read a clarification thread that it changed: every
     /// contestant when it is public, otherwise the staff, its author and its
     /// recipient.

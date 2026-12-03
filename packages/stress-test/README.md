@@ -311,8 +311,9 @@ contestants, the admin's public and private answers, and its announcements. With
 one page of a contest it is enrolled in open until the replay ends: a page drawn
 by weight, polling each of its reads at a pace drawn within its spread, in real
 seconds whatever `--time-scale`, as a browser polls, and asking for a tagged
-answer again with its `ETag`. An expired access token is renewed with the
-refresh cookie, as the browser does, so the run's sign-ins happen once. The
+answer again with its `ETag`. The access token is renewed with the refresh
+cookie at nine tenths of the lifetime the server gave it, as the browser renews
+it, so no read meets an expired token and the run's sign-ins happen once. The
 summary gives each read's count, rate, errors, mean answer size and latency, and
 a failed read fails the run.
 
@@ -368,7 +369,7 @@ src/
 ├── main.rs           # `tokio::main` shim: parses CLI, calls `runner::run`
 ├── runner.rs         # phase orchestration + exit-code mapping
 ├── cli.rs            # clap definitions + Cli::validate
-├── client.rs         # reqwest wrapper + 401 token renewal + multipart
+├── client.rs         # reqwest wrapper + token renewal + multipart
 ├── dto.rs            # mirrored server request/response types
 ├── error.rs          # StressError / StressResult
 ├── events.rs         # Event enum sent runners → ui
