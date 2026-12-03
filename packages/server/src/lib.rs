@@ -14,6 +14,7 @@ pub mod handlers;
 pub mod hooks;
 pub mod host_funcs;
 pub mod manager;
+pub mod memory_metrics;
 pub mod middleware;
 pub mod migration;
 pub mod models;

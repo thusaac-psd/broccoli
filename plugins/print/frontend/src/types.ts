@@ -13,6 +13,9 @@ export interface PrintJob {
   user_id: number;
   username: string;
   display_name: string | null;
+  /** Where the team sits, from the contest's seat plan. */
+  room?: string | null;
+  seat?: string | null;
   problem_label: string | null;
   submission_id: number | null;
   language: string;

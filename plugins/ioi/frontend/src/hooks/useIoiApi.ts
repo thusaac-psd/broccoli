@@ -21,9 +21,10 @@ export function useIoiApi() {
       getContestInfo: (contestId: number) =>
         api.get<ContestInfoResponse>(`${ROUTES}/contests/${contestId}/info`),
 
-      getScoreboard: (contestId: number) =>
+      /** A page of the scoreboard; `params` asks for it (`useScoreboardPaging`). */
+      getScoreboard: (contestId: number, params: string) =>
         api.get<ScoreboardResponse>(
-          `${ROUTES}/contests/${contestId}/scoreboard`,
+          `${ROUTES}/contests/${contestId}/scoreboard?${params}`,
         ),
 
       getTaskConfig: (contestId: number, problemId: number) =>
