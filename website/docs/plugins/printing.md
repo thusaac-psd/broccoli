@@ -214,8 +214,8 @@ required, their request shows as awaiting approval until a volunteer releases it
 ## Running the queue
 
 Volunteers get a **Print Queue** dashboard. It lists every job with the
-contestant, problem, file, page count, and live status, and it updates on its own
-as jobs move. From here a volunteer can do the following.
+contestant and their seat, problem, file, page count, and live status, and it
+updates on its own as jobs move. The search box also finds jobs by seat or room. From here a volunteer can do the following.
 
 - **Approve** a job that is awaiting approval.
 - **Reprint** a job that came out wrong, which sends it back into the queue.
@@ -229,6 +229,11 @@ as jobs move. From here a volunteer can do the following.
 A separate panel shows your print stations and whether each one is online, so you
 can spot a station that has dropped off before contestants start asking where
 their printout is.
+
+When the contest has a seat plan, every printed page carries the contestant's
+seat and room in large type at the top right, so a runner can sort a stack of
+printouts by desk without looking anyone up. See
+[Seating contestants](../running-contests/accounts.md#seating-contestants).
 
 ## The job lifecycle
 

@@ -342,7 +342,7 @@ mod test_case_crud {
             .await;
 
         assert_eq!(res.status, 200);
-        let items = res.body.as_array().unwrap();
+        let items = res.body["data"].as_array().unwrap();
         assert_eq!(items.len(), 2);
     }
 
@@ -455,7 +455,7 @@ mod test_case_reorder {
             .get_with_token(&format!("/api/v1/problems/{pid}/test-cases"), &token)
             .await;
         assert_eq!(list.status, 200);
-        let items = list.body.as_array().unwrap();
+        let items = list.body["data"].as_array().unwrap();
         assert_eq!(items[0]["id"], tc3);
         assert_eq!(items[1]["id"], tc1);
         assert_eq!(items[2]["id"], tc2);
