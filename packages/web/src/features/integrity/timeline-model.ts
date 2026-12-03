@@ -34,6 +34,30 @@ export type TimelineRow =
 const ms = (iso: string) => new Date(iso).getTime();
 
 /**
+ * The contest's span on the timeline as of `nowMs`, the server's clock: from
+ * its start to its close (its end moved by its pauses and its latest
+ * start), a pause still going counted until now, as the server's window is.
+ */
+export function contestSpan(
+  contest: {
+    start_time: string;
+    timeline: {
+      ends_at: string;
+      closes_at?: string;
+      paused_since?: string | null;
+    };
+  },
+  nowMs: number,
+): { start: string; end: string } {
+  const { ends_at, closes_at, paused_since } = contest.timeline;
+  const pausedMs = paused_since ? Math.max(0, nowMs - ms(paused_since)) : 0;
+  return {
+    start: contest.start_time,
+    end: new Date(ms(closes_at ?? ends_at) + pausedMs).toISOString(),
+  };
+}
+
+/**
  * One timeline page as rows, with the contest's start and end placed where
  * they fall. A moment belongs to the page holding the first entry at or after
  * it (the last page when none is): it shows here when the entry before this
