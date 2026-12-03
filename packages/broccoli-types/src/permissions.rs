@@ -50,6 +50,10 @@ permissions! {
     CONTEST_ASSIST => "contest:assist",
     /// Delete contests.
     CONTEST_DELETE => "contest:delete",
+    /// Review contestants' activity for appeals and integrity reports: their
+    /// sign-ins, network addresses, devices and what they sent, and the
+    /// leads (shared addresses, two places at once) drawn from them.
+    CONTEST_REVIEW_ACTIVITY => "contest:review_activity",
     /// Manage users.
     USER_MANAGE => "user:manage",
     /// Manage roles and their permission grants.

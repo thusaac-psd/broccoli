@@ -32,6 +32,7 @@ const sidebars: SidebarsConfig = {
         'running-contests/plugin-settings',
         'running-contests/checking-output',
         'running-contests/contest-day-operations',
+        'running-contests/integrity-review',
         'running-contests/similarity-check',
       ],
     },

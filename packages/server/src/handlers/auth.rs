@@ -10,6 +10,7 @@ use tracing::instrument;
 
 use crate::client_ip::{ClientIp, ForwardedHop};
 use crate::config::ServerConfig;
+use crate::services::account_activity::{self, EventKind, RequestClient};
 use crate::services::failed_sign_ins::FailedSignIns;
 use crate::services::ip_quota;
 // visibility-bypass-audited: this module has no permission gate to name
@@ -131,6 +132,7 @@ pub async fn register(
 pub async fn login(
     State(state): State<AppState>,
     ClientIp(client_ip): ClientIp,
+    client: RequestClient,
     https: ReachedOverHttps,
     jar: CookieJar,
     AppJson(payload): AppJson<LoginRequest>,
@@ -170,6 +172,13 @@ pub async fn login(
         .settle(&state.mq, client_ip, &account, is_valid)
         .await?;
 
+    // A wrong password for an existing account goes on its activity record,
+    // where staff reviewing an appeal see attempts on it.
+    if !is_valid && let Some(user) = &maybe_user {
+        account_activity::record(&state.db, user.id, EventKind::SignInFailed, None, &client)
+            .await?;
+    }
+
     // The hash that verified is what the new session is opened against.
     let Some((user, hash)) = maybe_user
         .filter(|_| is_valid)
@@ -187,6 +196,7 @@ pub async fn login(
             user_id: user.id,
             hash: &hash,
         },
+        &client,
     )
     .await?
     .ok_or(AppError::InvalidCredentials)?;
@@ -215,6 +225,7 @@ pub async fn login(
 #[instrument(skip(state, jar))]
 pub async fn refresh(
     State(state): State<AppState>,
+    client: RequestClient,
     https: ReachedOverHttps,
     jar: CookieJar,
 ) -> Result<impl IntoResponse, AppError> {
@@ -223,8 +234,13 @@ pub async fn refresh(
         .map(|c| c.value().to_string())
         .ok_or(AppError::TokenMissing)?;
 
-    let (grant, refresh_token) =
-        rotate_refresh_token(&state.db, &state.config.auth.jwt_secret, &presented).await?;
+    let (grant, refresh_token) = rotate_refresh_token(
+        &state.db,
+        &state.config.auth.jwt_secret,
+        &presented,
+        &client,
+    )
+    .await?;
     let new_cookie = refresh::build_refresh_cookie(&refresh_token, https.0);
 
     Ok((jar.add(new_cookie), Json(LoginResponse::from(grant))))
@@ -244,6 +260,7 @@ pub async fn refresh(
 #[instrument(skip(state, jar, bearer))]
 pub async fn logout(
     State(state): State<AppState>,
+    client: RequestClient,
     https: ReachedOverHttps,
     BearerSession(bearer): BearerSession,
     jar: CookieJar,
@@ -253,7 +270,10 @@ pub async fn logout(
         None => None,
     };
     let sessions: Vec<i64> = bearer.into_iter().chain(cookie).collect();
-    end_sessions(&state.db, &sessions).await?;
+    let txn = state.db.begin().await?;
+    account_activity::record_sign_outs(&txn, &sessions, &client).await?;
+    end_sessions(&txn, &sessions).await?;
+    txn.commit().await?;
 
     let removal_cookie = refresh::build_removal_cookie(https.0);
 
@@ -504,6 +524,7 @@ pub async fn authorize_device(
 #[instrument(skip(state, payload))]
 pub async fn poll_device_token(
     State(state): State<AppState>,
+    client: RequestClient,
     AppJson(payload): AppJson<DeviceTokenRequest>,
 ) -> Result<impl IntoResponse, AppError> {
     let outcome = device_auth::poll(
@@ -511,6 +532,7 @@ pub async fn poll_device_token(
         &state.config.auth.jwt_secret,
         &payload.device_code,
         POLL_INTERVAL_SECS,
+        &client,
     )
     .await?;
     let (status, body) = match outcome {
@@ -588,12 +610,14 @@ pub async fn issue_cli_token(
 #[instrument(skip(state, payload))]
 pub async fn cli_refresh(
     State(state): State<AppState>,
+    client: RequestClient,
     AppJson(payload): AppJson<CliRefreshRequest>,
 ) -> Result<Json<CliTokenResponse>, AppError> {
     let (grant, refresh_token) = rotate_refresh_token(
         &state.db,
         &state.config.auth.jwt_secret,
         &payload.refresh_token,
+        &client,
     )
     .await?;
 
