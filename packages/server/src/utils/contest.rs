@@ -47,6 +47,12 @@ pub fn ends_at(contest: &contest::Model, now: DateTime<Utc>) -> DateTime<Utc> {
     contest.end_time + pause_shift(contest.start_time, &contest.pauses, now)
 }
 
+/// When `contest` stops running for its latest contestant as of `now`, at
+/// the latest: [`ends_at`] moved by the largest start offset.
+pub fn closes_at(contest: &contest::Model, now: DateTime<Utc>) -> DateTime<Utc> {
+    ends_at(contest, now) + Duration::seconds(i64::from(contest.max_start_offset_seconds))
+}
+
 /// The clock of a contest with this schedule and these pauses.
 pub fn clock_of(
     start_time: DateTime<Utc>,
@@ -636,6 +642,17 @@ mod tests {
             at(30),
             "the open pause counts until now"
         );
+    }
+
+    #[test]
+    fn the_close_is_the_end_moved_by_the_latest_start() {
+        let c = contest::Model {
+            pauses: pauses(&[(12, None)]),
+            max_start_offset_seconds: 180,
+            ..timeline(Some(0), Some(30))
+        };
+        assert_eq!(closes_at(&c, at(15)), at(26));
+        assert_eq!(closes_at(&timeline(None, None), at(25)), at(20));
     }
 
     #[test]

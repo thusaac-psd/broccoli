@@ -273,12 +273,12 @@ impl Window {
         }
     }
 
-    /// [`Window::around`] the contest from its start to its end as of `now`,
-    /// moved by its pauses.
+    /// [`Window::around`] the contest from its start to its close as of
+    /// `now`: its end moved by its pauses and its latest start.
     pub fn of_contest(contest: &crate::entity::contest::Model, now: DateTime<Utc>) -> Self {
         Self::around(
             contest.start_time,
-            crate::utils::contest::ends_at(contest, now),
+            crate::utils::contest::closes_at(contest, now),
         )
     }
 }
