@@ -1072,14 +1072,6 @@ pub fn api_standings(input: String) -> FnResult<String> {
     run_api_handler(&input, handle_standings)
 }
 
-/// Tells the contest's pages, after each result, that the board may have
-/// changed (`icpc.board`).
-#[cfg(target_arch = "wasm32")]
-#[plugin_fn]
-pub fn announce_board(input: String) -> FnResult<String> {
-    Ok(Host::new().live.announce_after_judging(&input, "board")?)
-}
-
 #[cfg(target_arch = "wasm32")]
 #[plugin_fn]
 pub fn api_reveal(input: String) -> FnResult<String> {
@@ -1156,14 +1148,6 @@ fn handle_reveal(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRespo
     let record = serde_json::to_string(&window)?;
     host.storage
         .set(&[(reveal_key(contest_id).as_str(), record.as_str())])?;
-    if let Err(error) = host
-        .live
-        .publish(contest_id, "board", LiveAudience::Contest)
-    {
-        let _ = host
-            .log
-            .info(&format!("Could not announce the revealed board: {error}"));
-    }
     Ok(PluginHttpResponse {
         status: 200,
         body: Some(serde_json::json!({ "revealed": true })),

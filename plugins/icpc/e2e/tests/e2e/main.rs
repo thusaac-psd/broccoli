@@ -16,6 +16,5 @@ mod config;
 mod icpc;
 mod identifier_text;
 mod lifecycle;
-mod live;
 mod route_access;
 mod submission;

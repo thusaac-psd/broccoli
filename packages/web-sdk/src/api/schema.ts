@@ -207,6 +207,24 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/admin/plugins/{id}/enablement': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Whether a plugin runs everywhere no narrower scope decides */
+    get: operations['getPluginGlobalEnablement'];
+    /** Switch a plugin on or off everywhere no narrower scope decides */
+    put: operations['setPluginGlobalEnablement'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/admin/plugins/{id}/reload': {
     parameters: {
       query?: never;
@@ -242,30 +260,6 @@ export interface paths {
      * @description Removes the uploaded archive a plugin runs from, on every server replica. If the serving replica's bundle has a copy of the plugin, that copy becomes the source again (loaded on the serving replica first when the plugin is enabled); otherwise the plugin is removed from the fleet and its pending timers are deleted. `expect` names the outcome the admin confirmed; if this replica would do the other, nothing changes and the call answers 409. Allowed even when uploads are switched off. Requires `plugin:manage` permission.
      */
     delete: operations['removePluginUpload'];
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  '/admin/settings/live-updates': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    /**
-     * Whether live updates are on
-     * @description Requires `system:admin`.
-     */
-    get: operations['getLiveUpdates'];
-    /**
-     * Turn live updates on or off
-     * @description Requires `system:admin`. Turns live updates on or off for every server at once, with no restart; off on a fresh install. While on, contest pages hear of changes over `GET /contests/{id}/events` and poll only at a slow safety pace; turning them off ends every open stream within seconds, and pages go back to polling.
-     */
-    put: operations['setLiveUpdates'];
-    post?: never;
-    delete?: never;
     options?: never;
     head?: never;
     patch?: never;
@@ -1334,19 +1328,17 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  '/contests/{id}/events': {
+  '/contests/{id}/enablement/{plugin_id}': {
     parameters: {
       query?: never;
       header?: never;
       path?: never;
       cookie?: never;
     };
-    /**
-     * Hear when a contest page's data changes
-     * @description A `text/event-stream` that tells a contest page when what it shows has changed, so it reads it again then instead of polling. It opens with `ready` (`{reset}`: read everything again when true), then sends `change` events (`{topic, subject?}`, with an `id` to send back as `Last-Event-ID` on reconnect), `reset` (read everything again), and ends with `reauth` when the access token expires (reconnect with a fresh one) or `off` when an admin turns live updates off. An event carries no content: the page reads the change through the route that shows it. A comment is sent every 15 seconds while idle. 503 LIVE_UPDATES_OFF while live updates are off: poll, and try again after `Retry-After`.
-     */
-    get: operations['streamContestEvents'];
-    put?: never;
+    /** Whether a plugin runs for a contest's problems, by the contest's own record */
+    get: operations['getContestEnablement'];
+    /** Switch a plugin on or off for a contest's problems */
+    put: operations['setContestEnablement'];
     post?: never;
     delete?: never;
     options?: never;
@@ -1722,6 +1714,24 @@ export interface paths {
     post?: never;
     /** Delete config for a namespace on a contest-problem */
     delete: operations['deleteContestProblemConfig'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/contests/{id}/problems/{problem_id}/enablement/{plugin_id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Whether a plugin runs for a problem in a contest, by that pairing's own record */
+    get: operations['getContestProblemEnablement'];
+    /** Switch a plugin on or off for a problem in a contest */
+    put: operations['setContestProblemEnablement'];
+    post?: never;
+    delete?: never;
     options?: never;
     head?: never;
     patch?: never;
@@ -2385,6 +2395,24 @@ export interface paths {
     post?: never;
     /** Delete config for a namespace on a problem */
     delete: operations['deleteProblemConfig'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/problems/{id}/enablement/{plugin_id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Whether a plugin runs for a problem, by the problem's own record */
+    get: operations['getProblemEnablement'];
+    /** Switch a plugin on or off for a problem */
+    put: operations['setProblemEnablement'];
+    post?: never;
+    delete?: never;
     options?: never;
     head?: never;
     patch?: never;
@@ -5355,10 +5383,6 @@ export interface components {
        */
       total_pages?: number | null;
     };
-    /** @description Whether live updates are on, fleet-wide. */
-    LiveUpdatesStatus: {
-      on: boolean;
-    };
     LoginRequest: {
       /** @example s3cure_P@ss! */
       password: string;
@@ -5590,7 +5614,6 @@ export interface components {
        */
       config_withheld: boolean;
       description?: string | null;
-      enabled?: boolean | null;
       json_schema?: unknown;
       /** @example checker */
       namespace: string;
@@ -5647,6 +5670,22 @@ export interface components {
       status: components['schemas']['PluginStatusResponse'];
       /** @example 1.0.0 */
       version: string;
+    };
+    /**
+     * @description Whether a plugin runs at one problem, contest, problem in a contest, or
+     *     everywhere: the scope's own record, one per plugin whatever configs it
+     *     stores there. The most specific scope with a record decides, and a scope
+     *     with none leaves it to the next scope up (contest problem, contest,
+     *     problem, plugin-wide); a plugin no scope switches on does not run.
+     */
+    PluginEnablement: {
+      /**
+       * @description `true` or `false` when this scope decides; `null` when it has no
+       *     record and leaves it to the scope above.
+       */
+      enabled?: boolean | null;
+      /** @example my-plugin */
+      plugin_id: string;
     };
     /** @description A plugin's state across all live server replicas. */
     PluginFleetResponse: {
@@ -6375,6 +6414,14 @@ export interface components {
       room?: string | null;
       /** @example B12 */
       seat?: string | null;
+    };
+    SetPluginEnablementRequest: {
+      /**
+       * @description `true` or `false` decides at this scope; `null` removes the scope's
+       *     record and leaves it to the scope above. Required: a body that leaves
+       *     it out says nothing, so it is refused rather than read as `null`.
+       */
+      enabled: boolean | null;
     };
     /** @description An address more than one participant used during the window. */
     SharedAddress: {
@@ -7282,14 +7329,12 @@ export interface components {
       /** @example 2 */
       updated: number;
     };
+    /**
+     * @description A config to store. Whether the plugin runs here is not part of it: that is
+     *     the plugin's enablement at the scope (`PluginEnablement`), set on its own.
+     */
     UpsertPluginConfigRequest: {
       config: unknown;
-      /**
-       * @description The row's toggle: `true` or `false` decides whether the plugin runs
-       *     here, `null` leaves it to the scope above. Left out, a stored row
-       *     keeps its toggle.
-       */
-      enabled?: boolean | null;
       /**
        * Format: int32
        * @description The row's position. Left out, a stored row keeps its position and a
@@ -8273,6 +8318,128 @@ export interface operations {
       };
     };
   };
+  getPluginGlobalEnablement: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Plugin ID */
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The plugin-wide enablement */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PluginEnablement'];
+        };
+      };
+      /** @description Validation error (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description The plugin is not installed (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  setPluginGlobalEnablement: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Plugin ID */
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['SetPluginEnablementRequest'];
+      };
+    };
+    responses: {
+      /** @description The plugin-wide enablement as set */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PluginEnablement'];
+        };
+      };
+      /** @description Validation error (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description The plugin is not installed (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
   reloadPlugin: {
     parameters: {
       query?: never;
@@ -8385,95 +8552,6 @@ export interface operations {
       };
       /** @description The plugin has no uploaded version, it changed through another replica meanwhile, or this replica would do something other than `expect` (CONFLICT); or the bundled copy is a language pack for a locale another enabled language pack provides (LANGUAGE_PACK_TAKEN) */
       409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['ErrorBody'];
-        };
-      };
-    };
-  };
-  getLiveUpdates: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      /** @description Whether live updates are on */
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['LiveUpdatesStatus'];
-        };
-      };
-      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
-      401: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['ErrorBody'];
-        };
-      };
-      /** @description Forbidden (PERMISSION_DENIED) */
-      403: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['ErrorBody'];
-        };
-      };
-    };
-  };
-  setLiveUpdates: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        'application/json': components['schemas']['LiveUpdatesStatus'];
-      };
-    };
-    responses: {
-      /** @description Whether live updates are on now */
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['LiveUpdatesStatus'];
-        };
-      };
-      /** @description Validation error (VALIDATION_ERROR) */
-      400: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['ErrorBody'];
-        };
-      };
-      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
-      401: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['ErrorBody'];
-        };
-      };
-      /** @description Forbidden (PERMISSION_DENIED) */
-      403: {
         headers: {
           [name: string]: unknown;
         };
@@ -11662,28 +11740,36 @@ export interface operations {
       };
     };
   };
-  streamContestEvents: {
+  getContestEnablement: {
     parameters: {
       query?: never;
-      header?: {
-        /** @description The id of the last event the page heard, to replay what it missed */
-        'Last-Event-ID'?: string | null;
-      };
+      header?: never;
       path: {
         /** @description Contest ID */
         id: number;
+        /** @description Plugin ID */
+        plugin_id: string;
       };
       cookie?: never;
     };
     requestBody?: never;
     responses: {
-      /** @description The event stream */
+      /** @description The contest's enablement of the plugin */
       200: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          'text/event-stream': string;
+          'application/json': components['schemas']['PluginEnablement'];
+        };
+      };
+      /** @description Validation error (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
         };
       };
       /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
@@ -11695,7 +11781,16 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description Contest not found (NOT_FOUND) */
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest not found, or the plugin is not installed (NOT_FOUND) */
       404: {
         headers: {
           [name: string]: unknown;
@@ -11704,8 +11799,64 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description Live updates are off (LIVE_UPDATES_OFF), or this server cannot read their stream right now (QUEUE_UNAVAILABLE); carries Retry-After */
-      503: {
+    };
+  };
+  setContestEnablement: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+        /** @description Plugin ID */
+        plugin_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['SetPluginEnablementRequest'];
+      };
+    };
+    responses: {
+      /** @description The contest's enablement as set */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PluginEnablement'];
+        };
+      };
+      /** @description Validation error (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest not found, or the plugin is not installed (NOT_FOUND) */
+      404: {
         headers: {
           [name: string]: unknown;
         };
@@ -13212,6 +13363,136 @@ export interface operations {
         };
       };
       /** @description Config not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  getContestProblemEnablement: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+        /** @description Problem ID */
+        problem_id: number;
+        /** @description Plugin ID */
+        plugin_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The contest problem's enablement of the plugin */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PluginEnablement'];
+        };
+      };
+      /** @description Validation error (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest problem not found, or the plugin is not installed (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  setContestProblemEnablement: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+        /** @description Problem ID */
+        problem_id: number;
+        /** @description Plugin ID */
+        plugin_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['SetPluginEnablementRequest'];
+      };
+    };
+    responses: {
+      /** @description The contest problem's enablement as set */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PluginEnablement'];
+        };
+      };
+      /** @description Validation error (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest problem not found, or the plugin is not installed (NOT_FOUND) */
       404: {
         headers: {
           [name: string]: unknown;
@@ -16315,6 +16596,132 @@ export interface operations {
         };
       };
       /** @description Config not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  getProblemEnablement: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Problem ID */
+        id: number;
+        /** @description Plugin ID */
+        plugin_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The problem's enablement of the plugin */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PluginEnablement'];
+        };
+      };
+      /** @description Validation error (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Problem not found, or the plugin is not installed (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  setProblemEnablement: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Problem ID */
+        id: number;
+        /** @description Plugin ID */
+        plugin_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['SetPluginEnablementRequest'];
+      };
+    };
+    responses: {
+      /** @description The problem's enablement as set */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PluginEnablement'];
+        };
+      };
+      /** @description Validation error (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Problem not found, or the plugin is not installed (NOT_FOUND) */
       404: {
         headers: {
           [name: string]: unknown;

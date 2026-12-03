@@ -13,7 +13,6 @@ import {
   useResolveClarification,
   useToggleReplyPublic,
 } from '../../hooks/use-clarifications';
-import { useFillHeight } from '../../hooks/use-fill-height';
 import { useLockBodyScroll } from '../../hooks/use-lock-body-scroll';
 import { useProblemChoices } from '../../hooks/use-problem-choices';
 import {
@@ -252,15 +251,11 @@ export function JudgeDesk({
 
   const showPane = bulk || selected !== null;
   useLockBodyScroll(isMobile && showPane);
-  const panesRef = useFillHeight();
 
   return (
     <div className="flex flex-col gap-3">
       <DeskViewTabs view={view} counts={counts} onChange={setView} />
-      <div
-        ref={panesRef}
-        className="grid overflow-hidden rounded-lg border bg-card md:h-[var(--fill-height,calc(100dvh-10rem))] md:min-h-[480px] md:grid-cols-[minmax(300px,380px)_1fr]"
-      >
+      <div className="grid overflow-hidden rounded-lg border bg-card md:h-[calc(100dvh-14rem)] md:min-h-[480px] md:grid-cols-[minmax(300px,380px)_1fr]">
         <section
           aria-label={t('clarification.desk.listLabel')}
           className={cn('min-h-0 md:border-r', showPane && 'hidden md:block')}

@@ -24,23 +24,13 @@ async function open(
 ) {
   const unanswered = await mockApi(page, viewer, served);
   const failures: string[] = [];
-  // The live stream refused while live updates are off is a designed
-  // answer: the page polls instead.
-  const liveOff = (url: string) =>
-    /\/api\/v1\/contests\/\d+\/events$/.test(url);
   page.on('response', (response) => {
-    if (
-      response.status() >= 400 &&
-      response.url().includes('/api/') &&
-      !(response.status() === 503 && liveOff(response.url()))
-    ) {
+    if (response.status() >= 400 && response.url().includes('/api/')) {
       failures.push(`${response.status()} ${response.url()}`);
     }
   });
   page.on('console', (message) => {
-    if (message.type() === 'error' && !liveOff(message.location().url)) {
-      failures.push(message.text());
-    }
+    if (message.type() === 'error') failures.push(message.text());
   });
   page.on('pageerror', (error) => failures.push(error.message));
   await page.addInitScript((t) => localStorage.setItem('theme', t), theme);

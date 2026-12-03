@@ -1,4 +1,4 @@
-import { LOCALE_STORAGE_KEY, pickLocale } from '@broccoli/web-sdk/i18n';
+import { LOCALE_STORAGE_KEY } from '@broccoli/web-sdk/i18n';
 import { Button } from '@broccoli/web-sdk/ui';
 import { RotateCcw, ServerCrash, Undo2 } from 'lucide-react';
 import { Component, type ErrorInfo, type ReactNode } from 'react';
@@ -22,20 +22,18 @@ interface State {
  * page needs) in this boundary, and the crash being reported may have
  * originated inside one of those providers. It therefore deliberately uses no
  * app context: its strings come from the embedded language packs, in the
- * saved locale (else the browser's language, else English), and navigation uses raw window
+ * saved locale (else English), and navigation uses raw window
  * APIs, so the fallback can never crash itself. It visually mirrors
  * AppErrorPage.
  */
 /** Translate `key` without the i18n context, from the embedded packs. */
 function t(key: MessageKey): string {
   try {
-    const locale = pickLocale(
-      localStorage.getItem(LOCALE_STORAGE_KEY),
-      navigator.languages ?? [navigator.language],
-      Object.keys(embeddedCatalogs),
-      'en',
+    const locale = localStorage.getItem(LOCALE_STORAGE_KEY);
+    return (
+      (locale ? embeddedCatalogs[locale]?.[key] : undefined) ??
+      sourceCatalog[key]
     );
-    return embeddedCatalogs[locale]?.[key] ?? sourceCatalog[key];
   } catch {
     return sourceCatalog[key];
   }

@@ -16,18 +16,8 @@ const HTTP1_HEADER_READ_TIMEOUT: Duration = Duration::from_secs(30);
 const GRACEFUL_SHUTDOWN_DRAIN_TIMEOUT: Duration = Duration::from_secs(30);
 const ACCEPT_ERROR_RETRY_DELAY: Duration = Duration::from_secs(1);
 
-/// Serve until the process is told to stop, then run `on_signal` (ending
-/// what never finishes on its own, such as live streams) and drain.
-pub async fn serve_with_shutdown(
-    listener: TcpListener,
-    app: axum::Router,
-    on_signal: impl FnOnce() + Send + 'static,
-) -> anyhow::Result<()> {
-    let signal = async move {
-        shutdown_signal().await;
-        on_signal();
-    };
-    serve_with_graceful_shutdown(listener, app, signal).await
+pub async fn serve_with_shutdown(listener: TcpListener, app: axum::Router) -> anyhow::Result<()> {
+    serve_with_graceful_shutdown(listener, app, shutdown_signal()).await
 }
 
 pub async fn serve_with_graceful_shutdown<F>(

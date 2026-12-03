@@ -64,13 +64,7 @@ test('a connected bracket stream stops the bracket polls', async ({ page }) => {
     const fetch = window.fetch.bind(window);
     window.fetch = (input, init) => {
       const accept = new Headers(init?.headers).get('Accept');
-      if (
-        accept === 'text/event-stream' &&
-        // The core live stream asks too; only the bracket's is faked.
-        String(input instanceof Request ? input.url : input).includes(
-          '/bracket',
-        )
-      ) {
+      if (accept === 'text/event-stream') {
         const body = new ReadableStream<Uint8Array>({
           start(controller) {
             controller.enqueue(
@@ -181,13 +175,7 @@ test('a bracket stream the server refused for a while waits as long as it asked,
     (window as unknown as { streams: number }).streams = 0;
     window.fetch = (input, init) => {
       const accept = new Headers(init?.headers).get('Accept');
-      if (
-        accept === 'text/event-stream' &&
-        // The core live stream asks too; only the bracket's is faked.
-        String(input instanceof Request ? input.url : input).includes(
-          '/bracket',
-        )
-      ) {
+      if (accept === 'text/event-stream') {
         (window as unknown as { streams: number }).streams += 1;
         return Promise.resolve(
           new Response(

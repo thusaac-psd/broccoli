@@ -438,6 +438,22 @@ pub mod routes {
         format!("/api/v1/admin/plugins/{plugin_id}/config/{namespace}")
     }
 
+    pub fn problem_enablement(problem_id: i32, plugin_id: &str) -> String {
+        format!("/api/v1/problems/{problem_id}/enablement/{plugin_id}")
+    }
+
+    pub fn contest_enablement(contest_id: i32, plugin_id: &str) -> String {
+        format!("/api/v1/contests/{contest_id}/enablement/{plugin_id}")
+    }
+
+    pub fn contest_problem_enablement(contest_id: i32, problem_id: i32, plugin_id: &str) -> String {
+        format!("/api/v1/contests/{contest_id}/problems/{problem_id}/enablement/{plugin_id}")
+    }
+
+    pub fn plugin_global_enablement(plugin_id: &str) -> String {
+        format!("/api/v1/admin/plugins/{plugin_id}/enablement")
+    }
+
     pub fn contest_problem_config(contest_id: i32, problem_id: i32) -> String {
         format!("/api/v1/contests/{contest_id}/problems/{problem_id}/config")
     }
@@ -775,11 +791,6 @@ impl TestApp {
             None => database.name().to_string(),
         };
         let mq = mq::Mq::lazy(&mq_url, &mq_namespace).expect("valid redis url");
-        let live = server::services::live_events::LiveEvents::new(
-            Some(redis::Client::open(mq_url.as_str()).expect("valid redis url")),
-            server::services::live_events::stream_key(&mq_namespace),
-        );
-        tokio::spawn(server::services::live_events::run(live.clone(), db.clone()));
 
         let plugin_cache = crate::plugin_cache_dir();
         let mut app_config = AppConfig {
@@ -919,7 +930,6 @@ impl TestApp {
                 stored_blobs: Default::default(),
                 plugin_config_cache: plugin_config_cache.clone(),
                 judging_sessions: judging_sessions.clone(),
-                live: live.clone(),
             },
             Some(test_metrics.clone()),
         )
@@ -1038,7 +1048,6 @@ impl TestApp {
             plugin_sql,
             last_workers: Default::default(),
             shared_reads: Default::default(),
-            live,
         });
         if !options.no_workers {
             state

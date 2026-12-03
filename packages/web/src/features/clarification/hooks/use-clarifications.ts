@@ -7,7 +7,6 @@ import {
 } from '@broccoli/web-sdk/hooks';
 import type { I18nContextValue } from '@broccoli/web-sdk/i18n';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { livePace, useLiveRefresh } from '@broccoli/web-sdk/live';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 
@@ -56,8 +55,7 @@ export const CONTEST_PAGE_POLL_MS = 30_000;
  * A contest's clarifications. One observer polls them, at `pace`: the
  * contest layout's (`ClarificationNotices`), on every page of the contest.
  * Every other reader passes `false`, so it shares that poll instead of
- * starting one of its own. That observer also hears of each change live,
- * and while it does, polls `LIVE_POLL_FACTOR` times as seldom.
+ * starting one of its own.
  */
 export function useClarifications(
   contestId: number,
@@ -65,18 +63,11 @@ export function useClarifications(
   pace: number | false,
 ) {
   const apiClient = useApiClient();
-  const queryKey = ['contest-clarifications', contestId];
-  const live = useLiveRefresh(
-    enabled && pace !== false ? contestId : null,
-    'clarifications',
-    queryKey,
-  );
-  const shown = livePace(live, pace);
   return useQuery({
-    queryKey,
+    queryKey: ['contest-clarifications', contestId],
     queryFn: () => fetchClarifications(apiClient, contestId),
     enabled,
-    ...(shown === false ? {} : { refetchInterval: pollInterval(shown) }),
+    ...(pace === false ? {} : { refetchInterval: pollInterval(pace) }),
   });
 }
 

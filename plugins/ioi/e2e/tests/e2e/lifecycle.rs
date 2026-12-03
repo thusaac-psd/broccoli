@@ -68,14 +68,16 @@ async fn ioi_contest_full_lifecycle() {
     let contest_id = app
         .create_typed_contest(&admin, "IOI Lifecycle", "ioi", true, true)
         .await;
+    let config_path = format!("/api/v1/contests/{contest_id}/config/ioi/contest");
     let config = app
         .put_with_token(
-            &format!("/api/v1/contests/{contest_id}/config/ioi/contest"),
-            &json!({ "config": { "scoring_mode": "max_submission" }, "enabled": true }),
+            &config_path,
+            &json!({ "config": { "scoring_mode": "max_submission" } }),
             &admin,
         )
         .await;
     assert_eq!(config.status, 200, "{}", config.text);
+    app.set_enablement(&config_path, Some(true), &admin).await;
     app.add_problem_to_contest_with_label(contest_id, p1, "A", &admin)
         .await;
     app.add_problem_to_contest_with_label(contest_id, p2, "B", &admin)

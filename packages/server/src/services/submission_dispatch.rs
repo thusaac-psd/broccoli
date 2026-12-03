@@ -69,10 +69,9 @@ pub(crate) fn spawn_after_judging_hooks(state: &AppState, submission_id: i32, sh
     let db = state.db.clone();
     let hook_registry = state.registries.hook_registry.clone();
     let owners = state.type_providers();
-    let live = state.live.clone();
     tokio::spawn(async move {
         let _judging = judging;
-        fire_after_judging_hooks(&db, hook_registry, &owners, &live, submission_id, shown).await;
+        fire_after_judging_hooks(&db, hook_registry, &owners, submission_id, shown).await;
     });
 }
 
@@ -82,7 +81,6 @@ pub(crate) async fn fire_after_judging_hooks(
     db: &DatabaseConnection,
     hook_registry: hooks::SharedHookRegistry,
     owners: &crate::registry::TypeProviders,
-    live: &crate::services::live_events::LiveEvents,
     submission_id: i32,
     shown: ResultShown,
 ) {
@@ -102,14 +100,13 @@ pub(crate) async fn fire_after_judging_hooks(
         return;
     }
 
-    dispatch_after_judging_hooks(db, hook_registry, owners, live, &sub, shown).await;
+    dispatch_after_judging_hooks(db, hook_registry, owners, &sub, shown).await;
 }
 
 pub(crate) async fn fire_after_judging_hooks_for_detached_completion(
     db: &DatabaseConnection,
     hook_registry: hooks::SharedHookRegistry,
     owners: &crate::registry::TypeProviders,
-    live: &crate::services::live_events::LiveEvents,
     completion: &DetachedSubmissionCompletion,
 ) {
     if !completion.fire_after_judging {
@@ -121,7 +118,6 @@ pub(crate) async fn fire_after_judging_hooks_for_detached_completion(
                     db,
                     hook_registry,
                     owners,
-                    live,
                     submission_id,
                     ResultShown::Applied { generation },
                 )
@@ -177,22 +173,16 @@ pub(crate) async fn fire_after_judging_hooks_for_detached_completion(
         }
     }
 
-    dispatch_after_judging_hooks(db, hook_registry, owners, live, &sub, ResultShown::Judged).await;
+    dispatch_after_judging_hooks(db, hook_registry, owners, &sub, ResultShown::Judged).await;
 }
 
 async fn dispatch_after_judging_hooks(
     db: &DatabaseConnection,
     hook_registry: hooks::SharedHookRegistry,
     owners: &crate::registry::TypeProviders,
-    live: &crate::services::live_events::LiveEvents,
     sub: &submission::Model,
     shown: ResultShown,
 ) {
-    // Its author's page reads the result now; what of it the author may see
-    // is the read's to decide.
-    if let Some(contest_id) = sub.contest_id {
-        live.submission_changed(contest_id, sub.user_id, sub.id);
-    }
     let verdict = sub
         .verdict
         .as_ref()
@@ -646,7 +636,6 @@ pub(crate) async fn dispatch_judgement(state: AppState, claimed: ClaimedJudgemen
     let hook_registry = state.registries.hook_registry.clone();
     let owners = state.type_providers();
     let db = state.db.clone();
-    let live_events = state.live.clone();
     let metrics = state.metrics.clone();
     let submission_id = submission.id;
     let problem_id = submission.problem_id;
@@ -732,7 +721,6 @@ pub(crate) async fn dispatch_judgement(state: AppState, claimed: ClaimedJudgemen
                     &db,
                     hook_registry,
                     &owners,
-                    &live_events,
                     submission_id,
                     ResultShown::Judged,
                 )
@@ -747,7 +735,6 @@ pub(crate) async fn dispatch_judgement(state: AppState, claimed: ClaimedJudgemen
                             &db,
                             hook_registry,
                             &owners,
-                            &live_events,
                             submission_id,
                             ResultShown::Applied { generation },
                         )

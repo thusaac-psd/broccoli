@@ -3,7 +3,7 @@ use async_trait::async_trait;
 use broccoli_types::types::HookResponse;
 use common::event::GenericEvent;
 use common::hook::{GenericHook, GenericHookAction, HookAction};
-use std::sync::{Arc, Weak};
+use std::sync::Arc;
 
 pub use broccoli_types::manifest::{HookMode, HookScope};
 
@@ -112,9 +112,7 @@ fn interpret_hook_output(
 }
 
 pub struct PluginHook<M: PluginManager + ?Sized> {
-    /// Held weakly: the manager's own host functions reach the hook
-    /// registry, so a strong hold would keep a gone server's plugins alive.
-    plugin_manager: Weak<M>,
+    plugin_manager: Arc<M>,
     plugin_id: String,
     function_name: String,
     topics: Vec<String>,
@@ -132,7 +130,7 @@ impl<M: PluginManager + ?Sized> PluginHook<M> {
         mode: HookMode,
     ) -> Self {
         Self {
-            plugin_manager: Arc::downgrade(&plugin_manager),
+            plugin_manager,
             plugin_id,
             function_name,
             topics,
@@ -192,12 +190,8 @@ impl<M: PluginManager + Send + Sync + ?Sized + 'static> GenericHook for PluginHo
             }
         };
 
-        // A server going away has no plugins left to answer: try again
-        // elsewhere, never a decision.
-        let Some(plugin_manager) = self.plugin_manager.upgrade() else {
-            anyhow::bail!("the plugin manager of hook {} is gone", self.plugin_id);
-        };
-        let call_result = plugin_manager
+        let call_result = self
+            .plugin_manager
             .call_raw(&self.plugin_id, &self.function_name, input_bytes, options)
             .await;
 

@@ -100,9 +100,22 @@ A stored value may leave fields out: they read as their defaults. When an
 upgrade changes a schema, inspecting or uploading the archive lists every
 stored config the new schema refuses under `incompatible_configs`.
 
-A write that leaves out the row's `enabled` toggle or its `position` keeps
-what the stored row has; `"enabled": null` clears the toggle, so the level
-above decides.
+A write that leaves out the row's `position` keeps what the stored row has.
+
+## Switch a plugin on or off
+
+Whether your plugin runs for a problem, a contest, or a problem in a contest is
+a record of its own at that scope, apart from your configs: one switch for all
+of your namespaces there, set whether or not you store a config there. The most
+specific scope with a record decides (problem in a contest, contest, problem,
+then plugin-wide), and a scope without one leaves it to the next scope up. A
+plugin no scope switches on does not run its resource hooks.
+
+Admins set it on each scope's `enablement` route, for example
+`PUT /api/v1/problems/{id}/enablement/{plugin_id}` with
+`{"enabled": true}`, `false`, or `null` to remove the record. A config write
+cannot set it. Your plugin reads it with every config: `enabled` on each scope's
+result, and `is_enabled` on the effective config.
 
 ## Keep a secret
 
@@ -400,9 +413,8 @@ top-level field comes from.
 The rule is `resolve_cascade` in `broccoli-types`, and it is the one rule for
 every reader: your plugin's reads, the admin forms, which show what each scope
 inherits from `GET …/config/cascade` (`/problems/{id}`, `/contests/{id}` and
-`/contests/{id}/problems/{problem_id}`), and the host's choice of whose
-resource-scoped hooks run for a submission (a plugin runs when any of its
-namespaces is on there).
+and `/contests/{id}/problems/{problem_id}`). Whether your resource hooks run
+for a submission is a separate switch, below.
 
 ## Mark what judging reads
 

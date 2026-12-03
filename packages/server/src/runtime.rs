@@ -255,11 +255,6 @@ impl ServerRuntime {
 
         let worker_slots = crate::dispatcher::fanout::WorkerSlots::default();
         let judging_sessions = crate::services::judging_sessions::JudgingSessions::default();
-        let live = crate::services::live_events::LiveEvents::new(
-            redis_client.as_deref().cloned(),
-            crate::services::live_events::stream_key(&app_config.mq.operation_queue_name),
-        );
-        tokio::spawn(crate::services::live_events::run(live.clone(), db.clone()));
         if let Some(client) = &redis_client {
             worker_slots.spawn_refresh(client.clone(), app_config.mq.operation_queue_name.clone());
         }
@@ -294,7 +289,6 @@ impl ServerRuntime {
                 stored_blobs: Default::default(),
                 plugin_config_cache: plugin_config_cache.clone(),
                 judging_sessions: judging_sessions.clone(),
-                live: live.clone(),
             },
             Some(metrics.clone()),
         )
@@ -373,7 +367,6 @@ impl ServerRuntime {
             plugin_sql,
             last_workers: Default::default(),
             shared_reads: Default::default(),
-            live,
         });
 
         crate::handlers::system::spawn_queue_depth_sampler(state.clone(), Duration::from_secs(5));
@@ -447,8 +440,7 @@ impl ServerRuntime {
     }
 
     pub async fn serve(mut self) -> anyhow::Result<()> {
-        let live = self.state.live.clone();
-        let serve_result = serve_with_shutdown(self.listener, self.app, move || live.shut_down())
+        let serve_result = serve_with_shutdown(self.listener, self.app)
             .await
             .with_context(|| format!("Server runtime error at http://{}", self.addr));
         self.dispatcher.shutdown().await;

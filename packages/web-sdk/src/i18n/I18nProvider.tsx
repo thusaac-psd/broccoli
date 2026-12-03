@@ -9,7 +9,6 @@ import {
 
 import { useApiClient } from '@/api';
 import { I18nContext } from '@/i18n/i18n-context';
-import { pickLocale } from '@/i18n/locale';
 import { formatMessage, type MessageParams } from '@/i18n/message';
 import type { TranslationMap } from '@/i18n/types';
 
@@ -38,18 +37,40 @@ export function I18nProvider({
 }: I18nProviderProps) {
   const apiClient = useApiClient();
 
-  // The locale the user picked, and the browser's languages in its order
-  // of preference. Both are read once mounted, so the first render matches
-  // the prerendered page, which knows neither.
-  const [chosen, setChosen] = useState<string | null>(null);
-  const [preferred, setPreferred] = useState<readonly string[]>([]);
+  const [locale, setLocaleState] = useState(defaultLocale);
 
   useEffect(() => {
-    setChosen(localStorage.getItem(localeKey));
-    setPreferred(
-      navigator.languages?.length ? navigator.languages : [navigator.language],
-    );
-  }, [localeKey]);
+    setLocaleState(() => {
+      if (typeof window !== 'undefined') {
+        const stored = localStorage.getItem(localeKey);
+        // Prevent "undefined" string from being stored
+        if (stored && stored !== 'undefined') {
+          return stored;
+        }
+      }
+      return defaultLocale;
+    });
+  }, [defaultLocale, localeKey]);
+
+  // The document's language follows the UI's, so screen readers pronounce
+  // the page in the right language and the browser offers the right
+  // translation and hyphenation.
+  useEffect(() => {
+    document.documentElement.lang = locale;
+  }, [locale]);
+
+  const setLocale = useCallback(
+    (newLocale: string) => {
+      // Prevent invalid locales from being stored
+      if (newLocale && newLocale !== 'undefined' && newLocale.length > 0) {
+        setLocaleState(newLocale);
+        if (typeof window !== 'undefined') {
+          localStorage.setItem(localeKey, newLocale);
+        }
+      }
+    },
+    [localeKey],
+  );
 
   // The bundled locales are offered before (and without) the server's list.
   const localesQuery = useQuery({
@@ -67,29 +88,6 @@ export function I18nProvider({
         ? localesQuery.data
         : Object.keys(embeddedCatalogs),
     [localesQuery.isSuccess, localesQuery.data, embeddedCatalogs],
-  );
-
-  // A pick wins; until there is one, the browser's languages decide.
-  const locale = pickLocale(chosen, preferred, availableLocales, defaultLocale);
-
-  // The document's language follows the UI's, so screen readers pronounce
-  // the page in the right language and the browser offers the right
-  // translation and hyphenation.
-  useEffect(() => {
-    document.documentElement.lang = locale;
-  }, [locale]);
-
-  const setLocale = useCallback(
-    (newLocale: string) => {
-      // Prevent invalid locales from being stored
-      if (newLocale && newLocale !== 'undefined' && newLocale.length > 0) {
-        setChosen(newLocale);
-        if (typeof window !== 'undefined') {
-          localStorage.setItem(localeKey, newLocale);
-        }
-      }
-    },
-    [localeKey],
   );
 
   // Plugin translations add to the bundled catalogs; until they arrive, or if

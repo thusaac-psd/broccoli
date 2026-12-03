@@ -712,6 +712,19 @@ export function workersReply(url: URL, workers = SYSTEM_WORKERS) {
 /** `METHOD path-pattern` to the body answered. */
 const ROUTES: [string, RegExp, Handler][] = [
   ['GET', /^\/i18n\/locales$/, () => ['en', 'zh-CN']],
+  // No scope has switched a plugin on or off unless a test says so.
+  [
+    'GET',
+    /^\/admin\/plugins\/[\w-]+\/enablement$|\/enablement\/[\w-]+$/,
+    (url) => {
+      const parts = url.pathname.split('/');
+      const at = parts.indexOf('enablement');
+      return {
+        plugin_id: parts[at + 1] ?? parts[at - 1],
+        enabled: null,
+      };
+    },
+  ],
   [
     'GET',
     /^\/i18n\/translations\/([\w-]+)$/,
@@ -1051,15 +1064,6 @@ export async function mockApi(
       return route.fulfill({
         headers,
         json: { token: 'e2e', expires_in: 300, ...USERS[viewer] },
-      });
-    }
-    if (request.method() === 'GET' && /^\/contests\/\d+\/events$/.test(path)) {
-      // Live updates are off by default: the stream is refused for as long
-      // as a server that has them off asks.
-      return route.fulfill({
-        status: 503,
-        headers: { ...headers, 'retry-after': '600' },
-        json: { code: 'LIVE_UPDATES_OFF', message: 'Live updates are off' },
       });
     }
     if (request.method() === 'GET' && path === '/auth/registration') {
