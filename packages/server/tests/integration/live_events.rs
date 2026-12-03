@@ -1,0 +1,333 @@
+//! A contest page's live stream (`handlers::live`, `services::live_events`).
+
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+use crate::common::{TestApp, routes};
+
+const LIVE_UPDATES: &str = "/api/v1/admin/settings/live-updates";
+
+fn events_path(contest_id: i32) -> String {
+    format!("/api/v1/contests/{contest_id}/events")
+}
+
+/// One event of a stream.
+#[derive(Debug)]
+struct Frame {
+    event: String,
+    id: Option<String>,
+    data: Value,
+}
+
+/// An open stream, read frame by frame.
+struct Stream {
+    response: reqwest::Response,
+    buffer: Vec<u8>,
+}
+
+impl Stream {
+    async fn open(app: &TestApp, contest_id: i32, token: &str, last: Option<&str>) -> Self {
+        let mut request = app
+            .client
+            .get(app.url(&events_path(contest_id)))
+            .bearer_auth(token)
+            .header("Accept", "text/event-stream");
+        if let Some(last) = last {
+            request = request.header("Last-Event-ID", last);
+        }
+        let response = request.send().await.expect("the stream opens");
+        assert_eq!(response.status(), 200);
+        assert_eq!(response.headers()["content-type"], "text/event-stream");
+        assert_eq!(response.headers()["x-accel-buffering"], "no");
+        Self {
+            response,
+            buffer: Vec::new(),
+        }
+    }
+
+    /// The next event, skipping heartbeat comments; `None` once it ended.
+    async fn next(&mut self) -> Option<Frame> {
+        tokio::time::timeout(Duration::from_secs(20), async {
+            loop {
+                if let Some(end) = self.buffer.windows(2).position(|b| b == b"\n\n") {
+                    let raw: Vec<u8> = self.buffer.drain(..end + 2).collect();
+                    let raw = String::from_utf8(raw).unwrap();
+                    let (mut event, mut id, mut data) = (None, None, None);
+                    for line in raw.lines() {
+                        if let Some(v) = line.strip_prefix("event: ") {
+                            event = Some(v.to_string());
+                        } else if let Some(v) = line.strip_prefix("id: ") {
+                            id = Some(v.to_string());
+                        } else if let Some(v) = line.strip_prefix("data: ") {
+                            data = Some(serde_json::from_str(v).unwrap());
+                        }
+                    }
+                    let Some(event) = event else { continue };
+                    return Some(Frame {
+                        event,
+                        id,
+                        data: data.unwrap_or(Value::Null),
+                    });
+                }
+                match self.response.chunk().await.unwrap() {
+                    Some(chunk) => self.buffer.extend(chunk),
+                    None => return None,
+                }
+            }
+        })
+        .await
+        .expect("the next event arrives promptly")
+    }
+
+    async fn expect(&mut self, event: &str) -> Frame {
+        let frame = self.next().await.expect("the stream is open");
+        assert_eq!(frame.event, event, "{frame:?}");
+        frame
+    }
+}
+
+struct Contest {
+    app: TestApp,
+    admin: String,
+    alice: String,
+    bob: String,
+    id: i32,
+}
+
+/// A running public contest with two contestants, live updates on.
+async fn live_contest() -> Contest {
+    let app = TestApp::spawn().await;
+    let admin = app
+        .create_user_with_role("admin1", "pass1234", "admin")
+        .await;
+    let alice = app
+        .create_user_with_role("alice", "pass1234", "contestant")
+        .await;
+    let bob = app
+        .create_user_with_role("bob", "pass1234", "contestant")
+        .await;
+    let id = app.create_contest(&admin, "Live", true, false).await;
+    app.register_for_contest(id, &alice).await;
+    app.register_for_contest(id, &bob).await;
+    switch(&app, &admin, true).await;
+    app.state.live.serving().await;
+    Contest {
+        app,
+        admin,
+        alice,
+        bob,
+        id,
+    }
+}
+
+async fn switch(app: &TestApp, admin: &str, on: bool) {
+    let res = app
+        .put_with_token(LIVE_UPDATES, &json!({ "on": on }), admin)
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(res.body["on"], on);
+}
+
+async fn announce(c: &Contest, content: &str) {
+    let res = c
+        .app
+        .post_with_token(
+            &routes::contest_clarifications(c.id),
+            &json!({ "content": content, "clarification_type": "announcement" }),
+            &c.admin,
+        )
+        .await;
+    assert_eq!(res.status, 201, "{}", res.text);
+}
+
+#[tokio::test]
+async fn while_live_updates_are_off_a_page_is_told_to_poll() {
+    let app = TestApp::spawn().await;
+    let admin = app
+        .create_user_with_role("admin1", "pass1234", "admin")
+        .await;
+    let id = app.create_contest(&admin, "Off", true, false).await;
+
+    let status = app.get_with_token(LIVE_UPDATES, &admin).await;
+    assert_eq!(status.body["on"], false);
+    let res = app
+        .client
+        .get(app.url(&events_path(id)))
+        .bearer_auth(&admin)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 503);
+    assert_eq!(res.headers()["retry-after"], "600");
+    let body: Value = res.json().await.unwrap();
+    assert_eq!(body["code"], "LIVE_UPDATES_OFF");
+}
+
+#[tokio::test]
+async fn only_a_system_admin_turns_live_updates_on() {
+    let app = TestApp::spawn().await;
+    let alice = app
+        .create_user_with_role("alice", "pass1234", "contestant")
+        .await;
+    let res = app
+        .put_with_token(LIVE_UPDATES, &json!({ "on": true }), &alice)
+        .await;
+    assert_eq!(res.status, 403);
+    assert_eq!(app.get_with_token(LIVE_UPDATES, &alice).await.status, 403);
+}
+
+#[tokio::test]
+async fn every_contestant_hears_a_public_change_and_only_its_parties_a_private_one() {
+    let c = live_contest().await;
+    let mut alice = Stream::open(&c.app, c.id, &c.alice, None).await;
+    let mut bob = Stream::open(&c.app, c.id, &c.bob, None).await;
+    let mut staff = Stream::open(&c.app, c.id, &c.admin, None).await;
+    for stream in [&mut alice, &mut bob, &mut staff] {
+        let ready = stream.expect("ready").await;
+        assert_eq!(ready.data["reset"], true);
+    }
+
+    // Bob's private question: Bob and the staff hear of it.
+    let asked = c
+        .app
+        .post_with_token(
+            &routes::contest_clarifications(c.id),
+            &json!({ "content": "Is n at most 10?", "clarification_type": "question" }),
+            &c.bob,
+        )
+        .await;
+    assert_eq!(asked.status, 201, "{}", asked.text);
+    let heard_by_bob = bob.expect("change").await;
+    assert_eq!(heard_by_bob.data, json!({ "topic": "clarifications" }));
+    let heard_by_staff = staff.expect("change").await;
+    assert_eq!(heard_by_staff.data["topic"], "clarifications");
+
+    // An announcement: everyone hears it, and the first thing Alice hears is
+    // the announcement, not Bob's question.
+    announce(&c, "Problem B is fixed").await;
+    let announced = bob.expect("change").await;
+    let first_for_alice = alice.expect("change").await;
+    assert_eq!(first_for_alice.id, announced.id);
+    assert_ne!(first_for_alice.id, heard_by_bob.id);
+}
+
+#[tokio::test]
+async fn a_reconnecting_page_is_replayed_what_it_missed() {
+    let c = live_contest().await;
+    let mut alice = Stream::open(&c.app, c.id, &c.alice, None).await;
+    alice.expect("ready").await;
+    announce(&c, "First").await;
+    let first = alice.expect("change").await.id.expect("a change has an id");
+    drop(alice);
+
+    let mut staff = Stream::open(&c.app, c.id, &c.admin, Some(&first)).await;
+    assert_eq!(staff.expect("ready").await.data["reset"], false);
+    announce(&c, "Second").await;
+    let second = staff.expect("change").await.id;
+
+    let mut back = Stream::open(&c.app, c.id, &c.alice, Some(&first)).await;
+    assert_eq!(back.expect("ready").await.data["reset"], false);
+    let replayed = back.expect("change").await;
+    assert_eq!(replayed.id, second);
+    assert_eq!(replayed.data["topic"], "clarifications");
+}
+
+#[tokio::test]
+async fn a_page_naming_an_event_the_stream_does_not_hold_reads_everything_again() {
+    let c = live_contest().await;
+    // Nothing published yet: the id names nothing the stream held.
+    let mut early = Stream::open(&c.app, c.id, &c.alice, Some("1-0")).await;
+    assert_eq!(early.expect("ready").await.data["reset"], true);
+    announce(&c, "Kept").await;
+    early.expect("change").await;
+    // Past the stream's end, as after Redis came back empty.
+    let mut ahead = Stream::open(&c.app, c.id, &c.alice, Some("99999999999999-0")).await;
+    assert_eq!(ahead.expect("ready").await.data["reset"], true);
+    // The id it named is forgotten: what is published next is heard.
+    announce(&c, "After").await;
+    ahead.expect("change").await;
+}
+
+#[tokio::test]
+async fn a_page_that_heard_nothing_reconnects_from_where_its_stream_opened() {
+    let c = live_contest().await;
+    announce(&c, "Before").await;
+    let mut first = Stream::open(&c.app, c.id, &c.alice, None).await;
+    let ready = first.expect("ready").await;
+    assert_eq!(ready.data["reset"], true);
+    let opened_at = ready.id.expect("ready names where the stream stands");
+    drop(first);
+
+    let mut back = Stream::open(&c.app, c.id, &c.alice, Some(&opened_at)).await;
+    let ready = back.expect("ready").await;
+    assert_eq!(ready.data["reset"], false);
+    assert_eq!(ready.id.as_deref(), Some(opened_at.as_str()));
+}
+
+#[tokio::test]
+async fn turning_live_updates_off_and_straight_back_on_serves_again() {
+    let c = live_contest().await;
+    switch(&c.app, &c.admin, false).await;
+    switch(&c.app, &c.admin, true).await;
+    tokio::time::timeout(Duration::from_secs(30), c.app.state.live.serving())
+        .await
+        .expect("the server serves live updates again");
+    let mut alice = Stream::open(&c.app, c.id, &c.alice, None).await;
+    alice.expect("ready").await;
+    announce(&c, "Back").await;
+    alice.expect("change").await;
+}
+
+#[tokio::test]
+async fn a_change_to_the_contest_is_heard_by_its_pages() {
+    let c = live_contest().await;
+    let mut alice = Stream::open(&c.app, c.id, &c.alice, None).await;
+    alice.expect("ready").await;
+    let res = c
+        .app
+        .patch_with_token(
+            &routes::contest(c.id),
+            &json!({ "title": "Renamed" }),
+            &c.admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(alice.expect("change").await.data["topic"], "contest");
+}
+
+#[tokio::test]
+async fn turning_live_updates_off_ends_every_stream() {
+    let c = live_contest().await;
+    let mut alice = Stream::open(&c.app, c.id, &c.alice, None).await;
+    alice.expect("ready").await;
+    switch(&c.app, &c.admin, false).await;
+    alice.expect("off").await;
+    assert!(alice.next().await.is_none());
+}
+
+#[tokio::test]
+async fn a_contest_the_viewer_may_not_see_has_no_stream() {
+    let c = live_contest().await;
+    let private = c
+        .app
+        .create_contest(&c.admin, "Private", false, false)
+        .await;
+    let res = c
+        .app
+        .client
+        .get(c.app.url(&events_path(private)))
+        .bearer_auth(&c.alice)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 404);
+    let res = c
+        .app
+        .client
+        .get(c.app.url(&events_path(c.id)))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 401);
+}

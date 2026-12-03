@@ -12,13 +12,32 @@ by default; self-registration is opened only when a contest wants it.
 ## Creating accounts
 
 An admin with the user manage permission creates accounts on the **Users**
-page, one at a time or as a bulk import of up to 100. A bulk import is all or
-nothing: when any username is already taken, nothing is created and the error
-lists every taken username.
+page, one at a time or as a bulk import of up to 10,000 from a CSV or JSON
+roster. Each batch of a bulk import is all or nothing: when any username in it
+is already taken, none of the batch is created and the error lists every taken
+username.
 
 A username names one account whatever its case. `Alice` and `alice` are the
 same account, so the second cannot be created, and either spelling signs in.
 The account keeps the case it was created with for display.
+
+After an import, **Download credentials** saves the new accounts as a CSV file
+with the columns `username`, `display_name` and `password`, the same columns
+the import reads, so it opens in a spreadsheet for a mail merge or a printout.
+The file starts with a byte-order mark, so names in any script survive, and a
+display name a spreadsheet would run as a formula is kept as text. Passwords
+are written exactly as they are; generated ones start with a letter or a
+digit.
+
+A large import is sent in batches of 500. The dialog reports success only
+when every batch created its accounts. Otherwise it shows the credentials of
+the batches that did, and lists the others by their place in the roster: a
+batch the server refused created nothing, a batch whose answer was lost (a
+dropped connection or a timeout) may have created its accounts, and a batch
+after one of those was not sent. **Retry the users not created** sends exactly
+those batches again. If a retry answers that a username is already taken, the
+batch was created after all, but its passwords were never shown: reset those
+accounts' passwords in the user list before handing out credentials.
 
 ## Enrolling contestants in a contest
 

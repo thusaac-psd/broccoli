@@ -22,6 +22,7 @@ pub async fn set_open<C: ConnectionTrait>(db: &C, open: bool) -> Result<(), DbEr
     platform_setting::Entity::insert(platform_setting::ActiveModel {
         id: Set(platform_setting::ROW_ID),
         registration_open: Set(open),
+        live_updates: Set(false),
     })
     .on_conflict(
         OnConflict::column(platform_setting::Column::Id)
