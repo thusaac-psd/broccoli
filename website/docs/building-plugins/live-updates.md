@@ -88,7 +88,11 @@ const heard = useLiveTopic(
   () => {
     void queryClient.invalidateQueries({ queryKey: ['icpc-standings', contestId] });
   },
-  { minIntervalMs: SEAT_PACE.liveBoardPollMs, minDelayMs: 2_500 },
+  {
+    spreadMs: SEAT_PACE.liveBoardPollMs,
+    minIntervalMs: SEAT_PACE.liveBoardPollMs,
+    minDelayMs: 2_500,
+  },
 );
 // Poll only as a safety net while events arrive.
 const pace = liveBoardPace(contest, live, serverNow(), SEAT_PACE, heard);
@@ -96,7 +100,11 @@ const pace = liveBoardPace(contest, live, serverNow(), SEAT_PACE, heard);
 
 The callback runs only while the page is visible, spread over up to
 `spreadMs` (2 seconds by default) so a hall of contestants does not read the
-same change in the same instant. `minIntervalMs` caps how often it runs:
+same change in the same instant. A view every contestant reads after every
+result, such as a board, spreads over its whole poll pace: in a busy contest
+the reads then arrive as evenly as polls would, where a short spread sends
+every seat at once after each result and slows the server for everyone.
+`minIntervalMs` caps how often it runs:
 events in between are taken together by the next run. `minDelayMs` waits
 before every run, which a route declared `shared` needs: wait longer than its
 `max_age_ms`, or the read may return the copy cached before the change.

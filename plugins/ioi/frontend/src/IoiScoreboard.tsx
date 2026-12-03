@@ -205,8 +205,10 @@ export function IoiScoreboard({ contestId }: IoiScoreboardProps) {
   const paging = useScoreboardPaging();
   const queryClient = useQueryClient();
   // Hears that the board changed after a result, and reads the page it
-  // shows then: at most once per the seat's board pace, and after the
-  // server's shared copy of the board has turned over. While it hears, the poll is only a safety
+  // shows then: at most once per the seat's board pace, after the server's
+  // shared copy of the board has turned over, and at a moment spread over a
+  // whole pace, so the seats of a busy contest read the board as evenly as
+  // their polls would, never all at once. While it hears, the poll is only a safety
   // net (`liveBoardPace`).
   const heard = useLiveTopic(
     autoRefresh ? contestId : null,
@@ -217,6 +219,7 @@ export function IoiScoreboard({ contestId }: IoiScoreboardProps) {
       });
     },
     {
+      spreadMs: SEAT_PACE.liveBoardPollMs,
       minIntervalMs: SEAT_PACE.liveBoardPollMs,
       minDelayMs: SHARED_BOARD_TURNOVER_MS,
     },

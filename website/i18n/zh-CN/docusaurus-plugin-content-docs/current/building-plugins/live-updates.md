@@ -73,13 +73,17 @@ const heard = useLiveTopic(
   () => {
     void queryClient.invalidateQueries({ queryKey: ['icpc-standings', contestId] });
   },
-  { minIntervalMs: SEAT_PACE.liveBoardPollMs, minDelayMs: 2_500 },
+  {
+    spreadMs: SEAT_PACE.liveBoardPollMs,
+    minIntervalMs: SEAT_PACE.liveBoardPollMs,
+    minDelayMs: 2_500,
+  },
 );
 // Poll only as a safety net while events arrive.
 const pace = liveBoardPace(contest, live, serverNow(), SEAT_PACE, heard);
 ```
 
-回调只在页面可见时运行，并分散在最多 `spreadMs`（默认 2 秒）内执行，避免满场选手在同一时刻读取同一变化。`minIntervalMs` 限制回调的最高频率：期间到达的事件会合并到下一次运行。`minDelayMs` 是每次运行前的等待时间，声明了 `shared` 的路由需要它：等待时间应长于该路由的 `max_age_ms`，否则可能读到变化之前缓存的副本。
+回调只在页面可见时运行，并分散在最多 `spreadMs`（默认 2 秒）内执行，避免满场选手在同一时刻读取同一变化。榜单这类每个选手在每次评测结果后都会读取的视图，应把读取分散到整个轮询周期内：比赛繁忙时，读取会像轮询一样均匀到达；分散时间太短，则每次出结果后所有座位会同时请求，拖慢所有人的服务器响应。`minIntervalMs` 限制回调的最高频率：期间到达的事件会合并到下一次运行。`minDelayMs` 是每次运行前的等待时间，声明了 `shared` 的路由需要它：等待时间应长于该路由的 `max_age_ms`，否则可能读到变化之前缓存的副本。
 
 对于不跟随榜单的视图，用 `livePace` 放慢轮询：
 
