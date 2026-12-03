@@ -26,13 +26,15 @@ export default function Index() {
   const apiClient = useApiClient();
   const { contestId, setContest } = useContest();
 
-  // The contests a contestant may enter, a page at a time from the server.
-  // The page and the search live in the URL, so Back returns to them.
+  // The contests a contestant may enter, a page at a time from the server:
+  // running, then upcoming, each soonest start first, then ended, latest
+  // first (the server's order for `phase`, which takes no `sort_order`). The
+  // page and the search live in the URL, so Back returns to them.
   const {
     state: { page, search },
     setPage,
     setSearch,
-  } = useTableSearchParams({ defaultSortBy: 'start_time' });
+  } = useTableSearchParams({ defaultSortBy: 'phase' });
   const contestsQuery = useQuery({
     queryKey: ['dashboard-contests', page, search],
     enabled: !!user,
@@ -43,8 +45,7 @@ export default function Index() {
           query: {
             page,
             per_page: CONTESTS_PER_PAGE,
-            sort_by: 'start_time',
-            sort_order: 'desc',
+            sort_by: 'phase',
             search: search || undefined,
           },
         },

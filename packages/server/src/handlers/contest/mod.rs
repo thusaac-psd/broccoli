@@ -135,7 +135,7 @@ pub async fn create_contest(
     tag = "Contests",
     operation_id = "listContests",
     summary = "List contests with pagination and search",
-    description = "Returns a paginated list of contests with optional search and sorting. Users with `contest:manage` see all contests; others only see active public contests and those they are enrolled in. Supports sorting by `created_at`, `updated_at`, `activate_time`, `start_time`, or `title`.",
+    description = "Returns a paginated list of contests with optional search and sorting. Users with `contest:manage` see all contests; others only see active public contests and those they are enrolled in. Supports sorting by `created_at`, `updated_at`, `activate_time`, `start_time`, `title`, or `phase` (running contests first, then upcoming, then ended; running and upcoming contests soonest start first, ended ones latest start first, whatever `sort_order` says).",
     params(ContestListQuery),
     responses(
         (status = 200, description = "List of contests", body = ContestListResponse),
@@ -197,20 +197,42 @@ pub async fn list_contests(
     } else {
         Order::Desc
     };
+    // `phase` lists the running contests first, then the upcoming ones,
+    // then the ended ones (then any other phase a manager sees): running and
+    // upcoming soonest start first, the rest latest start first, so a
+    // contestant's home list leads with what they can enter now and next.
+    // `sort_order` does not apply: one direction for every group would list
+    // next year's practice before tomorrow's round.
+    let by_phase = sort_by == "phase";
     let sort_column = match sort_by {
         "created_at" => contest::Column::CreatedAt,
         "updated_at" => contest::Column::UpdatedAt,
         "activate_time" => contest::Column::ActivateTime,
-        "start_time" => contest::Column::StartTime,
+        "start_time" | "phase" => contest::Column::StartTime,
         "title" => contest::Column::Title,
         _ => {
             return Err(AppError::Validation(
-                "sort_by must be one of: created_at, updated_at, activate_time, start_time, title"
+                "sort_by must be one of: created_at, updated_at, activate_time, start_time, title, phase"
                     .into(),
             ));
         }
     };
 
+    if by_phase {
+        let rank = crate::utils::contest::phase_rank_sql("contest", "NOW()");
+        // The start time again, but only for running and upcoming contests
+        // (ranks 0 and 1), soonest first; the shared start time key below
+        // then orders the other groups latest first.
+        select = select
+            .order_by(Expr::cust(rank.clone()), Order::Asc)
+            .order_by(
+                Expr::cust(format!(
+                    "(CASE WHEN {rank} <= 1 THEN contest.start_time END)"
+                )),
+                Order::Asc,
+            );
+    }
+    let sort_order = if by_phase { Order::Desc } else { sort_order };
     // The id breaks ties, so contests that share a start time keep one order
     // from page to page instead of one Postgres may shuffle between queries.
     select = select

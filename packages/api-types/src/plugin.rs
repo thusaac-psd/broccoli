@@ -87,6 +87,9 @@ pub struct ContestTypeEntry {
     /// Function name invoked for code-run / sample-run dispatch.
     #[schema(example = "on_code_run")]
     pub code_run_fn: String,
+    /// The type judges each submission pass or fail, so a score of it says
+    /// nothing the verdict does not: clients show the verdict alone.
+    pub pass_fail: bool,
 }
 
 /// A single hook registration entry.

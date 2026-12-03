@@ -291,6 +291,10 @@ impl ContestListRow {
         plugin_outage: Option<broccoli_api_types::visibility::PluginOutage>,
     ) -> ContestListItem {
         let phase = self.phase(now);
+        let timeline = timeline_of(
+            &crate::utils::contest::clock_of(self.start_time, self.end_time, &self.pauses),
+            self.max_start_offset_seconds,
+        );
         let ContestListRow {
             id,
             title,
@@ -323,6 +327,7 @@ impl ContestListRow {
             created_at,
             updated_at,
             phase,
+            timeline,
             plugin_outage,
         }
     }
@@ -367,10 +372,19 @@ pub async fn contest_response(
 /// The contest's [`ContestTimeline`]: its end moved by every finished pause,
 /// and the pause going on, if any.
 pub fn contest_timeline(m: &crate::entity::contest::Model) -> ContestTimeline {
-    let clock = crate::utils::contest::clock(m);
+    timeline_of(&crate::utils::contest::clock(m), m.max_start_offset_seconds)
+}
+
+/// The [`ContestTimeline`] of a contest on `clock` whose latest contestant
+/// starts `max_start_offset_seconds` late: the one rule the contest and the
+/// contest list both answer with.
+fn timeline_of(
+    clock: &broccoli_server_sdk::types::ContestClock,
+    max_start_offset_seconds: i32,
+) -> ContestTimeline {
     let paused_since = clock.open_pause().map(|p| p.started_ms);
-    let ends_at = ends_at_ms(&clock);
-    let latest_ms = i64::from(m.max_start_offset_seconds) * 1000;
+    let ends_at = ends_at_ms(clock);
+    let latest_ms = i64::from(max_start_offset_seconds) * 1000;
     ContestTimeline {
         ends_at: from_ms(ends_at),
         paused_since: paused_since.map(from_ms),

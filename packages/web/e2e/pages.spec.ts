@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-import { contest, frontendPlugins, mockApi, type Viewer } from './api';
+import { contest, frontendPlugins, mockApi, NOW, type Viewer } from './api';
 import fixturePlugin from './fixture-plugin.json' with { type: 'json' };
 import { APP_NAME, checkPage } from './page-check';
 
@@ -437,4 +437,39 @@ test('the home page keeps its contest page in the URL and searches titles on the
     .getByRole('searchbox', { name: 'Search by title or ID' })
     .fill('no such round');
   await expect(page.getByText('No results found.')).toBeVisible();
+});
+
+test('the home page asks for running contests first and lists the end a pause moved', async ({
+  page,
+}) => {
+  await mockApi(page, 'contestant');
+  const paused = {
+    ...contest(1000, 'Paused Round', -60, 60, 'running'),
+    timeline: {
+      ends_at: new Date(NOW + 90 * 60_000).toISOString(),
+      paused_since: new Date(NOW - 5 * 60_000).toISOString(),
+      closes_at: new Date(NOW + 90 * 60_000).toISOString(),
+    },
+  };
+  const others = [contest(1001, 'Another Round', 60, 240, 'upcoming')];
+  const sorts: (string | null)[] = [];
+  await page.route('**/api/v1/contests?**', (route) => {
+    sorts.push(new URL(route.request().url()).searchParams.get('sort_by'));
+    const data = [paused, ...others];
+    return route.fulfill({
+      json: {
+        data,
+        pagination: { page: 1, per_page: 20, total: 2, total_pages: 1 },
+      },
+    });
+  });
+  await page.goto('/');
+  const row = page.getByRole('link', { name: /Paused Round/ });
+  await expect(row).toBeVisible();
+  await expect(row.locator('time').nth(1)).toHaveAttribute(
+    'datetime',
+    paused.timeline.ends_at,
+  );
+  expect(sorts).toContain('phase');
+  expect(sorts).not.toContain('start_time');
 });

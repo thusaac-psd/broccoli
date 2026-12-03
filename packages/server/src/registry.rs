@@ -53,6 +53,9 @@ pub struct ContestTypeHandlers {
     /// The plugin times everything of the type on the contest clock, so the
     /// contest may pause (`RegisterContestTypeInput::follows_contest_clock`).
     pub follows_contest_clock: bool,
+    /// The type judges pass or fail, so its scores are not shown
+    /// (`RegisterContestTypeInput::pass_fail`).
+    pub pass_fail: bool,
 }
 
 pub type ContestTypeRegistry = Arc<RwLock<Providers<ContestTypeHandlers>>>;
@@ -392,6 +395,7 @@ mod tests {
             code_run_fn: "run".to_string(),
             submission_admission: false,
             follows_contest_clock: false,
+            pass_fail: false,
         }
     }
 

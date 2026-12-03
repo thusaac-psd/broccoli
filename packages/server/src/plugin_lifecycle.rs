@@ -3456,6 +3456,7 @@ mod tests {
                     code_run_fn: "r".into(),
                     submission_admission: false,
                     follows_contest_clock: false,
+                    pass_fail: false,
                 },
             );
         }
@@ -3611,6 +3612,7 @@ mod tests {
                 code_run_fn: "r".into(),
                 submission_admission: false,
                 follows_contest_clock: false,
+                pass_fail: false,
             },
         );
         let types = TypeProviders::new(

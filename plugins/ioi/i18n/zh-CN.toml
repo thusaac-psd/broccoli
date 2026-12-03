@@ -21,6 +21,7 @@
 'ioi.scoreboard.phase.after' = '最终排名'
 'ioi.scoreboard.autoRefresh' = '自动刷新'
 'ioi.scoreboard.lastUpdated' = '{when}更新'
+'ioi.scoreboard.lastUpdatedNow' = '刚刚更新'
 'ioi.scoreboard.hidden' = '你暂时无法查看排行榜。'
 'ioi.scoreboard.ownScoresOnly' = '比赛期间仅可查看自己的得分。'
 'ioi.scoreboard.fullLiveVisible' = '本场比赛期间显示完整的实时排名。'
@@ -50,10 +51,10 @@
 'ioi.submission.totalScore' = '总分'
 'ioi.submission.total' = '总分'
 'ioi.submission.testCase' = '测试点 #{index}'
-'ioi.submission.score' = '得分: {score}'
 'ioi.submission.showLess' = '收起'
 'ioi.submission.showAll' = '显示全部 {count} 个测试点'
 'ioi.submission.missingTestCase' = "{label} 未对应任何测试点"
+'ioi.submission.partialCase' = "部分得分"
 'ioi.subtask.allTests' = '全部测试点'
 'ioi.submission.tokened' = '已使用令牌'
 'ioi.submission.status.Pending' = '等待评测'

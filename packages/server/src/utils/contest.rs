@@ -156,6 +156,24 @@ pub fn phase_sql(row: &str, now: &str) -> String {
     )
 }
 
+/// A SQL rank of [`phase_sql`] for listing contests by phase: running first,
+/// then upcoming, then ended, then the phases only a manager lists
+/// (unactivated, deactivated). It reads only the row and `now`, and reads a
+/// row's pauses only when it has any, so ordering by it costs one pass over
+/// the rows the query already reads; no index can serve an order that moves
+/// with `now`, and the list keeps `start_time` and `id` after it.
+pub fn phase_rank_sql(row: &str, now: &str) -> String {
+    use ContestPhase::*;
+    format!(
+        "(CASE {phase} WHEN '{running}' THEN 0 WHEN '{upcoming}' THEN 1 \
+           WHEN '{ended}' THEN 2 ELSE 3 END)",
+        phase = phase_sql(row, now),
+        running = phase_sql_label(Running),
+        upcoming = phase_sql_label(Upcoming),
+        ended = phase_sql_label(Ended),
+    )
+}
+
 /// The value [`phase_sql`] yields for `phase`.
 pub fn phase_sql_label(phase: ContestPhase) -> &'static str {
     match phase {

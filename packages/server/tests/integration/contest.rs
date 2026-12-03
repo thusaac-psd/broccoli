@@ -455,6 +455,92 @@ mod contest_listing {
         }
     }
 
+    /// Sorting by phase lists running contests first, then upcoming, then
+    /// ended: running and upcoming soonest start first, ended latest start
+    /// first, whatever `sort_order` says, for a manager (ordered in SQL) and
+    /// for a contestant (ordered in SQL, then narrowed to active contests).
+    #[tokio::test]
+    async fn sorting_by_phase_lists_running_then_upcoming_then_ended() {
+        let app = TestApp::spawn().await;
+        let admin = app
+            .create_user_with_role("admin1", "pass1234", "admin")
+            .await;
+        let user = app
+            .create_user_with_role("user1", "pass1234", "contestant")
+            .await;
+
+        let create = |title: &'static str, start: &'static str, end: &'static str| {
+            let app = &app;
+            let admin = &admin;
+            async move {
+                let mut body = valid_contest_body(title, true);
+                body["start_time"] = json!(start);
+                body["end_time"] = json!(end);
+                let res = app.post_with_token(routes::CONTESTS, &body, admin).await;
+                assert_eq!(res.status, 201, "{}", res.text);
+                res.id()
+            }
+        };
+        let ended_old = create("Ended old", "2020-01-01T00:00:00Z", "2020-01-02T00:00:00Z").await;
+        let running_old = create(
+            "Running old",
+            "2020-01-01T00:00:00Z",
+            "2099-01-02T00:00:00Z",
+        )
+        .await;
+        let upcoming_late = create(
+            "Upcoming late",
+            "2098-01-01T00:00:00Z",
+            "2098-01-02T00:00:00Z",
+        )
+        .await;
+        let ended_new = create("Ended new", "2021-01-01T00:00:00Z", "2021-01-02T00:00:00Z").await;
+        let running_new = create(
+            "Running new",
+            "2022-01-01T00:00:00Z",
+            "2099-01-02T00:00:00Z",
+        )
+        .await;
+        let upcoming_soon = create(
+            "Upcoming soon",
+            "2097-01-01T00:00:00Z",
+            "2097-01-02T00:00:00Z",
+        )
+        .await;
+
+        let expected = vec![
+            running_old,
+            running_new,
+            upcoming_soon,
+            upcoming_late,
+            ended_new,
+            ended_old,
+        ];
+        for (token, sort_order) in [(&admin, "desc"), (&user, "desc"), (&user, "asc")] {
+            let mut listed = Vec::new();
+            for page in 1..=2 {
+                let res = app
+                    .get_with_token(
+                        &format!(
+                            "{}?sort_by=phase&sort_order={sort_order}&per_page=4&page={page}",
+                            routes::CONTESTS
+                        ),
+                        token,
+                    )
+                    .await;
+                assert_eq!(res.status, 200, "{}", res.text);
+                listed.extend(
+                    res.body["data"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|c| c["id"].as_i64().unwrap() as i32),
+                );
+            }
+            assert_eq!(listed, expected, "sort_order={sort_order}");
+        }
+    }
+
     #[tokio::test]
     async fn supports_search_by_title() {
         let app = TestApp::spawn().await;
@@ -728,6 +814,7 @@ mod contest_update {
                     code_run_fn: "noop".into(),
                     submission_admission: false,
                     follows_contest_clock: false,
+                    pass_fail: false,
                 },
             );
         let admin = app

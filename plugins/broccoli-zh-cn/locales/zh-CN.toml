@@ -1596,7 +1596,7 @@
 'ops.hold.failed' = "无法暂停评测"
 'ops.hold.banner.everything' = "全部评测已暂停"
 'ops.hold.banner.problem' = "{problem} 的评测已暂停"
-'ops.hold.banner.meta' = "{who} · {time}暂停 · {count, plural, =0 {无等待提交} other {# 条提交等待中}}"
+'ops.hold.banner.meta' = "{who} · {time} · {count, plural, =0 {无等待提交} other {# 条提交等待中}}"
 'ops.hold.banner.someone' = "某管理员"
 'ops.hold.release' = "解除暂停"
 'ops.hold.release.title' = "确定解除暂停？"

@@ -1358,6 +1358,7 @@ impl E2eTestApp {
                     code_run_fn: "noop".into(),
                     submission_admission: false,
                     follows_contest_clock: true,
+                    pass_fail: false,
                 },
             );
         }

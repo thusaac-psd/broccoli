@@ -18,7 +18,7 @@ Add the dependency with the `guest` feature in your plugin's `Cargo.toml`:
 
 ```toml
 [dependencies]
-broccoli-server-sdk = { version = "0.1", features = ["guest"] }
+broccoli-server-sdk = { version = "0.2", features = ["guest"] }
 ```
 
 Then import the prelude:

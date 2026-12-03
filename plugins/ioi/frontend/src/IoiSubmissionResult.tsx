@@ -2,6 +2,7 @@ import { formatList, useTranslation } from '@broccoli/web-sdk/i18n';
 import { isStaff } from '@broccoli/web-sdk/permissions';
 import { useSlotPermissions } from '@broccoli/web-sdk/slot';
 import {
+  getVerdictBadge,
   type ShownStatus,
   type Submission,
   TestCaseOutput,
@@ -151,18 +152,64 @@ function tcHasDetails(tc: TestCaseResult): boolean {
   );
 }
 
+/**
+ * Whether a case earned part of its credit: a partial checker gave it some
+ * points but did not accept it. Only the sign of its stored points is read,
+ * never their value (see {@link useCaseVerdictLabel}).
+ */
+function casePartial(tc: DisplayTestCaseResult): boolean {
+  return (
+    !tc.isPlaceholder &&
+    tc.verdict != null &&
+    tc.verdict !== 'Accepted' &&
+    (tc.score ?? 0) > 0
+  );
+}
+
+/**
+ * What a case's chip and detail say beside its icon: its verdict, or
+ * "Partial credit" for a case a partial checker gave some points
+ * ({@link casePartial}), so it does not read like a case that earned none.
+ * A case's stored points are not shown: they are its 0..1 result times its
+ * own weight, which is often 0 under subtask scoring, and a subtask's
+ * scoring method, not the case, decides what the subtask earns, so an
+ * accepted case could read "0". None for a case not judged yet or whose
+ * verdict is masked; its icon says so.
+ */
+function useCaseVerdictLabel(
+  tc: DisplayTestCaseResult,
+): { label: string; verdict: string } | null {
+  const { t, lookup } = useTranslation();
+  if (tc.isPlaceholder || tc.verdict == null) return null;
+  const verdict = getVerdictBadge(
+    { verdict: tc.verdict, status: 'Judged', withheld: null, parked_by: null },
+    { t, lookup },
+  ).label;
+  return {
+    label: casePartial(tc) ? t('ioi.submission.partialCase') : verdict,
+    verdict,
+  };
+}
+
+/** A case's verdict text, in a tone that reads at WCAG AA in both themes. */
+function caseVerdictText(tc: DisplayTestCaseResult): string {
+  if (tc.verdict === 'Accepted') return TONE_TEXT.full;
+  return TONE_TEXT[casePartial(tc) ? 'partial' : 'none'];
+}
+
 function TestCaseDetailPanel({
   tc,
   index,
   submission,
 }: {
-  tc: TestCaseResult;
+  tc: DisplayTestCaseResult;
   index: number;
   submission: Submission;
 }) {
   const style = verdictStyle(tc.verdict, submission.status);
   const Icon = style.icon;
   const { t } = useTranslation();
+  const verdictLabel = useCaseVerdictLabel(tc);
 
   return (
     <div
@@ -173,14 +220,15 @@ function TestCaseDetailPanel({
         <span className="text-xs font-semibold text-foreground">
           {t('ioi.submission.testCase', { index: index + 1 })}
         </span>
-        {tc.score != null && (
+        {verdictLabel && (
           <span
             className={cn(
-              'ml-1 font-mono tabular-nums text-[11px] font-semibold',
-              TONE_TEXT[tc.score > 0 ? 'full' : 'none'],
+              'ml-1 text-[11px] font-semibold',
+              caseVerdictText(tc),
             )}
+            title={verdictLabel.verdict}
           >
-            {t('ioi.submission.score', { score: tc.score })}
+            {verdictLabel.label}
           </span>
         )}
         <span className="flex-1" />
@@ -238,9 +286,7 @@ function TestCaseTile({
   const style = verdictStyle(tc.verdict, status);
   const Icon = tc.isMissing ? AlertCircle : style.icon;
   const clickable = tcHasDetails(tc);
-  const tcScore = tc.score ?? 0;
-  const tcScoreTone: ScoreTone =
-    tc.verdict === 'Accepted' ? 'full' : tcScore > 0 ? 'partial' : 'none';
+  const verdictLabel = useCaseVerdictLabel(tc);
   return (
     <div
       role={clickable ? 'button' : undefined}
@@ -284,14 +330,15 @@ function TestCaseTile({
           {t('ioi.submission.missingTestCase', { label: tc.label ?? '' })}
         </span>
       )}
-      {tc.score != null && (
+      {verdictLabel && (
         <span
           className={cn(
-            'font-mono tabular-nums text-[10px] font-semibold',
-            TONE_TEXT[tcScoreTone],
+            'min-w-0 truncate text-[10px] font-semibold',
+            caseVerdictText(tc),
           )}
+          title={verdictLabel.verdict}
         >
-          {tc.score}
+          {verdictLabel.label}
         </span>
       )}
       <span className="flex-1" />

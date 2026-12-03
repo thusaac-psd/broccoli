@@ -882,7 +882,7 @@ export interface paths {
     };
     /**
      * List contests with pagination and search
-     * @description Returns a paginated list of contests with optional search and sorting. Users with `contest:manage` see all contests; others only see active public contests and those they are enrolled in. Supports sorting by `created_at`, `updated_at`, `activate_time`, `start_time`, or `title`.
+     * @description Returns a paginated list of contests with optional search and sorting. Users with `contest:manage` see all contests; others only see active public contests and those they are enrolled in. Supports sorting by `created_at`, `updated_at`, `activate_time`, `start_time`, `title`, or `phase` (running contests first, then upcoming, then ended; running and upcoming contests soonest start first, ended ones latest start first, whatever `sort_order` says).
      */
     get: operations['listContests'];
     put?: never;
@@ -4263,7 +4263,11 @@ export interface components {
       /** Format: date-time */
       window_to: string;
     };
-    /** @description One contest in a contest list. */
+    /**
+     * @description One contest in a contest list. The server always sends `timeline`; a
+     *     client reading a server from before it, which sends none, reads the
+     *     contest's own times, unpaused, with nobody starting late.
+     */
     ContestListItem: {
       /**
        * Format: date-time
@@ -4308,6 +4312,12 @@ export interface components {
       start_time: string;
       /** @example false */
       submissions_visible: boolean;
+      /**
+       * @description The contest's clock with its pauses, as `ContestResponse::timeline`:
+       *     a list shows `ends_at`, never `end_time`, so a paused contest reads
+       *     its moved end.
+       */
+      timeline: components['schemas']['ContestTimeline'];
       /** @example Weekly Contest #42 */
       title: string;
       /**
@@ -4556,6 +4566,11 @@ export interface components {
        * @example my-contest-type
        */
       contest_type: string;
+      /**
+       * @description The type judges each submission pass or fail, so a score of it says
+       *     nothing the verdict does not: clients show the verdict alone.
+       */
+      pass_fail: boolean;
       /**
        * @description Plugin that registered this contest type.
        * @example my-plugin

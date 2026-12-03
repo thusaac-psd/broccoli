@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 
 import {
+  CONTEST_TYPE,
   cursorPage,
   mockApi,
   NOW,
@@ -8,6 +9,7 @@ import {
   submission,
   SYSTEM_ERROR_DETAIL,
 } from './api';
+import registries from './fixture-registries.json' with { type: 'json' };
 
 test('a contest submission names its author by name and username, with no ids', async ({
   page,
@@ -418,4 +420,53 @@ test("a contest problem's recent submissions link to the viewer's own submission
       lists.some((q) => q.get('problem_id') === '1' && !q.has('user_id')),
     )
     .toBe(true);
+});
+
+test('a submission shows its score with its unit, apart', async ({ page }) => {
+  await mockApi(page, 'contestant');
+  await page.goto('/submissions/1');
+  await expect(page.getByText('100 pts', { exact: true })).toBeVisible();
+});
+
+test('a submission of a pass-or-fail contest type shows its verdict and no score', async ({
+  page,
+}) => {
+  await mockApi(page, 'contestant');
+  await page.route('**/api/v1/plugins/registries', (route) =>
+    route.fulfill({
+      json: {
+        ...registries,
+        contest_type_handlers: registries.contest_type_handlers.map(
+          (handler) =>
+            handler.contest_type === CONTEST_TYPE
+              ? { ...handler, pass_fail: true }
+              : handler,
+        ),
+      },
+    }),
+  );
+  await page.goto('/submissions/1');
+  await expect(page.getByText('Accepted').first()).toBeVisible();
+  await expect(page.getByText(/\bpts\b/)).toHaveCount(0);
+});
+
+test('a submission of a contest type no plugin registers now shows no score', async ({
+  page,
+}) => {
+  await mockApi(page, 'contestant');
+  // Its plugin is unloaded: the type may be pass or fail, so a score shown
+  // now could say nothing.
+  await page.route('**/api/v1/plugins/registries', (route) =>
+    route.fulfill({
+      json: {
+        ...registries,
+        contest_type_handlers: registries.contest_type_handlers.filter(
+          (handler) => handler.contest_type !== CONTEST_TYPE,
+        ),
+      },
+    }),
+  );
+  await page.goto('/submissions/1');
+  await expect(page.getByText('Accepted').first()).toBeVisible();
+  await expect(page.getByText(/\bpts\b/)).toHaveCount(0);
 });

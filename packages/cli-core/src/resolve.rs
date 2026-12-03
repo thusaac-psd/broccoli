@@ -278,7 +278,9 @@ fn available(problems: &[crate::api::contest::ContestProblemResponse]) -> String
 #[cfg(test)]
 mod tests {
     use super::{contests_named, match_problem};
-    use crate::api::contest::{ContestListItem, ContestPhase, ContestProblemResponse};
+    use crate::api::contest::{
+        ContestListItem, ContestPhase, ContestProblemResponse, ContestTimeline,
+    };
 
     fn contest(id: i32, title: &str) -> ContestListItem {
         let at = "2030-01-01T00:00:00Z".parse().unwrap();
@@ -297,6 +299,11 @@ mod tests {
             created_at: at,
             updated_at: at,
             phase: ContestPhase::Running,
+            timeline: ContestTimeline {
+                ends_at: at,
+                paused_since: None,
+                closes_at: at,
+            },
             plugin_outage: None,
         }
     }
