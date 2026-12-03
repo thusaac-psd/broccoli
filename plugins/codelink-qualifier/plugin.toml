@@ -25,6 +25,11 @@ path = "/api/plugins/codelink-qualifier/contests/{contest_id}/standings"
 contest = "{contest_id}"
 contest_type = "codelink-qualifier"
 handler = "api_standings"
+# Every viewer sees the same board, computed once a ranking for all of them.
+shared = { max_age_ms = 2000, query = ["ranking"] }
+# The board is computed whole; the host serves each viewer a page of it,
+# their search, and their own row (`pin`).
+list = { field = "rows", key = "user_id", search = ["username", "display_name"] }
 
 [config.contest]
 title = "Qualification"

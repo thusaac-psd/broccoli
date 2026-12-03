@@ -198,6 +198,10 @@ pub mod routes {
         format!("/api/v1/problems/{id}")
     }
 
+    pub fn problem_readiness(problem_id: i32) -> String {
+        format!("/api/v1/problems/{problem_id}/readiness")
+    }
+
     pub fn test_cases(problem_id: i32) -> String {
         format!("/api/v1/problems/{problem_id}/test-cases")
     }
@@ -214,6 +218,10 @@ pub mod routes {
 
     pub fn contest(id: i32) -> String {
         format!("/api/v1/contests/{id}")
+    }
+
+    pub fn contest_readiness(id: i32) -> String {
+        format!("/api/v1/contests/{id}/readiness")
     }
 
     pub fn contest_problems(id: i32) -> String {
@@ -326,6 +334,22 @@ pub mod routes {
         )
     }
 
+    pub fn contest_clarification_claim(contest_id: i32, clar_id: i32) -> String {
+        format!("/api/v1/contests/{contest_id}/clarifications/{clar_id}/claim")
+    }
+
+    pub fn contest_clarifications_answer(contest_id: i32) -> String {
+        format!("/api/v1/contests/{contest_id}/clarifications/answer")
+    }
+
+    pub fn contest_clarification_templates(contest_id: i32) -> String {
+        format!("/api/v1/contests/{contest_id}/clarifications/templates")
+    }
+
+    pub fn contest_clarification_template(contest_id: i32, template_id: i32) -> String {
+        format!("/api/v1/contests/{contest_id}/clarifications/templates/{template_id}")
+    }
+
     pub fn contest_clarification_resolve(contest_id: i32, clar_id: i32) -> String {
         format!("/api/v1/contests/{contest_id}/clarifications/{clar_id}/resolve")
     }
@@ -360,6 +384,19 @@ pub mod routes {
     pub const SYSTEM_WORKERS: &str = "/api/v1/admin/system/workers";
     pub const SYSTEM_QUEUES: &str = "/api/v1/admin/system/queues";
     pub const SYSTEM_OVERVIEW: &str = "/api/v1/admin/system/overview";
+    pub const SYSTEM_HOLDS: &str = "/api/v1/admin/system/holds";
+    pub const SYSTEM_ERRORS: &str = "/api/v1/admin/system/system-errors";
+    pub const SYSTEM_CLIENT_ISSUES: &str = "/api/v1/admin/system/client-issues";
+    pub const SYSTEM_FLEET: &str = "/api/v1/admin/system/fleet";
+    pub const TELEMETRY_ISSUES: &str = "/api/v1/telemetry/issues";
+
+    pub fn system_hold(id: i64) -> String {
+        format!("/api/v1/admin/system/holds/{id}")
+    }
+
+    pub fn system_client_issue_resolve(id: i64) -> String {
+        format!("/api/v1/admin/system/client-issues/{id}/resolve")
+    }
 
     pub fn attachments(problem_id: i32) -> String {
         format!("/api/v1/problems/{problem_id}/attachments")
@@ -738,6 +775,11 @@ impl TestApp {
             None => database.name().to_string(),
         };
         let mq = mq::Mq::lazy(&mq_url, &mq_namespace).expect("valid redis url");
+        let live = server::services::live_events::LiveEvents::new(
+            Some(redis::Client::open(mq_url.as_str()).expect("valid redis url")),
+            server::services::live_events::stream_key(&mq_namespace),
+        );
+        tokio::spawn(server::services::live_events::run(live.clone(), db.clone()));
 
         let plugin_cache = crate::plugin_cache_dir();
         let mut app_config = AppConfig {
@@ -874,8 +916,10 @@ impl TestApp {
                 metrics: Some(test_metrics.clone()),
                 redis_client: None,
                 worker_slots: Default::default(),
+                stored_blobs: Default::default(),
                 plugin_config_cache: plugin_config_cache.clone(),
                 judging_sessions: judging_sessions.clone(),
+                live: live.clone(),
             },
             Some(test_metrics.clone()),
         )
@@ -995,6 +1039,7 @@ impl TestApp {
             last_workers: Default::default(),
             shared_reads: Default::default(),
             clarification_reads: Default::default(),
+            live,
         });
         if !options.no_workers {
             state

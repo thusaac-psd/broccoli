@@ -3545,3 +3545,136 @@ enum Blocked {
     /// A language the fleet's checker compiles sources in.
     CheckerLanguage,
 }
+
+/// Holds `problem_id` (every problem when `None`) as the operations view
+/// does, returning the hold's id.
+async fn hold(db: &DatabaseConnection, problem_id: Option<i32>) -> i32 {
+    let (user_id, _) = owner_ids(db).await;
+    match crate::services::judging_holds::place(db, problem_id, "fixing tests", user_id)
+        .await
+        .unwrap()
+    {
+        crate::services::judging_holds::Placed::Held(hold) => hold.id,
+        other => panic!("held: {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_held_problem_stays_queued_and_others_are_judged() {
+    let (_pg, db) = crate::test_support::postgres().await;
+    let (held_sub, held_j) = new_submission(&db).await;
+    exec(
+        &db,
+        "INSERT INTO problem (problem_type, default_contest_type, title, content, time_limit, \
+                              memory_limit, checker_format, created_at, updated_at) \
+         VALUES ('standard', 'standard', 'other', 'c', 1000, 262144, 'lines', NOW(), NOW())",
+    )
+    .await;
+    let (other_sub, other_j) = new_submission(&db).await;
+    exec(
+        &db,
+        &format!(
+            "UPDATE submission SET problem_id = (SELECT MAX(id) FROM problem) WHERE id = {}",
+            other_sub.id
+        ),
+    )
+    .await;
+    let id = hold(&db, Some(held_sub.problem_id)).await;
+
+    let claimed = claim_running_everything(&db, "srv").await.units;
+    let ids: Vec<i32> = claimed.iter().map(|c| c.unit.judgement.id).collect();
+    assert_eq!(ids, [other_j.id], "only the problem not held is claimed");
+    assert_eq!(
+        judgement(&db, held_j.id).await.status,
+        SubmissionStatus::Queued
+    );
+
+    let holds = crate::services::judging_holds::list(&db).await.unwrap();
+    assert_eq!(holds.len(), 1);
+    assert_eq!(
+        holds[0].waiting, 1,
+        "the hold counts the work it keeps waiting"
+    );
+
+    assert!(
+        crate::services::judging_holds::release(&db, id)
+            .await
+            .unwrap()
+    );
+    let claimed = claim_running_everything(&db, "srv").await.units;
+    let ids: Vec<i32> = claimed.iter().map(|c| c.unit.judgement.id).collect();
+    assert_eq!(ids, [held_j.id], "released, the held work is claimed");
+    assert!(
+        !crate::services::judging_holds::release(&db, id)
+            .await
+            .unwrap(),
+        "a released hold is gone"
+    );
+}
+
+#[tokio::test]
+async fn holding_everything_holds_judgements_and_code_runs() {
+    let (_pg, db) = crate::test_support::postgres().await;
+    let (_, j) = new_submission(&db).await;
+    let run = new_code_run(&db).await;
+    let id = hold(&db, None).await;
+    // Holding again keeps the one hold and takes the new reason.
+    assert_eq!(hold(&db, None).await, id);
+
+    assert!(claim_running_everything(&db, "srv").await.units.is_empty());
+    assert!(
+        claim_code_runs(&db, "srv", TEN, NO_TYPES)
+            .await
+            .unwrap()
+            .units
+            .is_empty()
+    );
+
+    crate::services::judging_holds::release(&db, id)
+        .await
+        .unwrap();
+    let claimed = claim_one(&db, "srv").await;
+    assert_eq!(claimed.judgement.id, j.id);
+    let runs = claim_code_runs(&db, "srv", TEN, NO_TYPES)
+        .await
+        .unwrap()
+        .units;
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].unit.id, run.id);
+}
+
+#[tokio::test]
+async fn releasing_a_hold_wakes_every_claim_fiber() {
+    let (_pg, db, url) = crate::test_support::postgres_with_url().await;
+    let id = hold(&db, None).await;
+    let mut listener = sea_orm::sqlx::postgres::PgListener::connect(&url)
+        .await
+        .unwrap();
+    listener.listen(CLAIM_CHANNEL).await.unwrap();
+    crate::services::judging_holds::release(&db, id)
+        .await
+        .unwrap();
+    assert_eq!(
+        ClaimWake::parse(&next_claim_wake(&mut listener).await),
+        Some(ClaimWake::Queued)
+    );
+}
+
+#[tokio::test]
+async fn holding_a_problem_that_does_not_exist_holds_nothing() {
+    let (_pg, db) = crate::test_support::postgres().await;
+    let (user_id, _) = owner_ids(&db).await;
+    let placed = crate::services::judging_holds::place(&db, Some(999_999), "x", user_id)
+        .await
+        .unwrap();
+    assert_eq!(
+        placed,
+        crate::services::judging_holds::Placed::NoSuchProblem
+    );
+    assert!(
+        crate::services::judging_holds::list(&db)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}

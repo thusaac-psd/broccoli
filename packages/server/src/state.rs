@@ -85,6 +85,8 @@ pub struct AppStateInner {
     /// viewers; see `handlers::clarification::list_clarifications`.
     pub clarification_reads:
         crate::services::shared_reads::SharedReads<crate::handlers::clarification::PublicThreads>,
+    /// This server's live updates; see [`crate::services::live_events`].
+    pub live: crate::services::live_events::LiveEvents,
 }
 
 impl AppState {

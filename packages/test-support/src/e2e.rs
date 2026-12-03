@@ -763,6 +763,16 @@ impl E2eTestApp {
             .clear();
     }
 
+    /// Resolves once the in-process server serves live updates (an admin
+    /// turned them on and its reader caught up), so a stream opened after it
+    /// hears every later change. Against an external server it returns at
+    /// once.
+    pub async fn live_updates_serving(&self) {
+        if let Some(state) = &self.state {
+            state.live.serving().await;
+        }
+    }
+
     /// Converges this server onto the fleet's plugin table now, as its
     /// periodic reconcile does: what a change another replica published does
     /// here.
@@ -1070,6 +1080,11 @@ impl E2eTestApp {
             std::time::Duration::from_secs(30),
             &server::database::app_session(&app_config.database),
         );
+        let live = server::services::live_events::LiveEvents::new(
+            Some(redis::Client::open(redis_url.as_str()).expect("redis client")),
+            server::services::live_events::stream_key(&operation_queue),
+        );
+        tokio::spawn(server::services::live_events::run(live.clone(), db.clone()));
         let plugins = ServerManager::new(
             app_config.plugin.clone(),
             server::host_funcs::context::HostFunctionSystemDeps {
@@ -1092,8 +1107,10 @@ impl E2eTestApp {
                 metrics: None,
                 redis_client: None,
                 worker_slots: worker_slots.clone(),
+                stored_blobs: Default::default(),
                 plugin_config_cache: plugin_config_cache.clone(),
                 judging_sessions: judging_sessions.clone(),
+                live: live.clone(),
             },
             None,
         )
@@ -1138,6 +1155,7 @@ impl E2eTestApp {
             last_workers: Default::default(),
             shared_reads: Default::default(),
             clarification_reads: Default::default(),
+            live,
         });
 
         let mut result_consumer_handle_opt = None;

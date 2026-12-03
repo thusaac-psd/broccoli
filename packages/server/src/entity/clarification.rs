@@ -23,10 +23,26 @@ pub struct Model {
     pub resolved_at: Option<DateTimeUtc>,
     pub resolved_by: Option<i32>,
 
+    /// The contest problem this is about; `None` for the contest in general.
+    pub problem_id: Option<i32>,
+    /// The judge answering this question right now.
+    pub claimed_by: Option<i32>,
+    pub claimed_at: Option<DateTimeUtc>,
+
     #[sea_orm(belongs_to, from = "contest_id", to = "id")]
     pub contest: HasOne<super::contest::Entity>,
     #[sea_orm(belongs_to, from = "author_id", to = "id")]
     pub author: HasOne<super::user::Entity>,
+    #[sea_orm(belongs_to, from = "problem_id", to = "id", on_delete = "SetNull")]
+    pub problem: HasOne<super::problem::Entity>,
+    #[sea_orm(
+        belongs_to,
+        relation_enum = "Claimer",
+        from = "claimed_by",
+        to = "id",
+        on_delete = "SetNull"
+    )]
+    pub claimer: HasOne<super::user::Entity>,
 
     pub created_at: DateTimeUtc,
     pub updated_at: DateTimeUtc,

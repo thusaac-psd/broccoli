@@ -1,8 +1,9 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { Fragment, type ReactNode, useState } from 'react';
+import { Fragment, type ReactNode, useEffect, useState } from 'react';
 
 import { useTranslation } from '@/i18n';
 import { Button } from '@/ui/button';
+import { pageOutOfRange } from '@/ui/page-range';
 
 /** Render one page of a local or server-paged list, retaining original indices. */
 export function PaginatedList<T>({
@@ -34,6 +35,13 @@ export function PaginatedList<T>({
     ? pagination.page - 1
     : Math.min(requestedPage, pageCount - 1);
   const offset = page * size;
+
+  // A server page left past the end, after the list shrank under it, moves
+  // to the last page that exists.
+  const outOfRange = pagination ? pageOutOfRange(pagination) : null;
+  useEffect(() => {
+    if (outOfRange !== null) onPageChange?.(outOfRange);
+  }, [outOfRange, onPageChange]);
 
   function changePage(next: number) {
     setPage(next);
@@ -78,7 +86,7 @@ export function PaginatedList<T>({
               type="button"
               variant="outline"
               size="sm"
-              disabled={loading || page === pageCount - 1}
+              disabled={loading || page >= pageCount - 1}
               onClick={() => changePage(page + 1)}
             >
               {t('list.next')}

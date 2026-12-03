@@ -18,7 +18,15 @@ permissions = [
     "evaluator:evaluate",
     "config:read",
     "storage",
+    "live",
 ]
+
+# Tells the contest's pages that the board may have changed after each
+# result, so they read it again now instead of on their next poll.
+[[server.hooks]]
+topic = "after_judging"
+function = "announce_board"
+mode = "notify"
 
 [[server.routes]]
 method = "GET"
@@ -31,6 +39,9 @@ handler = "api_standings"
 # `per_viewer`). A frozen board freezes every row, the viewer's own too, so
 # a participant's board names no viewer.
 shared = { max_age_ms = 2000 }
+# The board is computed whole; the host serves each viewer a page of it,
+# their search, and their own row (`pin`).
+list = { field = "rows", key = "user_id", search = ["username", "display_name"] }
 
 [[server.routes]]
 method = "GET"
@@ -46,6 +57,15 @@ permission = "contest:manage"
 contest = "{contest_id}"
 contest_type = "icpc"
 handler = "api_reveal"
+
+# The awards-ceremony reveal: every frozen result, so organizers only.
+[[server.routes]]
+method = "GET"
+path = "/api/plugins/icpc/contests/{contest_id}/resolver"
+permission = "contest:manage"
+contest = "{contest_id}"
+contest_type = "icpc"
+handler = "api_resolver"
 
 [[server.queries]]
 topic = "visibility"
@@ -82,14 +102,14 @@ default = false
 [config.contest.properties.public_standings]
 type = "boolean"
 title = "Public Live Scoreboard"
-description = "Show the full scoreboard to contestants during the contest (default: each sees only their own row until it ends)"
-default = false
+description = "Show the full scoreboard to contestants during the contest, as ICPC boards are. Off: each contestant sees only their own row until it ends"
+default = true
 
 [config.contest.properties.freeze_minutes]
 type = "integer"
 title = "Scoreboard Freeze (minutes)"
 description = "Freeze the contestant scoreboard in the final N minutes (ICPC-style: ranks stop updating, and other teams' freeze-window submissions show as pending; a team always sees its own results). 0 = disabled. Organizers always see the real board."
-default = 0
+default = 60
 min = 0
 step = 5
 
@@ -101,6 +121,14 @@ css = ["styles.css"]
 [web.components]
 IcpcScoreboard = "IcpcScoreboard"
 IcpcContestInfo = "IcpcContestInfo"
+ResultsPresentationPage = "ResultsPresentationPage"
+ResultsPresentationAction = "ResultsPresentationAction"
+
+# The awards-ceremony reveal of a frozen board, for organizers.
+[[web.routes]]
+path = "/contests/:contestId/results-presentation"
+component = "ResultsPresentationPage"
+title = "icpc.results.title"
 
 # Contestant-facing slots
 [[web.slots]]
@@ -113,4 +141,19 @@ contest_type = "icpc"
 name = "contest-overview.content"
 position = "prepend"
 component = "IcpcContestInfo"
+contest_type = "icpc"
+
+# Organizer-facing slots
+[[web.slots]]
+name = "contest.admin.actions"
+position = "append"
+component = "ResultsPresentationAction"
+permission = "contest:manage"
+contest_type = "icpc"
+
+[[web.slots]]
+name = "contest.admin.menu"
+position = "append"
+component = "ResultsPresentationAction"
+permission = "contest:manage"
 contest_type = "icpc"

@@ -1,0 +1,369 @@
+import type { Clarification } from '@broccoli/web-sdk/clarification';
+import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { Button, Input } from '@broccoli/web-sdk/ui';
+import { cn } from '@broccoli/web-sdk/utils';
+import {
+  CheckCircle2,
+  Globe,
+  Hand,
+  Inbox,
+  Mail,
+  Megaphone,
+  Search,
+  X,
+} from 'lucide-react';
+import { type ReactNode, useEffect, useRef } from 'react';
+
+import { useListPage } from '../../hooks/use-list-page';
+import {
+  ANSWER_MANY_MAX,
+  DESK_VIEWS,
+  type DeskView,
+  needsAnswer,
+} from '../../queue';
+import { ListPager } from '../ListPager';
+import { type ProblemChoice, ProblemTag } from '../problem-tags';
+import { ViewTabs } from '../ViewTabs';
+import { WaitBadge } from './WaitBadge';
+
+/** How many rows a page of the queue holds. */
+const PAGE = 50;
+
+const VIEW_LABEL = {
+  open: 'clarification.desk.view.open',
+  answered: 'clarification.desk.view.answered',
+  announcements: 'clarification.desk.view.announcements',
+  messages: 'clarification.desk.view.messages',
+  all: 'clarification.desk.view.all',
+} as const satisfies Record<DeskView, string>;
+
+const EMPTY_LABEL = {
+  open: 'clarification.desk.empty.open',
+  answered: 'clarification.desk.empty.answered',
+  announcements: 'clarification.desk.empty.announcements',
+  messages: 'clarification.desk.empty.messages',
+  all: 'clarification.desk.empty.all',
+} as const satisfies Record<DeskView, string>;
+
+/** The judge's switch between the queue and the other views, with counts. */
+export function DeskViewTabs({
+  view,
+  counts,
+  onChange,
+}: {
+  view: DeskView;
+  counts: Record<DeskView, number>;
+  onChange: (view: DeskView) => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <ViewTabs
+      views={DESK_VIEWS}
+      value={view}
+      labelOf={(v) => t(VIEW_LABEL[v])}
+      counts={counts}
+      urgent={(v) => v === 'open'}
+      label={t('clarification.desk.views')}
+      onChange={onChange}
+    />
+  );
+}
+
+/**
+ * The list a judge works down. Each row says what the thread is about, who
+ * asked, how long they have waited and whether another judge has it. Rows
+ * can be ticked to answer several duplicates at once.
+ */
+export function DeskQueue({
+  view,
+  items,
+  selectedId,
+  onSelect,
+  checked,
+  onToggleCheck,
+  onCheckAll,
+  onClearChecks,
+  onAnswerChecked,
+  problems,
+  viewerId,
+  search,
+  onSearchChange,
+  filters,
+  listKey,
+}: {
+  view: DeskView;
+  items: readonly Clarification[];
+  selectedId: number | null;
+  onSelect: (id: number) => void;
+  checked: ReadonlySet<number>;
+  onToggleCheck: (id: number) => void;
+  onCheckAll: () => void;
+  onClearChecks: () => void;
+  onAnswerChecked: () => void;
+  problems: ReadonlyMap<number, ProblemChoice>;
+  viewerId: number;
+  search: string;
+  onSearchChange: (search: string) => void;
+  /** The problem filter, beside the search. */
+  filters: ReactNode;
+  /** Changes with the view, filter and search, to start the list short again. */
+  listKey: string;
+}) {
+  const { t } = useTranslation();
+  // A contest's "all" view can hold thousands of threads: the list shows a
+  // page at a time, and follows J and K onto the next page.
+  const selectedAt = items.findIndex((c) => c.id === selectedId);
+  const { page, setPage, start } = useListPage(
+    items.length,
+    PAGE,
+    listKey,
+    selectedAt,
+  );
+  const shown = items.slice(start, start + PAGE);
+  const full = checked.size >= ANSWER_MANY_MAX;
+  const checkable = items.filter((c) => c.clarification_type === 'question');
+  const allChecked =
+    checkable.length > 0 &&
+    checkable.slice(0, ANSWER_MANY_MAX).every((c) => checked.has(c.id));
+
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="shrink-0 space-y-2 border-b p-3">
+        <div className="flex flex-col gap-2 sm:flex-row">
+          <div className="relative flex-1">
+            <Search
+              className="pointer-events-none absolute top-2.5 h-4 w-4 text-muted-foreground"
+              style={{ insetInlineStart: '0.625rem' }}
+            />
+            <Input
+              aria-label={t('clarification.desk.search')}
+              placeholder={t('clarification.desk.search')}
+              value={search}
+              onChange={(e) => onSearchChange(e.target.value)}
+              className="h-9"
+              style={{ paddingInlineStart: '2.25rem' }}
+            />
+          </div>
+          {filters}
+        </div>
+        {checked.size > 0 ? (
+          <div className="flex items-center gap-2 rounded-md bg-primary/10 px-2 py-1.5 text-sm">
+            <span className="font-medium">
+              {t('clarification.desk.selected', { count: checked.size })}
+              {full && (
+                <span className="ml-1 font-normal text-muted-foreground">
+                  {t('clarification.desk.selectedMax', {
+                    max: ANSWER_MANY_MAX,
+                  })}
+                </span>
+              )}
+            </span>
+            <Button size="sm" className="ml-auto h-7" onClick={onAnswerChecked}>
+              {t('clarification.desk.answerTogether')}
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-7 w-7 p-0"
+              aria-label={t('clarification.desk.clearSelection')}
+              onClick={onClearChecks}
+            >
+              <X className="h-4 w-4" />
+            </Button>
+          </div>
+        ) : (
+          checkable.length > 1 && (
+            <button
+              type="button"
+              className="text-xs text-muted-foreground hover:text-foreground"
+              onClick={onCheckAll}
+            >
+              {allChecked
+                ? t('clarification.desk.clearSelection')
+                : checkable.length > ANSWER_MANY_MAX
+                  ? t('clarification.desk.selectFirst', {
+                      count: ANSWER_MANY_MAX,
+                    })
+                  : t('clarification.desk.selectAll', {
+                      count: checkable.length,
+                    })}
+            </button>
+          )
+        )}
+      </div>
+
+      {items.length === 0 ? (
+        <div className="flex flex-1 flex-col items-center justify-center gap-2 p-8 text-center text-sm text-muted-foreground">
+          {view === 'open' ? (
+            <CheckCircle2 className="h-10 w-10 text-green-600/60" />
+          ) : (
+            <Inbox className="h-10 w-10 opacity-30" />
+          )}
+          <p>
+            {search ? t('clarification.desk.noMatch') : t(EMPTY_LABEL[view])}
+          </p>
+        </div>
+      ) : (
+        <ul
+          className="min-h-0 flex-1 divide-y overflow-y-auto"
+          aria-label={t(VIEW_LABEL[view])}
+        >
+          {shown.map((c) => (
+            <QueueRow
+              key={c.id}
+              clarification={c}
+              problem={
+                c.problem_id != null ? problems.get(c.problem_id) : undefined
+              }
+              selected={c.id === selectedId}
+              checked={checked.has(c.id)}
+              onSelect={() => onSelect(c.id)}
+              onToggleCheck={() => onToggleCheck(c.id)}
+              checkDisabled={full && !checked.has(c.id)}
+              viewerId={viewerId}
+            />
+          ))}
+        </ul>
+      )}
+      <ListPager
+        page={page}
+        pageSize={PAGE}
+        total={items.length}
+        onPageChange={setPage}
+      />
+      <p className="hidden shrink-0 border-t px-3 py-1.5 text-[11px] text-muted-foreground md:block">
+        {t('clarification.desk.keys')}
+      </p>
+    </div>
+  );
+}
+
+function QueueRow({
+  clarification: c,
+  problem,
+  selected,
+  checked,
+  onSelect,
+  onToggleCheck,
+  checkDisabled,
+  viewerId,
+}: {
+  clarification: Clarification;
+  problem: ProblemChoice | undefined;
+  selected: boolean;
+  checked: boolean;
+  onSelect: () => void;
+  onToggleCheck: () => void;
+  checkDisabled: boolean;
+  viewerId: number;
+}) {
+  const { t } = useTranslation();
+  const ref = useRef<HTMLLIElement>(null);
+  // J and K move the selection past the edge of the list's scroll.
+  useEffect(() => {
+    if (selected) ref.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [selected]);
+  const isQuestion = c.clarification_type === 'question';
+  const waiting = needsAnswer(c);
+  const last = c.replies.at(-1);
+  return (
+    <li
+      ref={ref}
+      data-selected={selected || undefined}
+      className={cn(
+        'relative flex gap-2 px-3 py-2.5 transition-colors',
+        selected ? 'bg-primary/10' : 'hover:bg-muted/50',
+      )}
+    >
+      {selected && (
+        <span className="absolute inset-y-0 left-0 w-0.5 bg-primary" />
+      )}
+      <div className="pt-0.5">
+        {isQuestion ? (
+          <input
+            type="checkbox"
+            aria-label={t('clarification.desk.selectOne', {
+              name: c.author_name ?? t('clarification.contestant.askedByOther'),
+            })}
+            className="h-4 w-4 accent-primary"
+            checked={checked}
+            disabled={checkDisabled}
+            title={
+              checkDisabled
+                ? t('clarification.desk.selectedMax', { max: ANSWER_MANY_MAX })
+                : undefined
+            }
+            onChange={onToggleCheck}
+          />
+        ) : c.clarification_type === 'announcement' ? (
+          <Megaphone className="h-4 w-4 text-blue-600" />
+        ) : (
+          <Mail className="h-4 w-4 text-purple-600" />
+        )}
+      </div>
+      <button
+        type="button"
+        onClick={onSelect}
+        className="min-w-0 flex-1 text-left"
+        aria-current={selected || undefined}
+      >
+        <div className="flex items-center gap-1.5">
+          <ProblemTag problem={problem} />
+          <span className="truncate text-sm font-medium">
+            {c.clarification_type === 'direct_message'
+              ? `→ ${c.recipient_name ?? ''}`
+              : (c.author_name ?? t('clarification.contestant.askedByOther'))}
+          </span>
+          {c.is_public && isQuestion && (
+            <Globe
+              className="h-3 w-3 shrink-0 text-blue-600"
+              aria-label={t('clarification.desk.public')}
+            />
+          )}
+          <span className="ml-auto shrink-0">
+            {waiting ? (
+              <WaitBadge clarification={c} />
+            ) : isQuestion ? (
+              <CheckCircle2
+                className="h-3.5 w-3.5 text-green-600"
+                aria-label={t('clarification.desk.answered')}
+              />
+            ) : null}
+          </span>
+        </div>
+        <p className="mt-0.5 line-clamp-2 text-sm text-muted-foreground">
+          {c.content}
+        </p>
+        {(c.claimed_by != null || (last && !waiting && isQuestion)) && (
+          <div className="mt-1 flex items-center gap-2 text-[11px] text-muted-foreground">
+            {c.claimed_by != null && (
+              <span
+                className={cn(
+                  'inline-flex items-center gap-1 rounded px-1 py-0.5',
+                  c.claimed_by === viewerId
+                    ? 'bg-primary/10 text-primary'
+                    : 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300',
+                )}
+              >
+                <Hand className="h-3 w-3" />
+                {c.claimed_by === viewerId
+                  ? t('clarification.desk.claimedByYou')
+                  : t('clarification.desk.claimedBy', {
+                      name: c.claimed_by_name ?? '',
+                    })}
+              </span>
+            )}
+            {last && !waiting && isQuestion && (
+              <span className="truncate">
+                {t('clarification.desk.lastAnswer', {
+                  name: last.author_name ?? t('clarification.contestant.judge'),
+                  text: last.content,
+                })}
+              </span>
+            )}
+          </div>
+        )}
+      </button>
+    </li>
+  );
+}

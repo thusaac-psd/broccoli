@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use plugin_e2e_support::{E2eTestApp, SandboxBackend, require_real_sandbox, stack_with};
 use stress_test::cli::AdminCreds;
-use stress_test::scenarios::ScenarioSet;
+use stress_test::scenarios::{PageRead, ScenarioSet};
 use stress_test::workload::{Limits, Summary, WorkloadArgs, execute};
 
 /// The plugins the contest day's identifiers name beyond the stack.
@@ -22,8 +22,9 @@ fn scenario_dir(name: &str) -> PathBuf {
 
 /// The scenario is the contest day it describes: seven problems with 360
 /// tests, two of them communication problems whose managers are uploaded
-/// blobs their config names, two contests of 5,000 contestants each, and
-/// bursts at the start and in the last hour.
+/// blobs their config names, two contests of 5,000 contestants each, bursts
+/// at the start and in the last hour, a few hundred clarifications per
+/// contest, and every contestant's open page polling what the web app polls.
 #[test]
 fn the_scenario_is_a_whole_contest_day() {
     let set = ScenarioSet::load(&scenario_dir("contest-day")).expect("the scenario loads");
@@ -76,6 +77,32 @@ fn the_scenario_is_a_whole_contest_day() {
     let middle = rate(7200.0).expect("a middle phase");
     assert!(rate(0.0).expect("an opening phase") > middle);
     assert!(rate(arrivals.duration_s() - 1.0).expect("a last phase") > middle);
+
+    // A few hundred questions per contest, some answered for everyone and
+    // more to the asker alone, and announcements.
+    let clarifications = set
+        .clarifications
+        .expect("the scenario declares clarifications");
+    assert!(clarifications.questions >= 200);
+    assert!(clarifications.answered_publicly > 0.0 && clarifications.answered_privately > 0.0);
+    assert!(clarifications.announcements > 0);
+    // Every open page polls the clarifications, and some the scoreboard,
+    // which every contest type of the day has a route for.
+    assert!(!set.pages.is_empty());
+    assert!(set.pages.iter().all(|page| {
+        page.polls
+            .iter()
+            .any(|poll| poll.read == PageRead::Clarifications)
+    }));
+    assert!(set.pages.iter().any(|page| {
+        page.polls
+            .iter()
+            .any(|poll| poll.read == PageRead::Scoreboard)
+    }));
+    for contest in set.contests {
+        let contest_type = contest.contest_type.expect("each contest names its type");
+        assert!(set.scoreboard(contest_type).is_some(), "{contest_type}");
+    }
 }
 
 /// The batch day is the contest day without its communication problems: the
@@ -108,6 +135,8 @@ fn the_batch_day_is_the_contest_day_without_its_communication_problems() {
         day.arrivals.expect("arrivals"),
     );
     assert_eq!(a.total(), b.total());
+    assert_eq!(batch.clarifications, day.clarifications);
+    assert_eq!(batch.pages, day.pages);
 }
 
 /// The smoke day is small enough for a release check: a few hundred arrivals
@@ -163,15 +192,18 @@ async fn run(scenario: &str, plugins: &[&str], limits: Limits) -> Summary {
         keep_fixtures: false,
         out: None,
         limits,
+        live_streams: false,
+        announce_every: None,
     })
     .await
     .expect("the workload runs");
     app.judging_idle().await;
     assert!(
-        summary.mismatched + summary.errors == 0,
-        "{} mismatched, {} errors:\n{}",
+        summary.mismatched + summary.errors + summary.page_errors() == 0,
+        "{} mismatched, {} errors, {} page read errors:\n{}",
         summary.mismatched,
         summary.errors,
+        summary.page_errors(),
         summary.failures.join("\n")
     );
     summary
@@ -193,6 +225,8 @@ async fn a_cut_of_the_day_gets_every_expected_verdict() {
     )
     .await;
     assert!(summary.submitted > 0 && summary.submitted <= 300);
+    assert_eq!(summary.viewers, 20);
+    assert!(summary.clarifications_posted > 0);
 }
 
 /// The same cut of the batch day.

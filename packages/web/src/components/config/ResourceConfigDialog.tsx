@@ -1,5 +1,4 @@
 import {
-  type ApiSchemas,
   errorCodeKey,
   parseApiError,
   useApiClient,
@@ -30,7 +29,16 @@ import {
 import { useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { READINESS_QUERY_KEY } from '@/features/admin/hooks/use-readiness';
+
 import { ConfigForm } from './ConfigForm';
+import {
+  CONFIG_CASCADE_QUERY_KEY,
+  type ConfigEntry,
+  configListQueryKey,
+  useConfigCascade,
+  useConfigList,
+} from './queries';
 import type { ConfigScope, InheritedConfig } from './types';
 
 type ConfigSchemaResponse = PluginDetail['config_schemas'][number];
@@ -47,9 +55,6 @@ interface PluginSettings {
 }
 type PluginDetailResponse = PluginDetail;
 
-/** A config entry returned by resource-scoped config list endpoints. */
-type ConfigEntry = ApiSchemas['PluginConfigResponse'];
-
 /** The enabled toggle's "inherit from the parent scope" option. */
 const INHERIT = 'unset';
 
@@ -58,6 +63,8 @@ export interface ResourceConfigDialogProps {
   resourceLabel: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** The plugin's namespace the dialog opens on, instead of the first. */
+  focus?: { pluginId: string; namespace: string };
 }
 
 // Stable empty fallbacks. Disabled queries would otherwise produce a fresh
@@ -253,108 +260,6 @@ function buildConfigCallbacks(
   }
 }
 
-/** Fetch the config list for a resource-scoped config (problem/contest/contest_problem).
- *  Returns config entries with embedded json_schema from the self-describing endpoint. */
-function useResourceConfigList(
-  apiClient: ReturnType<typeof useApiClient>,
-  scope: ConfigScope,
-  open: boolean,
-) {
-  return useQuery<ConfigEntry[]>({
-    queryKey: configListQueryKey(scope),
-    queryFn: async () => {
-      let result: { data?: unknown; error?: unknown };
-
-      switch (scope.scope) {
-        case 'problem':
-          result = await apiClient.GET('/problems/{id}/config', {
-            params: { path: { id: scope.problemId } },
-          });
-          break;
-        case 'contest':
-          result = await apiClient.GET('/contests/{id}/config', {
-            params: { path: { id: scope.contestId } },
-          });
-          break;
-        case 'contest_problem':
-          result = await apiClient.GET(
-            '/contests/{id}/problems/{problem_id}/config',
-            {
-              params: {
-                path: {
-                  id: scope.contestId,
-                  problem_id: scope.problemId,
-                },
-              },
-            },
-          );
-          break;
-        case 'plugin':
-          // Never fetched (`enabled` below): the plugin scope lists its
-          // configs through the plugin's own route.
-          return [];
-      }
-
-      if (result.error) throw result.error;
-      return (result.data ?? []) as ConfigEntry[]; // All three endpoints return PluginConfigResponse[]
-    },
-    enabled: open && scope.scope !== 'plugin',
-  });
-}
-
-/**
- * What each namespace reads and inherits at a resource scope, as the server
- * resolves it with the cascade rule plugins read configs by.
- */
-async function fetchCascade(
-  apiClient: ReturnType<typeof useApiClient>,
-  scope: ConfigScope,
-) {
-  const result = await (() => {
-    switch (scope.scope) {
-      case 'problem':
-        return apiClient.GET('/problems/{id}/config/cascade', {
-          params: { path: { id: scope.problemId } },
-        });
-      case 'contest':
-        return apiClient.GET('/contests/{id}/config/cascade', {
-          params: { path: { id: scope.contestId } },
-        });
-      case 'contest_problem':
-        return apiClient.GET(
-          '/contests/{id}/problems/{problem_id}/config/cascade',
-          {
-            params: {
-              path: { id: scope.contestId, problem_id: scope.problemId },
-            },
-          },
-        );
-      case 'plugin':
-        return Promise.resolve({ data: [], error: undefined });
-    }
-  })();
-  if (result.error) throw result.error;
-  return result.data ?? [];
-}
-
-function configListQueryKey(scope: ConfigScope): string[] {
-  switch (scope.scope) {
-    case 'problem':
-      return ['config-list', 'problem', String(scope.problemId)];
-    case 'contest':
-      return ['config-list', 'contest', String(scope.contestId)];
-    case 'contest_problem':
-      return [
-        'config-list',
-        'contest_problem',
-        String(scope.contestId),
-        String(scope.problemId),
-      ];
-    case 'plugin':
-      return ['config-list', 'plugin', scope.pluginId];
-  }
-}
-
 /**
  * Convert config list entries into the pluginsWithSchemas structure the
  * dialog expects. A plugin this server does not serve keeps its tab, which
@@ -437,6 +342,7 @@ export function ResourceConfigDialog({
   resourceLabel,
   open,
   onOpenChange,
+  focus,
 }: ResourceConfigDialogProps) {
   const { t } = useTranslation();
   const pluginText = usePluginText();
@@ -450,7 +356,7 @@ export function ResourceConfigDialog({
   );
 
   // For resource scopes, use self-describing config list endpoint
-  const configQuery = useResourceConfigList(apiClient, scope, open);
+  const configQuery = useConfigList(apiClient, scope, open);
   const configEntries = configQuery.data ?? EMPTY_CONFIG_ENTRIES;
 
   const scopeKind = scope.scope;
@@ -467,6 +373,15 @@ export function ResourceConfigDialog({
   const [activePlugin, setActivePlugin] = useState('');
   const [activeNamespace, setActiveNamespace] = useState('');
 
+  // Each opening on a namespace shows that namespace.
+  const focusPlugin = focus?.pluginId;
+  const focusNamespace = focus?.namespace;
+  useEffect(() => {
+    if (!open || !focusPlugin || !focusNamespace) return;
+    setActivePlugin(focusPlugin);
+    setActiveNamespace(focusNamespace);
+  }, [open, focusPlugin, focusNamespace]);
+
   // Initialize/repair the selection without ever clobbering a valid one:
   // only fall back to the first plugin when the current selection is empty
   // or no longer present (e.g. the dialog was reused for another resource).
@@ -474,17 +389,37 @@ export function ResourceConfigDialog({
     if (!open || pluginsWithSchemas.length === 0) return;
     const current = pluginsWithSchemas.find((e) => e.pluginId === activePlugin);
     if (!current) {
-      setActivePlugin(pluginsWithSchemas[0].pluginId);
-      setActiveNamespace(pluginsWithSchemas[0].schemas[0]?.namespace ?? '');
+      // The namespace the dialog was opened on, else the first one.
+      const focused = pluginsWithSchemas.find(
+        (e) => e.pluginId === focusPlugin,
+      );
+      const next = focused ?? pluginsWithSchemas[0];
+      setActivePlugin(next.pluginId);
+      setActiveNamespace(
+        focused?.schemas.some((s) => s.namespace === focusNamespace)
+          ? (focusNamespace ?? '')
+          : (next.schemas[0]?.namespace ?? ''),
+      );
       return;
     }
     if (!current.schemas.some((s) => s.namespace === activeNamespace)) {
       setActiveNamespace(current.schemas[0]?.namespace ?? '');
     }
-  }, [open, pluginsWithSchemas, activePlugin, activeNamespace]);
+  }, [
+    open,
+    pluginsWithSchemas,
+    activePlugin,
+    activeNamespace,
+    focusPlugin,
+    focusNamespace,
+  ]);
 
   // A save changes what every narrower scope inherits.
-  const invalidateKeys = [configListQueryKey(scope), ['config-cascade']];
+  const invalidateKeys = [
+    configListQueryKey(scope),
+    [...CONFIG_CASCADE_QUERY_KEY],
+    [...READINESS_QUERY_KEY],
+  ];
   if (scope.scope === 'plugin') invalidateKeys.push(['admin-plugins']);
   if (scope.scope === 'contest' || scope.scope === 'contest_problem')
     invalidateKeys.push(['admin-contests']);
@@ -523,6 +458,8 @@ export function ResourceConfigDialog({
                 scope={scope}
                 open={open}
                 invalidateKeys={invalidateKeys}
+                activeNamespace={activeNamespace || undefined}
+                onNamespaceChange={setActiveNamespace}
               />
             )
           ) : (
@@ -692,11 +629,7 @@ function SinglePluginContent({
   }, [open, schemas, controlledNamespace]);
 
   // What each namespace inherits at this scope, as the server resolves it.
-  const cascadeQuery = useQuery({
-    queryKey: ['config-cascade', scope],
-    queryFn: () => fetchCascade(apiClient, scope),
-    enabled: open && scope.scope !== 'plugin',
-  });
+  const cascadeQuery = useConfigCascade(apiClient, scope, open);
   // A form shown without what it inherits would read the schema's defaults
   // as inherited, so it waits for the cascade and says when it failed.
   const cascade = useQueryState(cascadeQuery);

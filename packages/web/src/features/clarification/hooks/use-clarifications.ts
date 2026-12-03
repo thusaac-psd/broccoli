@@ -7,14 +7,20 @@ import {
 } from '@broccoli/web-sdk/hooks';
 import type { I18nContextValue } from '@broccoli/web-sdk/i18n';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { livePace, useLiveRefresh } from '@broccoli/web-sdk/live';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 
 import { toastUnsettled } from '@/lib/idempotency-feedback';
 
 import {
+  answerClarifications,
+  claimClarification,
   createClarification,
+  createClarificationTemplate,
+  deleteClarificationTemplate,
   fetchClarifications,
+  fetchClarificationTemplates,
   replyClarification,
   resolveClarification,
   toggleReplyPublic,
@@ -50,7 +56,8 @@ export const CONTEST_PAGE_POLL_MS = 30_000;
  * A contest's clarifications. One observer polls them, at `pace`: the
  * contest layout's (`ClarificationNotices`), on every page of the contest.
  * Every other reader passes `false`, so it shares that poll instead of
- * starting one of its own.
+ * starting one of its own. That observer also hears of each change live,
+ * and while it does, polls `LIVE_POLL_FACTOR` times as seldom.
  */
 export function useClarifications(
   contestId: number,
@@ -58,11 +65,18 @@ export function useClarifications(
   pace: number | false,
 ) {
   const apiClient = useApiClient();
+  const queryKey = ['contest-clarifications', contestId];
+  const live = useLiveRefresh(
+    enabled && pace !== false ? contestId : null,
+    'clarifications',
+    queryKey,
+  );
+  const shown = livePace(live, pace);
   return useQuery({
-    queryKey: ['contest-clarifications', contestId],
+    queryKey,
     queryFn: () => fetchClarifications(apiClient, contestId),
     enabled,
-    ...(pace === false ? {} : { refetchInterval: pollInterval(pace) }),
+    ...(shown === false ? {} : { refetchInterval: pollInterval(shown) }),
   });
 }
 
@@ -101,13 +115,24 @@ export function useReplyClarification(contestId: number) {
   const queryClient = useQueryClient();
   const sendIdempotent = useIdempotentRequest();
   return useMutation({
-    mutationFn: (payload: { clarificationId: number; content: string }) =>
+    mutationFn: (payload: {
+      clarificationId: number;
+      content: string;
+      /** Staff only: publish the reply, and its question, to everyone. */
+      isPublic?: boolean;
+      /** Mark the thread answered with the reply. */
+      resolve?: boolean;
+    }) =>
       sendIdempotent({ contestId, ...payload }, (key) =>
         replyClarification(
           apiClient,
           contestId,
           payload.clarificationId,
-          { content: payload.content, is_public: false },
+          {
+            content: payload.content,
+            is_public: payload.isPublic ?? false,
+            resolve: payload.resolve ?? false,
+          },
           key,
         ),
       ).catch(treatAlreadyDoneAsPosted),
@@ -181,6 +206,115 @@ export function useToggleReplyPublic(contestId: number) {
       queryClient.invalidateQueries({
         queryKey: ['contest-clarifications', contestId],
       });
+    },
+  });
+}
+
+const listKey = (contestId: number) => ['contest-clarifications', contestId];
+
+/**
+ * Claims a question for the signed-in judge, or releases it. Quiet: a claim
+ * is a signal to the other judges, not news for the one making it.
+ */
+export function useClaimClarification(contestId: number) {
+  const apiClient = useApiClient();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: { clarificationId: number; claimed: boolean }) =>
+      claimClarification(
+        apiClient,
+        contestId,
+        payload.clarificationId,
+        payload.claimed,
+      ),
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: listKey(contestId) });
+    },
+  });
+}
+
+/** Sends one answer to several questions at once. */
+export function useAnswerClarifications(contestId: number) {
+  const { t } = useTranslation();
+  const errorMessage = useErrorMessage();
+  const apiClient = useApiClient();
+  const queryClient = useQueryClient();
+  const sendIdempotent = useIdempotentRequest();
+  return useMutation({
+    mutationFn: (body: {
+      clarification_ids: number[];
+      content: string;
+      publish: boolean;
+      resolve: boolean;
+    }) =>
+      sendIdempotent({ contestId, answer: body }, (key) =>
+        answerClarifications(apiClient, contestId, body, key),
+      ).catch(treatAlreadyDoneAsPosted),
+    onSuccess: (_data, body) => {
+      toast.success(
+        t('clarification.desk.answeredMany', {
+          count: body.clarification_ids.length,
+        }),
+      );
+    },
+    onError: (error: unknown) => {
+      if (reportedUnsettled(error, t)) return;
+      toast.error(errorMessage(error, t('clarification.replyError')));
+    },
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: listKey(contestId) });
+    },
+  });
+}
+
+const templatesKey = (contestId: number) => [
+  'contest-clarification-templates',
+  contestId,
+];
+
+/** The canned replies a contest's judges share. */
+export function useClarificationTemplates(contestId: number, enabled = true) {
+  const apiClient = useApiClient();
+  return useQuery({
+    queryKey: templatesKey(contestId),
+    queryFn: () => fetchClarificationTemplates(apiClient, contestId),
+    enabled,
+  });
+}
+
+export function useCreateClarificationTemplate(contestId: number) {
+  const { t } = useTranslation();
+  const errorMessage = useErrorMessage();
+  const apiClient = useApiClient();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { title: string; content: string }) =>
+      createClarificationTemplate(apiClient, contestId, body),
+    onSuccess: () => {
+      toast.success(t('clarification.canned.saved'));
+    },
+    onError: (error: unknown) => {
+      toast.error(errorMessage(error, t('clarification.canned.saveError')));
+    },
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: templatesKey(contestId) });
+    },
+  });
+}
+
+export function useDeleteClarificationTemplate(contestId: number) {
+  const { t } = useTranslation();
+  const errorMessage = useErrorMessage();
+  const apiClient = useApiClient();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (templateId: number) =>
+      deleteClarificationTemplate(apiClient, contestId, templateId),
+    onError: (error: unknown) => {
+      toast.error(errorMessage(error, t('clarification.canned.deleteError')));
+    },
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: templatesKey(contestId) });
     },
   });
 }

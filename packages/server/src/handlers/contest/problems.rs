@@ -9,7 +9,7 @@ use tracing::instrument;
 
 // visibility-bypass-audited: the admin writes (`add_contest_problem`,
 // `update_contest_problem`, `remove_contest_problem`, `reorder_contest_problems`,
-// `bulk_delete_contest_problems`) all require perm::CONTEST_MANAGE, pinned by
+// `bulk_delete_contest_problems`, `bulk_add_contest_problems`) all require perm::CONTEST_MANAGE, pinned by
 // `contestant_cannot_add_problem_to_contest`, `contestant_cannot_update_contest_problem`,
 // `contestant_cannot_remove_contest_problem`, and
 // `contestant_cannot_reorder_contest_problems` (tests/integration/contest.rs).
@@ -107,6 +107,7 @@ pub async fn add_contest_problem(
 
     let model = new_cp.insert(&txn).await?;
     txn.commit().await?;
+    state.live.contest_changed(contest_id);
     // The contest type's checks now reach the problem.
     ConfigChange::of_problem(payload.problem_id)
         .recheck(&state.db, &ConfigChecker::of(&state), Reads::Committed)
@@ -301,6 +302,7 @@ pub async fn update_contest_problem(
         .map(|p| p.title)
         .unwrap_or_default();
     txn.commit().await?;
+    state.live.contest_changed(contest_id);
 
     Ok(Json(contest_problem_response(model, title)))
 }
@@ -340,6 +342,7 @@ pub async fn remove_contest_problem(
     let change = delete_configs_of_contest_problems(&txn, contest_id, &[problem_id]).await?;
 
     txn.commit().await?;
+    state.live.contest_changed(contest_id);
     change
         .recheck(&state.db, &ConfigChecker::of(&state), Reads::Committed)
         .await;
@@ -409,8 +412,126 @@ pub async fn reorder_contest_problems(
     }
 
     txn.commit().await?;
+    state.live.contest_changed(contest_id);
     Ok(StatusCode::NO_CONTENT)
 }
+#[utoipa::path(
+    post,
+    path = "/bulk",
+    tag = "Contest Problems",
+    operation_id = "bulkAddContestProblems",
+    summary = "Add several problems to a contest",
+    description = "Adds each named problem to the contest, in the order named, each under the next label the contest does not use yet (`A`..`Z`, then `AA`, `AB`, ...) and after its last problem. A problem that cannot be added (already in the contest, or no such problem) is listed in `refused` with the code adding it alone would answer, and the rest are still added. Requires `contest:manage` permission. Accepts 1-1000 distinct IDs.",
+    params(("id" = i32, Path, description = "Contest ID")),
+    request_body = BulkAddContestProblemsRequest,
+    responses(
+        (status = 200, description = "What was added and what was refused", body = crate::models::bulk::BulkOutcome),
+        (status = 400, description = "No IDs, too many, or a duplicate (VALIDATION_ERROR)", body = ErrorBody),
+        (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
+        (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
+        (status = 404, description = "Contest not found (NOT_FOUND)", body = ErrorBody),
+    ),
+    security(("jwt" = [])),
+)]
+#[instrument(skip(state, auth_user, payload), fields(contest_id))]
+pub async fn bulk_add_contest_problems(
+    auth_user: AuthUser,
+    State(state): State<AppState>,
+    AppPath(contest_id): AppPath<i32>,
+    AppJson(payload): AppJson<BulkAddContestProblemsRequest>,
+) -> Result<Json<crate::models::bulk::BulkOutcome>, AppError> {
+    auth_user.require_permission(perm::CONTEST_MANAGE)?;
+    crate::models::shared::validate_bulk_ids(&payload.problem_ids, "problem_ids", 1000)?;
+    find_contest(&state.db, contest_id).await?;
+    let outcome = crate::models::bulk::each_record(&payload.problem_ids, |problem_id| {
+        add_one_contest_problem(&state, contest_id, problem_id)
+    })
+    .await?;
+    Ok(Json(outcome))
+}
+
+/// Adds problem `problem_id` to contest `contest_id` under the next label it
+/// does not use and after its last problem. The contest's row lock orders
+/// concurrent adds, so two never take the same label.
+async fn add_one_contest_problem(
+    state: &AppState,
+    contest_id: i32,
+    problem_id: i32,
+) -> Result<(), AppError> {
+    let txn = state.db.begin().await?;
+    find_contest_for_update(&txn, contest_id).await?;
+    problem::Entity::find_active_by_id(problem_id)
+        .one(&txn)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Problem not found".into()))?;
+    if contest_problem::Entity::find_by_id((contest_id, problem_id))
+        .one(&txn)
+        .await?
+        .is_some()
+    {
+        return Err(AppError::Conflict(
+            "Problem is already in this contest".into(),
+        ));
+    }
+    let used: std::collections::HashSet<String> = contest_problem::Entity::find()
+        .select_only()
+        .column(contest_problem::Column::Label)
+        .filter(contest_problem::Column::ContestId.eq(contest_id))
+        .into_tuple::<String>()
+        .all(&txn)
+        .await?
+        .into_iter()
+        .collect();
+    let position = next_problem_position(&txn, contest_id).await?;
+    contest_problem::ActiveModel {
+        contest_id: Set(contest_id),
+        problem_id: Set(problem_id),
+        label: Set(next_free_label(&used)),
+        position: Set(position),
+    }
+    .insert(&txn)
+    .await?;
+    txn.commit().await?;
+    // The contest type's checks now reach the problem.
+    ConfigChange::of_problem(problem_id)
+        .recheck(&state.db, &ConfigChecker::of(state), Reads::Committed)
+        .await;
+    Ok(())
+}
+
+/// The first label in `A`..`Z`, `AA`, `AB`, ... that `used` does not hold.
+pub(crate) fn next_free_label(used: &std::collections::HashSet<String>) -> String {
+    (1u32..)
+        .map(|mut n| {
+            // Bijective base 26: 1 is A, 26 is Z, 27 is AA.
+            let mut label = Vec::new();
+            while n > 0 {
+                n -= 1;
+                label.push(b'A' + (n % 26) as u8);
+                n /= 26;
+            }
+            label.reverse();
+            String::from_utf8(label).expect("ASCII")
+        })
+        .find(|label| !used.contains(label))
+        .expect("the labels never run out")
+}
+
+#[cfg(test)]
+mod label_tests {
+    use super::next_free_label;
+
+    #[test]
+    fn the_next_label_is_the_first_one_not_used() {
+        let used = |labels: &[&str]| labels.iter().map(|l| l.to_string()).collect();
+        assert_eq!(next_free_label(&used(&[])), "A");
+        assert_eq!(next_free_label(&used(&["A", "B", "D"])), "C");
+        let all: Vec<String> = (b'A'..=b'Z').map(|c| (c as char).to_string()).collect();
+        let all: Vec<&str> = all.iter().map(String::as_str).collect();
+        assert_eq!(next_free_label(&used(&all)), "AA");
+    }
+}
+
 #[utoipa::path(
     delete,
     path = "/bulk",
@@ -476,6 +597,7 @@ pub async fn bulk_delete_contest_problems(
         .await?;
 
     txn.commit().await?;
+    state.live.contest_changed(contest_id);
     change
         .recheck(&state.db, &ConfigChecker::of(&state), Reads::Committed)
         .await;

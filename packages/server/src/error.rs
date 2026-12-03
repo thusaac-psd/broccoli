@@ -82,6 +82,11 @@ pub const DATABASE_BUSY_RETRY_AFTER_SECS: u64 = 2;
 /// command timeout, after which a queue that came back serves again.
 pub const QUEUE_RETRY_AFTER_SECS: u64 = common::redis_conn::COMMAND_TIMEOUT.as_secs();
 
+/// How long a page waits before asking for its live stream again while live
+/// updates are off: an admin turns them on rarely, and every page of a
+/// contest asks.
+pub const LIVE_UPDATES_OFF_RETRY_AFTER_SECS: u64 = 600;
+
 #[derive(Debug)]
 pub enum AppError {
     Validation(String),
@@ -136,9 +141,6 @@ pub enum AppError {
     ContestTypeUnavailable(String),
     /// The contest already has a submission, so its contest type is fixed.
     ContestTypeLocked,
-    /// The plugin providing the problem's checker format declares no checker
-    /// source, so the problem `id` has none to set.
-    CheckerSourceUnsupported(i32),
     /// Problem `.0`'s stored submission format does not parse
     /// ([`crate::entity::problem::BrokenSubmissionFormat`]).
     SubmissionFormatBroken(i32),
@@ -226,6 +228,9 @@ pub enum AppError {
     /// ([`common::redis_conn::is_outage`]): an outage, retried by the client
     /// after [`QUEUE_RETRY_AFTER_SECS`].
     QueueUnavailable,
+    /// Live updates are off (`services::live_events`); the page polls and
+    /// asks again after [`LIVE_UPDATES_OFF_RETRY_AFTER_SECS`].
+    LiveUpdatesOff,
     IdempotencyKeyInProgress,
     IdempotencyKeyMismatch(String),
     /// Idempotent response was too large to cache and cannot be replayed.
@@ -240,6 +245,29 @@ pub enum AppError {
 }
 
 impl AppError {
+    /// One record of a bulk action refused: its code and message, which the
+    /// action reports while it carries on with the rest. The server's own
+    /// failure (an outage, a 5xx) refuses no record: it is returned as is
+    /// and fails the whole action, so the caller sees the outage rather than
+    /// every record refused.
+    pub(crate) fn into_refusal(self) -> Result<(String, String), AppError> {
+        match self {
+            AppError::DatabaseUnavailable
+            | AppError::DatabaseBusy
+            | AppError::QueueUnavailable
+            | AppError::StorageUnavailable
+            | AppError::Internal(_) => Err(self),
+            other => {
+                let (status, body) = other.status_and_body();
+                if status.is_server_error() {
+                    Err(AppError::Internal(body.message))
+                } else {
+                    Ok((body.code, body.message))
+                }
+            }
+        }
+    }
+
     fn status_and_body(self) -> (StatusCode, ErrorBody) {
         let simple = |code: HostCode, message: String| ErrorBody {
             code: code.as_str().into(),
@@ -406,13 +434,6 @@ impl AppError {
                     format!("Rate limit exceeded. Try again in {} seconds", retry_after),
                 ),
             ),
-            AppError::CheckerSourceUnsupported(id) => (
-                StatusCode::CONFLICT,
-                simple(
-                    HostCode::CheckerSourceUnsupported,
-                    format!("Problem {id}'s checker format takes no checker source"),
-                ),
-            ),
             AppError::SubmissionFormatBroken(id) => (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 simple(
@@ -571,6 +592,13 @@ impl AppError {
                     ),
                 ),
             ),
+            AppError::LiveUpdatesOff => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                simple(
+                    HostCode::LiveUpdatesOff,
+                    "Live updates are off; poll instead".into(),
+                ),
+            ),
             AppError::QueueUnavailable => (
                 StatusCode::SERVICE_UNAVAILABLE,
                 simple(
@@ -670,6 +698,7 @@ impl IntoResponse for AppError {
             AppError::DatabaseUnavailable => Some(DATABASE_RETRY_AFTER_SECS),
             AppError::DatabaseBusy => Some(DATABASE_BUSY_RETRY_AFTER_SECS),
             AppError::QueueUnavailable => Some(QUEUE_RETRY_AFTER_SECS),
+            AppError::LiveUpdatesOff => Some(LIVE_UPDATES_OFF_RETRY_AFTER_SECS),
             _ => None,
         };
 
@@ -973,6 +1002,7 @@ mod tests {
             AppError::DatabaseUnavailable,
             AppError::DatabaseBusy,
             AppError::QueueUnavailable,
+            AppError::LiveUpdatesOff,
         ];
         let mut answered = std::collections::BTreeSet::new();
         for answer in answers {

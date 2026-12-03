@@ -105,16 +105,15 @@ test('a contest whose type this server does not offer shows it as unavailable', 
   await expect(select.locator('option:checked')).toHaveText(/\(unavailable\)/);
 });
 
-test('the worker picker whose overview cannot load says so instead of hiding', async ({
+test('the worker picker whose workers cannot load says so', async ({
   page,
 }) => {
   await mockApi(page, 'admin');
-  await page.route('**/api/v1/admin/system/overview', (route) =>
+  await page.route('**/api/v1/admin/system/workers?**', (route) =>
     route.fulfill({ status: 500, json: { code: 'INTERNAL', message: '' } }),
   );
   await page.goto('/problems/1?tab=coding');
   await expect(page.getByText('Pin to:')).toBeVisible();
-  await expect(
-    page.getByRole('alert').filter({ hasText: 'Something went wrong' }),
-  ).toBeVisible();
+  await page.getByRole('button', { name: '+ Add worker…' }).click();
+  await expect(page.getByText('The live workers could not load')).toBeVisible();
 });

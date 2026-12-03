@@ -367,7 +367,7 @@ export function AttachmentsSection({ problemId }: AttachmentsSectionProps) {
           {t('admin.attachments.empty')}
         </div>
       ) : files.length > 0 ? (
-        <div className="rounded-md border divide-y">
+        <div className="max-h-80 overflow-y-auto rounded-md border divide-y">
           {files.map((file) => (
             <div
               key={file.id}

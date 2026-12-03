@@ -92,6 +92,19 @@ export function useServerTable<T>({
     };
   }, [search, debounceMs]);
 
+  // A list whose key changes (its filters did) starts over at its first
+  // page: the page it was on may not exist under the new filters. A list
+  // kept in the address is left alone: whatever changes its filters there
+  // drops the page with them, and going back or forward restores the page
+  // the address names.
+  const keyText = JSON.stringify(queryKey);
+  const shownKey = useRef(keyText);
+  useEffect(() => {
+    if (shownKey.current === keyText) return;
+    shownKey.current = keyText;
+    if (!state) setInternalPage(1);
+  }, [keyText, state]);
+
   const params: ServerTableParams = {
     page,
     per_page: perPage,

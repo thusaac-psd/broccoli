@@ -377,7 +377,7 @@ Pools (`packages/plugin-core/src/pool.rs`) build instances on demand and keep
 returned ones, most recently used first. Memory is bounded globally by
 `MemoryBudget` (`packages/plugin-core/src/memory.rs`):
 
-- The signal is the process's resident set from `/proc/self/statm`, read at most
+- The signal is the process's resident set from `VmRSS` in `/proc/self/status`, read at most
   every 50 ms when an instance is returned.
 - Once it is above the budget, idle instances are dropped least recently used
   first across every plugin, keeping `WARM_PER_PLUGIN` per plugin, until it is
@@ -409,6 +409,35 @@ returned ones, most recently used first. Memory is bounded globally by
 `broccoli_plugin_instances_live` and `broccoli_plugin_calls_in_flight` are
 per-plugin gauges; `broccoli_plugin_admission_queued_total` and
 `broccoli_plugin_admission_wait_duration_seconds` show contention.
+`broccoli_server_resident_bytes` is the resident set the budget is compared
+with, and `broccoli_server_jemalloc_bytes{stat}` (`allocated`, `active`,
+`resident`, `retained`, read from one snapshot per scrape) are the allocator's
+own counters (`memory_metrics.rs`): the resident set minus jemalloc's
+`resident` is roughly the instances' linear memory plus compiled code and thread
+stacks. `broccoli_server_cache_bytes{cache}` and
+`broccoli_server_cache_entries{cache}` show the bounded caches (`shared_reads`,
+`visibility_answers`).
+
+Set `plugin.memory_budget` explicitly. Unset, it is three quarters of the
+container's memory limit (a quarter of the machine's memory without one), which
+a generous limit never reaches, so the pools keep every instance they grew at
+the peak. The budget is compared with the whole process, native heap included,
+so set it to the native heap at the peak plus what instances should keep.
+Setting it also moves the recycle threshold (a 64th of it) and the per-instance
+cap (half of it, at most 1.5 GiB). Below the native heap every return is over
+budget, and nearly every call rebuilds its instance. In a load test, a 4 GiB
+budget against about 5 GB of native heap rebuilt about 214,000 instances (about
+5,900 CPU seconds), cut judging throughput by a quarter and tripled p95 latency
+(290 to 885 ms). A server needs about 5 GB of native heap plus 50 to 70 MB per
+live instance, a measured average over every instance
+(`broccoli_plugin_instances_live`, summed over plugins). In a 5,000-viewer
+contest-day load test (12 CPUs, ICPC and IOI contests), the native heap stayed
+about 5 GB whether 5,000 live-update streams were open or not (the streams added
+about 0.3 GB); about 100 instances came to about 10 GB resident, and on a build
+that answers faster and runs more board computations at once, about 240
+instances (about 200 of them ICPC and IOI) came to about 20 GB. Read the peak
+from `broccoli_plugin_instances_live` in a rehearsal. The operator runbook's
+"Sizing server memory" section says how to set it.
 
 ## Login
 

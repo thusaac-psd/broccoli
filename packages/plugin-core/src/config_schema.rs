@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 use serde_json::{Map, Value};
 
-use crate::manifest::{ConfigNamespace, PluginManifest, SchemaProperty};
+use crate::manifest::{ConfigNamespace, PluginManifest, SchemaProperty, TEXT_FILE_FORMAT};
 
 pub use broccoli_api_types::plugin::{FieldError, FieldErrorKind};
 
@@ -121,6 +121,7 @@ fn check_property(prop: &SchemaProperty, path: &str) -> Result<(), String> {
         return Err(format!("'{path}': {}", describe(&errors)));
     }
     check_key(prop, path)?;
+    check_text_file(prop, path)?;
     if let Some(titles) = &prop.enum_titles
         && prop.enum_values.as_ref().map(Vec::len) != Some(titles.len())
     {
@@ -133,6 +134,29 @@ fn check_property(prop: &SchemaProperty, path: &str) -> Result<(), String> {
     }
     for (name, child) in &prop.properties {
         check_property(child, &join(path, name))?;
+    }
+    Ok(())
+}
+
+/// A [`TEXT_FILE_FORMAT`] property is an object that requires a string
+/// `filename` and a string `content`, the shape the settings form edits as
+/// a file.
+fn check_text_file(prop: &SchemaProperty, path: &str) -> Result<(), String> {
+    if prop.format.as_deref() != Some(TEXT_FILE_FORMAT) {
+        return Ok(());
+    }
+    let required = prop.required.as_deref().unwrap_or_default();
+    let holds = |field: &str| {
+        prop.properties
+            .get(field)
+            .is_some_and(|p| p.schema_type == "string")
+            && required.iter().any(|r| r == field)
+    };
+    if prop.schema_type != "object" || !holds("filename") || !holds("content") {
+        return Err(format!(
+            "'{path}': a `{TEXT_FILE_FORMAT}` is an object that requires a string `filename` \
+             and a string `content`"
+        ));
     }
     Ok(())
 }
@@ -606,6 +630,48 @@ mod tests {
             err.contains("'max'") && err.contains("at least 10"),
             "{err}"
         );
+    }
+
+    #[test]
+    fn a_text_file_is_an_object_with_a_required_string_filename_and_content() {
+        let file = |fields: &str| -> PluginManifest {
+            toml::from_str(&format!(
+                r#"
+                name = "p"
+                version = "1.0.0"
+                [config.task]
+                scopes = ["problem"]
+                [config.task.properties.grader]
+                type = "object"
+                format = "text-file"
+                {fields}
+            "#
+            ))
+            .unwrap()
+        };
+        let both = r#"required = ["filename", "content"]
+                [config.task.properties.grader.properties.filename]
+                type = "string"
+                [config.task.properties.grader.properties.content]
+                type = "string""#;
+        check_manifest(&file(both)).expect("a text file");
+        let err = check_manifest(&file("")).expect_err("no fields");
+        assert!(
+            err.contains("'grader'") && err.contains("text-file"),
+            "{err}"
+        );
+        let err = check_manifest(&file(
+            &both.replace(r#"required = ["filename", "content"]"#, ""),
+        ))
+        .expect_err("not required");
+        assert!(err.contains("text-file"), "{err}");
+        let err = check_manifest(&file(&both.replacen(
+            r#"type = "string""#,
+            r#"type = "integer""#,
+            1,
+        )))
+        .expect_err("a number for a name");
+        assert!(err.contains("text-file"), "{err}");
     }
 
     #[test]

@@ -25,6 +25,8 @@ const PAGES: Record<Viewer, string[]> = {
     '/contests/1/submissions',
     '/contests/1/rankings',
     '/contests/1/qa',
+    '/contests/1/integrity',
+    '/contests/1/integrity/2',
     '/submissions/1',
     // A system error shows the operator's diagnostics.
     '/submissions/5',
@@ -126,7 +128,32 @@ test('the document language and title follow the UI locale', async ({
   );
   await page.goto('/admin/plugins');
   await expect(page.locator('html')).toHaveAttribute('lang', 'zh-CN');
-  await expect(page).toHaveTitle(/^插件管理 · /);
+  await expect(page).toHaveTitle(/^(\(\d+\) )?插件管理 · /);
+});
+
+// A reader whose browser prefers Chinese gets the Chinese UI before picking
+// anything; once they pick a language, the pick wins over the browser.
+test.describe('a zh-CN browser', () => {
+  test.use({ locale: 'zh-CN' });
+
+  test('gets the Chinese UI until the user picks a language', async ({
+    page,
+  }) => {
+    await mockApi(page, 'admin');
+    await page.goto('/admin/plugins');
+    await expect(page.locator('html')).toHaveAttribute('lang', 'zh-CN');
+    await expect(page).toHaveTitle(/^(\(\d+\) )?插件管理 · /);
+  });
+
+  test('keeps the language the user picked', async ({ page }) => {
+    await mockApi(page, 'admin');
+    await page.addInitScript(() =>
+      localStorage.setItem('broccoli-locale', 'en'),
+    );
+    await page.goto('/admin/plugins');
+    await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+    await expect(page).toHaveTitle(/^(\(\d+\) )?Plugins · /);
+  });
 });
 
 test('switching the UI locale switches the document language and title', async ({
@@ -139,7 +166,7 @@ test('switching the UI locale switches the document language and title', async (
   await page.getByRole('button', { name: 'English' }).click();
   await page.getByRole('menuitem', { name: '中文' }).click();
   await expect(page.locator('html')).toHaveAttribute('lang', 'zh-CN');
-  await expect(page).toHaveTitle(/^插件管理 · /);
+  await expect(page).toHaveTitle(/^(\(\d+\) )?插件管理 · /);
 });
 
 test('the user list marks an account without a password', async ({ page }) => {

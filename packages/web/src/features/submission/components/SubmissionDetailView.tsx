@@ -11,6 +11,7 @@ import { formatKibibytes } from '@broccoli/web-sdk/utils';
 import { ArrowLeft, Loader2 } from 'lucide-react';
 import { Link, useNavigate } from 'react-router';
 
+import { useCanReviewActivity } from '@/features/integrity/hooks';
 import { useJudgementConfigIssues } from '@/features/submission/hooks/use-judgement-config-issues';
 import { useSubmissionDetail } from '@/features/submission/hooks/use-submission-detail';
 import {
@@ -39,6 +40,7 @@ export function SubmissionDetailView({
 }: SubmissionDetailViewProps) {
   const { t, lookup } = useTranslation();
   const languageName = useLanguageName();
+  const canReviewActivity = useCanReviewActivity();
   const detail = useQueryState(useSubmissionDetail(submissionId));
   const submission = detail.status === 'data' ? detail.data : null;
 
@@ -140,9 +142,19 @@ export function SubmissionDetailView({
               </Link>
             </MetaItem>
             <MetaItem label={t('submissionDetail.user')}>
-              <span className="font-medium text-foreground">
-                {submission.username}
-              </span>
+              {contestId !== undefined && canReviewActivity ? (
+                <Link
+                  to={`/contests/${contestId}/integrity/${submission.user_id}`}
+                  title={t('integrity.openActivity')}
+                  className="font-medium text-foreground hover:text-primary hover:underline transition-colors"
+                >
+                  {submission.username}
+                </Link>
+              ) : (
+                <span className="font-medium text-foreground">
+                  {submission.username}
+                </span>
+              )}
             </MetaItem>
             <MetaItem label={t('submissionDetail.language')}>
               <Badge variant="outline" className="max-w-full font-mono">

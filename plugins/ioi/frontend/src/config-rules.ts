@@ -14,14 +14,18 @@ export function getConfiguredTokenMode(formValues: unknown): TokenMode {
   return mode === 'fixed_budget' || mode === 'regenerating' ? mode : 'none';
 }
 
+/** The scoring mode a contest that sets none runs by: the manifest schema's default. */
+export const DEFAULT_SCORING_MODE: ScoringMode = 'sum_best_subtask';
+
 export function getConfiguredScoringMode(formValues: unknown): ScoringMode {
   if (!formValues || typeof formValues !== 'object') {
-    return 'max_submission';
+    return DEFAULT_SCORING_MODE;
   }
 
   const scoringMode = (formValues as Record<string, unknown>).scoring_mode;
   return scoringMode === 'best_tokened_or_last' ||
-    scoringMode === 'sum_best_subtask'
+    scoringMode === 'sum_best_subtask' ||
+    scoringMode === 'max_submission'
     ? scoringMode
-    : 'max_submission';
+    : DEFAULT_SCORING_MODE;
 }

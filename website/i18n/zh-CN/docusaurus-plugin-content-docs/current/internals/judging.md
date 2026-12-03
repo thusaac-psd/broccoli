@@ -54,6 +54,6 @@ ICPC 把它们压成全部通过或不通过，IOI 把它们汇总为子任务�
 | 部分得分 | 没有，每个测试点非全对即全错 | 有，通过子任务和检查器给出的小数分数 |
 | 子任务 | 没有 | `group_min`（对应 CMS 的 GroupMin）、`all_or_nothing`（只有每个测试点都满分时才得满分）、`sum`（对应 CMS 的 Sum）、`group_mul`（对应 CMS 的 GroupMul） |
 | 缺失的 CMS 功能 | 不适用 | 没有 GroupThreshold |
-| 跨提交评分 | 最早通过的提交胜出，而不是最后一次 | `max_submission`、`sum_best_subtask`（对应 CMS IOI 2017 plus）、`best_tokened_or_last` |
-| 平局判定 | 依据队伍名称顺序，而不是最后一次通过提交的时间 | 默认 `max_score_time`，依据用时，不是经典的并列名次 |
+| 跨提交评分 | 最早通过的提交胜出，而不是最后一次 | 默认 `sum_best_subtask`（对应 CMS IOI 2017 plus）；`max_submission`、`best_tokened_or_last` |
+| 平局判定 | 最后一次通过提交更早者靠前，再比较倒数第二次，依此类推（ICPC 全球总决赛、DOMjudge），仍相同则名次并列 | 默认 `equal_rank`（IOI 规则）；`sum_score_time` 与 `max_score_time` 依据用时打破平局 |
 | 内置检查器的得分能力 | 二元 | 二元，只有通过 testlib 的分数检查器才能拿到部分得分 |

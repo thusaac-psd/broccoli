@@ -102,6 +102,31 @@ pub(crate) fn scoreboard_entries_tied(
         }
 }
 
+/// The rank of each entry of a board sorted by [`compare_scoreboard_entries`],
+/// given as (total score, combined score time): an entry tied with the one
+/// before it ([`scoreboard_entries_tied`]) shares its rank, and the next
+/// untied entry takes its position, so ranks skip past a tie (1, 1, 3), as
+/// the IOI ranks contestants with equal scores.
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn competition_ranks(
+    sorted: &[(f64, i64)],
+    tiebreaker: ScoreboardTiebreaker,
+) -> Vec<usize> {
+    let mut ranks: Vec<usize> = Vec::with_capacity(sorted.len());
+    for (i, &(score, time)) in sorted.iter().enumerate() {
+        let rank = match i.checked_sub(1).map(|prev| (prev, sorted[prev])) {
+            Some((prev, (prev_score, prev_time)))
+                if scoreboard_entries_tied(score, time, prev_score, prev_time, tiebreaker) =>
+            {
+                ranks[prev]
+            }
+            _ => i + 1,
+        };
+        ranks.push(rank);
+    }
+    ranks
+}
+
 // Only constructed by the wasm32-gated `load_max_submission_scoreboard_cells`
 // below.
 #[cfg(target_arch = "wasm32")]
@@ -659,5 +684,72 @@ mod tests {
             600,
             ScoreboardTiebreaker::MaxScoreTime
         ));
+    }
+
+    /// Sorts `(score, time, username)` rows as the board does and ranks them.
+    fn board(
+        rows: &[(f64, i64, &'static str)],
+        tiebreaker: ScoreboardTiebreaker,
+    ) -> Vec<(usize, &'static str)> {
+        let mut rows = rows.to_vec();
+        rows.sort_by(|a, b| compare_scoreboard_entries(a.0, a.1, a.2, b.0, b.1, b.2, tiebreaker));
+        let keys: Vec<(f64, i64)> = rows.iter().map(|r| (r.0, r.1)).collect();
+        competition_ranks(&keys, tiebreaker)
+            .into_iter()
+            .zip(rows.iter().map(|r| r.2))
+            .collect()
+    }
+
+    /// IOI regulations: contestants with equal scores share a rank, and the
+    /// next rank skips past them.
+    #[test]
+    fn equal_rank_shares_a_rank_and_skips_past_the_tie() {
+        let rows = [
+            (90.0, 10, "c"),
+            (100.0, 500, "b"),
+            (50.0, 1, "f"),
+            (90.0, 900, "d"),
+            (100.0, 20, "a"),
+            (90.0, 5, "e"),
+            (0.0, 0, "g"),
+        ];
+        assert_eq!(
+            board(&rows, ScoreboardTiebreaker::EqualRank),
+            vec![
+                (1, "a"),
+                (1, "b"),
+                (3, "c"),
+                (3, "d"),
+                (3, "e"),
+                (6, "f"),
+                (7, "g")
+            ]
+        );
+    }
+
+    #[test]
+    fn a_time_tiebreaker_orders_equal_scores_and_shares_only_equal_times() {
+        let rows = [
+            (100.0, 500, "a"),
+            (100.0, 20, "b"),
+            (90.0, 30, "c"),
+            (90.0, 30, "d"),
+            (90.0, 10, "e"),
+        ];
+        assert_eq!(
+            board(&rows, ScoreboardTiebreaker::MaxScoreTime),
+            vec![(1, "b"), (2, "a"), (3, "e"), (4, "c"), (4, "d")]
+        );
+    }
+
+    /// Totals that differ only past the rounding the board shows tie.
+    #[test]
+    fn totals_equal_once_rounded_share_a_rank() {
+        let a = crate::config::round_score(33.333_333_333_3 * 3.0);
+        let b = crate::config::round_score(100.0);
+        assert_eq!(
+            competition_ranks(&[(a, 0), (b, 0)], ScoreboardTiebreaker::EqualRank),
+            vec![1, 1]
+        );
     }
 }

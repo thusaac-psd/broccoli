@@ -13,16 +13,21 @@ pub struct CreateClarificationRequest {
     pub recipient_id: Option<i32>,
     #[schema(example = false)]
     pub is_public: Option<bool>,
+    /// The contest problem it is about; omitted for the contest in general.
+    #[schema(example = 12)]
+    pub problem_id: Option<i32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct ClarificationReplyResponse {
     #[schema(example = 1)]
     pub id: i32,
+    /// Null when the reply is the asker's own and the viewer may not see who
+    /// asked (see `ClarificationResponse::author_id`).
     #[schema(example = 42)]
-    pub author_id: i32,
+    pub author_id: Option<i32>,
     #[schema(example = "admin")]
-    pub author_name: String,
+    pub author_name: Option<String>,
     pub content: String,
     #[schema(example = true)]
     pub is_public: bool,
@@ -35,10 +40,13 @@ pub struct ClarificationResponse {
     pub id: i32,
     #[schema(example = 1)]
     pub contest_id: i32,
+    /// Null on a question shown to a contestant who did not ask it: a
+    /// question answered for everyone does not say who asked it. The asker
+    /// and contest staff always see it.
     #[schema(example = 101)]
-    pub author_id: i32,
+    pub author_id: Option<i32>,
     #[schema(example = "alice")]
-    pub author_name: String,
+    pub author_name: Option<String>,
     pub content: String,
     #[schema(example = "question")]
     pub clarification_type: String,
@@ -51,8 +59,18 @@ pub struct ClarificationResponse {
 
     pub resolved: bool,
     pub resolved_at: Option<DateTime<Utc>>,
+    /// Null as well when the asker resolved the question and the viewer may
+    /// not see who asked.
     pub resolved_by: Option<i32>,
     pub resolved_by_name: Option<String>,
+
+    /// The contest problem it is about; `None` for the contest in general.
+    #[schema(example = 12)]
+    pub problem_id: Option<i32>,
+    /// The judge answering it right now. Shown only to staff.
+    pub claimed_by: Option<i32>,
+    pub claimed_by_name: Option<String>,
+    pub claimed_at: Option<DateTime<Utc>>,
 
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -61,4 +79,53 @@ pub struct ClarificationResponse {
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct ClarificationListResponse {
     pub data: Vec<ClarificationResponse>,
+}
+
+/// One answer sent to several questions at once.
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct AnswerClarificationsRequest {
+    /// The questions to answer, 1 to 100 of them, all in this contest.
+    #[schema(example = json!([3, 5, 8]))]
+    pub clarification_ids: Vec<i32>,
+    #[schema(example = "Yes, N can be 1.")]
+    pub content: String,
+    /// Publish the answer to every participant. It is published once, under
+    /// the earliest of the questions; the other askers get it privately.
+    #[serde(default)]
+    pub publish: bool,
+    /// Mark every question answered (resolved).
+    #[serde(default)]
+    pub resolve: bool,
+}
+
+/// Claim a question to answer it, or release it.
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct ClaimClarificationRequest {
+    #[schema(example = true)]
+    pub claimed: bool,
+}
+
+/// A canned reply a contest's judges share.
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct ClarificationTemplateResponse {
+    #[schema(example = 1)]
+    pub id: i32,
+    #[schema(example = "Constraints are as stated")]
+    pub title: String,
+    #[schema(example = "All constraints are as stated in the problem statement.")]
+    pub content: String,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct ClarificationTemplateListResponse {
+    pub data: Vec<ClarificationTemplateResponse>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct CreateClarificationTemplateRequest {
+    #[schema(example = "Constraints are as stated")]
+    pub title: String,
+    #[schema(example = "All constraints are as stated in the problem statement.")]
+    pub content: String,
 }

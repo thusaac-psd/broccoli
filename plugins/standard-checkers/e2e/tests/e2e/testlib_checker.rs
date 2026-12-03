@@ -4,8 +4,9 @@
 //! `checker_source` in its manifest.
 //!
 //! The chain under test:
-//!   1. `PUT /problems/{id}/checker-source` writes plugin_config(scope=problem)
-//!      in that namespace -- the ONLY place the source lives.
+//!   1. `PUT /problems/{id}/config/standard-checkers/checker_source` writes
+//!      plugin_config(scope=problem) in that namespace -- the ONLY place the
+//!      source lives.
 //!   2. At judge time, standard-checkers `resolve_standard_checker` reads it back
 //!      via `host.config.get_problem(id, "checker_source")`, compiles the testlib
 //!      checker in the sandbox, runs it, and maps its exit code to a verdict.
@@ -59,10 +60,9 @@ int main(int argc, char* argv[]) {
 }
 "#;
 
-/// Real, unmodified `testlib.h` (github.com/MikeMirzayanov/testlib), vendored as
-/// a fixture so the checker genuinely compiles in the sandbox. `include_str!`
-/// keeps the test hermetic (no network at judge time).
-pub const TESTLIB_H: &str = include_str!("fixtures/testlib.h");
+/// Real, unmodified `testlib.h` (github.com/MikeMirzayanov/testlib): the copy
+/// the plugin bundles for checkers that include it without uploading it.
+pub const TESTLIB_H: &str = include_str!("../../../vendor/testlib.h");
 
 /// Sums `n` integers -> for input "5\n1 2 3 4 5" prints "15": the checker
 /// accepts it (tokens equal the answer "15").
@@ -91,37 +91,44 @@ int main() {
 }
 "#;
 
-/// Upload the checker bundle (checker.cpp + testlib.h) to the problem via the
-/// dedicated checker-source endpoint, which writes the problem-scoped plugin
-/// config the resolver reads back at judge time.
+/// Upload the checker bundle (checker.cpp + testlib.h) as the problem's config
+/// in the checker plugin's checker source namespace, which the resolver reads
+/// back at judge time.
 async fn upload_checker_source(app: &E2eTestApp, problem_id: i32, token: &str) {
     upload_checker(app, problem_id, token, WCMP_CHECKER).await;
+}
+
+/// The problem's config route of the checker plugin's checker source.
+fn checker_source(problem_id: i32) -> String {
+    format!("/api/v1/problems/{problem_id}/config/standard-checkers/checker_source")
 }
 
 /// Upload `checker` (with testlib.h) as the problem's checker source.
 async fn upload_checker(app: &E2eTestApp, problem_id: i32, token: &str, checker: &str) {
     let res = app
         .put_with_token(
-            &format!("/api/v1/problems/{problem_id}/checker-source"),
+            &checker_source(problem_id),
             &serde_json::json!({
-                "files": [
-                    { "filename": "checker.cpp", "content": checker },
-                    { "filename": "testlib.h", "content": TESTLIB_H },
-                ]
+                "config": {
+                    "files": [
+                        { "filename": "checker.cpp", "content": checker },
+                        { "filename": "testlib.h", "content": TESTLIB_H },
+                    ]
+                }
             }),
             token,
         )
         .await;
     assert_eq!(
         res.status, 200,
-        "checker-source upload should succeed: {}",
+        "checker source upload should succeed: {}",
         res.text
     );
 }
 
 /// The host stores a checker source in the namespace the checker format's
-/// plugin declares `checker_source`, as `{ "files": [...] }`, serves it back,
-/// keeps it out of the plugin's config schemas, and clears it.
+/// plugin declares `checker_source`, as `{ "files": [...] }`, offers it with
+/// the problem's configs as text files, serves it back and clears it.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_checker_source_lives_in_the_namespace_its_checker_plugin_declares() {
     use sea_orm::{ConnectionTrait, DbBackend, Statement};
@@ -157,34 +164,31 @@ async fn a_checker_source_lives_in_the_namespace_its_checker_plugin_declares() {
         "{config}"
     );
 
-    let plugins = app.get_with_token("/api/v1/admin/plugins", &admin).await;
-    assert_eq!(plugins.status, 200, "{}", plugins.text);
-    let owner = plugins
+    let listed = app
+        .get_with_token(&format!("/api/v1/problems/{problem_id}/config"), &admin)
+        .await;
+    assert_eq!(listed.status, 200, "{}", listed.text);
+    let entry = listed
         .body
         .as_array()
-        .and_then(|list| list.iter().find(|p| p["id"] == plugin_id))
-        .expect("the owning plugin is listed");
-    let schemas = owner["config_schemas"].as_array().expect("config schemas");
-    assert!(
-        schemas.iter().all(|s| s["namespace"] != "checker_source"),
-        "the checker source is not offered as a config: {owner}"
+        .and_then(|list| {
+            list.iter()
+                .find(|e| e["plugin_id"] == plugin_id && e["namespace"] == "checker_source")
+        })
+        .unwrap_or_else(|| panic!("the checker source is listed: {}", listed.text));
+    assert_eq!(
+        entry["json_schema"]["properties"]["files"]["items"]["format"], "text-file",
+        "{entry}"
     );
 
     let cleared = app
-        .delete_with_token(
-            &format!("/api/v1/problems/{problem_id}/checker-source"),
-            &admin,
-        )
+        .delete_with_token(&checker_source(problem_id), &admin)
         .await;
     assert_eq!(cleared.status, 204, "{}", cleared.text);
     let got = app
-        .get_with_token(
-            &format!("/api/v1/problems/{problem_id}/checker-source"),
-            &admin,
-        )
+        .get_with_token(&checker_source(problem_id), &admin)
         .await;
-    assert_eq!(got.status, 200, "{}", got.text);
-    assert!(got.body["files"].is_null(), "{}", got.text);
+    assert_eq!(got.status, 404, "nothing stored: {}", got.text);
 }
 
 /// A checker source is a stored config like any other: writing or clearing
@@ -206,10 +210,7 @@ async fn a_checker_source_write_rechecks_the_config_issues_flag() {
 
     app.set_config_issues_flag(problem_id, true).await;
     let cleared = app
-        .delete_with_token(
-            &format!("/api/v1/problems/{problem_id}/checker-source"),
-            &admin,
-        )
+        .delete_with_token(&checker_source(problem_id), &admin)
         .await;
     assert_eq!(cleared.status, 204, "{}", cleared.text);
     assert!(!app.config_issues_flag(problem_id).await);
@@ -236,13 +237,10 @@ async fn testlib_checker_judges_via_problem_config() {
 
     // Sanity: the upload actually persisted the config the resolver will read.
     let got = app
-        .get_with_token(
-            &format!("/api/v1/problems/{problem_id}/checker-source"),
-            &admin,
-        )
+        .get_with_token(&checker_source(problem_id), &admin)
         .await;
-    assert_eq!(got.status, 200, "get checker-source: {}", got.text);
-    let files = got.body["files"].as_array().expect("files array");
+    assert_eq!(got.status, 200, "get checker source: {}", got.text);
+    let files = got.body["config"]["files"].as_array().expect("files array");
     assert_eq!(files.len(), 2, "both bundle files persisted: {}", got.text);
     assert!(
         files
@@ -300,6 +298,45 @@ async fn testlib_checker_judges_via_problem_config() {
         "testlib checker should reject the wrong solution: {}",
         wa.text
     );
+}
+
+/// A setter uploads only checker.cpp, as on Codeforces/Polygon: the plugin
+/// provides testlib.h, so the checker compiles and judges.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_checker_uploaded_without_testlib_h_compiles_against_the_bundled_one() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let admin = app
+        .create_user_with_role("v_bundled_testlib_admin", "pass1234", "admin")
+        .await;
+    let problem_id = app
+        .create_problem_with_checker_format(&admin, "Bundled testlib", "testlib")
+        .await;
+    let res = app
+        .put_with_token(
+            &checker_source(problem_id),
+            &serde_json::json!({
+                "config": {
+                    "files": [{ "filename": "checker.cpp", "content": WCMP_CHECKER }]
+                }
+            }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "checker source upload: {}", res.text);
+    app.create_test_case_with(problem_id, "5\n1 2 3 4 5", "15", 100, true, &admin)
+        .await;
+
+    for (source, verdict) in [
+        (SOLUTION_ACCEPTED, "Accepted"),
+        (SOLUTION_WRONG, "WrongAnswer"),
+    ] {
+        let id = app
+            .create_submission(problem_id, &admin, "cpp", source)
+            .await;
+        let sub = app.wait_for_submission_terminal(id, &admin, 120).await;
+        assert_eq!(sub.body["status"], "Judged", "{}", sub.text);
+        assert_eq!(sub.body["result"]["verdict"], verdict, "{}", sub.text);
+    }
 }
 
 /// A testlib checker that reads its files and then crashes.

@@ -1,0 +1,115 @@
+import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { Button } from '@broccoli/web-sdk/ui';
+import { Check, Undo2 } from 'lucide-react';
+
+import { balloonKeys, useBalloonsApi } from '../lib/api';
+import { itemOf } from '../lib/board';
+import type { Board, Problem, TeamCard } from '../types';
+import { BalloonDot } from './BalloonChip';
+import { PagedRows, searchable, SearchBox, useBalloonList } from './List';
+import { rowLabel, TeamRow } from './Rows';
+
+interface Props {
+  board: Board;
+  problems: Map<number, Problem>;
+  busy: boolean;
+  deliver: (card: TeamCard) => void;
+  giveBack: (card: TeamCard) => void;
+}
+
+/**
+ * What the runner carries, in the order they walk it: what to pick up at
+ * the desk first, then one line per seat with Delivered at hand.
+ */
+export function MineView({ board, problems, busy, deliver, giveBack }: Props) {
+  const { t } = useTranslation();
+  const api = useBalloonsApi(board.contest.id);
+  const list = useBalloonList(
+    balloonKeys.teams(board.contest.id, 'mine'),
+    (p) => api.teams('mine', { room: '', ...p }),
+  );
+
+  return (
+    <div className="flex flex-col gap-3">
+      {board.pickup.length > 0 && (
+        <section
+          aria-label={t('balloons.mine.pickup')}
+          className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border bg-card px-3 py-2"
+        >
+          <span className="text-xs font-medium text-muted-foreground">
+            {t('balloons.mine.pickup')}
+          </span>
+          {board.pickup.map(({ problem_id, count }) => {
+            const problem = problems.get(problem_id);
+            if (!problem) return null;
+            return (
+              <span key={problem_id} className="flex items-center gap-1">
+                <BalloonDot problem={problem} />
+                <span className="text-base font-semibold tabular-nums">
+                  ×{count}
+                </span>
+              </span>
+            );
+          })}
+        </section>
+      )}
+      {searchable(board.counts.mine, list.search) && (
+        <SearchBox value={list.search} onChange={list.setSearch} />
+      )}
+      <PagedRows
+        list={list}
+        empty={
+          list.search.trim()
+            ? t('balloons.search.noMatch', { query: list.search.trim() })
+            : t('balloons.mine.empty')
+        }
+      >
+        {(card) => (
+          <TeamRow
+            key={card.user_id}
+            team={card.team}
+            balloons={card.balloons}
+            has={card.has}
+            problems={problems}
+            room
+            end={
+              <div className="flex shrink-0 items-center gap-1">
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="h-10 w-10"
+                  disabled={busy}
+                  aria-label={t('balloons.row.action', {
+                    action: t('balloons.action.giveBack'),
+                    row: rowLabel(t, card.team),
+                  })}
+                  title={t('balloons.action.giveBack')}
+                  onClick={() => giveBack(card)}
+                >
+                  <Undo2 className="h-4 w-4" aria-hidden />
+                </Button>
+                <Button
+                  className="h-10 bg-emerald-600 px-3 text-white hover:bg-emerald-700"
+                  disabled={busy}
+                  aria-label={t('balloons.row.action', {
+                    action: t('balloons.action.delivered'),
+                    row: rowLabel(t, card.team),
+                  })}
+                  onClick={() => deliver(card)}
+                >
+                  <Check className="h-5 w-5" aria-hidden />
+                  <span className="ml-1 hidden sm:inline">
+                    {t('balloons.action.delivered')}
+                  </span>
+                </Button>
+              </div>
+            }
+          />
+        )}
+      </PagedRows>
+    </div>
+  );
+}
+
+/** The balloons of `card` as a move names them. */
+export const itemsOf = (card: TeamCard) => card.balloons.map(itemOf);

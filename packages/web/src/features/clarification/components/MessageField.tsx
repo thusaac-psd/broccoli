@@ -1,5 +1,6 @@
 import { Textarea } from '@broccoli/web-sdk/ui';
 import { cn } from '@broccoli/web-sdk/utils';
+import type { KeyboardEventHandler } from 'react';
 
 import { MESSAGE_MAX_LENGTH } from '@/features/clarification/message';
 
@@ -11,6 +12,7 @@ export function MessageField({
   hint,
   disabled,
   className,
+  onKeyDown,
 }: {
   value: string;
   onChange: (value: string) => void;
@@ -18,6 +20,7 @@ export function MessageField({
   hint?: string;
   disabled?: boolean;
   className?: string;
+  onKeyDown?: KeyboardEventHandler<HTMLTextAreaElement>;
 }) {
   const length = value.trim().length;
   return (
@@ -30,6 +33,7 @@ export function MessageField({
         value={value}
         disabled={disabled}
         onChange={(e) => onChange(e.target.value)}
+        onKeyDown={onKeyDown}
       />
       <div className="flex justify-between gap-4">
         <p className="text-xs text-muted-foreground">{hint}</p>

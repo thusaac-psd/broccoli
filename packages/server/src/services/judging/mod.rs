@@ -119,6 +119,7 @@ pub(crate) use inputs::expected::install as install_inputs_triggers;
 pub(crate) use inputs::stamp_inputs_version;
 pub use notify::CLAIM_CHANNEL;
 pub(crate) use notify::ClaimWake;
+pub use notify::QUEUED as QUEUED_WAKE;
 #[cfg(test)]
 pub(crate) use notify::expected::install as install_claim_notify;
 pub use open::create_submission;
@@ -133,5 +134,5 @@ pub(crate) use unit::{
     Abandoned, ClaimLimit, Claimed, ClaimedJudgement, ClaimedUnit, claim_code_runs,
     claim_judgements, fail_dispatch, reclaim_abandoned, resolve_if_settled, retry_system_errors,
 };
-pub(crate) use unit::{DispatchFailed, SystemErrorPass};
+pub(crate) use unit::{DispatchFailed, SystemErrorPass, system_error};
 pub use unit::{Unit, UnitCounts, refresh_leases, release_leases};

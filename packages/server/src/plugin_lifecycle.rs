@@ -237,10 +237,6 @@ pub struct DeclaredNamespace {
     pub namespace: String,
     /// The scopes, each as `ConfigScope::as_str` names it, sorted.
     pub scopes: Vec<String>,
-    /// It holds a problem's checker source (`ConfigNamespace::checker_source`):
-    /// the checker-source routes find it here on a server that does not load
-    /// the plugin.
-    pub checker_source: bool,
 }
 
 /// The config namespaces `manifest` declares, as [`Governs::config_namespaces`]
@@ -262,7 +258,6 @@ pub fn declared_config_namespaces(
             DeclaredNamespace {
                 namespace: namespace.clone(),
                 scopes,
-                checker_source: declared.checker_source,
             }
         })
         .collect();
@@ -3001,7 +2996,6 @@ mod tests {
             config_namespaces: vec![DeclaredNamespace {
                 namespace: "x".into(),
                 scopes: vec!["problem".into()],
-                checker_source: true,
             }],
             outside_contest: vec![plugin_core::manifest::VisibilityKind::Problem],
             practice_contest_types: vec!["t".into()],

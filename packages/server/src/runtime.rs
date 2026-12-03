@@ -255,6 +255,11 @@ impl ServerRuntime {
 
         let worker_slots = crate::dispatcher::fanout::WorkerSlots::default();
         let judging_sessions = crate::services::judging_sessions::JudgingSessions::default();
+        let live = crate::services::live_events::LiveEvents::new(
+            redis_client.as_deref().cloned(),
+            crate::services::live_events::stream_key(&app_config.mq.operation_queue_name),
+        );
+        tokio::spawn(crate::services::live_events::run(live.clone(), db.clone()));
         if let Some(client) = &redis_client {
             worker_slots.spawn_refresh(client.clone(), app_config.mq.operation_queue_name.clone());
         }
@@ -286,8 +291,10 @@ impl ServerRuntime {
                 metrics: Some(metrics.clone()),
                 redis_client: redis_client.clone(),
                 worker_slots: worker_slots.clone(),
+                stored_blobs: Default::default(),
                 plugin_config_cache: plugin_config_cache.clone(),
                 judging_sessions: judging_sessions.clone(),
+                live: live.clone(),
             },
             Some(metrics.clone()),
         )
@@ -311,6 +318,21 @@ impl ServerRuntime {
                         crate::middleware::idempotency::cleanup_expired_keys(&cleanup_db),
                     )
                     .await;
+                    let swept = common::deadline::bounded(
+                        "account_activity.sweep",
+                        common::deadline::BACKGROUND_STEP,
+                        crate::services::account_activity::sweep_expired(&cleanup_db),
+                    )
+                    .await;
+                    match swept {
+                        Some(Ok(0)) | None => {}
+                        Some(Ok(deleted)) => {
+                            tracing::info!(deleted, "Swept expired account events");
+                        }
+                        Some(Err(e)) => {
+                            tracing::error!(error = ?e, "Failed to sweep expired account events");
+                        }
+                    }
                 }
             });
         }
@@ -352,9 +374,20 @@ impl ServerRuntime {
             last_workers: Default::default(),
             shared_reads: Default::default(),
             clarification_reads: Default::default(),
+            live,
         });
 
         crate::handlers::system::spawn_queue_depth_sampler(state.clone(), Duration::from_secs(5));
+        crate::memory_metrics::register(
+            &opentelemetry::global::meter_with_scope(
+                opentelemetry::InstrumentationScope::builder(
+                    app_config.observability.otlp.service_name.clone(),
+                )
+                .build(),
+            ),
+            state.shared_reads.clone(),
+            state.visibility_answers.clone(),
+        );
 
         {
             let detector_state = state.clone();
@@ -415,7 +448,8 @@ impl ServerRuntime {
     }
 
     pub async fn serve(mut self) -> anyhow::Result<()> {
-        let serve_result = serve_with_shutdown(self.listener, self.app)
+        let live = self.state.live.clone();
+        let serve_result = serve_with_shutdown(self.listener, self.app, move || live.shut_down())
             .await
             .with_context(|| format!("Server runtime error at http://{}", self.addr));
         self.dispatcher.shutdown().await;

@@ -8,6 +8,7 @@ use axum::response::{IntoResponse, Response};
 use broccoli_server_sdk::permissions as perm;
 use common::db::DatabaseConnection;
 use plugin_core::manifest::VisibilityKind;
+use sea_orm::prelude::Expr;
 use sea_orm::*;
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
@@ -29,11 +30,20 @@ use tracing::instrument;
 // contest-reachability gate only prevents an unreachable contest's
 // existing-vs-missing clarification id from being distinguishable via
 // 403-vs-404; it does not replace the inline admin/author/recipient check.
+// `claim_clarification` and `answer_clarifications` are staff-only writes
+// (`contest:manage`, which rule 1 allows everywhere) whose results also go
+// through `render_threads`. `clarification_template` holds staff text no
+// participant reads; its handlers require `contest:manage` before any lookup.
+// `contest_problem` is read only to check a clarification's problem belongs
+// to its contest.
 // `user` here is read by `resolve_usernames`, a display helper, and by the
 // recipient lookup, which accepts only an active participant. Pinned by the
 // `tests/integration/visibility_matrix.rs::contest_clarification_list` suite
 // and `tests/integration/clarification.rs::clarification_actions`.
-use crate::entity::{clarification, clarification_reply, contest, contest_user, user};
+use crate::entity::{
+    clarification, clarification_reply, clarification_template, contest, contest_problem,
+    contest_user, user,
+};
 use crate::error::{AppError, ErrorBody};
 use crate::extractors::auth::AuthUser;
 use crate::extractors::json::AppJson;
@@ -60,6 +70,20 @@ async fn resolve_usernames(
         .await?;
 
     Ok(users.into_iter().map(|u| (u.id, u.username)).collect())
+}
+
+/// `problem_id` is one of contest `contest_id`'s problems: a clarification
+/// can be about a problem of its own contest only.
+async fn require_contest_problem(
+    db: &DatabaseConnection,
+    contest_id: i32,
+    problem_id: i32,
+) -> Result<(), AppError> {
+    contest_problem::Entity::find_by_id((contest_id, problem_id))
+        .one(db)
+        .await?
+        .map(|_| ())
+        .ok_or_else(|| AppError::NotFound("Problem not found in this contest".into()))
 }
 
 /// Whose replies a render shows beside the public ones.
@@ -122,6 +146,9 @@ async fn render_threads(
         if let Some(rb) = r.resolved_by {
             user_ids.insert(rb);
         }
+        if let Some(cb) = r.claimed_by.filter(|_| is_admin) {
+            user_ids.insert(cb);
+        }
     }
 
     let user_map = resolve_usernames(&state.db, &user_ids).await?;
@@ -129,12 +156,31 @@ async fn render_threads(
     let items: Vec<(Resource, ClarificationResponse)> = rows
         .into_iter()
         .map(|r| {
-            let author_name = user_map
-                .get(&r.author_id)
-                .cloned()
-                .unwrap_or_else(|| "[Deleted]".into());
+            let name_of = |uid: i32| {
+                user_map
+                    .get(&uid)
+                    .cloned()
+                    .unwrap_or_else(|| "[Deleted]".into())
+            };
+            // A question answered for everyone does not say who asked it, as
+            // on DOMjudge, Kattis and Codeforces: another contestant sees no
+            // field that names the asker. The asker and staff see it.
+            // The shared render (`Replies::PublicOnly`, no caller) hides the
+            // asker too: it is served to every contestant alike, whoever
+            // warmed it.
+            let hides_asker =
+                !is_admin && caller != Some(r.author_id) && r.clarification_type == "question";
+            let shown = |uid: i32| !(hides_asker && uid == r.author_id);
+            let author_id = shown(r.author_id).then_some(r.author_id);
+            let author_name = author_id.map(name_of);
             let recipient_name = r.recipient_id.and_then(|rid| user_map.get(&rid).cloned());
-            let resolved_by_name = r.resolved_by.and_then(|uid| user_map.get(&uid).cloned());
+            let resolved_by = r.resolved_by.filter(|&uid| shown(uid));
+            let resolved_by_name = resolved_by.and_then(|uid| user_map.get(&uid).cloned());
+            // Which judge is answering is a staff concern: participants see
+            // only whether their question is answered.
+            let claimed_by = r.claimed_by.filter(|_| is_admin);
+            let claimed_by_name = claimed_by.and_then(|uid| user_map.get(&uid).cloned());
+            let claimed_at = r.claimed_at.filter(|_| is_admin);
 
             // The `replies` array's per-element filter stays handler-side: a
             // `FieldMask` can blank a field uniformly across every array
@@ -151,11 +197,8 @@ async fn render_threads(
                 .filter(|rep| is_admin || rep.is_public || is_participant)
                 .map(|rep| ClarificationReplyResponse {
                     id: rep.id,
-                    author_id: rep.author_id,
-                    author_name: user_map
-                        .get(&rep.author_id)
-                        .cloned()
-                        .unwrap_or_else(|| "[Deleted]".into()),
+                    author_id: shown(rep.author_id).then_some(rep.author_id),
+                    author_name: shown(rep.author_id).then(|| name_of(rep.author_id)),
                     content: rep.content,
                     is_public: rep.is_public,
                     created_at: rep.created_at,
@@ -166,7 +209,7 @@ async fn render_threads(
             let dto = ClarificationResponse {
                 id: r.id,
                 contest_id: r.contest_id,
-                author_id: r.author_id,
+                author_id,
                 author_name,
                 content: r.content,
                 clarification_type: r.clarification_type,
@@ -176,8 +219,12 @@ async fn render_threads(
                 replies,
                 resolved: r.resolved,
                 resolved_at: r.resolved_at,
-                resolved_by: r.resolved_by,
+                resolved_by,
                 resolved_by_name,
+                problem_id: r.problem_id,
+                claimed_by,
+                claimed_by_name,
+                claimed_at,
                 created_at: r.created_at,
                 updated_at: r.updated_at,
             };
@@ -421,8 +468,16 @@ async fn public_threads(
             Unserved::Failed(e) => e,
             // The render reads the database alone: one that failed or ran
             // past the wait for every request behind it is a saturated one.
-            Unserved::LeaderFailed | Unserved::Waited => AppError::DatabaseBusy,
+            Unserved::LeaderFailed { .. } | Unserved::Waited => AppError::DatabaseBusy,
         })
+}
+
+/// A render of the public threads reads the database alone: it fails only
+/// busy when the database is busy or out.
+impl shared_reads::Failure for AppError {
+    fn busy(&self) -> bool {
+        matches!(self, AppError::DatabaseBusy | AppError::DatabaseUnavailable)
+    }
 }
 
 /// The list of a viewer neither staff nor narrowed by a plugin: `public`,
@@ -622,6 +677,12 @@ pub async fn create_clarification(
             .ok_or_else(|| AppError::NotFound("Recipient not found in this contest".into()))?;
     }
 
+    // A clarification is about one of this contest's problems, or about the
+    // contest in general.
+    if let Some(problem_id) = payload.problem_id {
+        require_contest_problem(&state.db, contest_id, problem_id).await?;
+    }
+
     // Only admins may publish a clarification to ALL participants. A non-admin's
     // supplied is_public is ignored (forced false), the same way recipient_id and
     // the announcement type are gated above - otherwise a contestant could set
@@ -641,6 +702,7 @@ pub async fn create_clarification(
         clarification_type: Set(payload.clarification_type.clone()),
         recipient_id: Set(recipient_id),
         is_public: Set(is_public),
+        problem_id: Set(payload.problem_id),
         created_at: Set(now),
         updated_at: Set(now),
         ..Default::default()
@@ -648,6 +710,12 @@ pub async fn create_clarification(
 
     let model = new.insert(&state.db).await?;
     forget_public_threads(&state, contest_id);
+    state.live.clarification_changed(
+        contest_id,
+        model.is_public,
+        model.author_id,
+        model.recipient_id,
+    );
 
     let resp = render_written(&state, &kernel, &auth_user, model).await?;
     Ok((StatusCode::CREATED, Json(resp)))
@@ -661,7 +729,8 @@ pub async fn create_clarification(
     summary = "Reply to a clarification",
     description = "Users with `contest:manage` permission, the question author, or the DM recipient can reply. \
                    Multiple replies are allowed; a participant's replies count toward the same 10 a minute as their questions. When an admin sets `is_public`, the reply and its question become visible to every participant; \
-                   `is_public` from anyone else is ignored.",
+                   `is_public` from anyone else is ignored. `resolve` marks the thread answered with the reply, for staff and the question's author; \
+                   a staff reply also releases the question's claim.",
     params(
         ("id" = i32, Path, description = "Contest ID"),
         ("clarification_id" = i32, Path, description = "Clarification ID"),
@@ -749,15 +818,34 @@ pub async fn reply_clarification(
     };
     new_reply.insert(&txn).await?;
 
+    // Staff and the asker may close the thread with the reply, as they may
+    // with `resolve_clarification`. A judge's reply also releases their
+    // claim: the question is answered.
+    let resolve = payload.resolve && (is_admin || is_author);
     let mut active: clarification::ActiveModel = existing.into();
     active.updated_at = Set(now);
     if reply_public {
         active.is_public = Set(true);
     }
+    if resolve {
+        active.resolved = Set(true);
+        active.resolved_at = Set(Some(now));
+        active.resolved_by = Set(Some(auth_user.user_id));
+    }
+    if is_admin {
+        active.claimed_by = Set(None);
+        active.claimed_at = Set(None);
+    }
     let model = active.update(&txn).await?;
 
     txn.commit().await?;
     forget_public_threads(&state, contest_id);
+    state.live.clarification_changed(
+        contest_id,
+        model.is_public,
+        model.author_id,
+        model.recipient_id,
+    );
 
     Ok(Json(
         render_written(&state, &kernel, &auth_user, model).await?,
@@ -811,6 +899,8 @@ pub async fn toggle_reply_public(
         .ok_or_else(|| AppError::NotFound("Reply not found".into()))?;
 
     let new_is_public = !reply.is_public;
+    let thread_public = parent.is_public || new_is_public;
+    let (thread_author, thread_recipient) = (parent.author_id, parent.recipient_id);
     let mut active: clarification_reply::ActiveModel = reply.into();
     active.is_public = Set(new_is_public);
     let updated = active.update(&txn).await?;
@@ -825,6 +915,9 @@ pub async fn toggle_reply_public(
 
     txn.commit().await?;
     forget_public_threads(&state, contest_id);
+    state
+        .live
+        .clarification_changed(contest_id, thread_public, thread_author, thread_recipient);
 
     let author_name = user::Entity::find_by_id(updated.author_id)
         .one(&state.db)
@@ -834,8 +927,8 @@ pub async fn toggle_reply_public(
 
     Ok(Json(ClarificationReplyResponse {
         id: updated.id,
-        author_id: updated.author_id,
-        author_name,
+        author_id: Some(updated.author_id),
+        author_name: Some(author_name),
         content: updated.content,
         is_public: updated.is_public,
         created_at: updated.created_at,
@@ -911,11 +1004,380 @@ pub async fn resolve_clarification(
     } else {
         None
     });
+    if payload.resolved {
+        active.claimed_by = Set(None);
+        active.claimed_at = Set(None);
+    }
     active.updated_at = Set(now);
     let model = active.update(&state.db).await?;
     forget_public_threads(&state, contest_id);
+    state.live.clarification_changed(
+        contest_id,
+        model.is_public,
+        model.author_id,
+        model.recipient_id,
+    );
 
     Ok(Json(
         render_written(&state, &kernel, &auth_user, model).await?,
     ))
+}
+
+#[utoipa::path(
+    post,
+    path = "/{clarification_id}/claim",
+    tag = "Clarifications",
+    operation_id = "claimClarification",
+    summary = "Claim a question to answer it, or release it",
+    description = "Requires `contest:manage` permission. A claim tells the other judges who is answering, so two do not answer the same question; \
+                   claiming a question another judge holds takes it over, and a release clears only the caller's own claim. Only an unresolved question can be claimed. A judge's reply, or resolving the thread, releases the claim.",
+    params(
+        ("id" = i32, Path, description = "Contest ID"),
+        ("clarification_id" = i32, Path, description = "Clarification ID"),
+    ),
+    request_body = ClaimClarificationRequest,
+    responses(
+        (status = 200, description = "Claim updated", body = ClarificationResponse),
+        (status = 400, description = "Only an unresolved question can be claimed (VALIDATION_ERROR)", body = ErrorBody),
+        (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
+        (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
+        (status = 404, description = "Clarification not found (NOT_FOUND)", body = ErrorBody),
+        (status = 503, description = "A plugin this request needs could not answer in time (PLUGIN_UNAVAILABLE); carries Retry-After", body = ErrorBody),
+    ),
+    security(("jwt" = [])),
+)]
+#[instrument(skip(state, auth_user, payload))]
+pub async fn claim_clarification(
+    auth_user: AuthUser,
+    State(state): State<AppState>,
+    AppPath((contest_id, clarification_id)): AppPath<(i32, i32)>,
+    AppJson(payload): AppJson<ClaimClarificationRequest>,
+) -> Result<Json<serde_json::Value>, AppError> {
+    auth_user.require_permission(perm::CONTEST_MANAGE)?;
+    let kernel = VisibilityKernel::new(&state, Subject::from_auth_user(&auth_user));
+
+    let existing = find_active_child::<contest::Entity, clarification::Entity, _, _>(
+        &state.db,
+        clarification::Column::ContestId,
+        contest_id,
+        clarification_id,
+        "Clarification",
+    )
+    .await?;
+
+    if payload.claimed && (existing.clarification_type != "question" || existing.resolved) {
+        return Err(AppError::Validation(
+            "Only an unresolved question can be claimed".into(),
+        ));
+    }
+
+    let now = state.clock.now();
+    // A release clears only the caller's own claim: a judge who leaves a
+    // question another judge has since taken over leaves that claim alone.
+    // The condition is in the UPDATE, so a takeover that lands meanwhile is
+    // never overwritten.
+    let model = if payload.claimed {
+        let mut active: clarification::ActiveModel = existing.into();
+        active.claimed_by = Set(Some(auth_user.user_id));
+        active.claimed_at = Set(Some(now));
+        active.updated_at = Set(now);
+        active.update(&state.db).await?
+    } else {
+        clarification::Entity::update_many()
+            .col_expr(
+                clarification::Column::ClaimedBy,
+                Expr::value(Option::<i32>::None),
+            )
+            .col_expr(
+                clarification::Column::ClaimedAt,
+                Expr::value(Option::<sea_orm::prelude::DateTimeUtc>::None),
+            )
+            .col_expr(clarification::Column::UpdatedAt, Expr::value(now))
+            .filter(clarification::Column::Id.eq(clarification_id))
+            .filter(clarification::Column::ClaimedBy.eq(auth_user.user_id))
+            .exec(&state.db)
+            .await?;
+        find_active_child::<contest::Entity, clarification::Entity, _, _>(
+            &state.db,
+            clarification::Column::ContestId,
+            contest_id,
+            clarification_id,
+            "Clarification",
+        )
+        .await?
+    };
+
+    Ok(Json(
+        render_written(&state, &kernel, &auth_user, model).await?,
+    ))
+}
+
+#[utoipa::path(
+    post,
+    path = "/answer",
+    tag = "Clarifications",
+    operation_id = "answerClarifications",
+    summary = "Send one answer to several questions",
+    description = "Requires `contest:manage` permission. Replies to every question named, 1 to 100 of them, with the same text, in one transaction. \
+                   With `publish`, the answer is published once, under the earliest of the questions, which becomes public with it; \
+                   the other askers get it as a private reply, so participants do not see the same answer repeated. \
+                   With `resolve`, every question is marked answered. Each question's claim is released.",
+    params(("id" = i32, Path, description = "Contest ID")),
+    request_body = AnswerClarificationsRequest,
+    responses(
+        (status = 200, description = "The answered questions, earliest first", body = ClarificationListResponse),
+        (status = 400, description = "Validation error, or a named clarification is not a question (VALIDATION_ERROR)", body = ErrorBody),
+        (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
+        (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
+        (status = 404, description = "A named clarification is not in this contest (NOT_FOUND)", body = ErrorBody),
+        (status = 503, description = "A plugin this request needs could not answer in time (PLUGIN_UNAVAILABLE); carries Retry-After", body = ErrorBody),
+    ),
+    security(("jwt" = [])),
+)]
+#[instrument(skip(state, auth_user, payload))]
+pub async fn answer_clarifications(
+    auth_user: AuthUser,
+    State(state): State<AppState>,
+    AppPath(contest_id): AppPath<i32>,
+    AppJson(payload): AppJson<AnswerClarificationsRequest>,
+) -> Result<Json<serde_json::Value>, AppError> {
+    auth_user.require_permission(perm::CONTEST_MANAGE)?;
+    validate_answer_clarifications(&payload)?;
+    let kernel = VisibilityKernel::new(&state, Subject::from_auth_user(&auth_user));
+
+    let ids: Vec<i32> = payload
+        .clarification_ids
+        .iter()
+        .copied()
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
+
+    let txn = state.db.begin().await?;
+    // Locked, so a concurrent answer to the same questions waits for this one
+    // instead of interleaving its replies.
+    let rows = clarification::Entity::find()
+        .filter(clarification::Column::ContestId.eq(contest_id))
+        .filter(clarification::Column::Id.is_in(ids.iter().copied()))
+        .filter(contest::Entity::active_exists(contest_id))
+        .order_by_asc(clarification::Column::CreatedAt)
+        .order_by_asc(clarification::Column::Id)
+        .lock_exclusive()
+        .all(&txn)
+        .await?;
+    if rows.len() != ids.len() {
+        return Err(AppError::NotFound("Clarification not found".into()));
+    }
+    if rows.iter().any(|r| r.clarification_type != "question") {
+        return Err(AppError::Validation(
+            "Only questions can be answered together".into(),
+        ));
+    }
+
+    let now = state.clock.now();
+    let content = payload.content.trim().to_string();
+    // The earliest question carries the published answer; every other asker
+    // reads it under their own question.
+    let published = payload.publish.then(|| rows[0].id);
+    clarification_reply::Entity::insert_many(rows.iter().map(|r| {
+        clarification_reply::ActiveModel {
+            clarification_id: Set(r.id),
+            author_id: Set(auth_user.user_id),
+            content: Set(content.clone()),
+            is_public: Set(published == Some(r.id)),
+            created_at: Set(now),
+            ..Default::default()
+        }
+    }))
+    .exec(&txn)
+    .await?;
+
+    let mut update = clarification::Entity::update_many()
+        .col_expr(clarification::Column::UpdatedAt, Expr::value(now))
+        .col_expr(
+            clarification::Column::ClaimedBy,
+            Expr::value(Option::<i32>::None),
+        )
+        .col_expr(
+            clarification::Column::ClaimedAt,
+            Expr::value(Option::<sea_orm::prelude::DateTimeUtc>::None),
+        );
+    if payload.resolve {
+        update = update
+            .col_expr(clarification::Column::Resolved, Expr::value(true))
+            .col_expr(clarification::Column::ResolvedAt, Expr::value(Some(now)))
+            .col_expr(
+                clarification::Column::ResolvedBy,
+                Expr::value(Some(auth_user.user_id)),
+            );
+    }
+    update
+        .filter(clarification::Column::Id.is_in(ids.iter().copied()))
+        .exec(&txn)
+        .await?;
+    if let Some(published) = published {
+        clarification::Entity::update_many()
+            .col_expr(clarification::Column::IsPublic, Expr::value(true))
+            .filter(clarification::Column::Id.eq(published))
+            .exec(&txn)
+            .await?;
+    }
+    let rows = clarification::Entity::find()
+        .filter(clarification::Column::Id.is_in(ids.iter().copied()))
+        .order_by_asc(clarification::Column::CreatedAt)
+        .order_by_asc(clarification::Column::Id)
+        .all(&txn)
+        .await?;
+    txn.commit().await?;
+
+    let data: Vec<serde_json::Value> =
+        render_threads(&state, &kernel, Replies::Of(&auth_user), rows)
+            .await?
+            .into_iter()
+            .flatten()
+            .collect();
+    Ok(Json(serde_json::json!({ "data": data })))
+}
+
+fn template_response(t: clarification_template::Model) -> ClarificationTemplateResponse {
+    ClarificationTemplateResponse {
+        id: t.id,
+        title: t.title,
+        content: t.content,
+        created_at: t.created_at,
+    }
+}
+
+/// The most canned replies one contest keeps.
+const TEMPLATES_MAX: u64 = 200;
+
+#[utoipa::path(
+    get,
+    path = "/templates",
+    tag = "Clarifications",
+    operation_id = "listClarificationTemplates",
+    summary = "List a contest's canned replies",
+    description = "Requires `contest:manage` permission. The canned replies the contest's judges share, by title.",
+    params(("id" = i32, Path, description = "Contest ID")),
+    responses(
+        (status = 200, description = "Canned replies", body = ClarificationTemplateListResponse),
+        (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
+        (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
+        (status = 404, description = "Contest not found (NOT_FOUND)", body = ErrorBody),
+    ),
+    security(("jwt" = [])),
+)]
+#[instrument(skip(state, auth_user))]
+pub async fn list_clarification_templates(
+    auth_user: AuthUser,
+    State(state): State<AppState>,
+    AppPath(contest_id): AppPath<i32>,
+) -> Result<Json<ClarificationTemplateListResponse>, AppError> {
+    auth_user.require_permission(perm::CONTEST_MANAGE)?;
+    find_contest(&state.db, contest_id).await?;
+    let data = clarification_template::Entity::find()
+        .filter(clarification_template::Column::ContestId.eq(contest_id))
+        .order_by_asc(clarification_template::Column::Title)
+        .order_by_asc(clarification_template::Column::Id)
+        .all(&state.db)
+        .await?
+        .into_iter()
+        .map(template_response)
+        .collect();
+    Ok(Json(ClarificationTemplateListResponse { data }))
+}
+
+#[utoipa::path(
+    post,
+    path = "/templates",
+    tag = "Clarifications",
+    operation_id = "createClarificationTemplate",
+    summary = "Save a canned reply",
+    description = "Requires `contest:manage` permission. Saves a reply the contest's judges can pick by its title, at most 200 a contest.",
+    params(("id" = i32, Path, description = "Contest ID")),
+    request_body = CreateClarificationTemplateRequest,
+    responses(
+        (status = 201, description = "Canned reply saved", body = ClarificationTemplateResponse),
+        (status = 400, description = "Validation error, or the contest already keeps 200 (VALIDATION_ERROR)", body = ErrorBody),
+        (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
+        (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
+        (status = 404, description = "Contest not found (NOT_FOUND)", body = ErrorBody),
+    ),
+    security(("jwt" = [])),
+)]
+#[instrument(skip(state, auth_user, payload))]
+pub async fn create_clarification_template(
+    auth_user: AuthUser,
+    State(state): State<AppState>,
+    AppPath(contest_id): AppPath<i32>,
+    AppJson(payload): AppJson<CreateClarificationTemplateRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    auth_user.require_permission(perm::CONTEST_MANAGE)?;
+    validate_template(&payload)?;
+    find_contest(&state.db, contest_id).await?;
+    // The count and the insert share a transaction holding the contest row,
+    // so two judges saving at once cannot both pass the cap.
+    let txn = state.db.begin().await?;
+    contest::Entity::find_by_id(contest_id)
+        .lock_exclusive()
+        .one(&txn)
+        .await?;
+    let kept = clarification_template::Entity::find()
+        .filter(clarification_template::Column::ContestId.eq(contest_id))
+        .count(&txn)
+        .await?;
+    if kept >= TEMPLATES_MAX {
+        return Err(AppError::Validation(format!(
+            "A contest keeps at most {TEMPLATES_MAX} canned replies"
+        )));
+    }
+    let model = clarification_template::ActiveModel {
+        contest_id: Set(contest_id),
+        title: Set(payload.title.trim().to_string()),
+        content: Set(payload.content.trim().to_string()),
+        created_by: Set(auth_user.user_id),
+        created_at: Set(state.clock.now()),
+        ..Default::default()
+    }
+    .insert(&txn)
+    .await?;
+    txn.commit().await?;
+    Ok((StatusCode::CREATED, Json(template_response(model))))
+}
+
+#[utoipa::path(
+    delete,
+    path = "/templates/{template_id}",
+    tag = "Clarifications",
+    operation_id = "deleteClarificationTemplate",
+    summary = "Delete a canned reply",
+    description = "Requires `contest:manage` permission.",
+    params(
+        ("id" = i32, Path, description = "Contest ID"),
+        ("template_id" = i32, Path, description = "Canned reply ID"),
+    ),
+    responses(
+        (status = 204, description = "Canned reply deleted"),
+        (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
+        (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
+        (status = 404, description = "Canned reply not found (NOT_FOUND)", body = ErrorBody),
+    ),
+    security(("jwt" = [])),
+)]
+#[instrument(skip(state, auth_user))]
+pub async fn delete_clarification_template(
+    auth_user: AuthUser,
+    State(state): State<AppState>,
+    AppPath((contest_id, template_id)): AppPath<(i32, i32)>,
+) -> Result<StatusCode, AppError> {
+    auth_user.require_permission(perm::CONTEST_MANAGE)?;
+    let deleted = clarification_template::Entity::delete_many()
+        .filter(clarification_template::Column::Id.eq(template_id))
+        .filter(clarification_template::Column::ContestId.eq(contest_id))
+        .exec(&state.db)
+        .await?;
+    if deleted.rows_affected == 0 {
+        return Err(AppError::NotFound("Canned reply not found".into()));
+    }
+    Ok(StatusCode::NO_CONTENT)
 }

@@ -77,6 +77,43 @@ pub fn shared_view(input: String) -> FnResult<String> {
     })?)
 }
 
+/// A listed route's whole list: seven rows, each named by `user_id`, and
+/// how many times it was computed, which the host pages for each caller. It
+/// echoes the query it was given, which never holds the paging parameters.
+#[plugin_fn]
+pub fn board(input: String) -> FnResult<String> {
+    let req: PluginHttpRequest = serde_json::from_str(&input)?;
+    let key = "board_calls";
+    let raw = unsafe { store_get(serde_json::json!({ "keys": [key] }).to_string())? };
+    let calls = serde_json::from_str::<serde_json::Value>(&raw)?
+        .get("values")
+        .and_then(|v| v.get(key))
+        .and_then(|v| v.as_str())
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(0)
+        + 1;
+    let entries = serde_json::json!({ "entries": [{ "key": key, "value": calls.to_string() }] });
+    unsafe { store_set(entries.to_string())? };
+    let names = [
+        "Ada", "Grace", "Alan", "Edsger", "Barbara", "Donald", "Frances",
+    ];
+    let rows: Vec<serde_json::Value> = names
+        .iter()
+        .enumerate()
+        .map(|(i, name)| {
+            serde_json::json!({
+                "user_id": i + 1,
+                "username": format!("user{}", i + 1),
+                "display_name": name,
+            })
+        })
+        .collect();
+    Ok(serde_json::to_string(&PluginHttpResponse {
+        status: 200,
+        body: Some(serde_json::json!({ "calls": calls, "query": req.query, "rows": rows })),
+    })?)
+}
+
 #[derive(Deserialize)]
 struct HostDbResponse {
     pub data: Option<serde_json::Value>,
@@ -657,4 +694,49 @@ pub fn validate_checked(input: String) -> FnResult<String> {
         Vec::new()
     };
     Ok(serde_json::json!({ "errors": errors }).to_string())
+}
+
+// -- `[server.archive]` ----------------------------------------------------
+//
+// Called by the host for each contest an archive holds. Answers two pages: a
+// summary, then a page file. With storage key `archive_mode` set to
+// `bad_path` the second page names a path outside the plugin's folder, and
+// with `fail` the second call fails.
+
+#[derive(Deserialize)]
+struct ArchiveInput {
+    contest_id: i32,
+    #[serde(default)]
+    cursor: Option<String>,
+}
+
+#[plugin_fn]
+pub fn archive(input: String) -> FnResult<String> {
+    let input: ArchiveInput = serde_json::from_str(&input)?;
+    let raw = unsafe { store_get(serde_json::json!({ "keys": ["archive_mode"] }).to_string())? };
+    let mode = serde_json::from_str::<serde_json::Value>(&raw)?
+        .get("values")
+        .and_then(|v| v.get("archive_mode"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let answer = match input.cursor.as_deref() {
+        None => serde_json::json!({
+            "files": [{
+                "path": "summary.json",
+                "content": serde_json::json!({ "contest_id": input.contest_id }).to_string(),
+            }],
+            "cursor": "2",
+        }),
+        Some(_) if mode == "fail" => {
+            return Err(extism_pdk::Error::msg("archive page failed").into());
+        }
+        Some(_) if mode == "bad_path" => serde_json::json!({
+            "files": [{ "path": "../escape.txt", "content": "x" }],
+        }),
+        Some(page) => serde_json::json!({
+            "files": [{ "path": format!("pages/{page}.txt"), "content": "page two" }],
+        }),
+    };
+    Ok(answer.to_string())
 }

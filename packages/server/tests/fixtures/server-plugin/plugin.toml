@@ -9,6 +9,9 @@ permissions = ["storage", "sql", "timer", "submission", "config:write"]
 [[server.timers]]
 function = "on_timer"
 
+[server.archive]
+function = "archive"
+
 [[server.routes]]
 path = "/reflect/{id}"
 method = "GET"
@@ -29,6 +32,28 @@ handler = "shared_view"
 access = "participant"
 contest = "{contest_id}"
 shared = { max_age_ms = 60000 }
+
+[[server.routes]]
+path = "/board"
+method = "GET"
+access = "public"
+handler = "board"
+shared = { max_age_ms = 60000 }
+list = { field = "rows", key = "user_id", search = ["username", "display_name"] }
+
+[[server.routes]]
+path = "/board/live"
+method = "GET"
+access = "public"
+handler = "board"
+list = { field = "rows", key = "user_id", search = ["username", "display_name"] }
+
+[[server.routes]]
+path = "/board/broken"
+method = "GET"
+access = "public"
+handler = "shared_view"
+list = { field = "rows", key = "user_id" }
 
 [[server.routes]]
 path = "/burn/{millions}"

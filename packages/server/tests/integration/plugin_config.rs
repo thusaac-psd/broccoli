@@ -25,6 +25,75 @@ mod problem_config {
         );
     }
 
+    /// A checker source is a problem config like any other: its namespace is
+    /// listed with the schema the settings form edits it by, as text files,
+    /// and a write is checked against that schema, each file named once by a
+    /// flat name.
+    #[tokio::test]
+    async fn a_checker_source_is_set_and_read_as_a_problem_config() {
+        let app = TestApp::spawn_with_config_schemas().await;
+        let token = app
+            .create_user_with_role("source_admin", "password123", "admin")
+            .await;
+        let problem_id = app.create_problem(&token, "P1").await;
+
+        let res = app
+            .get_with_token(&routes::problem_config(problem_id), &token)
+            .await;
+        let sources = res
+            .body
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["plugin_id"] == "test-plugin" && e["namespace"] == "sources")
+            .unwrap_or_else(|| panic!("the checker source is listed: {}", res.text))
+            .clone();
+        let files = &sources["json_schema"]["properties"]["files"];
+        assert_eq!(files["x-key"], "filename", "{files}");
+        assert_eq!(files["items"]["format"], "text-file", "{files}");
+
+        let path = routes::problem_config_ns(problem_id, "test-plugin", "sources");
+        let write = |files: serde_json::Value| {
+            let app = &app;
+            let path = &path;
+            let token = &token;
+            async move {
+                app.put_with_token(path, &json!({ "config": { "files": files } }), token)
+                    .await
+            }
+        };
+        let file = |name: &str| json!({ "filename": name, "content": "int main() {}" });
+
+        let res = write(json!([file("checker.cpp"), file("testlib.h")])).await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        let res = app.get_with_token(&path, &token).await;
+        assert_eq!(
+            res.body["config"]["files"][1]["filename"], "testlib.h",
+            "{}",
+            res.text
+        );
+
+        for (files, field, kind) in [
+            (
+                json!([file("../checker.cpp")]),
+                "files[0].filename",
+                "pattern",
+            ),
+            (json!([file("-DNDEBUG")]), "files[0].filename", "pattern"),
+            (
+                json!([file("checker.cpp"), file("checker.cpp")]),
+                "files[1].filename",
+                "duplicate_key",
+            ),
+        ] {
+            let res = write(files.clone()).await;
+            assert_eq!(res.status, 400, "{files}: {}", res.text);
+            let refused = &res.body["details"]["fields"][0];
+            assert_eq!(refused["path"], field, "{files}: {}", res.text);
+            assert_eq!(refused["kind"], kind, "{files}: {}", res.text);
+        }
+    }
+
     #[tokio::test]
     async fn admin_can_upsert_and_get_problem_config() {
         let app = TestApp::spawn_with_config_schemas().await;
@@ -2223,5 +2292,83 @@ mod unknown_checks {
             .await;
         assert_eq!(res.status, 200, "{}", res.text);
         assert_eq!(flags(&app, problem_id).await, "false/none");
+    }
+}
+
+/// A config issue names where the config is set the way people know it: a
+/// contest by its title, a problem in it by its label there.
+mod issue_names {
+    use super::*;
+    use sea_orm::ConnectionTrait;
+
+    #[tokio::test]
+    async fn an_issue_in_a_contest_names_the_contest_by_title_and_the_problem_by_label() {
+        let app = TestApp::spawn_with_plugins().await;
+        let admin = app
+            .create_user_with_role("issue_names_admin", "password123", "admin")
+            .await;
+        let problem_id = app.insert_public_problem("P").await;
+        let contest_id = app.create_contest(&admin, "Spring Cup", true, true).await;
+        app.db
+            .execute_unprepared(&format!(
+                "INSERT INTO contest_problem (contest_id, problem_id, label, position) \
+                 VALUES ({contest_id}, {problem_id}, 'C', 0); \
+                 INSERT INTO plugin_config (scope, ref_id, namespace, config, position, updated_at) \
+                 VALUES ('contest_problem', '{contest_id}:{problem_id}', 'server-plugin:anywhere', \
+                 '{{\"level\": \"high\"}}', 0, now()), \
+                 ('contest', '{contest_id}', 'server-plugin:anywhere', \
+                 '{{\"level\": \"high\"}}', 0, now())"
+            ))
+            .await
+            .unwrap();
+
+        for path in [
+            format!("/api/v1/problems/{problem_id}/config/issues"),
+            format!("/api/v1/contests/{contest_id}/config/issues"),
+        ] {
+            let res = app.get_with_token(&path, &admin).await;
+            assert_eq!(res.status, 200, "{path}: {}", res.text);
+            let issues = res.body.as_array().expect("a list");
+            let in_contest = issues
+                .iter()
+                .find(|issue| issue["scope"] == "contest_problem")
+                .unwrap_or_else(|| panic!("{path} lists the contest problem's: {}", res.text));
+            assert_eq!(in_contest["label"], "C", "{path}: {in_contest}");
+            assert_eq!(
+                in_contest["contest_title"], "Spring Cup",
+                "{path}: {in_contest}"
+            );
+            if let Some(on_contest) = issues.iter().find(|issue| issue["scope"] == "contest") {
+                assert_eq!(
+                    on_contest["contest_title"], "Spring Cup",
+                    "{path}: {on_contest}"
+                );
+            }
+        }
+    }
+}
+
+mod body_limit {
+    use super::*;
+
+    /// A config is read whole before it is checked, and holds text files
+    /// as well as settings: a few megabytes of sources reach the checks
+    /// instead of being cut off as too large.
+    #[tokio::test]
+    async fn a_config_of_a_few_megabytes_reaches_its_checks() {
+        let app = TestApp::spawn().await;
+        let admin = app
+            .create_user_with_role("cfg_big_admin", "password123", "admin")
+            .await;
+        let problem_id = app.create_problem(&admin, "Big config").await;
+        let source = "x".repeat(3 * 1024 * 1024);
+        let res = app
+            .put_with_token(
+                &routes::problem_config_ns(problem_id, "no-such-plugin", "files"),
+                &json!({ "config": { "files": [{ "filename": "a.cpp", "content": source }] } }),
+                &admin,
+            )
+            .await;
+        assert_ne!(res.status, 413, "{}", res.text);
     }
 }

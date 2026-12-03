@@ -1,0 +1,267 @@
+import type { Clarification } from '@broccoli/web-sdk/clarification';
+import { useIsMobile } from '@broccoli/web-sdk/hooks';
+import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { Timestamp } from '@broccoli/web-sdk/ui';
+import { cn } from '@broccoli/web-sdk/utils';
+import { Megaphone, MessageCircle } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router';
+
+import { ClampedText } from '@/features/clarification/components/ClampedText';
+import { ContestantList } from '@/features/clarification/components/contestant/ContestantList';
+import { ContestantThread } from '@/features/clarification/components/contestant/ContestantThread';
+import {
+  type ProblemChoice,
+  ProblemFilterSelect,
+  ProblemTag,
+} from '@/features/clarification/components/problem-tags';
+import { ViewTabs } from '@/features/clarification/components/ViewTabs';
+import {
+  useReplyClarification,
+  useResolveClarification,
+} from '@/features/clarification/hooks/use-clarifications';
+import { useFillHeight } from '@/features/clarification/hooks/use-fill-height';
+import { useLockBodyScroll } from '@/features/clarification/hooks/use-lock-body-scroll';
+import { loadNoticeRecord } from '@/features/clarification/notice-store';
+import { noticesFor } from '@/features/clarification/notices';
+import {
+  CONTESTANT_VIEWS,
+  contestantCounts,
+  contestantList,
+  type ContestantView,
+  parseContestantView,
+  type ProblemFilter,
+} from '@/features/clarification/queue';
+
+const VIEW_LABEL = {
+  all: 'clarification.contestant.view.all',
+  announcements: 'clarification.contestant.view.announcements',
+  mine: 'clarification.contestant.view.mine',
+  everyone: 'clarification.contestant.view.everyone',
+} as const satisfies Record<ContestantView, string>;
+
+const EMPTY_LABEL = {
+  all: 'clarification.contestant.empty',
+  announcements: 'clarification.contestant.emptyAnnouncements',
+  mine: 'clarification.contestant.emptyMine',
+  everyone: 'clarification.contestant.emptyEveryone',
+} as const satisfies Record<ContestantView, string>;
+
+/**
+ * A contestant's Q&A, laid out like an inbox: a compact list of what the
+ * judges announced, what they told this contestant, the contestant's own
+ * questions and the answers published to everyone, beside the thread being
+ * read. Which view, problem and thread are open lives in the URL.
+ */
+export function ContestantQa({
+  contestId,
+  clarifications,
+  viewerId,
+  problems,
+  problem,
+  onProblemChange,
+}: {
+  contestId: number;
+  clarifications: readonly Clarification[];
+  viewerId: number;
+  problems: readonly ProblemChoice[];
+  problem: ProblemFilter;
+  onProblemChange: (problem: ProblemFilter) => void;
+}) {
+  const { t } = useTranslation();
+  const isMobile = useIsMobile();
+  const [params, setParams] = useSearchParams();
+  const view = parseContestantView(params.get('view'));
+  const requestedId = Number(params.get('id')) || null;
+  const [search, setSearch] = useState('');
+  const [drafts, setDrafts] = useState<Record<number, string>>({});
+  const reply = useReplyClarification(contestId);
+  const resolve = useResolveClarification(contestId);
+  const byId = useMemo(
+    () => new Map(problems.map((p) => [p.id, p])),
+    [problems],
+  );
+
+  // What was new when the contestant arrived, and whatever arrives while
+  // they are here, keeps a dot until they open its thread. The record is
+  // read before this visit marks everything seen; on a first visit nothing
+  // already there counts as new.
+  const [baseline] = useState(() => {
+    const record = loadNoticeRecord(contestId, viewerId);
+    return new Set(
+      record?.seen ?? noticesFor(clarifications, viewerId).map((n) => n.key),
+    );
+  });
+  const [opened, setOpened] = useState<ReadonlySet<number>>(() => new Set());
+  const fresh = useMemo(() => {
+    const ids = new Set<number>();
+    for (const n of noticesFor(clarifications, viewerId)) {
+      if (!baseline.has(n.key) && !opened.has(n.clarificationId)) {
+        ids.add(n.clarificationId);
+      }
+    }
+    return ids;
+  }, [clarifications, viewerId, baseline, opened]);
+
+  const items = useMemo(
+    () => contestantList(clarifications, viewerId, view, problem, search),
+    [clarifications, viewerId, view, problem, search],
+  );
+  const counts = useMemo(
+    () => contestantCounts(clarifications, viewerId, problem),
+    [clarifications, viewerId, problem],
+  );
+  const selectedId = requestedId ?? (isMobile ? null : (items[0]?.id ?? null));
+  const selected = clarifications.find((c) => c.id === selectedId) ?? null;
+  useLockBodyScroll(isMobile && selected !== null);
+  const panesRef = useFillHeight();
+  // The thread on screen counts as read, the one opened by default too.
+  useEffect(() => {
+    if (selectedId !== null) {
+      setOpened((all) =>
+        all.has(selectedId) ? all : new Set(all).add(selectedId),
+      );
+    }
+  }, [selectedId]);
+
+  const update = (change: (next: URLSearchParams) => void) => {
+    const next = new URLSearchParams(params);
+    change(next);
+    setParams(next);
+  };
+  const select = (id: number | null) => {
+    update((next) => {
+      if (id === null) next.delete('id');
+      else next.set('id', String(id));
+    });
+  };
+  const setView = (v: ContestantView) =>
+    update((next) => {
+      if (v === 'all') next.delete('view');
+      else next.set('view', v);
+      next.delete('id');
+    });
+
+  if (clarifications.length === 0) {
+    return (
+      <div className="rounded-lg border border-dashed p-8 text-center text-sm text-muted-foreground">
+        <MessageCircle className="mx-auto mb-2 h-10 w-10 opacity-20" />
+        <p>{t('clarification.contestant.empty')}</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-3">
+      <ViewTabs
+        views={CONTESTANT_VIEWS}
+        value={view}
+        labelOf={(v) => t(VIEW_LABEL[v])}
+        counts={counts}
+        label={t('clarification.desk.views')}
+        onChange={setView}
+      />
+      <div
+        ref={panesRef}
+        className="grid overflow-hidden rounded-lg border bg-card md:h-[var(--fill-height,calc(100dvh-10rem))] md:min-h-[480px] md:grid-cols-[minmax(300px,400px)_1fr]"
+      >
+        <section
+          aria-label={t('clarification.desk.listLabel')}
+          className={cn(
+            'min-h-[60dvh] md:min-h-0 md:border-r',
+            selected && 'hidden md:block',
+          )}
+        >
+          <ContestantList
+            items={items}
+            selectedId={selectedId}
+            onSelect={select}
+            fresh={fresh}
+            problems={byId}
+            viewerId={viewerId}
+            search={search}
+            onSearchChange={setSearch}
+            listKey={`${view}|${String(problem)}|${search}`}
+            empty={
+              problem === 'all'
+                ? t(EMPTY_LABEL[view])
+                : t('clarification.contestant.emptyProblem')
+            }
+            filters={
+              problems.length > 0 && (
+                <ProblemFilterSelect
+                  choices={problems}
+                  value={problem}
+                  onChange={onProblemChange}
+                />
+              )
+            }
+          />
+        </section>
+        <section
+          aria-label={t('clarification.desk.threadLabel')}
+          // On a phone an open thread takes the whole screen, like a chat.
+          className={cn(
+            'md:static md:z-auto md:min-h-0 md:bg-transparent',
+            selected ? 'fixed inset-0 z-40 bg-background' : 'hidden md:block',
+          )}
+        >
+          {selected ? (
+            <ContestantThread
+              key={selected.id}
+              clarification={selected}
+              problem={
+                selected.problem_id != null
+                  ? byId.get(selected.problem_id)
+                  : undefined
+              }
+              viewerId={viewerId}
+              draft={drafts[selected.id] ?? ''}
+              onDraftChange={(d) =>
+                setDrafts((all) => ({ ...all, [selected.id]: d }))
+              }
+              onReply={(content) =>
+                reply.mutateAsync({ clarificationId: selected.id, content })
+              }
+              onResolve={(resolved) =>
+                resolve.mutate({ clarificationId: selected.id, resolved })
+              }
+              onBack={() => select(null)}
+            />
+          ) : (
+            <div className="flex h-full flex-col items-center justify-center gap-2 p-8 text-center text-sm text-muted-foreground">
+              <MessageCircle className="h-10 w-10 opacity-20" />
+              <p>{t('clarification.contestant.pickOne')}</p>
+            </div>
+          )}
+        </section>
+      </div>
+    </div>
+  );
+}
+
+/** One announcement, as a contestant reads it in a list or a popup. */
+export function AnnouncementItem({
+  announcement,
+  problem,
+}: {
+  announcement: Clarification;
+  problem: ProblemChoice | undefined;
+}) {
+  return (
+    <div className="flex gap-3 px-4 py-3">
+      <Megaphone className="mt-0.5 h-4 w-4 shrink-0 text-blue-600" />
+      <div className="min-w-0 flex-1 space-y-1">
+        <div className="flex items-center gap-2 text-xs text-muted-foreground">
+          <ProblemTag problem={problem} />
+          <Timestamp value={announcement.created_at} format="time" />
+        </div>
+        <ClampedText
+          text={announcement.content}
+          lines={6}
+          className="text-sm"
+        />
+      </div>
+    </div>
+  );
+}
