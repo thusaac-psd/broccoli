@@ -144,8 +144,8 @@ async fn seed(app: &TestApp) -> (String, i64) {
     exec(
         app,
         &format!(
-            "INSERT INTO contest_user (contest_id, user_id, registered_at) \
-             VALUES ({contest}, {bob_id}, now())"
+            "INSERT INTO contest_user (contest_id, user_id, registered_at, room, seat) \
+             VALUES ({contest}, {bob_id}, now(), 'Hall B', '12')"
         ),
     )
     .await;
@@ -362,6 +362,8 @@ async fn an_archive_holds_every_record_of_its_contests_with_checksums() {
     assert!(participants.contains("alice"), "{participants}");
     assert!(participants.contains("bob"), "{participants}");
     assert!(participants.contains("contestant"), "{participants}");
+    assert!(participants.contains("room,seat"), "{participants}");
+    assert!(participants.contains("Hall B,12"), "{participants}");
     let problems = text(&files, &format!("{dir}problems.csv"));
     assert!(
         problems.contains("A + B") && problems.contains("Paths"),

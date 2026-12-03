@@ -43,6 +43,11 @@ permissions! {
     CONTEST_CREATE => "contest:create",
     /// Manage a contest: settings, participants, clarifications, freeze, etc.
     CONTEST_MANAGE => "contest:manage",
+    /// Work a contest's onsite queues (handing out what contestants earn or
+    /// ask for at their desks) without managing the contest. It shows its
+    /// holder who solved what, so it is for trusted volunteers, but it is not
+    /// a staff permission: it shows no submission.
+    CONTEST_ASSIST => "contest:assist",
     /// Delete contests.
     CONTEST_DELETE => "contest:delete",
     /// Export whole contests as archives: every contestant's code and

@@ -379,7 +379,9 @@ fn contest_participant_routes() -> OpenApiRouter<AppState> {
             handlers::contest::add_participant,
         ))
         .routes(routes!(handlers::contest::bulk_add_participants))
+        .routes(routes!(handlers::contest::assign_seats))
         .routes(routes!(handlers::contest::remove_participant))
+        .routes(routes!(handlers::contest::set_participant_seat))
 }
 
 fn submission_routes() -> OpenApiRouter<AppState> {

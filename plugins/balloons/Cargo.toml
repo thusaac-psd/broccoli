@@ -1,0 +1,23 @@
+# Root plugin crate: outside the main Cargo workspace. An explicit empty
+# `[workspace]` pins this crate as its own workspace root, so cargo resolves it
+# standalone (for wasm32) and the root workspace never takes it in. Its
+# host-side tests are the root workspace member `e2e/` beside it.
+[workspace]
+
+[package]
+name = "balloons-plugin"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+broccoli-server-sdk = { path = "../../packages/server-sdk", features = ["guest"] }
+extism-pdk = "1.0"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+[profile.release]
+opt-level = 3
+lto = true
