@@ -1,10 +1,13 @@
-import { useScoreboardExportTable } from '@broccoli/web-sdk/contest';
+import { useErrorMessage } from '@broccoli/web-sdk/api';
+import { useScoreboardExporter } from '@broccoli/web-sdk/contest';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { usePluginRegistry } from '@broccoli/web-sdk/plugin';
 import { Slot } from '@broccoli/web-sdk/slot';
 import { Button, QueryView, Skeleton } from '@broccoli/web-sdk/ui';
 import { BarChart3, Download } from 'lucide-react';
+import { useState } from 'react';
 import { useParams } from 'react-router';
+import { toast } from 'sonner';
 
 import { PageLayout } from '@/components/PageLayout';
 import { PluginOutageNotice } from '@/features/contest/components/PluginOutageNotice';
@@ -22,8 +25,26 @@ export default function ContestRankingPage() {
   // said; after, an empty slot means this contest's format shows none, which
   // says nothing about its participants.
   const { isLoading } = usePluginRegistry();
-  // The table the contest's scoreboard publishes, if it has one to export.
-  const table = useScoreboardExportTable();
+  // How the contest's scoreboard exports itself, if it has a board to export.
+  const exporter = useScoreboardExporter();
+  const [exporting, setExporting] = useState(false);
+  const errorMessage = useErrorMessage();
+
+  // The board is paged on the server: the export fetches the whole of it.
+  async function exportCsv() {
+    if (!exporter) return;
+    setExporting(true);
+    try {
+      downloadCsv(
+        await exporter.table(),
+        `contest-${contestId}-scoreboard.csv`,
+      );
+    } catch (error) {
+      toast.error(errorMessage(error, t('ranking.exportFailed')));
+    } finally {
+      setExporting(false);
+    }
+  }
 
   return (
     <PageLayout
@@ -31,16 +52,15 @@ export default function ContestRankingPage() {
       icon={<BarChart3 className="h-6 w-6 text-sidebar-primary" />}
       title={t('ranking.title')}
       actions={
-        table && table.rows.length > 0 ? (
+        exporter ? (
           <Button
             variant="outline"
             size="sm"
-            onClick={() =>
-              downloadCsv(table, `contest-${contestId}-scoreboard.csv`)
-            }
+            disabled={exporting}
+            onClick={() => void exportCsv()}
           >
             <Download className="mr-2 h-4 w-4" />
-            {table.label ?? t('ranking.exportCsv')}
+            {exporter.label ?? t('ranking.exportCsv')}
           </Button>
         ) : undefined
       }

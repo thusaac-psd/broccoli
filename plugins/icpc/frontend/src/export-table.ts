@@ -14,21 +14,30 @@ export interface ExportHeaders {
 }
 
 /**
+ * The export button's label for `standings`: an organizer's board that is
+ * live while contestants read a frozen one exports live results, so its
+ * export says `liveLabel` and is not handed to contestants by mistake.
+ * Any other board keeps the default label.
+ */
+export function exportLabel(
+  standings: Pick<StandingsResponse, 'contestants_frozen_since_ms'>,
+  liveLabel: string,
+): string | undefined {
+  return standings.contestants_frozen_since_ms != null ? liveLabel : undefined;
+}
+
+/**
  * The standings as the export table: rank, username and display name apart,
  * problems solved and penalty minutes as numbers, then each problem's
  * attempts and solve time in minutes (empty while unsolved). A rank the
- * board withholds is empty. An organizer's board that is live while
- * contestants read a frozen one exports live results, and its export is
- * labelled `liveLabel` so it is not handed to contestants by mistake.
+ * board withholds is empty.
  */
 export function standingsTable(
-  standings: StandingsResponse,
+  standings: Pick<StandingsResponse, 'problem_labels' | 'rows'>,
   headers: ExportHeaders,
-  liveLabel: string,
 ): ScoreboardTable {
   const labels = standings.problem_labels;
   return {
-    ...(standings.contestants_frozen_since_ms != null && { label: liveLabel }),
     columns: [
       headers.rank,
       headers.username,

@@ -51,6 +51,31 @@ preview, and a username no account has is reported once the rest are
 enrolled. The **Bulk Import** tab still takes a JSON list, which can also
 create the accounts it names.
 
+## Seating contestants
+
+At an onsite contest, give each contestant a room and a seat so balloon runners
+and printouts go straight to their desk. Only people who manage the contest see
+seats; contestants do not.
+
+The quickest way is the venue's seat plan. Open the contest's **Manage
+Participants** dialog, then the **Seats** tab, and upload or paste a CSV with
+`username`, `room` and `seat` columns.
+
+```text
+username,room,seat
+team001,Hall A,A1
+team002,Hall A,A2
+```
+
+The preview shows how many contestants the plan will seat and lists rows for
+usernames that are not enrolled in the contest. A blank room or seat clears it,
+and contestants the plan does not name keep their seats. **Download current
+seats** gives you the contest's seats as a CSV to edit and upload again.
+
+The **CSV Roster** tab also reads optional `room` and `seat` columns, so one
+file can enrol and seat a whole contest. To fix a single seat, click it in the
+**Seat** column of the participant list.
+
 ## Self-registration
 
 Self-registration is closed on a fresh install. While it is closed, the sign-up

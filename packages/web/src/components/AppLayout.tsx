@@ -7,6 +7,7 @@ import {
 } from '@broccoli/web-sdk/ui';
 
 import { useUnseenNoticeTotal } from '@/features/clarification/notice-store';
+import { OpsWatch } from '@/features/ops/components/OpsWatch';
 
 import { Sidebar } from './Sidebar';
 
@@ -53,7 +54,10 @@ export function AppLayout({ children }: AppLayoutProps) {
           <div className="fixed bottom-8 right-8 z-50">
             <Slot name="app.NotificationButton" as="div" />
           </div>
-          <div className="flex min-w-0 flex-1 flex-col">{children}</div>
+          <div className="flex min-w-0 flex-1 flex-col">
+            <OpsWatch />
+            {children}
+          </div>
         </SidebarInset>
       </SidebarProvider>
       <Slot name="app.overlay" as="div" />

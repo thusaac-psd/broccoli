@@ -21,6 +21,7 @@ import sharedDepsMap from 'virtual:shared-deps-map';
 import { AppErrorPage } from '@/components/AppErrorPage';
 import { BaseProviders } from '@/components/BaseProviders';
 import { ErrorReporter } from '@/components/error-reporter';
+import { markOutdatedReload } from '@/features/ops/client-issue-store';
 import { getSubmissionScrollKey } from '@/features/submission/utils/navigation';
 import {
   type ChunkRecovery,
@@ -153,6 +154,9 @@ export function ErrorBoundary() {
     const controller = new AbortController();
     void waitUntilReachable(controller.signal).then((reachable) => {
       if (!reachable) return;
+      // The page reloads for code the server serves now: once it is back,
+      // operators hear this browser ran an outdated copy.
+      markOutdatedReload();
       setPhase(reloadForFreshChunks() ? 'reloading' : 'failed');
     });
     return () => controller.abort();

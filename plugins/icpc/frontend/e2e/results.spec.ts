@@ -1,0 +1,149 @@
+import { expect, mockApi, test } from '../../../../packages/web/e2e/api';
+import { checkPage } from '../../../../packages/web/e2e/page-check';
+
+// The results presentation: the organizer's setup page with the final
+// standings, then the board stepped through one press at a time, on this
+// screen or on an audience screen driven from a presenter view.
+
+const PAGE = '/contests/1/results-presentation';
+const RESOLVER = '**/api/v1/p/icpc/api/plugins/icpc/contests/1/resolver';
+
+for (const theme of ['light', 'dark']) {
+  test(`admin ${PAGE} (${theme})`, async ({ page }, info) => {
+    await checkPage(page, info, {
+      viewer: 'admin',
+      path: PAGE,
+      theme,
+      served: { plugins: ['icpc'], contestType: 'icpc' },
+    });
+  });
+}
+
+test('each press reveals one result, never one ahead', async ({ page }) => {
+  await mockApi(page, 'admin', { plugins: ['icpc'], contestType: 'icpc' });
+  await page.goto(PAGE);
+  await expect(page.getByText('2 pending')).toBeVisible();
+  await page.getByRole('button', { name: 'Present on this screen' }).click();
+
+  const stage = page.getByRole('application', { name: 'Results presentation' });
+  await expect(stage).toBeVisible();
+  // The frozen board: Carol's frozen cell is still pending.
+  await expect(stage.getByText('Carol solves B')).toHaveCount(0);
+
+  await page.keyboard.press('ArrowRight'); // open Carol's pending cell
+  await expect(stage.getByText(/Carol solves B/)).toHaveCount(0);
+  await page.keyboard.press('PageDown'); // show it
+  await expect(stage.getByText('Carol solves B, up 1 to #2')).toBeVisible();
+
+  // Back undoes the result.
+  await page.keyboard.press('ArrowLeft');
+  await expect(stage.getByText(/Carol solves B/)).toHaveCount(0);
+});
+
+test('Enter on a focused control presses only that control', async ({
+  page,
+}) => {
+  await mockApi(page, 'admin', { plugins: ['icpc'], contestType: 'icpc' });
+  await page.goto(PAGE);
+  await page.getByRole('button', { name: 'Present on this screen' }).click();
+  const stage = page.getByRole('application', { name: 'Results presentation' });
+  const toolbar = stage.getByRole('toolbar', { name: 'Presenter controls' });
+  await toolbar.getByRole('button', { name: 'Start' }).focus();
+  await page.keyboard.press('Enter'); // opens Carol's cell, no more
+  await expect(stage.getByText(/Carol solves B/)).toHaveCount(0);
+  await page.keyboard.press('Enter');
+  await expect(stage.getByText('Carol solves B, up 1 to #2')).toBeVisible();
+});
+
+test('the champion is honoured before the final standings', async ({
+  page,
+}) => {
+  await mockApi(page, 'admin', { plugins: ['icpc'], contestType: 'icpc' });
+  await page.goto(PAGE);
+  await page.getByRole('button', { name: 'Present on this screen' }).click();
+  const stage = page.getByRole('application', { name: 'Results presentation' });
+  await page.keyboard.press('j');
+  const jump = page.getByRole('dialog', { name: 'Jump to team' });
+  // Teams are listed by name, never by result.
+  await expect(jump.getByRole('option')).toHaveText([/Alice/, /Bob/, /Carol/]);
+  await jump.getByRole('button', { name: /Alice/ }).click();
+  await page.keyboard.press('ArrowRight'); // Alice's place is final
+  await page.keyboard.press('ArrowRight'); // and she is honoured
+  await expect(stage.getByText('Champion')).toBeVisible();
+  await page.keyboard.press('ArrowRight');
+  await expect(
+    stage.getByText('Final standings', { exact: true }),
+  ).toBeVisible();
+  await expect(
+    stage.getByRole('button', { name: 'Reveal final board' }),
+  ).toBeVisible();
+});
+
+test('the setup page previews the final standings', async ({ page }) => {
+  await mockApi(page, 'admin', { plugins: ['icpc'], contestType: 'icpc' });
+  await page.goto(PAGE);
+  const preview = page.getByRole('table');
+  // Carol solves her pending problem and finishes second.
+  await expect(preview.getByRole('row')).toHaveText([
+    /#/,
+    /Alice/,
+    /Carol/,
+    /Bob/,
+  ]);
+  await page.getByPlaceholder('Search teams').fill('bob');
+  await expect(preview.getByRole('row')).toHaveText([/#/, /Bob/]);
+});
+
+test('the audience screen follows the presenter view', async ({
+  page,
+  context,
+}) => {
+  await mockApi(page, 'admin', { plugins: ['icpc'], contestType: 'icpc' });
+  await page.goto(PAGE);
+  const opened = context.waitForEvent('page');
+  await page.getByRole('button', { name: 'Open audience screen' }).click();
+  const audience = await opened;
+  await mockApi(audience, 'admin', { plugins: ['icpc'], contestType: 'icpc' });
+  const screen = audience.getByRole('application', {
+    name: 'Results presentation',
+  });
+  await expect(page.getByText('Audience screen connected')).toBeVisible();
+  // The presenter sees the next result before the audience does.
+  await expect(page.getByText('Carol · open B')).toBeVisible();
+  await expect(page.getByText('Carol solves B → #2')).toBeVisible();
+  await expect(screen.getByText(/Carol solves B/)).toHaveCount(0);
+  // The audience screen shows no controls.
+  await expect(screen.getByRole('toolbar')).toHaveCount(0);
+
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowRight');
+  await expect(screen.getByText('Carol solves B, up 1 to #2')).toBeVisible();
+  // A clicker aimed at the audience screen drives the show too.
+  await audience.keyboard.press('ArrowLeft');
+  await expect(screen.getByText(/Carol solves B/)).toHaveCount(0);
+});
+
+test('a contestant cannot open the presentation', async ({ page }) => {
+  await mockApi(page, 'contestant', { plugins: ['icpc'], contestType: 'icpc' });
+  await page.goto(PAGE);
+  await expect(
+    page.getByText('Only organizers can present results.'),
+  ).toBeVisible();
+});
+
+test('a running contest says when its results can be presented', async ({
+  page,
+}) => {
+  await mockApi(page, 'admin', { plugins: ['icpc'], contestType: 'icpc' });
+  await page.route(RESOLVER, (route) =>
+    route.fulfill({
+      status: 409,
+      json: { code: 'icpc.REVEAL_BEFORE_END', message: '' },
+    }),
+  );
+  await page.goto(PAGE);
+  await expect(page.getByText('Contest still running')).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: 'Present on this screen' }),
+  ).toHaveCount(0);
+});

@@ -14,7 +14,7 @@ pub use broccoli_api_types::error::ErrorBody;
 pub use broccoli_api_types::plugin::RegistriesResponse;
 pub use broccoli_api_types::problem::{
     CreateProblemRequest, CreateTestCaseRequest, ProblemResponse, TestCaseListItem,
-    TestCaseResponse,
+    TestCaseListResponse, TestCaseResponse,
 };
 pub use broccoli_api_types::submission::{
     CreateSubmissionRequest, JudgeResultResponse, SubmissionFileDto, SubmissionResponse,

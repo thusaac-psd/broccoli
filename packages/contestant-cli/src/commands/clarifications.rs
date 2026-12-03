@@ -5,7 +5,7 @@ use clap::Args;
 use console::style;
 
 use broccoli_cli_core::client::Client;
-use broccoli_cli_core::ids::ContestId;
+use broccoli_cli_core::ids::{ContestId, ProblemId};
 use broccoli_cli_core::resolve;
 
 use super::context::contest_ref as context_contest;
@@ -41,6 +41,10 @@ pub struct AskArgs {
     /// .broccoli file's, then `contest` in config.toml
     #[arg(short = 'c', long)]
     pub contest: Option<String>,
+    /// The problem it is about: label, position, title or #ID (e.g. A or
+    /// #42); omitted for a question about the contest in general
+    #[arg(short = 'p', long)]
+    pub problem: Option<String>,
 }
 
 pub fn run(args: ClarificationsArgs) -> anyhow::Result<()> {
@@ -54,11 +58,16 @@ pub fn run(args: ClarificationsArgs) -> anyhow::Result<()> {
         }
         Some(ClarificationsCommand::Ask(a)) => {
             let cid = resolve::contest_id(&client, &context_contest(a.contest.as_deref())?)?;
-            ask(&client, cid, a.message)
+            let problem = a
+                .problem
+                .as_deref()
+                .map(|p| resolve::problem(&client, cid, p).map(|p| p.id))
+                .transpose()?;
+            ask(&client, cid, a.message, problem)
         }
         None => {
             anyhow::bail!(
-                "Usage: broccoli clarifications list [contest] | ask [message] [-c contest]"
+                "Usage: broccoli clarifications list [contest] | ask [message] [-c contest] [-p problem]"
             );
         }
     }
@@ -111,7 +120,12 @@ fn list(client: &Client, contest: ContestId) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn ask(client: &Client, contest: ContestId, message: Option<String>) -> anyhow::Result<()> {
+fn ask(
+    client: &Client,
+    contest: ContestId,
+    message: Option<String>,
+    problem: Option<ProblemId>,
+) -> anyhow::Result<()> {
     let content = match message {
         Some(m) => m,
         None => {
@@ -142,7 +156,7 @@ fn ask(client: &Client, contest: ContestId, message: Option<String>) -> anyhow::
     }
 
     let created = client
-        .create_clarification(contest, &content)
+        .create_clarification(contest, &content, problem)
         .context("Failed to submit clarification")?;
 
     println!(

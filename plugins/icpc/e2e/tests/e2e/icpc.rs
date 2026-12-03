@@ -1255,6 +1255,90 @@ async fn icpc_a_frozen_board_stays_live_after_the_end_until_it_is_revealed() {
     assert_eq!(board.body["live"], json!(false), "final: {}", board.text);
 }
 
+/// The results presentation carries every frozen result, so only an
+/// organizer reads it, and only once the contest has ended. Reading it
+/// reveals nothing: contestants keep the frozen board until the reveal.
+#[tokio::test(flavor = "multi_thread")]
+async fn icpc_the_results_presentation_is_for_organizers_after_the_end() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let admin = app
+        .create_user_with_role("icpc_present_admin", "password", "admin")
+        .await;
+    let team = app
+        .create_authenticated_user("icpc_present_team", "password")
+        .await;
+    let problem_id = app.create_problem(&admin, "ICPC Present Problem").await;
+    app.create_test_case(problem_id, &admin).await;
+    let contest_id = app
+        .create_typed_contest(&admin, "ICPC Present Contest", "icpc", true, true)
+        .await;
+    app.add_problem_to_contest(contest_id, problem_id, &admin)
+        .await;
+    app.register_for_contest(contest_id, &team).await;
+    open_icpc_freeze_window(&app, contest_id, &admin).await;
+
+    let base = format!("/api/v1/p/icpc/api/plugins/icpc/contests/{contest_id}");
+    let running = app
+        .get_with_token(&format!("{base}/resolver"), &admin)
+        .await;
+    assert_eq!(running.status, 409, "{}", running.text);
+    assert_eq!(
+        running.body["code"],
+        json!("icpc.REVEAL_BEFORE_END"),
+        "{}",
+        running.text
+    );
+
+    let mut ended: contest::ActiveModel = contest::Entity::find_by_id(contest_id)
+        .one(&app.db)
+        .await
+        .expect("query contest")
+        .expect("contest should exist")
+        .into();
+    ended.end_time = Set(Utc::now() - Duration::minutes(1));
+    ended.update(&app.db).await.expect("end the contest");
+
+    let contestant = app.get_with_token(&format!("{base}/resolver"), &team).await;
+    assert_eq!(contestant.status, 403, "{}", contestant.text);
+
+    let presented = app
+        .get_with_token(&format!("{base}/resolver"), &admin)
+        .await;
+    assert_eq!(presented.status, 200, "{}", presented.text);
+    assert_eq!(
+        presented.body["revealed"],
+        json!(false),
+        "{}",
+        presented.text
+    );
+    assert_eq!(
+        presented.body["teams"].as_array().map(Vec::len),
+        Some(1),
+        "{}",
+        presented.text
+    );
+    assert_eq!(
+        presented.body["steps"],
+        json!([{ "kind": "finalize", "team": 0, "position": 0, "rank": 1 }]),
+        "{}",
+        presented.text
+    );
+    let board = app
+        .get_with_token(&format!("{base}/standings"), &team)
+        .await;
+    assert_eq!(board.body["frozen"], json!(true), "{}", board.text);
+
+    let revealed = app
+        .post_with_token(&format!("{base}/reveal"), &json!({}), &admin)
+        .await;
+    assert_eq!(revealed.status, 200, "{}", revealed.text);
+    let replay = app
+        .get_with_token(&format!("{base}/resolver"), &admin)
+        .await;
+    assert_eq!(replay.status, 200, "{}", replay.text);
+    assert_eq!(replay.body["revealed"], json!(true), "{}", replay.text);
+}
+
 /// While contestants read a frozen board, an organizer's board stays live and
 /// says since when contestants see it frozen, so the organizer knows this view
 /// and its export must not be shown to them. A contestant's board, and every
@@ -1472,6 +1556,64 @@ async fn a_frozen_board_freezes_every_row_the_viewers_own_too() {
     let staff = app.get_with_token(&board_path, &admin).await;
     assert_eq!(staff.body["frozen"], false, "{}", staff.text);
     assert_eq!(row(&staff.body, bob_id)["solved"], 1, "{}", staff.text);
+}
+
+// A public board is served a page at a time: the board is ranked whole, a
+// search keeps its ranks, and the viewer's own row comes with any page.
+#[tokio::test(flavor = "multi_thread")]
+async fn icpc_standings_are_served_a_page_at_a_time_with_the_viewers_row() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let admin = app
+        .create_user_with_role("icpc_page_admin", "password", "admin")
+        .await;
+    let problem_id = app.create_problem(&admin, "ICPC Paged Problem").await;
+    let contest_id = app
+        .create_typed_contest(&admin, "ICPC Paged Contest", "icpc", true, true)
+        .await;
+    app.add_problem_to_contest(contest_id, problem_id, &admin)
+        .await;
+    let config_path = format!("/api/v1/contests/{contest_id}/config/icpc/contest");
+    let put_res = app
+        .put_with_token(
+            &config_path,
+            &json!({ "config": { "public_standings": true }, "enabled": true }),
+            &admin,
+        )
+        .await;
+    assert_eq!(put_res.status, 200, "{}", put_res.text);
+    let mut tokens = Vec::new();
+    for name in ["icpc_page_a", "icpc_page_b", "icpc_page_c"] {
+        let token = app.create_authenticated_user(name, "password").await;
+        app.register_for_contest(contest_id, &token).await;
+        tokens.push(token);
+    }
+    // Only b solves, so b ranks first and a and c tie behind.
+    seed_accepted_icpc_submission(&app, "icpc_page_b", problem_id, contest_id).await;
+    let c_id = user_id_by_username(&app, "icpc_page_c").await;
+
+    let path = format!("/api/v1/p/icpc/api/plugins/icpc/contests/{contest_id}/standings");
+    let first = app
+        .get_with_token(&format!("{path}?per_page=1&pin={c_id}"), &tokens[2])
+        .await;
+    assert_eq!(first.status, 200, "{}", first.text);
+    let rows = first.body["rows"].as_array().expect("rows");
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0]["username"], "icpc_page_b");
+    assert_eq!(rows[0]["rank"], 1);
+    assert_eq!(first.body["pagination"]["total"], 3);
+    assert_eq!(first.body["pinned"]["username"], "icpc_page_c");
+    assert_eq!(
+        first.body["problem_labels"].as_array().map(Vec::len),
+        Some(1)
+    );
+
+    let found = app
+        .get_with_token(&format!("{path}?search=PAGE_C"), &tokens[0])
+        .await;
+    let rows = found.body["rows"].as_array().expect("rows");
+    assert_eq!(rows.len(), 1, "{}", found.text);
+    assert_eq!(rows[0]["username"], "icpc_page_c");
+    assert_eq!(rows[0]["rank"], 2, "a search keeps the board's ranks");
 }
 
 /// The board ranks by the ICPC order through the API: solved, penalty, the

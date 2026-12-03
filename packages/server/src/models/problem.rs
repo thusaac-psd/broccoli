@@ -16,7 +16,7 @@ use super::shared::{
 };
 pub use broccoli_api_types::problem::{
     CreateProblemRequest, CreateTestCaseRequest, ProblemResponse, SampleTestCaseMeta,
-    TestCaseListItem, TestCaseResponse,
+    TestCaseListItem, TestCaseListResponse, TestCaseResponse,
 };
 
 #[derive(Deserialize, Default, PartialEq, utoipa::ToSchema)]
@@ -79,6 +79,19 @@ pub struct ProblemListResponse {
     pub pagination: Pagination,
 }
 
+/// A page of a problem's test cases, optionally only those whose label or
+/// description contains `search`.
+#[derive(Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct TestCaseListQuery {
+    #[param(example = 1)]
+    pub page: Option<u64>,
+    #[param(example = 20)]
+    pub per_page: Option<u64>,
+    #[param(example = "large")]
+    pub search: Option<String>,
+}
+
 #[derive(Deserialize, utoipa::IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct ProblemListQuery {
@@ -92,6 +105,16 @@ pub struct ProblemListQuery {
     pub sort_by: Option<String>,
     #[param(example = "desc")]
     pub sort_order: Option<String>,
+    /// Only public problems (`true`) or only hidden ones (`false`).
+    #[param(example = false)]
+    pub is_public: Option<bool>,
+}
+
+/// The problems a bulk action acts on.
+#[derive(Deserialize, utoipa::ToSchema)]
+pub struct BulkProblemsRequest {
+    #[schema(example = json!([5, 7, 9]))]
+    pub problem_ids: Vec<i32>,
 }
 
 #[derive(Deserialize, Default, PartialEq, utoipa::ToSchema)]

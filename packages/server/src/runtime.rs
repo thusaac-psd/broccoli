@@ -286,6 +286,7 @@ impl ServerRuntime {
                 metrics: Some(metrics.clone()),
                 redis_client: redis_client.clone(),
                 worker_slots: worker_slots.clone(),
+                stored_blobs: Default::default(),
                 plugin_config_cache: plugin_config_cache.clone(),
                 judging_sessions: judging_sessions.clone(),
             },
@@ -354,6 +355,16 @@ impl ServerRuntime {
         });
 
         crate::handlers::system::spawn_queue_depth_sampler(state.clone(), Duration::from_secs(5));
+        crate::memory_metrics::register(
+            &opentelemetry::global::meter_with_scope(
+                opentelemetry::InstrumentationScope::builder(
+                    app_config.observability.otlp.service_name.clone(),
+                )
+                .build(),
+            ),
+            state.shared_reads.clone(),
+            state.visibility_answers.clone(),
+        );
 
         {
             let detector_state = state.clone();

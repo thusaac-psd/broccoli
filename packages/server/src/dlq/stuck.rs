@@ -77,8 +77,9 @@ pub async fn detect_once(state: &AppState, config: &DlqConfig) -> anyhow::Result
 }
 
 /// Warns about queued work older than the threshold. Parked work (a plugin
-/// it needs has no enabled provider, see `Unit::runnable`) waits for its
-/// provider on purpose and is not counted.
+/// it needs has no enabled provider, see `Unit::runnable`) and held work (an
+/// administrator holds it, see `Unit::held`) wait on purpose and are not
+/// counted.
 async fn observe_old_queued_backlog(db: &DatabaseConnection) -> anyhow::Result<()> {
     for unit in [Unit::Judgement, Unit::CodeRun] {
         let txn = db.begin().await?;
@@ -92,9 +93,11 @@ async fn observe_old_queued_backlog(db: &DatabaseConnection) -> anyhow::Result<(
                         queued = crate::dispatcher::QUEUED_PREDICATE,
                     );
                     format!(
-                        "SELECT COUNT(*)::bigint AS n FROM {from} WHERE {old} AND {open}",
+                        "SELECT COUNT(*)::bigint AS n FROM {from} \
+                         WHERE {old} AND {open} AND NOT {held}",
                         from = unit.scan_from(),
                         open = unit.runnable(&old, &jit),
+                        held = unit.held(),
                     )
                 },
                 [(QUEUED_OBSERVABILITY_THRESHOLD_SECS as f64).into()],
