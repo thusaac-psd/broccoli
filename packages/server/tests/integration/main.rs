@@ -17,6 +17,7 @@ mod code_run;
 mod common;
 mod contest;
 mod contest_activity;
+mod contest_pause;
 mod database_metric;
 mod database_outage;
 mod device_flow;

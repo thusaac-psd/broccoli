@@ -8,6 +8,7 @@ pub mod code_run;
 pub mod code_run_result;
 pub mod contest;
 pub mod contest_archive;
+pub mod contest_pause;
 pub mod contest_problem;
 pub mod contest_user;
 pub mod dead_letter_message;

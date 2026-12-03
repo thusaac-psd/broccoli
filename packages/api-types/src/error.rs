@@ -169,6 +169,18 @@ host_codes! {
     InvalidCredentials = "INVALID_CREDENTIALS";
     PermissionDenied = "PERMISSION_DENIED";
     ContestNotRegistered = "CONTEST_NOT_REGISTERED";
+    /// The contest is paused: nobody submits or runs code until an
+    /// organizer resumes it.
+    ContestPaused = "CONTEST_PAUSED";
+    /// A pause was asked for while the contest is already paused.
+    ContestAlreadyPaused = "CONTEST_ALREADY_PAUSED";
+    /// A resume was asked for while the contest is not paused.
+    ContestNotPaused = "CONTEST_NOT_PAUSED";
+    /// A pause was asked for while the contest is not running.
+    ContestNotRunning = "CONTEST_NOT_RUNNING";
+    /// The contest's type does not follow the contest clock (its plugin did
+    /// not declare `follows_contest_clock`), so the contest cannot be paused.
+    ContestClockUnsupported = "CONTEST_CLOCK_UNSUPPORTED";
     NotFound = "NOT_FOUND", generic;
     /// The record exists, but the content the server keeps for it in
     /// storage (a file's bytes, a test case body) is missing there.

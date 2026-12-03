@@ -365,6 +365,7 @@ async fn standalone_submission_cannot_bypass_bracket_admission() {
                 submission_fn: "unused".into(),
                 code_run_fn: "unused".into(),
                 submission_admission: false,
+                follows_contest_clock: false,
             },
         );
     order_match_0(&fx).await;

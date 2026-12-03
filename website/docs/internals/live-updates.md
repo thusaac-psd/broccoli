@@ -19,7 +19,7 @@ A `LiveEvent` names a topic, the contest and an audience, and nothing else:
 | Topic | Published when | Audience |
 | --- | --- | --- |
 | `clarifications` | a question, reply, announcement, visibility toggle or resolve | the contest if the thread is public, else staff, its author and its recipient |
-| `contest` | the contest or its problem list is edited | the contest |
+| `contest` | the contest or its problem list is edited, or the contest is paused or resumed | the contest |
 | `submission` | a contest submission's result is in (`subject` is its id) | its author |
 | `<plugin_id>.<name>` | a plugin calls `live.publish` (the ICPC and IOI boards after every result, and the ICPC reveal) | as the plugin says |
 

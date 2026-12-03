@@ -8,6 +8,7 @@ import {
   LIVE_BOARD_POLL_MS,
   liveBoardPace,
   nextPhaseChange,
+  PAUSED_CONTEST_POLL_MS,
   PHASE_DUE_POLL_MS,
   PHASE_DUE_SPREAD_MS,
   RUNNING_CONTEST_POLL_MS,
@@ -18,6 +19,7 @@ import {
 const times = {
   start_time: '2026-01-02T00:00:00Z',
   end_time: '2026-01-02T05:00:00Z',
+  timeline: { ends_at: '2026-01-02T05:00:00Z', paused_since: null },
 };
 
 test('the phase changes next at the start, then at the end', () => {
@@ -38,6 +40,7 @@ const seat = (phaseOffsetMs: number): SeatPace => ({
   phaseOffsetMs,
   runningPollMs: 60_000,
   liveBoardPollMs: LIVE_BOARD_POLL_MS,
+  pausedPollMs: PAUSED_CONTEST_POLL_MS,
 });
 
 const start = Date.parse(times.start_time);
@@ -111,6 +114,7 @@ test('seats spread their asks about a running contest around the stated pace', (
       phaseOffsetMs: 0,
       runningPollMs: RUNNING_CONTEST_POLL_MS * 0.75,
       liveBoardPollMs: LIVE_BOARD_POLL_MS * 0.75,
+      pausedPollMs: PAUSED_CONTEST_POLL_MS * 0.75,
     },
   );
   assert.deepEqual(
@@ -119,6 +123,7 @@ test('seats spread their asks about a running contest around the stated pace', (
       phaseOffsetMs: PHASE_DUE_SPREAD_MS,
       runningPollMs: RUNNING_CONTEST_POLL_MS * 1.25,
       liveBoardPollMs: LIVE_BOARD_POLL_MS * 1.25,
+      pausedPollMs: PAUSED_CONTEST_POLL_MS * 1.25,
     },
   );
 });
@@ -127,7 +132,7 @@ test('a live board asks at its seat pace, and stops with its contest once it is 
   const ended = {
     phase: 'ended' as const,
     start_time: new Date(0).toISOString(),
-    end_time: new Date(1_000).toISOString(),
+    timeline: { ends_at: new Date(1_000).toISOString(), paused_since: null },
   };
   const slow = { ...seatPace(() => 1), phaseOffsetMs: 0 };
   assert.equal(
@@ -141,11 +146,44 @@ test('a live board asks at its seat pace, and stops with its contest once it is 
   assert.equal(liveBoardPace(ended, false, 10_000, slow), false);
 });
 
+test('a pause moves the end, and a paused contest has no end due', () => {
+  const resumed = {
+    ...times,
+    phase: 'running',
+    timeline: { ends_at: '2026-01-02T05:20:00Z', paused_since: null },
+  } as const;
+  assert.equal(nextPhaseChange(resumed), Date.parse('2026-01-02T05:20:00Z'));
+  const paused = {
+    ...resumed,
+    timeline: { ...resumed.timeline, paused_since: '2026-01-02T04:50:00Z' },
+  } as const;
+  assert.equal(nextPhaseChange(paused), null);
+  // Asked about at the paused pace, so a resume shows within seconds.
+  assert.equal(
+    contestPollPace(paused, Date.parse('2026-01-02T05:30:00Z'), seat(0)),
+    PAUSED_CONTEST_POLL_MS,
+  );
+  // A page that hears of the resume live keeps only the running safety net.
+  assert.equal(
+    contestPollPace(paused, Date.parse('2026-01-02T05:30:00Z'), seat(0), true),
+    60_000,
+  );
+  // Once resumed, back to the running pace and the moved end.
+  assert.equal(
+    contestPollPace(resumed, Date.parse('2026-01-02T04:00:00Z'), seat(0)),
+    60_000,
+  );
+});
+
 test('a board that hears of its changes live polls only as a safety net, yet still turns over with its contest', () => {
   const running = {
     phase: 'running' as const,
     start_time: new Date(0).toISOString(),
     end_time: new Date(10_000_000).toISOString(),
+    timeline: {
+      ends_at: new Date(10_000_000).toISOString(),
+      paused_since: null,
+    },
   };
   const slow = { ...seatPace(() => 1), phaseOffsetMs: 0 };
   assert.equal(

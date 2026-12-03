@@ -50,8 +50,6 @@ export interface Board {
   contest: {
     id: number;
     title: string;
-    start_time: number;
-    end_time: number;
     now: number;
   };
   settings: { enabled: boolean; hold_last_minutes: number };
