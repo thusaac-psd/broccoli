@@ -9,9 +9,21 @@ interface Props {
   data: DlqListResponse;
   onSelect: (id: number) => void;
   onPageChange: (page: number) => void;
+  /** The messages picked for a bulk action. */
+  picked: ReadonlySet<number>;
+  onTogglePicked: (id: number) => void;
+  /** Pick every message of the page, or none when all are picked. */
+  onTogglePage: () => void;
 }
 
-export function DlqMessageList({ data, onSelect, onPageChange }: Props) {
+export function DlqMessageList({
+  data,
+  onSelect,
+  onPageChange,
+  picked,
+  onTogglePicked,
+  onTogglePage,
+}: Props) {
   const { t } = useTranslation();
   const { data: messages, pagination } = data;
 
@@ -33,6 +45,15 @@ export function DlqMessageList({ data, onSelect, onPageChange }: Props) {
         <table className="w-full border-collapse text-sm">
           <thead>
             <tr className="border-b bg-muted/30 text-left text-xs uppercase tracking-wide text-muted-foreground">
+              <th className="w-10 p-3">
+                <input
+                  type="checkbox"
+                  aria-label={t('dlq.bulk.selectPage')}
+                  checked={messages.every((m) => picked.has(m.id))}
+                  onChange={onTogglePage}
+                  className="h-4 w-4 rounded border-muted"
+                />
+              </th>
               <th className="p-3 font-medium">{t('dlq.col.messageId')}</th>
               <th className="p-3 font-medium">{t('dlq.col.type')}</th>
               <th className="p-3 font-medium">{t('dlq.col.error')}</th>
@@ -45,7 +66,13 @@ export function DlqMessageList({ data, onSelect, onPageChange }: Props) {
           </thead>
           <tbody>
             {messages.map((m) => (
-              <DlqMessageRow key={m.id} message={m} onClick={onSelect} />
+              <DlqMessageRow
+                key={m.id}
+                message={m}
+                onClick={onSelect}
+                selected={picked.has(m.id)}
+                onToggle={onTogglePicked}
+              />
             ))}
           </tbody>
         </table>

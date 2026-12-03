@@ -569,12 +569,14 @@ impl Client {
         &self,
         contest_id: ContestId,
         content: &str,
+        problem_id: Option<ProblemId>,
     ) -> ClientResult<ClarificationResponse> {
         let body = CreateClarificationRequest {
             content: content.to_string(),
             clarification_type: "question".to_string(),
             recipient_id: None,
             is_public: None,
+            problem_id: problem_id.map(ProblemId::get),
         };
         let resp = self.post(
             &format!("/api/v1/contests/{}/clarifications", contest_id),

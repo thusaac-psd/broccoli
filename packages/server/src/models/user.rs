@@ -1,5 +1,63 @@
+use broccoli_api_types::shared::Pagination;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+
+/// A page of the user list, found by name or id and narrowed to a role.
+#[derive(Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct UserListQuery {
+    #[param(example = 1)]
+    pub page: Option<u64>,
+    #[param(example = 20)]
+    pub per_page: Option<u64>,
+    /// Matches a username or display name containing the text, or the user
+    /// of that id.
+    #[param(example = "alice")]
+    pub search: Option<String>,
+    /// Only users who hold this role.
+    #[param(example = "contestant")]
+    pub role: Option<String>,
+    /// Only users not taking part in this contest.
+    #[param(example = 3)]
+    pub not_in_contest: Option<i32>,
+    /// Only users with these usernames, comma-separated and matched in any
+    /// case: at most 100, as a page holds.
+    #[param(example = "alice,bob")]
+    pub usernames: Option<String>,
+    /// `created_at` (the default), `id`, `username` or `display_name`.
+    #[param(example = "username")]
+    pub sort_by: Option<String>,
+    #[param(example = "asc")]
+    pub sort_order: Option<String>,
+}
+
+#[derive(Serialize, utoipa::ToSchema)]
+pub struct UserListResponse {
+    pub data: Vec<UserResponse>,
+    pub pagination: Pagination,
+}
+
+/// The first users whose username or display name contains `search`, or of
+/// that id: the names a filter offers to pick from.
+#[derive(Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct UserLookupQuery {
+    #[param(example = "ali")]
+    pub search: Option<String>,
+    /// How many to answer: 20 by default, at most 100.
+    #[param(example = 20)]
+    pub per_page: Option<u64>,
+}
+
+/// A user as a picker names them.
+#[derive(Serialize, utoipa::ToSchema)]
+pub struct UserLookupItem {
+    #[schema(example = 1)]
+    pub id: i32,
+    #[schema(example = "alice")]
+    pub username: String,
+    pub display_name: String,
+}
 
 #[derive(Serialize, utoipa::ToSchema)]
 pub struct UserResponse {
@@ -42,6 +100,33 @@ pub struct UpdateUserRequest {
 pub struct RoleAssignmentRequest {
     #[schema(example = "admin")]
     pub role: String,
+}
+
+/// Users a bulk action acts on.
+#[derive(Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BulkUsersRequest {
+    #[schema(example = json!([4, 8]))]
+    pub user_ids: Vec<i32>,
+}
+
+/// Whether a bulk role change gives the role or takes it.
+#[derive(Clone, Copy, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum RoleChange {
+    Add,
+    Remove,
+}
+
+/// One role given to, or taken from, several users.
+#[derive(Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BulkRoleChangeRequest {
+    #[schema(example = json!([4, 8]))]
+    pub user_ids: Vec<i32>,
+    #[schema(example = "problem_setter")]
+    pub role: String,
+    pub action: RoleChange,
 }
 
 #[derive(Deserialize, utoipa::ToSchema)]
