@@ -98,6 +98,7 @@ fn test_print(
             banner: cfg.banner.clone(),
             problem_label: None,
             who: String::new(),
+            seat: String::new(),
             filename,
             when: chrono::Local::now().format("%m-%d %H:%M").to_string(),
             job_id: 0,

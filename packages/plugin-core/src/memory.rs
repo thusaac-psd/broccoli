@@ -1,27 +1,36 @@
 //! The memory budget for plugin instances.
 //!
 //! Plugin pools build instances on demand and keep them for reuse. Memory is
-//! bounded globally rather than per pool: when the process's resident set
-//! (`/proc/self/statm`) rises above the budget, idle instances are dropped
-//! least recently used first across every plugin, keeping a small warm set
-//! per plugin, until it is back under a low watermark, so one check does not
-//! evict an instance per return while the resident set hovers at the budget.
+//! bounded globally rather than per pool: when the linear memory of every
+//! live plugin instance together rises above the budget, idle instances are
+//! dropped least recently used first across every plugin, keeping a small
+//! warm set per plugin, until it is back under a low watermark, so one check
+//! does not evict an instance per return while the sum hovers at the budget.
 //! Dropping an instance unmaps its linear memory, which wasmtime never
 //! shrinks on its own.
 //!
+//! The budget counts plugin linear memory only, not the process's resident
+//! set: the native heap (request buffers, connections, live-update streams,
+//! caches) is not something dropping an instance can give back, so counting
+//! it would only make the pools drop and rebuild instances on every call
+//! once the native heap alone reached the budget. Each instance's memory is
+//! what its store's memory limiter has handed out
+//! ([`extism::Plugin::memory_bytes`]); an idle instance is read when the
+//! budget checks, a leased one counts what it held when it was leased.
+//!
 //! An instance that has moved a lot of data is dropped when it returns,
 //! warm or not ([`MemoryBudget::recycle_after`]): its allocator's high-water
-//! mark ratchets up with the data it handled, and extism does not expose an
-//! instance's memory size, so the data it moved stands in for its growth.
-//! Rebuilding costs an instantiation, not a compile: wasmtime caches the
-//! compiled module on disk.
+//! mark ratchets up with the data it handled, so the data it moved stands in
+//! for growth the budget would only see once it is idle. Rebuilding costs an
+//! instantiation, not a compile: wasmtime caches the compiled module on disk.
 //!
-//! The budget is a fraction of the memory this process may use, read from
-//! local files only: the cgroup v2 limit of the process's cgroup or the
-//! nearest parent that sets one, else the cgroup v1 hierarchical limit, else
-//! the machine's `MemTotal`. The last case is a shared box (the single-host
-//! compose runs the database, the queue and a worker beside the server), so
-//! it takes a smaller fraction.
+//! The automatic budget is a fraction of the memory this process may use,
+//! read from local files only: the cgroup v2 limit of the process's cgroup or
+//! the nearest parent that sets one, else the cgroup v1 hierarchical limit,
+//! else the machine's `MemTotal`. The fraction leaves the rest to the native
+//! heap. The last case is a shared box (the single-host compose runs the
+//! database, the queue and a worker beside the server), so it takes a
+//! smaller fraction.
 
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -34,17 +43,18 @@ use parking_lot::Mutex;
 /// plugin answers its next call without building an instance.
 pub const WARM_PER_PLUGIN: usize = 1;
 
-/// Share of a cgroup memory limit the plugin budget may fill.
-const CGROUP_FRACTION: (u64, u64) = (3, 4);
-/// Share of the machine's memory the plugin budget may fill when no cgroup
+/// Share of a cgroup memory limit plugin instances may fill; the other half
+/// is the native heap's.
+const CGROUP_FRACTION: (u64, u64) = (1, 2);
+/// Share of the machine's memory plugin instances may fill when no cgroup
 /// limits this process.
-const HOST_FRACTION: (u64, u64) = (1, 4);
+const HOST_FRACTION: (u64, u64) = (1, 8);
 /// Ceiling on one instance's linear memory, whatever the budget: a runaway
 /// trap, far above a legitimate working set.
 const INSTANCE_MEMORY_CEILING: u64 = 1536 << 20;
-/// Least time between two resident-set checks.
+/// Least time between two budget checks.
 const CHECK_INTERVAL_MS: u64 = 50;
-/// Trimming stops once the resident set is back under this share of the
+/// Trimming stops once plugin memory is back under this share of the
 /// budget.
 const LOW_WATERMARK: (u64, u64) = (9, 10);
 /// Calls an instance serves before it may be recycled, so recycling never
@@ -58,14 +68,12 @@ pub(crate) trait Trimmable: Send + Sync {
     fn oldest_spare(&self) -> Option<u64>;
     /// Drop that instance. Returns whether one was dropped.
     fn drop_oldest_spare(&self) -> bool;
+    /// Linear memory of the pool's live instances, leased and idle.
+    fn memory_bytes(&self) -> u64;
 }
-
-/// Where the resident set size comes from. Tests swap in a fake.
-pub type RssSource = Box<dyn Fn() -> u64 + Send + Sync>;
 
 pub struct MemoryBudget {
     limit: u64,
-    rss: RssSource,
     pools: Mutex<Vec<Weak<dyn Trimmable>>>,
     /// Logical clock for idle stamps, so recency compares across pools.
     clock: AtomicU64,
@@ -74,10 +82,9 @@ pub struct MemoryBudget {
 }
 
 impl MemoryBudget {
-    pub fn new(limit: u64, rss: RssSource) -> Arc<Self> {
+    pub fn new(limit: u64) -> Arc<Self> {
         Arc::new(Self {
             limit,
-            rss,
             pools: Mutex::new(Vec::new()),
             clock: AtomicU64::new(0),
             last_check_ms: AtomicU64::new(0),
@@ -85,11 +92,20 @@ impl MemoryBudget {
         })
     }
 
-    /// `configured` bytes, or the automatic budget, read against this
-    /// process's resident set.
+    /// `configured` bytes, or the automatic budget.
     pub fn for_this_host(configured: Option<u64>) -> Arc<Self> {
-        let limit = configured.unwrap_or_else(|| automatic_budget(Path::new("/")));
-        Self::new(limit, Box::new(resident_set_bytes))
+        Self::new(configured.unwrap_or_else(|| automatic_budget(Path::new("/"))))
+    }
+
+    /// Linear memory of every live instance of every pool.
+    pub fn memory_bytes(&self) -> u64 {
+        self.live_pools().iter().map(|p| p.memory_bytes()).sum()
+    }
+
+    fn live_pools(&self) -> Vec<Arc<dyn Trimmable>> {
+        let mut pools = self.pools.lock();
+        pools.retain(|p| p.strong_count() > 0);
+        pools.iter().filter_map(Weak::upgrade).collect()
     }
 
     /// Bytes of call input and output an instance may move before it is
@@ -114,8 +130,8 @@ impl MemoryBudget {
         self.clock.fetch_add(1, Ordering::Relaxed)
     }
 
-    /// Called whenever an instance goes idle. Checks the resident set at
-    /// most every [`CHECK_INTERVAL_MS`] and trims while it is over budget.
+    /// Called whenever an instance goes idle. Checks plugin memory at most
+    /// every [`CHECK_INTERVAL_MS`] and trims while it is over budget.
     pub(crate) fn after_return(&self) {
         let now = self.started.elapsed().as_millis() as u64;
         let last = self.last_check_ms.load(Ordering::Relaxed);
@@ -130,21 +146,20 @@ impl MemoryBudget {
         self.trim();
     }
 
-    /// Once the resident set is over the budget, drop idle instances,
-    /// globally least recently used first, until it is under the low
-    /// watermark or only warm sets are left. Returns how many were dropped.
+    /// Once plugin memory is over the budget, drop idle instances, globally
+    /// least recently used first, until it is under the low watermark or
+    /// only warm sets are left. Returns how many were dropped.
     pub fn trim(&self) -> usize {
-        if (self.rss)() <= self.limit {
+        if self.memory_bytes() <= self.limit {
             return 0;
         }
         let low = self.limit / LOW_WATERMARK.1 * LOW_WATERMARK.0;
         let mut dropped = 0;
-        while (self.rss)() > low {
-            let pools: Vec<Arc<dyn Trimmable>> = {
-                let mut pools = self.pools.lock();
-                pools.retain(|p| p.strong_count() > 0);
-                pools.iter().filter_map(Weak::upgrade).collect()
-            };
+        loop {
+            let pools = self.live_pools();
+            if pools.iter().map(|p| p.memory_bytes()).sum::<u64>() <= low {
+                break;
+            }
             let Some(oldest) = pools
                 .iter()
                 .filter_map(|p| p.oldest_spare().map(|stamp| (stamp, p)))
@@ -160,23 +175,28 @@ impl MemoryBudget {
     }
 }
 
-/// Resident set of this process, from `/proc/self/statm`. 0 when unreadable,
-/// which never trims.
+/// Resident set of this process, from `VmRSS` in `/proc/self/status`, which
+/// the kernel gives in KiB whatever the page size, for reporting beside
+/// plugin memory. 0 when unreadable.
 pub fn resident_set_bytes() -> u64 {
-    let Ok(statm) = std::fs::read_to_string("/proc/self/statm") else {
-        return 0;
-    };
-    let pages: u64 = statm
-        .split_whitespace()
-        .nth(1)
-        .and_then(|p| p.parse().ok())
-        .unwrap_or(0);
-    pages * PAGE_SIZE
+    std::fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|status| vm_rss_bytes(&status))
+        .unwrap_or(0)
 }
 
-/// statm counts base pages, 4 KiB on the x86-64 and aarch64 targets Broccoli
-/// ships for.
-const PAGE_SIZE: u64 = 4096;
+/// The `VmRSS` line of a `/proc/<pid>/status`, in bytes.
+fn vm_rss_bytes(status: &str) -> Option<u64> {
+    let kib: u64 = status
+        .lines()
+        .find_map(|l| l.strip_prefix("VmRSS:"))?
+        .trim()
+        .trim_end_matches("kB")
+        .trim()
+        .parse()
+        .ok()?;
+    Some(kib * 1024)
+}
 
 /// The automatic budget for a filesystem rooted at `root` (`/` outside
 /// tests).
@@ -255,7 +275,6 @@ fn mem_total(root: &Path) -> Option<u64> {
 mod tests {
     use super::*;
     use std::fs;
-    use std::sync::atomic::AtomicUsize;
 
     fn write(root: &Path, path: &str, content: &str) {
         let path = root.join(path);
@@ -274,7 +293,7 @@ mod tests {
             "sys/fs/cgroup/system.slice/server/memory.max",
             &format!("{}\n", 8 * GIB),
         );
-        assert_eq!(automatic_budget(root.path()), 6 * GIB);
+        assert_eq!(automatic_budget(root.path()), 4 * GIB);
     }
 
     #[test]
@@ -287,7 +306,7 @@ mod tests {
             "sys/fs/cgroup/pod/memory.max",
             &format!("{}\n", 4 * GIB),
         );
-        assert_eq!(automatic_budget(root.path()), 3 * GIB);
+        assert_eq!(automatic_budget(root.path()), 2 * GIB);
     }
 
     #[test]
@@ -309,7 +328,7 @@ mod tests {
             "sys/fs/cgroup/memory/system.slice/server/memory.stat",
             &format!("cache 0\nhierarchical_memory_limit {}\n", 2 * GIB),
         );
-        assert_eq!(automatic_budget(root.path()), 3 * GIB / 2);
+        assert_eq!(automatic_budget(root.path()), GIB);
     }
 
     #[test]
@@ -321,7 +340,7 @@ mod tests {
             "sys/fs/cgroup/memory/memory.stat",
             &format!("cache 0\nhierarchical_memory_limit {}\n", 2 * GIB),
         );
-        assert_eq!(automatic_budget(root.path()), 3 * GIB / 2);
+        assert_eq!(automatic_budget(root.path()), GIB);
     }
 
     #[test]
@@ -334,7 +353,7 @@ mod tests {
             "proc/meminfo",
             "MemTotal:       16777216 kB\nMemFree: 1 kB\n",
         );
-        assert_eq!(automatic_budget(root.path()), 4 * GIB);
+        assert_eq!(automatic_budget(root.path()), 2 * GIB);
     }
 
     #[test]
@@ -342,11 +361,27 @@ mod tests {
         assert!(resident_set_bytes() > 0);
     }
 
-    /// A pool stand-in: `spare` idle instances stamped in order.
+    #[test]
+    fn the_resident_set_is_read_in_kib_whatever_the_page_size() {
+        let status = "Name:\tserver\nVmHWM:\t  9000 kB\nVmRSS:\t  8192 kB\nRssAnon:\t 100 kB\n";
+        assert_eq!(vm_rss_bytes(status), Some(8192 * 1024));
+        assert_eq!(vm_rss_bytes("Name:\tserver\n"), None);
+    }
+
+    /// A pool stand-in: idle instances stamped in order, each holding
+    /// `per_instance` bytes, beside `leased` bytes of leased instances.
     struct FakePool {
         stamps: Mutex<Vec<u64>>,
-        rss: Arc<AtomicUsize>,
-        per_instance: usize,
+        per_instance: u64,
+        leased: AtomicU64,
+    }
+
+    fn fake(stamps: Vec<u64>, per_instance: u64, leased: u64) -> Arc<FakePool> {
+        Arc::new(FakePool {
+            stamps: Mutex::new(stamps),
+            per_instance,
+            leased: AtomicU64::new(leased),
+        })
     }
 
     impl Trimmable for FakePool {
@@ -360,92 +395,67 @@ mod tests {
                 return false;
             }
             stamps.remove(0);
-            self.rss.fetch_sub(self.per_instance, Ordering::SeqCst);
             true
         }
+        fn memory_bytes(&self) -> u64 {
+            self.stamps.lock().len() as u64 * self.per_instance + self.leased.load(Ordering::SeqCst)
+        }
+    }
+
+    fn register(budget: &MemoryBudget, pool: &Arc<FakePool>) {
+        let pool: Arc<dyn Trimmable> = pool.clone();
+        budget.register(Arc::downgrade(&pool));
     }
 
     #[test]
     fn trimming_drops_the_oldest_idle_instances_across_plugins_down_to_warm_sets() {
-        let rss = Arc::new(AtomicUsize::new(1000));
-        let budget = MemoryBudget::new(700, {
-            let rss = rss.clone();
-            Box::new(move || rss.load(Ordering::SeqCst) as u64)
-        });
-        let a: Arc<dyn Trimmable> = Arc::new(FakePool {
-            stamps: Mutex::new(vec![0, 2, 4]),
-            rss: rss.clone(),
-            per_instance: 100,
-        });
-        let b: Arc<dyn Trimmable> = Arc::new(FakePool {
-            stamps: Mutex::new(vec![1, 3, 5]),
-            rss: rss.clone(),
-            per_instance: 100,
-        });
-        budget.register(Arc::downgrade(&a));
-        budget.register(Arc::downgrade(&b));
+        let budget = MemoryBudget::new(700);
+        let a = fake(vec![0, 2, 4], 100, 200);
+        let b = fake(vec![1, 3, 5], 100, 200);
+        register(&budget, &a);
+        register(&budget, &b);
         // Over 700, so trim down to the low watermark of 630:
         // 1000 -> 900 (a:0) -> 800 (b:1) -> 700 (a:2) -> 600 (b:3).
         assert_eq!(budget.trim(), 4);
         assert_eq!(a.oldest_spare(), None);
         assert_eq!(b.oldest_spare(), None);
-        assert_eq!(rss.load(Ordering::SeqCst), 600);
+        assert_eq!(budget.memory_bytes(), 600);
     }
 
     #[test]
     fn warm_sets_survive_any_pressure() {
-        let rss = Arc::new(AtomicUsize::new(1_000_000));
-        let budget = MemoryBudget::new(1, {
-            let rss = rss.clone();
-            Box::new(move || rss.load(Ordering::SeqCst) as u64)
-        });
-        let a: Arc<dyn Trimmable> = Arc::new(FakePool {
-            stamps: Mutex::new(vec![0, 1]),
-            rss: rss.clone(),
-            per_instance: 1,
-        });
-        budget.register(Arc::downgrade(&a));
+        let budget = MemoryBudget::new(1);
+        let a = fake(vec![0, 1], 1, 1_000_000);
+        register(&budget, &a);
         assert_eq!(budget.trim(), 1);
         assert_eq!(budget.trim(), 0);
     }
 
     #[test]
     fn a_dropped_pool_is_forgotten() {
-        let budget = MemoryBudget::new(0, Box::new(|| 1));
-        let a: Arc<dyn Trimmable> = Arc::new(FakePool {
-            stamps: Mutex::new(vec![0, 1]),
-            rss: Arc::new(AtomicUsize::new(0)),
-            per_instance: 0,
-        });
-        budget.register(Arc::downgrade(&a));
+        let budget = MemoryBudget::new(0);
+        let a = fake(vec![0, 1], 1, 0);
+        register(&budget, &a);
         drop(a);
         assert_eq!(budget.trim(), 0);
-        assert!(budget.pools.lock().iter().all(|p| p.strong_count() == 0));
+        assert!(budget.pools.lock().is_empty());
     }
 
     #[test]
     fn under_the_budget_nothing_is_trimmed_even_above_the_low_watermark() {
-        let rss = Arc::new(AtomicUsize::new(950));
-        let budget = MemoryBudget::new(1000, {
-            let rss = rss.clone();
-            Box::new(move || rss.load(Ordering::SeqCst) as u64)
-        });
-        let a: Arc<dyn Trimmable> = Arc::new(FakePool {
-            stamps: Mutex::new(vec![0, 1, 2]),
-            rss: rss.clone(),
-            per_instance: 100,
-        });
-        budget.register(Arc::downgrade(&a));
+        let budget = MemoryBudget::new(1000);
+        let a = fake(vec![0, 1, 2], 100, 650);
+        register(&budget, &a);
         assert_eq!(budget.trim(), 0);
-        rss.store(1050, Ordering::SeqCst);
+        a.leased.store(750, Ordering::SeqCst);
         // Over the budget: down to 900, the low watermark, in two drops.
         assert_eq!(budget.trim(), 2);
-        assert_eq!(rss.load(Ordering::SeqCst), 850);
+        assert_eq!(budget.memory_bytes(), 850);
     }
 
     #[test]
     fn the_recycle_threshold_follows_the_budget_within_bounds() {
-        let budget = |limit| MemoryBudget::new(limit, Box::new(|| 0)).recycle_after();
+        let budget = |limit| MemoryBudget::new(limit).recycle_after();
         assert_eq!(budget(4 << 30), 64 << 20);
         assert_eq!(budget(64 << 20), 32 << 20);
         assert_eq!(budget(1 << 40), 512 << 20);

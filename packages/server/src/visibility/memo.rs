@@ -231,13 +231,13 @@ impl PluginAnswers {
         }
     }
 
-    #[cfg(test)]
-    fn len(&self) -> usize {
+    /// How many answers are kept.
+    pub(crate) fn len(&self) -> usize {
         self.kept().answers.len()
     }
 
-    #[cfg(test)]
-    fn bytes(&self) -> usize {
+    /// The bytes the kept answers weigh: keys, decisions and masked paths.
+    pub(crate) fn bytes(&self) -> usize {
         self.kept().bytes
     }
 }

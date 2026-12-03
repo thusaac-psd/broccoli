@@ -343,7 +343,7 @@ impl Harness {
             cache_dir: dir.path().join(".cache"),
             ..config
         };
-        let executor = Executor::new(capacity, MemoryBudget::new(u64::MAX, Box::new(|| 0)));
+        let executor = Executor::new(capacity, MemoryBudget::new(u64::MAX));
         let manager = Arc::new_cyclic(|weak: &Weak<TestManager>| {
             let mut host_functions = HostFunctionRegistry::new();
             let ctx: Ctx = (fixture.clone(), weak.clone());

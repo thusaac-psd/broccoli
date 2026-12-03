@@ -123,8 +123,18 @@ export const IMPORT_MAX_USERS = 10_000;
  */
 export const IMPORT_BATCH_SIZE = 500;
 
-/** The columns a CSV roster may name in its header. */
+/** The columns a CSV roster of new accounts may name in its header. */
 const CSV_COLUMNS = ['username', 'display_name', 'password'] as const;
+
+/**
+ * The columns a CSV roster enrolled in a contest may name: an account's, and
+ * where the contestant sits. The user import refuses the seat columns, since
+ * a seat belongs to a contest, not to an account.
+ */
+const ENROLL_COLUMNS = [...CSV_COLUMNS, 'room', 'seat'] as const;
+
+/** The columns of a seat plan without a header, in order. */
+const SEAT_PLAN_COLUMNS = ['username', 'room', 'seat'] as const;
 
 /**
  * The records of RFC 4180 CSV `text`: fields split on commas, a quoted field
@@ -166,22 +176,25 @@ function csvRecords(text: string): string[][] {
 /**
  * A CSV roster's columns and data records, each with its spreadsheet row
  * number. A first row whose first field is `username` is a header naming the
- * columns, in any order and case, from `username`, `display_name` and
- * `password`; without one the columns are those three in that order.
+ * columns, in any order and case, from `allowed` (by default `username`,
+ * `display_name` and `password`); without one the columns are `defaults` in
+ * that order.
  */
-function csvRoster(text: string): {
+function csvRoster(
+  text: string,
+  allowed: readonly string[] = CSV_COLUMNS,
+  defaults: readonly string[] = CSV_COLUMNS,
+): {
   columns: readonly string[];
   rows: { row: number; fields: string[] }[];
 } {
   const records = csvRecords(text);
-  let columns: readonly string[] = CSV_COLUMNS;
+  let columns: readonly string[] = defaults;
   let first = 1;
   if (records[0]?.[0]?.trim().toLowerCase() === 'username') {
     columns = records.shift()!.map((name) => name.trim().toLowerCase());
     first = 2;
-    if (
-      columns.some((name) => !(CSV_COLUMNS as readonly string[]).includes(name))
-    ) {
+    if (columns.some((name) => !allowed.includes(name))) {
       throw new BulkUsersError('users.create.csvUnknownColumn');
     }
   }
@@ -233,10 +246,16 @@ export function importBatches<T>(users: readonly T[]): T[][] {
   return batches;
 }
 
-/** A roster row to enrol: its spreadsheet row number and username. */
+/**
+ * A roster row to enrol: its spreadsheet row number and username, and, when
+ * the roster has seat columns, where the contestant sits (blank as null).
+ */
 export interface RosterEntry {
   row: number;
   username: string;
+  /** Blank as null; left out (undefined) when the roster has no such column. */
+  room?: string | null;
+  seat?: string | null;
 }
 
 /** A roster row left out of an enrolment, and why. */
@@ -248,18 +267,37 @@ export interface SkippedRosterRow extends RosterEntry {
 export interface EnrollmentRoster {
   entries: RosterEntry[];
   skipped: SkippedRosterRow[];
+  /** Whether the roster names a `room` or `seat` column. */
+  hasSeats: boolean;
 }
 
 /**
  * The usernames of a CSV roster, the one the user import reads, to enrol
- * in a contest. Only the `username` column is read: display names and
- * passwords belong to the accounts, which already exist. A row whose
- * username no account can have, or that repeats an earlier row's, is
- * skipped and named rather than refusing the roster. At most
- * `IMPORT_MAX_USERS` rows.
+ * in a contest, with the `room` and `seat` columns it may add. Display names
+ * and passwords are not read: they belong to the accounts, which already
+ * exist. A row whose username no account can have, or that repeats an
+ * earlier row's, is skipped and named rather than refusing the roster. At
+ * most `IMPORT_MAX_USERS` rows.
  */
 export function parseEnrollmentRoster(text: string): EnrollmentRoster {
-  const { columns, rows } = csvRoster(text);
+  return readRoster(text, CSV_COLUMNS);
+}
+
+/**
+ * A seat plan: the contestants of a contest, by username, and the room and
+ * seat of each. Without a header its columns are `username`, `room`,
+ * `seat`; with one, any roster column may come too and only these three are
+ * read. Rows are skipped as `parseEnrollmentRoster` skips them.
+ */
+export function parseSeatPlan(text: string): EnrollmentRoster {
+  return readRoster(text, SEAT_PLAN_COLUMNS);
+}
+
+function readRoster(
+  text: string,
+  defaults: readonly string[],
+): EnrollmentRoster {
+  const { columns, rows } = csvRoster(text, ENROLL_COLUMNS, defaults);
   if (rows.length > IMPORT_MAX_USERS) {
     throw new BulkUsersError('users.create.tooMany');
   }
@@ -267,6 +305,11 @@ export function parseEnrollmentRoster(text: string): EnrollmentRoster {
     throw new BulkUsersError('admin.bulkParticipantsEmpty');
   }
   const column = columns.indexOf('username');
+  const roomColumn = columns.indexOf('room');
+  const seatColumn = columns.indexOf('seat');
+  const hasSeats = roomColumn >= 0 || seatColumn >= 0;
+  const cell = (fields: string[], index: number) =>
+    (fields[index] ?? '').trim() || null;
   const entries: RosterEntry[] = [];
   const skipped: SkippedRosterRow[] = [];
   const seen = new Set<string>();
@@ -279,10 +322,43 @@ export function parseEnrollmentRoster(text: string): EnrollmentRoster {
       skipped.push({ row, username, reason: 'duplicate' });
     } else {
       seen.add(key);
-      entries.push({ row, username });
+      entries.push(
+        hasSeats
+          ? {
+              row,
+              username,
+              ...(roomColumn >= 0 && { room: cell(fields, roomColumn) }),
+              ...(seatColumn >= 0 && { seat: cell(fields, seatColumn) }),
+            }
+          : { row, username },
+      );
     }
   }
-  return { entries, skipped };
+  return { entries, skipped, hasSeats };
+}
+
+/**
+ * The seats to send for `entries`: a room or seat the roster has no column
+ * for keeps what the contestant has in `current` (none for one not yet
+ * enrolled), so a plan of only seats leaves the rooms alone.
+ */
+export function seatsToAssign(
+  entries: readonly RosterEntry[],
+  current: readonly {
+    username: string;
+    room?: string | null;
+    seat?: string | null;
+  }[],
+): { username: string; room: string | null; seat: string | null }[] {
+  const now = new Map(current.map((p) => [p.username.toLowerCase(), p]));
+  return entries.map((entry) => {
+    const had = now.get(entry.username.toLowerCase());
+    return {
+      username: entry.username,
+      room: entry.room === undefined ? (had?.room ?? null) : entry.room,
+      seat: entry.seat === undefined ? (had?.seat ?? null) : entry.seat,
+    };
+  });
 }
 
 /**
