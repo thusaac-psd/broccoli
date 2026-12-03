@@ -398,7 +398,7 @@ test('the home page keeps its contest page in the URL and searches titles on the
   ).toBeVisible();
 
   await page
-    .getByRole('searchbox', { name: 'Search contests...' })
+    .getByRole('searchbox', { name: 'Search by title or ID' })
     .fill('round 130');
   await expect(
     page.getByText('Weekly Round 130', { exact: true }),
@@ -409,7 +409,7 @@ test('the home page keeps its contest page in the URL and searches titles on the
   expect(searched).toContain('round 130');
 
   await page
-    .getByRole('searchbox', { name: 'Search contests...' })
+    .getByRole('searchbox', { name: 'Search by title or ID' })
     .fill('no such round');
   await expect(page.getByText('No results found.')).toBeVisible();
 });
