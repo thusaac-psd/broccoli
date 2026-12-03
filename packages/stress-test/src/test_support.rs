@@ -16,6 +16,7 @@ use crate::events::Event;
 pub fn login_body(token: &str) -> Value {
     json!({
         "token": token,
+        "expires_in": 300,
         "id": 1,
         "username": "admin",
         "display_name": "admin",

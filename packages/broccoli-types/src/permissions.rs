@@ -43,8 +43,17 @@ permissions! {
     CONTEST_CREATE => "contest:create",
     /// Manage a contest: settings, participants, clarifications, freeze, etc.
     CONTEST_MANAGE => "contest:manage",
+    /// Work a contest's onsite queues (handing out what contestants earn or
+    /// ask for at their desks) without managing the contest. It shows its
+    /// holder who solved what, so it is for trusted volunteers, but it is not
+    /// a staff permission: it shows no submission.
+    CONTEST_ASSIST => "contest:assist",
     /// Delete contests.
     CONTEST_DELETE => "contest:delete",
+    /// Review contestants' activity for appeals and integrity reports: their
+    /// sign-ins, network addresses, devices and what they sent, and the
+    /// leads (shared addresses, two places at once) drawn from them.
+    CONTEST_REVIEW_ACTIVITY => "contest:review_activity",
     /// Manage users.
     USER_MANAGE => "user:manage",
     /// Manage roles and their permission grants.

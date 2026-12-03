@@ -805,6 +805,8 @@ mod judgement_history_tests {
             system_error_retries: 0,
             created_at: at(),
             judged_at: None,
+            client_addr: None,
+            session_id: None,
         }
     }
 

@@ -16,7 +16,7 @@ import {
   submissionViewKeys,
   useSubmissionVisibilityChange,
 } from '@broccoli/web-sdk/submission';
-import { sleep } from '@broccoli/web-sdk/utils';
+import { pollSleep } from '@broccoli/web-sdk/utils';
 import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { toast } from 'sonner';
@@ -141,7 +141,7 @@ export function useSubmissions({
       };
       void pollEntry(entryId, target.pace, poller.signal, {
         fetch: fetchOnce,
-        sleep,
+        sleep: pollSleep,
         dispatch,
         isSignedOut: () => session.getState().status === 'signedOut',
       });

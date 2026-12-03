@@ -76,6 +76,10 @@ pub struct ContestListQuery {
     pub sort_by: Option<String>,
     #[param(example = "asc")]
     pub sort_order: Option<String>,
+    /// Only contests in this phase now: `unactivated`, `upcoming`,
+    /// `running`, `ended` or `deactivated`.
+    #[param(example = "running")]
+    pub phase: Option<String>,
 }
 
 #[derive(Serialize, utoipa::ToSchema)]
@@ -90,6 +94,113 @@ pub struct ContestParticipantResponse {
     pub is_deleted: bool,
     #[schema(example = "2025-09-30T12:00:00Z")]
     pub registered_at: DateTime<Utc>,
+    /// The room the contestant sits in. Shown only to contest managers.
+    #[schema(example = "Hall B")]
+    pub room: Option<String>,
+    /// The contestant's seat. Shown only to contest managers.
+    #[schema(example = "B12")]
+    pub seat: Option<String>,
+}
+
+/// The longest room or seat name a participant may be given.
+pub const SEAT_FIELD_MAX_CHARS: usize = 64;
+
+/// The most participants one seat plan names: a whole roster.
+pub const SEAT_PLAN_MAX: usize = BULK_ENROLL_USERNAMES_MAX;
+
+/// Where one contestant sits. A blank field clears it.
+#[derive(Deserialize, utoipa::ToSchema)]
+pub struct SetParticipantSeatRequest {
+    #[schema(example = "Hall B")]
+    pub room: Option<String>,
+    #[schema(example = "B12")]
+    pub seat: Option<String>,
+}
+
+/// One row of a seat plan: an enrolled contestant, by username, and where
+/// they sit. A blank field clears it.
+#[derive(Deserialize, utoipa::ToSchema)]
+pub struct SeatAssignment {
+    #[schema(example = "team042")]
+    pub username: String,
+    #[schema(example = "Hall B")]
+    pub room: Option<String>,
+    #[schema(example = "B12")]
+    pub seat: Option<String>,
+}
+
+#[derive(Deserialize, utoipa::ToSchema)]
+pub struct AssignSeatsRequest {
+    pub seats: Vec<SeatAssignment>,
+}
+
+#[derive(Serialize, utoipa::ToSchema)]
+pub struct AssignSeatsResponse {
+    /// How many enrolled contestants the plan seated.
+    #[schema(example = 118)]
+    pub updated: usize,
+    /// Usernames the plan names that are not enrolled in the contest, in
+    /// request order.
+    #[schema(example = json!(["team999"]))]
+    pub not_enrolled: Vec<String>,
+}
+
+/// A room or seat as stored: trimmed, and `None` when blank.
+pub fn normalize_seat_field(value: Option<&str>, field: &str) -> Result<Option<String>, AppError> {
+    let Some(trimmed) = value.map(str::trim).filter(|v| !v.is_empty()) else {
+        return Ok(None);
+    };
+    if trimmed.chars().count() > SEAT_FIELD_MAX_CHARS {
+        return Err(AppError::Validation(format!(
+            "'{field}' must be at most {SEAT_FIELD_MAX_CHARS} characters"
+        )));
+    }
+    if trimmed.chars().any(char::is_control) {
+        return Err(AppError::Validation(format!(
+            "'{field}' must not contain control characters"
+        )));
+    }
+    Ok(Some(trimmed.to_string()))
+}
+
+/// One seat plan row as stored: the username trimmed, room and seat
+/// normalized by [`normalize_seat_field`].
+pub struct SeatRow {
+    pub username: String,
+    pub room: Option<String>,
+    pub seat: Option<String>,
+}
+
+/// A seat plan's rows, normalized, each username once.
+pub fn validate_assign_seats(req: &AssignSeatsRequest) -> Result<Vec<SeatRow>, AppError> {
+    if req.seats.is_empty() {
+        return Err(AppError::Validation("'seats' must not be empty".into()));
+    }
+    if req.seats.len() > SEAT_PLAN_MAX {
+        return Err(AppError::Validation(format!(
+            "At most {SEAT_PLAN_MAX} seats per request"
+        )));
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut rows = Vec::with_capacity(req.seats.len());
+    for entry in &req.seats {
+        let key = crate::entity::user::username_key(&entry.username);
+        if key.is_empty() {
+            return Err(AppError::Validation("Username must not be empty".into()));
+        }
+        if !seen.insert(key) {
+            return Err(AppError::Validation(format!(
+                "Duplicate username: '{}'",
+                entry.username.trim()
+            )));
+        }
+        rows.push(SeatRow {
+            username: entry.username.trim().to_string(),
+            room: normalize_seat_field(entry.room.as_deref(), "room")?,
+            seat: normalize_seat_field(entry.seat.as_deref(), "seat")?,
+        });
+    }
+    Ok(rows)
 }
 
 /// The `contest` columns a [`ContestListItem`] carries. `DerivePartialModel`
@@ -299,6 +410,20 @@ pub fn validate_reorder_contest_problems(
 pub struct BulkDeleteContestProblemsRequest {
     #[schema(example = json!([5, 7, 9]))]
     pub problem_ids: Vec<i32>,
+}
+
+/// The problems to add to a contest, in the order to add them.
+#[derive(Deserialize, utoipa::ToSchema)]
+pub struct BulkAddContestProblemsRequest {
+    #[schema(example = json!([5, 7, 9]))]
+    pub problem_ids: Vec<i32>,
+}
+
+/// The contests a bulk action acts on.
+#[derive(Deserialize, utoipa::ToSchema)]
+pub struct BulkContestsRequest {
+    #[schema(example = json!([3, 4]))]
+    pub contest_ids: Vec<i32>,
 }
 
 #[derive(Serialize, utoipa::ToSchema)]

@@ -25,6 +25,8 @@ export async function fetchSubmissions(
     q?: string | null;
     language?: string | null;
     status?: SubmissionStatus | null;
+    problemId?: number | null;
+    userId?: number | null;
   },
 ): Promise<SubmissionListPage> {
   const { data, error } = await apiClient.GET('/submissions', {
@@ -37,6 +39,8 @@ export async function fetchSubmissions(
         ...(params.q ? { q: params.q } : {}),
         ...(params.language ? { language: params.language } : {}),
         ...(params.status ? { status: params.status } : {}),
+        ...(params.problemId ? { problem_id: params.problemId } : {}),
+        ...(params.userId ? { user_id: params.userId } : {}),
       },
     },
   });

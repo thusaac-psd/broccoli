@@ -217,6 +217,7 @@ pub(crate) fn handle_task_config(
                         "scoring_method": s.scoring_method,
                         "max_score": s.max_score,
                         "test_cases": shown_members(s, &test_cases_list, staff),
+                        "depends_on": s.depends_on,
                     })
                 })
                 .collect::<Vec<_>>(),
@@ -229,6 +230,7 @@ pub(crate) fn handle_task_config(
                         "name": s.name,
                         "scoring_method": s.scoring_method,
                         "max_score": s.max_score,
+                        "depends_on": s.depends_on,
                     })
                 })
                 .collect::<Vec<_>>(),
@@ -439,6 +441,10 @@ fn load_usable_submissions(
 
 /// The contest's participants in registration order, or only `only_user`
 /// when it is one of them.
+///
+/// The same query is in `plugins/icpc/src/lib.rs` (`load_participants`) and
+/// inline in `plugins/codelink-qualifier/src/api.rs` (`handle_standings`);
+/// `docs/plans/dedup-backlog.md` says when to extract it.
 #[cfg(target_arch = "wasm32")]
 fn load_participants(
     host: &Host,

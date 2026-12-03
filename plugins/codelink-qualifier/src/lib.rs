@@ -1,6 +1,7 @@
 pub mod api;
 pub mod config;
 pub mod judge;
+pub mod refusal;
 pub mod standings;
 
 #[cfg(target_arch = "wasm32")]
