@@ -253,6 +253,7 @@ pub async fn export(
                     "folder": c.dir,
                     "start_time": c.row.get("start_time"),
                     "end_time": c.row.get("end_time"),
+                    "ends_at": c.row.get("ends_at"),
                 })
             })
             .collect(),
@@ -276,10 +277,13 @@ pub async fn export(
 }
 
 async fn contests(tx: &mut Transaction<'_, Postgres>, ids: &[i32]) -> anyhow::Result<Vec<Contest>> {
-    let rows: Vec<String> = sqlx::query_scalar(
-        "SELECT row_to_json(c)::text FROM contest c WHERE id = ANY($1) \
-         ORDER BY array_position($1, c.id)",
-    )
+    let rows: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
+        // `ends_at`: when it ends, its scheduled end moved by every pause
+        // (one still going counted until the snapshot).
+        "SELECT (to_jsonb(c) || jsonb_build_object('ends_at', {}))::text \
+             FROM contest c WHERE id = ANY($1) ORDER BY array_position($1, c.id)",
+        crate::utils::contest::end_sql("c", "now()")
+    )))
     .bind(ids)
     .fetch_all(&mut **tx)
     .await?;
@@ -346,6 +350,7 @@ contests/<contest>/
   problems.csv            label, title and folder of each problem
   submissions.csv         every submission, as last judged
   clarifications.jsonl    questions and announcements, with replies
+  pauses.jsonl            each pause: when, who paused and resumed, why
   data/*.jsonl            full records: participants, submissions,
                           judgements (rejudges), test results, custom runs,
                           submission feedback, clarification templates
@@ -378,7 +383,7 @@ fn readme(contests: &[Contest]) -> String {
             contest.dir,
             contest.title,
             contest.row["start_time"].as_str().unwrap_or("?"),
-            contest.row["end_time"].as_str().unwrap_or("?"),
+            contest.row["ends_at"].as_str().unwrap_or("?"),
         ));
     }
     text.push_str(README_LAYOUT);
@@ -1249,6 +1254,23 @@ async fn write_contest(
     )
     .await?;
 
+    let pauses = jsonl(
+        tx,
+        sink,
+        &format!("{dir}pauses.jsonl"),
+        "SELECT (to_jsonb(p) || jsonb_build_object( \
+             'paused_by_username', pu.username, \
+             'resumed_by_username', ru.username))::text \
+         FROM contest_pause p \
+         LEFT JOIN \"user\" pu ON pu.id = p.paused_by \
+         LEFT JOIN \"user\" ru ON ru.id = p.resumed_by \
+         WHERE p.contest_id = $1 ORDER BY p.started_at, p.id",
+        id,
+        progress,
+        false,
+    )
+    .await?;
+
     let mut record = match &contest.row {
         Value::Object(map) => map.clone(),
         _ => Map::new(),
@@ -1269,6 +1291,7 @@ async fn write_contest(
             "clarification_templates": clarification_templates,
             "code_runs": code_runs,
             "submission_feedback": feedback,
+            "pauses": pauses,
         }),
     );
     sink.file(

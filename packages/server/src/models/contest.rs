@@ -10,8 +10,8 @@ use crate::error::AppError;
 pub use broccoli_api_types::contest::{
     AddContestProblemRequest, BulkAddParticipantsRequest, BulkAddParticipantsResponse,
     BulkParticipantAdded, BulkParticipantCreated, ContestListItem, ContestListResponse,
-    ContestProblemResponse, ContestResponse, ContestUserContextResponse, CreateContestRequest,
-    CreateUserEntry,
+    ContestPauseResponse, ContestProblemResponse, ContestResponse, ContestTimeline,
+    ContestUserContextResponse, CreateContestRequest, CreateUserEntry, PauseContestRequest,
 };
 
 #[derive(Deserialize, Default, PartialEq, utoipa::ToSchema)]
@@ -222,6 +222,7 @@ pub struct ContestListRow {
     pub show_compile_output: bool,
     pub show_participants_list: bool,
     pub contest_type: Option<String>,
+    pub pauses: broccoli_server_sdk::types::ContestPauses,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -234,6 +235,7 @@ impl ContestListRow {
             self.start_time,
             self.end_time,
             self.deactivate_time,
+            &self.pauses,
             now,
         )
     }
@@ -258,6 +260,7 @@ impl ContestListRow {
             show_compile_output,
             show_participants_list,
             contest_type,
+            pauses: _,
             created_at,
             updated_at,
         } = self;
@@ -287,7 +290,9 @@ pub async fn contest_response(
     state: &crate::state::AppState,
     m: crate::entity::contest::Model,
 ) -> ContestResponse {
-    let phase = crate::utils::contest::contest_phase(&m, state.clock.now());
+    let now = state.clock.now();
+    let phase = crate::utils::contest::contest_phase(&m, now);
+    let timeline = contest_timeline(&m);
     let plugin_outage = match &m.contest_type {
         Some(contest_type) => {
             crate::plugin_lifecycle::contest_type_outage(state, contest_type).await
@@ -310,7 +315,22 @@ pub async fn contest_response(
         created_at: m.created_at,
         updated_at: m.updated_at,
         phase,
+        timeline,
         plugin_outage,
+    }
+}
+
+/// The contest's [`ContestTimeline`]: its end moved by every finished pause,
+/// and the pause going on, if any.
+pub fn contest_timeline(m: &crate::entity::contest::Model) -> ContestTimeline {
+    let clock = crate::utils::contest::clock(m);
+    let paused_since = clock.open_pause().map(|p| p.started_ms);
+    // The finished pauses alone: as of the open pause's start, it adds
+    // nothing yet.
+    let shift_ms = clock.paused_total_ms(paused_since.unwrap_or(i64::MIN));
+    ContestTimeline {
+        ends_at: m.end_time + chrono::Duration::milliseconds(shift_ms),
+        paused_since: paused_since.and_then(DateTime::<Utc>::from_timestamp_millis),
     }
 }
 

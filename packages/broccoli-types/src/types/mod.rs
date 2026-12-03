@@ -3,6 +3,7 @@ mod checker;
 mod code_run;
 mod config;
 mod contest;
+mod contest_clock;
 mod evaluate;
 mod hook;
 pub mod hook_events;
@@ -34,6 +35,7 @@ pub use config::{
     ConfigValidateOutput, ConfigViolation, EffectiveConfig, decides_enabled, resolve_cascade,
 };
 pub use contest::{ContestPhase, RouteContest};
+pub use contest_clock::{ContestClock, ContestPause, ContestPauses};
 pub use evaluate::{
     BuildEvalOpsInput, CompileSpec, DEFAULT_EVALUATION_CHECKER_SLACK_S,
     DEFAULT_EVALUATION_RESULT_TIMEOUT_MAX_MS, DEFAULT_EVALUATION_RESULT_TIMEOUT_MIN_MS,

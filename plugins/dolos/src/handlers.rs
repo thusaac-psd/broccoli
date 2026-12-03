@@ -102,10 +102,13 @@ pub fn handle_overview(
     }
     let mut p = Params::new();
     let c = p.bind(contest.id);
+    // The contest's end on its clock: a pause moves it later.
     let ended: Option<Ended> = host.db.query_one_with_args(
         &format!(
-            "SELECT (SELECT end_time <= NOW() FROM contest WHERE id = {c}) AS ended, \
-             EXISTS (SELECT 1 FROM dolos_auto WHERE contest_id = {c}) AS auto_queued"
+            "SELECT (SELECT {end} <= {now} FROM contest ct WHERE ct.id = {c}) AS ended, \
+             EXISTS (SELECT 1 FROM dolos_auto WHERE contest_id = {c}) AS auto_queued",
+            end = broccoli_server_sdk::contest::end_ms_sql("ct", "NOW()"),
+            now = broccoli_server_sdk::contest::instant_ms_sql("NOW()"),
         ),
         &p.into_args(),
     )?;

@@ -8,7 +8,7 @@ import {
   type EntryAction,
   entryInProgress,
   type EntryResult,
-  isOutageRefusal,
+  isStaleViewRefusal,
   pollEntry,
   type PollResponse,
   pollTarget,
@@ -392,8 +392,9 @@ test('an entry is in progress only while sent or judged, not while its plugin pa
   assert.equal(entryInProgress(entry(1, 'done')), false);
 });
 
-test('a refusal for a plugin outage asks for the outage to be read again', () => {
+test('a refusal for a pause or a plugin outage asks for the contest to be read again', () => {
   for (const code of [
+    'CONTEST_PAUSED',
     'CONTEST_TYPE_DISABLED',
     'CONTEST_TYPE_UNAVAILABLE',
     'PLUGIN_DISABLED',
@@ -401,13 +402,13 @@ test('a refusal for a plugin outage asks for the outage to be read again', () =>
     'PLUGIN_NOT_LOADED_HERE',
     'PLUGIN_UNAVAILABLE',
   ]) {
-    assert.equal(isOutageRefusal({ code, message: '' }), true);
+    assert.equal(isStaleViewRefusal({ code, message: '' }), true);
   }
   assert.equal(
-    isOutageRefusal({ code: 'QUEUE_OVERLOADED', message: '' }),
+    isStaleViewRefusal({ code: 'QUEUE_OVERLOADED', message: '' }),
     false,
   );
-  assert.equal(isOutageRefusal(new TypeError('offline')), false);
+  assert.equal(isStaleViewRefusal(new TypeError('offline')), false);
 });
 
 test('a submission is in flight until the server answers it, and a code run or judging is not', () => {

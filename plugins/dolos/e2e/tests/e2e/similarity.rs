@@ -338,3 +338,46 @@ async fn only_staff_check_and_only_the_contests_problems() {
         .await;
     assert_eq!(res.status, 400, "{}", res.text);
 }
+
+/// The overview's `contest_ended`.
+async fn contest_ended(app: &E2eTestApp, contest_id: i32, token: &str) -> Value {
+    let res = app
+        .get_with_token(&format!("{}/overview", base(contest_id)), token)
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    res.body["data"]["contest_ended"].clone()
+}
+
+/// A contest has ended by its clock: a pause after its start moves its end
+/// later, so a contest past its scheduled end that paused for longer than
+/// that has not ended yet.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pause_moves_the_end_the_overview_reads() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let s = setup(&app).await;
+
+    // Scheduled to end ten minutes ago.
+    sql(
+        &app,
+        &format!(
+            "UPDATE contest SET start_time = now() - interval '2 hours', \
+               end_time = now() - interval '10 minutes' WHERE id = {}",
+            s.contest_id
+        ),
+    )
+    .await;
+    assert_eq!(contest_ended(&app, s.contest_id, &s.admin).await, true);
+
+    // Paused for half an hour after its start: it ends twenty minutes from now.
+    sql(
+        &app,
+        &format!(
+            "INSERT INTO contest_pause (contest_id, started_at, ended_at, reason) \
+             VALUES ({}, date_trunc('milliseconds', now() - interval '90 minutes'), \
+                     date_trunc('milliseconds', now() - interval '60 minutes'), '')",
+            s.contest_id
+        ),
+    )
+    .await;
+    assert_eq!(contest_ended(&app, s.contest_id, &s.admin).await, false);
+}

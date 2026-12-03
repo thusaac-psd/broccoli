@@ -15,37 +15,79 @@ use broccoli_server_sdk::prelude::Params;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use broccoli_server_sdk::contest::standing_result;
+use broccoli_server_sdk::contest::{
+    ContestTime, contest_time_sql, instant_ms_sql, standing_result,
+};
+use broccoli_server_sdk::types::{ContestClock, ContestPauses};
+
+/// When a solve earns a balloon and when it is held, on the contest's clock as
+/// of the database's now: solves from the start until the end (moved by every
+/// pause) count, and ones from `hold_from_ms` on are held while the contest
+/// runs. [`solves`] reads it as `$2`, so a pause moves the queue with the
+/// contest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Window {
+    pub from_ms: i64,
+    pub until_ms: i64,
+    /// `None` when nothing is held: no hold window, or the contest is over.
+    pub hold_from_ms: Option<i64>,
+}
+
+impl Window {
+    /// The window of a contest at `time`, holding the last `hold_minutes`
+    /// minutes of contest time.
+    pub fn of(time: &ContestTime, hold_minutes: i32) -> Self {
+        let until_ms = time.clock.end_at_ms(time.now_ms);
+        Window {
+            from_ms: time.clock.start_ms,
+            until_ms,
+            hold_from_ms: hold_opens_ms(time, hold_minutes).filter(|_| time.now_ms < until_ms),
+        }
+    }
+
+    fn json(&self) -> Value {
+        serde_json::to_value(self).unwrap_or(Value::Null)
+    }
+}
+
+/// The wall instant, epoch milliseconds, the last `hold_minutes` minutes of
+/// contest time begin, as known at `time`; `None` without a hold window.
+pub fn hold_opens_ms(time: &ContestTime, hold_minutes: i32) -> Option<i64> {
+    (hold_minutes > 0)
+        .then(|| time.wall_ms(time.clock.duration_ms() - i64::from(hold_minutes) * 60_000))
+}
 
 /// The solves of contest `$1` that earn a balloon, as relation `eligible`
 /// (`user_id`, `problem_id`, `submission_id`, `solved_at`, `held`), and the
-/// first solve of each problem as `firsts`, behind relation `c` (the contest's
-/// times). `$2` is the hold window in minutes.
+/// first solve of each problem as `firsts`, behind relation `c` (the contest).
+/// `$2` is the contest's [`Window`] as JSON.
 ///
 /// A solve counts when the contestant is enrolled, their account is active,
 /// the problem is still in the contest, and the submission was made between
-/// the start and the end. It is held while the contest runs when it was made
-/// in the last `$2` minutes (none when `$2` is 0). The first solve of a
+/// the start and the end, both on the contest's clock. It is held when it was
+/// made from the window's `hold_from_ms` on. The first solve of a
 /// problem is the earliest, ties broken by submission id, among the solves
 /// that count. Only a standing result counts: one the host may still change
 /// (in flight, or a system error a retry may take back) earns nothing yet.
 pub fn solves() -> String {
     let standing = standing_result("s");
+    let made = instant_ms_sql("s.created_at");
+    let solved = instant_ms_sql("so.solved_at");
     format!(
         "\
-c AS (SELECT id, start_time, end_time FROM contest WHERE id = $1), \
+c AS (SELECT id FROM contest WHERE id = $1), \
 solves AS ( \
   SELECT DISTINCT ON (s.user_id, s.problem_id) \
          s.user_id, s.problem_id, s.id AS submission_id, s.created_at AS solved_at \
   FROM submission s, c \
   WHERE s.contest_id = c.id AND s.verdict = 'Accepted' AND {standing} \
-    AND s.created_at >= c.start_time AND s.created_at < c.end_time \
+    AND {made} >= ($2::jsonb->>'from_ms')::bigint \
+    AND {made} < ($2::jsonb->>'until_ms')::bigint \
   ORDER BY s.user_id, s.problem_id, s.created_at, s.id \
 ), \
 eligible AS ( \
   SELECT so.user_id, so.problem_id, so.submission_id, so.solved_at, \
-         ($2::int > 0 AND now() < c.end_time \
-           AND so.solved_at >= c.end_time - make_interval(mins => $2::int)) AS held \
+         COALESCE({solved} >= ($2::jsonb->>'hold_from_ms')::bigint, false) AS held \
   FROM solves so \
   CROSS JOIN c \
   JOIN contest_user cu ON cu.contest_id = c.id AND cu.user_id = so.user_id \
@@ -75,28 +117,55 @@ fn items_json(items: &[Item]) -> Value {
     serde_json::to_value(items).unwrap_or(Value::Array(Vec::new()))
 }
 
-/// The contest the routes act on.
-#[derive(Debug, Clone, Deserialize, Serialize)]
+/// The contest the routes act on, with its clock and the database's now,
+/// which every node agrees on.
+#[derive(Debug, Clone)]
 pub struct ContestRow {
     pub id: i32,
     pub title: String,
-    pub start_time: f64,
-    pub end_time: f64,
-    /// The database clock, which every node agrees on.
-    pub now: f64,
+    pub time: ContestTime,
 }
 
+impl ContestRow {
+    /// The database's now, epoch seconds.
+    pub fn now(&self) -> f64 {
+        self.time.now_ms as f64 / 1000.0
+    }
+
+    /// The contest's [`Window`] holding the last `hold_minutes` minutes.
+    pub fn window(&self, hold_minutes: i32) -> Window {
+        Window::of(&self.time, hold_minutes)
+    }
+}
+
+/// The contest `contest_id` and its clock, in one statement.
 pub fn contest(host: &Host, contest_id: i32) -> Result<Option<ContestRow>, SdkError> {
+    #[derive(Deserialize)]
+    struct Row {
+        id: i32,
+        title: String,
+        start_ms: i64,
+        end_ms: i64,
+        now_ms: i64,
+        pauses: ContestPauses,
+    }
     let mut p = Params::new();
+    let id = p.bind(contest_id);
     let sql = format!(
-        "SELECT id, title, \
-                EXTRACT(EPOCH FROM start_time)::float8 AS start_time, \
-                EXTRACT(EPOCH FROM end_time)::float8 AS end_time, \
-                EXTRACT(EPOCH FROM now())::float8 AS now \
-         FROM contest WHERE id = {} AND deleted_at IS NULL",
-        p.bind(contest_id)
+        "SELECT c.id, c.title, t.start_ms, t.end_ms, t.now_ms, t.pauses \
+         FROM contest c, ({}) t \
+         WHERE c.id = {id} AND c.deleted_at IS NULL",
+        contest_time_sql(&id)
     );
-    host.db.query_one_with_args(&sql, &p.into_args())
+    let row: Option<Row> = host.db.query_one_with_args(&sql, &p.into_args())?;
+    Ok(row.map(|r| ContestRow {
+        id: r.id,
+        title: r.title,
+        time: ContestTime {
+            clock: ContestClock::new(r.start_ms, r.end_ms, r.pauses.0),
+            now_ms: r.now_ms,
+        },
+    }))
 }
 
 /// A problem of the contest and its balloon.
@@ -205,12 +274,12 @@ impl Scope {
 pub fn balloons(
     host: &Host,
     contest_id: i32,
-    hold_minutes: i32,
+    window: Window,
     scope: Scope,
 ) -> Result<Vec<BalloonRow>, SdkError> {
     let mut p = Params::new();
     p.bind(contest_id);
-    p.bind(hold_minutes);
+    p.bind(window.json());
     let runner = match scope {
         Scope::ClaimedBy(id) => p.bind(id),
         _ => String::new(),
@@ -254,13 +323,13 @@ pub struct CountRow {
 pub fn counts(
     host: &Host,
     contest_id: i32,
-    hold_minutes: i32,
+    window: Window,
     runner: i32,
     room: Option<&str>,
 ) -> Result<Vec<CountRow>, SdkError> {
     let mut p = Params::new();
     p.bind(contest_id);
-    p.bind(hold_minutes);
+    p.bind(window.json());
     let runner = p.bind(runner);
     let room = p.bind(room.map(str::to_string));
     let solves = solves();
@@ -299,12 +368,12 @@ pub struct Counts {
 pub fn summary(
     host: &Host,
     contest_id: i32,
-    hold_minutes: i32,
+    window: Window,
     runner: i32,
 ) -> Result<Counts, SdkError> {
     let mut p = Params::new();
     p.bind(contest_id);
-    p.bind(hold_minutes);
+    p.bind(window.json());
     let runner = p.bind(runner);
     let solves = solves();
     let sql = format!(
@@ -389,16 +458,16 @@ pub enum Move {
 }
 
 /// The write `mv` makes on contest `contest_id`'s balloons named in `items`,
-/// as `runner`, reading [`solves`] with hold window `hold_minutes`, and its
+/// as `runner`, reading [`solves`] with `window`, and its
 /// arguments. A balloon the move does not apply to is left as it is: a move is
 /// idempotent, and the caller reads where each balloon stands afterwards.
 ///
-/// Statements that read [`solves`] bind the contest as `$1` and the hold window
-/// as `$2`, as it expects; every statement binds exactly the arguments it reads.
+/// Statements that read [`solves`] bind the contest as `$1` and the window as
+/// `$2`, as it expects; every statement binds exactly the arguments it reads.
 fn move_sql(
     mv: Move,
     contest_id: i32,
-    hold_minutes: i32,
+    window: Window,
     runner: i32,
     items: &[Item],
 ) -> (String, Vec<Value>) {
@@ -411,7 +480,7 @@ fn move_sql(
         |n: u8| format!("runner AS (SELECT id, display_name FROM \"user\" WHERE id = ${n})");
     let solving = vec![
         Value::from(contest_id),
-        Value::from(hold_minutes),
+        window.json(),
         items_json(items),
         Value::from(runner),
     ];
@@ -483,11 +552,7 @@ fn move_sql(
                                    WHERE e.user_id = b.user_id AND e.problem_id = b.problem_id)",
                 want(3)
             ),
-            vec![
-                Value::from(contest_id),
-                Value::from(hold_minutes),
-                items_json(items),
-            ],
+            vec![Value::from(contest_id), window.json(), items_json(items)],
         ),
     }
 }
@@ -508,12 +573,12 @@ pub struct Outcome {
 pub fn apply(
     host: &Host,
     contest_id: i32,
-    hold_minutes: i32,
+    window: Window,
     runner: i32,
     mv: Move,
     items: &[Item],
 ) -> Result<Vec<Outcome>, SdkError> {
-    let (sql, args) = move_sql(mv, contest_id, hold_minutes, runner, items);
+    let (sql, args) = move_sql(mv, contest_id, window, runner, items);
     let txn = host.db.begin()?;
     txn.execute_with_args(&sql, &args)?;
     let outcomes: Vec<Outcome> = txn.query_with_args(

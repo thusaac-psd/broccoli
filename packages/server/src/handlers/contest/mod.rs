@@ -62,11 +62,13 @@ use crate::visibility::{Action, Resource, Subject, VisibilityKernel};
 
 mod activity;
 mod participants;
+mod pauses;
 mod problems;
 mod samples;
 
 pub use activity::*;
 pub use participants::*;
+pub use pauses::*;
 pub use problems::*;
 pub use samples::*;
 

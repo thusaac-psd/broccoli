@@ -15,7 +15,7 @@ sidebar_position: 8
 | 主题 | 发布时机 | 受众 |
 | --- | --- | --- |
 | `clarifications` | 提问、回复、公告、切换公开状态或标记解决 | 公开的讨论为整场比赛，否则为工作人员、提问者和接收者 |
-| `contest` | 比赛或其题目列表被修改 | 整场比赛 |
+| `contest` | 比赛或其题目列表被修改，或比赛暂停、恢复 | 整场比赛 |
 | `submission` | 比赛中某个提交出结果（`subject` 为提交 ID） | 提交者 |
 | `<plugin_id>.<name>` | 插件调用 `live.publish`（ICPC 和 IOI 榜单在每次出结果后，以及 ICPC 揭榜时） | 由插件指定 |
 

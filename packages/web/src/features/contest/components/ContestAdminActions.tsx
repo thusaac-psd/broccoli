@@ -28,6 +28,7 @@ import {
   type ParticipantsTab,
 } from '@/features/admin/components/ManageParticipantsDialog';
 import { useContestReadiness } from '@/features/admin/hooks/use-readiness';
+import { ContestPauseControl } from '@/features/contest/components/ContestPauseControl';
 import { PrewarmDialog } from '@/features/contest/components/PrewarmDialog';
 
 export function ContestAdminActions() {
@@ -94,6 +95,7 @@ export function ContestAdminActions() {
         contestId={contest.id}
         onOpen={() => setProblemsOpen(true)}
       />
+      <ContestPauseControl contest={contest} />
       <Slot name="contest.admin.actions" />
       <Button
         variant="ghost"

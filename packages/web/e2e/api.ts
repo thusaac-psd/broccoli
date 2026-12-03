@@ -178,6 +178,7 @@ export const contest = (
   created_at: at(-48 * 60),
   updated_at: at(-48 * 60),
   phase,
+  timeline: { ends_at: at(endMinutes), paused_since: null },
 });
 
 const RUNNING = contest(1, 'Spring Training Contest 2026', -60, 240, 'running');
