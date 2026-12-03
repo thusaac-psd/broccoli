@@ -8,7 +8,9 @@ import {
 import { contestProblemTitle } from '@broccoli/web-sdk/contest';
 import { type I18nContextValue, useTranslation } from '@broccoli/web-sdk/i18n';
 import {
+  CONTEST_EXPORT,
   CONTEST_MANAGE,
+  CONTEST_REVIEW_ACTIVITY,
   DLQ_MANAGE,
   PLUGIN_MANAGE,
   PROBLEM_CREATE,
@@ -43,6 +45,7 @@ import {
 import { useQuery } from '@tanstack/react-query';
 import {
   Activity,
+  Archive,
   BarChart3,
   ChevronUp,
   Code2,
@@ -56,6 +59,7 @@ import {
   Presentation,
   Puzzle,
   RotateCcw,
+  ShieldCheck,
   Trophy,
   User,
   Users,
@@ -120,6 +124,13 @@ const adminMenuItems: MenuItem[] = [
     url: '/contests',
     exact: false,
     requiredPermissions: [CONTEST_MANAGE],
+  },
+  {
+    key: 'sidebar.archives',
+    icon: Archive,
+    url: '/admin/archives',
+    exact: false,
+    requiredPermissions: [CONTEST_EXPORT],
   },
   {
     key: 'sidebar.plugins',
@@ -281,6 +292,18 @@ function ContestProblemsGroup() {
                 url: `/contests/${contestId}/rankings`,
                 exact: false,
               },
+              ...filterByPermissions(
+                [
+                  {
+                    key: 'sidebar.integrity',
+                    icon: ShieldCheck,
+                    url: `/contests/${contestId}/integrity`,
+                    exact: false,
+                    requiredPermissions: [CONTEST_REVIEW_ACTIVITY],
+                  },
+                ],
+                user?.permissions ?? [],
+              ),
             ]}
             pathname={pathname}
             t={t}

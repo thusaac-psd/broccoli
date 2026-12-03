@@ -18,6 +18,10 @@ pub struct Model {
 
     pub created_at: DateTimeUtc,
 
+    /// The address the session last signed in or refreshed from; a refresh
+    /// from another one is logged once (`services::account_activity`).
+    pub client_addr: Option<String>,
+
     #[sea_orm(belongs_to, from = "user_id", to = "id")]
     pub user: HasOne<super::user::Entity>,
 

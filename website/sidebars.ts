@@ -33,6 +33,7 @@ const sidebars: SidebarsConfig = {
         'running-contests/checking-output',
         'running-contests/importing-problems',
         'running-contests/contest-day-operations',
+        'running-contests/integrity-review',
         'running-contests/similarity-check',
       ],
     },

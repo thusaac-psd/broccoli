@@ -721,3 +721,48 @@ pub fn analyze_planned(input: String) -> FnResult<String> {
     }
     Ok(plan.to_string())
 }
+
+// -- `[server.archive]` ----------------------------------------------------
+//
+// Called by the host for each contest an archive holds. Answers two pages: a
+// summary, then a page file. With storage key `archive_mode` set to
+// `bad_path` the second page names a path outside the plugin's folder, and
+// with `fail` the second call fails.
+
+#[derive(Deserialize)]
+struct ArchiveInput {
+    contest_id: i32,
+    #[serde(default)]
+    cursor: Option<String>,
+}
+
+#[plugin_fn]
+pub fn archive(input: String) -> FnResult<String> {
+    let input: ArchiveInput = serde_json::from_str(&input)?;
+    let raw = unsafe { store_get(serde_json::json!({ "keys": ["archive_mode"] }).to_string())? };
+    let mode = serde_json::from_str::<serde_json::Value>(&raw)?
+        .get("values")
+        .and_then(|v| v.get("archive_mode"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let answer = match input.cursor.as_deref() {
+        None => serde_json::json!({
+            "files": [{
+                "path": "summary.json",
+                "content": serde_json::json!({ "contest_id": input.contest_id }).to_string(),
+            }],
+            "cursor": "2",
+        }),
+        Some(_) if mode == "fail" => {
+            return Err(extism_pdk::Error::msg("archive page failed").into());
+        }
+        Some(_) if mode == "bad_path" => serde_json::json!({
+            "files": [{ "path": "../escape.txt", "content": "x" }],
+        }),
+        Some(page) => serde_json::json!({
+            "files": [{ "path": format!("pages/{page}.txt"), "content": "page two" }],
+        }),
+    };
+    Ok(answer.to_string())
+}

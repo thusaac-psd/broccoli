@@ -76,6 +76,12 @@ pub struct Model {
     #[sea_orm(default_expr = "Expr::current_timestamp()")]
     pub created_at: DateTimeUtc,
     pub judged_at: Option<DateTimeUtc>,
+
+    /// The client address the submission was sent from, when the server
+    /// could tell. Shown only to activity reviewers; never granted to plugins.
+    pub client_addr: Option<String>,
+    /// The sign-in session that sent it. The session row may be gone.
+    pub session_id: Option<i64>,
 }
 
 impl ActiveModelBehavior for ActiveModel {}

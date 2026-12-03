@@ -52,9 +52,7 @@ export function ScoreboardTiebreakerSelector({
 }: ConfigFieldSlotProps) {
   const { t } = useTranslation();
   const selectedValue =
-    !showAsPlaceholder && isScoreboardTiebreaker(value)
-      ? value
-      : 'max_score_time';
+    !showAsPlaceholder && isScoreboardTiebreaker(value) ? value : 'equal_rank';
   const inheritedDisplay =
     showAsPlaceholder && isScoreboardTiebreaker(inheritedValue)
       ? t(

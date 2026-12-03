@@ -11,6 +11,8 @@ export const CONTEST_CREATE = 'contest:create';
 export const CONTEST_MANAGE = 'contest:manage';
 export const CONTEST_ASSIST = 'contest:assist';
 export const CONTEST_DELETE = 'contest:delete';
+export const CONTEST_EXPORT = 'contest:export';
+export const CONTEST_REVIEW_ACTIVITY = 'contest:review_activity';
 export const USER_MANAGE = 'user:manage';
 export const ROLE_MANAGE = 'role:manage';
 export const PLUGIN_MANAGE = 'plugin:manage';
@@ -30,6 +32,8 @@ export const ALL_PERMISSIONS = [
   CONTEST_MANAGE,
   CONTEST_ASSIST,
   CONTEST_DELETE,
+  CONTEST_EXPORT,
+  CONTEST_REVIEW_ACTIVITY,
   USER_MANAGE,
   ROLE_MANAGE,
   PLUGIN_MANAGE,

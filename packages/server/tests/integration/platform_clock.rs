@@ -81,10 +81,21 @@ async fn a_contest_starts_on_every_replica_when_the_database_clock_reaches_its_s
 #[tokio::test]
 async fn an_access_token_expires_when_the_database_clock_passes_its_expiry() {
     let app = TestApp::spawn().await;
-    let token = app.create_authenticated_user("alice", "password123").await;
+    app.create_authenticated_user("alice", "password123").await;
+    let login = app
+        .post_without_token(
+            routes::LOGIN,
+            &json!({"username": "alice", "password": "password123"}),
+        )
+        .await;
+    assert_eq!(login.status, 200, "{}", login.text);
+    let token = login.body["token"].as_str().expect("a token").to_owned();
+    let lifetime = login.body["expires_in"].as_u64().expect("its lifetime");
     assert_eq!(app.get_with_token(routes::ME, &token).await.status, 200);
 
-    app.clock().advance(Duration::from_secs(4 * 60)).await;
+    app.clock()
+        .advance(Duration::from_secs(lifetime - 60))
+        .await;
     assert_eq!(app.get_with_token(routes::ME, &token).await.status, 200);
 
     app.clock().advance(Duration::from_secs(61)).await;

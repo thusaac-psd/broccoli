@@ -52,6 +52,7 @@ impl From<crate::services::auth_tokens::AccessGrant> for LoginResponse {
     fn from(grant: crate::services::auth_tokens::AccessGrant) -> Self {
         Self {
             token: grant.token,
+            expires_in: grant.expires_in,
             id: grant.user_id,
             username: grant.username,
             display_name: grant.display_name,
