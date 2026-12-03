@@ -5,6 +5,7 @@ pub mod clarification;
 pub mod code_run;
 pub mod config_upload;
 pub mod contest;
+pub mod contest_activity;
 pub mod dlq;
 pub mod plugin;
 pub mod plugin_config;

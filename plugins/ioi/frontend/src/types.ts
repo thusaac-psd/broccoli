@@ -15,6 +15,7 @@ export interface SubtaskInfo {
   max_score: number;
   /** Present when full testcase mapping is available for this viewer. */
   test_cases?: string[];
+  depends_on?: string[];
 }
 
 export interface TaskConfigResponse {
@@ -53,6 +54,8 @@ export interface SubtaskScoreEntry {
   scoring_method: SubtaskScoringMethod;
   score: number;
   max_score: number;
+  /** A subtask it depends on failed, so it scored 0. */
+  gated?: boolean;
 }
 
 export interface SubtaskScoresResponse {

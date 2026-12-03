@@ -36,8 +36,8 @@ import { ManageUserRolesDialog } from '@/features/user-management/components/Man
 import { RegistrationSwitch } from '@/features/user-management/components/RegistrationSwitch';
 import { UserBulkActions } from '@/features/user-management/components/UserBulkActions';
 import type { ManagedUserRow } from '@/features/user-management/types';
-import { useTableSearchParams } from '@/hooks/use-table-search-params';
 import { useSelection } from '@/hooks/use-selection';
+import { useTableSearchParams } from '@/hooks/use-table-search-params';
 
 function useUserColumns({
   onEdit,
