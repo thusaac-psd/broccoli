@@ -24,7 +24,7 @@ test('each readiness issue points at the section that fixes it', () => {
       provides: 'checker_language',
       key: 'cpp',
     }),
-    'judging',
+    'settings',
   );
   assert.equal(
     editorSectionOf({
@@ -33,7 +33,7 @@ test('each readiness issue points at the section that fixes it', () => {
       plugin_id: 'p',
       namespace: 'n',
     }),
-    'judging',
+    'settings',
   );
   assert.equal(
     editorSectionOf({ code: 'configs_unchecked', plugin_id: 'p' }),

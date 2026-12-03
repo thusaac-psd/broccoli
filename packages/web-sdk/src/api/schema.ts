@@ -247,6 +247,30 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/admin/settings/live-updates': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Whether live updates are on
+     * @description Requires `system:admin`.
+     */
+    get: operations['getLiveUpdates'];
+    /**
+     * Turn live updates on or off
+     * @description Requires `system:admin`. Turns live updates on or off for every server at once, with no restart; off on a fresh install. While on, contest pages hear of changes over `GET /contests/{id}/events` and poll only at a slow safety pace; turning them off ends every open stream within seconds, and pages go back to polling.
+     */
+    put: operations['setLiveUpdates'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/admin/settings/registration': {
     parameters: {
       query?: never;
@@ -1310,6 +1334,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/contests/{id}/events': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Hear when a contest page's data changes
+     * @description A `text/event-stream` that tells a contest page when what it shows has changed, so it reads it again then instead of polling. It opens with `ready` (`{reset}`: read everything again when true), then sends `change` events (`{topic, subject?}`, with an `id` to send back as `Last-Event-ID` on reconnect), `reset` (read everything again), and ends with `reauth` when the access token expires (reconnect with a fresh one) or `off` when an admin turns live updates off. An event carries no content: the page reads the change through the route that shows it. A comment is sent every 15 seconds while idle. 503 LIVE_UPDATES_OFF while live updates are off: poll, and try again after `Retry-After`.
+     */
+    get: operations['streamContestEvents'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/contests/{id}/me': {
     parameters: {
       query?: never;
@@ -2242,34 +2286,6 @@ export interface paths {
      * @description Removes the attachment reference. The underlying blob is preserved for GC.
      */
     delete: operations['deleteAttachment'];
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  '/problems/{id}/checker-source': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    /**
-     * Get checker source files
-     * @description Returns the checker source files for a problem. Requires `problem:edit` permission.
-     */
-    get: operations['getCheckerSource'];
-    /**
-     * Upload checker source files
-     * @description Sets the checker source files for a problem. Replaces any existing checker source. Requires `problem:edit` permission. Body limit: 32 MiB.
-     */
-    put: operations['uploadCheckerSource'];
-    post?: never;
-    /**
-     * Clear checker source files
-     * @description Removes the checker source files from a problem. Requires `problem:edit` permission.
-     */
-    delete: operations['deleteCheckerSource'];
     options?: never;
     head?: never;
     patch?: never;
@@ -3560,18 +3576,6 @@ export interface components {
       contest_problem?: components['schemas']['CascadeLevel'] | null;
       plugin?: components['schemas']['CascadeLevel'] | null;
       problem?: components['schemas']['CascadeLevel'] | null;
-    };
-    CheckerSourceFile: {
-      /**
-       * @example #include "testlib.h"
-       *     int main() { ... }
-       */
-      content: string;
-      /** @example checker.cpp */
-      filename: string;
-    };
-    CheckerSourceResponse: {
-      files?: components['schemas']['CheckerSourceFile'][] | null;
     };
     /** @description Claim a question to answer it, or release it. */
     ClaimClarificationRequest: {
@@ -5341,6 +5345,10 @@ export interface components {
        * @example 3
        */
       total_pages?: number | null;
+    };
+    /** @description Whether live updates are on, fleet-wide. */
+    LiveUpdatesStatus: {
+      on: boolean;
     };
     LoginRequest: {
       /** @example s3cure_P@ss! */
@@ -7239,9 +7247,6 @@ export interface components {
       password?: string | null;
       username?: string | null;
     };
-    UploadCheckerSourceRequest: {
-      files: components['schemas']['CheckerSourceFile'][];
-    };
     /**
      * @description What removing a plugin's upload does.
      * @enum {string}
@@ -8371,6 +8376,95 @@ export interface operations {
       };
       /** @description The plugin has no uploaded version, it changed through another replica meanwhile, or this replica would do something other than `expect` (CONFLICT); or the bundled copy is a language pack for a locale another enabled language pack provides (LANGUAGE_PACK_TAKEN) */
       409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  getLiveUpdates: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Whether live updates are on */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['LiveUpdatesStatus'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  setLiveUpdates: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['LiveUpdatesStatus'];
+      };
+    };
+    responses: {
+      /** @description Whether live updates are on now */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['LiveUpdatesStatus'];
+        };
+      };
+      /** @description Validation error (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
         headers: {
           [name: string]: unknown;
         };
@@ -11550,6 +11644,59 @@ export interface operations {
       };
       /** @description Config not found (NOT_FOUND) */
       404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  streamContestEvents: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description The id of the last event the page heard, to replay what it missed */
+        'Last-Event-ID'?: string | null;
+      };
+      path: {
+        /** @description Contest ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The event stream */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'text/event-stream': string;
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Live updates are off (LIVE_UPDATES_OFF), or this server cannot read their stream right now (QUEUE_UNAVAILABLE); carries Retry-After */
+      503: {
         headers: {
           [name: string]: unknown;
         };
@@ -15729,212 +15876,6 @@ export interface operations {
       };
       /** @description Attachment not found (NOT_FOUND) */
       404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['ErrorBody'];
-        };
-      };
-    };
-  };
-  getCheckerSource: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        /** @description Problem ID */
-        id: number;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      /** @description Checker source files */
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['CheckerSourceResponse'];
-        };
-      };
-      /** @description Unauthorized */
-      401: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['ErrorBody'];
-        };
-      };
-      /** @description Forbidden */
-      403: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['ErrorBody'];
-        };
-      };
-      /** @description Problem not found */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['ErrorBody'];
-        };
-      };
-      /** @description This server does not serve the plugin providing the problem's checker format (PLUGIN_DISABLED, PLUGIN_NOT_LOADED, PLUGIN_NOT_LOADED_HERE, PLUGIN_OUTDATED_HERE); `details.plugin_id` names it */
-      503: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['ErrorBody'];
-        };
-      };
-    };
-  };
-  uploadCheckerSource: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        /** @description Problem ID */
-        id: number;
-      };
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        'application/json': components['schemas']['UploadCheckerSourceRequest'];
-      };
-    };
-    responses: {
-      /** @description Checker source updated */
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['CheckerSourceResponse'];
-        };
-      };
-      /** @description Validation error (VALIDATION_ERROR): the files break the checker source namespace's schema, or its plugin's validate function refuses them; `details.fields` lists each broken field */
-      400: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['ErrorBody'];
-        };
-      };
-      /** @description Unauthorized */
-      401: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['ErrorBody'];
-        };
-      };
-      /** @description Forbidden */
-      403: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['ErrorBody'];
-        };
-      };
-      /** @description Problem not found */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['ErrorBody'];
-        };
-      };
-      /** @description The plugin providing the problem's checker format declares no checker source (CHECKER_SOURCE_UNSUPPORTED) */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['ErrorBody'];
-        };
-      };
-      /** @description Request body over the endpoint's limit (PAYLOAD_TOO_LARGE) */
-      413: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['ErrorBody'];
-        };
-      };
-      /** @description This server does not serve the plugin providing the problem's checker format (PLUGIN_DISABLED, PLUGIN_NOT_LOADED, PLUGIN_NOT_LOADED_HERE, PLUGIN_OUTDATED_HERE), `details.plugin_id` naming it, or that plugin cannot answer right now (PLUGIN_UNAVAILABLE) */
-      503: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['ErrorBody'];
-        };
-      };
-    };
-  };
-  deleteCheckerSource: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        /** @description Problem ID */
-        id: number;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      /** @description Checker source cleared */
-      204: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-      /** @description Unauthorized */
-      401: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['ErrorBody'];
-        };
-      };
-      /** @description Forbidden */
-      403: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['ErrorBody'];
-        };
-      };
-      /** @description Problem not found */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['ErrorBody'];
-        };
-      };
-      /** @description This server does not serve the plugin providing the problem's checker format (PLUGIN_DISABLED, PLUGIN_NOT_LOADED, PLUGIN_NOT_LOADED_HERE, PLUGIN_OUTDATED_HERE); `details.plugin_id` names it */
-      503: {
         headers: {
           [name: string]: unknown;
         };

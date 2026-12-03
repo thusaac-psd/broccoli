@@ -30,11 +30,10 @@ pub struct PluginConfig {
     /// Guests this server runs at once. Unset: two per available core.
     #[serde(default)]
     pub max_concurrent_calls: Option<usize>,
-    /// Linear memory of all live plugin instances together, in bytes (or a
-    /// size such as `"4GiB"`), above which idle instances are dropped. The
-    /// native heap is not counted. Unset: half of this process's cgroup
-    /// memory limit, or an eighth of the machine's memory when no cgroup
-    /// limits it.
+    /// Resident memory, in bytes (or a size such as `"4GiB"`), above which
+    /// idle plugin instances are dropped. Unset: three quarters of this
+    /// process's cgroup memory limit, or a quarter of the machine's memory
+    /// when no cgroup limits it.
     #[serde(default, deserialize_with = "deserialize_byte_size")]
     pub memory_budget: Option<u64>,
 }

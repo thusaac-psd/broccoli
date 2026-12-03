@@ -138,7 +138,7 @@ async fn a_checker_that_compiles_a_source_needs_one_it_can_compile() {
                     { "format": "compiled", "namespace": "source", "extension": "cpp", "language": "cpp" }
                 ],
                 "config_namespaces": [
-                    { "namespace": "source", "scopes": ["problem"], "checker_source": true }
+                    { "namespace": "source", "scopes": ["problem"] }
                 ],
             }))
         ),
@@ -308,7 +308,7 @@ async fn a_contest_judges_its_problems_under_its_own_type() {
                     { "format": "compiled", "namespace": "source", "extension": "cpp", "language": "cpp" }
                 ],
                 "config_namespaces": [
-                    { "namespace": "source", "scopes": ["problem"], "checker_source": true }
+                    { "namespace": "source", "scopes": ["problem"] }
                 ],
             })),
         ),

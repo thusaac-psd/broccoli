@@ -63,6 +63,8 @@ export interface ResourceConfigDialogProps {
   resourceLabel: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** The plugin's namespace the dialog opens on, instead of the first. */
+  focus?: { pluginId: string; namespace: string };
 }
 
 // Stable empty fallbacks. Disabled queries would otherwise produce a fresh
@@ -340,6 +342,7 @@ export function ResourceConfigDialog({
   resourceLabel,
   open,
   onOpenChange,
+  focus,
 }: ResourceConfigDialogProps) {
   const { t } = useTranslation();
   const pluginText = usePluginText();
@@ -370,6 +373,15 @@ export function ResourceConfigDialog({
   const [activePlugin, setActivePlugin] = useState('');
   const [activeNamespace, setActiveNamespace] = useState('');
 
+  // Each opening on a namespace shows that namespace.
+  const focusPlugin = focus?.pluginId;
+  const focusNamespace = focus?.namespace;
+  useEffect(() => {
+    if (!open || !focusPlugin || !focusNamespace) return;
+    setActivePlugin(focusPlugin);
+    setActiveNamespace(focusNamespace);
+  }, [open, focusPlugin, focusNamespace]);
+
   // Initialize/repair the selection without ever clobbering a valid one:
   // only fall back to the first plugin when the current selection is empty
   // or no longer present (e.g. the dialog was reused for another resource).
@@ -377,14 +389,30 @@ export function ResourceConfigDialog({
     if (!open || pluginsWithSchemas.length === 0) return;
     const current = pluginsWithSchemas.find((e) => e.pluginId === activePlugin);
     if (!current) {
-      setActivePlugin(pluginsWithSchemas[0].pluginId);
-      setActiveNamespace(pluginsWithSchemas[0].schemas[0]?.namespace ?? '');
+      // The namespace the dialog was opened on, else the first one.
+      const focused = pluginsWithSchemas.find(
+        (e) => e.pluginId === focusPlugin,
+      );
+      const next = focused ?? pluginsWithSchemas[0];
+      setActivePlugin(next.pluginId);
+      setActiveNamespace(
+        focused?.schemas.some((s) => s.namespace === focusNamespace)
+          ? (focusNamespace ?? '')
+          : (next.schemas[0]?.namespace ?? ''),
+      );
       return;
     }
     if (!current.schemas.some((s) => s.namespace === activeNamespace)) {
       setActiveNamespace(current.schemas[0]?.namespace ?? '');
     }
-  }, [open, pluginsWithSchemas, activePlugin, activeNamespace]);
+  }, [
+    open,
+    pluginsWithSchemas,
+    activePlugin,
+    activeNamespace,
+    focusPlugin,
+    focusNamespace,
+  ]);
 
   // A save changes what every narrower scope inherits.
   const invalidateKeys = [
@@ -430,6 +458,8 @@ export function ResourceConfigDialog({
                 scope={scope}
                 open={open}
                 invalidateKeys={invalidateKeys}
+                activeNamespace={activeNamespace || undefined}
+                onNamespaceChange={setActiveNamespace}
               />
             )
           ) : (

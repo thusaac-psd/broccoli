@@ -27,8 +27,8 @@ export function editorSectionOfHash(hash: string): EditorSection | null {
 
 /**
  * The section where a readiness issue is fixed: the statement form holds the
- * problem's type, checker format and languages, the judging files its
- * checker source, the plugin settings what its plugins read. `null` for an
+ * problem's type, checker format and languages, the plugin settings what its
+ * plugins read, its checker source among them. `null` for an
  * issue no problem section fixes (a contest's).
  */
 export function editorSectionOf(issue: ReadinessIssue): EditorSection | null {
@@ -36,9 +36,8 @@ export function editorSectionOf(issue: ReadinessIssue): EditorSection | null {
     case 'no_test_cases':
       return 'tests';
     case 'no_provider':
-      return issue.provides === 'checker_language' ? 'judging' : 'statement';
+      return issue.provides === 'checker_language' ? 'settings' : 'statement';
     case 'no_checker_source':
-      return 'judging';
     case 'plugin_closed':
     case 'configs_unchecked':
       return 'settings';

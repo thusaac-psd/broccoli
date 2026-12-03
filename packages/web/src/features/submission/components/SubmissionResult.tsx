@@ -66,6 +66,9 @@ export function SubmissionResult({
   const testCases = result?.test_case_results ?? [];
   const isSystemError =
     status === 'SystemError' || result?.verdict === 'SystemError';
+  // A submission that never compiled ran no test case: its compiler output
+  // is the whole result.
+  const isCompilationError = status === 'CompilationError';
 
   return (
     <div className="space-y-2">
@@ -87,12 +90,9 @@ export function SubmissionResult({
         </div>
       )}
 
-      {/* Compilation error output */}
-      {status === 'CompilationError' && result?.compile_output && (
+      {/* Compilation error output, under its preview's own label */}
+      {isCompilationError && result?.compile_output && (
         <div className="mb-4">
-          <div className="text-sm font-medium mb-1">
-            {t('result.compileOutput')}
-          </div>
           <TextPreview
             label={t('result.compileOutput')}
             text={result.compile_output}
@@ -139,7 +139,8 @@ export function SubmissionResult({
         className="space-y-2"
         slotProps={{ submission, testCases }}
       >
-        {(result?.test_case_pagination?.total ?? testCases.length) > 0 ? (
+        {isCompilationError ? null : (result?.test_case_pagination?.total ??
+            testCases.length) > 0 ? (
           <SubmissionTestCases
             key={`${submission.id}:${result?.judgement_id}`}
             submissionId={submission.id}

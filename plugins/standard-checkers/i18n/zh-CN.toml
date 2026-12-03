@@ -12,6 +12,7 @@
 'config.standard-checkers.checker_source.title' = '检查器源码'
 'config.standard-checkers.checker_source.description' = '本题的检查器源文件：一个 .c 或 .cpp 文件，以及 testlib.h 等头文件。'
 'config.standard-checkers.checker_source.files.title' = '检查器源文件'
+'config.standard-checkers.checker_source.files.description' = 'checker.cpp（或 checker.c）以及它包含的头文件，例如 testlib.h。'
 'config.standard-checkers.checker_source.files.filename.title' = '文件名'
 'config.standard-checkers.checker_source.files.content.title' = '内容'
 'config.standard-checkers.testlib.title' = 'Testlib'
