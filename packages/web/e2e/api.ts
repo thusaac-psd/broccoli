@@ -1054,6 +1054,15 @@ export async function mockApi(
         json: { token: 'e2e', expires_in: 300, ...USERS[viewer] },
       });
     }
+    if (request.method() === 'GET' && /^\/contests\/\d+\/events$/.test(path)) {
+      // Live updates are off by default: the stream is refused for as long
+      // as a server that has them off asks.
+      return route.fulfill({
+        status: 503,
+        headers: { ...headers, 'retry-after': '600' },
+        json: { code: 'LIVE_UPDATES_OFF', message: 'Live updates are off' },
+      });
+    }
     if (request.method() === 'GET' && path === '/auth/registration') {
       return route.fulfill({ headers, json: { open: registrationOpen } });
     }

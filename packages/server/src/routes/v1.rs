@@ -115,6 +115,10 @@ fn admin_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::admin::remove_plugin_upload))
         .routes(routes!(handlers::submission::admin_fan_out_submission))
         .routes(routes!(handlers::settings::set_registration_status))
+        .routes(routes!(
+            handlers::live::get_live_updates,
+            handlers::live::set_live_updates,
+        ))
         .merge(upload)
         .nest("/plugins/{id}/config", plugin_global_config_routes())
         .nest("/system", system_routes())
@@ -289,6 +293,7 @@ fn contest_routes(submission_max_size: usize) -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::contest::pause_contest))
         .routes(routes!(handlers::contest::resume_contest))
         .routes(routes!(handlers::contest::list_contest_pauses))
+        .routes(routes!(handlers::live::stream_contest_events))
         .routes(routes!(handlers::readiness::get_contest_readiness))
         .routes(routes!(
             handlers::warm::prewarm_contest,

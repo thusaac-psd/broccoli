@@ -1,7 +1,7 @@
 use sea_orm::entity::prelude::*;
 use serde::{Deserialize, Serialize};
 
-/// One pause of a contest (migration m0036): from `started_at` until
+/// One pause of a contest (migration m0037): from `started_at` until
 /// `ended_at`, still going while `ended_at` is `None`, with the users who
 /// paused and resumed it and the reason given. The rows are the record of
 /// every pause; the contest row carries the intervals as `contest.pauses`,

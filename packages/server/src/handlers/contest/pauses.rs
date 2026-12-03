@@ -26,7 +26,7 @@ use super::find_contest_for_update;
 const MAX_REASON_CHARS: usize = 500;
 
 /// `at`, to the millisecond: the precision the contest row's copy of its
-/// pauses keeps (migration m0036), so the row and the table agree exactly.
+/// pauses keeps (migration m0037), so the row and the table agree exactly.
 fn to_ms(at: DateTime<Utc>) -> DateTime<Utc> {
     at - chrono::Duration::nanoseconds(i64::from(at.timestamp_subsec_nanos() % 1_000_000))
 }

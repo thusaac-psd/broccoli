@@ -67,7 +67,8 @@ mod m0032_contest_solves_index;
 mod m0033_account_activity;
 mod m0034_refresh_tokens_user_index;
 mod m0035_contest_archive;
-mod m0036_contest_pause;
+mod m0036_live_updates_switch;
+mod m0037_contest_pause;
 
 pub use m0001_baseline::{PLUGIN_READABLE, PLUGIN_READABLE_COLUMNS};
 
@@ -234,7 +235,8 @@ impl MigratorTrait for Migrator {
             Box::new(m0033_account_activity::Migration),
             Box::new(m0034_refresh_tokens_user_index::Migration),
             Box::new(m0035_contest_archive::Migration),
-            Box::new(m0036_contest_pause::Migration),
+            Box::new(m0036_live_updates_switch::Migration),
+            Box::new(m0037_contest_pause::Migration),
         ]
     }
 }

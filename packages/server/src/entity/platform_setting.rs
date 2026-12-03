@@ -14,6 +14,9 @@ pub struct Model {
     /// install: admins create or import accounts, and open self-registration
     /// when a contest wants it.
     pub registration_open: bool,
+    /// Whether pages hear of changes over the live stream
+    /// (`services::live_events`). Off on a fresh install.
+    pub live_updates: bool,
 }
 
 /// The one row's id.
