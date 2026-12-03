@@ -819,6 +819,8 @@ mod tests {
             contest_id,
             user_id,
             registered_at: now(),
+            room: None,
+            seat: None,
         }
     }
 

@@ -1,5 +1,6 @@
 pub mod attachment;
 pub mod auth;
+pub mod bulk;
 pub mod clarification;
 pub mod code_run;
 pub mod config_upload;

@@ -32,6 +32,9 @@ pub struct DocMeta {
     pub banner: String,
     pub problem_label: Option<String>,
     pub who: String,
+    /// The team's seat, printed large in the header so the page is sorted
+    /// and handed over without looking anyone up.
+    pub seat: String,
     pub filename: String,
     pub when: String,
     pub job_id: i64,
@@ -146,8 +149,23 @@ fn draw_header(
     layer.set_fill_color(gray(0.12));
     layer.use_text(center.as_str(), hsf, mm(cx), mm(y), font);
 
+    let mut right = geom.w - geom.margin_right;
+    if !meta.seat.is_empty() {
+        let ss = hs * 1.6;
+        let sx = right - display_cols(&meta.seat) as f64 * CELL_EM * ss * PT_TO_MM;
+        layer.set_fill_color(gray(0.0));
+        layer.use_text(
+            meta.seat.as_str(),
+            ss as f32,
+            mm(sx.max(geom.margin_left)),
+            mm(y),
+            font,
+        );
+        right = sx - 2.0 * hw;
+    }
+
     if !meta.who.is_empty() {
-        let rx = geom.w - geom.margin_right - display_cols(&meta.who) as f64 * hw;
+        let rx = right - display_cols(&meta.who) as f64 * hw;
         layer.set_fill_color(gray(0.45));
         layer.use_text(
             meta.who.as_str(),

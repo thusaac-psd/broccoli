@@ -21,7 +21,7 @@
 //! `contest:review_activity` and are scoped to one contest's participants.
 //! Addresses are personal data: no plugin can read `account_event`, and the
 //! submission columns holding them are not granted to plugins (migration
-//! m0031).
+//! m0033).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::net::IpAddr;
