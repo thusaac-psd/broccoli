@@ -509,6 +509,60 @@ async fn an_archive_holds_every_record_of_its_contests_with_checksums() {
     }
 }
 
+/// Which plugins a contest, each of its problems in it, and each problem
+/// itself switch on or off is kept beside their configs.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_archive_keeps_which_plugins_were_switched_on_or_off() {
+    let app = TestApp::spawn().await;
+    let (admin, contest) = seed(&app).await;
+    let a_b = int(&app, "SELECT id FROM problem WHERE title = 'A + B'").await;
+    exec(
+        &app,
+        &format!(
+            "INSERT INTO plugin_enablement (scope, ref_id, plugin_id, enabled) VALUES \
+             ('contest', '{contest}', 'icpc', true), \
+             ('contest_problem', '{contest}:{a_b}', 'cooldown', false), \
+             ('problem', '{a_b}', 'standard-checkers', true), \
+             ('contest', '{}', 'icpc', false)",
+            contest + 1000
+        ),
+    )
+    .await;
+    let id = app
+        .post_with_token(ARCHIVES, &json!({ "contest_ids": [contest] }), &admin)
+        .await
+        .body["id"]
+        .as_i64()
+        .unwrap();
+    run_exports(&app).await;
+    let files = unzip(&download(&app, &admin, id).await);
+
+    let dir = format!("contests/{contest}-Day-1-Finals/");
+    let record: Value = serde_json::from_str(&text(&files, &format!("{dir}contest.json"))).unwrap();
+    assert_eq!(record["plugins"], json!({ "icpc": true }), "{record}");
+    assert_eq!(
+        record["problem_plugins"],
+        json!({ "A": { "cooldown": false } }),
+        "{record}"
+    );
+    let problem_json = files
+        .keys()
+        .find(|p| p.starts_with("problems/") && p.ends_with("-A-B/problem.json"))
+        .unwrap();
+    let problem: Value = serde_json::from_str(&text(&files, problem_json)).unwrap();
+    assert_eq!(
+        problem["plugins"],
+        json!({ "standard-checkers": true }),
+        "{problem}"
+    );
+    let other = files
+        .keys()
+        .find(|p| p.starts_with("problems/") && p.ends_with("-Paths/problem.json"))
+        .unwrap();
+    let other: Value = serde_json::from_str(&text(&files, other)).unwrap();
+    assert_eq!(other["plugins"], json!({}), "{other}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn only_contest_export_reaches_archives() {
     let app = TestApp::spawn().await;
