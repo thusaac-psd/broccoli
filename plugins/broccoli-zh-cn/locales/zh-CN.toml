@@ -233,6 +233,7 @@
 'result.memory' = "内存：{value}"
 'result.testCase' = "测试点 #{id}"
 'result.noResults' = "暂无测试结果"
+'result.testDetailsHidden' = "测试点结果不公开"
 'result.accepted' = "通过"
 'result.wrongAnswer' = "答案错误"
 'result.timeLimit' = "时间超限"

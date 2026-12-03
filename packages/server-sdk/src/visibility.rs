@@ -25,6 +25,40 @@ pub fn hide_outcome() -> crate::types::WireDecision {
     }
 }
 
+/// The fields of each test case result (`TestCaseResultResponse`) that say
+/// how the submission did on that test: everything but its `id` and
+/// `test_case_id`. A server test checks this list against the DTO, so a
+/// field added there and not here fails it instead of reaching contestants.
+pub const PER_TEST_FIELDS: &[&str] = &[
+    "verdict",
+    "score",
+    "time_used",
+    "memory_used",
+    "input",
+    "expected_output",
+    "stdout",
+    "stderr",
+    "checker_output",
+];
+
+/// One mask path per [`PER_TEST_FIELDS`] field, reaching every element of
+/// `result.test_case_results` through the `*` wildcard.
+pub fn per_test_mask_fields() -> Vec<String> {
+    PER_TEST_FIELDS
+        .iter()
+        .map(|field| format!("result.test_case_results.*.{field}"))
+        .collect()
+}
+
+/// The decision that withholds every per-test result of a submission while
+/// leaving its overall verdict, score, time and memory: a contest that shows
+/// a team its verdict but not which test failed.
+pub fn hide_test_details() -> crate::types::WireDecision {
+    crate::types::WireDecision::Redact {
+        fields: per_test_mask_fields(),
+    }
+}
+
 /// Byte cap for a free-text field echoed back in a submission-detail response,
 /// so a pathological compiler dump / checker output / test-case blob cannot
 /// bloat the API payload. Shared so the bound cannot drift between plugins.

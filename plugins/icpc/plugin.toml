@@ -93,7 +93,7 @@ default = false
 [config.contest.properties.show_test_details]
 type = "boolean"
 title = "Show Test Details"
-description = "Whether contestants see per-test-case verdicts"
+description = "Show per-test results to contestants during the contest; when off, they appear after it ends"
 default = false
 
 [config.contest.properties.public_standings]

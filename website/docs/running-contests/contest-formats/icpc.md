@@ -28,7 +28,7 @@ applies only when it is at most half the contest; a saved one applies as set.
 | ---------------------- | ------- | --------------------------------------------------------------------- |
 | `penalty_minutes`      | 20      | minutes added per rejected attempt made before the accepted one       |
 | `count_compile_error`  | false   | whether a compile error counts as a rejected attempt                  |
-| `show_test_details`    | false   | advisory only, not enforced by the plugin                             |
+| `show_test_details`    | false   | whether contestants see each test's verdict and time during the contest; off, a team sees only its overall result until the end |
 | `public_standings`     | true    | whether contestants see every team's rows during the contest, instead of only their own row until it ends |
 | `freeze_minutes`       | 60      | minutes before the end when the standings stop updating publicly; 0 turns the freeze off |
 
