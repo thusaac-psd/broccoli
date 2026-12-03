@@ -92,14 +92,12 @@ async fn seed_ioi_submission(
 /// Sets the contest's IOI rules to `config`, every other setting taking the
 /// schema's default.
 async fn set_ioi_contest_config(app: &E2eTestApp, contest_id: i32, admin: &str, config: Value) {
+    let config_path = format!("/api/v1/contests/{contest_id}/config/ioi/contest");
     let res = app
-        .put_with_token(
-            &format!("/api/v1/contests/{contest_id}/config/ioi/contest"),
-            &json!({ "config": config, "enabled": true }),
-            admin,
-        )
+        .put_with_token(&config_path, &json!({ "config": config }), admin)
         .await;
     assert_eq!(res.status, 200, "set the IOI contest config: {}", res.text);
+    app.set_enablement(&config_path, Some(true), admin).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -259,14 +259,16 @@ async fn icpc_standings_private_restricts_each_contestant_to_their_own_row() {
     app.register_for_contest(contest_id, &contestant_a).await;
     app.register_for_contest(contest_id, &contestant_b).await;
 
+    let config_path = format!("/api/v1/contests/{contest_id}/config/icpc/contest");
     let config = app
         .put_with_token(
-            &format!("/api/v1/contests/{contest_id}/config/icpc/contest"),
-            &json!({ "config": { "public_standings": false }, "enabled": true }),
+            &config_path,
+            &json!({ "config": { "public_standings": false } }),
             &admin,
         )
         .await;
     assert_eq!(config.status, 200, "{}", config.text);
+    app.set_enablement(&config_path, Some(true), &admin).await;
     seed_accepted_icpc_submission(&app, "icpc_priv_a", problem_id, contest_id).await;
     seed_accepted_icpc_submission(&app, "icpc_priv_b", problem_id, contest_id).await;
 
@@ -1579,11 +1581,12 @@ async fn icpc_standings_are_served_a_page_at_a_time_with_the_viewers_row() {
     let put_res = app
         .put_with_token(
             &config_path,
-            &json!({ "config": { "public_standings": true }, "enabled": true }),
+            &json!({ "config": { "public_standings": true } }),
             &admin,
         )
         .await;
     assert_eq!(put_res.status, 200, "{}", put_res.text);
+    app.set_enablement(&config_path, Some(true), &admin).await;
     let mut tokens = Vec::new();
     for name in ["icpc_page_a", "icpc_page_b", "icpc_page_c"] {
         let token = app.create_authenticated_user(name, "password").await;
