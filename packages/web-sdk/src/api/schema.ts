@@ -4511,7 +4511,9 @@ export interface components {
     };
     /**
      * @description A contest's clock, with its pauses taken into account
-     *     (`broccoli_types::ContestClock`).
+     *     (`broccoli_types::ContestClock`). The server always sends every field; a
+     *     client reading a server from before start offsets, which sends no
+     *     `closes_at`, reads it as `ends_at` (nobody starts late there).
      */
     ContestTimeline: {
       /**
