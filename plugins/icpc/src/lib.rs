@@ -323,6 +323,7 @@ mod filter_tests {
             "contest",
             serde_json::json!({
                 "public_standings": true,
+                "show_test_details": true,
                 "freeze_minutes": 60,
             }),
         );
@@ -338,6 +339,92 @@ mod filter_tests {
         };
         let decisions = decide_visibility_decisions(&host, &req).unwrap();
         assert!(matches!(decisions[0], WireDecision::Allow {}));
+    }
+
+    fn owner_request(phase: ContestPhase) -> VisibilityQueryInput {
+        VisibilityQueryInput {
+            subject: subject(Some(2)),
+            action: "view".to_string(),
+            context: QueryContext {
+                contest_id: Some(10),
+            },
+            resources: vec![submission_resource_at(7, 10, phase)],
+        }
+    }
+
+    /// `show_test_details` off (the default): during the contest a team sees
+    /// its verdict, not which test failed or how long each test took, as on
+    /// DOMjudge. The per-test fields are blanked, the overall result stays.
+    #[test]
+    fn decide_visibility_hides_per_test_results_during_the_contest_without_show_test_details() {
+        let host = Host::mock();
+        host.config.seed(
+            "contest",
+            "10",
+            "contest",
+            serde_json::json!({ "public_standings": true, "freeze_minutes": 0 }),
+        );
+        seed_freeze_row(&host, 7, 2, "icpc", DUR, NOW_IN_WINDOW, PRE_FREEZE_SUB);
+        let decisions =
+            decide_visibility_decisions(&host, &owner_request(ContestPhase::Running)).unwrap();
+        match &decisions[0] {
+            WireDecision::Redact { fields } => {
+                for field in ["verdict", "score", "time_used", "memory_used", "stdout"] {
+                    let path = format!("result.test_case_results.*.{field}");
+                    assert!(fields.contains(&path), "{path} missing from {fields:?}");
+                }
+                // ICPC stops at the first failure: how many rows have arrived
+                // would say which test failed, so the rows and their count go.
+                for path in ["result.test_case_results", "result.test_case_pagination"] {
+                    assert!(
+                        fields.iter().any(|f| f == path),
+                        "{path} missing from {fields:?}"
+                    );
+                }
+                assert!(
+                    !fields
+                        .iter()
+                        .any(|f| f == "status" || f == "result.verdict"),
+                    "the overall result stays visible: {fields:?}"
+                );
+            }
+            other => panic!("expected the per-test fields redacted, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn decide_visibility_shows_per_test_results_with_show_test_details_or_after_the_end() {
+        let host = Host::mock();
+        host.config.seed(
+            "contest",
+            "10",
+            "contest",
+            serde_json::json!({ "public_standings": true, "freeze_minutes": 0, "show_test_details": true }),
+        );
+        seed_freeze_row(&host, 7, 2, "icpc", DUR, NOW_IN_WINDOW, PRE_FREEZE_SUB);
+        let decisions =
+            decide_visibility_decisions(&host, &owner_request(ContestPhase::Running)).unwrap();
+        assert!(
+            matches!(decisions[0], WireDecision::Allow {}),
+            "{:?}",
+            decisions[0]
+        );
+
+        let host = Host::mock();
+        host.config.seed(
+            "contest",
+            "10",
+            "contest",
+            serde_json::json!({ "public_standings": true, "freeze_minutes": 0 }),
+        );
+        seed_freeze_row(&host, 7, 2, "icpc", DUR, DUR + 60_000, PRE_FREEZE_SUB);
+        let decisions =
+            decide_visibility_decisions(&host, &owner_request(ContestPhase::Ended)).unwrap();
+        assert!(
+            matches!(decisions[0], WireDecision::Allow {}),
+            "{:?}",
+            decisions[0]
+        );
     }
 
     // Task: C3 -- every existing `decide_visibility_decisions` test (above)
@@ -388,6 +475,7 @@ mod filter_tests {
             "contest",
             serde_json::json!({
                 "public_standings": true,
+                "show_test_details": true,
                 "freeze_minutes": 0,
             }),
         );
@@ -478,6 +566,7 @@ mod filter_tests {
             "contest",
             serde_json::json!({
                 "public_standings": true,
+                "show_test_details": true,
                 "freeze_minutes": 60,
             }),
         );
@@ -726,7 +815,9 @@ use std::collections::HashMap;
 #[cfg(any(target_arch = "wasm32", test))]
 use broccoli_server_sdk::prelude::*;
 #[cfg(any(target_arch = "wasm32", test))]
-use broccoli_server_sdk::visibility::{ContestSubmission, decide_contest_submissions};
+use broccoli_server_sdk::visibility::{
+    ContestSubmission, decide_contest_submissions, per_test_mask_fields,
+};
 #[cfg(target_arch = "wasm32")]
 use extism_pdk::{FnResult, plugin_fn};
 #[cfg(any(target_arch = "wasm32", test))]
@@ -793,6 +884,19 @@ struct SubmissionFreezeRow {
     submission_elapsed_ms: Option<f64>,
 }
 
+/// What a team does not see of its own submission while the contest runs
+/// without `show_test_details`: every per-test field, and the rows
+/// themselves with their count. Judging stops at the first failure and rows
+/// arrive one by one, so the number that has arrived would name the failed
+/// test. The overall verdict, time and memory stay.
+#[cfg(any(target_arch = "wasm32", test))]
+fn hide_test_details() -> WireDecision {
+    let mut fields = per_test_mask_fields();
+    fields.push("result.test_case_results".into());
+    fields.push("result.test_case_pagination".into());
+    WireDecision::Redact { fields }
+}
+
 #[cfg(target_arch = "wasm32")]
 #[plugin_fn]
 pub fn decide_visibility(input: String) -> FnResult<String> {
@@ -852,10 +956,6 @@ fn decide_visibility_decisions(
             Ok((configs, reveal_records))
         },
         |(configs, reveal_records), submission: &ContestSubmission<'_, SubmissionFreezeRow>| {
-            // A team always sees its own results, even while frozen.
-            if viewer_id == Some(submission.user_id) {
-                return WireDecision::Allow {};
-            }
             // The host stamps the phase of every contest it resolved; one it
             // did not resolve fails hidden.
             let Some(phase) = submission.resource.contest_phase else {
@@ -866,6 +966,15 @@ fn decide_visibility_decisions(
                 // a contest without one is a mismatch: fail hidden.
                 return hidden.clone();
             };
+            let shown = if config.show_test_details || phase.stage() == "after" {
+                WireDecision::Allow {}
+            } else {
+                hide_test_details()
+            };
+            // A team always sees its own results, even while frozen.
+            if viewer_id == Some(submission.user_id) {
+                return shown;
+            }
             let row = submission.row;
             let duration_ms = row.duration_ms.unwrap_or(0.0) as i64;
             let window = FreezeWindow::current(
@@ -890,7 +999,7 @@ fn decide_visibility_decisions(
             ) {
                 hidden.clone()
             } else {
-                WireDecision::Allow {}
+                shown
             }
         },
     )
