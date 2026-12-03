@@ -47,6 +47,59 @@ jobs:
           node-version-file: package.json
           cache: pnpm
 
+      - name: Build plugin WASM artefacts
+        run: ./scripts/build-plugins.sh
+
+      # Every crate of the lockfile, for all targets: the scaffold test
+      # stages a bundle SDK, vendoring a plugin's crates offline.
+      - name: Fetch crates
+        run: cargo fetch --locked
+
+      # The core's tests. The plugins' end-to-end crates (`plugins/*/e2e`)
+      # run in the `plugin-e2e` jobs, one crate each, from the same list.
+      - name: Test
+        timeout-minutes: 45
+        env:
+          E2E_SANDBOX_BACKEND: mock
+        run:
+          cargo test --workspace --locked $(./scripts/plugin-e2e-crates.sh
+          --exclude) -- --test-threads=4
+
+      # Nor does it reach `broccoli-server-sdk`'s `guest` feature, which
+      # gates the evaluator code every plugin judges with and its tests (see
+      # `scripts/clippy-server-sdk-guest.sh`).
+      - name: Test server-sdk (guest feature)
+        run: cargo test -p broccoli-server-sdk --features guest --locked
+
+      # `cargo test --workspace` does not reach plugin crates either.
+      - name: Test plugins
+        run: ./scripts/test-plugins.sh
+
+  # Formatting, lints, the generated client and the docs: no test needs
+  # them, so they run beside the tests instead of before them.
+  rust-lint:
+    name: Rust lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Installs the toolchain rust-toolchain.toml pins, with its components
+      # and targets. Every cargo command in the repository, plugin builds
+      # included, resolves to it.
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: rust-lint
+
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: package.json
+          cache: pnpm
+
       - name: Check formatting
         run: cargo fmt --all --check
 
@@ -86,8 +139,9 @@ jobs:
       - name: Clippy server-sdk (guest feature)
         run: ./scripts/clippy-server-sdk-guest.sh
 
-      - name: Build plugin WASM artefacts
-        run: ./scripts/build-plugins.sh
+      # The generator below imports `openapi-typescript` from the workspace.
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
 
       # The web SDK's API types are generated from the server's OpenAPI
       # document; regenerating them must not change the committed file.
@@ -96,36 +150,6 @@ jobs:
           cargo run -p server --locked -- --openapi > "$RUNNER_TEMP/openapi.json"
           node packages/web-sdk/scripts/generate-api.mjs "$RUNNER_TEMP/openapi.json"
           git diff --exit-code -- packages/web-sdk/src/api/schema.ts
-
-      # Every crate of the lockfile, for all targets: the scaffold test
-      # stages a bundle SDK, vendoring a plugin's crates offline.
-      - name: Fetch crates
-        run: cargo fetch --locked
-
-      # The core's tests. The plugins' end-to-end crates (`plugins/*/e2e`)
-      # run in the `plugin-e2e` jobs, one crate each, from the same list.
-      - name: Test
-        timeout-minutes: 45
-        env:
-          E2E_SANDBOX_BACKEND: mock
-        run:
-          cargo test --workspace --locked $(./scripts/plugin-e2e-crates.sh
-          --exclude) -- --test-threads=4
-
-      # Nor does it reach `broccoli-server-sdk`'s `guest` feature, which
-      # gates the evaluator code every plugin judges with and its tests (see
-      # `scripts/clippy-server-sdk-guest.sh`).
-      - name: Test server-sdk (guest feature)
-        run: cargo test -p broccoli-server-sdk --features guest --locked
-
-      # `cargo test --workspace` does not reach plugin crates either.
-      - name: Test plugins
-        run: ./scripts/test-plugins.sh
-
-      # The SDK's evaluator surface builds only under the `guest` feature,
-      # which `cargo test --workspace` never turns on.
-      - name: Test server-sdk (guest feature)
-        run: cargo test -p broccoli-server-sdk --features guest --locked
 
       - name: Documentation
         run: cargo doc --workspace --no-deps --locked
@@ -199,9 +223,23 @@ jobs:
   # (isolate-cg-keeper) delegates the cgroup v2 subtree it sandboxes in. The
   # runner image ships the C++, Python and Java toolchains the tests compile
   # with.
+  #
+  # Two jobs on their own runners, so isolate box ids are never shared: the
+  # contest-day cut (plugin-e2e-support) alone takes about as long as every
+  # other suite together.
   sandbox:
-    name: Sandbox (isolate)
+    name: Sandbox (isolate, ${{ matrix.part.name }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part:
+          - name: suites
+            worker: true
+            e2e: --workspace --exclude stress-test --exclude plugin-e2e-support
+          - name: contest day
+            worker: false
+            e2e: -p plugin-e2e-support
     env:
       ISOLATE_VERSION: v2.0
     steps:
@@ -230,6 +268,7 @@ jobs:
 
       # One test at a time: isolate box ids are a host-wide resource.
       - name: Worker isolate suite
+        if: matrix.part.worker
         timeout-minutes: 20
         run:
           cargo test -p worker --locked --test worker_isolate_sandbox --
@@ -242,7 +281,7 @@ jobs:
         env:
           E2E_SANDBOX_BACKEND: isolate
         run:
-          cargo test --workspace --exclude stress-test --locked --test e2e --
+          cargo test ${{ matrix.part.e2e }} --locked --test e2e --
           --ignored --test-threads=1
 
   frontend:
