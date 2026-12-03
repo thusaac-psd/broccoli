@@ -520,10 +520,10 @@ async fn an_archive_keeps_which_plugins_were_switched_on_or_off() {
         &app,
         &format!(
             "INSERT INTO plugin_enablement (scope, ref_id, plugin_id, enabled) VALUES \
-             ('contest', '{contest}', 'icpc', true), \
-             ('contest_problem', '{contest}:{a_b}', 'cooldown', false), \
-             ('problem', '{a_b}', 'standard-checkers', true), \
-             ('contest', '{}', 'icpc', false)",
+             ('contest', '{contest}', 'sample-a', true), \
+             ('contest_problem', '{contest}:{a_b}', 'sample-b', false), \
+             ('problem', '{a_b}', 'sample-c', true), \
+             ('contest', '{}', 'sample-a', false)",
             contest + 1000
         ),
     )
@@ -539,10 +539,10 @@ async fn an_archive_keeps_which_plugins_were_switched_on_or_off() {
 
     let dir = format!("contests/{contest}-Day-1-Finals/");
     let record: Value = serde_json::from_str(&text(&files, &format!("{dir}contest.json"))).unwrap();
-    assert_eq!(record["plugins"], json!({ "icpc": true }), "{record}");
+    assert_eq!(record["plugins"], json!({ "sample-a": true }), "{record}");
     assert_eq!(
         record["problem_plugins"],
-        json!({ "A": { "cooldown": false } }),
+        json!({ "A": { "sample-b": false } }),
         "{record}"
     );
     let problem_json = files
@@ -550,11 +550,7 @@ async fn an_archive_keeps_which_plugins_were_switched_on_or_off() {
         .find(|p| p.starts_with("problems/") && p.ends_with("-A-B/problem.json"))
         .unwrap();
     let problem: Value = serde_json::from_str(&text(&files, problem_json)).unwrap();
-    assert_eq!(
-        problem["plugins"],
-        json!({ "standard-checkers": true }),
-        "{problem}"
-    );
+    assert_eq!(problem["plugins"], json!({ "sample-c": true }), "{problem}");
     let other = files
         .keys()
         .find(|p| p.starts_with("problems/") && p.ends_with("-Paths/problem.json"))

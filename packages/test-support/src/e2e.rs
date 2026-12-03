@@ -2116,16 +2116,16 @@ mod enablement_path_tests {
     #[test]
     fn each_config_route_has_its_scope_s_enablement_route() {
         assert_eq!(
-            enablement_path("/api/v1/problems/3/config/cooldown/cooldown"),
-            "/api/v1/problems/3/enablement/cooldown"
+            enablement_path("/api/v1/problems/3/config/sample-a/limits"),
+            "/api/v1/problems/3/enablement/sample-a"
         );
         assert_eq!(
-            enablement_path("/api/v1/contests/2/problems/3/config/ioi/scoring"),
-            "/api/v1/contests/2/problems/3/enablement/ioi"
+            enablement_path("/api/v1/contests/2/problems/3/config/sample-b/scoring"),
+            "/api/v1/contests/2/problems/3/enablement/sample-b"
         );
         assert_eq!(
-            enablement_path("/api/v1/admin/plugins/print/config/print"),
-            "/api/v1/admin/plugins/print/enablement"
+            enablement_path("/api/v1/admin/plugins/sample-c/config/sample-c"),
+            "/api/v1/admin/plugins/sample-c/enablement"
         );
     }
 }
