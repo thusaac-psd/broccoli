@@ -156,6 +156,50 @@
 .icpc-medal {
   background-size: 200% 200% !important;
 }
+/* A team's place turns final: its rank flips into its medal, and the row
+   catches the light once. */
+@keyframes icpc-medal-in {
+  0% {
+    opacity: 0;
+    transform: scale(0.3) rotateY(180deg);
+  }
+  60% {
+    opacity: 1;
+    transform: scale(1.2) rotateY(0deg);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+.icpc-medal-in {
+  animation: icpc-medal-in 0.75s cubic-bezier(0.25, 0.8, 0.25, 1) both;
+}
+@keyframes icpc-rank-in {
+  0% {
+    transform: scale(1);
+  }
+  40% {
+    transform: scale(1.35);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+.icpc-rank-in {
+  display: inline-block;
+  animation: icpc-rank-in 0.5s ease-out;
+}
+@keyframes icpc-settle {
+  from {
+    background-color: rgba(255, 255, 255, 0.14);
+  }
+  to {
+    background-color: transparent;
+  }
+}
+.icpc-settle {
+  animation: icpc-settle 1.1s ease-out;
+}
 @keyframes icpc-rays {
   from {
     transform: translate(-50%, -50%) rotate(0deg);
@@ -211,6 +255,9 @@
   .icpc-shake,
   .icpc-pending,
   .icpc-rays,
+  .icpc-medal-in,
+  .icpc-rank-in,
+  .icpc-settle,
   .icpc-shimmer {
     animation: none;
   }

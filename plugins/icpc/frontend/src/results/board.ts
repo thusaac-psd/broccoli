@@ -381,3 +381,35 @@ export function finalStandings(data: ResolverResponse): Standing[] {
     score: board.score[team],
   }));
 }
+
+export interface MedalLine {
+  tier: Medal;
+  /** How many places lie above the line. */
+  places: number;
+}
+
+/**
+ * Where each medal line falls on the final board: under the last team that
+ * ends with that medal or a better one. Ties share a medal and teams that
+ * solved nothing earn none, so a line follows the medals, not the counts.
+ */
+export function medalLines(
+  data: ResolverResponse,
+  medals: Medals,
+): MedalLine[] {
+  const solved = finalTally(data).solved;
+  const won = MEDALS.map(() => 0);
+  for (const step of data.steps) {
+    if (step.kind !== 'finalize') continue;
+    const medal = medalFor(step.rank, solved[step.team], medals);
+    if (medal) won[MEDALS.indexOf(medal)]++;
+  }
+  const lines: MedalLine[] = [];
+  let places = 0;
+  MEDALS.forEach((tier, i) => {
+    if (won[i] === 0) return;
+    places += won[i];
+    lines.push({ tier, places });
+  });
+  return lines;
+}
