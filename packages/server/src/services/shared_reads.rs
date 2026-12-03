@@ -720,6 +720,8 @@ pub fn accepts_gzip(accept_encoding: Option<&str>) -> bool {
 /// Whether `if_none_match` (the request's `If-None-Match`) names `etag`:
 /// the client already holds the answer.
 pub fn matches(if_none_match: Option<&str>, etag: &str) -> bool {
+    // `If-None-Match` compares weakly: a weak tag matches its strong twin.
+    let etag = etag.trim_start_matches("W/");
     if_none_match.is_some_and(|header| {
         header
             .split(',')
@@ -1394,5 +1396,10 @@ mod tests {
         assert!(matches(Some("*"), &etag));
         assert!(!matches(Some("\"other\""), &etag));
         assert!(!matches(None, &etag));
+        // A weak tag the server sends matches as the client echoes it.
+        let weak = format!("W/{etag}");
+        assert!(matches(Some(&weak), &weak));
+        assert!(matches(Some(&etag), &weak));
+        assert!(!matches(Some("W/\"other\""), &weak));
     }
 }

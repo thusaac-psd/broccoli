@@ -985,6 +985,10 @@ mod clarification_revalidation {
             "private, no-cache"
         );
         let tag = etag(&first);
+        assert!(
+            tag.starts_with("W/\""),
+            "the gzip and plain bodies share a weak tag: {tag}"
+        );
 
         let again = list(&app, cid, &u1, Some(&tag)).await;
         assert_eq!(again.status, 304, "{}", again.text);

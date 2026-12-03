@@ -552,12 +552,13 @@ fn newest_first(select: Select<clarification::Entity>) -> Select<clarification::
         .order_by_desc(clarification::Column::Id)
 }
 
-/// The entity tag of the list `parts` hashes, for `user_id` alone.
+/// The entity tag of the list `parts` hashes, for `user_id` alone. It is
+/// weak: the gzip and plain encodings of one list share it.
 fn list_etag(user_id: i32, parts: impl FnOnce(&mut Sha256)) -> String {
     let mut hasher = Sha256::new();
     hasher.update(user_id.to_le_bytes());
     parts(&mut hasher);
-    format!("\"{}\"", hex::encode(&hasher.finalize()[..16]))
+    format!("W/\"{}\"", hex::encode(&hasher.finalize()[..16]))
 }
 
 fn hash_part(hasher: &mut Sha256, part: &[u8]) {
@@ -1110,8 +1111,14 @@ pub async fn claim_clarification(
         .await?
     };
     // A claim moves the thread's `updated_at`, which every viewer of a
-    // public thread reads.
+    // public thread reads, and shows on every other judge's desk.
     forget_public_threads(&state, contest_id);
+    state.live.clarification_changed(
+        contest_id,
+        model.is_public,
+        model.author_id,
+        model.recipient_id,
+    );
 
     Ok(Json(
         render_written(&state, &kernel, &auth_user, model).await?,
