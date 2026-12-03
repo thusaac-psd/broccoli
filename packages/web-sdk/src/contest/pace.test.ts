@@ -180,6 +180,10 @@ test('a board that hears of its changes live polls only as a safety net, yet sti
     phase: 'running' as const,
     start_time: new Date(0).toISOString(),
     end_time: new Date(10_000_000).toISOString(),
+    timeline: {
+      ends_at: new Date(10_000_000).toISOString(),
+      paused_since: null,
+    },
   };
   const slow = { ...seatPace(() => 1), phaseOffsetMs: 0 };
   assert.equal(
