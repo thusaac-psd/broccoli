@@ -41,7 +41,7 @@
 'print.queue.empty' = '暂无打印任务'
 'print.queue.selectPage' = '选择本页所有任务'
 'print.queue.selectJob' = '选择任务 #{id}'
-'print.queue.search' = '搜索参赛者、文件名、题目…'
+'print.queue.search' = '搜索参赛者、座位、文件名、题目…'
 'print.queue.filter.allStatuses' = '全部状态'
 'print.queue.action.approve' = '批准'
 'print.queue.action.reprint' = '重新打印'

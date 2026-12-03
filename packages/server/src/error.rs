@@ -248,6 +248,29 @@ pub enum AppError {
 }
 
 impl AppError {
+    /// One record of a bulk action refused: its code and message, which the
+    /// action reports while it carries on with the rest. The server's own
+    /// failure (an outage, a 5xx) refuses no record: it is returned as is
+    /// and fails the whole action, so the caller sees the outage rather than
+    /// every record refused.
+    pub(crate) fn into_refusal(self) -> Result<(String, String), AppError> {
+        match self {
+            AppError::DatabaseUnavailable
+            | AppError::DatabaseBusy
+            | AppError::QueueUnavailable
+            | AppError::StorageUnavailable
+            | AppError::Internal(_) => Err(self),
+            other => {
+                let (status, body) = other.status_and_body();
+                if status.is_server_error() {
+                    Err(AppError::Internal(body.message))
+                } else {
+                    Ok((body.code, body.message))
+                }
+            }
+        }
+    }
+
     fn status_and_body(self) -> (StatusCode, ErrorBody) {
         let simple = |code: HostCode, message: String| ErrorBody {
             code: code.as_str().into(),

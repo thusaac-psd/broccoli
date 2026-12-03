@@ -100,6 +100,9 @@ pub fn handle_standings(
 
     let problems = load_problems(host, contest_id)?;
 
+    // The participant query of `load_participants` in `plugins/ioi/src/api.rs`
+    // and `plugins/icpc/src/lib.rs`, in user id order; see
+    // `docs/plans/dedup-backlog.md`.
     let mut p = Params::new();
     let sql = format!(
         "SELECT cu.user_id, u.username, u.display_name FROM contest_user cu \

@@ -7,7 +7,7 @@ use axum::response::IntoResponse;
 use broccoli_server_sdk::permissions as perm;
 use common::db::DatabaseTransaction;
 use sea_orm::prelude::Expr;
-use sea_orm::sea_query::{Func, LikeExpr, Query as SeaQuery};
+use sea_orm::sea_query::Query as SeaQuery;
 use sea_orm::*;
 use tracing::instrument;
 
@@ -52,7 +52,7 @@ use crate::extractors::json::AppJson;
 use crate::extractors::path::AppPath;
 use crate::models::contest::*;
 use crate::models::problem::validate_key;
-use crate::models::shared::{PageWindow, escape_like};
+use crate::models::shared::PageWindow;
 use crate::services::config_issues::ConfigChecker;
 use crate::services::plugin_config::{ConfigChange, Reads, delete_configs_of_contest};
 use crate::state::AppState;
@@ -172,13 +172,19 @@ pub async fn list_contests(
     }
 
     if let Some(ref search) = query.search {
-        let term = escape_like(search.trim());
-        if !term.is_empty() {
-            select = select.filter(
-                Expr::expr(Func::lower(Expr::col(contest::Column::Title)))
-                    .like(LikeExpr::new(format!("%{}%", term.to_lowercase())).escape('\\')),
-            );
-        }
+        select = select.filter(crate::utils::query::title_or_id(
+            search,
+            contest::Column::Title,
+            contest::Column::Id,
+        ));
+    }
+    if let Some(ref phase) = query.phase {
+        let phase = phase_named(phase)?;
+        select = select.filter(Expr::cust(format!(
+            "{} = '{}'",
+            crate::utils::contest::phase_sql("contest", "NOW()"),
+            crate::utils::contest::phase_sql_label(phase),
+        )));
     }
 
     let sort_by = query.sort_by.as_deref().unwrap_or("created_at");
@@ -468,7 +474,54 @@ pub async fn delete_contest(
     AppPath(id): AppPath<i32>,
 ) -> Result<impl IntoResponse, AppError> {
     auth_user.require_permission(perm::CONTEST_DELETE)?;
+    delete_one_contest(&state, id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+/// The phase a list filter names ([`crate::utils::contest::phase_sql_label`]).
+fn phase_named(name: &str) -> Result<crate::utils::contest::ContestPhase, AppError> {
+    use crate::utils::contest::ContestPhase::*;
+    [Unactivated, Upcoming, Running, Ended, Deactivated]
+        .into_iter()
+        .find(|phase| crate::utils::contest::phase_sql_label(*phase) == name)
+        .ok_or_else(|| {
+            AppError::Validation(
+                "phase must be one of: unactivated, upcoming, running, ended, deactivated".into(),
+            )
+        })
+}
 
+#[utoipa::path(
+    delete,
+    path = "/bulk",
+    tag = "Contests",
+    operation_id = "bulkDeleteContests",
+    summary = "Soft-delete several contests",
+    description = "Deletes each named contest as `DELETE /contests/{id}` would, each on its own: a contest that cannot be deleted (no such contest) is listed in `refused` with the code deleting it alone would answer, and the rest are still deleted. Requires `contest:delete` permission. Accepts 1-1000 distinct IDs.",
+    request_body = BulkContestsRequest,
+    responses(
+        (status = 200, description = "What was deleted and what was refused", body = crate::models::bulk::BulkOutcome),
+        (status = 400, description = "No IDs, too many, or a duplicate (VALIDATION_ERROR)", body = ErrorBody),
+        (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
+        (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
+    ),
+    security(("jwt" = [])),
+)]
+#[instrument(skip(state, auth_user, payload))]
+pub async fn bulk_delete_contests(
+    auth_user: AuthUser,
+    State(state): State<AppState>,
+    AppJson(payload): AppJson<BulkContestsRequest>,
+) -> Result<Json<crate::models::bulk::BulkOutcome>, AppError> {
+    auth_user.require_permission(perm::CONTEST_DELETE)?;
+    crate::models::shared::validate_bulk_ids(&payload.contest_ids, "contest_ids", 1000)?;
+    let outcome =
+        crate::models::bulk::each_record(&payload.contest_ids, |id| delete_one_contest(&state, id))
+            .await?;
+    Ok(Json(outcome))
+}
+
+/// Soft-deletes contest `id` with its configs.
+async fn delete_one_contest(state: &AppState, id: i32) -> Result<(), AppError> {
     let txn = state.db.begin().await?;
     let contest = find_contest_for_update(&txn, id).await?;
 
@@ -481,10 +534,11 @@ pub async fn delete_contest(
     txn.commit().await?;
     state.live.contest_changed(id);
     change
-        .recheck(&state.db, &ConfigChecker::of(&state), Reads::Committed)
+        .recheck(&state.db, &ConfigChecker::of(state), Reads::Committed)
         .await;
-    Ok(StatusCode::NO_CONTENT)
+    Ok(())
 }
+
 pub(super) async fn find_contest_for_update(
     txn: &DatabaseTransaction,
     id: i32,

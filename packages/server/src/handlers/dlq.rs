@@ -4,7 +4,7 @@ use broccoli_server_sdk::permissions as perm;
 use common::db::DatabaseConnection;
 use common::{DlqMessageType, SubmissionStatus};
 use sea_orm::sea_query::LockType;
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect, TransactionTrait};
+use sea_orm::{EntityTrait, QueryFilter, QueryOrder, QuerySelect, TransactionTrait};
 use tracing::{info, instrument};
 
 use crate::dispatcher::queue_depth::enforce_queue_depth_admission;
@@ -51,16 +51,11 @@ pub async fn list_dlq_messages(
 ) -> Result<Json<DlqListResponse>, AppError> {
     auth_user.require_permission(perm::DLQ_MANAGE)?;
 
-    let message_type = params
-        .message_type
-        .map(|mt| mt.parse::<DlqMessageType>())
-        .transpose()
-        .map_err(AppError::Validation)?;
-
+    let condition = params.filter().condition()?;
     let window = PageWindow::new(params.page, params.per_page)?;
 
     let dlq = dlq_service(&state.db);
-    let (messages, total) = dlq.list(message_type, params.resolved, window).await?;
+    let (messages, total) = dlq.list(condition, window).await?;
 
     let data: Vec<DlqMessageResponse> = messages.into_iter().map(Into::into).collect();
 
@@ -392,8 +387,8 @@ pub async fn delete_dlq_message(
     tag = "Dead Letter Queue",
     operation_id = "bulkRetryDlq",
     summary = "Bulk-retry DLQ messages",
-    description = "Retries multiple dead letter messages by resetting their submissions to Queued (the claim fiber then promotes each to Pending) and re-dispatching to the plugin-based judging system. Supports either specific message IDs or filter-based selection. Only stuck_submission messages with a known submission_id in SystemError state, and hook_event messages whose event is dead, are retryable; other message types are skipped. Requires `dlq:manage` permission.",
-    request_body = BulkRetryDlqRequest,
+    description = "Retries multiple dead letter messages by resetting their submissions to Queued (the claim fiber then promotes each to Pending) and re-dispatching to the plugin-based judging system. Takes the messages named, or the open ones a filter selects (the same filter the list takes). Only stuck_submission messages with a known submission_id in SystemError state, and hook_event messages whose event is dead, are retryable; other message types are skipped. Requires `dlq:manage` permission.",
+    request_body = BulkDlqSelection,
     responses(
         (status = 200, description = "Bulk retry result", body = BulkRetryDlqResponse),
         (status = 400, description = "Validation error (VALIDATION_ERROR)", body = ErrorBody),
@@ -407,10 +402,10 @@ pub async fn delete_dlq_message(
 pub async fn bulk_retry_dlq(
     auth_user: AuthUser,
     State(state): State<AppState>,
-    AppJson(payload): AppJson<BulkRetryDlqRequest>,
+    AppJson(payload): AppJson<BulkDlqSelection>,
 ) -> Result<Json<BulkRetryDlqResponse>, AppError> {
     auth_user.require_permission(perm::DLQ_MANAGE)?;
-    validate_bulk_retry_dlq(&payload)?;
+    let selection = payload.condition()?;
     // Backpressure on POST: bulk DLQ retry flips many
     // submissions back to `Queued` in a single call. The check here
     // samples the depth **once at the start** of the bulk insert,
@@ -427,36 +422,20 @@ pub async fn bulk_retry_dlq(
     // (`submission.rs`) by design.
     enforce_queue_depth_admission(&state).await?;
 
-    let message_ids: Vec<i32> = if let Some(ref ids) = payload.message_ids {
-        ids.clone()
-    } else {
-        let mut query = dead_letter_message::Entity::find()
-            .filter(dead_letter_message::Column::Resolved.eq(false));
-
-        if let Some(ref mt) = payload.message_type {
-            query = query.filter(dead_letter_message::Column::MessageType.eq(mt.as_str()));
-        }
-        if let Some(ref ec) = payload.error_code {
-            query = query.filter(dead_letter_message::Column::ErrorCode.eq(ec.as_str()));
-        }
-
-        let ids: Vec<i32> = query
-            .select_only()
-            .column(dead_letter_message::Column::Id)
-            .order_by_asc(dead_letter_message::Column::CreatedAt)
-            .limit(10001)
-            .into_tuple::<i32>()
-            .all(&state.db)
-            .await?;
-
-        if ids.len() > 10_000 {
-            return Err(AppError::Validation(
-                "Filter matches more than 10,000 messages. Narrow your filters.".into(),
-            ));
-        }
-
-        ids
-    };
+    let message_ids: Vec<i32> = dead_letter_message::Entity::find()
+        .filter(selection)
+        .select_only()
+        .column(dead_letter_message::Column::Id)
+        .order_by_asc(dead_letter_message::Column::CreatedAt)
+        .limit(BULK_FILTER_LIMIT + 1)
+        .into_tuple::<i32>()
+        .all(&state.db)
+        .await?;
+    if message_ids.len() as u64 > BULK_FILTER_LIMIT {
+        return Err(AppError::Validation(format!(
+            "Filter matches more than {BULK_FILTER_LIMIT} messages. Narrow your filters."
+        )));
+    }
 
     let mut retried = 0usize;
     let mut skipped = 0usize;
@@ -529,8 +508,8 @@ pub async fn bulk_retry_dlq(
     tag = "Dead Letter Queue",
     operation_id = "bulkDeleteDlq",
     summary = "Bulk-delete (resolve) DLQ messages",
-    description = "Marks multiple DLQ messages as resolved without retrying. Requires `dlq:manage` permission.",
-    request_body = BulkDeleteDlqRequest,
+    description = "Marks multiple DLQ messages as resolved without retrying: the ones named, or the open ones a filter selects (the same filter the list takes). Requires `dlq:manage` permission.",
+    request_body = BulkDlqSelection,
     responses(
         (status = 200, description = "Messages resolved", body = BulkDeleteDlqResponse),
         (status = 400, description = "Validation error (VALIDATION_ERROR)", body = ErrorBody),
@@ -543,15 +522,13 @@ pub async fn bulk_retry_dlq(
 pub async fn bulk_delete_dlq(
     auth_user: AuthUser,
     State(state): State<AppState>,
-    AppJson(payload): AppJson<BulkDeleteDlqRequest>,
+    AppJson(payload): AppJson<BulkDlqSelection>,
 ) -> Result<Json<BulkDeleteDlqResponse>, AppError> {
     auth_user.require_permission(perm::DLQ_MANAGE)?;
-    validate_bulk_delete_dlq(&payload)?;
+    let selection = payload.condition()?;
 
     let dlq = dlq_service(&state.db);
-    let rows_affected = dlq
-        .resolve_many(&payload.message_ids, auth_user.user_id)
-        .await?;
+    let rows_affected = dlq.resolve_many(selection, auth_user.user_id).await?;
 
     info!(
         deleted = rows_affected,
