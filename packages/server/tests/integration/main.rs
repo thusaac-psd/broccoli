@@ -3,6 +3,7 @@
 #![allow(clippy::disallowed_methods)]
 
 mod additional_file;
+mod admin_lists;
 mod attachment;
 mod auth;
 mod bootstrap_admin;
@@ -45,6 +46,7 @@ mod plugin_writes;
 mod privilege_ceiling;
 mod problem;
 mod queue_outage;
+mod readiness;
 mod registration;
 mod rejudge_visibility;
 mod request_rejections;

@@ -772,7 +772,7 @@ mod bulk_retry_dlq {
         let res = app
             .post_with_token(
                 routes::DLQ_BULK_RETRY,
-                &json!({"message_ids": [1], "message_type": "stuck_submission"}),
+                &json!({"message_ids": [1], "filter": {"message_type": "stuck_submission"}}),
                 &admin_token,
             )
             .await;
@@ -834,7 +834,7 @@ mod bulk_retry_dlq {
         let res = app
             .post_with_token(
                 routes::DLQ_BULK_RETRY,
-                &json!({"message_type": "stuck_submission"}),
+                &json!({"filter": {"message_type": "stuck_submission"}}),
                 &admin_token,
             )
             .await;
@@ -983,5 +983,200 @@ mod bulk_delete_dlq {
 
         assert_eq!(res.status, 403);
         assert_eq!(res.body["code"], "PERMISSION_DENIED");
+    }
+}
+
+/// One filter selects what the list shows and what a bulk action acts on, so
+/// "everything matching" acts on exactly the messages the operator sees.
+mod dlq_filters {
+    use super::*;
+    use sea_orm::{ConnectionTrait, DbBackend, Statement};
+
+    async fn exec(app: &TestApp, sql: String) {
+        app.db
+            .execute_raw(Statement::from_string(DbBackend::Postgres, sql))
+            .await
+            .unwrap();
+    }
+
+    fn listed_ids(body: &serde_json::Value) -> Vec<i64> {
+        let mut ids: Vec<i64> = body["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["id"].as_i64().unwrap())
+            .collect();
+        ids.sort_unstable();
+        ids
+    }
+
+    struct Fixture {
+        admin: String,
+        contest_id: i32,
+        problem_id: i32,
+        /// A stuck submission of the contest's problem in the contest.
+        in_contest: i32,
+        /// A stuck submission of the same problem outside the contest.
+        practice: i32,
+        /// Another problem's stuck submission, failing with another code.
+        other_problem: i32,
+        /// A message with no submission.
+        operation: i32,
+    }
+
+    async fn fixture(app: &TestApp) -> Fixture {
+        let admin = app
+            .create_user_with_role("admin_filters", "password123", "admin")
+            .await;
+        let problem_id = app.create_problem(&admin, "Filtered").await;
+        let other = app.create_problem(&admin, "Other").await;
+        let contest_id = app.create_contest(&admin, "Round", true, false).await;
+
+        let sub_contest =
+            insert_submission(app, 1, problem_id, SubmissionStatus::SystemError).await;
+        exec(
+            app,
+            format!("UPDATE submission SET contest_id = {contest_id} WHERE id = {sub_contest}"),
+        )
+        .await;
+        let sub_practice =
+            insert_submission(app, 1, problem_id, SubmissionStatus::SystemError).await;
+        let sub_other = insert_submission(app, 1, other, SubmissionStatus::SystemError).await;
+
+        let in_contest = create_dlq_entry(app, sub_contest, "stuck_submission", false).await;
+        let practice = create_dlq_entry(app, sub_practice, "stuck_submission", false).await;
+        let other_problem = create_dlq_entry(app, sub_other, "stuck_submission", false).await;
+        let operation = create_dlq_entry(app, 8800, "operation_task", false).await;
+        exec(
+            app,
+            format!(
+                "UPDATE dead_letter_message SET error_code = 'PLUGIN_TRAP', \
+                 last_failed_at = '2026-01-02T00:00:00Z' WHERE id = {other_problem}"
+            ),
+        )
+        .await;
+        exec(
+            app,
+            format!(
+                "UPDATE dead_letter_message SET last_failed_at = '2026-01-01T00:00:00Z' \
+                 WHERE id <> {other_problem}"
+            ),
+        )
+        .await;
+        Fixture {
+            admin,
+            contest_id,
+            problem_id,
+            in_contest,
+            practice,
+            other_problem,
+            operation,
+        }
+    }
+
+    async fn list(app: &TestApp, fx: &Fixture, query: &str) -> Vec<i64> {
+        let res = app
+            .get_with_token(&format!("{}?{query}", routes::DLQ), &fx.admin)
+            .await;
+        assert_eq!(res.status, 200, "{query}: {}", res.text);
+        listed_ids(&res.body)
+    }
+
+    #[tokio::test]
+    async fn the_list_filters_by_error_code_contest_problem_and_time() {
+        let app = TestApp::spawn().await;
+        let fx = fixture(&app).await;
+        let ids = |v: &[i32]| {
+            let mut v: Vec<i64> = v.iter().map(|&i| i64::from(i)).collect();
+            v.sort_unstable();
+            v
+        };
+
+        assert_eq!(
+            list(&app, &fx, "error_code=PLUGIN_TRAP").await,
+            ids(&[fx.other_problem])
+        );
+        assert_eq!(
+            list(&app, &fx, &format!("contest_id={}", fx.contest_id)).await,
+            ids(&[fx.in_contest])
+        );
+        assert_eq!(
+            list(&app, &fx, &format!("problem_id={}", fx.problem_id)).await,
+            ids(&[fx.in_contest, fx.practice])
+        );
+        assert_eq!(
+            list(&app, &fx, "failed_since=2026-01-01T12:00:00Z").await,
+            ids(&[fx.other_problem])
+        );
+        assert_eq!(
+            list(&app, &fx, "failed_until=2026-01-01T12:00:00Z").await,
+            ids(&[fx.in_contest, fx.practice, fx.operation])
+        );
+        assert_eq!(
+            list(
+                &app,
+                &fx,
+                &format!("message_type=stuck_submission&problem_id={}", fx.problem_id)
+            )
+            .await,
+            ids(&[fx.in_contest, fx.practice])
+        );
+    }
+
+    #[tokio::test]
+    async fn resolving_by_filter_resolves_exactly_the_matching_open_messages() {
+        let app = TestApp::spawn().await;
+        let fx = fixture(&app).await;
+
+        let res = app
+            .delete_with_body_and_token(
+                routes::DLQ_BULK,
+                &json!({"filter": {"problem_id": fx.problem_id}}),
+                &fx.admin,
+            )
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        assert_eq!(res.body["deleted"], 2, "{}", res.text);
+
+        let open = list(&app, &fx, "resolved=false").await;
+        assert_eq!(open, {
+            let mut v = vec![i64::from(fx.other_problem), i64::from(fx.operation)];
+            v.sort_unstable();
+            v
+        });
+    }
+
+    #[tokio::test]
+    async fn retrying_by_filter_retries_only_the_matching_messages() {
+        let app = TestApp::spawn().await;
+        let fx = fixture(&app).await;
+
+        let res = app
+            .post_with_token(
+                routes::DLQ_BULK_RETRY,
+                &json!({"filter": {"contest_id": fx.contest_id}}),
+                &fx.admin,
+            )
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        assert_eq!(res.body["retried"], 1, "{}", res.text);
+        assert_eq!(res.body["skipped"], 0, "{}", res.text);
+    }
+
+    #[tokio::test]
+    async fn a_bulk_action_takes_ids_or_a_filter_and_never_none_or_both() {
+        let app = TestApp::spawn().await;
+        let fx = fixture(&app).await;
+        for body in [
+            json!({}),
+            json!({"filter": {}}),
+            json!({"message_ids": [fx.practice], "filter": {"problem_id": fx.problem_id}}),
+        ] {
+            let res = app
+                .delete_with_body_and_token(routes::DLQ_BULK, &body, &fx.admin)
+                .await;
+            assert_eq!(res.status, 400, "{body}: {}", res.text);
+            assert_eq!(res.body["code"], "VALIDATION_ERROR", "{body}");
+        }
     }
 }

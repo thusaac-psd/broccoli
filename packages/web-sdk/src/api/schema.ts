@@ -396,7 +396,7 @@ export interface paths {
     };
     /**
      * Aggregated system health
-     * @description Returns workers, queue depths, whether the fleet takes work (`intake`), submissions in flight, queued and parked (waiting until every plugin they need, of any kind `Provided` names, has an enabled provider), the unresolved DLQ count, and each server's readiness (`servers`: whether it passes `GET /readyz`, and the plugins it lacks while another server serves them) in a single response. While the message queue is unreachable, `queue_state` is `unreachable`, `queues` is empty and `workers` is the list last read, marked by `workers_stale`. Requires `system:view` permission.
+     * @description Returns the worker counts (live, taking work, tasks in flight; `GET /admin/system/workers` lists the workers), whether the fleet takes work (`intake`), submissions in flight, queued and parked (waiting until every plugin they need, of any kind `Provided` names, has an enabled provider), the unresolved DLQ count, and each server's readiness (`servers`: whether it passes `GET /readyz`, and the plugins it lacks while another server serves them) in a single response. While the message queue is unreachable, `queue_state` is `unreachable` and the worker counts are of the list last read, marked by `workers_stale`. Requires `system:view` permission.
      */
     get: operations['getSystemOverview'];
     put?: never;
@@ -416,7 +416,7 @@ export interface paths {
     };
     /**
      * List MQ queue depths
-     * @description Returns the depth of each message queue stream (shared operation tasks, each live worker's pinned tasks, this server's replies, dead letters), split into unread and pending entries. Requires `system:view` permission.
+     * @description Returns a page of the message queue streams' depths (shared operation tasks, each live worker's pinned tasks, this server's replies, dead letters), split into unread and pending entries. `search` keeps the streams whose name contains it, ignoring case. Empty while the queue is unreachable. Requires `system:view` permission.
      */
     get: operations['listSystemQueues'];
     put?: never;
@@ -456,7 +456,7 @@ export interface paths {
     };
     /**
      * List active workers
-     * @description Returns the live workers: those whose liveness key in Redis has not expired (it lives 15 seconds without renewal). While the message queue is unreachable, `queue_state` is `unreachable` and `workers` is the list last read, marked by `workers_stale`. Requires `system:view` permission.
+     * @description Returns a page of the live workers, in id order: those whose liveness key in Redis has not expired (it lives 15 seconds without renewal). `search` keeps the workers whose id, host name, IP address, version or OS contains it, ignoring case. While the message queue is unreachable, `queue_state` is `unreachable` and `workers` is of the list last read, marked by `workers_stale`. Requires `system:view` permission.
      */
     get: operations['listSystemWorkers'];
     put?: never;
@@ -771,6 +771,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/contests/bulk': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /**
+     * Soft-delete several contests
+     * @description Deletes each named contest as `DELETE /contests/{id}` would, each on its own: a contest that cannot be deleted (no such contest) is listed in `refused` with the code deleting it alone would answer, and the rest are still deleted. Requires `contest:delete` permission. Accepts 1-1000 distinct IDs.
+     */
+    delete: operations['bulkDeleteContests'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/contests/{id}': {
     parameters: {
       query?: never;
@@ -823,6 +843,90 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/contests/{id}/clarifications/answer': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Send one answer to several questions
+     * @description Requires `contest:manage` permission. Replies to every question named, 1 to 100 of them, with the same text, in one transaction. With `publish`, the answer is published once, under the earliest of the questions, which becomes public with it; the other askers get it as a private reply, so participants do not see the same answer repeated. With `resolve`, every question is marked answered. Each question's claim is released.
+     */
+    post: operations['answerClarifications'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/contests/{id}/clarifications/templates': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List a contest's canned replies
+     * @description Requires `contest:manage` permission. The canned replies the contest's judges share, by title.
+     */
+    get: operations['listClarificationTemplates'];
+    put?: never;
+    /**
+     * Save a canned reply
+     * @description Requires `contest:manage` permission. Saves a reply the contest's judges can pick by its title, at most 200 a contest.
+     */
+    post: operations['createClarificationTemplate'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/contests/{id}/clarifications/templates/{template_id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /**
+     * Delete a canned reply
+     * @description Requires `contest:manage` permission.
+     */
+    delete: operations['deleteClarificationTemplate'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/contests/{id}/clarifications/{clarification_id}/claim': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Claim a question to answer it, or release it
+     * @description Requires `contest:manage` permission. A claim tells the other judges who is answering, so two do not answer the same question; claiming a question another judge holds takes it over, and a release clears only the caller's own claim. Only an unresolved question can be claimed. A judge's reply, or resolving the thread, releases the claim.
+     */
+    post: operations['claimClarification'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/contests/{id}/clarifications/{clarification_id}/replies/{reply_id}/toggle-public': {
     parameters: {
       query?: never;
@@ -854,7 +958,7 @@ export interface paths {
     put?: never;
     /**
      * Reply to a clarification
-     * @description Users with `contest:manage` permission, the question author, or the DM recipient can reply. Multiple replies are allowed; a participant's replies count toward the same 10 a minute as their questions. When an admin sets `is_public`, the reply and its question become visible to every participant; `is_public` from anyone else is ignored.
+     * @description Users with `contest:manage` permission, the question author, or the DM recipient can reply. Multiple replies are allowed; a participant's replies count toward the same 10 a minute as their questions. When an admin sets `is_public`, the reply and its question become visible to every participant; `is_public` from anyone else is ignored. `resolve` marks the thread answered with the reply, for staff and the question's author; a staff reply also releases the question's claim.
      */
     post: operations['replyClarification'];
     delete?: never;
@@ -1113,7 +1217,11 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    post?: never;
+    /**
+     * Add several problems to a contest
+     * @description Adds each named problem to the contest, in the order named, each under the next label the contest does not use yet (`A`..`Z`, then `AA`, `AB`, ...) and after its last problem. A problem that cannot be added (already in the contest, or no such problem) is listed in `refused` with the code adding it alone would answer, and the rest are still added. Requires `contest:manage` permission. Accepts 1-1000 distinct IDs.
+     */
+    post: operations['bulkAddContestProblems'];
     /**
      * Bulk-remove problems from a contest
      * @description Removes multiple problems from a contest in a single operation. Requires `contest:manage` permission. All provided problem IDs must be currently in the contest.
@@ -1351,6 +1459,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/contests/{id}/readiness': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * What a contest and its problems still lack before they can be judged
+     * @description Lists what keeps the contest from being judged as set up: no problems, its contest type unprovided or closed, the configs of the contest and its contest problems the plugins find something wrong with, and each problem's readiness as the contest judges it, in contest order. `ready` when nothing is listed anywhere.
+     */
+    get: operations['getContestReadiness'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/contests/{id}/register': {
     parameters: {
       query?: never;
@@ -1427,7 +1555,7 @@ export interface paths {
     post?: never;
     /**
      * Bulk-delete (resolve) DLQ messages
-     * @description Marks multiple DLQ messages as resolved without retrying. Requires `dlq:manage` permission.
+     * @description Marks multiple DLQ messages as resolved without retrying: the ones named, or the open ones a filter selects (the same filter the list takes). Requires `dlq:manage` permission.
      */
     delete: operations['bulkDeleteDlq'];
     options?: never;
@@ -1446,7 +1574,7 @@ export interface paths {
     put?: never;
     /**
      * Bulk-retry DLQ messages
-     * @description Retries multiple dead letter messages by resetting their submissions to Queued (the claim fiber then promotes each to Pending) and re-dispatching to the plugin-based judging system. Supports either specific message IDs or filter-based selection. Only stuck_submission messages with a known submission_id in SystemError state, and hook_event messages whose event is dead, are retryable; other message types are skipped. Requires `dlq:manage` permission.
+     * @description Retries multiple dead letter messages by resetting their submissions to Queued (the claim fiber then promotes each to Pending) and re-dispatching to the plugin-based judging system. Takes the messages named, or the open ones a filter selects (the same filter the list takes). Only stuck_submission messages with a known submission_id in SystemError state, and hook_event messages whose event is dead, are retryable; other message types are skipped. Requires `dlq:manage` permission.
      */
     post: operations['bulkRetryDlq'];
     delete?: never;
@@ -1686,6 +1814,26 @@ export interface paths {
      */
     post: operations['createProblem'];
     delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/problems/bulk': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /**
+     * Soft-delete several problems
+     * @description Deletes each named problem as `DELETE /problems/{id}` would, each on its own: a problem that may not be deleted (it is part of a contest, or there is no such problem) is listed in `refused` with the code deleting it alone would answer, and the rest are still deleted. Requires `problem:delete` permission. Accepts 1-1000 distinct IDs.
+     */
+    delete: operations['bulkDeleteProblems'];
     options?: never;
     head?: never;
     patch?: never;
@@ -1937,6 +2085,26 @@ export interface paths {
     post?: never;
     /** Delete config for a namespace on a problem */
     delete: operations['deleteProblemConfig'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/problems/{id}/readiness': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * What a problem still lacks before it can be judged
+     * @description Lists what keeps the problem from being judged as set up, judged under its default contest type: no test cases, a key no plugin provides, a plugin that provides one disabled or loaded on no live server, a checker that compiles a checker source with no file it compiles, and every config the plugins find something wrong with (as `GET /problems/{id}/config/issues` lists them; those in contests too when the caller may manage contests). `ready` when nothing is listed.
+     */
+    get: operations['getProblemReadiness'];
+    put?: never;
+    post?: never;
+    delete?: never;
     options?: never;
     head?: never;
     patch?: never;
@@ -2365,8 +2533,8 @@ export interface paths {
       cookie?: never;
     };
     /**
-     * List all users
-     * @description Returns all users with full stored fields. Requires `user:manage` permission.
+     * List users with pagination, search and a role filter
+     * @description Returns a page of users with full stored fields, found by username, display name or id and narrowed to a role. Sorts by `created_at` (the default), `id`, `username` or `display_name`. Requires `user:manage` permission.
      */
     get: operations['listUsers'];
     put?: never;
@@ -2395,6 +2563,50 @@ export interface paths {
      * @description Requires user:manage. Creates accounts with default roles and supplied or generated passwords. Bulk imports accept 1-1000 entries and are atomic: a conflict or invalid entry creates no accounts. Existing accounts are never modified.
      */
     post: operations['bulkCreateUsers'];
+    /**
+     * Soft-delete several users
+     * @description Deletes each named user as `DELETE /users/{id}` would, each on its own: a user that may not be deleted is listed in `refused` with the code deleting them alone would answer, and the rest are still deleted. The caller's own account is always refused (CONFLICT), so selecting every user never deletes the admin doing it. Requires `user:manage` permission. Accepts 1-1000 distinct IDs.
+     */
+    delete: operations['bulkDeleteUsers'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/users/bulk/roles': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Give several users a role, or take it from them
+     * @description Gives (`add`) or takes (`remove`) one role for each named user, as `POST /users/{id}/roles` and `DELETE /users/{id}/roles/{role}` would, each on its own: a user it cannot change is listed in `refused` with the code changing them alone would answer, and the rest are still changed. Giving a role a user already holds, or taking one they do not hold, counts as done. Requires `user:manage` permission. Accepts 1-1000 distinct IDs.
+     */
+    post: operations['bulkChangeUserRoles'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/users/lookup': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Find users by name or id
+     * @description Returns the first users, by username, whose username or display name contains `search`, or of that id: their names only, for a filter to pick from. Requires `user:manage` or `submission:view_all` permission.
+     */
+    get: operations['lookUpUsers'];
+    put?: never;
+    post?: never;
     delete?: never;
     options?: never;
     head?: never;
@@ -2628,6 +2840,27 @@ export interface components {
       | 'technical_reports';
     /** @enum {string} */
     AlertSeverity: 'critical' | 'warning';
+    /** @description One answer sent to several questions at once. */
+    AnswerClarificationsRequest: {
+      /**
+       * @description The questions to answer, 1 to 100 of them, all in this contest.
+       * @example [
+       *       3,
+       *       5,
+       *       8
+       *     ]
+       */
+      clarification_ids: number[];
+      /** @example Yes, N can be 1. */
+      content: string;
+      /**
+       * @description Publish the answer to every participant. It is published once, under
+       *     the earliest of the questions; the other askers get it privately.
+       */
+      publish?: boolean;
+      /** @description Mark every question answered (resolved). */
+      resolve?: boolean;
+    };
     AttachmentListResponse: {
       attachments: components['schemas']['AttachmentResponse'][];
       /** Format: int64 */
@@ -2652,6 +2885,17 @@ export interface components {
        */
       size: number;
     };
+    /** @description The problems to add to a contest, in the order to add them. */
+    BulkAddContestProblemsRequest: {
+      /**
+       * @example [
+       *       5,
+       *       7,
+       *       9
+       *     ]
+       */
+      problem_ids: number[];
+    };
     BulkAddParticipantsRequest: {
       create_users?: components['schemas']['CreateUserEntry'][];
       usernames?: string[];
@@ -2661,6 +2905,16 @@ export interface components {
       already_enrolled: components['schemas']['BulkParticipantAdded'][];
       created: components['schemas']['BulkParticipantCreated'][];
       not_found: string[];
+    };
+    /** @description The contests a bulk action acts on. */
+    BulkContestsRequest: {
+      /**
+       * @example [
+       *       3,
+       *       4
+       *     ]
+       */
+      contest_ids: number[];
     };
     BulkCreateUsersRequest: {
       users: components['schemas']['CreateUserRequest'][];
@@ -2679,16 +2933,6 @@ export interface components {
       /** @example 3 */
       removed: number;
     };
-    BulkDeleteDlqRequest: {
-      /**
-       * @example [
-       *       5,
-       *       7,
-       *       9
-       *     ]
-       */
-      message_ids: number[];
-    };
     BulkDeleteDlqResponse: {
       /** @example 3 */
       deleted: number;
@@ -2706,6 +2950,35 @@ export interface components {
     BulkDeleteTestCasesResponse: {
       /** @example 3 */
       deleted: number;
+    };
+    /**
+     * @description The messages a bulk action acts on: the ones named (`message_ids`), or the
+     *     open ones a filter selects (`filter`), never both.
+     */
+    BulkDlqSelection: {
+      filter?: components['schemas']['DlqFilter'] | null;
+      /**
+       * @example [
+       *       5,
+       *       7,
+       *       9
+       *     ]
+       */
+      message_ids?: number[] | null;
+    };
+    /**
+     * @description What a bulk action did: the records it acted on (`done`), in the order
+     *     named, and those it refused (`refused`).
+     */
+    BulkOutcome: {
+      /**
+       * @example [
+       *       5,
+       *       9
+       *     ]
+       */
+      done: number[];
+      refused: components['schemas']['BulkRefusal'][];
     };
     BulkParticipantAdded: {
       display_name: string;
@@ -2728,6 +3001,35 @@ export interface components {
       user_id: number;
       /** @example charlie */
       username: string;
+    };
+    /** @description The problems a bulk action acts on. */
+    BulkProblemsRequest: {
+      /**
+       * @example [
+       *       5,
+       *       7,
+       *       9
+       *     ]
+       */
+      problem_ids: number[];
+    };
+    /** @description One record a bulk action refused. */
+    BulkRefusal: {
+      /**
+       * @description The code acting on this record alone would have answered.
+       * @example CONFLICT
+       */
+      code: string;
+      /**
+       * Format: int32
+       * @example 7
+       */
+      id: number;
+      /**
+       * @description An English description for logs and developers; never translated.
+       * @example Cannot delete problem associated with a contest
+       */
+      message: string;
     };
     BulkRejudgeRequest: {
       /**
@@ -2757,11 +3059,6 @@ export interface components {
        */
       queued: number;
     };
-    BulkRetryDlqRequest: {
-      error_code?: string | null;
-      message_ids?: number[] | null;
-      message_type?: string | null;
-    };
     BulkRetryDlqResponse: {
       errors: components['schemas']['BulkRetryError'][];
       /** @example 2 */
@@ -2777,6 +3074,29 @@ export interface components {
        * @example 7
        */
       id: number;
+    };
+    /** @description One role given to, or taken from, several users. */
+    BulkRoleChangeRequest: {
+      action: components['schemas']['RoleChange'];
+      /** @example problem_setter */
+      role: string;
+      /**
+       * @example [
+       *       4,
+       *       8
+       *     ]
+       */
+      user_ids: number[];
+    };
+    /** @description Users a bulk action acts on. */
+    BulkUsersRequest: {
+      /**
+       * @example [
+       *       4,
+       *       8
+       *     ]
+       */
+      user_ids: number[];
     };
     /** @description One scope's row of a namespace, as the cascade read it. */
     CascadeLevel: {
@@ -2809,6 +3129,11 @@ export interface components {
     CheckerSourceResponse: {
       files?: components['schemas']['CheckerSourceFile'][] | null;
     };
+    /** @description Claim a question to answer it, or release it. */
+    ClaimClarificationRequest: {
+      /** @example true */
+      claimed: boolean;
+    };
     ClarificationListResponse: {
       data: components['schemas']['ClarificationResponse'][];
     };
@@ -2839,6 +3164,14 @@ export interface components {
       author_id: number;
       /** @example alice */
       author_name: string;
+      /** Format: date-time */
+      claimed_at?: string | null;
+      /**
+       * Format: int32
+       * @description The judge answering it right now. Shown only to staff.
+       */
+      claimed_by?: number | null;
+      claimed_by_name?: string | null;
       /** @example question */
       clarification_type: string;
       content: string;
@@ -2856,6 +3189,12 @@ export interface components {
       id: number;
       /** @example false */
       is_public: boolean;
+      /**
+       * Format: int32
+       * @description The contest problem it is about; `None` for the contest in general.
+       * @example 12
+       */
+      problem_id?: number | null;
       /** Format: int32 */
       recipient_id?: number | null;
       recipient_name?: string | null;
@@ -2868,6 +3207,23 @@ export interface components {
       resolved_by_name?: string | null;
       /** Format: date-time */
       updated_at: string;
+    };
+    ClarificationTemplateListResponse: {
+      data: components['schemas']['ClarificationTemplateResponse'][];
+    };
+    /** @description A canned reply a contest's judges share. */
+    ClarificationTemplateResponse: {
+      /** @example All constraints are as stated in the problem statement. */
+      content: string;
+      /** Format: date-time */
+      created_at: string;
+      /**
+       * Format: int32
+       * @example 1
+       */
+      id: number;
+      /** @example Constraints are as stated */
+      title: string;
     };
     /**
      * @description What a config write sends in place of a secret field's value to clear
@@ -3367,6 +3723,20 @@ export interface components {
       problem_title?: string | null;
       withheld?: components['schemas']['Withheld'] | null;
     };
+    /**
+     * @description What a contest still lacks: its own issues, the configs of the contest
+     *     and its contest problems that have issues, and each problem's readiness
+     *     as it is judged in the contest, in contest order. `ready` when nothing is
+     *     listed anywhere.
+     */
+    ContestReadiness: {
+      config_issues: components['schemas']['IncompatibleConfig'][];
+      /** Format: int32 */
+      contest_id: number;
+      issues: components['schemas']['ReadinessIssue'][];
+      problems: components['schemas']['ProblemReadiness'][];
+      ready: boolean;
+    };
     ContestResponse: {
       /**
        * Format: date-time
@@ -3478,9 +3848,21 @@ export interface components {
       is_public?: boolean | null;
       /**
        * Format: int32
+       * @description The contest problem it is about; omitted for the contest in general.
+       * @example 12
+       */
+      problem_id?: number | null;
+      /**
+       * Format: int32
        * @example 7
        */
       recipient_id?: number | null;
+    };
+    CreateClarificationTemplateRequest: {
+      /** @example All constraints are as stated in the problem statement. */
+      content: string;
+      /** @example Constraints are as stated */
+      title: string;
     };
     CreateContestRequest: {
       /**
@@ -3660,6 +4042,39 @@ export interface components {
     };
     DeviceTokenRequest: {
       device_code: string;
+    };
+    /**
+     * @description Which dead letter messages a list shows or a bulk action acts on: each
+     *     field set narrows the selection, and an unset one leaves it open. The one
+     *     rule the list and both bulk actions select by ([`Self::condition`]), so a
+     *     bulk action on a filter acts on exactly the messages the list shows for it.
+     */
+    DlqFilter: {
+      /**
+       * Format: int32
+       * @description Messages about a submission made in this contest.
+       */
+      contest_id?: number | null;
+      /** @example MAX_RETRIES_EXCEEDED */
+      error_code?: string | null;
+      /**
+       * Format: date-time
+       * @description Messages last dead-lettered at or after this time.
+       */
+      failed_since?: string | null;
+      /**
+       * Format: date-time
+       * @description Messages last dead-lettered before this time.
+       */
+      failed_until?: string | null;
+      /** @example stuck_submission */
+      message_type?: string | null;
+      /**
+       * Format: int32
+       * @description Messages about a submission to this problem.
+       */
+      problem_id?: number | null;
+      resolved?: boolean | null;
     };
     DlqListResponse: {
       data: components['schemas']['DlqMessageResponse'][];
@@ -4087,6 +4502,12 @@ export interface components {
        *     problem scopes.
        */
       contest_id?: number | null;
+      /**
+       * @description The title of the contest the config belongs to, at the contest and
+       *     contest problem scopes.
+       * @example Spring Cup
+       */
+      contest_title?: string | null;
       /**
        * @description What the plugin finds: what its schema or its namespace's validate
        *     function refuses in the config itself, then what the target's data
@@ -4826,6 +5247,21 @@ export interface components {
       data: components['schemas']['ProblemListItem'][];
       pagination: components['schemas']['Pagination'];
     };
+    /**
+     * @description What a problem still lacks (`issues`), and what the plugins find wrong
+     *     with its configs (`config_issues`, as `GET /problems/{id}/config/issues`
+     *     lists them). `ready` when both are empty.
+     */
+    ProblemReadiness: {
+      config_issues: components['schemas']['IncompatibleConfig'][];
+      issues: components['schemas']['ReadinessIssue'][];
+      /** @description Its label in the contest, in a contest's readiness. */
+      label?: string | null;
+      /** Format: int32 */
+      problem_id: number;
+      ready: boolean;
+      title: string;
+    };
     ProblemResponse: {
       /** @example lines */
       checker_format: string;
@@ -4946,8 +5382,43 @@ export interface components {
      */
     QueueState: 'reachable' | 'unreachable';
     QueuesResponse: {
+      pagination: components['schemas']['Pagination'];
+      /** @description A page of the queues matching the search. */
       queues: components['schemas']['QueueInfo'][];
     };
+    /** @description One thing that keeps a problem or contest from being judged as set up. */
+    ReadinessIssue:
+      | {
+          /** @enum {string} */
+          code: 'no_test_cases';
+        }
+      | {
+          /** @enum {string} */
+          code: 'no_provider';
+          key: string;
+          provides: components['schemas']['Provided'];
+        }
+      | {
+          closed_by: components['schemas']['ClosedBy'];
+          /** @enum {string} */
+          code: 'plugin_closed';
+        }
+      | {
+          /** @enum {string} */
+          code: 'no_checker_source';
+          format: string;
+          namespace: string;
+          plugin_id: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'configs_unchecked';
+          plugin_id: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'no_problems';
+        };
     RecentClientEvent: {
       kind: components['schemas']['ClientIssueKind'];
       /**
@@ -5089,6 +5560,12 @@ export interface components {
       content: string;
       /** @example true */
       is_public: boolean;
+      /**
+       * @description Mark the thread answered (resolved) with this reply. Honored for staff
+       *     and the question's author, the two who may resolve a thread.
+       * @example true
+       */
+      resolve?: boolean;
     };
     /** @description `POST /telemetry/issues`. */
     ReportClientIssueRequest: {
@@ -5113,6 +5590,11 @@ export interface components {
       /** @example admin */
       role: string;
     };
+    /**
+     * @description Whether a bulk role change gives the role or takes it.
+     * @enum {string}
+     */
+    RoleChange: 'add' | 'remove';
     /**
      * @description The `access` key of a route.
      * @enum {string}
@@ -5631,6 +6113,12 @@ export interface components {
       dlq_unresolved_count: number;
       holds: components['schemas']['JudgingHold'][];
       /**
+       * Format: int64
+       * @description Tasks the live workers are running.
+       * @example 0
+       */
+      in_flight: number;
+      /**
        * @description Live workers of another version, whose heartbeats this server cannot
        *     read; empty while the queue is unreachable.
        */
@@ -5645,10 +6133,8 @@ export interface components {
        * @example 0
        */
       offline_workers: number;
-      /** @description Whether the worker list and queue depths below were read just now. */
+      /** @description Whether the worker counts below were read just now. */
       queue_state: components['schemas']['QueueState'];
-      /** @description Queue depths; empty while the queue is unreachable. */
-      queues: components['schemas']['QueueInfo'][];
       /**
        * @description Each live server, by id: whether it is ready (`GET /readyz`) and the
        *     plugins it lacks while another serves them, as each last reported.
@@ -5691,11 +6177,24 @@ export interface components {
        */
       submissions_queued: number;
       /**
-       * @description The live workers. While the queue is unreachable: the list this server
-       *     last read, and `workers_stale` is true.
+       * Format: int64
+       * @description Live workers that take work: a worker lacking a platform tool is live
+       *     but no capacity.
+       * @example 4
        */
-      workers: components['schemas']['WorkerInfo'][];
-      /** @description `workers` is the last list read before the queue became unreachable. */
+      workers_accepting: number;
+      /**
+       * Format: int64
+       * @description Live workers (`GET /admin/system/workers` lists them). While the
+       *     queue is unreachable: of the list this server last read, and
+       *     `workers_stale` is true.
+       * @example 4
+       */
+      workers_live: number;
+      /**
+       * @description The worker counts are of the last list read before the queue became
+       *     unreachable.
+       */
       workers_stale: boolean;
     };
     TestCaseListItem: {
@@ -6021,6 +6520,21 @@ export interface components {
        */
       position?: number | null;
     };
+    UserListResponse: {
+      data: components['schemas']['UserResponse'][];
+      pagination: components['schemas']['Pagination'];
+    };
+    /** @description A user as a picker names them. */
+    UserLookupItem: {
+      display_name: string;
+      /**
+       * Format: int32
+       * @example 1
+       */
+      id: number;
+      /** @example alice */
+      username: string;
+    };
     UserResponse: {
       /**
        * Format: date-time
@@ -6256,11 +6770,13 @@ export interface components {
        *     read; empty while the queue is unreachable.
        */
       incompatible_workers: components['schemas']['IncompatibleWorker'][];
+      pagination: components['schemas']['Pagination'];
       /** @description Whether the worker list below was read just now. */
       queue_state: components['schemas']['QueueState'];
       /**
-       * @description The live workers. While the queue is unreachable: the list this server
-       *     last read, and `workers_stale` is true.
+       * @description A page of the live workers matching the search, in id order. While
+       *     the queue is unreachable: of the list this server last read, and
+       *     `workers_stale` is true.
        */
       workers: components['schemas']['WorkerInfo'][];
       /** @description `workers` is the last list read before the queue became unreachable. */
@@ -7523,7 +8039,15 @@ export interface operations {
   };
   listSystemQueues: {
     parameters: {
-      query?: never;
+      query?: {
+        page?: number;
+        per_page?: number;
+        /**
+         * @description Kept: rows whose id or name (a worker's host name, IP addresses,
+         *     version and OS too) contains it, ignoring case.
+         */
+        search?: string;
+      };
       header?: never;
       path?: never;
       cookie?: never;
@@ -7611,7 +8135,15 @@ export interface operations {
   };
   listSystemWorkers: {
     parameters: {
-      query?: never;
+      query?: {
+        page?: number;
+        per_page?: number;
+        /**
+         * @description Kept: rows whose id or name (a worker's host name, IP addresses,
+         *     version and OS too) contains it, ignoring case.
+         */
+        search?: string;
+      };
       header?: never;
       path?: never;
       cookie?: never;
@@ -8232,6 +8764,12 @@ export interface operations {
         sort_by?: string;
         /** @example asc */
         sort_order?: string;
+        /**
+         * @description Only contests in this phase now: `unactivated`, `upcoming`,
+         *     `running`, `ended` or `deactivated`.
+         * @example running
+         */
+        phase?: string;
       };
       header?: never;
       path?: never;
@@ -8291,6 +8829,57 @@ export interface operations {
         };
       };
       /** @description Validation error (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  bulkDeleteContests: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['BulkContestsRequest'];
+      };
+    };
+    responses: {
+      /** @description What was deleted and what was refused */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['BulkOutcome'];
+        };
+      };
+      /** @description No IDs, too many, or a duplicate (VALIDATION_ERROR) */
       400: {
         headers: {
           [name: string]: unknown;
@@ -8596,6 +9185,315 @@ export interface operations {
       };
       /** @description Too many clarifications and replies from this user in the last minute (RATE_LIMITED); carries Retry-After */
       429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description A plugin this request needs could not answer in time (PLUGIN_UNAVAILABLE); carries Retry-After */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  answerClarifications: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['AnswerClarificationsRequest'];
+      };
+    };
+    responses: {
+      /** @description The answered questions, earliest first */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ClarificationListResponse'];
+        };
+      };
+      /** @description Validation error, or a named clarification is not a question (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description A named clarification is not in this contest (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description A plugin this request needs could not answer in time (PLUGIN_UNAVAILABLE); carries Retry-After */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  listClarificationTemplates: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Canned replies */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ClarificationTemplateListResponse'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  createClarificationTemplate: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['CreateClarificationTemplateRequest'];
+      };
+    };
+    responses: {
+      /** @description Canned reply saved */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ClarificationTemplateResponse'];
+        };
+      };
+      /** @description Validation error, or the contest already keeps 200 (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  deleteClarificationTemplate: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+        /** @description Canned reply ID */
+        template_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Canned reply deleted */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Canned reply not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  claimClarification: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+        /** @description Clarification ID */
+        clarification_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['ClaimClarificationRequest'];
+      };
+    };
+    responses: {
+      /** @description Claim updated */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ClarificationResponse'];
+        };
+      };
+      /** @description Only an unresolved question can be claimed (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Clarification not found (NOT_FOUND) */
+      404: {
         headers: {
           [name: string]: unknown;
         };
@@ -9642,6 +10540,69 @@ export interface operations {
       };
       /** @description Problem already in contest (CONFLICT) */
       409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  bulkAddContestProblems: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['BulkAddContestProblemsRequest'];
+      };
+    };
+    responses: {
+      /** @description What was added and what was refused */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['BulkOutcome'];
+        };
+      };
+      /** @description No IDs, too many, or a duplicate (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest not found (NOT_FOUND) */
+      404: {
         headers: {
           [name: string]: unknown;
         };
@@ -10698,6 +11659,56 @@ export interface operations {
       };
     };
   };
+  getContestReadiness: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The contest's readiness */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ContestReadiness'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
   registerForContest: {
     parameters: {
       query?: never;
@@ -10882,8 +11893,18 @@ export interface operations {
       query?: {
         /** @example stuck_submission */
         message_type?: string;
+        /** @example MAX_RETRIES_EXCEEDED */
+        error_code?: string;
         /** @example false */
         resolved?: boolean;
+        /** @description Messages about a submission made in this contest. */
+        contest_id?: number;
+        /** @description Messages about a submission to this problem. */
+        problem_id?: number;
+        /** @description Messages last dead-lettered at or after this time (RFC 3339). */
+        failed_since?: string;
+        /** @description Messages last dead-lettered before this time (RFC 3339). */
+        failed_until?: string;
         /** @example 1 */
         page?: number;
         /** @example 20 */
@@ -10942,7 +11963,7 @@ export interface operations {
     };
     requestBody: {
       content: {
-        'application/json': components['schemas']['BulkDeleteDlqRequest'];
+        'application/json': components['schemas']['BulkDlqSelection'];
       };
     };
     responses: {
@@ -10993,7 +12014,7 @@ export interface operations {
     };
     requestBody: {
       content: {
-        'application/json': components['schemas']['BulkRetryDlqRequest'];
+        'application/json': components['schemas']['BulkDlqSelection'];
       };
     };
     responses: {
@@ -12330,6 +13351,11 @@ export interface operations {
         sort_by?: string;
         /** @example desc */
         sort_order?: string;
+        /**
+         * @description Only public problems (`true`) or only hidden ones (`false`).
+         * @example false
+         */
+        is_public?: boolean;
       };
       header?: never;
       path?: never;
@@ -12398,6 +13424,57 @@ export interface operations {
         };
       };
       /** @description Validation error (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  bulkDeleteProblems: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['BulkProblemsRequest'];
+      };
+    };
+    responses: {
+      /** @description What was deleted and what was refused */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['BulkOutcome'];
+        };
+      };
+      /** @description No IDs, too many, or a duplicate (VALIDATION_ERROR) */
       400: {
         headers: {
           [name: string]: unknown;
@@ -13656,6 +14733,56 @@ export interface operations {
         };
       };
       /** @description Config not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  getProblemReadiness: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Problem ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The problem's readiness */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ProblemReadiness'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Problem not found (NOT_FOUND) */
       404: {
         headers: {
           [name: string]: unknown;
@@ -15225,20 +16352,63 @@ export interface operations {
   };
   listUsers: {
     parameters: {
-      query?: never;
+      query?: {
+        /** @example 1 */
+        page?: number;
+        /** @example 20 */
+        per_page?: number;
+        /**
+         * @description Matches a username or display name containing the text, or the user
+         *     of that id.
+         * @example alice
+         */
+        search?: string;
+        /**
+         * @description Only users who hold this role.
+         * @example contestant
+         */
+        role?: string;
+        /**
+         * @description Only users not taking part in this contest.
+         * @example 3
+         */
+        not_in_contest?: number;
+        /**
+         * @description Only users with these usernames, comma-separated and matched in any
+         *     case: at most 100, as a page holds.
+         * @example alice,bob
+         */
+        usernames?: string;
+        /**
+         * @description `created_at` (the default), `id`, `username` or `display_name`.
+         * @example username
+         */
+        sort_by?: string;
+        /** @example asc */
+        sort_order?: string;
+      };
       header?: never;
       path?: never;
       cookie?: never;
     };
     requestBody?: never;
     responses: {
-      /** @description List of users */
+      /** @description A page of users */
       200: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          'application/json': components['schemas']['UserResponse'][];
+          'application/json': components['schemas']['UserListResponse'];
+        };
+      };
+      /** @description Validation error (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
         };
       };
       /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
@@ -15372,6 +16542,154 @@ export interface operations {
       };
       /** @description Username taken (USERNAME_TAKEN) */
       409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  bulkDeleteUsers: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['BulkUsersRequest'];
+      };
+    };
+    responses: {
+      /** @description What was deleted and what was refused */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['BulkOutcome'];
+        };
+      };
+      /** @description No IDs, too many, or a duplicate (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  bulkChangeUserRoles: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['BulkRoleChangeRequest'];
+      };
+    };
+    responses: {
+      /** @description Which users were changed and which were refused */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['BulkOutcome'];
+        };
+      };
+      /** @description No IDs, too many, a duplicate, or no such role (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  lookUpUsers: {
+    parameters: {
+      query?: {
+        /** @example ali */
+        search?: string;
+        /**
+         * @description How many to answer: 20 by default, at most 100.
+         * @example 20
+         */
+        per_page?: number;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The users found */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UserLookupItem'][];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
         headers: {
           [name: string]: unknown;
         };

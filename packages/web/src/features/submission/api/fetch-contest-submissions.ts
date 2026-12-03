@@ -12,6 +12,7 @@ export async function fetchContestSubmissions(
     contestId: number;
     problemId?: number | null;
     userId?: number | null;
+    q?: string | null;
     language?: string | null;
     status?: SubmissionStatus | null;
   },
@@ -26,6 +27,7 @@ export async function fetchContestSubmissions(
         sort_order: params.sort_order,
         ...(params.problemId ? { problem_id: params.problemId } : {}),
         ...(params.userId ? { user_id: params.userId } : {}),
+        ...(params.q ? { q: params.q } : {}),
         ...(params.language ? { language: params.language } : {}),
         ...(params.status ? { status: params.status } : {}),
       },

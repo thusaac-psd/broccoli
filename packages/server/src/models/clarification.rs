@@ -2,8 +2,9 @@ use serde::Deserialize;
 
 use crate::error::AppError;
 pub use broccoli_api_types::clarification::{
-    ClarificationListResponse, ClarificationReplyResponse, ClarificationResponse,
-    CreateClarificationRequest,
+    AnswerClarificationsRequest, ClaimClarificationRequest, ClarificationListResponse,
+    ClarificationReplyResponse, ClarificationResponse, ClarificationTemplateListResponse,
+    ClarificationTemplateResponse, CreateClarificationRequest, CreateClarificationTemplateRequest,
 };
 
 #[derive(Deserialize, utoipa::ToSchema)]
@@ -12,6 +13,11 @@ pub struct ReplyClarificationRequest {
     pub content: String,
     #[schema(example = true)]
     pub is_public: bool,
+    /// Mark the thread answered (resolved) with this reply. Honored for staff
+    /// and the question's author, the two who may resolve a thread.
+    #[serde(default)]
+    #[schema(example = true)]
+    pub resolve: bool,
 }
 
 #[derive(Deserialize, utoipa::ToSchema)]
@@ -49,6 +55,39 @@ pub fn validate_create_clarification(req: &CreateClarificationRequest) -> Result
         ));
     }
     Ok(())
+}
+
+/// The most questions one answer may go to at once.
+pub const ANSWER_MANY_MAX: usize = 100;
+
+fn validate_content(content: &str, what: &str) -> Result<(), AppError> {
+    let content = content.trim();
+    if content.is_empty() || content.chars().count() > 10_000 {
+        return Err(AppError::Validation(format!(
+            "{what} must be 1 – 10 000 characters"
+        )));
+    }
+    Ok(())
+}
+
+pub fn validate_answer_clarifications(req: &AnswerClarificationsRequest) -> Result<(), AppError> {
+    validate_content(&req.content, "Answer content")?;
+    if req.clarification_ids.is_empty() || req.clarification_ids.len() > ANSWER_MANY_MAX {
+        return Err(AppError::Validation(format!(
+            "clarification_ids must name 1 – {ANSWER_MANY_MAX} questions"
+        )));
+    }
+    Ok(())
+}
+
+pub fn validate_template(req: &CreateClarificationTemplateRequest) -> Result<(), AppError> {
+    let title = req.title.trim();
+    if title.is_empty() || title.chars().count() > 80 {
+        return Err(AppError::Validation(
+            "Title must be 1 – 80 characters".into(),
+        ));
+    }
+    validate_content(&req.content, "Content")
 }
 
 pub fn validate_reply_clarification(req: &ReplyClarificationRequest) -> Result<(), AppError> {
