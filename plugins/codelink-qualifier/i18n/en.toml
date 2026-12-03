@@ -60,3 +60,6 @@
 
 # Judge error codes (a judgement records them as `codelink-qualifier.<CODE>`)
 'codelink-qualifier.apiError.CODELINK_NO_TEST_CASES' = 'Codelink problems need test cases, and this one has none. Ask the contest staff to add them.'
+'codelink-qualifier.apiError.UNKNOWN_RANKING' = 'There is no such ranking.'
+'codelink-qualifier.apiError.INVALID_PATH_PARAMETER' = 'This link is not valid.'
+'codelink-qualifier.apiError.SIGN_IN_REQUIRED' = 'Sign in to do this.'

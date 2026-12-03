@@ -1549,6 +1549,20 @@ async fn ioi_scoreboard_visibility_config_can_show_all_viewers_during_contest() 
         "Configured live scoreboard should expose contestant B's per-problem score: {}",
         visible_res.text
     );
+
+    // The restricted board reads only the viewer's participant row, and that
+    // row is the one the full board shows for them, rank aside.
+    let mut full_row = visible_rows
+        .iter()
+        .find(|row| row["username"].as_str() == Some("ioi_user6a"))
+        .unwrap_or_else(|| panic!("the full board lists contestant A: {}", visible_res.text))
+        .clone();
+    assert!(full_row["rank"].is_u64(), "{}", visible_res.text);
+    full_row["rank"] = serde_json::Value::Null;
+    assert_eq!(
+        default_rows[0], full_row,
+        "a restricted viewer's own row must match their row on the full board"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

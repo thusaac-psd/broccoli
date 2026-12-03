@@ -77,9 +77,8 @@ export function CreateUsersDialog({
 
   function refreshUserLists() {
     queryClient.invalidateQueries({ queryKey: ['admin-users'] });
-    queryClient.invalidateQueries({
-      queryKey: ['all-users-for-participants'],
-    });
+    // A new user can be added to any contest.
+    queryClient.invalidateQueries({ queryKey: ['contest-participants'] });
   }
 
   /**

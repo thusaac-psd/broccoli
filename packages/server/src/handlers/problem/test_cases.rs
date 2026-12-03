@@ -4,6 +4,7 @@ use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use broccoli_server_sdk::permissions as perm;
 use sea_orm::prelude::Expr;
+use sea_orm::sea_query::{Func, LikeExpr};
 use sea_orm::*;
 use tracing::instrument;
 
@@ -33,6 +34,7 @@ use crate::visibility::{Action, ProblemScope, Subject, VisibilityKernel};
 
 use super::require_problem_part_reachable;
 use crate::extractors::query::AppQuery;
+use crate::models::shared::PageWindow;
 use crate::services::test_data::TestDataEdit;
 
 #[utoipa::path(
@@ -118,30 +120,47 @@ pub async fn create_test_case(
     tag = "Test Cases",
     operation_id = "listTestCases",
     summary = "List test cases for a problem",
-    description = "Returns all test cases for a problem, ordered by position. Requires `problem:create` or `problem:edit` permission. Input and output are truncated to 100-character previews.",
-    params(("id" = i32, Path, description = "Problem ID")),
+    description = "Returns one page of a problem's test cases, ordered by position, optionally only those whose label or description contains `search` (case-insensitive). Requires `problem:create` or `problem:edit` permission. Input and output are truncated to 100-character previews.",
+    params(("id" = i32, Path, description = "Problem ID"), TestCaseListQuery),
     responses(
-        (status = 200, description = "List of test cases", body = Vec<TestCaseListItem>),
+        (status = 200, description = "One page of test cases", body = TestCaseListResponse),
         (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
         (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
         (status = 404, description = "Problem not found (NOT_FOUND)", body = ErrorBody),
     ),
     security(("jwt" = [])),
 )]
-#[instrument(skip(state, auth_user), fields(problem_id))]
+#[instrument(skip(state, auth_user, query), fields(problem_id))]
 pub async fn list_test_cases(
     auth_user: AuthUser,
     State(state): State<AppState>,
     AppPath(problem_id): AppPath<i32>,
-) -> Result<Json<Vec<TestCaseListItem>>, AppError> {
+    AppQuery(query): AppQuery<TestCaseListQuery>,
+) -> Result<Json<TestCaseListResponse>, AppError> {
     auth_user.require_any_permission(&[perm::PROBLEM_CREATE, perm::PROBLEM_EDIT])?;
 
     find_problem(&state.db, problem_id).await?;
+    let window = PageWindow::new(query.page, query.per_page)?;
+
+    let mut select = test_case::Entity::find().filter(test_case::Column::ProblemId.eq(problem_id));
+    let term = query.search.as_deref().map(str::trim).unwrap_or_default();
+    if !term.is_empty() {
+        let pattern = format!("%{}%", escape_like(term).to_lowercase());
+        let matches = |column: test_case::Column| {
+            Expr::expr(Func::lower(Expr::col(column)))
+                .like(LikeExpr::new(pattern.clone()).escape('\\'))
+        };
+        select = select.filter(
+            Condition::any()
+                .add(matches(test_case::Column::Label))
+                .add(matches(test_case::Column::Description)),
+        );
+    }
+    let total = select.clone().count(&state.db).await?;
 
     let preview_end_index = PREVIEW_LENGTH + 1;
 
-    let rows = test_case::Entity::find()
-        .filter(test_case::Column::ProblemId.eq(problem_id))
+    let rows = select
         .select_only()
         .column(test_case::Column::Id)
         .column(test_case::Column::Score)
@@ -164,6 +183,9 @@ pub async fn list_test_cases(
         .column(test_case::Column::ProblemId)
         .column(test_case::Column::CreatedAt)
         .order_by_asc(test_case::Column::Position)
+        .order_by_asc(test_case::Column::Id)
+        .offset(Some(window.offset()))
+        .limit(Some(window.limit()))
         .into_model::<TestCaseListItem>()
         .all(&state.db)
         .await?;
@@ -177,7 +199,10 @@ pub async fn list_test_cases(
         })
         .collect();
 
-    Ok(Json(items))
+    Ok(Json(TestCaseListResponse {
+        data: items,
+        pagination: window.pagination(total),
+    }))
 }
 
 #[utoipa::path(

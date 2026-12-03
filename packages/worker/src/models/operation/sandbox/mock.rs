@@ -150,6 +150,41 @@ fn end_process_group(group: Option<u32>) {
     let _ = group;
 }
 
+/// How many times a program the kernel finds busy is spawned again.
+const BUSY_SPAWN_RETRIES: u32 = 6;
+
+/// Spawn `command`, spawning it again while the kernel refuses its program
+/// as busy (`ETXTBSY`): any process still holds it open for writing. In a
+/// worker that writes the programs it runs (a compile output fetched into
+/// its cache, say), that process is a child another thread forked while the
+/// write was open, which holds it until the child execs, so the refusal
+/// passes within moments; the isolate backend runs such a program again
+/// too. The waits are bounded; a program still busy after them fails as the
+/// sandbox's error. Returns the spawned child with the time it started.
+async fn spawn_when_not_busy(
+    command: &mut Command,
+) -> Result<(Instant, tokio::process::Child), SandboxError> {
+    let mut attempt = 0;
+    loop {
+        let start = Instant::now();
+        match command.spawn() {
+            Ok(child) => return Ok((start, child)),
+            Err(err)
+                if err.kind() == std::io::ErrorKind::ExecutableFileBusy
+                    && attempt < BUSY_SPAWN_RETRIES =>
+            {
+                tokio::time::sleep(Duration::from_millis(10 << attempt)).await;
+                attempt += 1;
+            }
+            Err(err) => {
+                return Err(SandboxError::Execution(format!(
+                    "failed to spawn mock sandbox process: {err}"
+                )));
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct MockSandboxManager {
     base_dir: PathBuf,
@@ -667,10 +702,7 @@ impl SandboxManager for MockSandboxManager {
         #[cfg(unix)]
         command.process_group(0);
 
-        let start = Instant::now();
-        let mut child = command.spawn().map_err(|err| {
-            SandboxError::Execution(format!("failed to spawn mock sandbox process: {err}"))
-        })?;
+        let (start, mut child) = spawn_when_not_busy(&mut command).await?;
         let group = child.id();
 
         let piped_stdout_handle = child.stdout.take();
@@ -990,11 +1022,23 @@ mod tests {
 
         assert_eq!(result.stdout, "done\n");
         // Killed, the child is gone or a zombie its new parent has yet to reap.
-        let state = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
-        let running = state
-            .rsplit_once(") ")
-            .is_some_and(|(_, rest)| !rest.starts_with('Z'));
-        assert!(!running, "the forked child outlived its step: {state}");
+        // SIGKILL lands asynchronously, so a loaded machine can still show the
+        // child running for a moment after the step returns: wait for it, up
+        // to a bound far below the child's 1000 s sleep.
+        let alive = || {
+            let state = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+            let running = state
+                .rsplit_once(") ")
+                .is_some_and(|(_, rest)| !rest.starts_with('Z'));
+            running.then_some(state)
+        };
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while alive().is_some() && std::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        if let Some(state) = alive() {
+            panic!("the forked child outlived its step: {state}");
+        }
     }
 
     /// A host path isolate never sees fails the step under the mock too,
@@ -1029,6 +1073,87 @@ mod tests {
         assert!(
             matches!(redirected_to_host, Err(SandboxError::Execution(ref m)) if m.contains("outside the box")),
             "{redirected_to_host:?}"
+        );
+    }
+
+    /// A box holding a copy of `/bin/true` at `prog`, opened for writing as
+    /// the worker's file is while it writes it, or as a child another thread
+    /// forked holds it until that child execs.
+    #[cfg(unix)]
+    async fn box_with_a_program_held_for_writing(
+        manager: &MockSandboxManager,
+        box_id: &str,
+    ) -> std::fs::File {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = manager.create_sandbox(Some(box_id)).await.unwrap();
+        let program = dir.join("prog");
+        std::fs::copy("/bin/true", &program).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&program)
+            .unwrap()
+    }
+
+    /// The kernel refuses to run a program while any process holds it open
+    /// for writing (`ETXTBSY`), and in a worker that writes the programs it
+    /// runs, a child another thread forked holds the worker's write until
+    /// that child execs. The program is run again once the write is let go,
+    /// as the isolate backend runs it again, never failed as a sandbox error.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_program_the_kernel_finds_busy_is_run_again() {
+        let manager = MockSandboxManager::new(std::env::temp_dir().join(format!(
+            "broccoli-mock-sandbox-busy-test-{}",
+            std::process::id()
+        )));
+        let writer = box_with_a_program_held_for_writing(&manager, "busy-test").await;
+        let released = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            drop(writer);
+        });
+
+        let result = manager
+            .execute(
+                "busy-test",
+                vec!["/box/prog".to_string()],
+                &RunOptions::default(),
+            )
+            .await;
+        released.join().unwrap();
+        manager.remove_sandbox("busy-test").await.unwrap();
+
+        let result = result.expect("the program runs once its writer lets go");
+        assert_eq!(result.exit_code, Some(0), "{result:?}");
+    }
+
+    /// A program still held for writing once the retries are spent fails as
+    /// the sandbox's error, after a bounded wait.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_program_busy_past_every_retry_is_the_sandboxs_failure() {
+        let manager = MockSandboxManager::new(std::env::temp_dir().join(format!(
+            "broccoli-mock-sandbox-busy-forever-test-{}",
+            std::process::id()
+        )));
+        let writer = box_with_a_program_held_for_writing(&manager, "busy-forever-test").await;
+
+        let result = tokio::time::timeout(
+            Duration::from_secs(30),
+            manager.execute(
+                "busy-forever-test",
+                vec!["/box/prog".to_string()],
+                &RunOptions::default(),
+            ),
+        )
+        .await
+        .expect("the retries are bounded");
+        drop(writer);
+        manager.remove_sandbox("busy-forever-test").await.unwrap();
+
+        assert!(
+            matches!(result, Err(SandboxError::Execution(ref m)) if m.contains("Text file busy")),
+            "{result:?}"
         );
     }
 }

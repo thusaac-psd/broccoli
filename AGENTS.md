@@ -522,6 +522,50 @@ binaries warn about every key they do not read.
 - Preserve the existing Tailwind/Radix/component patterns already in
   `packages/web`.
 
+#### Layout for real data
+
+Every page and plugin page is designed for a contest of 500 contestants, 50
+problems and thousands of submissions, not for the three rows of a demo.
+
+- **Design from the user's flow, not as a stack of cards.** Decide what the
+  person on the page is trying to do (find one record, triage a queue, compare
+  rows, act on many at once) and pick the shape that serves it: a dense table,
+  list + detail, tabs, or compact rows that expand. A column of cards that each
+  take a screen's height is not a layout.
+- **At most one dynamic list per view.** A list that can grow (records,
+  findings, history, results) is the one long thing on its page, tab or pane. A
+  second one goes in its own tab, a list + detail pane, or its own page, never
+  stacked below the first.
+- **A list the data model leaves unbounded pages on the server** (records,
+  submissions, judgements, test cases). Use `useServerTable` from
+  `@broccoli/web-sdk/hooks` with `DataTable`, or `PaginatedList` with the
+  response's `pagination` (both from `@broccoli/web-sdk/ui`), and a search or
+  filter where people look for one record. Never fetch everything and page it in
+  the browser, and never cap a fetch.
+- **A list bounded by one record that can still run long** (a record's findings,
+  a config's errors, a result's refused names) shows its first items with
+  `ShowMoreList` / `useShowMore` from `@broccoli/web-sdk/ui`, or sits in a
+  capped-height scroll area.
+- **Name records, never ids.** Show a problem by its title and label, a contest
+  by its title, a user by their name, in filters and pickers too.
+- **Write UI text the way a mature product does.** Labels over sentences, and no
+  paragraph that restates what the page or a control already shows. Keep text
+  that genuinely helps: a consequence the person cannot see (what a bulk delete
+  keeps, that a change applies to every server), a format they must follow, or
+  what to do next. That is a judgement for each line, not a rule to strip
+  everything; when in doubt, ask whether a first-time setter would miss it.
+  Longer explanations belong in the docs site. An empty state or an error says
+  what happened and what to do in one short line.
+- **Chinese reads as written by a native speaker, not translated.** Write zh-CN
+  for a Chinese competitive-programming audience in natural Simplified Chinese,
+  with the terms 洛谷, Codeforces 中文站 and OI use
+  (题目, 测试点, 评测, 提交记录, 排行榜, 封榜, 选手, 子任务, 交互库, 特判/检查器),
+  not a word-for-word rendering of the English. Shorter is better; match the
+  tone of the English, not its sentence structure.
+- **Check it at size, in both languages, on a phone.** Before calling UI done,
+  look at it with long data (hundreds of rows, long names), in English and
+  Chinese, at phone width, and as each role that sees it.
+
 ### SDK and API surface changes
 
 - If you change server request/response shapes, check whether

@@ -84,6 +84,7 @@ pub fn run_doctor(cfg: &Config) -> Result<()> {
                 banner: cfg.banner.clone(),
                 problem_label: Some("TEST".into()),
                 who: String::new(),
+                seat: String::new(),
                 filename: "test-page.cpp".into(),
                 when: String::new(),
                 job_id: 0,

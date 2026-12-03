@@ -216,6 +216,12 @@ broccoli clarifications ask "Is the input always sorted?" -c "Spring Round"
 
 如果问题内容恰好只是你能看到的某场比赛的名称或编号，它不会被发送，因为这多半是在指定比赛。请用 `-c` 指定比赛。
 
+用 `-p` 指定题目（题号、序号、标题或 `#ID`），问题就会送到负责这道题的裁判那里。如果是关于整场比赛的问题，省略即可。
+
+```bash
+broccoli clarifications ask "Can n be 1?" -c "Spring Round" -p B
+```
+
 用列表查看回答以及任何公告。
 
 ```bash
