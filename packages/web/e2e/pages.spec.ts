@@ -140,7 +140,7 @@ test.describe('a zh-CN browser', () => {
     await mockApi(page, 'admin');
     await page.goto('/admin/plugins');
     await expect(page.locator('html')).toHaveAttribute('lang', 'zh-CN');
-    await expect(page).toHaveTitle(/^插件管理 · /);
+    await expect(page).toHaveTitle(/^(\(\d+\) )?插件管理 · /);
   });
 
   test('keeps the language the user picked', async ({ page }) => {
@@ -150,7 +150,7 @@ test.describe('a zh-CN browser', () => {
     );
     await page.goto('/admin/plugins');
     await expect(page.locator('html')).toHaveAttribute('lang', 'en');
-    await expect(page).toHaveTitle(/^Plugins · /);
+    await expect(page).toHaveTitle(/^(\(\d+\) )?Plugins · /);
   });
 });
 
