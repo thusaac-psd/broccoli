@@ -226,8 +226,7 @@ async fn a_package_previews_then_imports_as_a_problem() {
         .get_with_token(&routes::test_cases(problem_id), &admin)
         .await;
     assert_eq!(tests.status, 200, "{}", tests.text);
-    let tests = tests
-        .body
+    let tests = tests.body["data"]
         .as_array()
         .unwrap_or_else(|| panic!("{}", tests.body));
     let summary: Vec<Value> = tests
