@@ -24,6 +24,7 @@ const DEFAULT_MAPPINGS: &[(&str, &str)] = &[
     ("admin", perm::CONTEST_ASSIST),
     ("admin", perm::CONTEST_DELETE),
     ("admin", perm::CONTEST_EXPORT),
+    ("admin", perm::CONTEST_REVIEW_ACTIVITY),
     ("admin", perm::USER_MANAGE),
     ("admin", perm::ROLE_MANAGE),
     ("admin", perm::PLUGIN_MANAGE),

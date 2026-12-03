@@ -64,7 +64,8 @@ mod m0029_contest_day_ops;
 mod m0030_clarification_desk;
 mod m0031_participant_seats;
 mod m0032_contest_solves_index;
-mod m0033_contest_archive;
+mod m0033_account_activity;
+mod m0034_contest_archive;
 
 pub use m0001_baseline::{PLUGIN_READABLE, PLUGIN_READABLE_COLUMNS};
 
@@ -228,7 +229,8 @@ impl MigratorTrait for Migrator {
             Box::new(m0030_clarification_desk::Migration),
             Box::new(m0031_participant_seats::Migration),
             Box::new(m0032_contest_solves_index::Migration),
-            Box::new(m0033_contest_archive::Migration),
+            Box::new(m0033_account_activity::Migration),
+            Box::new(m0034_contest_archive::Migration),
         ]
     }
 }

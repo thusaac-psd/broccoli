@@ -285,6 +285,12 @@ async fn seed(app: &TestApp) -> (String, i64) {
         ),
     )
     .await;
+    // Where each submission came from is personal data, not contest data.
+    exec(
+        app,
+        &format!("UPDATE submission SET client_addr = '203.0.113.7' WHERE contest_id = {contest}"),
+    )
+    .await;
     (admin, contest as i64)
 }
 
@@ -411,6 +417,12 @@ async fn an_archive_holds_every_record_of_its_contests_with_checksums() {
     assert_eq!(records.len(), 3);
     assert_eq!(records[0]["username"], "alice");
     assert_eq!(records[0]["judgements"], 2);
+    assert!(
+        records
+            .iter()
+            .all(|r| r.get("client_addr").is_none() && r.get("session_id").is_none())
+    );
+    assert!(!text(&files, &format!("{dir}submissions.csv")).contains("203.0.113.7"));
     assert_eq!(records[0]["files"][0]["filename"], "main.cpp");
     assert!(
         records[0]["files"][0]["file"]

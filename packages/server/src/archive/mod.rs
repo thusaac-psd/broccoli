@@ -149,6 +149,10 @@ pub const ARCHIVED_TABLES: &[&str] = &[
 
 /// Tables an archive leaves out, and why.
 pub const NOT_ARCHIVED_TABLES: &[(&str, &str)] = &[
+    (
+        "account_event",
+        "per-account login records with IPs, personal data kept 365 days; not contest data",
+    ),
     ("auth_session", "sign-in sessions"),
     (
         "blob_data",

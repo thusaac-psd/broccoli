@@ -1022,7 +1022,7 @@ async fn write_contest(
     {
         let mut rows = sqlx::query(
             "SELECT s.id, s.files::text AS files, \
-                    ((to_jsonb(s) - 'files') || jsonb_build_object( \
+                    ((to_jsonb(s) - 'files' - 'client_addr' - 'session_id') || jsonb_build_object( \
                         'username', u.username, 'display_name', u.display_name, \
                         'problem_label', cp.label, \
                         'judgements', (SELECT count(*) FROM submission_judgement j \

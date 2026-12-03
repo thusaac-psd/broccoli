@@ -1,3 +1,4 @@
+pub mod account_event;
 pub mod additional_file;
 pub mod auth_session;
 pub mod clarification;

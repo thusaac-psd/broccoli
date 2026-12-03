@@ -53,6 +53,10 @@ permissions! {
     /// Export whole contests as archives: every contestant's code and
     /// account details included.
     CONTEST_EXPORT => "contest:export",
+    /// Review contestants' activity for appeals and integrity reports: their
+    /// sign-ins, network addresses, devices and what they sent, and the
+    /// leads (shared addresses, two places at once) drawn from them.
+    CONTEST_REVIEW_ACTIVITY => "contest:review_activity",
     /// Manage users.
     USER_MANAGE => "user:manage",
     /// Manage roles and their permission grants.

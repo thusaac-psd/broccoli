@@ -443,11 +443,13 @@ export default function ProblemView({
       : null;
   const canEdit = !!user && user.permissions.includes(PROBLEM_EDIT);
 
+  // A link to the editor waits for the session before deciding whether the
+  // viewer may edit, so it is not sent back while the user still loads.
   useEffect(() => {
-    if (routeTab === 'edit' && !canEdit) {
+    if (routeTab === 'edit' && authReady && !canEdit) {
       setRouteTab('description');
     }
-  }, [routeTab, canEdit, setRouteTab]);
+  }, [routeTab, authReady, canEdit, setRouteTab]);
 
   if (!problemId || Number.isNaN(problemId)) {
     return (

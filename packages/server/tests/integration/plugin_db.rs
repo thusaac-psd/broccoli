@@ -535,6 +535,7 @@ mod grants {
     /// Host relations no plugin may read at all: credentials, accounts and
     /// roles, other plugins' host-held state, and host machinery.
     const HIDDEN: &[&str] = &[
+        "account_event",
         "auth_session",
         "clarification_template",
         "blob_data",

@@ -390,7 +390,12 @@ mod tests {
             .delete(&ContentHash::from_hex(&hash).unwrap())
             .await
             .unwrap();
-        std::fs::remove_file(cache_dir.join(&hash)).unwrap();
+        std::fs::remove_file(
+            cache_dir
+                .join(crate::models::operation::file_cacher::CACHE_LAYOUT)
+                .join(&hash),
+        )
+        .unwrap();
         assert!(handler.execute(&op).await.unwrap().success);
         assert_eq!(run_count(), 2, "a hit whose blob is gone runs the step");
 
