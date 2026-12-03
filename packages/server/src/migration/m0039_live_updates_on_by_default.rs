@@ -11,7 +11,7 @@ pub struct Migration;
 
 impl MigrationName for Migration {
     fn name(&self) -> &str {
-        "m0038_live_updates_on_by_default"
+        "m0039_live_updates_on_by_default"
     }
 }
 
