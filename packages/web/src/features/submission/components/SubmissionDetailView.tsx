@@ -12,8 +12,8 @@ import { ArrowLeft, Loader2 } from 'lucide-react';
 import { Link, useNavigate } from 'react-router';
 
 import { useCanReviewActivity } from '@/features/integrity/hooks';
+import { useContestTypeScoring } from '@/features/submission/hooks/use-contest-type-scoring';
 import { useJudgementConfigIssues } from '@/features/submission/hooks/use-judgement-config-issues';
-import { useScoredContestType } from '@/features/submission/hooks/use-scored-contest-type';
 import { useSubmissionDetail } from '@/features/submission/hooks/use-submission-detail';
 import {
   usePreviousLocationKey,
@@ -42,7 +42,7 @@ export function SubmissionDetailView({
   const { t, lookup } = useTranslation();
   const languageName = useLanguageName();
   const canReviewActivity = useCanReviewActivity();
-  const scoredContestType = useScoredContestType();
+  const scoringOf = useContestTypeScoring();
   const detail = useQueryState(useSubmissionDetail(submissionId));
   const submission = detail.status === 'data' ? detail.data : null;
 
@@ -100,7 +100,7 @@ export function SubmissionDetailView({
     submission,
     result?.score,
     t,
-    scoredContestType(submission.contest_type),
+    scoringOf(submission.contest_type),
   );
 
   const problemLink = contestId

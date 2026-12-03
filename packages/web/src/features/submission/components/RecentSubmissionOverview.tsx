@@ -11,7 +11,7 @@ import { Badge, QueryErrorState, Timestamp } from '@broccoli/web-sdk/ui';
 import { formatKibibytes } from '@broccoli/web-sdk/utils';
 import { Link } from 'react-router';
 
-import { useScoredContestType } from '@/features/submission/hooks/use-scored-contest-type';
+import { useContestTypeScoring } from '@/features/submission/hooks/use-contest-type-scoring';
 import { useSubmissionNavigation } from '@/features/submission/hooks/use-submission-navigation';
 import type { SubmissionEntry } from '@/features/submission/hooks/use-submissions';
 
@@ -92,7 +92,7 @@ export function RecentSubmissionOverview({
   const { t, lookup } = useTranslation();
   const errorMessage = useErrorMessage();
   const { openSubmission } = useSubmissionNavigation();
-  const scoredContestType = useScoredContestType();
+  const scoringOf = useContestTypeScoring();
 
   // Bucket fan-out entries by groupKey so they render together as a single
   // comparison strip rather than N independent overview rows. Single-target
@@ -284,7 +284,7 @@ export function RecentSubmissionOverview({
             row.outcome,
             row.score,
             t,
-            contestType == null || scoredContestType(contestType),
+            scoringOf(contestType),
           );
           const canOpen = row.submissionId != null && !!linkBuilder;
 

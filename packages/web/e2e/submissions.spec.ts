@@ -449,3 +449,24 @@ test('a submission of a pass-or-fail contest type shows its verdict and no score
   await expect(page.getByText('Accepted').first()).toBeVisible();
   await expect(page.getByText(/\bpts\b/)).toHaveCount(0);
 });
+
+test('a submission of a contest type no plugin registers now shows no score', async ({
+  page,
+}) => {
+  await mockApi(page, 'contestant');
+  // Its plugin is unloaded: the type may be pass or fail, so a score shown
+  // now could say nothing.
+  await page.route('**/api/v1/plugins/registries', (route) =>
+    route.fulfill({
+      json: {
+        ...registries,
+        contest_type_handlers: registries.contest_type_handlers.filter(
+          (handler) => handler.contest_type !== CONTEST_TYPE,
+        ),
+      },
+    }),
+  );
+  await page.goto('/submissions/1');
+  await expect(page.getByText('Accepted').first()).toBeVisible();
+  await expect(page.getByText(/\bpts\b/)).toHaveCount(0);
+});

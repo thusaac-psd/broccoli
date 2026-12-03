@@ -12,23 +12,28 @@ export type SubmissionScoreDisplay =
   | { kind: 'none' };
 
 /** What a registered contest type says about its scores. */
-export interface ContestTypeScoring {
+export interface ContestTypeHandlerScoring {
   contest_type: string;
   pass_fail: boolean;
 }
 
 /**
- * Whether `contestType` scores its submissions: every type does but one its
- * plugin registered as pass or fail, and one no plugin registers (yet) is
- * read as scoring.
+ * How a contest type's submissions are scored: `scores` for a type that
+ * scores them, `pass_fail` for one its plugin registered as pass or fail,
+ * and `unknown` until the registries load or while no plugin registers the
+ * type (its plugin is unloaded or failing), when a score may be one that
+ * says nothing.
  */
-export function contestTypeScores(
-  handlers: readonly ContestTypeScoring[] | undefined,
-  contestType: string,
-): boolean {
-  return !handlers?.some(
-    (handler) => handler.contest_type === contestType && handler.pass_fail,
-  );
+export type ContestTypeScoring = 'scores' | 'pass_fail' | 'unknown';
+
+/** The {@link ContestTypeScoring} of `contestType` in `handlers`. */
+export function contestTypeScoring(
+  handlers: readonly ContestTypeHandlerScoring[] | undefined,
+  contestType: string | null,
+): ContestTypeScoring {
+  const handler = handlers?.find((h) => h.contest_type === contestType);
+  if (!handler) return 'unknown';
+  return handler.pass_fail ? 'pass_fail' : 'scores';
 }
 
 export function formatScoreValue(value: number): string {
@@ -44,22 +49,25 @@ export function formatScoreValue(value: number): string {
 /**
  * A submission's score, or what stands in for it: "in progress" only while
  * it is being judged ({@link submissionPhase}), never while it waits for its
- * contest's plugin or its outcome is withheld. A submission of a type that
- * does not score (`scored` false, {@link contestTypeScores}) shows none: its
- * verdict says it all.
+ * contest's plugin or its outcome is withheld. A score shows only for a type
+ * known to score ({@link contestTypeScoring}): a pass-or-fail type shows
+ * none once judged, its verdict says it all, and one not known yet shows
+ * none rather than a score that may say nothing.
  */
 export function getSubmissionScoreDisplay(
   outcome: SubmissionOutcome,
   score: number | null | undefined,
   t: Translate,
-  scored = true,
+  scoring: ContestTypeScoring = 'scores',
 ): SubmissionScoreDisplay {
-  if (!scored) return { kind: 'none' };
-  if (outcome.status === 'Judged' && score != null) {
-    return { kind: 'score', value: formatScoreValue(score) };
-  }
   if (submissionPhase(outcome) === 'judging') {
     return { kind: 'placeholder', label: t('result.scoreInProgress') };
+  }
+  if (scoring === 'pass_fail') return { kind: 'none' };
+  if (outcome.status === 'Judged' && score != null) {
+    return scoring === 'scores'
+      ? { kind: 'score', value: formatScoreValue(score) }
+      : { kind: 'none' };
   }
   return { kind: 'placeholder', label: t('result.scoreUnavailable') };
 }
