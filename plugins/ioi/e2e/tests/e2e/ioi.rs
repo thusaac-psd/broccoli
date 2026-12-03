@@ -49,17 +49,13 @@ async fn an_on_time_contestant_cannot_spend_a_token_after_their_own_end() {
         .await;
     app.register_for_contest(contest_id, &on_time).await;
     app.register_for_contest(contest_id, &late).await;
-    let res = app
-        .put_with_token(
-            &format!("/api/v1/contests/{contest_id}/config/ioi/contest"),
-            &json!({
-                "config": { "tokens": { "mode": "fixed_budget", "initial": 2 } },
-                "enabled": true
-            }),
-            &admin,
-        )
-        .await;
-    assert_eq!(res.status, 200, "{}", res.text);
+    set_ioi_contest_config(
+        &app,
+        contest_id,
+        &admin,
+        json!({ "tokens": { "mode": "fixed_budget", "initial": 2 } }),
+    )
+    .await;
     let sub_id =
         seed_accepted_ioi_submission(&app, "ioi_window_on_time", problem_id, contest_id, 40.0)
             .await;
