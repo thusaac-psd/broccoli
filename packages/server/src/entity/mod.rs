@@ -3,6 +3,7 @@ pub mod additional_file;
 pub mod auth_session;
 pub mod clarification;
 pub mod clarification_reply;
+pub mod clarification_template;
 pub mod code_run;
 pub mod code_run_result;
 pub mod contest;
