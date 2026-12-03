@@ -30,7 +30,7 @@
 //!
 //! # The switch
 //!
-//! Live updates are off until an admin turns them on (`platform_setting`,
+//! Live updates are on until an admin turns them off (`platform_setting`,
 //! `live_updates`), fleet-wide and at runtime. While they are off nothing is
 //! published, the stream route answers `LIVE_UPDATES_OFF`, and pages poll at
 //! their usual paces. Turning them off ends the open streams of the server
@@ -231,6 +231,12 @@ struct Inner {
     tx: broadcast::Sender<Signal>,
     /// The switch as this server last read (or wrote) it.
     switch: AtomicBool,
+    /// Whether [`Self::switch`] holds a value read or written, not the
+    /// placeholder a server starts with before its first read.
+    known: AtomicBool,
+    /// Set as the server shuts down: its reader stops and never attaches
+    /// again.
+    stopping: AtomicBool,
     /// Whether this server's reader holds a cursor into the stream, so every
     /// event appended from now on reaches its streams.
     attached: tokio::sync::watch::Sender<bool>,
@@ -244,6 +250,7 @@ struct Inner {
 impl LiveEvents {
     pub fn new(redis: Option<redis::Client>, key: String) -> Self {
         let (tx, _) = broadcast::channel(CHANNEL_CAPACITY);
+        let no_redis = redis.is_none();
         let publisher = redis.clone().map(|client| {
             common::redis_conn::Conn::new(client, common::redis_conn::COMMAND_TIMEOUT)
         });
@@ -253,6 +260,10 @@ impl LiveEvents {
             publisher,
             tx,
             switch: AtomicBool::new(false),
+            // With no Redis, live updates are off for good: there is nothing
+            // to read.
+            known: AtomicBool::new(no_redis),
+            stopping: AtomicBool::new(false),
             attached: tokio::sync::watch::Sender::new(false),
             wake: tokio::sync::Notify::new(),
             recent: Default::default(),
@@ -277,11 +288,18 @@ impl LiveEvents {
         self.0.switch.load(Ordering::Relaxed)
     }
 
+    /// Whether this server has read the switch yet. Until it has, it does
+    /// not know whether live updates are on.
+    pub fn switch_known(&self) -> bool {
+        self.0.known.load(Ordering::Relaxed)
+    }
+
     /// Record the switch as read (or just written) on this server. Turning
     /// it on wakes the reader; turning it off ends this server's streams at
     /// once.
     pub fn set_on(&self, on: bool) {
         let was = self.0.switch.swap(on, Ordering::Relaxed);
+        self.0.known.store(true, Ordering::Relaxed);
         if on && !was {
             self.0.wake.notify_one();
         }
@@ -294,6 +312,7 @@ impl LiveEvents {
     /// End every stream on this server, as it shuts down: its pages
     /// reconnect to another.
     pub fn shut_down(&self) {
+        self.0.stopping.store(true, Ordering::Relaxed);
         self.0.attached.send_replace(false);
         let _ = self.0.tx.send(Signal::ShuttingDown);
     }
@@ -490,8 +509,36 @@ impl LiveEvents {
     /// page must read everything again.
     pub async fn replay(&self, after: EntryId) -> Option<Vec<Delivered>> {
         let publisher = self.0.publisher.as_ref()?;
-        let from = format!("({after}");
         let key = &self.0.key;
+        let bounds: Result<Option<String>, _> = publisher
+            .run(|mut c| async move {
+                redis::cmd("EVAL")
+                    .arg(FIRST_AND_LAST)
+                    .arg(1)
+                    .arg(key)
+                    .query_async(&mut c)
+                    .await
+            })
+            .await;
+        let bounds = match bounds {
+            Ok(bounds) => bounds,
+            Err(error) => {
+                tracing::warn!(%error, "Could not replay live events");
+                return None;
+            }
+        };
+        let (first, last) = parse_bounds(bounds.as_deref())?;
+        // `after` must still be in the stream's range: not before its first
+        // entry (what followed `after` may have been trimmed) and not past
+        // its last (the stream was recreated behind it). The bounds are
+        // checked first, so a page that missed too much costs no range read.
+        if after > last || first.is_some_and(|first| after < first) {
+            return None;
+        }
+        if after == last {
+            return Some(Vec::new());
+        }
+        let from = format!("({after}");
         let result: Result<(StreamRangeReply, Option<String>), _> = publisher
             .run(|mut c| async move {
                 redis::pipe()
@@ -516,10 +563,9 @@ impl LiveEvents {
                 return None;
             }
         };
+        // Checked again after the range read: a trim in between may have
+        // taken what followed `after`.
         let (first, last) = parse_bounds(bounds.as_deref())?;
-        // `after` must still be in the stream's range: not before its first
-        // entry (what followed `after` may have been trimmed) and not past
-        // its last (the stream was recreated behind it).
         if after > last || first.is_some_and(|first| after < first) {
             return None;
         }
@@ -570,7 +616,7 @@ fn decode(entry: &StreamId) -> Option<Delivered> {
     }
 }
 
-/// Whether live updates are on fleet-wide. Off when never written.
+/// Whether live updates are on fleet-wide. On when never written.
 pub async fn read_switch<C: ConnectionTrait>(db: &C) -> Result<bool, DbErr> {
     // Reads the one column, so the reread every `SETTING_REFRESH` is a
     // statement of its own.
@@ -581,7 +627,7 @@ pub async fn read_switch<C: ConnectionTrait>(db: &C) -> Result<bool, DbErr> {
             .into_tuple::<bool>()
             .one(db)
             .await?
-            .unwrap_or(false),
+            .unwrap_or(true),
     )
 }
 
@@ -619,6 +665,9 @@ pub async fn run(live: LiveEvents, db: common::db::DatabaseConnection) {
     let mut failures = 0u32;
     let mut switch_read: Option<Instant> = None;
     loop {
+        if live.0.stopping.load(Ordering::Relaxed) {
+            return;
+        }
         if switch_read.is_none_or(|read| read.elapsed() >= SETTING_REFRESH) {
             match read_switch(&db).await {
                 Ok(on) => live.set_on(on),
@@ -659,6 +708,12 @@ pub async fn run(live: LiveEvents, db: common::db::DatabaseConnection) {
                         .map_or(EntryId { ms: 0, seq: 0 }, |(_, last)| last),
                 );
                 live.0.attached.send_replace(true);
+                // Checked after attaching, so a shutdown that lands in
+                // between is never undone.
+                if live.0.stopping.load(Ordering::Relaxed) {
+                    live.0.attached.send_replace(false);
+                    return Ok(());
+                }
                 if std::mem::take(&mut lost) {
                     let _ = live.0.tx.send(Signal::Reset);
                 }
@@ -785,6 +840,17 @@ mod tests {
             Some((None, EntryId::parse("9-2").unwrap()))
         );
         assert_eq!(parse_bounds(None), Some((None, EntryId { ms: 0, seq: 0 })));
+    }
+
+    #[test]
+    fn a_server_that_has_not_read_the_switch_does_not_call_it_off() {
+        let client = redis::Client::open("redis://127.0.0.1:1").unwrap();
+        let live = LiveEvents::new(Some(client), "live".into());
+        assert!(!live.switch_known());
+        live.set_on(false);
+        assert!(live.switch_known());
+        // With no Redis there is nothing to read: off, and known to be.
+        assert!(LiveEvents::disabled().switch_known());
     }
 
     #[tokio::test(start_paused = true)]

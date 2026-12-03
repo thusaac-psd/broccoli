@@ -1243,10 +1243,19 @@ pub async fn answer_clarifications(
         .await?;
     txn.commit().await?;
     forget_public_threads(&state, contest_id);
-    for r in &rows {
-        state
-            .live
-            .clarification_changed(contest_id, r.is_public, r.author_id, r.recipient_id);
+    // A published answer reaches every page of the contest, so one change
+    // covers every asker; private replies reach each asker and the staff.
+    let heard: Vec<_> = match rows.iter().find(|r| r.is_public) {
+        Some(public) => vec![public],
+        None => rows.iter().collect(),
+    };
+    for row in heard {
+        state.live.clarification_changed(
+            contest_id,
+            row.is_public,
+            row.author_id,
+            row.recipient_id,
+        );
     }
 
     let data: Vec<serde_json::Value> =

@@ -75,6 +75,14 @@ pub async fn stream_contest_events(
     AppPath(contest_id): AppPath<i32>,
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
+    // Subscribed before the switch is checked, so an `off` sent while this
+    // request is checked still reaches its stream.
+    let receiver = state.live.subscribe();
+    // A server that has not read the switch yet does not know: the page
+    // polls and asks again soon, not after the long wait an `off` asks for.
+    if !state.live.switch_known() {
+        return Err(AppError::QueueUnavailable);
+    }
     if !state.live.switched_on() {
         return Err(AppError::LiveUpdatesOff);
     }
@@ -103,9 +111,8 @@ pub async fn stream_contest_events(
     // for every read (`jwt::ACCESS_TOKEN_TTL`).
     let expires_in = token_expires_in(&state, &headers)?;
 
-    // Subscribed before the replay is read, so nothing published between
-    // the two is lost; what both hold is sent once.
-    let receiver = state.live.subscribe();
+    // The receiver is subscribed before the replay is read, so nothing
+    // published between the two is lost; what both hold is sent once.
     let last_heard = headers
         .get("last-event-id")
         .and_then(|value| value.to_str().ok())
@@ -285,7 +292,7 @@ pub async fn get_live_updates(
     tag = "Admin",
     operation_id = "setLiveUpdates",
     summary = "Turn live updates on or off",
-    description = "Requires `system:admin`. Turns live updates on or off for every server at once, with no restart; off on a fresh install. While on, contest pages hear of changes over `GET /contests/{id}/events` and poll only at a slow safety pace; turning them off ends every open stream within seconds, and pages go back to polling.",
+    description = "Requires `system:admin`. Turns live updates on or off for every server at once, with no restart; on on a fresh install. While on, contest pages hear of changes over `GET /contests/{id}/events` and poll only at a slow safety pace; turning them off ends every open stream within seconds, and pages go back to polling.",
     request_body = LiveUpdatesStatus,
     responses(
         (status = 200, description = "Whether live updates are on now", body = LiveUpdatesStatus),

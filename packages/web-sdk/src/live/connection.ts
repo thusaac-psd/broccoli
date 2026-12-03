@@ -124,9 +124,12 @@ export class LiveConnection {
   private heardReady = false;
   /**
    * Whether the current connection resumes an earlier one (it named the
-   * last event heard): only then can views have missed something.
+   * last event heard, or follows a failed try): only then can views have
+   * missed something.
    */
   private resuming = false;
+  /** Whether a connection has failed before, so the next one resumes. */
+  private triedBefore = false;
   private stopWatchingVisibility: (() => void) | null = null;
   private readonly random: () => number;
   private readonly silence: (ms: number, signal: AbortSignal) => Promise<void>;
@@ -249,7 +252,12 @@ export class LiveConnection {
           await this.deps.sleep(Math.round(this.random() * 2_000), signal);
           break;
         case 'failed':
-          if (outcome.final) return;
+          this.triedBefore = true;
+          if (outcome.final) {
+            // Refused for good: a view that subscribes later asks again.
+            if (this.controller?.signal === signal) this.controller = null;
+            return;
+          }
           failures += 1;
           lastError = outcome.error;
           break;
@@ -266,7 +274,9 @@ export class LiveConnection {
   > {
     const headers: Record<string, string> = { Accept: 'text/event-stream' };
     if (this.lastEventId) headers['Last-Event-ID'] = this.lastEventId;
-    this.resuming = this.lastEventId !== null;
+    // A first stream opened after failed tries is resuming too: its views
+    // loaded before them, and polled since.
+    this.resuming = this.lastEventId !== null || this.triedBefore;
     let response: Response;
     try {
       response = await this.deps.fetch(this.url, {

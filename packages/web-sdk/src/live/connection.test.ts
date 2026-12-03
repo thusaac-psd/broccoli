@@ -340,3 +340,38 @@ test('a first stream does not make views read again what they just loaded, a res
   await settle();
   assert.deepEqual(heard, [undefined]);
 });
+
+test('a first stream that opens after failed tries makes views read again what they polled meanwhile', async () => {
+  const h = harness();
+  const stream = streamResponse();
+  h.answers.push(
+    () =>
+      new Response(JSON.stringify({ code: 'QUEUE_UNAVAILABLE' }), {
+        status: 503,
+        headers: { 'retry-after': '5' },
+      }),
+    () => stream.response,
+  );
+  const heard: (number | undefined)[] = [];
+  h.connection.subscribe('contest', (s) => heard.push(s));
+  await settle();
+  h.wake();
+  await settle();
+  stream.send('ready', { reset: true }, '3-0');
+  await settle();
+  assert.equal(h.connection.getState(), 'live');
+  assert.deepEqual(heard, [undefined]);
+});
+
+test('a stream refused for good is asked for again when a view subscribes later', async () => {
+  const h = harness();
+  h.answers.push(
+    () => new Response(JSON.stringify({ code: 'NOT_FOUND' }), { status: 404 }),
+  );
+  h.connection.subscribe('contest', () => {});
+  await settle();
+  assert.equal(h.opened.length, 1);
+  h.connection.subscribe('clarifications', () => {});
+  await settle();
+  assert.equal(h.opened.length, 2);
+});
