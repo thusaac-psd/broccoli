@@ -1583,7 +1583,10 @@ mod tests {
         )
         .await
         .unwrap();
-        client.read_path(list).await.expect("read with the token it has");
+        client
+            .read_path(list)
+            .await
+            .expect("read with the token it has");
         // The next try waits: no second refresh straight away.
         client.read_path(list).await.expect("read again");
     }
