@@ -153,25 +153,48 @@ function tcHasDetails(tc: TestCaseResult): boolean {
 }
 
 /**
- * What a case's chip and detail say beside its icon: its verdict. A case's
- * stored points are not shown: they are its 0..1 result times its own weight,
- * which is often 0 under subtask scoring, and a subtask's scoring method, not
- * the case, decides what the subtask earns, so an accepted case could read
- * "0". None for a case not judged yet or whose verdict is masked; its icon
- * says so.
+ * Whether a case earned part of its credit: a partial checker gave it some
+ * points but did not accept it. Only the sign of its stored points is read,
+ * never their value (see {@link useCaseVerdictLabel}).
  */
-function useCaseVerdictLabel(tc: DisplayTestCaseResult): string | null {
+function casePartial(tc: DisplayTestCaseResult): boolean {
+  return (
+    !tc.isPlaceholder &&
+    tc.verdict != null &&
+    tc.verdict !== 'Accepted' &&
+    (tc.score ?? 0) > 0
+  );
+}
+
+/**
+ * What a case's chip and detail say beside its icon: its verdict, or
+ * "Partial credit" for a case a partial checker gave some points
+ * ({@link casePartial}), so it does not read like a case that earned none.
+ * A case's stored points are not shown: they are its 0..1 result times its
+ * own weight, which is often 0 under subtask scoring, and a subtask's
+ * scoring method, not the case, decides what the subtask earns, so an
+ * accepted case could read "0". None for a case not judged yet or whose
+ * verdict is masked; its icon says so.
+ */
+function useCaseVerdictLabel(
+  tc: DisplayTestCaseResult,
+): { label: string; verdict: string } | null {
   const { t, lookup } = useTranslation();
   if (tc.isPlaceholder || tc.verdict == null) return null;
-  return getVerdictBadge(
+  const verdict = getVerdictBadge(
     { verdict: tc.verdict, status: 'Judged', withheld: null, parked_by: null },
     { t, lookup },
   ).label;
+  return {
+    label: casePartial(tc) ? t('ioi.submission.partialCase') : verdict,
+    verdict,
+  };
 }
 
 /** A case's verdict text, in a tone that reads at WCAG AA in both themes. */
 function caseVerdictText(tc: DisplayTestCaseResult): string {
-  return TONE_TEXT[tc.verdict === 'Accepted' ? 'full' : 'none'];
+  if (tc.verdict === 'Accepted') return TONE_TEXT.full;
+  return TONE_TEXT[casePartial(tc) ? 'partial' : 'none'];
 }
 
 function TestCaseDetailPanel({
@@ -203,8 +226,9 @@ function TestCaseDetailPanel({
               'ml-1 text-[11px] font-semibold',
               caseVerdictText(tc),
             )}
+            title={verdictLabel.verdict}
           >
-            {verdictLabel}
+            {verdictLabel.label}
           </span>
         )}
         <span className="flex-1" />
@@ -312,9 +336,9 @@ function TestCaseTile({
             'min-w-0 truncate text-[10px] font-semibold',
             caseVerdictText(tc),
           )}
-          title={verdictLabel}
+          title={verdictLabel.verdict}
         >
-          {verdictLabel}
+          {verdictLabel.label}
         </span>
       )}
       <span className="flex-1" />
