@@ -1,4 +1,4 @@
-import { useApiClient, useErrorMessage } from '@broccoli/web-sdk/api';
+import { useApiClient } from '@broccoli/web-sdk/api';
 import { useAuth, viewerCacheKey } from '@broccoli/web-sdk/auth';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { SUBMISSION_REJUDGE } from '@broccoli/web-sdk/permissions';
@@ -37,7 +37,6 @@ export function useBulkRejudge({
   listKey,
 }: BulkRejudgeOptions) {
   const { t } = useTranslation();
-  const errorMessage = useErrorMessage();
   const { user } = useAuth();
   const apiClient = useApiClient();
   const queryClient = useQueryClient();
@@ -85,9 +84,6 @@ export function useBulkRejudge({
         queryClient.invalidateQueries({ queryKey: ['bulk-rejudge-matching'] }),
       ]);
     },
-    onError: (error) => {
-      toast.error(errorMessage(error, t('submissions.bulkRejudge.error')));
-    },
   });
 
   const setChecked = (ids: number[], checked: boolean) =>
@@ -114,13 +110,12 @@ export function useBulkRejudge({
     applyImmediately,
     setApplyImmediately,
     pending: rejudge.isPending,
-    submit: () => {
-      if (selected.size === 0) {
-        toast.error(t('submissions.bulkRejudge.noSelection'));
-        return;
-      }
-      rejudge.mutate([...selected]);
-    },
+    /**
+     * Queues the selection; the confirm dialog it runs from shows a failure
+     * (`failureMessage`).
+     */
+    submit: () => rejudge.mutateAsync([...selected]),
+    failureMessage: t('submissions.bulkRejudge.error'),
     /** Props that make a `SubmissionsTable` selectable while the mode is on. */
     tableSelection: active
       ? {

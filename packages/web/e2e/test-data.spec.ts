@@ -119,6 +119,47 @@ test('deleting a test case a config names lists the configs it breaks and delete
   expect(deletes).toEqual(['?force=false', '?force=true']);
 });
 
+// The test cases picked are deleted together once the setter confirms how
+// many.
+test('picked test cases are deleted together once confirmed', async ({
+  page,
+}) => {
+  await mockApi(page, 'admin');
+  await page.route('**/api/v1/problems/1/test-cases?**', (route) =>
+    route.fulfill({
+      json: page1([
+        TEST_CASE,
+        { ...TEST_CASE, id: 8, label: 't3', position: 1 },
+      ]),
+    }),
+  );
+  await page.route('**/api/v1/problems/1/config/issues', (route) =>
+    route.fulfill({ json: [] }),
+  );
+  const deleted: { search: string; body: unknown }[] = [];
+  await page.route('**/api/v1/problems/1/test-cases/bulk?**', (route) => {
+    deleted.push({
+      search: new URL(route.request().url()).search,
+      body: route.request().postDataJSON(),
+    });
+    return route.fulfill({ json: { deleted: 2 } });
+  });
+  await page.goto('/problems/1');
+  await page.getByRole('button', { name: 'Edit' }).click();
+
+  await page.getByLabel('Select every test case').check();
+  const bar = page.getByRole('region', { name: 'Selection' });
+  await expect(bar).toContainText('2 selected');
+  await bar.getByRole('button', { name: 'Delete' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('Delete 2 test cases?');
+  await dialog.getByRole('button', { name: 'Delete 2 test cases' }).click();
+  await expect(page.getByText('Deleted 2 test cases.')).toBeVisible();
+  expect(deleted).toEqual([
+    { search: '?force=false', body: { test_case_ids: [7, 8] } },
+  ]);
+});
+
 // A contest's problems dialog lists what keeps the contest from running: what
 // the plugins find wrong with the contest's configs and its problems' configs
 // in it, and what each problem still lacks, naming each problem by its label

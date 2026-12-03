@@ -6,6 +6,7 @@ import {
 import type { ContestSummary } from '@broccoli/web-sdk/contest';
 import {
   isAlreadyDone,
+  useDebouncedValue,
   useIdempotentRequest,
   useQueryState,
 } from '@broccoli/web-sdk/hooks';
@@ -35,7 +36,11 @@ import {
   Timestamp,
   useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  keepPreviousData,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
 import {
   Download,
   FileSpreadsheet,
@@ -89,12 +94,44 @@ async function fetchParticipants(apiClient: ApiClient, contestId: number) {
   return data;
 }
 
-const NO_USERS: Awaited<ReturnType<typeof fetchAllUsers>> = [];
+/** How many users the add tab lists at once: typing narrows the rest. */
+const ADDABLE_PAGE = 50;
 
-async function fetchAllUsers(apiClient: ApiClient) {
-  const { data, error } = await apiClient.GET('/users');
+/** The users `contest` does not have yet, found by name or id. */
+async function fetchAddableUsers(
+  apiClient: ApiClient,
+  contestId: number,
+  search: string,
+) {
+  const { data, error } = await apiClient.GET('/users', {
+    params: {
+      query: {
+        not_in_contest: contestId,
+        search: search || undefined,
+        sort_by: 'username',
+        sort_order: 'asc',
+        per_page: ADDABLE_PAGE,
+      },
+    },
+  });
   if (error) throw error;
   return data;
+}
+
+/** The users named in `usernames`, asked for a page's worth at a time. */
+async function fetchUsersNamed(apiClient: ApiClient, usernames: string[]) {
+  const pages = [];
+  for (let at = 0; at < usernames.length; at += ADDABLE_PAGE) {
+    const names = usernames.slice(at, at + ADDABLE_PAGE);
+    const { data, error } = await apiClient.GET('/users', {
+      params: {
+        query: { usernames: names.join(','), per_page: names.length },
+      },
+    });
+    if (error) throw error;
+    pages.push(...data.data);
+  }
+  return pages;
 }
 
 // -- Enrolled Participants Tab --
@@ -241,13 +278,7 @@ function EnrolledTab({
 
 // -- Add Participants Tab --
 
-function AddParticipantsTab({
-  contest,
-  participants,
-}: {
-  contest: ContestSummary;
-  participants: ParticipantItem[];
-}) {
+function AddParticipantsTab({ contest }: { contest: ContestSummary }) {
   const { t, locale } = useTranslation();
   const label = useIdentifierLabel();
   const errorMessage = useErrorMessage();
@@ -257,32 +288,17 @@ function AddParticipantsTab({
   const [search, setSearch] = useState('');
   const [addingId, setAddingId] = useState<number | null>(null);
 
+  const debouncedSearch = useDebouncedValue(search.trim(), 250);
   const usersQuery = useQuery({
-    queryKey: ['all-users-for-participants'],
-    queryFn: () => fetchAllUsers(apiClient),
+    // Under the contest's participants, so whatever changes them refreshes
+    // who is left to add.
+    queryKey: ['contest-participants', contest.id, 'addable', debouncedSearch],
+    queryFn: () => fetchAddableUsers(apiClient, contest.id, debouncedSearch),
+    placeholderData: keepPreviousData,
   });
   const usersState = useQueryState(usersQuery);
-  const allUsers = usersQuery.data ?? NO_USERS;
-
-  const enrolledIds = useMemo(
-    () => new Set(participants.map((p) => p.user_id)),
-    [participants],
-  );
-
-  const unenrolledUsers = useMemo(() => {
-    return allUsers.filter((u) => !enrolledIds.has(u.id));
-  }, [allUsers, enrolledIds]);
-
-  const filteredUsers = useMemo(() => {
-    if (!search) return unenrolledUsers;
-    const q = search.toLowerCase();
-    return unenrolledUsers.filter(
-      (u) =>
-        u.username.toLowerCase().includes(q) ||
-        u.display_name.toLowerCase().includes(q) ||
-        String(u.id).includes(q),
-    );
-  }, [unenrolledUsers, search]);
+  const filteredUsers = usersQuery.data?.data ?? [];
+  const matching = usersQuery.data?.pagination.total ?? 0;
 
   async function handleAdd(userId: number) {
     setAddingId(userId);
@@ -336,7 +352,7 @@ function AddParticipantsTab({
         </div>
         <Badge variant="secondary" className="text-xs whitespace-nowrap">
           {t('admin.participants.unenrolledCount', {
-            count: String(unenrolledUsers.length),
+            count: String(matching),
           })}
         </Badge>
       </div>
@@ -353,7 +369,7 @@ function AddParticipantsTab({
           </div>
         ) : filteredUsers.length === 0 ? (
           <div className="py-8 text-center text-sm text-muted-foreground">
-            {unenrolledUsers.length === 0
+            {debouncedSearch === ''
               ? t('admin.participants.allEnrolled')
               : t('admin.participants.noSearchResults')}
           </div>
@@ -411,6 +427,14 @@ function AddParticipantsTab({
           </table>
         )}
       </div>
+      {matching > filteredUsers.length && (
+        <p className="text-xs text-muted-foreground">
+          {t('admin.participants.narrow', {
+            shown: String(filteredUsers.length),
+            count: String(matching),
+          })}
+        </p>
+      )}
     </div>
   );
 }
@@ -432,42 +456,44 @@ function PreviewUserTable({
       <div className="px-3 py-2 border-b bg-muted/40 text-sm font-medium">
         {title}
       </div>
-      <table className="w-full text-sm">
-        <thead>
-          <tr className="border-b bg-muted/20">
-            <th className="px-3 py-2 text-left font-medium text-foreground/80">
-              #
-            </th>
-            <th className="px-3 py-2 text-left font-medium text-foreground/80">
-              {t('auth.username')}
-            </th>
-            <th className="px-3 py-2 text-left font-medium text-foreground/80">
-              {t('auth.displayName')}
-            </th>
-            <th className="px-3 py-2 text-left font-medium text-foreground/80">
-              {t('admin.field.role')}
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {users.map((user) => (
-            <tr
-              key={`${title}-${user.id}-${user.username}`}
-              className="border-b last:border-0"
-            >
-              <td className="px-3 py-2">{user.id}</td>
-              <td className="px-3 py-2">{user.username}</td>
-              <td className="px-3 py-2">{user.display_name}</td>
-              <td className="px-3 py-2">
-                {formatList(
-                  user.roles.map((r) => label('role', r)),
-                  locale,
-                )}
-              </td>
+      <div className="max-h-60 overflow-y-auto">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="border-b bg-muted/20">
+              <th className="px-3 py-2 text-left font-medium text-foreground/80">
+                #
+              </th>
+              <th className="px-3 py-2 text-left font-medium text-foreground/80">
+                {t('auth.username')}
+              </th>
+              <th className="px-3 py-2 text-left font-medium text-foreground/80">
+                {t('auth.displayName')}
+              </th>
+              <th className="px-3 py-2 text-left font-medium text-foreground/80">
+                {t('admin.field.role')}
+              </th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {users.map((user) => (
+              <tr
+                key={`${title}-${user.id}-${user.username}`}
+                className="border-b last:border-0"
+              >
+                <td className="px-3 py-2">{user.id}</td>
+                <td className="px-3 py-2">{user.username}</td>
+                <td className="px-3 py-2">{user.display_name}</td>
+                <td className="px-3 py-2">
+                  {formatList(
+                    user.roles.map((r) => label('role', r)),
+                    locale,
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }
@@ -524,11 +550,12 @@ function BulkImportTab({
     setResult(null);
     try {
       const parsed = normalizeBulkUsers(JSON.parse(jsonText));
-      const { data: users, error: usersError } = await apiClient.GET('/users');
-
-      if (usersError || !users) {
+      const users = await fetchUsersNamed(
+        apiClient,
+        parsed.map((item) => item.username),
+      ).catch(() => {
         throw new BulkUsersError('admin.bulkParticipantsError');
-      }
+      });
 
       const allUsersMap = new Map<string, UserPreviewItem>();
       for (const user of users) {
@@ -621,9 +648,6 @@ function BulkImportTab({
         queryKey: ['contest-participants', contest.id],
       });
       queryClient.invalidateQueries({ queryKey: ['admin-users'] });
-      queryClient.invalidateQueries({
-        queryKey: ['all-users-for-participants'],
-      });
     };
 
     const unsettled = unsettledMessage(error, t, {
@@ -745,36 +769,38 @@ function BulkImportTab({
               <div className="px-3 py-2 border-b bg-muted/40 text-sm font-medium">
                 {t('admin.bulkParticipantsWillCreateList')}
               </div>
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b bg-muted/20">
-                    <th className="px-3 py-2 text-left font-medium text-foreground/80">
-                      {t('auth.username')}
-                    </th>
-                    <th className="px-3 py-2 text-left font-medium text-foreground/80">
-                      {t('auth.displayName')}
-                    </th>
-                    <th className="px-3 py-2 text-left font-medium text-foreground/80">
-                      {t('admin.field.password')}
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {preview.willCreate.map((entry) => (
-                    <tr
-                      key={`create-${entry.username}`}
-                      className="border-b last:border-0"
-                    >
-                      <td className="px-3 py-2">{entry.username}</td>
-                      <td className="px-3 py-2">{entry.display_name}</td>
-                      <td className="px-3 py-2 text-xs text-muted-foreground">
-                        {entry.password ??
-                          t('admin.bulkParticipantsAutoPassword')}
-                      </td>
+              <div className="max-h-60 overflow-y-auto">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b bg-muted/20">
+                      <th className="px-3 py-2 text-left font-medium text-foreground/80">
+                        {t('auth.username')}
+                      </th>
+                      <th className="px-3 py-2 text-left font-medium text-foreground/80">
+                        {t('auth.displayName')}
+                      </th>
+                      <th className="px-3 py-2 text-left font-medium text-foreground/80">
+                        {t('admin.field.password')}
+                      </th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {preview.willCreate.map((entry) => (
+                      <tr
+                        key={`create-${entry.username}`}
+                        className="border-b last:border-0"
+                      >
+                        <td className="px-3 py-2">{entry.username}</td>
+                        <td className="px-3 py-2">{entry.display_name}</td>
+                        <td className="px-3 py-2 text-xs text-muted-foreground">
+                          {entry.password ??
+                            t('admin.bulkParticipantsAutoPassword')}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
 
@@ -869,32 +895,37 @@ function BulkImportTab({
                   {t('users.create.download')}
                 </Button>
               </div>
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b bg-muted/40">
-                    <th className="px-3 py-2 text-left font-medium text-foreground/80">
-                      {t('auth.username')}
-                    </th>
-                    <th className="px-3 py-2 text-left font-medium text-foreground/80">
-                      {t('auth.displayName')}
-                    </th>
-                    <th className="px-3 py-2 text-left font-medium text-foreground/80">
-                      {t('admin.field.password')}
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {result.created.map((entry) => (
-                    <tr key={entry.user_id} className="border-b last:border-0">
-                      <td className="px-3 py-2">{entry.username}</td>
-                      <td className="px-3 py-2">{entry.display_name}</td>
-                      <td className="px-3 py-2 font-mono text-xs">
-                        {entry.password}
-                      </td>
+              <div className="max-h-60 overflow-y-auto">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b bg-muted/40">
+                      <th className="px-3 py-2 text-left font-medium text-foreground/80">
+                        {t('auth.username')}
+                      </th>
+                      <th className="px-3 py-2 text-left font-medium text-foreground/80">
+                        {t('auth.displayName')}
+                      </th>
+                      <th className="px-3 py-2 text-left font-medium text-foreground/80">
+                        {t('admin.field.password')}
+                      </th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {result.created.map((entry) => (
+                      <tr
+                        key={entry.user_id}
+                        className="border-b last:border-0"
+                      >
+                        <td className="px-3 py-2">{entry.username}</td>
+                        <td className="px-3 py-2">{entry.display_name}</td>
+                        <td className="px-3 py-2 font-mono text-xs">
+                          {entry.password}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
 
@@ -903,30 +934,35 @@ function BulkImportTab({
               <div className="px-3 py-2 border-b bg-muted/40 text-sm font-medium">
                 {t('admin.bulkParticipantsAddedList')}
               </div>
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b bg-muted/20">
-                    <th className="px-3 py-2 text-left font-medium text-foreground/80">
-                      #
-                    </th>
-                    <th className="px-3 py-2 text-left font-medium text-foreground/80">
-                      {t('auth.username')}
-                    </th>
-                    <th className="px-3 py-2 text-left font-medium text-foreground/80">
-                      {t('auth.displayName')}
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {result.added.map((entry) => (
-                    <tr key={entry.user_id} className="border-b last:border-0">
-                      <td className="px-3 py-2">{entry.user_id}</td>
-                      <td className="px-3 py-2">{entry.username}</td>
-                      <td className="px-3 py-2">{entry.display_name}</td>
+              <div className="max-h-60 overflow-y-auto">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b bg-muted/20">
+                      <th className="px-3 py-2 text-left font-medium text-foreground/80">
+                        #
+                      </th>
+                      <th className="px-3 py-2 text-left font-medium text-foreground/80">
+                        {t('auth.username')}
+                      </th>
+                      <th className="px-3 py-2 text-left font-medium text-foreground/80">
+                        {t('auth.displayName')}
+                      </th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {result.added.map((entry) => (
+                      <tr
+                        key={entry.user_id}
+                        className="border-b last:border-0"
+                      >
+                        <td className="px-3 py-2">{entry.user_id}</td>
+                        <td className="px-3 py-2">{entry.username}</td>
+                        <td className="px-3 py-2">{entry.display_name}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
         </div>
@@ -1309,10 +1345,7 @@ export function ManageParticipantsDialog({
               </TabsContent>
 
               <TabsContent value="add" className="flex-1 min-h-0 mt-4">
-                <AddParticipantsTab
-                  contest={contest}
-                  participants={participants}
-                />
+                <AddParticipantsTab contest={contest} />
               </TabsContent>
 
               <TabsContent
