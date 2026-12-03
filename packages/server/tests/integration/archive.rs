@@ -219,7 +219,7 @@ async fn seed(app: &TestApp) -> (String, i64) {
         &format!(
             "INSERT INTO submission_feedback (submission_id, contest_id, user_id, plugin_id, \
                  state_key, outcome, metadata) \
-             VALUES ({s1}, {contest}, {alice_id}, 'balloons', 'b1', 'released', '{{}}')"
+             VALUES ({s1}, {contest}, {alice_id}, 'desk-feedback', 'b1', 'released', '{{}}')"
         ),
     )
     .await;
@@ -402,7 +402,7 @@ async fn an_archive_holds_every_record_of_its_contests_with_checksums() {
     assert_eq!(rejudged[0]["version"], 2);
     let feedback = jsonl(&files, &format!("{dir}data/submission_feedback.jsonl"));
     assert_eq!(feedback.len(), 1);
-    assert_eq!(feedback[0]["plugin_id"], "balloons");
+    assert_eq!(feedback[0]["plugin_id"], "desk-feedback");
     assert_eq!(feedback[0]["username"], "alice");
     let results = jsonl(&files, &format!("{dir}data/test_results.jsonl"));
     assert_eq!(results.len(), 4);
