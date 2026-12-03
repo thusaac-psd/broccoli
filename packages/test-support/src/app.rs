@@ -438,6 +438,22 @@ pub mod routes {
         format!("/api/v1/admin/plugins/{plugin_id}/config/{namespace}")
     }
 
+    pub fn problem_enablement(problem_id: i32, plugin_id: &str) -> String {
+        format!("/api/v1/problems/{problem_id}/enablement/{plugin_id}")
+    }
+
+    pub fn contest_enablement(contest_id: i32, plugin_id: &str) -> String {
+        format!("/api/v1/contests/{contest_id}/enablement/{plugin_id}")
+    }
+
+    pub fn contest_problem_enablement(contest_id: i32, problem_id: i32, plugin_id: &str) -> String {
+        format!("/api/v1/contests/{contest_id}/problems/{problem_id}/enablement/{plugin_id}")
+    }
+
+    pub fn plugin_global_enablement(plugin_id: &str) -> String {
+        format!("/api/v1/admin/plugins/{plugin_id}/enablement")
+    }
+
     pub fn contest_problem_config(contest_id: i32, problem_id: i32) -> String {
         format!("/api/v1/contests/{contest_id}/problems/{problem_id}/config")
     }

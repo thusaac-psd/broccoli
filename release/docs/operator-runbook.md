@@ -580,11 +580,14 @@ A server's memory has two parts. Each server's `/metrics` shows both:
   peak can be well above the CPU tokens (`plugin.max_concurrent_calls`, two per
   core): a call waiting in a host function, such as a database query, gives its
   token back but keeps its instance. `broccoli_plugin_instances_live` counts
-  instances per plugin. An instance leaves its pool in two ways:
-  - When the process's resident set rises above `plugin.memory_budget`, idle
-    instances are dropped, least recently used first across every plugin, until
-    it is back under nine tenths of the budget. Each plugin keeps one idle
-    instance whatever the pressure.
+  instances per plugin, and `broccoli_plugin_wasm_memory_bytes` their linear
+  memory: the size each instance was granted, not its resident pages, so memory
+  a guest grew into but never touched counts in full. An instance leaves its
+  pool in two ways:
+  - When the instances' linear memory, summed over every plugin, rises above
+    `plugin.memory_budget`, idle instances are dropped, least recently used
+    first across every plugin, until the sum is back under nine tenths of the
+    budget. Each plugin keeps one idle instance whatever the pressure.
   - An instance that has moved more call input and output than a 64th of the
     budget (between 32 MiB and 512 MiB) over at least four calls is dropped when
     it returns, since its memory grew with the data it handled.
@@ -597,24 +600,22 @@ A server's memory has two parts. Each server's `/metrics` shows both:
 
 `broccoli_server_resident_bytes` is the whole process. It minus jemalloc's
 `resident` is roughly the plugins' linear memory plus compiled plugin code and
-thread stacks.
+thread stacks; `broccoli_plugin_wasm_memory_bytes`, a granted size, can read
+above it.
 
-**Set `plugin.memory_budget` explicitly.** Unset, it is three quarters of the
-server container's memory limit, or a quarter of the machine's memory without
-one. With a generous container limit, the budget then never binds, and the
-instance pools keep everything they grew at the peak. The budget is compared
-with the whole process, native heap included, so set it to the native heap at
-your peak plus what you want plugin instances to keep, with headroom below the
-container limit. The budget also sets the recycle threshold above (a 64th of it)
-and each instance's linear-memory cap (half of it, between 64 MiB and 1.5 GiB):
-a 10 GiB budget recycles an instance after 160 MiB and caps one at 1.5 GiB.
+**Set `plugin.memory_budget` explicitly.** It counts plugin linear memory only,
+never the native heap. Unset, it is half of the server container's memory limit,
+leaving the other half to the native heap, or an eighth of the machine's memory
+without one. Set it to what you want plugin instances to keep at the peak, and
+give the container the native heap plus the budget, with headroom. The budget
+also sets the recycle threshold above (a 64th of it) and each instance's
+linear-memory cap (half of it, between 64 MiB and 1.5 GiB), whether you set it
+or it is automatic: a 4 GiB container gets a 2 GiB budget, a 32 MiB recycle
+threshold and a 1 GiB cap; a 12 GiB budget recycles an instance after 192 MiB
+and caps one at 1.5 GiB.
 
-Never set it below the native heap. The server is then over budget whenever an
-instance goes idle, drops every idle instance but one per plugin, and builds a
-new one for nearly every plugin call. In the load test below, a 4 GiB budget
-against a 5 GB native heap rebuilt about 214,000 instances (about 5,900 CPU
-seconds, where the same load without a budget rebuilt none), cut judging
-throughput by a quarter and tripled latency at p95 (290 to 885 ms). When
+A budget below what the instances in use hold makes the server drop idle
+instances on nearly every return and build new ones for the next calls. When
 `broccoli_plugin_instance_evicted_total` climbs steadily during a contest, raise
 the budget.
 
@@ -623,16 +624,28 @@ memory per live instance (`broccoli_plugin_instances_live`, summed over
 plugins). That is a measured average over every instance: the board-computing
 ICPC and IOI instances, most of them under load, take more than the others. For
 reference, a server (12 CPUs) under a 5,000-viewer contest-day load test with
-ICPC and IOI contests held about 5 GB of native heap (4 GB of it live
-allocations) in every run, whether 5,000 live-update streams were open or not;
-the streams added about 0.3 GB. The instance count is what varied: about 100
-live instances (about 60 of them ICPC and IOI) came to about 10 GB resident
-(about 50 MB each), and on a build that answers faster and so runs more board
-computations at once, about 240 instances (about 200 of them ICPC and IOI) came
-to about 20 GB (about 60 MB each). Neither grew after its first minutes. Read
-your own peak from `broccoli_plugin_instances_live` in a rehearsal and set the
-budget to the native heap plus that many instances, with headroom: 10 to 12 GiB
-fits the first case, about 20 GiB the second.
+ICPC and IOI contests on their default private boards held about 5 GB of native
+heap (4 GB of it live allocations) in every run, whether 5,000 live-update
+streams were open or not; the streams added about 0.3 GB. The instance count is
+what varied: about 100 live instances (about 60 of them ICPC and IOI) came to
+about 10 GB resident (about 50 MB each), and on a build that answers faster and
+so runs more board computations at once, about 240 instances (about 200 of them
+ICPC and IOI) came to about 20 GB (about 60 MB each). Neither grew after its
+first minutes.
+
+Boards drive that count. A private board, the default for ICPC and IOI during a
+contest, shows each contestant their own row, so every signed-in contestant's
+poll is its own plugin call: 5,000 contestants polling every 30 seconds make
+about 170 board calls a second, and the ICPC and IOI pools grow to the calls in
+flight at once. A public board is one computation per board every 2 seconds (its
+`max_age_ms`), shared by every viewer.
+
+Estimated from resident memory minus the native heap, the first case above needs
+a budget of about 5 to 6 GiB and the second about 16 GiB. These are estimates,
+not readings of the budget's own signal: check
+`broccoli_plugin_wasm_memory_bytes`, summed over plugins, under load in a
+rehearsal, and set the budget above its peak. Give the container the native heap
+and that budget, with headroom.
 
 **Sizing Redis memory**
 
@@ -831,21 +844,22 @@ in a host function (a database query, a judging result, a call into another
 plugin). Half the tokens are guaranteed to interactive calls (visibility,
 request hooks, plugin routes) and half to background calls (judging, operations,
 timers); either side borrows the other's idle tokens. Plugin instances are built
-on demand and dropped, least recently used first, when the process's resident
-memory passes its budget.
+on demand and dropped, least recently used first, when the linear memory of all
+live plugin instances together passes its budget. The budget counts plugin
+instances only, not the server's native heap
+(`broccoli_plugin_wasm_memory_bytes` shows what it counts, by plugin).
 
 There are three settings, and all of them size themselves:
 
 | Setting                                  | Default                                                                         |
 | ---------------------------------------- | ------------------------------------------------------------------------------- |
 | `BROCCOLI__PLUGIN__MAX_CONCURRENT_CALLS` | two per available core                                                          |
-| `BROCCOLI__PLUGIN__MEMORY_BUDGET`        | 3/4 of the container's memory limit, or 1/4 of the machine's memory without one |
+| `BROCCOLI__PLUGIN__MEMORY_BUDGET`        | 1/2 of the container's memory limit, or 1/8 of the machine's memory without one |
 | `BROCCOLI__PLUGIN__CALL_TIMEOUT_SECS`    | 300                                                                             |
 
-Leave them unset unless a measurement says otherwise; an override goes in the
-role's env file. A machine shared with Postgres, Redis or a worker without a
-container memory limit should get an explicit `MEMORY_BUDGET` (for example
-`4GiB`).
+Leave the other two unset unless a measurement says otherwise; set
+`MEMORY_BUDGET` from a rehearsal, as "Sizing server memory" describes. An
+override goes in the role's env file.
 
 **When it is busy.** A request whose plugin cannot answer before the request's
 deadline gets `503 PLUGIN_UNAVAILABLE` with `Retry-After`; the web client shows
