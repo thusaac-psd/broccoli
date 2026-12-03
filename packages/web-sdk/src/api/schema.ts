@@ -6394,14 +6394,6 @@ export interface components {
       problem?: string | null;
       shared?: components['schemas']['SharedRead'] | null;
     };
-    SetPluginEnablementRequest: {
-      /**
-       * @description `true` or `false` decides at this scope; `null` removes the scope's
-       *     record and leaves it to the scope above. Required: a body that leaves
-       *     it out says nothing, so it is refused rather than read as `null`.
-       */
-      enabled: boolean | null;
-    };
     /**
      * @description How a session ended.
      * @enum {string}
@@ -6413,6 +6405,14 @@ export interface components {
       room?: string | null;
       /** @example B12 */
       seat?: string | null;
+    };
+    SetPluginEnablementRequest: {
+      /**
+       * @description `true` or `false` decides at this scope; `null` removes the scope's
+       *     record and leaves it to the scope above. Required: a body that leaves
+       *     it out says nothing, so it is refused rather than read as `null`.
+       */
+      enabled: boolean | null;
     };
     /** @description An address more than one participant used during the window. */
     SharedAddress: {
