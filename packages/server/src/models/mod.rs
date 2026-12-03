@@ -1,3 +1,4 @@
+pub mod archive;
 pub mod attachment;
 pub mod auth;
 pub mod bulk;

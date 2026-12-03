@@ -9,6 +9,7 @@ import {
 } from '@broccoli/web-sdk/submission';
 import { Badge, QueryErrorState, Timestamp } from '@broccoli/web-sdk/ui';
 import { formatKibibytes } from '@broccoli/web-sdk/utils';
+import { Link } from 'react-router';
 
 import { useSubmissionNavigation } from '@/features/submission/hooks/use-submission-navigation';
 import type { SubmissionEntry } from '@/features/submission/hooks/use-submissions';
@@ -27,6 +28,8 @@ interface RecentSubmissionOverviewProps {
   isSubmitting?: boolean;
   visibleCount?: number;
   linkBuilder?: (submissionId: number) => string;
+  /** Where the viewer's older submissions to this problem are listed. */
+  allLink?: string;
 }
 
 interface OverviewRow {
@@ -81,6 +84,7 @@ export function RecentSubmissionOverview({
   isSubmitting,
   visibleCount = DEFAULT_VISIBLE_COUNT,
   linkBuilder,
+  allLink,
 }: RecentSubmissionOverviewProps) {
   const { t, lookup } = useTranslation();
   const errorMessage = useErrorMessage();
@@ -236,9 +240,19 @@ export function RecentSubmissionOverview({
 
   return (
     <section className="rounded-lg border bg-card p-4">
-      <h3 className="text-sm font-semibold">
-        {t('result.latestOverviewTitle')}
-      </h3>
+      <div className="flex items-baseline justify-between gap-2">
+        <h3 className="text-sm font-semibold">
+          {t('result.latestOverviewTitle')}
+        </h3>
+        {allLink && (
+          <Link
+            to={allLink}
+            className="text-xs text-muted-foreground hover:text-primary hover:underline"
+          >
+            {t('submissionDetail.viewAllSubmissions')}
+          </Link>
+        )}
+      </div>
       {notices}
       <div className="mt-3 space-y-2">
         {groupBlocks.map(([key, groupEntries]) => (
