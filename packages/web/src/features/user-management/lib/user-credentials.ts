@@ -1,26 +1,39 @@
 import type { CreatedUser } from '@broccoli/web-sdk/auth';
 
+import { downloadCsv, tableCsv } from '../../../lib/csv.ts';
+
+type Credentials = Pick<CreatedUser, 'username' | 'display_name' | 'password'>;
+
+/**
+ * The columns of a credentials file: the roster's own, so the file is a
+ * roster the user import reads back, and a mail merge or a printout finds
+ * every account's sign-in in one row.
+ */
+const COLUMNS = ['username', 'display_name', 'password'];
+
+/** A password is copied character for character, so it is never marked. */
+const OPTIONS = { verbatim: ['password'] };
+
+function credentialsTable(users: readonly Credentials[]) {
+  return {
+    columns: COLUMNS,
+    rows: users.map((user) => [
+      user.username,
+      user.display_name,
+      user.password,
+    ]),
+  };
+}
+
+/** The accounts an import created, as the CSV text of their credentials. */
+export function credentialsCsv(users: readonly Credentials[]): string {
+  return tableCsv(credentialsTable(users), OPTIONS);
+}
+
+/** Saves the accounts an import created as the CSV file `filename`. */
 export function downloadUserCredentials(
-  users: Pick<CreatedUser, 'username' | 'display_name' | 'password'>[],
-  filename = 'user-credentials.json',
+  users: readonly Credentials[],
+  filename = 'user-credentials.csv',
 ) {
-  const text = JSON.stringify(
-    users.map(({ username, display_name, password }) => ({
-      username,
-      display_name,
-      password,
-    })),
-    null,
-    2,
-  );
-  const url = URL.createObjectURL(
-    new Blob([text], { type: 'application/json' }),
-  );
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = filename;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 0);
+  downloadCsv(credentialsTable(users), filename, OPTIONS);
 }

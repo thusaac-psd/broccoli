@@ -136,6 +136,21 @@ pub struct ServerConfig {
     /// under it before it is queued.
     #[serde(default)]
     pub practice_contest_types: Vec<String>,
+
+    /// `[server.archive]`: the function that adds this plugin's records of a
+    /// contest to a contest archive. Declaring it is the opt-in.
+    #[serde(default)]
+    pub archive: Option<ServerArchive>,
+}
+
+/// `[server.archive]`. The host calls `function` once or more for each contest
+/// an archive holds, with a [`crate::types::ArchiveContestInput`], and writes
+/// the files each answer ([`crate::types::ArchiveContestOutput`]) carries
+/// under the contest's `plugins/<plugin id>/` folder of the archive.
+#[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ServerArchive {
+    pub function: String,
 }
 
 /// Host content columns, as `table.column`, that a plugin's SQL reads only
@@ -731,10 +746,12 @@ pub struct ConfigNamespace {
     #[serde(default)]
     pub properties: HashMap<String, SchemaProperty>,
     /// Whether this namespace holds a problem's checker source files: a
-    /// problem-scoped namespace with a `files` array of `{ filename, content }`
-    /// objects. The host stores and serves it through its checker-source
-    /// endpoints for every problem whose checker format this plugin provides,
-    /// and nowhere else; a plugin declares at most one.
+    /// problem-scoped namespace with a `files` array of
+    /// [`TEXT_FILE_FORMAT`] objects keyed by `filename`
+    /// ([`CHECKER_SOURCE_FIELDS`]). It is set and read like any problem config;
+    /// the host reads a problem's checker language from it, and readiness
+    /// names it when a problem whose checker compiles it has none. A plugin
+    /// declares at most one.
     #[serde(default)]
     pub checker_source: bool,
     /// Whether judging reads this namespace: a change to one of its stored
@@ -1128,11 +1145,18 @@ pub fn checker_language<'a>(
     })
 }
 
-/// The fields of a checker source the host stores and reads (the problem's
-/// checker source routes, `providers::checker_language_sql`): a `files`
-/// array of objects, each with a string `filename` and a string `content`,
-/// both required.
+/// The fields of a checker source the host reads
+/// (`providers::checker_language_sql`): a `files` array of
+/// [`TEXT_FILE_FORMAT`] objects, each with a string `filename` and a string
+/// `content`, both required, keyed by `filename`.
 pub const CHECKER_SOURCE_FIELDS: (&str, &str, &str) = ("files", "filename", "content");
+
+/// The `format` of an object property that holds one text file: a string
+/// `filename` and its string `content`, both required. The settings form
+/// edits an array of them as files to pick or drop, each named once when
+/// the array is keyed by `filename` (`key`). Bounding the names, such as to
+/// flat file names, is the schema's (`pattern`, `max_length`).
+pub const TEXT_FILE_FORMAT: &str = "text-file";
 
 impl ConfigNamespace {
     /// Why this `checker_source` namespace's schema does not declare the
@@ -1159,6 +1183,12 @@ impl ConfigNamespace {
                 "`{files}` items are {}, not objects",
                 item.schema_type
             ));
+        }
+        if item.format.as_deref() != Some(TEXT_FILE_FORMAT) {
+            return Some(format!("`{files}` items are not `{TEXT_FILE_FORMAT}`"));
+        }
+        if list.key.as_deref() != Some(filename) {
+            return Some(format!("`{files}` is not keyed by `{filename}`"));
         }
         for field in [filename, content] {
             match item.properties.get(field) {

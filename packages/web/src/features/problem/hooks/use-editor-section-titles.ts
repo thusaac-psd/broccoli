@@ -9,7 +9,7 @@ export function useEditorSectionTitles(): Record<EditorSection, string> {
     statement: t('admin.editor.statement'),
     attachments: t('admin.attachments.title'),
     tests: t('admin.testCases.title'),
-    judging: t('admin.editor.judging'),
+    judging: t('admin.additionalFiles.title'),
     settings: t('admin.editor.settings'),
   };
 }

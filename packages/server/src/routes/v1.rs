@@ -25,7 +25,19 @@ pub fn routes(settings: super::RouteSettings) -> OpenApiRouter<AppState> {
         .nest("/submissions", submission_routes())
         .nest("/code-runs", code_run_routes())
         .nest("/dlq", dlq_routes())
+        .nest("/archives", archive_routes())
         .nest("/telemetry", telemetry_routes())
+}
+
+fn archive_routes() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(
+            handlers::archive::list_archives,
+            handlers::archive::create_archive
+        ))
+        .routes(routes!(handlers::archive::delete_archive))
+        .routes(routes!(handlers::archive::create_archive_download))
+        .routes(routes!(handlers::archive::download_archive))
 }
 
 fn telemetry_routes() -> OpenApiRouter<AppState> {
@@ -103,6 +115,10 @@ fn admin_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::admin::remove_plugin_upload))
         .routes(routes!(handlers::submission::admin_fan_out_submission))
         .routes(routes!(handlers::settings::set_registration_status))
+        .routes(routes!(
+            handlers::live::get_live_updates,
+            handlers::live::set_live_updates,
+        ))
         .merge(upload)
         .nest("/plugins/{id}/config", plugin_global_config_routes())
         .nest("/system", system_routes())
@@ -130,6 +146,7 @@ fn plugin_global_config_routes() -> OpenApiRouter<AppState> {
             handlers::plugin_config::upsert_plugin_global_config,
             handlers::plugin_config::delete_plugin_global_config,
         ))
+        .body_limit(handlers::plugin_config::config_body_limit())
 }
 
 fn config_upload_routes() -> OpenApiRouter<AppState> {
@@ -179,7 +196,6 @@ fn problem_routes(submission_max_size: usize) -> OpenApiRouter<AppState> {
         .nest("/{id}/test-cases", test_case_routes())
         .nest("/{id}/attachments", attachment_routes())
         .nest("/{id}/additional-files", additional_file_routes())
-        .nest("/{id}/checker-source", checker_source_routes())
         .nest("/{id}/config", problem_config_routes())
         .nest(
             "/{id}/submissions",
@@ -197,16 +213,6 @@ fn problem_submission_routes(submission_max_size: usize) -> OpenApiRouter<AppSta
         .body_limit(handlers::submission::submission_body_limit(
             submission_max_size,
         ))
-}
-
-fn checker_source_routes() -> OpenApiRouter<AppState> {
-    OpenApiRouter::new()
-        .routes(routes!(
-            handlers::problem::get_checker_source,
-            handlers::problem::upload_checker_source,
-            handlers::problem::delete_checker_source,
-        ))
-        .body_limit(handlers::problem::checker_source_body_limit())
 }
 
 fn test_case_routes() -> OpenApiRouter<AppState> {
@@ -274,6 +280,7 @@ fn contest_routes(submission_max_size: usize) -> OpenApiRouter<AppState> {
             handlers::contest::delete_contest,
         ))
         .routes(routes!(handlers::contest::get_contest_my_info))
+        .routes(routes!(handlers::live::stream_contest_events))
         .routes(routes!(handlers::readiness::get_contest_readiness))
         .routes(routes!(
             handlers::warm::prewarm_contest,
@@ -413,6 +420,7 @@ fn problem_config_routes() -> OpenApiRouter<AppState> {
             handlers::plugin_config::upsert_problem_config,
             handlers::plugin_config::delete_problem_config,
         ))
+        .body_limit(handlers::plugin_config::config_body_limit())
 }
 
 fn contest_config_routes() -> OpenApiRouter<AppState> {
@@ -427,6 +435,7 @@ fn contest_config_routes() -> OpenApiRouter<AppState> {
             handlers::plugin_config::upsert_contest_config,
             handlers::plugin_config::delete_contest_config,
         ))
+        .body_limit(handlers::plugin_config::config_body_limit())
 }
 
 fn contest_problem_config_routes() -> OpenApiRouter<AppState> {
@@ -442,6 +451,7 @@ fn contest_problem_config_routes() -> OpenApiRouter<AppState> {
             handlers::plugin_config::upsert_contest_problem_config,
             handlers::plugin_config::delete_contest_problem_config,
         ))
+        .body_limit(handlers::plugin_config::config_body_limit())
 }
 
 fn code_run_routes() -> OpenApiRouter<AppState> {

@@ -711,6 +711,7 @@ mod tests {
                 sql: Default::default(),
                 default_checker_format: None,
                 practice_contest_types: Vec::new(),
+                archive: None,
             }),
             web: None,
             translations: HashMap::new(),
@@ -865,6 +866,7 @@ mod tests {
             worker_slots: Default::default(),
             last_workers: Default::default(),
             shared_reads: Default::default(),
+            live: crate::services::live_events::LiveEvents::disabled(),
             plugin_lifecycle: Default::default(),
             plugin_sql: crate::plugin_db::PluginSqlPools::new(
                 db.clone(),

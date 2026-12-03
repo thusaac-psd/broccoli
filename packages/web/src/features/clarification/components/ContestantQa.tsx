@@ -20,6 +20,7 @@ import {
   useReplyClarification,
   useResolveClarification,
 } from '@/features/clarification/hooks/use-clarifications';
+import { useFillHeight } from '@/features/clarification/hooks/use-fill-height';
 import { useLockBodyScroll } from '@/features/clarification/hooks/use-lock-body-scroll';
 import { loadNoticeRecord } from '@/features/clarification/notice-store';
 import { noticesFor } from '@/features/clarification/notices';
@@ -113,6 +114,7 @@ export function ContestantQa({
   const selectedId = requestedId ?? (isMobile ? null : (items[0]?.id ?? null));
   const selected = clarifications.find((c) => c.id === selectedId) ?? null;
   useLockBodyScroll(isMobile && selected !== null);
+  const panesRef = useFillHeight();
   // The thread on screen counts as read, the one opened by default too.
   useEffect(() => {
     if (selectedId !== null) {
@@ -159,7 +161,10 @@ export function ContestantQa({
         label={t('clarification.desk.views')}
         onChange={setView}
       />
-      <div className="grid overflow-hidden rounded-lg border bg-card md:h-[calc(100dvh-14rem)] md:min-h-[480px] md:grid-cols-[minmax(300px,400px)_1fr]">
+      <div
+        ref={panesRef}
+        className="grid overflow-hidden rounded-lg border bg-card md:h-[var(--fill-height,calc(100dvh-10rem))] md:min-h-[480px] md:grid-cols-[minmax(300px,400px)_1fr]"
+      >
         <section
           aria-label={t('clarification.desk.listLabel')}
           className={cn(

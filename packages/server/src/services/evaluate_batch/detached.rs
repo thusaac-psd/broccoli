@@ -377,6 +377,7 @@ async fn finish_judgement(
         &deps.db,
         deps.hook_registry.clone(),
         &deps.owners,
+        &deps.live,
         completion,
     )
     .await;

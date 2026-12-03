@@ -101,7 +101,7 @@ comparators are all or nothing.
 
 `scoring_mode` is a contest setting that picks how a contestant's score for a
 problem is chosen across all of their submissions, and it defaults to
-`max_submission`.
+`sum_best_subtask`, the rule the IOI has scored by since 2017.
 
 - `max_submission`, the highest total score across all of a contestant's
   submissions.
@@ -202,7 +202,7 @@ contestant sees the full board no matter this setting, and staff (holders of
 Each problem carries a score time, the elapsed time from contest start
 associated with reaching the contestant's score on that problem.
 `scoreboard_tiebreaker` decides how tied total scores are ranked using those
-per problem times, and it defaults to `max_score_time`.
+per problem times, and it defaults to `equal_rank`, the IOI rule.
 
 | Value             | Meaning                                                           |
 | ------------------ | -------------------------------------------------------------------- |
@@ -214,3 +214,12 @@ Totals compare as the board shows them, rounded to two decimals. Contestants
 still tied share a rank and the next rank skips past them (1, 1, 3), and the
 board lists them by username. The IOI regulations rank equal scores equally,
 which is what `equal_rank` does.
+
+:::note[Settings a contest never saved]
+
+Upgrading changes contests that never saved these settings: they score by the
+best of each subtask, and equal scores share a rank. To keep best-submission
+scoring or a time tiebreak, save `scoring_mode` or `scoreboard_tiebreaker` on
+the contest.
+
+:::

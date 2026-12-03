@@ -292,7 +292,7 @@ mod tests {
         );
         assert_eq!(
             config.scoreboard_tiebreaker,
-            ScoreboardTiebreaker::MaxScoreTime
+            ScoreboardTiebreaker::EqualRank
         );
         assert_eq!(config.tokens.mode, TokenMode::FixedBudget);
         assert_eq!(
@@ -303,6 +303,26 @@ mod tests {
             ),
             (2, 5, 30)
         );
+    }
+
+    /// A contest that stores no config runs by the IOI rules: each
+    /// subtask's best result across submissions (IOI since 2017; CMS
+    /// `max_subtask`), equal scores sharing a rank (IOI regulations), and the
+    /// board hidden from contestants until the end.
+    #[test]
+    fn a_contest_that_stores_no_config_runs_by_the_ioi_rules() {
+        let config = ContestConfig::schema_defaults();
+        assert_eq!(config.scoring_mode, ScoringMode::SumBestSubtask);
+        assert_eq!(
+            config.scoreboard_tiebreaker,
+            ScoreboardTiebreaker::EqualRank
+        );
+        assert_eq!(
+            config.scoreboard_visibility,
+            ScoreboardVisibility::AdminsOnly
+        );
+        assert_eq!(config.feedback_level, FeedbackLevel::Full);
+        assert_eq!(config.tokens.mode, TokenMode::None);
     }
 
     #[test]

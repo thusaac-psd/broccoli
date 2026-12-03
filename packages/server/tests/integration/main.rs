@@ -4,6 +4,7 @@
 
 mod additional_file;
 mod admin_lists;
+mod archive;
 mod attachment;
 mod auth;
 mod bootstrap_admin;
@@ -29,6 +30,7 @@ mod health;
 mod hook_enablement;
 mod host_db_outage;
 mod idempotency;
+mod live_events;
 mod login_quota;
 mod meta;
 mod nul_text;
