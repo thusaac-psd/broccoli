@@ -5716,6 +5716,31 @@ export interface components {
      * @enum {string}
      */
     RouteAccessLevel: 'public' | 'user' | 'participant';
+    /**
+     * @description A `[server.routes.list]` table: the route's answer is a JSON object whose
+     *     `field` holds every row of a list, in order, and the host serves each
+     *     caller one page of it. The handler computes the whole list once (once
+     *     for every viewer of a class, when the route is also `shared`) and never
+     *     sees the paging: the host takes these query parameters off the request
+     *     and answers with them.
+     *
+     *     - `page` (from 1) and `per_page` (default 50, at most 200) pick the page.
+     *     - `search` keeps the rows whose `search` fields contain it, ignoring case.
+     *     - `pin` names a row by its `key` field, which the answer carries apart
+     *       from the page, whatever page or search is asked (a viewer's own row).
+     *
+     *     The answer is the handler's object with `field` holding the page, plus
+     *     `pagination` (`page`, `per_page`, `total` rows matching the search,
+     *     `total_pages`) and `pinned` (the pinned row, or null).
+     */
+    RouteList: {
+      /** @description The field of the answer that holds the rows, an array. */
+      field: string;
+      /** @description The field of a row that names it for `pin`. */
+      key: string;
+      /** @description The fields of a row that `search` looks in. */
+      search?: string[];
+    };
     RunCodeRequest: {
       custom_test_cases: components['schemas']['CustomTestCaseInput'][];
       files: components['schemas']['SubmissionFileDto'][];
@@ -5821,6 +5846,7 @@ export interface components {
        */
       contest_type?: string | null;
       handler: string;
+      list?: components['schemas']['RouteList'] | null;
       method: string;
       path: string;
       /** @description A permission the caller must hold. */

@@ -404,6 +404,10 @@
 # Ranking
 'ranking.title' = "排名"
 'ranking.exportCsv' = "导出 CSV"
+'ranking.exportFailed' = "排行榜导出失败，请重试。"
+'ranking.find' = "查找选手"
+'ranking.noMatch' = "没有与“{query}”匹配的选手。"
+'ranking.yourRow' = "你的排名"
 'ranking.user' = "用户"
 'ranking.solved' = "解题数"
 'ranking.score' = "分数"

@@ -11,6 +11,7 @@ pub mod ip_quota;
 pub mod judging;
 pub mod judging_holds;
 pub mod judging_sessions;
+pub mod listed_rows;
 pub mod live_events;
 pub mod operation_batch;
 pub mod ops_alerts;
