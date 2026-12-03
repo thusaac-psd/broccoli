@@ -283,7 +283,7 @@ function QueueRow({
           <input
             type="checkbox"
             aria-label={t('clarification.desk.selectOne', {
-              name: c.author_name,
+              name: c.author_name ?? t('clarification.contestant.askedByOther'),
             })}
             className="h-4 w-4 accent-primary"
             checked={checked}
@@ -312,7 +312,7 @@ function QueueRow({
           <span className="truncate text-sm font-medium">
             {c.clarification_type === 'direct_message'
               ? `→ ${c.recipient_name ?? ''}`
-              : c.author_name}
+              : (c.author_name ?? t('clarification.contestant.askedByOther'))}
           </span>
           {c.is_public && isQuestion && (
             <Globe
@@ -356,7 +356,7 @@ function QueueRow({
             {last && !waiting && isQuestion && (
               <span className="truncate">
                 {t('clarification.desk.lastAnswer', {
-                  name: last.author_name,
+                  name: last.author_name ?? t('clarification.contestant.judge'),
                   text: last.content,
                 })}
               </span>

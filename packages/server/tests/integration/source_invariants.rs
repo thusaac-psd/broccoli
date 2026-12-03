@@ -933,25 +933,35 @@ fn handlers_do_not_import_entities_directly() {
 /// returns the change that rechecks the `config_issues` flags it reaches once
 /// it commits. A bundle restores the table in bulk, and marks the problems
 /// it restores for the recheck every running server makes. No other module writes the `plugin_config`
-/// table, through its entity or in SQL.
+/// table, or whether a plugin runs at a scope (`plugin_enablement`, which the
+/// service writes under the same locks), through its entity or in SQL.
 #[test]
 fn only_the_config_service_writes_stored_configs() {
     const OWNERS: &[&str] = &[
         "services/plugin_config.rs",
         "bundle/mod.rs",
         "entity/plugin_config.rs",
+        "entity/plugin_enablement.rs",
     ];
     const ENTITY_WRITES: &[&str] = &[
         "plugin_config::Entity::insert",
         "plugin_config::Entity::delete",
         "plugin_config::Entity::update",
         "plugin_config::ActiveModel",
+        "plugin_enablement::Entity::insert",
+        "plugin_enablement::Entity::delete",
+        "plugin_enablement::Entity::update",
+        "plugin_enablement::ActiveModel",
     ];
     const SQL_WRITES: &[&str] = &[
         "insert into plugin_config",
         "delete from plugin_config",
         "update plugin_config",
         "truncate plugin_config",
+        "insert into plugin_enablement",
+        "delete from plugin_enablement",
+        "update plugin_enablement",
+        "truncate plugin_enablement",
     ];
     let root = server_src_root();
     let mut files = Vec::new();

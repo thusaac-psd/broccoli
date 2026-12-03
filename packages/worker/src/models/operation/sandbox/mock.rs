@@ -150,7 +150,13 @@ fn end_process_group(group: Option<u32>) {
     let _ = group;
 }
 
-/// How many times a program the kernel finds busy is spawned again.
+/// How many times a program the kernel finds busy is spawned again. The
+/// waits double from 10 ms, about 630 ms in all. The isolate backend gives
+/// such a program three more runs over about 175 ms (`MAX_TRANSIENT_RETRIES`
+/// in `isolate.rs`), since each of its retries is a whole isolate run and a
+/// busy program still costs only its own exit or a SystemError retry there.
+/// Here a retry is one spawn, and a SystemError has no retry on the stacks
+/// the mock judges for, so the mock waits longer.
 const BUSY_SPAWN_RETRIES: u32 = 6;
 
 /// Spawn `command`, spawning it again while the kernel refuses its program
@@ -159,21 +165,32 @@ const BUSY_SPAWN_RETRIES: u32 = 6;
 /// its cache, say), that process is a child another thread forked while the
 /// write was open, which holds it until the child execs, so the refusal
 /// passes within moments; the isolate backend runs such a program again
-/// too. The waits are bounded; a program still busy after them fails as the
-/// sandbox's error. Returns the spawned child with the time it started.
+/// too. The waits are bounded and end early when the step is stopped; a
+/// program still busy after them fails as the sandbox's error. `on_busy` is
+/// told of each refused spawn (its number, from 1) before the wait. Returns
+/// the child with the time it started, or `None` when the step was stopped
+/// while it waited: then it never ran.
 async fn spawn_when_not_busy(
     command: &mut Command,
-) -> Result<(Instant, tokio::process::Child), SandboxError> {
+    stop: &mut Stop,
+    mut on_busy: impl FnMut(u32),
+) -> Result<Option<(Instant, tokio::process::Child)>, SandboxError> {
     let mut attempt = 0;
     loop {
         let start = Instant::now();
         match command.spawn() {
-            Ok(child) => return Ok((start, child)),
+            Ok(child) => return Ok(Some((start, child))),
             Err(err)
                 if err.kind() == std::io::ErrorKind::ExecutableFileBusy
                     && attempt < BUSY_SPAWN_RETRIES =>
             {
-                tokio::time::sleep(Duration::from_millis(10 << attempt)).await;
+                on_busy(attempt + 1);
+                let backoff_ms = 10u64 << attempt;
+                tokio::select! {
+                    biased;
+                    () = stop.requested() => return Ok(None),
+                    () = tokio::time::sleep(Duration::from_millis(backoff_ms)) => {}
+                }
                 attempt += 1;
             }
             Err(err) => {
@@ -702,7 +719,13 @@ impl SandboxManager for MockSandboxManager {
         #[cfg(unix)]
         command.process_group(0);
 
-        let (start, mut child) = spawn_when_not_busy(&mut command).await?;
+        let busy = |attempt| {
+            warn!(box_id = %box_id, attempt, "Mock sandbox program busy (ETXTBSY), spawning it again after backoff");
+        };
+        let (start, mut child) = match spawn_when_not_busy(&mut command, &mut stop, busy).await? {
+            Some(running) => running,
+            None => return Ok(super::stopped_before_it_ran()),
+        };
         let group = child.id();
 
         let piped_stdout_handle = child.stdout.take();
@@ -1125,6 +1148,73 @@ mod tests {
 
         let result = result.expect("the program runs once its writer lets go");
         assert_eq!(result.exit_code, Some(0), "{result:?}");
+    }
+
+    /// A spawn the kernel refuses as busy is what the retry gets past: the
+    /// program, let go of after the first refusal, starts on the second
+    /// spawn.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_busy_program_starts_on_the_spawn_after_its_writer_lets_go() {
+        let manager = MockSandboxManager::new(std::env::temp_dir().join(format!(
+            "broccoli-mock-sandbox-busy-count-test-{}",
+            std::process::id()
+        )));
+        let writer = box_with_a_program_held_for_writing(&manager, "busy-count-test").await;
+        let program = manager
+            .get_sandbox_path("busy-count-test")
+            .await
+            .unwrap()
+            .join("prog");
+        let mut command = Command::new(&program);
+        let mut writer = Some(writer);
+        let mut refused = Vec::new();
+
+        let spawned = spawn_when_not_busy(&mut command, &mut Stop::never(), |attempt| {
+            refused.push(attempt);
+            writer.take();
+        })
+        .await;
+        manager.remove_sandbox("busy-count-test").await.unwrap();
+
+        assert_eq!(refused, vec![1]);
+        let (_, mut child) = spawned.unwrap().expect("nothing stops the step");
+        assert!(child.wait().await.unwrap().success());
+    }
+
+    /// A step stopped while it waits to spawn its busy program again ends at
+    /// once, never spawning it again: the stop, sent on the first refusal,
+    /// ends the wait before the second spawn.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_step_stopped_while_its_program_is_busy_never_runs() {
+        let manager = MockSandboxManager::new(std::env::temp_dir().join(format!(
+            "broccoli-mock-sandbox-busy-stop-test-{}",
+            std::process::id()
+        )));
+        let writer = box_with_a_program_held_for_writing(&manager, "busy-stop-test").await;
+        let program = manager
+            .get_sandbox_path("busy-stop-test")
+            .await
+            .unwrap()
+            .join("prog");
+        let mut command = Command::new(&program);
+        let (end, ended) = tokio::sync::watch::channel(false);
+        let mut refused = Vec::new();
+
+        let spawned = spawn_when_not_busy(&mut command, &mut Stop::when(ended), |attempt| {
+            refused.push(attempt);
+            end.send(true).unwrap();
+        })
+        .await;
+        drop(writer);
+        manager.remove_sandbox("busy-stop-test").await.unwrap();
+
+        assert_eq!(refused, vec![1], "the program is spawned only once");
+        assert!(
+            spawned.unwrap().is_none(),
+            "a step stopped while it waits never runs"
+        );
     }
 
     /// A program still held for writing once the retries are spent fails as

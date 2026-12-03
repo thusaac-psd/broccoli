@@ -259,14 +259,16 @@ async fn icpc_standings_private_restricts_each_contestant_to_their_own_row() {
     app.register_for_contest(contest_id, &contestant_a).await;
     app.register_for_contest(contest_id, &contestant_b).await;
 
+    let config_path = format!("/api/v1/contests/{contest_id}/config/icpc/contest");
     let config = app
         .put_with_token(
-            &format!("/api/v1/contests/{contest_id}/config/icpc/contest"),
-            &json!({ "config": { "public_standings": false }, "enabled": true }),
+            &config_path,
+            &json!({ "config": { "public_standings": false } }),
             &admin,
         )
         .await;
     assert_eq!(config.status, 200, "{}", config.text);
+    app.set_enablement(&config_path, Some(true), &admin).await;
     seed_accepted_icpc_submission(&app, "icpc_priv_a", problem_id, contest_id).await;
     seed_accepted_icpc_submission(&app, "icpc_priv_b", problem_id, contest_id).await;
 
@@ -367,12 +369,12 @@ async fn icpc_standings_public_standings_true_shows_every_contestant_their_row()
             &json!({
                 "config": {
                     "public_standings": true
-                },
-                "enabled": true
+                }
             }),
             &admin,
         )
         .await;
+    app.set_enablement(&config_path, Some(true), &admin).await;
     assert_eq!(
         put_res.status, 200,
         "Failed to set ICPC public_standings config: {}",
@@ -582,12 +584,12 @@ async fn icpc_config_penalty_minutes() {
                     "penalty_minutes": 30,
                     "count_compile_error": true,
                     "show_test_details": true
-                },
-                "enabled": true
+                }
             }),
             &admin,
         )
         .await;
+    app.set_enablement(&config_path, Some(true), &admin).await;
     assert_eq!(
         put_res.status, 200,
         "Failed to set ICPC contest config: {}",
@@ -627,12 +629,12 @@ async fn open_icpc_freeze_window(
         .put_with_token(
             &config_path,
             &json!({
-                "config": { "public_standings": true, "freeze_minutes": 4, "show_test_details": true },
-                "enabled": true
+                "config": { "public_standings": true, "freeze_minutes": 4, "show_test_details": true }
             }),
             admin,
         )
         .await;
+    app.set_enablement(&config_path, Some(true), admin).await;
     assert_eq!(
         put_res.status, 200,
         "Failed to set ICPC freeze config: {}",
@@ -678,16 +680,17 @@ async fn a_running_contest_hides_a_teams_test_case_rows_and_their_count() {
     app.add_problem_to_contest(contest_id, problem_id, &admin)
         .await;
     app.register_for_contest(contest_id, &team).await;
+    let config_path = format!("/api/v1/contests/{contest_id}/config/icpc/contest");
     let put_res = app
         .put_with_token(
-            &format!("/api/v1/contests/{contest_id}/config/icpc/contest"),
+            &config_path,
             &json!({
-                "config": { "public_standings": true, "freeze_minutes": 0 },
-                "enabled": true
+                "config": { "public_standings": true, "freeze_minutes": 0 }
             }),
             &admin,
         )
         .await;
+    app.set_enablement(&config_path, Some(true), &admin).await;
     assert_eq!(put_res.status, 200, "{}", put_res.text);
 
     let now = Utc::now();
@@ -1649,12 +1652,12 @@ async fn a_frozen_board_freezes_every_row_the_viewers_own_too() {
         .put_with_token(
             &config_path,
             &json!({
-                "config": { "public_standings": false, "freeze_minutes": 4 },
-                "enabled": true
+                "config": { "public_standings": false, "freeze_minutes": 4 }
             }),
             &admin,
         )
         .await;
+    app.set_enablement(&config_path, Some(true), &admin).await;
     assert_eq!(put_res.status, 200, "{}", put_res.text);
     for (token, me, peer) in [(&alice, alice_id, bob_id), (&bob, bob_id, alice_id)] {
         let own = app.get_with_token(&board_path, token).await;
@@ -1676,12 +1679,12 @@ async fn a_frozen_board_freezes_every_row_the_viewers_own_too() {
         .put_with_token(
             &config_path,
             &json!({
-                "config": { "public_standings": true, "freeze_minutes": 4 },
-                "enabled": true
+                "config": { "public_standings": true, "freeze_minutes": 4 }
             }),
             &admin,
         )
         .await;
+    app.set_enablement(&config_path, Some(true), &admin).await;
     assert_eq!(put_res.status, 200, "{}", put_res.text);
     let for_alice = app.get_with_token(&board_path, &alice).await;
     assert_eq!(for_alice.status, 200, "{}", for_alice.text);
@@ -1723,11 +1726,12 @@ async fn icpc_standings_are_served_a_page_at_a_time_with_the_viewers_row() {
     let put_res = app
         .put_with_token(
             &config_path,
-            &json!({ "config": { "public_standings": true }, "enabled": true }),
+            &json!({ "config": { "public_standings": true } }),
             &admin,
         )
         .await;
     assert_eq!(put_res.status, 200, "{}", put_res.text);
+    app.set_enablement(&config_path, Some(true), &admin).await;
     let mut tokens = Vec::new();
     for name in ["icpc_page_a", "icpc_page_b", "icpc_page_c"] {
         let token = app.create_authenticated_user(name, "password").await;

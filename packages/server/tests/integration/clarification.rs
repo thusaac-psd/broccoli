@@ -262,6 +262,105 @@ mod clarification_visibility {
     }
 }
 
+mod clarification_asker {
+    use super::*;
+
+    /// A question answered for everyone does not say who asked it: other
+    /// contestants see the question and the answer, as on DOMjudge, Kattis
+    /// and Codeforces, while the asker and the staff still see the name.
+    /// The asker stays hidden in every field that names them: the author,
+    /// a reply of theirs that staff publish, and their own resolve.
+    #[tokio::test]
+    async fn a_public_question_does_not_name_its_asker_to_other_contestants() {
+        let app = TestApp::spawn().await;
+        let admin = app
+            .create_user_with_role("admin1", "pass1234", "admin")
+            .await;
+        let asker = app
+            .create_user_with_role("asker", "pass1234", "contestant")
+            .await;
+        let other = app
+            .create_user_with_role("other", "pass1234", "contestant")
+            .await;
+        let cid = app.create_contest(&admin, "C1", true, false).await;
+        app.register_for_contest(cid, &asker).await;
+        app.register_for_contest(cid, &other).await;
+
+        let clar_id = app
+            .post_with_token(
+                &routes::contest_clarifications(cid),
+                &json!({ "content": "Can n be 0?", "clarification_type": "question" }),
+                &asker,
+            )
+            .await
+            .id();
+        let follow_up = app
+            .post_with_token(
+                &routes::contest_clarification_reply(cid, clar_id),
+                &json!({ "content": "I mean in problem A.", "is_public": false }),
+                &asker,
+            )
+            .await;
+        assert_eq!(follow_up.status, 200, "{}", follow_up.text);
+        let follow_up_id = follow_up.body["replies"][0]["id"].as_i64().unwrap() as i32;
+        let answer = app
+            .post_with_token(
+                &routes::contest_clarification_reply(cid, clar_id),
+                &json!({ "content": "No, n >= 1.", "is_public": true }),
+                &admin,
+            )
+            .await;
+        assert_eq!(answer.status, 200, "{}", answer.text);
+        let toggled = app
+            .post_with_token(
+                &routes::contest_clarification_toggle(cid, clar_id, follow_up_id),
+                &json!({}),
+                &admin,
+            )
+            .await;
+        assert_eq!(toggled.status, 200, "{}", toggled.text);
+        let resolved = app
+            .post_with_token(
+                &routes::contest_clarification_resolve(cid, clar_id),
+                &json!({ "resolved": true }),
+                &asker,
+            )
+            .await;
+        assert_eq!(resolved.status, 200, "{}", resolved.text);
+
+        let seen_by = |token: String| {
+            let app = &app;
+            async move {
+                let res = app
+                    .get_with_token(&routes::contest_clarifications(cid), &token)
+                    .await;
+                assert_eq!(res.status, 200, "{}", res.text);
+                res.body["data"][0].clone()
+            }
+        };
+
+        let thread = seen_by(other.clone()).await;
+        assert_eq!(thread["content"], "Can n be 0?");
+        assert!(thread["author_id"].is_null(), "{thread}");
+        assert!(thread["author_name"].is_null(), "{thread}");
+        assert!(thread["resolved_by"].is_null(), "{thread}");
+        assert!(thread["resolved_by_name"].is_null(), "{thread}");
+        assert_eq!(thread["resolved"], true);
+        let replies = thread["replies"].as_array().unwrap();
+        assert_eq!(replies.len(), 2, "{thread}");
+        assert!(replies[0]["author_id"].is_null(), "{thread}");
+        assert!(replies[0]["author_name"].is_null(), "{thread}");
+        assert_eq!(replies[1]["author_name"], "admin1");
+
+        for token in [asker.clone(), admin.clone()] {
+            let thread = seen_by(token).await;
+            assert_eq!(thread["author_name"], "asker", "{thread}");
+            assert_eq!(thread["resolved_by_name"], "asker", "{thread}");
+            assert_eq!(thread["replies"][0]["author_name"], "asker", "{thread}");
+        }
+    }
+}
+
 mod clarification_actions {
     use super::*;
 
@@ -950,6 +1049,111 @@ mod clarification_desk {
             find(&rows, second).unwrap()["replies"][0]["content"],
             "No, N >= 1."
         );
+    }
+
+    /// A question the desk publishes keeps its asker anonymous to every
+    /// other contestant, whichever desk path wrote to it: a problem tag on
+    /// create, a claim, one answer to many questions and the asker's reply
+    /// that resolves it. The other asker in the batch sees only their own name.
+    #[tokio::test]
+    async fn the_desk_paths_keep_a_published_asker_anonymous() {
+        let d = desk(3).await;
+        let pid = d.app.create_problem(&d.admin, "P1").await;
+        d.app.add_problem_to_contest(d.cid, pid, &d.admin).await;
+        let first = d
+            .app
+            .post_with_token(
+                &routes::contest_clarifications(d.cid),
+                &json!({ "content": "Can N be 0?", "clarification_type": "question", "problem_id": pid }),
+                &d.users[0],
+            )
+            .await;
+        assert_eq!(first.status, 201, "{}", first.text);
+        assert_eq!(first.body["author_name"], "u0", "the asker sees their name");
+        let first = first.id();
+        let second = ask(&d, 1, "Is N ever zero?").await;
+
+        let res = d
+            .app
+            .post_with_token(
+                &routes::contest_clarification_claim(d.cid, first),
+                &json!({ "claimed": true }),
+                &d.admin,
+            )
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        assert_eq!(res.body["author_name"], "u0", "staff see the asker");
+
+        let res = d
+            .app
+            .post_with_token(
+                &routes::contest_clarifications_answer(d.cid),
+                &json!({
+                    "clarification_ids": [first, second],
+                    "content": "No, N >= 1.",
+                    "publish": true,
+                    "resolve": false,
+                }),
+                &d.admin,
+            )
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        let data = res.body["data"].as_array().unwrap();
+        assert_eq!(data[0]["author_name"], "u0");
+        assert_eq!(data[1]["author_name"], "u1");
+
+        let res = d
+            .app
+            .post_with_token(
+                &routes::contest_clarification_reply(d.cid, first),
+                &json!({ "content": "Thanks, that settles it.", "is_public": false, "resolve": true }),
+                &d.users[0],
+            )
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        assert_eq!(res.body["resolved_by_name"], "u0");
+        let follow_up = res.body["replies"][1]["id"].as_i64().unwrap() as i32;
+        let res = d
+            .app
+            .post_with_token(
+                &routes::contest_clarification_toggle(d.cid, first, follow_up),
+                &json!({}),
+                &d.admin,
+            )
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+
+        for viewer in [2, 1] {
+            let rows = list(&d, &d.users[viewer]).await;
+            let thread = find(&rows, first).unwrap();
+            assert_eq!(thread["problem_id"], pid);
+            assert_eq!(thread["resolved"], true);
+            for field in [
+                "author_id",
+                "author_name",
+                "resolved_by",
+                "resolved_by_name",
+                "claimed_by",
+                "claimed_by_name",
+            ] {
+                assert!(thread[field].is_null(), "{field}: {thread}");
+            }
+            let replies = thread["replies"].as_array().unwrap();
+            assert_eq!(replies.len(), 2, "{thread}");
+            assert_eq!(replies[0]["author_name"], "admin1");
+            assert!(replies[1]["author_id"].is_null(), "{thread}");
+            assert!(replies[1]["author_name"].is_null(), "{thread}");
+        }
+        let rows = list(&d, &d.users[1]).await;
+        assert_eq!(find(&rows, second).unwrap()["author_name"], "u1");
+
+        for token in [&d.users[0], &d.admin] {
+            let rows = list(&d, token).await;
+            let thread = find(&rows, first).unwrap();
+            assert_eq!(thread["author_name"], "u0", "{thread}");
+            assert_eq!(thread["resolved_by_name"], "u0", "{thread}");
+            assert_eq!(thread["replies"][1]["author_name"], "u0", "{thread}");
+        }
     }
 
     #[tokio::test]

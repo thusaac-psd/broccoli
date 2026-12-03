@@ -18,12 +18,12 @@ async fn set_and_get_contest_scope_config() {
         .put_with_token(
             &config_path,
             &json!({
-                "config": { "penalty_minutes": 25 },
-                "enabled": true
+                "config": { "penalty_minutes": 25 }
             }),
             &admin,
         )
         .await;
+    app.set_enablement(&config_path, Some(true), &admin).await;
     assert_eq!(put_res.status, 200, "PUT config failed: {}", put_res.text);
     assert_eq!(put_res.body["config"]["penalty_minutes"].as_u64(), Some(25));
 
@@ -51,10 +51,11 @@ async fn set_and_get_contest_problem_scope_config() {
     let put_res = app
         .put_with_token(
             &config_path,
-            &json!({ "config": { "cooldown_seconds": 120 }, "enabled": true }),
+            &json!({ "config": { "cooldown_seconds": 120 } }),
             &admin,
         )
         .await;
+    app.set_enablement(&config_path, Some(true), &admin).await;
     assert_eq!(put_res.status, 200, "PUT config failed: {}", put_res.text);
     assert_eq!(
         put_res.body["config"]["cooldown_seconds"].as_u64(),
