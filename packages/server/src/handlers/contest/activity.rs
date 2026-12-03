@@ -74,7 +74,7 @@ pub async fn get_contest_activity_summary(
 ) -> Result<Json<ContestActivitySummary>, AppError> {
     auth_user.require_permission(perm::CONTEST_REVIEW_ACTIVITY)?;
     let contest = find_contest(&state.db, contest_id).await?;
-    let window = Window::around(contest.start_time, contest.end_time);
+    let window = Window::of_contest(&contest, state.clock.now());
     let review = account_activity::review(&state.db, contest_id, window, None).await?;
     let participant_count = account_activity::participant_count(&state.db, contest_id).await?;
 
@@ -131,7 +131,7 @@ pub async fn list_contest_activity_flagged(
     auth_user.require_permission(perm::CONTEST_REVIEW_ACTIVITY)?;
     let page = PageWindow::new(query.page, query.per_page)?;
     let contest = find_contest(&state.db, contest_id).await?;
-    let window = Window::around(contest.start_time, contest.end_time);
+    let window = Window::of_contest(&contest, state.clock.now());
     let review = account_activity::review(&state.db, contest_id, window, None).await?;
 
     let mut flagged: Vec<FlaggedParticipant> = review
@@ -197,7 +197,7 @@ pub async fn list_contest_activity_addresses(
     auth_user.require_permission(perm::CONTEST_REVIEW_ACTIVITY)?;
     let page = PageWindow::new(query.page, query.per_page)?;
     let contest = find_contest(&state.db, contest_id).await?;
-    let window = Window::around(contest.start_time, contest.end_time);
+    let window = Window::of_contest(&contest, state.clock.now());
     let review = account_activity::review(&state.db, contest_id, window, None).await?;
     let networks = query.networks.unwrap_or(false);
     let matching: Vec<_> = review
@@ -296,7 +296,7 @@ pub async fn get_contestant_activity(
         .into_iter()
         .next()
         .ok_or_else(|| AppError::NotFound("User not found".into()))?;
-    let window = Window::around(contest.start_time, contest.end_time);
+    let window = Window::of_contest(&contest, state.clock.now());
 
     let mut review = account_activity::review(&state.db, contest_id, window, Some(user_id)).await?;
     let flags = review.flags.remove(&user_id).unwrap_or_default();
@@ -358,7 +358,7 @@ pub async fn get_contest_activity_timeline(
 ) -> Result<Json<TimelinePageResponse>, AppError> {
     auth_user.require_permission(perm::CONTEST_REVIEW_ACTIVITY)?;
     let contest = find_contest(&state.db, contest_id).await?;
-    let window = Window::around(contest.start_time, contest.end_time);
+    let window = Window::of_contest(&contest, state.clock.now());
     let mut users = vec![query.user];
     if let Some(with) = query.with.filter(|&w| w != query.user) {
         users.push(with);
@@ -459,7 +459,7 @@ pub async fn get_contest_activity_overlap(
     }
     let contest = find_contest(&state.db, contest_id).await?;
     require_took_part(&state, contest_id, &[query.first, query.second]).await?;
-    let window = Window::around(contest.start_time, contest.end_time);
+    let window = Window::of_contest(&contest, state.clock.now());
     let overlap = account_activity::overlap(
         &state.db,
         contest_id,
@@ -506,7 +506,7 @@ pub async fn list_contest_activity_address_people(
         ADDRESS_PEOPLE_MAX_PER_PAGE,
     )?;
     let contest = find_contest(&state.db, contest_id).await?;
-    let window = Window::around(contest.start_time, contest.end_time);
+    let window = Window::of_contest(&contest, state.clock.now());
     let (data, total) = account_activity::address_people(
         &state.db,
         contest_id,
