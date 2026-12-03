@@ -655,6 +655,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "balloons-e2e"
+version = "0.0.0"
+dependencies = [
+ "chrono",
+ "plugin-e2e-support",
+ "sea-orm",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "base64"
 version = "0.22.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
