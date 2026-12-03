@@ -83,7 +83,7 @@ test('a late contestant counts down to their own start, then their own end', () 
     progress: 0.5,
   });
   // Everyone else is done; they are not.
-  assert.equal(contestCountdown(running, start + 320 * MIN).kind, 'running');
+  assert.equal(contestCountdown(running, start + 320 * MIN).kind, 'ended');
   assert.equal(
     contestCountdown(running, start + 320 * MIN, own).kind,
     'running',
@@ -105,4 +105,19 @@ test('a late contestant counts down to their own start, then their own end', () 
     contestCountdown(contest('upcoming', 0), start - MIN, own).kind,
     'upcoming',
   );
+});
+
+test('an on-time contestant past their own end reads ended while a later starter runs', () => {
+  const late = {
+    ...contest('running', 0),
+    timeline: { ends_at: at(300), closes_at: at(330), paused_since: null },
+  };
+  assert.deepEqual(contestCountdown(late, start + 310 * MIN), {
+    kind: 'ended',
+  });
+  assert.deepEqual(contestCountdown(late, start + 290 * MIN), {
+    kind: 'running',
+    remainingMs: 10 * MIN,
+    progress: 290 / 300,
+  });
 });

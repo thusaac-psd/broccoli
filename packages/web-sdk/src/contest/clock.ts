@@ -58,6 +58,9 @@ export function contestCountdown(
         0,
         endsAtMs - (pausedSince ? Date.parse(pausedSince) : nowMs),
       );
+      // Past the end while the phase still runs for a later starter: over
+      // for everyone who started on time.
+      if (remainingMs === 0 && !pausedSince) return { kind: 'ended' };
       const progress =
         durationMs > 0
           ? Math.min(1, Math.max(0, (durationMs - remainingMs) / durationMs))

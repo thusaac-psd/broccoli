@@ -7,8 +7,12 @@ import { useQuery } from '@tanstack/react-query';
 /**
  * The viewer's own window in `contest` when they start late, else `null`.
  * Asked for only when someone in the contest starts late (its `closes_at`
- * is past its `ends_at`), and again whenever the contest's timeline moves,
- * so a contest where everyone starts together costs no request.
+ * is past its `ends_at`), so a contest where everyone starts together costs
+ * no request. Asked again whenever the contest's timeline moves or the
+ * contest changes: setting an offset touches the contest's `updated_at`,
+ * and the contest's live event refreshes the contest
+ * (`ContestLiveRefresh`), so the viewer's own window, countdown and
+ * Submit/Run gate follow an offset change at once.
  */
 export function useMyContestWindow(
   contest: Contest | undefined,
@@ -26,7 +30,9 @@ export function useMyContestWindow(
       'contest-my-info',
       contest?.id,
       contest?.timeline.ends_at,
+      contest?.timeline.closes_at,
       contest?.timeline.paused_since,
+      contest?.updated_at,
     ],
     enabled,
     queryFn: async () => {
