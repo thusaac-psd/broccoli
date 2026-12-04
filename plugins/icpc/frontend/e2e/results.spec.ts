@@ -95,6 +95,30 @@ test('the champion is honoured before the final standings', async ({
   ).toBeVisible();
 });
 
+test('a first solve is honoured in its row, and a card only when asked', async ({
+  page,
+}) => {
+  await mockApi(page, 'admin', { plugins: ['icpc'], contestType: 'icpc' });
+  await page.goto(PAGE);
+  // Carol's place earns no medal, only her first solve.
+  await page.getByRole('spinbutton', { name: 'Silver' }).fill('0');
+  await page.getByRole('spinbutton', { name: 'Bronze' }).fill('0');
+  await page.getByRole('button', { name: 'Present on this screen' }).click();
+  const stage = page.getByRole('application', { name: 'Results presentation' });
+  const badges = stage.getByText('First solve', { exact: true });
+  // The legend's own entry.
+  await expect(badges).toHaveCount(1);
+  // Both pending results, then Bob's place.
+  for (let press = 0; press < 5; press++) {
+    await page.keyboard.press('ArrowRight');
+  }
+  await expect(badges).toHaveCount(1);
+  await page.keyboard.press('ArrowRight'); // Carol's place is final
+  await expect(badges).toHaveCount(2);
+  await page.keyboard.press('ArrowRight'); // on to Alice, with no card
+  await expect(stage.getByText(/First to solve/)).toHaveCount(0);
+});
+
 test('the setup page previews the final standings', async ({ page }) => {
   await mockApi(page, 'admin', { plugins: ['icpc'], contestType: 'icpc' });
   await page.goto(PAGE);
