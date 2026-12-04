@@ -304,6 +304,7 @@ mod tests {
                 paused_since: None,
                 closes_at: at,
             },
+            my_window: None,
             plugin_outage: None,
         }
     }

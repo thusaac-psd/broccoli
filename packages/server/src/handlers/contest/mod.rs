@@ -276,6 +276,20 @@ pub async fn list_contests(
     let kernel = VisibilityKernel::new(&state, Subject::from_auth_user(&auth_user));
     let resources: Vec<Resource> = data.iter().map(|c| Resource::Contest(c.id)).collect();
     let decisions = kernel.decide_batch(Action::Read, &resources).await?;
+    // The viewer's own start offset in each contest of the page they take
+    // part in, one query for the page, so a late starter's row shows their
+    // own window.
+    let offsets: std::collections::HashMap<i32, i32> = contest_user::Entity::find()
+        .select_only()
+        .column(contest_user::Column::ContestId)
+        .column(contest_user::Column::StartOffsetSeconds)
+        .filter(contest_user::Column::UserId.eq(auth_user.user_id))
+        .filter(contest_user::Column::ContestId.is_in(data.iter().map(|c| c.id)))
+        .into_tuple::<(i32, i32)>()
+        .all(&state.db)
+        .await?
+        .into_iter()
+        .collect();
     let mut items = Vec::with_capacity(data.len());
     for (row, decision) in data.into_iter().zip(decisions) {
         if decision.is_denied() {
@@ -287,7 +301,8 @@ pub async fn list_contests(
             }
             None => None,
         };
-        items.push(row.into_item(now, outage));
+        let offset = offsets.get(&row.id).copied();
+        items.push(row.into_item(now, outage, offset));
     }
     let data: Vec<ContestListItem> = items;
 
