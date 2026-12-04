@@ -283,18 +283,21 @@ impl ContestListRow {
         )
     }
 
-    /// The list item, with the contest's phase at `now` and what keeps its
-    /// type from being served (`crate::plugin_lifecycle::contest_type_outage`).
+    /// The list item, with the contest's phase at `now`, what keeps its type
+    /// from being served (`crate::plugin_lifecycle::contest_type_outage`) and,
+    /// when the viewer is a participant who starts `start_offset_seconds`
+    /// late, their own window (the rule of [`contest_window`]).
     pub fn into_item(
         self,
         now: DateTime<Utc>,
         plugin_outage: Option<broccoli_api_types::visibility::PluginOutage>,
+        start_offset_seconds: Option<i32>,
     ) -> ContestListItem {
         let phase = self.phase(now);
-        let timeline = timeline_of(
-            &crate::utils::contest::clock_of(self.start_time, self.end_time, &self.pauses),
-            self.max_start_offset_seconds,
-        );
+        let clock = crate::utils::contest::clock_of(self.start_time, self.end_time, &self.pauses);
+        let timeline = timeline_of(&clock, self.max_start_offset_seconds);
+        let my_window = start_offset_seconds
+            .map(|offset| window_of(&clock.with_offset(i64::from(offset) * 1000)));
         let ContestListRow {
             id,
             title,
@@ -328,6 +331,7 @@ impl ContestListRow {
             updated_at,
             phase,
             timeline,
+            my_window,
             plugin_outage,
         }
     }
@@ -398,10 +402,18 @@ pub fn contest_window(
     m: &crate::entity::contest::Model,
     start_offset_seconds: i32,
 ) -> ContestWindow {
-    let clock = crate::utils::contest::participant_clock(m, start_offset_seconds);
+    window_of(&crate::utils::contest::participant_clock(
+        m,
+        start_offset_seconds,
+    ))
+}
+
+/// The window `clock` gives its contestant: from its start until its end
+/// moved by the finished pauses.
+fn window_of(clock: &broccoli_server_sdk::types::ContestClock) -> ContestWindow {
     ContestWindow {
         starts_at: from_ms(clock.start_ms),
-        ends_at: from_ms(ends_at_ms(&clock)),
+        ends_at: from_ms(ends_at_ms(clock)),
     }
 }
 

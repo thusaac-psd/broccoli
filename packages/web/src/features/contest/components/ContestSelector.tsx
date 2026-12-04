@@ -82,11 +82,22 @@ export function ContestSelector({
                       <span className="min-w-0 flex-1 truncate font-medium">
                         {contest.title}
                       </span>
-                      {/* The end a pause moved, as the contest page shows
-                          it; a late starter's own window is on that page. */}
+                      {/* The viewer's own window when they take part (a
+                          late start, pauses), else the end a pause moved:
+                          what the contest page shows. */}
                       <span className="text-xs text-muted-foreground tabular-nums">
-                        <Timestamp value={contest.start_time} /> –{' '}
-                        <Timestamp value={contest.timeline.ends_at} />
+                        <Timestamp
+                          value={
+                            contest.my_window?.starts_at ?? contest.start_time
+                          }
+                        />{' '}
+                        –{' '}
+                        <Timestamp
+                          value={
+                            contest.my_window?.ends_at ??
+                            contest.timeline.ends_at
+                          }
+                        />
                       </span>
                       <Badge variant={variant} className="shrink-0">
                         {label}

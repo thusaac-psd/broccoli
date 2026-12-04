@@ -327,6 +327,53 @@ async fn an_offset_does_not_change_after_the_on_time_end_while_a_late_starter_ru
     }
 }
 
+/// The contest list gives each participant their own window, as `/me`
+/// does, and an organizer who takes no part none.
+#[tokio::test]
+async fn the_contest_list_shows_each_participant_their_own_window() {
+    let app = TestApp::spawn().await;
+    let now = app.clock().now_ms().await;
+    let s = setup(&app).await;
+    let res = set_offset(&app, &s, 30 * 60).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let start_ms = now - 61 * MIN;
+    let end_ms = now - MIN;
+    schedule(&app, s.contest_id, start_ms, end_ms).await;
+    // Five minutes paused after both contestants started.
+    record_pause(
+        &app,
+        s.contest_id,
+        start_ms + 40 * MIN,
+        Some(start_ms + 45 * MIN),
+    )
+    .await;
+
+    let window_in_list = |token: String| {
+        let app = &app;
+        let contest_id = s.contest_id;
+        async move {
+            let list = app.get_with_token(routes::CONTESTS, &token).await;
+            assert_eq!(list.status, 200, "{}", list.text);
+            let item = list.body["data"]
+                .as_array()
+                .expect("a page of contests")
+                .iter()
+                .find(|c| c["id"] == contest_id)
+                .cloned()
+                .unwrap_or_else(|| panic!("contest {contest_id} listed: {}", list.text));
+            item["my_window"].clone()
+        }
+    };
+
+    let late = window_in_list(s.late.clone()).await;
+    assert_eq!(parse(&late["starts_at"]), at_ms(start_ms + 30 * MIN));
+    assert_eq!(parse(&late["ends_at"]), at_ms(end_ms + 35 * MIN));
+    let on_time = window_in_list(s.on_time.clone()).await;
+    assert_eq!(parse(&on_time["starts_at"]), at_ms(start_ms));
+    assert_eq!(parse(&on_time["ends_at"]), at_ms(end_ms + 5 * MIN));
+    assert!(window_in_list(s.admin.clone()).await.is_null());
+}
+
 #[tokio::test]
 async fn only_the_pauses_after_a_late_start_move_its_end() {
     let app = TestApp::spawn().await;
