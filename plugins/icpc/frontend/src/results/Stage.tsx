@@ -39,21 +39,30 @@ import {
   SPEEDS,
 } from './show';
 
-/** How long auto-play holds each beat at 1x, in ms. */
-const HOLD_MS: Record<Beat['kind'], number> = {
-  arm: 900,
-  resolve: 1500,
-  finalize: 700,
-  award: 0,
-};
+/**
+ * How long auto-play holds each beat at 1x, in ms, after any move: the
+ * ICPC resolver's pacing, a pending cell held a second before its result
+ * and a solve left longer on screen than a miss.
+ */
+const HOLD_MS = {
+  arm: 1000,
+  solved: 1500,
+  climbed: 700,
+  missed: 850,
+  finalize: 900,
+} as const;
 
 /**
- * How long a move across `rows` rows takes at `speed`: long climbs take a
- * little longer, so the eye can follow them, but never drag.
+ * How long a move across `rows` rows takes at `speed`: about the square
+ * root of the rows in seconds, as the ICPC resolver moves its rows, so one
+ * row takes a second and a long climb stays easy to follow.
  */
 export function moveDuration(rows: number, speed: number): number {
-  return (700 + Math.min(1500, 28 * Math.abs(rows))) / speed;
+  return Math.min(3200, 1000 * Math.sqrt(Math.max(1, Math.abs(rows)))) / speed;
 }
+
+/** One easing for every move, slow in and slow out, so nothing lurches. */
+const EASE = 'cubic-bezier(0.45, 0, 0.25, 1)';
 
 /** How far ahead of the camera's window rows are kept in the page. */
 const OVERSCAN = 4;
@@ -72,6 +81,8 @@ export const MEDAL_STYLE: Record<
     line: string;
     tag: string;
     text: string;
+    /** The row's wash once its medal is won, as the ICPC resolver tints. */
+    tint: string;
   }
 > = {
   gold: {
@@ -80,6 +91,7 @@ export const MEDAL_STYLE: Record<
     line: 'bg-[#E5B83B]/70',
     tag: 'bg-[#E5B83B]',
     text: 'text-[#F2C94C]',
+    tint: 'bg-[#E5B83B]/[0.09]',
     glow: 'rgba(242, 201, 76, 0.55)',
   },
   silver: {
@@ -88,6 +100,7 @@ export const MEDAL_STYLE: Record<
     line: 'bg-[#C3CAD3]/60',
     tag: 'bg-[#C3CAD3]',
     text: 'text-[#D5DBE3]',
+    tint: 'bg-[#C3CAD3]/[0.07]',
     glow: 'rgba(213, 219, 227, 0.45)',
   },
   bronze: {
@@ -96,6 +109,7 @@ export const MEDAL_STYLE: Record<
     line: 'bg-[#CD8A4E]/70',
     tag: 'bg-[#CD8A4E]',
     text: 'text-[#E3A270]',
+    tint: 'bg-[#CD8A4E]/[0.09]',
     glow: 'rgba(217, 146, 90, 0.5)',
   },
 };
@@ -237,15 +251,15 @@ export function useShow({
     }
     const kind = current?.kind ?? 'finalize';
     if (kind === 'award') return;
-    const moved =
-      step?.kind === 'reveal' && current?.kind === 'resolve'
-        ? step.from !== step.to
-        : false;
-    const wait =
-      HOLD_MS[kind] / speed +
-      (moved && step?.kind === 'reveal'
-        ? moveDuration(step.from - step.to, speed)
-        : 0);
+    let wait = HOLD_MS.finalize / speed;
+    if (kind === 'arm') wait = HOLD_MS.arm / speed;
+    if (kind === 'resolve' && step?.kind === 'reveal') {
+      wait = !step.cell?.solved
+        ? HOLD_MS.missed / speed
+        : step.from === step.to
+          ? HOLD_MS.solved / speed
+          : moveDuration(step.from - step.to, speed) + HOLD_MS.climbed / speed;
+    }
     const id = setTimeout(() => go(beat + 1, true), wait);
     return () => clearTimeout(id);
   }, [playing, hold, blackout, finished, current, step, speed, beat, go]);
@@ -489,6 +503,18 @@ export function StageView({
           }
           animate={animate}
           speed={speed}
+          caption={
+            climbed && (
+              <span key={beat}>
+                {t('icpc.results.stage.solvedClimbs', {
+                  team: climbed.name,
+                  label: climbed.label,
+                  rank: climbed.rank,
+                  places: climbed.places,
+                })}
+              </span>
+            )
+          }
         />
 
         <div className="h-[0.5cqh] w-full bg-white/5" aria-hidden="true">
@@ -497,28 +523,6 @@ export function StageView({
             style={{ width: `${progress * 100}%` }}
           />
         </div>
-      </div>
-
-      {/* A climb, in words, at the foot of the stage: the climbing team
-          often lands above the camera, out of view. Results that move no
-          one show in their row alone. */}
-      <div
-        aria-live="polite"
-        className="pointer-events-none absolute inset-x-0 bottom-[2.5cqh] flex justify-center"
-      >
-        {climbed && (
-          <div
-            key={beat}
-            className="icpc-rise max-w-[90cqw] truncate rounded-[0.5em] bg-emerald-950/95 px-[1em] py-[0.4em] text-[clamp(13px,2cqw,34px)] font-semibold text-emerald-50 shadow-2xl ring-1 ring-emerald-400/40"
-          >
-            {t('icpc.results.stage.solvedClimbs', {
-              team: climbed.name,
-              label: climbed.label,
-              rank: climbed.rank,
-              places: climbed.places,
-            })}
-          </div>
-        )}
       </div>
 
       {current?.kind === 'award' && step?.kind === 'finalize' && (
@@ -697,6 +701,11 @@ interface BoardViewProps {
   cameraAt: number;
   /** A team climbing on this press, from one position to another. */
   climb: { from: number; to: number } | null;
+  /**
+   * The climb in words: shown at the foot of the board when the team lands
+   * above the screen, and otherwise only announced.
+   */
+  caption: ReactNode;
   animate: boolean;
   speed: number;
 }
@@ -704,10 +713,15 @@ interface BoardViewProps {
 const COLOUR_FADES =
   'background-color 500ms ease, box-shadow 500ms ease, border-color 600ms ease';
 
-/** A row's transitions: its move, and its colours' fades on a press. */
-function rowTransitions(move: string, fade: boolean): string {
-  if (move === 'none') return fade ? COLOUR_FADES : 'none';
-  return fade ? `${move}, ${COLOUR_FADES}` : move;
+/**
+ * A row's transitions: its move, and its colours' fades on a press. A
+ * climbing row turns opaque at once, so the rows it passes never show
+ * through it, and fades back once it has landed.
+ */
+function rowTransitions(move: string, fade: boolean, lifting: boolean): string {
+  const colours = lifting ? 'border-color 600ms ease' : COLOUR_FADES;
+  if (move === 'none') return fade ? colours : 'none';
+  return fade ? `${move}, ${colours}` : move;
 }
 
 /**
@@ -731,6 +745,7 @@ function BoardView({
   climb,
   animate,
   speed,
+  caption,
 }: BoardViewProps) {
   const { t } = useTranslation();
   const frame = useRef<HTMLDivElement>(null);
@@ -751,26 +766,28 @@ function BoardView({
 
   // About thirteen rows fill a projector, whatever its resolution.
   const rowHeight = Math.round(Math.max(16, Math.min(84, size.height / 13)));
-  const maxTop = Math.max(0, count * rowHeight - size.height);
+  // On a row's edge too, so the last screen leaves its spare space below.
+  const maxTop = Math.max(
+    0,
+    Math.ceil((count * rowHeight - size.height) / rowHeight) * rowHeight,
+  );
   // The camera stops on a row's edge, so no row sits cut in half under the
   // header.
-  const topFor = (position: number, anchor: number) =>
+  const topFor = (position: number) =>
     Math.max(
       0,
       Math.min(
         maxTop,
-        Math.round(
-          (position * rowHeight - size.height * anchor + rowHeight / 2) /
-            rowHeight,
-        ) * rowHeight,
+        Math.ceil(((position + 3) * rowHeight - size.height) / rowHeight) *
+          rowHeight,
       ),
     );
 
-  // The camera keeps the cursor a little below the middle, so the places
-  // still to be decided fill the screen above it. It stays there while a
-  // team climbs: the team slides up out of view and the line under the
-  // board says where it lands, so the camera never darts up and back.
-  const top = topFor(cameraAt, 0.62);
+  // The camera keeps the cursor on the third row from the bottom, as the
+  // ICPC resolver does, so the places a team can climb to fill the screen
+  // above it. It stays there while a team climbs, so it never darts up and
+  // back; a climb past the top of the screen is said in words below.
+  const top = topFor(cameraAt);
 
   // Where the camera was when its last pan ended, and every place it has
   // headed for since: a pan that cuts into another starts wherever the
@@ -800,6 +817,10 @@ function BoardView({
   if (movingTeam !== null && !visible.includes(movingTeam)) {
     visible.push(movingTeam);
   }
+  // In the page in a fixed order, whatever their places: a row the page
+  // moves among its siblings loses its transition and jumps, so a team
+  // passed by a climber would snap down instead of sliding.
+  visible.sort((a, b) => a - b);
 
   // The type fits the row's height and, with every problem's column at its
   // narrowest, the board's width (in ems: rank, team, solved, penalty, the
@@ -815,7 +836,7 @@ function BoardView({
     gridTemplateColumns: `${em(3.4)} minmax(${em(10)}, 1fr) ${em(3.2)} ${em(4.4)} repeat(${problems}, minmax(${em(2.2)}, ${em(3.3)}))`,
   };
   const label: CSSProperties = { fontSize: Math.max(8, fontSize * 0.6) };
-  const ease = 'cubic-bezier(0.25, 0.8, 0.25, 1)';
+  const ease = EASE;
   const rowTransition =
     animate && climb ? `transform ${climbMs}ms ${ease}` : 'none';
 
@@ -948,6 +969,19 @@ function BoardView({
           })}
         </div>
       </div>
+      <div
+        aria-live="polite"
+        className={cn(
+          'pointer-events-none absolute inset-x-0 bottom-[2.5cqh] z-30 flex justify-center',
+          !(climb && climb.to * rowHeight < top) && 'sr-only',
+        )}
+      >
+        {caption && (
+          <div className="icpc-rise max-w-[90cqw] truncate rounded-[0.5em] bg-emerald-950/95 px-[1em] py-[0.4em] text-[clamp(13px,2cqw,34px)] font-semibold text-emerald-50 shadow-2xl ring-1 ring-emerald-400/40">
+            {caption}
+          </div>
+        )}
+      </div>
     </div>
   );
 }
@@ -1005,6 +1039,7 @@ const Row = memo(function Row({
       className={cn(
         'absolute inset-x-0 grid items-center gap-x-[0.35em] border-l-[0.3em] border-l-transparent px-1 transition-colors duration-300',
         medal && MEDAL_STYLE[medal].edge,
+        medal && !lifting && MEDAL_STYLE[medal].tint,
         settling && 'icpc-settle',
         lifting &&
           'z-20 bg-[#10283a] shadow-[0_0_0_1px_rgba(56,189,248,0.45),0_0.3em_1.2em_rgba(56,189,248,0.25)]',
@@ -1016,7 +1051,7 @@ const Row = memo(function Row({
         transform: `translate3d(0, ${top}px, 0)`,
         // The lift's colours fade in and out instead of snapping, whatever
         // the move's own transition.
-        transition: rowTransitions(transition, fade),
+        transition: rowTransitions(transition, fade, lifting),
       }}
     >
       {resolvedKey !== null && (
@@ -1263,7 +1298,7 @@ function AwardCard({
       {/* Kept for the champion, so the last award is the biggest. */}
       {champion && <Confetti pieces={140} />}
       <div
-        className="icpc-award relative z-[6] flex w-[min(80cqw,62rem)] flex-col items-center gap-[2.2cqh] overflow-hidden rounded-[2.4cqh] bg-[#0f141c]/95 px-[4cqw] py-[5cqh] text-center ring-1 ring-white/10"
+        className="icpc-award relative z-[6] flex w-[72cqw] flex-col items-center gap-[2.2cqh] overflow-hidden rounded-[2.4cqh] bg-[#0f141c]/95 px-[4cqw] py-[5cqh] text-center ring-1 ring-white/10"
         style={{
           boxShadow: `0 0 0 1px ${glow}, 0 2cqh 10cqh rgba(0,0,0,0.65), 0 0 14cqh ${glow}`,
         }}
