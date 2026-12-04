@@ -29,6 +29,13 @@ env_line() {
   printf '%s=%s\n' "$1" "$quoted"
 }
 
+# optional_env_line KEY: KEY's line with its value from the environment, or
+# nothing when it is unset or empty, so a generated file restates no default.
+optional_env_line() {
+  [ -n "${!1:-}" ] || return 0
+  env_line "$1" "${!1}"
+}
+
 # env_unquote RAW: the value an env-file right-hand side stands for, as
 # Compose reads it. Reads the single-quoted form written above, and unquoted
 # values, in which `$` is doubled and a trailing ` # comment` is dropped.

@@ -19,9 +19,12 @@ fail() { echo "FAIL: $*"; exit 1; }
 run() { BROCCOLI_DRY_RUN=1 ./install.sh "$@" </dev/null >/dev/null 2>&1; }
 
 BROCCOLI__STORAGE__OBJECT_STORAGE__PATH_STYLE=false \
+  BROCCOLI__STORAGE__OBJECT_STORAGE__REGION=ap-shanghai \
   BROCCOLI_INFRA_HOST=10.0.0.10 run infra || fail "infra dry run"
 for f in .env.infra connection.env; do
   grep -qx "BROCCOLI__STORAGE__OBJECT_STORAGE__PATH_STYLE='false'" "$f" || fail "$f ignored PATH_STYLE"
+  # A hosted store such as COS signs for its own region, not the default.
+  grep -qx "BROCCOLI__STORAGE__OBJECT_STORAGE__REGION='ap-shanghai'" "$f" || fail "$f ignored REGION"
 done
 # Generated env files hold only what a node needs: no line restates a default.
 for f in .env.infra connection.env server-secrets.env; do
@@ -32,6 +35,7 @@ grep -qx "COMPOSE_PROJECT_NAME='broccoli-infra'" .env.infra || fail "infra has n
 BROCCOLI_PLUGINS="codelink-bracket" run server || fail "server dry run"
 grep -qx "COMPOSE_PROJECT_NAME='broccoli-server'" .env.server || fail "server has no project name"
 grep -qx "BROCCOLI_ENV_FILE='.env.server'" .env.server || fail "server env file does not name itself for env_file"
+grep -qx "BROCCOLI__STORAGE__OBJECT_STORAGE__REGION='ap-shanghai'" .env.server || fail "server did not take REGION from connection.env"
 [ -f plugins/codelink-bracket/plugin.toml ] || fail "BROCCOLI_PLUGINS did not enable codelink-bracket"
 
 # Re-running a role after infra moved (rehearsal -> venue) keeps the env file
