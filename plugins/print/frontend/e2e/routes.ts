@@ -15,8 +15,10 @@ const PRINT_JOB = {
   pages_est: 1,
   pages: null,
   location: 'Row 3',
+  contest_title: 'Spring Cup',
   target_printer: null,
   status: 'pending',
+  actions: ['cancel', 'pin'],
   claimed_by: null,
   claimed_printer: null,
   error: null,
@@ -33,6 +35,11 @@ export const ROUTES: MockRoute[] = [
       data: [PRINT_JOB],
       pagination: { page: 1, per_page: 50, total: 1, total_pages: 1 },
     }),
+  ],
+  [
+    'GET',
+    /^\/p\/print\/api\/plugins\/print\/admin\/contests$/,
+    () => ({ data: [{ id: 1, title: 'Spring Cup' }] }),
   ],
   [
     'GET',
