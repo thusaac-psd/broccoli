@@ -32,6 +32,7 @@ services:
       BROCCOLI__STORAGE__OBJECT_STORAGE__ACCESS_KEY: "${BROCCOLI__STORAGE__OBJECT_STORAGE__ACCESS_KEY}"
       BROCCOLI__STORAGE__OBJECT_STORAGE__SECRET_KEY: "${BROCCOLI__STORAGE__OBJECT_STORAGE__SECRET_KEY}"
       BROCCOLI__STORAGE__OBJECT_STORAGE__PATH_STYLE: "${BROCCOLI__STORAGE__OBJECT_STORAGE__PATH_STYLE:-true}"
+      BROCCOLI__STORAGE__OBJECT_STORAGE__REGION: "${BROCCOLI__STORAGE__OBJECT_STORAGE__REGION:-us-east-1}"
     volumes:
       # NOTE: do NOT bind-mount the host's /usr/local/etc/isolate here. isolate's
       # default config lives at that path as a single FILE (not a directory), and
