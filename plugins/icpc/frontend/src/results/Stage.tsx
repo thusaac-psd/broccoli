@@ -811,6 +811,8 @@ interface BoardViewProps {
 
 const COLOUR_FADES =
   'background-color 500ms ease, box-shadow 500ms ease, border-color 600ms ease';
+const LIFT_FADES =
+  'background-color 280ms ease-out, box-shadow 450ms ease-out, border-color 600ms ease';
 
 /**
  * A row's transitions: its move, and its colours' fades on a press. A
@@ -818,7 +820,9 @@ const COLOUR_FADES =
  * through it, and fades back once it has landed.
  */
 function rowTransitions(move: string, fade: boolean, lifting: boolean): string {
-  const colours = lifting ? 'border-color 600ms ease' : COLOUR_FADES;
+  // Lifting, the row lights up while its result lands, and is opaque well
+  // before the climb starts.
+  const colours = lifting ? LIFT_FADES : COLOUR_FADES;
   if (move === 'none') return fade ? colours : 'none';
   return fade ? `${move}, ${colours}` : move;
 }
@@ -1394,8 +1398,9 @@ function Cell({
       <span
         className={cn(
           base,
-          'icpc-pending overflow-hidden bg-amber-400 text-amber-950',
-          armed && 'icpc-armed ring-[0.15em] ring-white',
+          'overflow-hidden bg-amber-400 text-amber-950',
+          // One animation each: picked, the cell pulses instead of glinting.
+          armed ? 'icpc-armed ring-[0.15em] ring-white' : 'icpc-pending',
         )}
       >
         <span className="text-[0.9em] font-bold">?</span>
