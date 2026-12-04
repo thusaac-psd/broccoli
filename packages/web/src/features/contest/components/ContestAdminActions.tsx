@@ -87,8 +87,8 @@ export function ContestAdminActions() {
   if (!user?.permissions?.includes(CONTEST_MANAGE) || !contest) return null;
 
   return (
-    <div className="rounded-lg border p-4 space-y-1">
-      <p className="text-[10px] font-semibold uppercase tracking-[0.15em] text-muted-foreground mb-2">
+    <div className="flex flex-col gap-1 rounded-lg border p-4">
+      <p className="mb-1 text-[10px] font-semibold uppercase tracking-[0.15em] text-muted-foreground">
         {t('admin.actions')}
       </p>
       <ContestReadinessLine
@@ -96,7 +96,7 @@ export function ContestAdminActions() {
         onOpen={() => setProblemsOpen(true)}
       />
       <ContestPauseControl contest={contest} />
-      <Slot name="contest.admin.actions" />
+      <Slot name="contest.admin.actions" className="contents" />
       <Button
         variant="ghost"
         size="sm"

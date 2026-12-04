@@ -578,6 +578,17 @@ problems and thousands of submissions, not for the three rows of a demo.
   (题目, 测试点, 评测, 提交记录, 排行榜, 封榜, 选手, 子任务, 交互库, 特判/检查器),
   not a word-for-word rendering of the English. Shorter is better; match the
   tone of the English, not its sentence structure.
+- **Chinese is typeset, not just translated.** The web SDK's base CSS strips
+  letter-spacing and caps styling from Chinese text, lifts anything under 12px
+  to 12px, drops fake italics and caps bold at 600. Don't fight it: no
+  `tracking-*` or `uppercase` to make a label look like a label in Chinese, and
+  no text under 12px for anything a contestant must read. Hierarchy comes from
+  size and colour; most Chinese system faces have only a regular and a bold
+  weight, so `font-medium` on Han text renders regular.
+- **Things that stack get a gap.** Two bordered blocks that sit one above the
+  other are siblings in a `space-y-*` or `gap-*` parent, never touching. A
+  filter or button sizes to its label (`w-auto`, with a `max-w-*` cap) rather
+  than a fixed width that cuts the label off with "…".
 - **Check it at size, in both languages, on a phone.** Before calling UI done,
   look at it with long data (hundreds of rows, long names), in English and
   Chinese, at phone width, and as each role that sees it.

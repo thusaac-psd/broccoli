@@ -253,7 +253,7 @@ export function UsersManagementTab() {
   });
 
   return (
-    <>
+    <div className="space-y-4">
       <RegistrationSwitch />
       <DataTable
         columns={columns}
@@ -339,6 +339,6 @@ export function UsersManagementTab() {
         onOpenChange={setRolesDialogOpen}
       />
       {confirmDialog}
-    </>
+    </div>
   );
 }

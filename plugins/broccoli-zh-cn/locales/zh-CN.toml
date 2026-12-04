@@ -511,7 +511,7 @@
 # Users - User list
 'users.users.username' = "用户名"
 'users.registration.label' = "开放注册"
-'users.registration.description' = "允许任何人在注册页面自行创建账号。立即对所有服务器生效。"
+'users.registration.description' = "开启后，任何人都能在注册页自行创建账号。"
 'users.registration.saveFailed' = "无法更改开放注册设置。"
 'users.users.roles' = "角色"
 'users.users.searchPlaceholder' = "按用户名、名称或 ID 搜索"

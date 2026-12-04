@@ -481,7 +481,7 @@
 # Users
 'users.title' = "User Management"
 'users.registration.label' = "Self-registration"
-'users.registration.description' = "Let anyone create an account on the sign-up page. Applies to every server at once."
+'users.registration.description' = "Anyone can create an account on the sign-up page."
 'users.registration.saveFailed' = "Could not change self-registration."
 'users.tabs.users' = "Users"
 'users.tabs.roles' = "Roles & Permissions"
