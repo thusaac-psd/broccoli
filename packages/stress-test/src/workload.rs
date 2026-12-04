@@ -155,7 +155,8 @@ impl PartialEq for Arrival {
 /// Every arrival of `set`, in order: the arrival times from `[arrivals]`,
 /// and for each a contest by weight, one of its contestants, one of its
 /// problems and one of that problem's solutions by weight, all drawn from a
-/// generator seeded with `seed`.
+/// generator seeded with `seed`. A cut (`max_arrivals`) first submits each
+/// solution once, in a contest that holds its problem.
 pub fn plan(set: &ScenarioSet, seed: u64, limits: &Limits) -> anyhow::Result<Vec<Arrival>> {
     let arrivals: &Arrivals = set
         .arrivals
@@ -202,12 +203,34 @@ pub fn plan(set: &ScenarioSet, seed: u64, limits: &Limits) -> anyhow::Result<Vec
     let step = limits
         .max_arrivals
         .map_or(1, |max| total.div_ceil(max.max(1)).max(1));
+    // A cut submits every solution once before it draws by weight, so a
+    // solution of small weight is judged however few arrivals are kept.
+    let mut covering = Vec::new();
+    if limits.max_arrivals.is_some() {
+        let mut covered = std::collections::HashSet::new();
+        for &(contest_index, _) in &weighted_contests {
+            for problem in set.contests[contest_index].problems {
+                for (case, _) in &solutions[problem] {
+                    if covered.insert(case.id) {
+                        covering.push((contest_index, *case));
+                    }
+                }
+            }
+        }
+    }
+    let mut covering = covering.into_iter();
     let mut out = Vec::with_capacity((total / step) as usize + 1);
     for index in (0..total).step_by(step as usize) {
-        let contest_index = *pick(&mut rng, &weighted_contests);
+        let (contest_index, case) = match covering.next() {
+            Some(first) => first,
+            None => {
+                let contest_index = *pick(&mut rng, &weighted_contests);
+                let contest = &set.contests[contest_index];
+                let problem = contest.problems[rng.random_range(0..contest.problems.len())];
+                (contest_index, *pick(&mut rng, &solutions[problem]))
+            }
+        };
         let contest = &set.contests[contest_index];
-        let problem = contest.problems[rng.random_range(0..contest.problems.len())];
-        let case = *pick(&mut rng, &solutions[problem]);
         out.push(Arrival {
             at_s: arrivals.at(index),
             contest: contest_index,
@@ -1610,6 +1633,37 @@ mod tests {
         assert!(a.iter().all(|arrival| arrival.case.id != "p-wa"));
         let first_burst = a.iter().filter(|arrival| arrival.at_s < 100.0).count();
         assert_eq!(first_burst, 200, "a tenth of each phase is kept");
+    }
+
+    /// However few arrivals a cut keeps, it submits every solution it does
+    /// not skip, each in a contest that holds its problem.
+    #[test]
+    fn a_cut_submits_every_solution_at_least_once() {
+        let set = scenario();
+        let limits = Limits {
+            max_arrivals: Some(20),
+            unreliable: vec!["WrongAnswer".into()],
+            ..Limits::default()
+        };
+        let a = plan(&set, 5, &limits).unwrap();
+        let expected: std::collections::HashSet<_> = set
+            .cases
+            .iter()
+            .filter(|case| case.load_weight > 0 && !limits.skips(case))
+            .map(|case| case.id)
+            .collect();
+        let submitted: std::collections::HashSet<_> = a.iter().map(|x| x.case.id).collect();
+        assert_eq!(submitted, expected);
+        for arrival in &a {
+            assert!(
+                set.contests[arrival.contest]
+                    .problems
+                    .contains(&arrival.case.problem.id),
+                "{} in contest {}",
+                arrival.case.id,
+                arrival.contest
+            );
+        }
     }
 
     /// A verdict the sandbox gives unreliably is tolerated on any judged
