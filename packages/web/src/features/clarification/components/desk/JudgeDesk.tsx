@@ -1,5 +1,5 @@
 import type { Clarification } from '@broccoli/web-sdk/clarification';
-import { useIsMobile } from '@broccoli/web-sdk/hooks';
+import { useIsMobile, useSelection } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { cn } from '@broccoli/web-sdk/utils';
 import { MessageSquare } from 'lucide-react';
@@ -11,7 +11,7 @@ import {
   useClaimClarification,
   useReplyClarification,
   useResolveClarification,
-  useToggleReplyPublic,
+  useSetReplyPublic,
 } from '../../hooks/use-clarifications';
 import { useFillHeight } from '../../hooks/use-fill-height';
 import { useLockBodyScroll } from '../../hooks/use-lock-body-scroll';
@@ -64,7 +64,13 @@ export function JudgeDesk({
   const problem = parseProblemFilter(params.get('problem'));
   const requestedId = Number(params.get('id')) || null;
   const [search, setSearch] = useState('');
-  const [checked, setChecked] = useState<ReadonlySet<number>>(() => new Set());
+  // Ticked questions, dropped when the view, problem or search changes, so
+  // answering together never reaches a question the list no longer shows.
+  const [checked, setChecked] = useSelection<number>([
+    view,
+    params.get('problem'),
+    search,
+  ]);
   // Answering several at once is a step of its own in the history, so the
   // back button on a phone returns to the list.
   const bulkParam = params.get('bulk') === '1';
@@ -130,20 +136,21 @@ export function JudgeDesk({
       next.delete('id');
     });
 
-  // Ticks only make sense on questions still listed.
+  // Ticks only make sense on questions still listed: one another judge
+  // answers leaves the open view, and its tick with it.
   useEffect(() => {
-    const listed = new Set(clarifications.map((c) => c.id));
+    const listed = new Set(items.map((c) => c.id));
     if ([...checked].some((id) => !listed.has(id))) {
       setChecked(new Set([...checked].filter((id) => listed.has(id))));
     }
-  }, [clarifications, checked]);
+  }, [items, checked, setChecked]);
 
   const reply = useReplyClarification(contestId);
   const answerMany = useAnswerClarifications(contestId);
   const claim = useClaimClarification(contestId);
   const claimInFlight = useRef<Promise<unknown>>(Promise.resolve());
   const resolve = useResolveClarification(contestId);
-  const togglePublic = useToggleReplyPublic(contestId);
+  const setPublic = useSetReplyPublic(contestId);
 
   const draftFor = (id: number) => drafts[id] ?? EMPTY_DRAFT;
   const setDraft = (id: number, draft: AnswerDraft) =>
@@ -269,6 +276,7 @@ export function JudgeDesk({
             view={view}
             items={items}
             selectedId={bulk ? null : selectedId}
+            pickedId={bulk ? null : requestedId}
             onSelect={(id) => {
               setBulk(false);
               select(id);
@@ -349,8 +357,12 @@ export function JudgeDesk({
               onResolve={(resolved) =>
                 resolve.mutate({ clarificationId: selected.id, resolved })
               }
-              onTogglePublic={(replyId) =>
-                togglePublic.mutate({ clarificationId: selected.id, replyId })
+              onSetPublic={(replyId, isPublic) =>
+                setPublic.mutate({
+                  clarificationId: selected.id,
+                  replyId,
+                  isPublic,
+                })
               }
               onBack={() => select(null)}
             />

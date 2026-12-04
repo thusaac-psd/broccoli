@@ -134,10 +134,8 @@ export function useServerTable<T>({
 
   const setSearch = useCallback(
     (nextSearch: string) => {
-      if (state) {
-        onSearchChange?.(nextSearch);
-        return;
-      }
+      onSearchChange?.(nextSearch);
+      if (state) return;
       setInternalSearch(nextSearch);
       setInternalPage(1);
     },

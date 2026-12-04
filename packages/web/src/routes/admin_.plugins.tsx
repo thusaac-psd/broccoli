@@ -4,6 +4,7 @@ import {
   pollInterval,
   REGISTRIES_QUERY_KEY,
   useQueryState,
+  useSelection,
 } from '@broccoli/web-sdk/hooks';
 import {
   pluginKeys,
@@ -55,7 +56,6 @@ import {
   PLUGIN_STATUSES,
   pluginStatusOf,
 } from '@/features/plugin/filter';
-import { useSelection } from '@/hooks/use-selection';
 import type { MessageKey } from '@/lib/i18n/catalog';
 import { pageTitle, type RouteHandle } from '@/lib/route-title';
 

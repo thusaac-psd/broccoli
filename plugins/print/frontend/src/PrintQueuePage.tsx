@@ -4,7 +4,11 @@ import {
   useErrorMessage,
 } from '@broccoli/web-sdk/api';
 import { useAuth } from '@broccoli/web-sdk/auth';
-import { unsettledMessageKey, useAsyncSubmit } from '@broccoli/web-sdk/hooks';
+import {
+  unsettledMessageKey,
+  useAsyncSubmit,
+  useSelection,
+} from '@broccoli/web-sdk/hooks';
 import { useFormat, useTranslation } from '@broccoli/web-sdk/i18n';
 import {
   Button,
@@ -59,7 +63,15 @@ export function PrintQueuePage() {
   const [statusFilter, setStatusFilter] = useState('');
   const [stationFilter, setStationFilter] = useState('');
   const [printerFilter, setPrinterFilter] = useState('');
-  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [search, setSearch] = useState('');
+  // Picked jobs, kept across pages and dropped when the filters or search
+  // change, so a batch action never reaches a job the queue no longer shows.
+  const [selected, setSelected] = useSelection<number>([
+    statusFilter,
+    stationFilter,
+    printerFilter,
+    search,
+  ]);
   const [confirm, confirmDialog] = useConfirmDialog();
   const batchSubmit = useAsyncSubmit();
   const [batchConfirm, setBatchConfirm] = useState<{
@@ -578,6 +590,7 @@ export function PrintQueuePage() {
             pollEveryMs={10_000}
             fetchFn={fetchJobs}
             searchable
+            onSearchChange={setSearch}
             searchPlaceholder={t('print.queue.search')}
             defaultPerPage={PER_PAGE}
             defaultSortBy="created_at"

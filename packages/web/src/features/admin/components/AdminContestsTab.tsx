@@ -15,6 +15,7 @@ import {
   useIdempotentRequest,
   useQueryState,
   useRegistries,
+  useSelection,
 } from '@broccoli/web-sdk/hooks';
 import {
   useFormat,
@@ -82,7 +83,6 @@ import { ContestSlotProvider } from '@/features/contest/components/ContestSlotPr
 import { nextProblemLabel } from '@/features/contest/utils/problem-label';
 import { getContestStatus } from '@/features/contest/utils/status';
 import { fetchContestSubmissions } from '@/features/submission/api/fetch-contest-submissions';
-import { useSelection } from '@/hooks/use-selection';
 import { useTableSearchParams } from '@/hooks/use-table-search-params';
 import { changedFields } from '@/lib/changed-fields';
 import type { MessageKey } from '@/lib/i18n/catalog';

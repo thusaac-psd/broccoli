@@ -78,6 +78,7 @@ export function DeskQueue({
   view,
   items,
   selectedId,
+  pickedId,
   onSelect,
   checked,
   onToggleCheck,
@@ -94,6 +95,8 @@ export function DeskQueue({
   view: DeskView;
   items: readonly Clarification[];
   selectedId: number | null;
+  /** The thread the reader picked, which the list pages to; none while the first thread opens on its own. */
+  pickedId: number | null;
   onSelect: (id: number) => void;
   checked: ReadonlySet<number>;
   onToggleCheck: (id: number) => void;
@@ -112,12 +115,12 @@ export function DeskQueue({
   const { t } = useTranslation();
   // A contest's "all" view can hold thousands of threads: the list shows a
   // page at a time, and follows J and K onto the next page.
-  const selectedAt = items.findIndex((c) => c.id === selectedId);
   const { page, setPage, start } = useListPage(
     items.length,
     PAGE,
     listKey,
-    selectedAt,
+    pickedId,
+    items.findIndex((c) => c.id === pickedId),
   );
   const shown = items.slice(start, start + PAGE);
   const full = checked.size >= ANSWER_MANY_MAX;

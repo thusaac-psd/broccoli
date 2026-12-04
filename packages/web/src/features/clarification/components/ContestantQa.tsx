@@ -175,6 +175,7 @@ export function ContestantQa({
           <ContestantList
             items={items}
             selectedId={selectedId}
+            pickedId={requestedId}
             onSelect={select}
             fresh={fresh}
             problems={byId}

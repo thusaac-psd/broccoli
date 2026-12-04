@@ -29,6 +29,7 @@ const PAGE = 50;
 export function ContestantList({
   items,
   selectedId,
+  pickedId,
   onSelect,
   fresh,
   problems,
@@ -41,6 +42,8 @@ export function ContestantList({
 }: {
   items: readonly Clarification[];
   selectedId: number | null;
+  /** The thread the reader picked, which the list pages to; none while the first thread opens on its own. */
+  pickedId: number | null;
   onSelect: (id: number) => void;
   /** Threads with something the contestant has not opened yet. */
   fresh: ReadonlySet<number>;
@@ -56,12 +59,12 @@ export function ContestantList({
   empty: string;
 }) {
   const { t } = useTranslation();
-  const selectedAt = items.findIndex((c) => c.id === selectedId);
   const { page, setPage, start } = useListPage(
     items.length,
     PAGE,
     listKey,
-    selectedAt,
+    pickedId,
+    items.findIndex((c) => c.id === pickedId),
   );
   return (
     <div className="flex h-full min-h-0 flex-col">

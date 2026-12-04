@@ -8,6 +8,7 @@ import {
   isAlreadyDone,
   useAsyncDialog,
   useIdempotentRequest,
+  useSelection,
 } from '@broccoli/web-sdk/hooks';
 import { useIdentifierLabel, useTranslation } from '@broccoli/web-sdk/i18n';
 import type { ProblemSummary } from '@broccoli/web-sdk/problem';
@@ -61,7 +62,6 @@ import {
 import { fetchContestProblems } from '@/features/contest/api/fetch-contest-problems';
 import { nextProblemLabel } from '@/features/contest/utils/problem-label';
 import { fetchProblems } from '@/features/problem/api/fetch-problems';
-import { useSelection } from '@/hooks/use-selection';
 import { useTableSearchParams } from '@/hooks/use-table-search-params';
 import { toastUnsettled } from '@/lib/idempotency-feedback';
 
