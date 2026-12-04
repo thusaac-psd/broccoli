@@ -37,6 +37,7 @@ import {
 import { useMemo, useState } from 'react';
 import { toast } from 'sonner';
 
+import type { ContestTypeScoring } from '@/features/submission/utils/score-display';
 import { WorkerPicker } from '@/features/system/components/WorkerPicker';
 
 import { SubmissionTestCases } from './SubmissionTestCases';
@@ -48,9 +49,14 @@ const PRESERVE_TARGET_WORKER = '__preserve__';
 
 interface Props {
   submissionId: number;
+  /**
+   * How the submission's contest type scores: a pass-or-fail type's versions
+   * show no score or score change, since the verdict says it all.
+   */
+  scoring: ContestTypeScoring;
 }
 
-export function SubmissionJudgementHistory({ submissionId }: Props) {
+export function SubmissionJudgementHistory({ submissionId, scoring }: Props) {
   const { t } = useTranslation();
   const errorMessage = useErrorMessage();
   const { user } = useAuth();
@@ -279,6 +285,7 @@ export function SubmissionJudgementHistory({ submissionId }: Props) {
                 key={judgement.id}
                 judgement={judgement}
                 currentJudgement={currentJudgement}
+                showScores={scoring !== 'pass_fail'}
                 expanded={expandedJudgementIds.has(judgement.id)}
                 canManage={canRejudge}
                 applying={applyMutation.isPending}
@@ -298,6 +305,7 @@ export function SubmissionJudgementHistory({ submissionId }: Props) {
 function JudgementRow({
   judgement,
   currentJudgement,
+  showScores,
   expanded,
   canManage,
   applying,
@@ -308,6 +316,7 @@ function JudgementRow({
 }: {
   judgement: SubmissionJudgement;
   currentJudgement: SubmissionJudgement | null;
+  showScores: boolean;
   expanded: boolean;
   canManage: boolean;
   applying: boolean;
@@ -402,7 +411,7 @@ function JudgementRow({
         <span className="text-xs text-muted-foreground">
           <Timestamp value={judgement.created_at} format="relative" />
         </span>
-        {judgement.score != null && (
+        {showScores && judgement.score != null && (
           <span className="ml-auto font-mono tabular-nums">
             {formatNumber(judgement.score)} {t('result.pointsUnit')}
           </span>
@@ -440,6 +449,7 @@ function JudgementRow({
           <JudgementDeltaSummary
             judgement={judgement}
             currentJudgement={currentJudgement}
+            showScores={showScores}
             caseChanges={caseChanges}
           />
 
@@ -509,16 +519,20 @@ function JudgementRow({
 function JudgementDeltaSummary({
   judgement,
   currentJudgement,
+  showScores,
   caseChanges,
 }: {
   judgement: SubmissionJudgement;
   currentJudgement: SubmissionJudgement | null;
+  showScores: boolean;
   caseChanges: CaseChangeCounts;
 }) {
   const { t } = useTranslation();
   if (!currentJudgement || judgement.id === currentJudgement.id) return null;
 
-  const scoreDelta = formatDelta(judgement.score, currentJudgement.score);
+  const scoreDelta = showScores
+    ? formatDelta(judgement.score, currentJudgement.score)
+    : null;
   const timeDelta = formatDelta(
     judgement.time_used,
     currentJudgement.time_used,

@@ -211,7 +211,10 @@ export function SubmissionDetailView({
         )}
       </div>
 
-      <SubmissionJudgementHistory submissionId={submission.id} />
+      <SubmissionJudgementHistory
+        submissionId={submission.id}
+        scoring={scoringOf(submission.contest_type)}
+      />
     </div>
   );
 }
