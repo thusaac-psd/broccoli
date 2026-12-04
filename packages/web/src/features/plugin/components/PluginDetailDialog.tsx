@@ -30,8 +30,8 @@ import {
 import { useState } from 'react';
 
 import { failureText, type PluginFleet, type PluginReplica } from '../fleet';
-import { PluginSourceBadge } from './PluginCard';
 import { PluginFleetBadge } from './PluginFleetBadge';
+import { PluginSourceBadge } from './PluginRow';
 
 // -- Section wrapper --
 

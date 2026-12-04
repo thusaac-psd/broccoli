@@ -168,8 +168,8 @@ export function SubmissionsTable({
   const partiallyVisibleSelected =
     selectable && selectedVisibleCount > 0 && !allVisibleSelected;
 
-  const px = compact ? 'px-2' : 'px-4';
-  const py = compact ? 'py-1.5' : 'py-2.5';
+  const px = compact ? 'px-2' : 'px-3';
+  const py = compact ? 'py-1.5' : 'py-2';
   const textSize = compact ? 'text-[11px]' : 'text-sm';
   const headerTextSize = compact ? 'text-[10px]' : 'text-xs';
 
@@ -210,7 +210,7 @@ export function SubmissionsTable({
           {cols.map((col) => (
             <th
               key={col.key}
-              className={`${px} ${py} font-medium ${
+              className={`whitespace-nowrap ${px} ${py} font-medium ${
                 col.align === 'right' ? 'text-right' : 'text-left'
               } ${col.key === cols[cols.length - 1]?.key && !compact ? 'pr-4' : ''}`}
             >
@@ -298,7 +298,7 @@ function SubmissionRow({
     { t, lookup },
   );
 
-  const px = compact ? 'px-2' : 'px-4';
+  const px = compact ? 'px-2' : 'px-3';
   const py = compact ? 'py-2' : 'py-2.5';
   const badgeSize = compact ? 'text-[10px] px-1.5 py-0 h-4' : 'text-xs';
 
@@ -338,12 +338,12 @@ function SubmissionRow({
     ),
     user: () => (
       <td key="user" className={`${px} ${py}`}>
-        <div className="flex flex-col gap-0.5 min-w-0">
-          <span className="font-medium truncate">
+        <div className="flex min-w-0 max-w-64 items-baseline gap-1.5">
+          <span className="truncate font-medium">
             {getUserDisplayName(submission)}
           </span>
           {getUserDisplayName(submission) !== submission.username && (
-            <span className="truncate text-xs text-muted-foreground">
+            <span className="shrink-0 text-xs text-muted-foreground">
               {submission.username}
             </span>
           )}

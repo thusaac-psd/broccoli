@@ -1,6 +1,5 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { Button } from '@broccoli/web-sdk/ui';
-import { Inbox } from 'lucide-react';
 
 import { DlqMessageRow } from '@/features/dlq/components/DlqMessageRow';
 import type { DlqListResponse } from '@/features/dlq/types';
@@ -29,13 +28,9 @@ export function DlqMessageList({
 
   if (messages.length === 0) {
     return (
-      <div className="rounded-lg border border-dashed bg-muted/20 p-10 text-center">
-        <Inbox className="mx-auto mb-3 h-8 w-8 text-muted-foreground" />
-        <p className="text-sm font-medium">{t('dlq.list.empty.title')}</p>
-        <p className="mt-1 text-xs text-muted-foreground">
-          {t('dlq.list.empty.hint')}
-        </p>
-      </div>
+      <p className="rounded-lg border px-3 py-6 text-center text-sm text-muted-foreground">
+        {t('dlq.list.empty.title')}
+      </p>
     );
   }
 

@@ -17,9 +17,6 @@ import { usePluginRegistry } from '@broccoli/web-sdk/plugin';
 import {
   BulkActionBar,
   Button,
-  Card,
-  CardContent,
-  CardHeader,
   FilterBar,
   FilterDropdown,
   Input,
@@ -35,7 +32,6 @@ import {
   Loader2,
   Power,
   PowerOff,
-  Puzzle,
   RefreshCw,
   Search,
   Upload,
@@ -47,8 +43,8 @@ import { toast } from 'sonner';
 import { PageLayout } from '@/components/PageLayout';
 import { Unauthorized } from '@/components/Unauthorized';
 import { keptLine, namesLine } from '@/features/admin/bulk-outcome';
-import { PluginCard } from '@/features/plugin/components/PluginCard';
 import { PluginDetailDialog } from '@/features/plugin/components/PluginDetailDialog';
+import { PluginRow } from '@/features/plugin/components/PluginRow';
 import { PluginUploadDialog } from '@/features/plugin/components/PluginUploadDialog';
 import {
   filterPlugins,
@@ -460,9 +456,7 @@ export default function PluginsPage() {
   return (
     <PageLayout
       pageId="plugins"
-      icon={<Puzzle className="h-6 w-6 text-primary" />}
       title={t('plugins.title')}
-      subtitle={t('plugins.subtitle')}
       actions={
         <div className="flex gap-2">
           <Button
@@ -496,18 +490,15 @@ export default function PluginsPage() {
       }
     >
       {isLoading && (
-        <div className="grid gap-4 md:grid-cols-2">
-          {Array.from({ length: 4 }).map((_, i) => (
-            <Card key={`skeleton-${String(i)}`}>
-              <CardHeader>
-                <Skeleton className="h-5 w-32" />
-                <Skeleton className="h-4 w-48 mt-1" />
-              </CardHeader>
-              <CardContent>
-                <Skeleton className="h-4 w-full" />
-                <Skeleton className="h-4 w-3/4 mt-2" />
-              </CardContent>
-            </Card>
+        <div className="divide-y rounded-lg border">
+          {Array.from({ length: 6 }).map((_, i) => (
+            <div
+              key={`skeleton-${String(i)}`}
+              className="space-y-1.5 px-3 py-2"
+            >
+              <Skeleton className="h-4 w-40" />
+              <Skeleton className="h-3 w-72" />
+            </div>
           ))}
         </div>
       )}
@@ -520,12 +511,7 @@ export default function PluginsPage() {
       )}
 
       {plugins && plugins.length === 0 && (
-        <Card>
-          <CardContent className="pt-6 text-center">
-            <Puzzle className="mx-auto h-10 w-10 text-muted-foreground mb-2" />
-            <p className="text-muted-foreground">{t('plugins.empty')}</p>
-          </CardContent>
-        </Card>
+        <p className="text-sm text-muted-foreground">{t('plugins.empty')}</p>
       )}
 
       {plugins && plugins.length > 0 && (
@@ -537,7 +523,6 @@ export default function PluginsPage() {
             nextParams.delete('status');
             setSearchParams(nextParams, { replace: true });
           }}
-          className="mb-4"
         >
           <div className="relative w-full max-w-sm">
             <Search
@@ -568,7 +553,7 @@ export default function PluginsPage() {
       )}
 
       {selected.size > 0 && plugins && (
-        <div className="mb-4">
+        <div>
           <BulkActionBar
             selectedCount={selected.size}
             onClear={() => setSelected(new Set())}
@@ -628,37 +613,36 @@ export default function PluginsPage() {
       {plugins &&
         plugins.length > 0 &&
         filterPlugins(plugins, search, status, shownName).length === 0 && (
-          <Card>
-            <CardContent className="pt-6 text-center text-muted-foreground">
-              {t('plugins.filter.noMatches')}
-            </CardContent>
-          </Card>
+          <p className="text-sm text-muted-foreground">
+            {t('plugins.filter.noMatches')}
+          </p>
         )}
 
-      {plugins && plugins.length > 0 && (
-        <div className="grid gap-4 md:grid-cols-2">
-          {filterPlugins(plugins, search, status, shownName).map((plugin) => (
-            <PluginCard
-              key={plugin.id}
-              plugin={plugin}
-              selected={selected.has(plugin.id)}
-              onSelectedChange={(checked) =>
-                setSelected((prev) => {
-                  const next = new Set(prev);
-                  if (checked) next.add(plugin.id);
-                  else next.delete(plugin.id);
-                  return next;
-                })
-              }
-              toggling={togglingIds.has(plugin.id)}
-              reloading={reloadingIds.has(plugin.id)}
-              onToggle={handleToggle}
-              onReload={(p) => handleReload(p.id)}
-              onClick={(p) => setDetailPluginId(p.id)}
-            />
-          ))}
-        </div>
-      )}
+      {plugins &&
+        filterPlugins(plugins, search, status, shownName).length > 0 && (
+          <ul className="divide-y overflow-hidden rounded-lg border">
+            {filterPlugins(plugins, search, status, shownName).map((plugin) => (
+              <PluginRow
+                key={plugin.id}
+                plugin={plugin}
+                selected={selected.has(plugin.id)}
+                onSelectedChange={(checked) =>
+                  setSelected((prev) => {
+                    const next = new Set(prev);
+                    if (checked) next.add(plugin.id);
+                    else next.delete(plugin.id);
+                    return next;
+                  })
+                }
+                toggling={togglingIds.has(plugin.id)}
+                reloading={reloadingIds.has(plugin.id)}
+                onToggle={handleToggle}
+                onReload={(p) => handleReload(p.id)}
+                onClick={(p) => setDetailPluginId(p.id)}
+              />
+            ))}
+          </ul>
+        )}
       <PluginDetailDialog
         pluginId={detailPluginId}
         open={!!detailPluginId}

@@ -1,6 +1,4 @@
 import { type TranslationKey, useTranslation } from '@broccoli/web-sdk/i18n';
-import { Card, CardContent } from '@broccoli/web-sdk/ui';
-import { CheckCircle2, Clock, Inbox } from 'lucide-react';
 
 import type { DlqStats } from '@/features/dlq/types';
 
@@ -32,60 +30,49 @@ export function DlqStatsSummary({ stats }: Props) {
   const items: {
     labelKey: TranslationKey;
     value: number;
-    icon: typeof Inbox;
-    tone: 'alert' | 'default';
+    alert: boolean;
   }[] = [
     {
       labelKey: 'dlq.stats.unresolved',
       value: stats.total_unresolved,
-      icon: Inbox,
-      tone: stats.total_unresolved > 0 ? 'alert' : 'default',
+      alert: stats.total_unresolved > 0,
     },
     {
       labelKey: 'dlq.stats.resolved',
       value: stats.total_resolved,
-      icon: CheckCircle2,
-      tone: 'default',
+      alert: false,
     },
     ...(Object.keys(MESSAGE_TYPE_LABELS) as MessageType[]).map((type) => ({
       labelKey: MESSAGE_TYPE_LABELS[type],
       value: stats.unresolved_by_message_type[type],
-      icon: Clock,
-      tone: 'default' as const,
+      alert: false,
     })),
   ];
 
-  // Cards wrap at a width that holds their labels whole, and grow to fill
-  // their row, so however many there are, no row ends in a lone narrow card.
+  // One strip of cells. They wrap at a width that holds their labels whole
+  // and grow to fill their row, so no row ends in a gap.
   return (
-    <div data-testid="dlq-stats-summary" className="flex flex-wrap gap-4">
-      {items.map(({ labelKey, value, icon: Icon, tone }) => (
-        <Card key={labelKey} className="min-w-0 flex-[1_1_13rem]">
-          <CardContent className="pt-6">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                  {t(labelKey)}
-                </p>
-                <p
-                  className={`mt-2 text-3xl font-semibold tabular-nums ${
-                    tone === 'alert' ? 'text-destructive' : 'text-foreground'
-                  }`}
-                >
-                  {value}
-                </p>
-              </div>
-              <Icon
-                className={`h-5 w-5 shrink-0 ${
-                  tone === 'alert'
-                    ? 'text-destructive'
-                    : 'text-muted-foreground'
-                }`}
-              />
-            </div>
-          </CardContent>
-        </Card>
+    <dl
+      data-testid="dlq-stats-summary"
+      className="flex flex-wrap gap-px overflow-hidden rounded-lg bg-border ring-1 ring-border"
+    >
+      {items.map(({ labelKey, value, alert }) => (
+        <div
+          key={labelKey}
+          className="min-w-0 flex-[1_1_11rem] bg-background px-3 py-2"
+        >
+          <dt className="whitespace-nowrap text-xs text-muted-foreground">
+            {t(labelKey)}
+          </dt>
+          <dd
+            className={`text-lg font-semibold tabular-nums ${
+              alert ? 'text-destructive' : 'text-foreground'
+            }`}
+          >
+            {value}
+          </dd>
+        </div>
       ))}
-    </div>
+    </dl>
   );
 }

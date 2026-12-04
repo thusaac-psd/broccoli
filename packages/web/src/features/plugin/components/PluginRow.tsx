@@ -5,16 +5,7 @@ import {
   useTranslation,
 } from '@broccoli/web-sdk/i18n';
 import type { PluginDetail } from '@broccoli/web-sdk/plugin';
-import {
-  Badge,
-  Button,
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-  Switch,
-} from '@broccoli/web-sdk/ui';
+import { Badge, Button, Switch } from '@broccoli/web-sdk/ui';
 import {
   Globe,
   Loader2,
@@ -31,7 +22,8 @@ import { ResourceConfigDialog } from '@/components/config';
 import { fleetFailures, fleetFailureText } from '../fleet';
 import { PluginFleetBadge } from './PluginFleetBadge';
 
-export function PluginCard({
+/** One plugin as a row of the plugins list (an `li` of a `ul`). */
+export function PluginRow({
   plugin,
   toggling,
   reloading = false,
@@ -69,120 +61,113 @@ export function PluginCard({
 
   return (
     <>
-      <Card
-        className={`flex flex-col${onClick ? ' cursor-pointer hover:bg-muted/50' : ''}${selected ? ' border-primary/50 bg-primary/5' : ''}`}
+      <li
+        className={`flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 sm:flex-nowrap${onClick ? ' cursor-pointer hover:bg-muted/50' : ''}${selected ? ' bg-primary/5' : ''}`}
         onClick={() => onClick?.(plugin)}
       >
-        <CardHeader>
-          <CardTitle className="text-base flex items-center gap-2">
-            {onSelectedChange && (
-              <input
-                type="checkbox"
-                aria-label={t('table.selectRow', { name })}
-                checked={selected ?? false}
-                onClick={(e) => e.stopPropagation()}
-                onChange={(e) => onSelectedChange(e.currentTarget.checked)}
-                className="h-4 w-4 shrink-0 cursor-pointer rounded border-muted-foreground/40 accent-primary"
-              />
-            )}
-            <span className="truncate">{name}</span>
-          </CardTitle>
-          <CardDescription className="text-xs font-mono">
-            {plugin.id}
-            {plugin.version && (
-              <span className="ml-2 text-muted-foreground">
-                {t('common.version', { version: plugin.version })}
-              </span>
-            )}
-          </CardDescription>
-        </CardHeader>
-
-        <CardContent className="flex-1">
-          {plugin.description && (
-            <p className="text-sm text-muted-foreground mb-3">
-              {pluginText(
-                pluginKeys.description(plugin.id),
-                plugin.description,
-              )}
-            </p>
-          )}
-          {failed && (
+        {onSelectedChange && (
+          <input
+            type="checkbox"
+            aria-label={t('table.selectRow', { name })}
+            checked={selected ?? false}
+            onClick={(e) => e.stopPropagation()}
+            onChange={(e) => onSelectedChange(e.currentTarget.checked)}
+            className="h-4 w-4 shrink-0 cursor-pointer rounded border-muted-foreground/40 accent-primary"
+          />
+        )}
+        <div className="min-w-0 flex-1">
+          <div className="flex min-w-0 items-baseline gap-2">
+            <span className="truncate text-sm font-medium">{name}</span>
+            <span className="shrink-0 font-mono text-xs text-muted-foreground">
+              {plugin.id}
+              {plugin.version &&
+                ` ${t('common.version', { version: plugin.version })}`}
+            </span>
+          </div>
+          {failed ? (
             <p
-              className="text-xs text-destructive mb-3 line-clamp-2 break-words"
+              className="line-clamp-2 break-words text-xs text-destructive"
               title={failures.flatMap((f) => f.errors).join('\n') || undefined}
             >
               {failures.length > 0
                 ? fleetFailureText(failures, t, format.list)
                 : t('plugins.fleet.notInstalled')}
             </p>
+          ) : (
+            plugin.description && (
+              <p className="truncate text-xs text-muted-foreground">
+                {pluginText(
+                  pluginKeys.description(plugin.id),
+                  plugin.description,
+                )}
+              </p>
+            )
           )}
-          <div className="flex items-end justify-between gap-4">
-            <div className="flex flex-wrap gap-2">
-              <PluginFleetBadge fleet={plugin.fleet} />
-              <PluginSourceBadge kind={plugin.source.kind} />
-              {plugin.has_server && (
-                <Badge variant="outline" className="gap-1 text-xs">
-                  <Server className="h-3 w-3" />
-                  {t('plugins.component.server')}
-                </Badge>
-              )}
-              {plugin.has_web && (
-                <Badge variant="outline" className="gap-1 text-xs">
-                  <Globe className="h-3 w-3" />
-                  {t('plugins.component.web')}
-                </Badge>
-              )}
-            </div>
-            <div
-              className="flex items-center gap-2 shrink-0"
-              onClick={(e) => e.stopPropagation()}
+        </div>
+        <div className="flex shrink-0 flex-wrap items-center gap-1">
+          <PluginFleetBadge fleet={plugin.fleet} />
+          <PluginSourceBadge kind={plugin.source.kind} />
+          {plugin.has_server && (
+            <Badge variant="outline" className="gap-1 text-xs">
+              <Server className="h-3 w-3" />
+              {t('plugins.component.server')}
+            </Badge>
+          )}
+          {plugin.has_web && (
+            <Badge variant="outline" className="gap-1 text-xs">
+              <Globe className="h-3 w-3" />
+              {t('plugins.component.web')}
+            </Badge>
+          )}
+        </div>
+        <div
+          className="ml-auto flex shrink-0 items-center gap-1"
+          onClick={(e) => e.stopPropagation()}
+        >
+          {configurable && (
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-8 w-8"
+              onClick={() => setConfigOpen(true)}
+              aria-label={t('plugins.configure')}
+              title={t('plugins.configure')}
             >
-              {configurable && (
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="h-8 w-8"
-                  onClick={() => setConfigOpen(true)}
-                  aria-label={t('plugins.configure')}
-                  title={t('plugins.configure')}
-                >
-                  <Settings className="h-4 w-4" />
-                </Button>
+              <Settings className="h-4 w-4" />
+            </Button>
+          )}
+          {isEnabled && onReload && (
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-8 w-8"
+              onClick={() => onReload(plugin)}
+              disabled={reloading || toggling}
+              aria-label={failed ? t('plugins.retry') : t('plugins.reload')}
+              title={failed ? t('plugins.retry') : t('plugins.reload')}
+            >
+              {reloading ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <RefreshCw className="h-4 w-4" />
               )}
-              {isEnabled && onReload && (
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="h-8 w-8"
-                  onClick={() => onReload(plugin)}
-                  disabled={reloading || toggling}
-                  aria-label={failed ? t('plugins.retry') : t('plugins.reload')}
-                  title={failed ? t('plugins.retry') : t('plugins.reload')}
-                >
-                  {reloading ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <RefreshCw className="h-4 w-4" />
-                  )}
-                </Button>
-              )}
-              {toggling && (
-                <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
-              )}
-              <Switch
-                checked={isEnabled}
-                disabled={toggling || reloading}
-                onCheckedChange={(checked) => onToggle(plugin, checked)}
-                aria-label={
-                  isEnabled
-                    ? t('plugins.disable', { name })
-                    : t('plugins.enable', { name })
-                }
-              />
-            </div>
-          </div>
-        </CardContent>
-      </Card>
+            </Button>
+          )}
+          {toggling && (
+            <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
+          )}
+          <Switch
+            checked={isEnabled}
+            disabled={toggling || reloading}
+            onCheckedChange={(checked) => onToggle(plugin, checked)}
+            aria-label={
+              isEnabled
+                ? t('plugins.disable', { name })
+                : t('plugins.enable', { name })
+            }
+          />
+        </div>
+      </li>
       {configurable && (
         <ResourceConfigDialog
           scope={{ scope: 'plugin', pluginId: plugin.id }}

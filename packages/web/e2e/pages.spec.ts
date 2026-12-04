@@ -231,7 +231,7 @@ for (const width of [390, 768, 1024, 1280, 1536, 1920]) {
       const box = element.getBoundingClientRect();
       const cards = Array.from(element.children, (card) => {
         const rect = card.getBoundingClientRect();
-        const label = card.querySelector('p');
+        const label = card.querySelector('dt');
         return {
           top: Math.round(rect.top),
           left: rect.left,

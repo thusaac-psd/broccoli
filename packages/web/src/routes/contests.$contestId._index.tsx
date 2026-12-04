@@ -3,7 +3,6 @@ import { useQueryState } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { CONTEST_MANAGE } from '@broccoli/web-sdk/permissions';
 import { QueryErrorState } from '@broccoli/web-sdk/ui';
-import { Trophy } from 'lucide-react';
 import { useParams } from 'react-router';
 
 import { PageLayout } from '@/components/PageLayout';
@@ -42,11 +41,7 @@ export default function ContestOverviewPage() {
 
   if (contestState.status === 'error') {
     return (
-      <PageLayout
-        pageId="contest-overview"
-        title={t('contests.title')}
-        icon={<Trophy className="h-6 w-6 text-primary" />}
-      >
+      <PageLayout pageId="contest-overview" title={t('contests.title')}>
         <QueryErrorState
           state={contestState}
           notFound={t('contests.notFound')}
@@ -61,7 +56,6 @@ export default function ContestOverviewPage() {
       pageId="contest-overview"
       title={contest?.title ?? t('contests.title')}
       subtitle={contest?.description}
-      icon={<Trophy className="h-6 w-6 text-primary" />}
       contentClassName="flex flex-col gap-4"
     >
       <div className="grid grid-cols-1 gap-4 md:grid-cols-[1fr_20rem]">

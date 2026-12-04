@@ -32,11 +32,9 @@
 
 # IcpcContestInfo
 'icpc.contestInfo.loadFailed' = 'Could not load the ICPC rules of this contest.'
-'icpc.contestInfo.title' = 'ACM-ICPC Style'
-'icpc.contestInfo.description' = 'Ranked by problems solved, then penalty time. Each wrong submission adds {penalty_minutes} min.'
-'icpc.contestInfo.ceCount' = 'Compilation errors count as attempts.'
-'icpc.contestInfo.ceNoCount' = 'Compilation errors do not count as attempts.'
-'icpc.contestInfo.penaltyPerAttempt' = '{penalty_minutes} min/attempt'
+'icpc.contestInfo.ceCount' = 'Compile errors count'
+'icpc.contestInfo.ceNoCount' = 'Compile errors not counted'
+'icpc.contestInfo.penaltyPerAttempt' = '{penalty_minutes} min per wrong attempt'
 'icpc.contestInfo.testDetailsVisible' = 'Test details visible'
 
 # Names the host shows for what this plugin registers
