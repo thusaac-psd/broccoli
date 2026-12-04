@@ -228,6 +228,37 @@ pub async fn contest_has_submissions<C: sea_orm::ConnectionTrait>(
         .is_some())
 }
 
+/// Whether `contest`'s start anchors something already on its clock, so it
+/// can no longer move: once it has started, every submission and code run is
+/// placed at its time since the start, and a pause counts only from the
+/// start. A new start would put a submission before the contest began (where
+/// a board clamps it to minute 0) or keep a pause open across an "upcoming"
+/// contest that no control can resume. Before the start, and for a started
+/// contest no one has used, the start moves freely; a running contest takes
+/// more time from a pause, and from a later end.
+pub async fn start_is_anchored<C: sea_orm::ConnectionTrait>(
+    db: &C,
+    contest: &contest::Model,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<bool, AppError> {
+    use crate::entity::code_run;
+    use sea_orm::QuerySelect;
+    if now < contest.start_time {
+        return Ok(false);
+    }
+    if !contest.pauses.0.is_empty() || contest_has_submissions(db, contest.id).await? {
+        return Ok(true);
+    }
+    Ok(code_run::Entity::find()
+        .select_only()
+        .column(code_run::Column::Id)
+        .filter(code_run::Column::ContestId.eq(contest.id))
+        .into_tuple::<i32>()
+        .one(db)
+        .await?
+        .is_some())
+}
+
 /// The contest type that judges submissions to `contest`. Contests created
 /// before a type was required may have none; they accept no submissions until
 /// an admin sets one, rather than being judged by whichever registered type
