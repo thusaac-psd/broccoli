@@ -65,8 +65,10 @@ explains. A team with no seat still gets its balloons, and its row shows
 
 ## Run balloons
 
-Open **Balloons** in the contest sidebar. The number next to it is how many
-balloons are waiting. If you cover one room, pick it at the top right. The page
+Open **Balloons** in the main sidebar and pick the contest: it lists every open
+contest that uses balloons, including private ones you are not registered in.
+Inside the contest, the number next to **Balloons** is how many balloons are
+waiting. If you cover one room, pick it at the top right. The page
 remembers your choice.
 
 ### Take balloons from the queue
