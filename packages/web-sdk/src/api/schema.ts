@@ -1565,7 +1565,7 @@ export interface paths {
     put?: never;
     /**
      * Pause a running contest
-     * @description Pauses the contest on the platform clock. While it is paused nobody submits or runs code, and its clock stands still: when it resumes, its end, its scoreboard freeze and every elapsed time move later by the time it was paused. A contest whose type's plugin did not declare that it follows the contest clock cannot be paused. Requires `contest:manage`. The pause is kept with who paused it and the reason given.
+     * @description Pauses the contest on the platform clock. While it is paused nobody submits or runs code, and its clock stands still: when it resumes, its end, its scoreboard freeze and every elapsed time move later by the time it was paused. A contest whose type's plugin did not declare that it follows the contest clock cannot be paused. Requires `contest:manage`. The pause is kept with who paused it and the reason given; until it resumes, the reason is shown to everyone who can read the contest (`ContestResponse::pause_reason`).
      */
     post: operations['pauseContest'];
     delete?: never;
