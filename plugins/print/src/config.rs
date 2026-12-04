@@ -83,9 +83,12 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn defaults_enable_printing_without_approval() {
+    fn printing_is_off_until_an_organizer_turns_it_on() {
         let cfg = load_global_config(&Host::mock()).unwrap();
-        assert!(cfg.enabled);
+        assert!(
+            !cfg.enabled,
+            "a contest without a print station prints nothing"
+        );
         assert!(!cfg.require_approval);
         assert_eq!(cfg.max_pages, 10);
         assert!(!cfg.allow_arbitrary, "pasted-code printing is opt-in");
@@ -103,7 +106,7 @@ mod tests {
             json!({ "require_approval": true }),
         );
         let cfg = load_contest_config(&host, 5).unwrap();
-        assert!(cfg.enabled);
+        assert!(!cfg.enabled);
         assert!(cfg.require_approval);
         assert_eq!(cfg.max_pages, 10);
     }
@@ -132,7 +135,7 @@ mod tests {
     fn missing_contest_config_is_default() {
         let host = Host::mock();
         let cfg = load_contest_config(&host, 9).unwrap();
-        assert!(cfg.enabled);
+        assert!(!cfg.enabled);
         assert_eq!(cfg.max_pages, 10);
     }
 

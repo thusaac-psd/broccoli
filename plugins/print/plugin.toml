@@ -114,7 +114,7 @@ validate = "validate_print_config"
 type = "boolean"
 title = "Enable printing"
 description = "Allow contestants to send print jobs."
-default = true
+default = false
 
 [config.print.properties.require_approval]
 type = "boolean"
